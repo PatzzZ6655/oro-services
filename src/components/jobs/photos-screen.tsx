@@ -8,12 +8,14 @@ import { KeepPage } from "@/components/jobs/keep-page";
 import { renderCollage } from "@/components/jobs/photo-collage";
 import { GhostCamera } from "@/components/jobs/photos-camera";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
+import { deletePending, getPending, listPending, putPending, setWaitingCount, waitingCount, type PendingPhoto } from "@/components/jobs/photo-pending";
 import { JobsButton, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
   areaGroups,
   areaNeedsDetail,
   collageReady,
   completePairs,
+  emptyPhotoBook,
   initialAreaSection,
   issuePlace,
   maxPhotoAngles,
@@ -26,6 +28,7 @@ import {
   type PhotoBook,
   type PhotoIssue,
 } from "@/lib/jobs-app/photo-book";
+import { afterLocations, photoIsSaved, photoOutboxKey } from "@/lib/jobs-app/photo-outbox";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 
 type ListedJob = { business: Business; jobId: string; title: string; address: string; status: string };
@@ -37,6 +40,7 @@ const levelKey = "oro.photos.level";
 const progressKey = "oro.photos.progress";
 
 type AreaSection = "Interior" | "Exterior" | "Other" | "";
+type ShownPhoto = PendingPhoto & { url: string };
 
 function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -82,7 +86,9 @@ export function PhotosScreen() {
   const [error, setError] = useState("");
   const [openSection, setOpenSection] = useState<AreaSection>("");
   const [cameraReturn, setCameraReturn] = useState<Step>("after");
+  const [pending, setPending] = useState<ShownPhoto[]>([]);
   const restored = useRef(false);
+  const flushTail = useRef(Promise.resolve());
 
   useEffect(() => {
     postJobs<{ jobs: ListedJob[] }>("/jobs/api/photos", { action: "jobs" })
@@ -103,24 +109,144 @@ export function PhotosScreen() {
     localStorage.setItem(progressKey, JSON.stringify({ mode, step: savedStep, job, level, area, issueId }));
   }, [job, mode, step, level, area, issueId, cameraReturn]);
 
-  useEffect(() => {
-    if (!jobs || restored.current) return;
-    restored.current = true;
-    const raw = localStorage.getItem(progressKey);
-    if (!raw) return;
-    try {
-      const saved = JSON.parse(raw) as { mode?: Mode; step?: Step; job?: ListedJob; level?: string; area?: string; issueId?: string };
-      const match = jobs.find((item) => item.jobId === saved.job?.jobId && item.business === saved.job?.business);
-      if (!match || !saved.step || saved.step === "mode" || saved.step === "job") return;
-      void resume(match, saved.mode === "after" ? "after" : "before", saved.step, saved.level ?? "", saved.area ?? "", saved.issueId ?? "");
-    } catch {
-      localStorage.removeItem(progressKey);
-    }
-  }, [jobs]);
-
   function fail(reason: unknown) {
     setError(reason instanceof JobsClientError ? reason.message : reason instanceof Error ? reason.message : "The server did not reply. Try again.");
   }
+
+  async function refreshPending(): Promise<PendingPhoto[]> {
+    const items = await listPending();
+    setWaitingCount(items.length);
+    setPending((previous) => {
+      for (const item of previous) URL.revokeObjectURL(item.url);
+      return items.map((item) => ({ ...item, url: URL.createObjectURL(item.blob) }));
+    });
+    return items;
+  }
+
+  async function deliver(item: PendingPhoto): Promise<PhotoBook> {
+    await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
+      action: "issue",
+      business: item.business,
+      jobId: item.jobId,
+      title: item.title,
+      level: item.level,
+      area: item.area,
+      note: "",
+      id: item.issueId,
+    });
+    const form = new FormData();
+    form.set("business", item.business);
+    form.set("jobId", item.jobId);
+    form.set("title", item.title);
+    form.set("issueId", item.issueId);
+    form.set("angleId", item.angleId);
+    form.set("side", item.side);
+    form.set("taken", item.taken);
+    form.set("clientId", item.clientId);
+    form.set("file", new File([item.blob], "photo.jpg", { type: "image/jpeg" }));
+    const data = await postJobsForm<{ book: PhotoBook }>("/jobs/api/photos/upload", form);
+    if (!photoIsSaved(data.book, item.issueId, item.angleId, item.side)) throw new Error("The photo could not be saved.");
+    const latest = await getPending(item.key);
+    if (!latest || latest.clientId === item.clientId) await deletePending(item.key);
+    return data.book;
+  }
+
+  async function flush(): Promise<{ error: string; book: PhotoBook | null }> {
+    const run = flushTail.current.then(async () => {
+      let error = "";
+      let book: PhotoBook | null = null;
+      const items = [...(await listPending())].sort((left, right) => {
+        if (left.side !== right.side) return left.side === "before" ? -1 : 1;
+        return left.createdAt - right.createdAt;
+      });
+      for (const item of items) {
+        try {
+          const next = await deliver(item);
+          book = next;
+          setBook((current) => (current && current.jobId === item.jobId && current.business === item.business ? next : current));
+        } catch (reason) {
+          error = reason instanceof JobsClientError ? reason.message : reason instanceof Error ? reason.message : "The photo could not be saved.";
+        }
+      }
+      await refreshPending();
+      return { error, book };
+    });
+    flushTail.current = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  async function remember(file: File, meta: { issueId: string; angleId: string; side: "before" | "after"; level: string; area: string }): Promise<Pick<PendingPhoto, "key" | "clientId">> {
+    if (!job) throw new Error("Choose a job.");
+    const prepared = await prepare(file);
+    const photo = {
+      key: photoOutboxKey(job.business, job.jobId, meta.issueId, meta.angleId, meta.side),
+      clientId: newId(),
+      business: job.business,
+      jobId: job.jobId,
+      title: job.title,
+      level: meta.level,
+      area: meta.area,
+      issueId: meta.issueId,
+      angleId: meta.angleId,
+      side: meta.side,
+      taken: await takenStamp(file),
+      blob: prepared,
+    };
+    await putPending(photo);
+    await refreshPending();
+    return photo;
+  }
+
+  async function keepThenSend(file: File, meta: { issueId: string; angleId: string; side: "before" | "after"; level: string; area: string }, replaced = false): Promise<boolean> {
+    setBusy("Saving");
+    setError("");
+    try {
+      const photo = await remember(file, meta);
+      setIssueId(meta.issueId);
+      const result = await flush();
+      const still = await getPending(photo.key);
+      if (still && still.clientId === photo.clientId) {
+        setError(result.error || "Waiting to upload — still on this phone.");
+        return true;
+      }
+      const issue = result.book?.issues.find((item) => item.id === meta.issueId);
+      if (replaced && issue && collageReady(issue)) await makeCollage(issue);
+      return true;
+    } catch (reason) {
+      fail(reason);
+      return false;
+    } finally {
+      setBusy("");
+    }
+  }
+
+  useEffect(() => {
+    const kick = () => void flush();
+    kick();
+    const warn = (event: BeforeUnloadEvent) => {
+      if (waitingCount() === 0) return;
+      event.preventDefault();
+      event.returnValue = "Photos are still waiting to upload on this phone.";
+    };
+    const hide = (event: PageTransitionEvent) => {
+      if (waitingCount() === 0) return;
+      event.preventDefault();
+    };
+    window.addEventListener("online", kick);
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", hide);
+    const timer = window.setInterval(kick, 20_000);
+    return () => {
+      window.removeEventListener("online", kick);
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("pagehide", hide);
+      window.clearInterval(timer);
+      setPending((previous) => {
+        for (const item of previous) URL.revokeObjectURL(item.url);
+        return [];
+      });
+    };
+  }, []);
 
   async function resume(next: ListedJob, nextMode: Mode, nextStep: Step, nextLevel: string, nextArea: string, nextIssue: string) {
     setBusy("Opening");
@@ -142,14 +268,40 @@ export function PhotosScreen() {
       setOpenSection(initialAreaSection(nextLevel));
     } catch (reason) {
       fail(reason);
+      setJob(next);
+      setMode(nextMode);
+      setLevel(nextLevel);
+      setArea(nextArea);
+      setIssueId(nextIssue);
+      setBook((current) => (current?.jobId === next.jobId && current.business === next.business ? current : emptyPhotoBook(next.business, next.jobId, next.title)));
+      setStep(landingStep(nextMode, nextStep));
     } finally {
       setBusy("");
     }
   }
 
+  useEffect(() => {
+    if (!jobs || restored.current) return;
+    restored.current = true;
+    const raw = localStorage.getItem(progressKey);
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw) as { mode?: Mode; step?: Step; job?: ListedJob; level?: string; area?: string; issueId?: string };
+      const match = jobs.find((item) => item.jobId === saved.job?.jobId && item.business === saved.job?.business);
+      if (!match || !saved.step || saved.step === "mode" || saved.step === "job") return;
+      queueMicrotask(() => void resume(match, saved.mode === "after" ? "after" : "before", saved.step, saved.level ?? "", saved.area ?? "", saved.issueId ?? ""));
+    } catch {
+      localStorage.removeItem(progressKey);
+    }
+  }, [jobs]);
+
   async function openJob(next: ListedJob) {
     setBusy("Opening");
     setError("");
+    const stored = localStorage.getItem(`${recentKey}.${next.business}`);
+    setRecent(stored ? (JSON.parse(stored) as string[]) : []);
+    setLastLevel(localStorage.getItem(levelKey) ?? "");
+    setJob(next);
     try {
       const data = await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
         action: "load",
@@ -157,16 +309,14 @@ export function PhotosScreen() {
         jobId: next.jobId,
         title: next.title,
       });
-      const stored = localStorage.getItem(`${recentKey}.${next.business}`);
-      setRecent(stored ? (JSON.parse(stored) as string[]) : []);
-      setLastLevel(localStorage.getItem(levelKey) ?? "");
-      setJob(next);
       setBook(data.book);
-      setStep(mode === "after" ? "places" : "level");
     } catch (reason) {
       fail(reason);
+      setJob(next);
+      setBook((current) => (current?.jobId === next.jobId && current.business === next.business ? current : emptyPhotoBook(next.business, next.jobId, next.title)));
     } finally {
       setBusy("");
+      setStep(mode === "after" ? "places" : "level");
     }
   }
 
@@ -227,25 +377,6 @@ export function PhotosScreen() {
     return data.book;
   }
 
-  async function ensureIssue(): Promise<string> {
-    if (issueId) return issueId;
-    if (!job) throw new Error("Choose a job.");
-    const id = newId();
-    const data = await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
-      action: "issue",
-      business: job.business,
-      jobId: job.jobId,
-      title: job.title,
-      level,
-      area,
-      note: "",
-      id,
-    });
-    setBook(data.book);
-    setIssueId(id);
-    return id;
-  }
-
   async function saveNote(id: string, text: string) {
     if (!job || !book) return;
     const next: PhotoBook = {
@@ -263,51 +394,27 @@ export function PhotosScreen() {
   }
 
   async function addBefore(file: File, existingAngle = "") {
-    setBusy("Saving");
-    setError("");
-    try {
-      const id = await ensureIssue();
-      const angle = existingAngle || newId();
-      const previous = book?.issues.find((item) => item.id === id)?.angles.find((item) => item.id === angle);
-      const next = await upload(file, "before", id, angle);
-      const issue = next?.issues.find((item) => item.id === id);
-      if (previous?.beforeId && issue && collageReady(issue)) await makeCollage(issue);
-    } catch (reason) {
-      fail(reason);
-    } finally {
-      setBusy("");
-    }
+    const id = issueId || newId();
+    const angle = existingAngle || newId();
+    const previous = book?.issues.find((item) => item.id === id)?.angles.find((item) => item.id === angle);
+    await keepThenSend(file, { issueId: id, angleId: angle, side: "before", level, area }, Boolean(previous?.beforeId));
   }
 
   async function saveShot(nextIssue: string, nextAngle: string, side: "before" | "after", file: File) {
+    const issue = book?.issues.find((item) => item.id === nextIssue);
+    const angle = nextAngle || newId();
+    const previous = issue?.angles.find((item) => item.id === angle);
+    const replaced = side === "before" ? Boolean(previous?.beforeId) : Boolean(previous?.afterId);
     setIssueId(nextIssue);
-    setBusy("Saving");
-    setError("");
-    try {
-      const previous = book?.issues.find((item) => item.id === nextIssue)?.angles.find((item) => item.id === nextAngle);
-      const replaced = side === "before" ? Boolean(previous?.beforeId) : Boolean(previous?.afterId);
-      const next = await upload(file, side, nextIssue, nextAngle || newId());
-      const issue = next?.issues.find((item) => item.id === nextIssue);
-      if (replaced && issue && collageReady(issue)) await makeCollage(issue);
-    } catch (reason) {
-      fail(reason);
-    } finally {
-      setBusy("");
-    }
+    await keepThenSend(file, { issueId: nextIssue, angleId: angle, side, level: issue?.level || level, area: issue?.area || area }, replaced);
   }
 
   async function addAfter(file: File) {
     if (!issueId || !angleId) return;
-    setBusy("Saving");
-    setError("");
-    try {
-      await upload(file, "after", issueId, angleId);
-      setStep(cameraReturn);
-    } catch (reason) {
-      fail(reason);
-    } finally {
-      setBusy("");
-    }
+    const place = book?.issues.find((item) => item.id === issueId);
+    const local = (await listPending()).find((item) => item.issueId === issueId && item.side === "before");
+    const kept = await keepThenSend(file, { issueId, angleId, side: "after", level: place?.level || local?.level || level, area: place?.area || local?.area || area });
+    if (kept) setStep(cameraReturn);
   }
 
   async function swapAfter(targetIssue: string, leftId: string, rightId: string) {
@@ -386,17 +493,36 @@ export function PhotosScreen() {
   }
 
   function openPlace(issue: PhotoIssue) {
+    const local = pending.find((item) => item.issueId === issue.id && item.side === "before");
     const target = unshotAngles(issue)[0] ?? issue.angles.find((angle) => angle.beforeId);
-    if (!target) return;
+    const angle = target?.id || local?.angleId || "";
+    if (!angle) return;
     setIssueId(issue.id);
-    setAngleId(target.id);
+    setAngleId(angle);
     setLevel(issue.level);
     setArea(issue.area);
     setCameraReturn("places");
     setStep("camera");
   }
 
+  function openLocal(photo: PendingPhoto) {
+    setIssueId(photo.issueId);
+    setAngleId(photo.angleId);
+    setLevel(photo.level);
+    setArea(photo.area);
+    setCameraReturn("places");
+    setStep("camera");
+  }
+
   const current = book?.issues.find((item) => item.id === issueId) ?? null;
+  const jobPending = pending.filter((item) => job && item.jobId === job.jobId && item.business === job.business);
+  function ghostFor(nextIssue: string, nextAngle: string): string {
+    const angle = book?.issues.find((item) => item.id === nextIssue)?.angles.find((item) => item.id === nextAngle);
+    if (angle?.beforeId) return fileUrl(angle.beforeId);
+    const local = jobPending.find((item) => item.issueId === nextIssue && item.angleId === nextAngle && item.side === "before")
+      ?? jobPending.find((item) => item.issueId === nextIssue && item.side === "before");
+    return local?.url ?? "";
+  }
   const visible = book?.issues.filter((item) => (level === "All levels" || item.level === level) && (area === "All areas" || item.area === area)) ?? [];
   const filtered = (jobs ?? []).filter((item) => {
     const haystack = `${item.title} ${item.address}`.toLowerCase();
@@ -409,6 +535,7 @@ export function PhotosScreen() {
     <KeepPage>
     <Screen title="Photos" back={<a href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</a>}>
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
+      {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
       <ErrorBanner message={error} />
       {busy ? <p className="text-base">{busy}</p> : null}
       {step === "mode" ? (
@@ -483,6 +610,7 @@ export function PhotosScreen() {
       {step === "before" && book ? (
         <BeforeStep
           issues={book.issues.filter((item) => item.level === level && item.area === area)}
+          pending={jobPending.filter((item) => item.level === level && item.area === area)}
           current={current}
           busy={busy}
           onSelect={(id) => { setIssueId(id); setStep("after"); }}
@@ -494,6 +622,7 @@ export function PhotosScreen() {
       {step === "after" && book ? (
         <AfterStep
           issues={visible}
+          pending={jobPending}
           swap={swap}
           busy={busy}
           onShoot={(nextIssue, nextAngle) => { setIssueId(nextIssue); setAngleId(nextAngle); setCameraReturn("after"); setStep("camera"); }}
@@ -514,15 +643,17 @@ export function PhotosScreen() {
       {step === "places" && book ? (
         <PlacesStep
           issues={book.issues}
+          pending={jobPending}
           busy={busy}
           onOpen={openPlace}
+          onOpenLocal={openLocal}
           onCollage={(issue) => void makeCollage(issue)}
           onBefore={() => { setMode("before"); setStep("level"); }}
           onBack={() => setStep("job")}
         />
       ) : null}
-      {step === "camera" && current ? (
-        <GhostCamera beforeUrl={fileUrl(current.angles.find((angle) => angle.id === angleId)?.beforeId ?? "")} onCapture={(file) => void addAfter(file)} onClose={() => setStep(cameraReturn)} />
+      {step === "camera" && (current || ghostFor(issueId, angleId)) ? (
+        <GhostCamera beforeUrl={ghostFor(issueId, angleId)} onCapture={(file) => void addAfter(file)} onClose={() => setStep(cameraReturn)} />
       ) : null}
       {step === "collage" && collageUrl ? (
         <div className="flex flex-col gap-3">
@@ -559,21 +690,25 @@ function AreaFold({ title, open, onToggle, children }: { title: string; open: bo
 
 function PlacesStep({
   issues,
+  pending,
   busy,
   onOpen,
+  onOpenLocal,
   onCollage,
   onBefore,
   onBack,
 }: {
   issues: PhotoIssue[];
+  pending: ShownPhoto[];
   busy: string;
   onOpen: (issue: PhotoIssue) => void;
+  onOpenLocal: (photo: PendingPhoto) => void;
   onCollage: (issue: PhotoIssue) => void;
   onBefore: () => void;
   onBack: () => void;
 }) {
-  const places = issues.filter((issue) => issue.angles.some((angle) => angle.beforeId));
-  if (places.length === 0) {
+  const rows = afterLocations(issues, pending.filter((item) => item.side === "before"));
+  if (rows.length === 0) {
     return (
       <div className="flex flex-col gap-3">
         <p className="text-base">No before photos for this job yet.</p>
@@ -586,23 +721,29 @@ function PlacesStep({
     <div className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">Choose a location</h2>
       <ul className="flex flex-col gap-3">
-        {places.map((issue) => {
-          const pending = unshotAngles(issue)[0] ?? issue.angles.find((angle) => angle.beforeId);
-          const done = unshotAngles(issue).length === 0 && completePairs(issue).length > 0;
+        {rows.map((row) => {
+          const issue = row.issue;
+          const id = issue?.id ?? row.local?.issueId ?? "";
+          const local = pending.find((item) => item.issueId === id && item.side === "before");
+          const drive = issue ? (unshotAngles(issue)[0] ?? issue.angles.find((angle) => angle.beforeId)) : undefined;
+          const thumb = local ? local.url : drive?.beforeId ? fileUrl(drive.beforeId) : "";
+          const waiting = pending.some((item) => item.issueId === id);
+          const done = Boolean(issue && unshotAngles(issue).length === 0 && completePairs(issue).length > 0);
           return (
-            <li key={issue.id} className="flex flex-col gap-1">
-              <button type="button" onClick={() => onOpen(issue)} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border border-black px-3 py-2 text-left">
-                {pending?.beforeId ? (
+            <li key={id} className="flex flex-col gap-1">
+              <button type="button" onClick={() => (issue ? onOpen(issue) : local ? onOpenLocal(local) : undefined)} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border border-black px-3 py-2 text-left">
+                {thumb ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={fileUrl(pending.beforeId)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
+                  <img src={thumb} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
                 ) : null}
                 <span className="min-w-0">
-                  <span className="block text-base font-semibold">{issuePlace(issue)}</span>
-                  {issue.note ? <span className="block truncate text-sm">{issue.note}</span> : null}
+                  <span className="block text-base font-semibold">{issue ? issuePlace(issue) : row.local ? `${row.local.level} · ${row.local.area}` : ""}</span>
+                  {issue?.note ? <span className="block truncate text-sm">{issue.note}</span> : null}
                   <span className="block text-sm">{done ? "Done" : "After needed"}</span>
+                  <UploadLine waiting={waiting} uploaded={Boolean(issue?.angles.some((angle) => angle.beforeId || angle.afterId)) && !waiting} />
                 </span>
               </button>
-              {collageReady(issue) ? (
+              {issue && collageReady(issue) ? (
                 <JobsButton type="button" variant="text" disabled={Boolean(busy)} onClick={() => onCollage(issue)}>
                   {issue.collageId ? "Update collage" : "Make collage"}
                 </JobsButton>
@@ -616,8 +757,14 @@ function PlacesStep({
   );
 }
 
+function UploadLine({ waiting, uploaded }: { waiting: boolean; uploaded: boolean }) {
+  if (!waiting && !uploaded) return null;
+  return <span className="block text-sm">{waiting ? "Waiting to upload — still on this phone" : "Uploaded ✓"}</span>;
+}
+
 function BeforeStep({
   issues,
+  pending,
   current,
   busy,
   onSelect,
@@ -626,6 +773,7 @@ function BeforeStep({
   onBack,
 }: {
   issues: PhotoIssue[];
+  pending: ShownPhoto[];
   current: PhotoIssue | null;
   busy: string;
   onSelect: (id: string) => void;
@@ -633,31 +781,55 @@ function BeforeStep({
   onDone: () => void;
   onBack: () => void;
 }) {
-  const count = current?.angles.length ?? 0;
+  const saved = current?.angles.length ?? 0;
+  const localOnly = pending.filter((item) => item.side === "before" && item.issueId === current?.id && !current?.angles.some((angle) => angle.id === item.angleId));
+  const count = saved + localOnly.length;
   const full = count >= maxPhotoAngles;
+  const seenExtra = new Set<string>();
+  const extras = pending.filter((item) => {
+    if (item.side !== "before" || issues.some((issue) => issue.id === item.issueId) || seenExtra.has(item.issueId)) return false;
+    seenExtra.add(item.issueId);
+    return true;
+  });
   return (
     <div className="flex flex-col gap-3">
-      {issues.length > 0 ? <p className="text-base">Open an issue to add a missing photo, or take a new one.</p> : null}
+      {issues.length > 0 || extras.length > 0 ? <p className="text-base">Open an issue to add a missing photo, or take a new one.</p> : null}
       <ul className="flex flex-col gap-2">
         {issues.map((issue) => (
           <li key={issue.id}>
             <button type="button" onClick={() => onSelect(issue.id)} className="min-h-14 w-full rounded-2xl border border-black px-4 py-2 text-left">
               <span className="block text-sm font-semibold">{issuePlace(issue)}</span>
               <span className="block text-base">{issue.angles.length} photo{issue.angles.length === 1 ? "" : "s"}</span>
+              <UploadLine waiting={pending.some((item) => item.issueId === issue.id)} uploaded={issue.angles.some((angle) => angle.beforeId) && !pending.some((item) => item.issueId === issue.id)} />
+            </button>
+          </li>
+        ))}
+        {extras.map((item) => (
+          <li key={item.key}>
+            <button type="button" onClick={() => onSelect(item.issueId)} className="min-h-14 w-full rounded-2xl border border-black px-4 py-2 text-left">
+              <span className="block text-sm font-semibold">{item.level} · {item.area}</span>
+              <UploadLine waiting uploaded={false} />
             </button>
           </li>
         ))}
       </ul>
       {current ? <p className="text-sm font-semibold">{issuePlace(current)}</p> : null}
+      {current ? <UploadLine waiting={pending.some((item) => item.issueId === current.id)} uploaded={current.angles.some((angle) => angle.beforeId) && !pending.some((item) => item.issueId === current.id)} /> : null}
       {current && count > 0 ? (
         <div className="grid grid-cols-2 gap-2">
-          {current.angles.map((angle, index) => (
-            angle.beforeId ? (
+          {current.angles.map((angle, index) => {
+            const local = pending.find((item) => item.angleId === angle.id && item.side === "before");
+            const src = local ? local.url : angle.beforeId ? fileUrl(angle.beforeId) : "";
+            return src ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img key={angle.id} src={fileUrl(angle.beforeId)} alt={`Angle ${index + 1}`} className="aspect-square w-full rounded-xl object-cover" />
+              <img key={angle.id} src={src} alt={`Angle ${index + 1}`} className="aspect-square w-full rounded-xl object-cover" />
             ) : (
               <p key={angle.id} className="flex aspect-square items-center justify-center rounded-xl border-2 border-red-600 text-sm text-red-800">Before missing</p>
-            )
+            );
+          })}
+          {localOnly.map((item) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={item.key} src={item.url} alt="" className="aspect-square w-full rounded-xl object-cover" />
           ))}
         </div>
       ) : null}
@@ -696,6 +868,7 @@ function FilePick({ label, library, disabled, camera = true, onFile }: { label: 
 
 function AfterStep({
   issues,
+  pending,
   swap,
   busy,
   onShoot,
@@ -706,6 +879,7 @@ function AfterStep({
   onBack,
 }: {
   issues: PhotoIssue[];
+  pending: ShownPhoto[];
   swap: string;
   busy: string;
   onShoot: (issueId: string, angleId: string) => void;
@@ -722,16 +896,20 @@ function AfterStep({
       {issues.map((issue) => (
         <section key={issue.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
           <h2 className="text-lg font-semibold">{issuePlace(issue)}</h2>
+          <UploadLine waiting={pending.some((item) => item.issueId === issue.id)} uploaded={issue.angles.some((angle) => angle.beforeId || angle.afterId) && !pending.some((item) => item.issueId === issue.id)} />
           <label className="text-base">
             Note
             <input defaultValue={issue.note} onBlur={(event) => onNote(issue.id, event.target.value)} className={`${fieldClass} mt-2`} placeholder="Optional note" />
           </label>
           <div className="grid grid-cols-2 gap-2">
-            {issue.angles.map((angle, index) => (
+            {issue.angles.map((angle, index) => {
+              const localBefore = pending.find((item) => item.angleId === angle.id && item.side === "before");
+              const beforeSrc = localBefore ? localBefore.url : angle.beforeId ? fileUrl(angle.beforeId) : "";
+              return (
               <div key={angle.id} className={!angle.beforeId || !angle.afterId ? "rounded-xl border-2 border-red-600 p-1" : ""}>
-                {angle.beforeId ? (
+                {beforeSrc ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={fileUrl(angle.beforeId)} alt={`Before angle ${index + 1}`} className="aspect-square w-full rounded-lg object-cover" />
+                  <img src={beforeSrc} alt={`Before angle ${index + 1}`} className="aspect-square w-full rounded-lg object-cover" />
                 ) : <p className="text-sm text-red-800">Before missing</p>}
                 <FilePick label={angle.beforeId ? "Replace before" : "Add Before"} library="Choose from library" disabled={Boolean(busy)} onFile={(file) => onPhoto(issue.id, angle.id, "before", file)} />
                 {angle.afterId ? (
@@ -740,10 +918,11 @@ function AfterStep({
                     <img src={fileUrl(angle.afterId)} alt={`After angle ${index + 1}`} className="aspect-square w-full rounded-lg object-cover" />
                   </button>
                 ) : <p className="mt-1 text-sm text-red-800">After missing</p>}
-                {!angle.afterId && angle.beforeId ? <JobsButton type="button" variant="outline" onClick={() => onShoot(issue.id, angle.id)}>Add After</JobsButton> : null}
+                {!angle.afterId && (angle.beforeId || localBefore) ? <JobsButton type="button" variant="outline" onClick={() => onShoot(issue.id, angle.id)}>Add After</JobsButton> : null}
                 <FilePick label={angle.afterId ? "Replace after" : "Add After"} library="Choose from library" camera={!angle.beforeId || Boolean(angle.afterId)} disabled={Boolean(busy)} onFile={(file) => onPhoto(issue.id, angle.id, "after", file)} />
               </div>
-            ))}
+              );
+            })}
           </div>
           {issue.angles.length < maxPhotoAngles ? (
             <FilePick label="Add another angle" library="Choose from library" disabled={Boolean(busy)} onFile={(file) => onPhoto(issue.id, "", "before", file)} />
