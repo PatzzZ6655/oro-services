@@ -141,6 +141,24 @@ function multipart(metadata: unknown, media: Uint8Array, mime: string): { body: 
   return { body, contentType: `multipart/related; boundary=${boundary}` };
 }
 
+async function findClientFile(token: string, folderId: string, clientId: string, call: FetchLike): Promise<string | null> {
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(clientId)) return null;
+  const params = new URLSearchParams({
+    q: [
+      "trashed = false",
+      `'${escapeDriveQuery(folderId)}' in parents`,
+      `appProperties has { key='oroClientId' and value='${escapeDriveQuery(clientId)}' }`,
+    ].join(" and "),
+    pageSize: "1",
+    fields: "files(id)",
+    spaces: "drive",
+  });
+  const response = await driveFetch(token, `${FILES_URL}?${params}`, undefined, call);
+  if (!response.ok) throw new Error("The photo could not be saved.");
+  const json = (await response.json()) as { files?: { id?: string }[] };
+  return json.files?.[0]?.id ?? null;
+}
+
 async function uploadBytes(
   token: string,
   parentId: string,
@@ -148,8 +166,11 @@ async function uploadBytes(
   mime: string,
   bytes: Uint8Array,
   call: FetchLike,
+  clientId = "",
 ): Promise<string> {
-  const payload = multipart({ name, mimeType: mime, parents: [parentId], appProperties: { oroApp: photoApp, oroKind: "before-after" } }, bytes, mime);
+  const appProperties: Record<string, string> = { oroApp: photoApp, oroKind: "before-after" };
+  if (clientId) appProperties.oroClientId = clientId;
+  const payload = multipart({ name, mimeType: mime, parents: [parentId], appProperties }, bytes, mime);
   const response = await driveFetch(token, `${UPLOAD_URL}?uploadType=multipart&fields=id`, {
     method: "POST",
     headers: { "Content-Type": payload.contentType },
@@ -218,14 +239,16 @@ export async function savePhotoBook(book: PhotoBook, fetchImpl?: FetchLike): Pro
 
 export async function storePhotoBytes(
   book: PhotoBook,
-  input: { issueId: string; angleId: string; side: "before" | "after" | "collage"; bytes: Uint8Array; name: string },
+  input: { issueId: string; angleId: string; side: "before" | "after" | "collage"; bytes: Uint8Array; name: string; clientId?: string },
   fetchImpl?: FetchLike,
 ): Promise<PhotoBook> {
   if (!photoDriveConfigured()) throw new Error("Google Drive isn't connected.");
   const call = fetchImpl ?? globalThis.fetch;
   const token = await accessToken(call);
   const folderId = await jobFolder(token, book.jobId, book.title, call);
-  const fileId = await uploadBytes(token, folderId, input.name, "image/jpeg", input.bytes, call);
+  const clientId = input.clientId ?? "";
+  const existing = clientId ? await findClientFile(token, folderId, clientId, call) : null;
+  const fileId = existing ?? (await uploadBytes(token, folderId, input.name, "image/jpeg", input.bytes, call, clientId));
   const next = attachPhotoFile(book, { ...input, fileId });
   if ("error" in next) throw new Error(next.error);
   await writeBookFile(token, folderId, next, call);

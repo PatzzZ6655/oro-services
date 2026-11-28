@@ -49,8 +49,10 @@ export async function POST(request: Request) {
     const found = issue.angles.findIndex((angle) => angle.id === angleId);
     const takenField = form.get("taken");
     const taken = typeof takenField === "string" && /^\d{4}-\d{2}-\d{2}-\d{4}$/.test(takenField) ? takenField : "";
+    const clientField = form.get("clientId");
+    const clientId = typeof clientField === "string" && /^[A-Za-z0-9-]{8,80}$/.test(clientField) ? clientField : "";
     const name = photoFileName(issue.level, issue.area, side, found >= 0 ? found : issue.angles.length, taken);
-    const next = await storePhotoBytes({ ...book, title: title || book.title }, { issueId, angleId, side, bytes, name });
+    const next = await storePhotoBytes({ ...book, title: title || book.title }, { issueId, angleId, side, bytes, name, clientId });
     return jobsJson({ ok: true, book: next });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The photo could not be saved.";

@@ -248,6 +248,7 @@ export function addPhotoIssue(book: PhotoBook, level: string, area: string, note
   if (!place || detailPresets.has(place)) return { error: "Choose an area." };
   const cleaned = note.replace(/\s+/g, " ").trim().slice(0, 140);
   if (!idPattern.test(id)) return { error: "That issue could not be saved." };
+  if (book.issues.some((item) => item.id === id)) return book;
   return { ...book, issues: [...book.issues, { id, level, area: place, note: cleaned, angles: [], collageId: "" }] };
 }
 

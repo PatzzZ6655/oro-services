@@ -58,8 +58,10 @@ export async function POST(request: Request) {
     const id = typeof body?.id === "string" ? body.id : "";
     try {
       const current = await loadPhotoBook(business, jobId, title);
-      const next = addPhotoIssue({ ...current, title: title || current.title }, level, area, note, id);
+      const draft = { ...current, title: title || current.title };
+      const next = addPhotoIssue(draft, level, area, note, id);
       if ("error" in next) return jobsJson({ ok: false, message: next.error }, 400);
+      if (next === draft) return jobsJson({ ok: true, book: current });
       await savePhotoBook(next);
       return jobsJson({ ok: true, book: next });
     } catch (error) {
