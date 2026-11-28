@@ -23,9 +23,12 @@ async function Hub() {
     <PortalFrame email={user.email} name={user.name}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold text-brand-navy">Staff portal</h1>
-        <div className="flex shrink-0 items-center gap-4">
+        <div className="flex shrink-0 items-center gap-4 whitespace-nowrap">
           <Link href="/internal/sms-reply" className="text-sm font-semibold text-brand-navy underline">
             SMS reply
+          </Link>
+          <Link href="/jobs/photos" className="text-sm font-semibold text-brand-navy underline">
+            Photos
           </Link>
           <Link href="/internal/jobs" className="text-sm font-semibold text-brand-navy underline">
             Jobs

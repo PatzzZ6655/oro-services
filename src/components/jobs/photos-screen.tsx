@@ -22,6 +22,7 @@ import {
   recentCustomAreas,
   rememberChoice,
   resolveArea,
+  unshotAngles,
   type PhotoBook,
   type PhotoIssue,
 } from "@/lib/jobs-app/photo-book";
@@ -29,7 +30,7 @@ import { businessLabel, type Business } from "@/lib/jobs-app/types";
 
 type ListedJob = { business: Business; jobId: string; title: string; address: string; status: string };
 type Mode = "before" | "after";
-type Step = "mode" | "job" | "level" | "area" | "before" | "after" | "camera" | "collage";
+type Step = "mode" | "job" | "level" | "area" | "before" | "after" | "places" | "camera" | "collage";
 
 const recentKey = "oro.photos.areas";
 const levelKey = "oro.photos.level";
@@ -80,6 +81,7 @@ export function PhotosScreen() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [openSection, setOpenSection] = useState<AreaSection>("");
+  const [cameraReturn, setCameraReturn] = useState<Step>("after");
   const restored = useRef(false);
 
   useEffect(() => {
@@ -97,9 +99,9 @@ export function PhotosScreen() {
 
   useEffect(() => {
     if (!job) return;
-    const savedStep = step === "camera" || step === "collage" ? "after" : step;
+    const savedStep = step === "camera" ? cameraReturn : step === "collage" && mode === "after" ? "places" : step === "collage" ? "after" : step;
     localStorage.setItem(progressKey, JSON.stringify({ mode, step: savedStep, job, level, area, issueId }));
-  }, [job, mode, step, level, area, issueId]);
+  }, [job, mode, step, level, area, issueId, cameraReturn]);
 
   useEffect(() => {
     if (!jobs || restored.current) return;
@@ -136,7 +138,7 @@ export function PhotosScreen() {
       setLevel(nextLevel);
       setArea(nextArea);
       setIssueId(nextIssue);
-      setStep(nextStep === "camera" || nextStep === "collage" ? "after" : nextStep);
+      setStep(landingStep(nextMode, nextStep));
       setOpenSection(initialAreaSection(nextLevel));
     } catch (reason) {
       fail(reason);
@@ -160,7 +162,7 @@ export function PhotosScreen() {
       setLastLevel(localStorage.getItem(levelKey) ?? "");
       setJob(next);
       setBook(data.book);
-      setStep("level");
+      setStep(mode === "after" ? "places" : "level");
     } catch (reason) {
       fail(reason);
     } finally {
@@ -300,7 +302,7 @@ export function PhotosScreen() {
     setError("");
     try {
       await upload(file, "after", issueId, angleId);
-      setStep("after");
+      setStep(cameraReturn);
     } catch (reason) {
       fail(reason);
     } finally {
@@ -381,6 +383,17 @@ export function PhotosScreen() {
     } finally {
       setBusy("");
     }
+  }
+
+  function openPlace(issue: PhotoIssue) {
+    const target = unshotAngles(issue)[0] ?? issue.angles.find((angle) => angle.beforeId);
+    if (!target) return;
+    setIssueId(issue.id);
+    setAngleId(target.id);
+    setLevel(issue.level);
+    setArea(issue.area);
+    setCameraReturn("places");
+    setStep("camera");
   }
 
   const current = book?.issues.find((item) => item.id === issueId) ?? null;
@@ -483,7 +496,7 @@ export function PhotosScreen() {
           issues={visible}
           swap={swap}
           busy={busy}
-          onShoot={(nextIssue, nextAngle) => { setIssueId(nextIssue); setAngleId(nextAngle); setStep("camera"); }}
+          onShoot={(nextIssue, nextAngle) => { setIssueId(nextIssue); setAngleId(nextAngle); setCameraReturn("after"); setStep("camera"); }}
           onSwap={(nextIssue, nextAngle) => {
             if (issueId !== nextIssue || !swap || swap === nextAngle) {
               setIssueId(nextIssue);
@@ -498,8 +511,18 @@ export function PhotosScreen() {
           onBack={() => setStep("area")}
         />
       ) : null}
+      {step === "places" && book ? (
+        <PlacesStep
+          issues={book.issues}
+          busy={busy}
+          onOpen={openPlace}
+          onCollage={(issue) => void makeCollage(issue)}
+          onBefore={() => { setMode("before"); setStep("level"); }}
+          onBack={() => setStep("job")}
+        />
+      ) : null}
       {step === "camera" && current ? (
-        <GhostCamera beforeUrl={fileUrl(current.angles.find((angle) => angle.id === angleId)?.beforeId ?? "")} onCapture={(file) => void addAfter(file)} onClose={() => setStep("after")} />
+        <GhostCamera beforeUrl={fileUrl(current.angles.find((angle) => angle.id === angleId)?.beforeId ?? "")} onCapture={(file) => void addAfter(file)} onClose={() => setStep(cameraReturn)} />
       ) : null}
       {step === "collage" && collageUrl ? (
         <div className="flex flex-col gap-3">
@@ -507,13 +530,19 @@ export function PhotosScreen() {
           <img src={collageUrl} alt="Before and after collage" className="w-full rounded-2xl border border-black" />
           <a href={collageUrl} download="before-after.jpg" className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold">Download</a>
           <JobsButton type="button" onClick={() => { setIssueId(""); setArea(""); setDetailFor(""); setMode("before"); setOpenSection(initialAreaSection(level)); setStep("area"); }}>Next issue</JobsButton>
-          <JobsButton type="button" variant="outline" onClick={() => setStep("after")}>Back to issues</JobsButton>
+          <JobsButton type="button" variant="outline" onClick={() => setStep(mode === "after" ? "places" : "after")}>Back to issues</JobsButton>
           <a href="/jobs" className="flex min-h-14 items-center justify-center text-lg font-semibold underline">Back to jobs</a>
         </div>
       ) : null}
     </Screen>
     </KeepPage>
   );
+}
+
+function landingStep(nextMode: Mode, nextStep: Step): Step {
+  if (nextMode === "after" && (nextStep === "level" || nextStep === "area" || nextStep === "camera" || nextStep === "collage")) return "places";
+  if (nextStep === "camera" || nextStep === "collage") return "after";
+  return nextStep;
 }
 
 function AreaFold({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: ReactNode }) {
@@ -525,6 +554,65 @@ function AreaFold({ title, open, onToggle, children }: { title: string; open: bo
       </button>
       {open ? <div className="flex flex-col gap-3 px-3 pb-3">{children}</div> : null}
     </section>
+  );
+}
+
+function PlacesStep({
+  issues,
+  busy,
+  onOpen,
+  onCollage,
+  onBefore,
+  onBack,
+}: {
+  issues: PhotoIssue[];
+  busy: string;
+  onOpen: (issue: PhotoIssue) => void;
+  onCollage: (issue: PhotoIssue) => void;
+  onBefore: () => void;
+  onBack: () => void;
+}) {
+  const places = issues.filter((issue) => issue.angles.some((angle) => angle.beforeId));
+  if (places.length === 0) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-base">No before photos for this job yet.</p>
+        <JobsButton type="button" onClick={onBefore}>Go to Before</JobsButton>
+        <JobsButton type="button" variant="outline" onClick={onBack}>Back</JobsButton>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <h2 className="text-lg font-semibold">Choose a location</h2>
+      <ul className="flex flex-col gap-3">
+        {places.map((issue) => {
+          const pending = unshotAngles(issue)[0] ?? issue.angles.find((angle) => angle.beforeId);
+          const done = unshotAngles(issue).length === 0 && completePairs(issue).length > 0;
+          return (
+            <li key={issue.id} className="flex flex-col gap-1">
+              <button type="button" onClick={() => onOpen(issue)} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border border-black px-3 py-2 text-left">
+                {pending?.beforeId ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={fileUrl(pending.beforeId)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
+                ) : null}
+                <span className="min-w-0">
+                  <span className="block text-base font-semibold">{issuePlace(issue)}</span>
+                  {issue.note ? <span className="block truncate text-sm">{issue.note}</span> : null}
+                  <span className="block text-sm">{done ? "Done" : "After needed"}</span>
+                </span>
+              </button>
+              {collageReady(issue) ? (
+                <JobsButton type="button" variant="text" disabled={Boolean(busy)} onClick={() => onCollage(issue)}>
+                  {issue.collageId ? "Update collage" : "Make collage"}
+                </JobsButton>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <JobsButton type="button" variant="outline" onClick={onBack}>Back</JobsButton>
+    </div>
   );
 }
 

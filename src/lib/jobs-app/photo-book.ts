@@ -324,7 +324,8 @@ export function collageLayout(rowCount: number): { width: number; height: number
   const rows = Math.max(1, Math.min(maxPhotoAngles, rowCount));
   const width = 1080;
   const pad = 28;
-  const logo = { x: (width - 280) / 2, y: pad, width: 280, height: 84 };
+  // Half the old 280×84 banner, sitting in the top-left corner above the photos.
+  const logo = { x: pad, y: pad, width: 140, height: 42 };
   const labelHeight = 40;
   const cellWidth = (width - pad * 3) / 2;
   const cellHeight = Math.round(cellWidth * 0.75);
