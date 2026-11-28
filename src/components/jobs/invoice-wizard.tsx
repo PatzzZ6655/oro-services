@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
   amountLayoutLabel,
@@ -51,6 +52,7 @@ type DraftBody = {
     missing: string[];
     questions: string[];
   };
+  suggestions?: string[];
 };
 
 type CreatedBody = {
@@ -92,6 +94,8 @@ type Saved = {
   scopeArea: string;
   depositObjective: string;
   conditions: { text: string; on: boolean }[];
+  suggestions: string[];
+  rounds: number;
   docUrl: string;
   notionUrl: string;
   createdMessage: string;
@@ -127,6 +131,8 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     scopeArea: "",
     depositObjective: "",
     conditions: [],
+    suggestions: [],
+    rounds: 0,
     docUrl: "",
     notionUrl: "",
     createdMessage: "",
@@ -152,6 +158,8 @@ function readSaved(jobId: string, clientName: string, address: string): Saved {
       qaBox: isQaChoice(value.qaBox) ? value.qaBox : "keep",
       amountLayout: isAmountLayout(value.amountLayout) ? value.amountLayout : "combined",
       conditions: Array.isArray(value.conditions) ? value.conditions.slice(0, 12) : [],
+      suggestions: Array.isArray(value.suggestions) ? value.suggestions.filter((item) => typeof item === "string").slice(0, 8) : [],
+      rounds: typeof value.rounds === "number" ? value.rounds : 0,
       clauses: Array.isArray(value.clauses) ? value.clauses.slice(0, 12) : [],
       missing: Array.isArray(value.missing) ? value.missing.slice(0, 12) : [],
       questions: Array.isArray(value.questions) ? value.questions.slice(0, 12) : [],
@@ -237,10 +245,6 @@ export function InvoiceWizard({
 
   async function draft() {
     if (pending.current) return;
-    if (!form.dictation.trim()) {
-      setError("Say what the invoice should cover.");
-      return;
-    }
     pending.current = true;
     setBusy("Drafting the invoice");
     setError("");
@@ -269,6 +273,7 @@ export function InvoiceWizard({
         scopeArea: draftBody.scopeArea,
         depositObjective: draftBody.depositObjective,
         conditions: draftBody.conditions.map((text) => ({ text, on: true })),
+        suggestions: result.suggestions ?? [],
       });
     } catch (reason) {
       fail(reason);
@@ -330,6 +335,38 @@ export function InvoiceWizard({
         return;
       }
       setError("The document is still generating. Tap Generate Word (Draft) again.");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      pending.current = false;
+      setBusy("");
+    }
+  }
+
+  async function revise(message: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy("Rewriting");
+    setError("");
+    try {
+      const result = await postJobs<{ draft: { primaryObjective: string; tasks: InvoiceTask[]; recommendation: string; notesText: string } }>("/jobs/api/invoice", {
+        mode: "invoiceRevise",
+        business,
+        type: form.invoiceType,
+        jobId,
+        message,
+        primaryObjective: form.primaryObjective,
+        tasks: form.tasks,
+        recommendation: form.recommendation,
+        notesText: form.notesText,
+      });
+      patch({
+        primaryObjective: result.draft.primaryObjective,
+        tasks: result.draft.tasks.length > 0 ? result.draft.tasks : form.tasks,
+        recommendation: result.draft.recommendation,
+        notesText: result.draft.notesText,
+        rounds: form.rounds + 1,
+      });
     } catch (reason) {
       fail(reason);
     } finally {
@@ -453,6 +490,16 @@ export function InvoiceWizard({
               <option value="keep">Keep</option>
             </select>
           </label>
+          {form.suggestions.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-lg font-semibold">Suggested additions</p>
+              {form.suggestions.map((item) => (
+                <button key={item} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => addClause(item)}>
+                  {item}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {form.clauses.length > 0 ? (
             <div className="flex flex-col gap-2">
               {form.clauses.map((clause) => (
@@ -537,8 +584,9 @@ export function InvoiceWizard({
               ))}
             </div>
           ) : null}
+          <ReviseBox busy={busy !== ""} rounds={form.rounds} onRevise={(message) => void revise(message)} />
           <JobsButton type="button" onClick={generate} disabled={busy !== ""}>
-            Generate Word (Draft)
+            Create
           </JobsButton>
         </div>
       ) : null}

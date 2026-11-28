@@ -1,0 +1,185 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { ReviseBox } from "@/components/jobs/revise-box";
+import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import type { QuoteSections } from "@/lib/jobs-app/draft-copy";
+import type { Business } from "@/lib/jobs-app/types";
+
+type Kind = "rough" | "inspection";
+type Pricing = "one" | "two";
+
+const empty = (): QuoteSections => ({
+  serviceOverview: "",
+  workItems: [
+    { title: "", desc: "" },
+    { title: "", desc: "" },
+    { title: "", desc: "" },
+  ],
+  materials: "",
+  notes: ["", "", ""],
+});
+
+export function QuoteWizard({ business, jobId, title, address, customer }: { business: Business; jobId: string; title: string; address: string; customer: string }) {
+  const router = useRouter();
+  const [kind, setKind] = useState<Kind>("rough");
+  const [pricing, setPricing] = useState<Pricing>("one");
+  const [brief, setBrief] = useState("");
+  const [sections, setSections] = useState<QuoteSections>(empty);
+  const [step, setStep] = useState<"ask" | "edit" | "ready">("ask");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [rounds, setRounds] = useState(0);
+  const [docUrl, setDocUrl] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  function fail(reason: unknown) {
+    if (reason instanceof JobsClientError && reason.status === 401) {
+      router.push("/jobs/login");
+      return;
+    }
+    setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
+  }
+
+  async function draft() {
+    setBusy("Drafting the quote");
+    setError("");
+    try {
+      const result = await postJobs<{ sections: QuoteSections; suggestions?: string[] }>("/jobs/api/quote", {
+        mode: "quoteDraft",
+        business,
+        jobId,
+        title,
+        kind,
+        pricing,
+        brief,
+      });
+      setSections(result.sections);
+      setSuggestions(result.suggestions ?? []);
+      setStep("edit");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function revise(note: string) {
+    setBusy("Rewriting");
+    setError("");
+    try {
+      const result = await postJobs<{ sections: QuoteSections }>("/jobs/api/quote", {
+        mode: "quoteRevise",
+        business,
+        jobId,
+        message: note,
+        sections,
+      });
+      setSections(result.sections);
+      setRounds((count) => count + 1);
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function create() {
+    setBusy("Creating the quote");
+    setError("");
+    try {
+      const result = await postJobs<{ status: string; docUrl: string; message: string }>("/jobs/api/quote", {
+        mode: "quoteCreate",
+        business,
+        jobId,
+        title,
+        address,
+        customer,
+        pricing,
+        sections,
+      });
+      setDocUrl(result.docUrl);
+      setMessage(result.message);
+      setStep("ready");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function setItem(index: number, field: "title" | "desc", value: string) {
+    setSections((current) => ({
+      ...current,
+      workItems: current.workItems.map((item, itemIndex) => (itemIndex === index ? { ...item, [field]: value } : item)),
+    }));
+  }
+
+  return (
+    <Screen title="Quote" back={<a href={`/jobs/job/${jobId}?business=${business}`} className="min-h-11 text-base font-semibold underline">Job</a>}>
+      {busy ? <Spinner label={busy} /> : null}
+      {error ? <Alert>{error}</Alert> : null}
+      {step === "ask" && !busy ? (
+        <div className="flex flex-col gap-3">
+          <p className="text-base">{title || address}</p>
+          <JobsButton type="button" variant={kind === "rough" ? "solid" : "outline"} onClick={() => setKind("rough")}>Rough quote</JobsButton>
+          <JobsButton type="button" variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
+          <JobsButton type="button" variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
+          <JobsButton type="button" variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
+          <label className="flex flex-col gap-2 text-base">
+            Notes
+            <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, or what you saw on site" />
+          </label>
+          <JobsButton type="button" onClick={() => void draft()}>Draft with AI</JobsButton>
+        </div>
+      ) : null}
+      {step === "edit" && !busy ? (
+        <div className="flex flex-col gap-4">
+          <label className="flex flex-col gap-2 text-base">
+            Service overview
+            <textarea value={sections.serviceOverview} onChange={(event) => setSections({ ...sections, serviceOverview: event.target.value })} rows={4} className={`${fieldClass} py-3`} />
+          </label>
+          {sections.workItems.map((item, index) => (
+            <div key={index} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
+              <p className="text-base font-semibold">Work item {index + 1}</p>
+              <input value={item.title} onChange={(event) => setItem(index, "title", event.target.value)} placeholder="Title" className={fieldClass} />
+              <textarea value={item.desc} onChange={(event) => setItem(index, "desc", event.target.value)} rows={3} className={`${fieldClass} py-3`} />
+            </div>
+          ))}
+          <label className="flex flex-col gap-2 text-base">
+            Main materials
+            <textarea value={sections.materials} onChange={(event) => setSections({ ...sections, materials: event.target.value })} rows={2} className={`${fieldClass} py-3`} />
+          </label>
+          {sections.notes.map((note, index) => (
+            <label key={index} className="flex flex-col gap-2 text-base">
+              Note {index + 1}
+              <textarea value={note} onChange={(event) => setSections({ ...sections, notes: sections.notes.map((row, item) => (item === index ? event.target.value : row)) })} rows={2} className={`${fieldClass} py-3`} />
+            </label>
+          ))}
+          {suggestions.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-lg font-semibold">Suggested additions</p>
+              {suggestions.map((item) => (
+                <button key={item} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => setSections({ ...sections, notes: [item, sections.notes[1] ?? "", sections.notes[2] ?? ""] })}>
+                  {item}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <p className="text-sm">Amounts, rates, and hours stay blank.</p>
+          <ReviseBox busy={false} rounds={rounds} onRevise={(note) => void revise(note)} />
+          <JobsButton type="button" onClick={() => void create()}>Create</JobsButton>
+        </div>
+      ) : null}
+      {step === "ready" && !busy ? (
+        <div className="flex flex-col gap-4">
+          <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
+          {docUrl ? <JobsLink href={docUrl} variant="outline">Open doc</JobsLink> : null}
+        </div>
+      ) : null}
+    </Screen>
+  );
+}

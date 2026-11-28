@@ -73,6 +73,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
+      <JobsButton type="button" variant="outline" onClick={() => { window.location.href = `/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}`; }}>
+        Create Quote draft
+      </JobsButton>
       {guide ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">{guide.text}</p>

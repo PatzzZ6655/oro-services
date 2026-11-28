@@ -358,7 +358,7 @@ test("a tax invoice uses the new-job webhook and never sends the secret to the p
     assert.equal(page.includes("patch({ address"), false);
     assert.match(page, /invoiceNumberToShow\(context\.existingInvoice\?\.number/);
     assert.match(page, /Invoice number/);
-    assert.match(page, /Generate Word \(Draft\)/);
+    assert.match(page, />\s*Create\s*</);
     assert.equal(page.includes("Finish: PDF to Recently"), false);
     assert.equal(page.includes("invoiceFinish"), false);
     assert.match(page, /status === "pending"/);
