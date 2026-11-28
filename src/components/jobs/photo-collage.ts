@@ -28,6 +28,8 @@ export async function renderCollage(rows: { before: Blob; after: Blob }[], logoU
   if (!context) throw new Error("The collage could not be made.");
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, layout.width, layout.height);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
   const logoResponse = await fetch(logoUrl);
   if (!logoResponse.ok) throw new Error("The company logo could not be loaded.");
   const logo = await createImageBitmap(await logoResponse.blob());

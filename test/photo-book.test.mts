@@ -82,6 +82,10 @@ test("an issue keeps at most four angles and flags an unshot after", () => {
   assert.equal(photoFileName("First Floor (Upstairs)", "Ensuite", "collage", 0), "First Floor (Upstairs) Ensuite collage.jpg");
   const layout = collageLayout(2);
   assert.deepEqual(layout.cells.map((cell) => cell.label), ["BEFORE", "AFTER", "BEFORE", "AFTER"]);
+  assert.equal(layout.logo.width, 140);
+  assert.equal(layout.logo.height, 42);
+  assert.equal(layout.logo.x, 28);
+  assert.equal(layout.cells.every((cell) => cell.y >= layout.logo.y + layout.logo.height), true);
   assert.equal(JSON.stringify(layout).includes("Test Street"), false);
 });
 
@@ -142,6 +146,16 @@ test("the photos page is its own installable app and the camera policy is scoped
   assert.match(screen, /Next issue/);
   assert.match(screen, /Choose from library/);
   assert.match(screen, /Add Before/);
+  assert.match(screen, /mode === "after" \? "places" : "level"/);
+  assert.match(screen, /No before photos for this job yet/);
+  assert.match(screen, /Go to Before/);
+  assert.match(screen, /Choose a location/);
+  const hub = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", import.meta.url), "utf8");
+  const sms = hub.indexOf('href="/internal/sms-reply"');
+  const photos = hub.indexOf('href="/jobs/photos"');
+  const jobsLink = hub.indexOf('href="/internal/jobs"');
+  assert.equal(sms >= 0 && photos > sms && jobsLink > photos, true);
+  assert.match(hub, />\s*Photos\s*</);
   assert.equal(screen.includes("Short note for this issue"), false);
   assert.equal(collage.includes("issuePlace"), false);
   assert.equal(collage.includes("level"), false);
