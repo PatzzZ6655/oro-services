@@ -289,7 +289,12 @@ export function PhotosScreen() {
       const saved = JSON.parse(raw) as { mode?: Mode; step?: Step; job?: ListedJob; level?: string; area?: string; issueId?: string };
       const match = jobs.find((item) => item.jobId === saved.job?.jobId && item.business === saved.job?.business);
       if (!match || !saved.step || saved.step === "mode" || saved.step === "job") return;
-      queueMicrotask(() => void resume(match, saved.mode === "after" ? "after" : "before", saved.step, saved.level ?? "", saved.area ?? "", saved.issueId ?? ""));
+      const savedStep = saved.step;
+      const savedMode = saved.mode === "after" ? "after" : "before";
+      const savedLevel = saved.level ?? "";
+      const savedArea = saved.area ?? "";
+      const savedIssue = saved.issueId ?? "";
+      queueMicrotask(() => void resume(match, savedMode, savedStep, savedLevel, savedArea, savedIssue));
     } catch {
       localStorage.removeItem(progressKey);
     }
