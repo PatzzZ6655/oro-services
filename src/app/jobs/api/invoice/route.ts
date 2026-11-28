@@ -1,5 +1,9 @@
 import { isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
+import { reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
+import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
+import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
 
@@ -49,8 +53,35 @@ export async function POST(request: Request) {
     return jobsJson(result.body, result.status);
   }
   if (mode === "invoiceDraft") {
-    const result = await invoiceDraft({ business, type, jobId, dictation: typeof input.dictation === "string" ? input.dictation : "" });
-    return jobsJson(result.body, result.status);
+    const spoken = typeof input.dictation === "string" ? input.dictation : "";
+    const title = typeof input.title === "string" ? input.title : "";
+    const facts = await loadJobPhotoFacts(business, jobId, title);
+    const clauses = await notionWordingLibrary().clauses(business);
+    const dictation = [spoken, photoFactsText(facts)].filter(Boolean).join("\n\n");
+    const result = await invoiceDraft({ business, type, jobId, dictation });
+    if (!result.body.ok) return jobsJson(result.body, result.status);
+    const nextTasks = attachPhotoFacts(result.body.draft.tasks, facts);
+    const current = [result.body.draft.primaryObjective, ...nextTasks.map((task) => `${task.label} ${task.text}`), result.body.draft.notesText].join("\n");
+    return jobsJson({ ...result.body, draft: { ...result.body.draft, tasks: nextTasks }, suggestions: suggestAdditions(current, clauses) }, result.status);
+  }
+  if (mode === "invoiceRevise") {
+    const instruction = typeof input.message === "string" ? input.message.trim() : "";
+    if (!instruction) return jobsJson({ ok: false, error: "bad_request", message: "Say what to change." }, 400);
+    const current: DraftSections = {
+      primaryObjective: typeof input.primaryObjective === "string" ? input.primaryObjective : "",
+      tasks: tasks(input.tasks),
+      recommendation: typeof input.recommendation === "string" ? input.recommendation : "",
+      notesText: typeof input.notesText === "string" ? input.notesText : "",
+    };
+    try {
+      const library = notionWordingLibrary();
+      const [examples, clauses] = await Promise.all([library.examples(business), library.clauses(business)]);
+      const next = await reviseInvoiceSections(current, instruction, libraryPrompt(examples, clauses));
+      return jobsJson({ ok: true, mode: "invoiceRevise", draft: next });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The draft could not be rewritten.";
+      return jobsJson({ ok: false, error: "upstream", message }, 502);
+    }
   }
   if (mode === "invoiceCreate") {
     const result = await invoiceCreate({

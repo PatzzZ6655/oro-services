@@ -667,6 +667,7 @@ export function PhotosScreen() {
           <a href={collageUrl} download="before-after.jpg" className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold">Download</a>
           <JobsButton type="button" onClick={() => { setIssueId(""); setArea(""); setDetailFor(""); setMode("before"); setOpenSection(initialAreaSection(level)); setStep("area"); }}>Next issue</JobsButton>
           <JobsButton type="button" variant="outline" onClick={() => setStep(mode === "after" ? "places" : "after")}>Back to issues</JobsButton>
+          {job ? <a href={`/jobs/job/${job.jobId}/quote?business=${job.business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}`} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold">Create Quote draft</a> : null}
           <a href="/jobs" className="flex min-h-14 items-center justify-center text-lg font-semibold underline">Back to jobs</a>
         </div>
       ) : null}
