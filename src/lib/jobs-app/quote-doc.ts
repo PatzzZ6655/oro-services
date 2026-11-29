@@ -231,6 +231,47 @@ export function emptyBulletRequests(doc: unknown): QuoteBulletRequest[] {
   return requests.sort((left, right) => requestStart(right) - requestStart(left));
 }
 
+const pricingEstimate = /pricing is provided as an estimate/i;
+const pricingMaterials = /time-and-materials rate/i;
+
+/**
+ * The one-price template stores two pricing paragraphs with the same opening.
+ * Neither is a placeholder. Keep the estimate and delete the time-and-materials copy.
+ */
+export function duplicatePricingRequests(doc: unknown): QuoteBulletRequest[] {
+  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
+  const hits: { startIndex: number; endIndex: number; keepTrailingNewline: boolean; kind: "estimate" | "materials" }[] = [];
+  const walk = (elements: unknown[] | undefined, protectLastNewline: boolean): void => {
+    if (!Array.isArray(elements)) return;
+    elements.forEach((element, index) => {
+      if (!element || typeof element !== "object") return;
+      const row = element as {
+        startIndex?: unknown;
+        endIndex?: unknown;
+        paragraph?: { elements?: { textRun?: { content?: unknown } }[] };
+        table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] };
+      };
+      const text = row.paragraph ? paragraphText(row.paragraph) : "";
+      const kind = pricingMaterials.test(text) ? "materials" : pricingEstimate.test(text) ? "estimate" : "";
+      if (kind && typeof row.startIndex === "number" && typeof row.endIndex === "number" && row.endIndex > row.startIndex) {
+        hits.push({ startIndex: row.startIndex, endIndex: row.endIndex, keepTrailingNewline: protectLastNewline && index === elements.length - 1, kind });
+      }
+      for (const tableRow of row.table?.tableRows ?? []) {
+        for (const cell of tableRow.tableCells ?? []) walk(cell.content, true);
+      }
+    });
+  };
+  walk(body?.content, true);
+  if (!hits.some((hit) => hit.kind === "estimate") || !hits.some((hit) => hit.kind === "materials")) return [];
+  const requests: QuoteBulletRequest[] = [];
+  for (const hit of hits) {
+    if (hit.kind !== "materials") continue;
+    const endIndex = hit.keepTrailingNewline ? hit.endIndex - 1 : hit.endIndex;
+    if (endIndex > hit.startIndex) requests.push({ deleteContentRange: { range: { startIndex: hit.startIndex, endIndex } } });
+  }
+  return requests.sort((left, right) => requestStart(right) - requestStart(left));
+}
+
 export function quoteCopyFixRequests(input: { docText: string; previousIssueDate?: string; today: string; addressee?: string }): QuoteTextRequest[] {
   const requests: QuoteTextRequest[] = [];
   const addressee = (input.addressee ?? "").trim();
@@ -657,7 +698,8 @@ export async function fillQuotePlaceholders(
     }),
   ], fetchImpl, "quote docs batchUpdate");
   const filled = await quoteDocJson(docId, token, fetchImpl);
-  await quoteDocBatch(docId, token, emptyBulletRequests(filled), fetchImpl, "quote docs bullet cleanup");
+  const cleanup = [...emptyBulletRequests(filled), ...duplicatePricingRequests(filled)].sort((left, right) => requestStart(right) - requestStart(left));
+  await quoteDocBatch(docId, token, cleanup, fetchImpl, "quote docs bullet cleanup");
 }
 
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {
