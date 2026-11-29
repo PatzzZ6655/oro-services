@@ -239,6 +239,68 @@ export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exist
   return { action: "create" };
 }
 
+/** A Draft whose Doc still has {{...}} wording is filled in place. A filled Doc is left alone. */
+export function planQuoteCreate(pages: readonly StoredQuote[], draftPlaceholdersOpen: boolean): { action: "fill" | "exists" | "reuse"; page: StoredQuote } | { action: "create" } {
+  const draftWithDoc = pages.find((page) => page.status === "Draft" && page.docId);
+  if (draftWithDoc && draftPlaceholdersOpen) return { action: "fill", page: draftWithDoc };
+  const withDoc = pages.find((page) => page.docId);
+  if (withDoc) return { action: "exists", page: withDoc };
+  const draft = pages.find((page) => page.status === "Draft");
+  if (draft) return { action: "reuse", page: draft };
+  return { action: "create" };
+}
+
+export function redactGoogleBody(body: string): string {
+  return body
+    .replace(/("(?:access_token|refresh_token|id_token|client_secret)"\s*:\s*")[^"]*"/gi, '$1[redacted]"')
+    .replace(/ya29\.[A-Za-z0-9._\-]+/g, "[redacted]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .slice(0, 500);
+}
+
+export function googleErrorStatus(body: string): string {
+  try {
+    const json = JSON.parse(body) as { error?: unknown };
+    if (typeof json.error === "string") return json.error.slice(0, 80);
+    if (json.error && typeof json.error === "object") {
+      const status = (json.error as { status?: unknown }).status;
+      if (typeof status === "string") return status.slice(0, 80);
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+export function quoteWordingError(status: number, body: string): string {
+  const googleStatus = googleErrorStatus(body);
+  const reason = [String(status), googleStatus].filter(Boolean).join(" ");
+  return `The quote wording could not be written. Google returned ${reason}.`;
+}
+
+export function googleDocPlainText(doc: unknown): string {
+  const parts: string[] = [];
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    const row = node as { textRun?: { content?: unknown } };
+    if (typeof row.textRun?.content === "string") parts.push(row.textRun.content);
+    for (const [key, value] of Object.entries(row)) {
+      if (key === "textRun") continue;
+      walk(value);
+    }
+  };
+  walk(doc);
+  return parts.join("");
+}
+
+export function docTextHasQuotePlaceholders(text: string): boolean {
+  return quotePlaceholderKeys.some((key) => text.includes(`{{${key}}}`));
+}
+
 async function queryQuotes(business: Business, body: Record<string, unknown>, fetchImpl: typeof fetch): Promise<{ results: { id?: string; properties?: Record<string, unknown> }[]; hasMore: boolean; cursor: string }> {
   const token = notionToken();
   if (!token) throw new Error("Quotes aren't set up yet.");
@@ -377,6 +439,23 @@ export async function waitForQuoteDocId(
   return docId;
 }
 
+async function googleFailure(response: Response, label: string): Promise<string> {
+  const body = await response.text();
+  console.error(label, response.status, redactGoogleBody(body));
+  return quoteWordingError(response.status, body);
+}
+
+export async function quoteDocHasPlaceholders(docId: string, fetchImpl: typeof fetch): Promise<boolean> {
+  const token = await googleToken(fetchImpl);
+  const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error(await googleFailure(response, "quote docs get"));
+  console.error("quote docs get", response.status);
+  return docTextHasQuotePlaceholders(googleDocPlainText(await response.json()));
+}
+
 export async function fillQuotePlaceholders(docId: string, sections: QuoteSections, fetchImpl: typeof fetch): Promise<void> {
   const token = await googleToken(fetchImpl);
   const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
@@ -385,7 +464,8 @@ export async function fillQuotePlaceholders(docId: string, sections: QuoteSectio
     body: JSON.stringify({ requests: quoteReplaceRequests(quotePlaceholderValues(sections)) }),
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error("The quote wording could not be written.");
+  if (!response.ok) throw new Error(await googleFailure(response, "quote docs batchUpdate"));
+  console.error("quote docs batchUpdate", response.status);
 }
 
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {
@@ -401,8 +481,12 @@ async function googleToken(fetchImpl: typeof fetch): Promise<string> {
     body,
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error("The quote wording could not be written.");
+  if (!response.ok) throw new Error(await googleFailure(response, "quote google token refresh"));
+  console.error("quote google token refresh", response.status);
   const json = (await response.json()) as { access_token?: string };
-  if (!json.access_token) throw new Error("The quote wording could not be written.");
+  if (!json.access_token) {
+    console.error("quote google token refresh", response.status, "missing access_token");
+    throw new Error("The quote wording could not be written. Google returned no access token.");
+  }
   return json.access_token;
 }
