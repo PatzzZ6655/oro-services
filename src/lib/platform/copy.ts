@@ -57,15 +57,20 @@ export async function copyPlatform(input: {
 
 async function copyBusiness(query: Query, business: Business, token: string, fetchImpl: FetchLike): Promise<BusinessSnapshot> {
   const sources = platformSources[business];
-  const [propertyPages, customerPages, contactPages, jobPages, quotePages, invoicePages, warrantyPages] = await Promise.all([
-    queryDataSource(sources.properties, token, fetchImpl),
-    queryDataSource(sources.customers, token, fetchImpl),
-    queryDataSource(sources.contacts, token, fetchImpl),
-    queryDataSource(sources.jobs, token, fetchImpl),
-    queryDataSource(sources.quotes, token, fetchImpl),
-    queryDataSource(sources.invoices, token, fetchImpl),
-    queryDataSource(sources.warranties, token, fetchImpl),
-  ]);
+  const names = ["properties", "customers", "contacts", "jobs", "quotes", "invoices", "warranties"] as const;
+  const loaded = await Promise.all(names.map(async (name) => {
+    const read = await queryDataSource(sources[name], name, token, fetchImpl);
+    return { name, ...read };
+  }));
+  const pages = Object.fromEntries(loaded.map((item) => [item.name, item.pages])) as Record<(typeof names)[number], typeof loaded[number]["pages"]>;
+  const unreadable = loaded.filter((item) => item.unreadable).map((item) => item.name);
+  const propertyPages = pages.properties;
+  const customerPages = pages.customers;
+  const contactPages = pages.contacts;
+  const jobPages = pages.jobs;
+  const quotePages = pages.quotes;
+  const invoicePages = pages.invoices;
+  const warrantyPages = pages.warranties;
 
   const properties = propertyPages.map((page) => mapProperty(business, page));
   const customers = customerPages.map((page) => mapCustomer(business, page));
@@ -149,6 +154,7 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
       fields: { label: row.label, externalId: row.externalId, url: row.url },
     })))),
     warrantiesDetail: warranties,
+    unreadable,
   };
 }
 
@@ -208,6 +214,7 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
       warranties: entity(warranties.map((row) => ({ id: row.notion_id, fields: { warrantyNumber: row.warranty_number, status: row.status ?? "", aftercareStage: row.aftercare_stage ?? "", startDate: dayCell(row.start_date) } }))),
       documents: entity(documents.map((row) => ({ id: row.id, fields: { label: row.label, externalId: row.external_id ?? "", url: row.url ?? "" } }))),
       warrantiesDetail: [],
+      unreadable: [],
     };
   }
   return out;

@@ -17,7 +17,10 @@ export type BusinessSnapshot = {
   documents: EntitySnapshot;
   skippedPlaceholders: number;
   warrantiesDetail: MappedWarranty[];
+  unreadable: string[];
 };
+
+export type UnreadableSource = { business: string; source: string; note: "source not readable" };
 
 export type FieldMismatch = { business: string; entity: string; id: string; field: string; notion: string; neon: string };
 
@@ -28,6 +31,7 @@ export type ReconcileReport = {
   mismatchCount: number;
   syncDrift: SyncDrift[];
   unmapped: UnmappedField[];
+  unreadable: UnreadableSource[];
   counts: { business: string; entity: string; notion: number; copied: number; neon: number }[];
 };
 
@@ -63,6 +67,7 @@ function compare(business: string, entity: string, notionRows: KeyRow[], neonRow
 export function reconcile(snapshots: BusinessSnapshot[], neon: Record<string, BusinessSnapshot>): ReconcileReport {
   const mismatches: FieldMismatch[] = [];
   const syncDrift: SyncDrift[] = [];
+  const unreadable: UnreadableSource[] = [];
   const counts: ReconcileReport["counts"] = [];
   const days = new Set(["issueDate", "paidDate", "startDate"]);
   const money = new Set(["amount", "quotedAmount"]);
@@ -82,6 +87,7 @@ export function reconcile(snapshots: BusinessSnapshot[], neon: Record<string, Bu
       counts.push({ business: snapshot.business, entity, notion: source.notion, copied: source.copied, neon: target?.neon ?? neonRows.length });
       mismatches.push(...compare(snapshot.business, entity, source.rows, neonRows, money, days));
     }
+    for (const source of snapshot.unreadable) unreadable.push({ business: snapshot.business, source, note: "source not readable" });
     for (const warranty of snapshot.warrantiesDetail) {
       if (!warranty.computed) continue;
       const pairs: [string, string, string][] = [
@@ -101,6 +107,7 @@ export function reconcile(snapshots: BusinessSnapshot[], neon: Record<string, Bu
     mismatchCount: mismatches.length,
     syncDrift: syncDrift.slice(0, shown),
     unmapped: unmappedFields,
+    unreadable,
     counts,
   };
 }
@@ -118,6 +125,8 @@ export function reportText(report: ReconcileReport): string {
   for (const drift of report.syncDrift) {
     lines.push(`- ${drift.business} ${drift.id} ${drift.field}: computed ${drift.computed}, notion sync ${drift.notionSync}`);
   }
+  lines.push(`Sources not readable: ${report.unreadable.length}`);
+  for (const source of report.unreadable) lines.push(`- ${source.business} ${source.source}: ${source.note}`);
   lines.push(`Unmapped fields: ${report.unmapped.length}`);
   for (const field of report.unmapped) lines.push(`- ${field.database}.${field.field}: ${field.reason}`);
   return lines.join("\n");

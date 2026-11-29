@@ -182,3 +182,80 @@ test("the copy is read-only, idempotent, and reconciles the test branch shape", 
   );
   assert.equal(columns.some((column) => column.column_name.includes("reminder")), false);
 });
+
+function notionError(status: number, body: unknown): FetchLike {
+  const base = fixtureFetch();
+  return async (input, init) => {
+    const id = /data_sources\/([0-9a-f-]+)\/query/.exec(input)?.[1] ?? "";
+    if (id === platformSources.emoro.warranties && status === 404) return new Response(JSON.stringify(body), { status });
+    if (id === platformSources.emoro.invoices && typeof body === "object" && body && "invoices" in body) {
+      return new Response(JSON.stringify((body as { invoices: unknown }).invoices), { status: 404 });
+    }
+    return base(input, init);
+  };
+}
+
+test("a missing Notion source is skipped and any other error still stops the copy", async () => {
+  const logs: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  try {
+    const query = memoryQuery();
+    const copied = await copyPlatform({
+      query,
+      token: "test-token",
+      businesses: ["emoro"],
+      sql: migration,
+      fetchImpl: notionError(404, {
+        code: "object_not_found",
+        message: "Could not find database. Make sure the relevant pages and databases are shared with your integration.",
+        invoices: { message: "Database not shared with your integration." },
+      }),
+    });
+    assert.equal(copied.report.mismatchCount, 0);
+    assert.deepEqual(
+      copied.report.unreadable.map((item) => `${item.business} ${item.source}: ${item.note}`).sort(),
+      ["emoro invoices: source not readable", "emoro warranties: source not readable"],
+    );
+    assert.match(copied.text, /emoro warranties: source not readable/);
+    assert.equal(logs.filter((line) => line === "SOURCE_404 warranties").length, 1);
+    assert.equal(logs.filter((line) => line === "SOURCE_404 invoices").length, 1);
+    const jobs = await query<{ count: string }>(`SELECT count(*)::text AS count FROM platform.jobs`);
+    assert.equal(jobs[0]?.count, "3");
+    const warranties = await query<{ count: string }>(`SELECT count(*)::text AS count FROM platform.warranties`);
+    assert.equal(warranties[0]?.count, "0");
+  } finally {
+    console.error = original;
+  }
+
+  await assert.rejects(
+    () => copyPlatform({
+      query: memoryQuery(),
+      token: "test-token",
+      businesses: ["emoro"],
+      sql: migration,
+      fetchImpl: async (input) => {
+        const id = /data_sources\/([0-9a-f-]+)\/query/.exec(input)?.[1] ?? "";
+        if (id === platformSources.emoro.quotes) return new Response("no", { status: 500 });
+        return fixtureFetch()(input);
+      },
+    }),
+    /Notion query failed \(500\)/,
+  );
+  await assert.rejects(
+    () => copyPlatform({
+      query: memoryQuery(),
+      token: "test-token",
+      businesses: ["emoro"],
+      sql: migration,
+      fetchImpl: async (input) => {
+        const id = /data_sources\/([0-9a-f-]+)\/query/.exec(input)?.[1] ?? "";
+        if (id === platformSources.emoro.warranties) return new Response(JSON.stringify({ code: "validation_error", message: "Bad request." }), { status: 404 });
+        return fixtureFetch()(input);
+      },
+    }),
+    /Notion query failed \(404\)/,
+  );
+});

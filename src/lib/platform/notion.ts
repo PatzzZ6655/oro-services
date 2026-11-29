@@ -14,7 +14,17 @@ export function readOnlyNotionFetch(inner: FetchLike): FetchLike {
   };
 }
 
-export async function queryDataSource(sourceId: string, token: string, fetchImpl: FetchLike): Promise<NotionPage[]> {
+export type SourcePages = { pages: NotionPage[]; unreadable: boolean };
+
+function sourceMissing(status: number, body: unknown): boolean {
+  if (status !== 404 || !body || typeof body !== "object") return false;
+  const code = (body as { code?: unknown }).code;
+  const message = (body as { message?: unknown }).message;
+  const text = typeof message === "string" ? message : "";
+  return code === "object_not_found" || /not shared with (?:your )?integration/i.test(text);
+}
+
+export async function queryDataSource(sourceId: string, sourceName: string, token: string, fetchImpl: FetchLike): Promise<SourcePages> {
   const pages: NotionPage[] = [];
   let cursor = "";
   const call = readOnlyNotionFetch(fetchImpl);
@@ -28,7 +38,14 @@ export async function queryDataSource(sourceId: string, token: string, fetchImpl
       },
       body: JSON.stringify({ page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }),
     });
-    if (!response.ok) throw new Error(`Notion query failed (${response.status}).`);
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      if (sourceMissing(response.status, body)) {
+        console.error(`SOURCE_404 ${sourceName}`);
+        return { pages: [], unreadable: true };
+      }
+      throw new Error(`Notion query failed (${response.status}).`);
+    }
     const body = (await response.json()) as { results?: unknown[]; has_more?: unknown; next_cursor?: unknown };
     for (const item of body.results ?? []) {
       if (!item || typeof item !== "object") continue;
@@ -37,7 +54,7 @@ export async function queryDataSource(sourceId: string, token: string, fetchImpl
     }
     cursor = body.has_more === true && typeof body.next_cursor === "string" ? body.next_cursor : "";
   } while (cursor);
-  return pages;
+  return { pages, unreadable: false };
 }
 
 export function pageId(page: NotionPage): string {
