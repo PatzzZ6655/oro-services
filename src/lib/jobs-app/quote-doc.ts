@@ -144,6 +144,93 @@ export function emptyMaterialPhrases(text: string): string[] {
   return [...new Set(text.match(/Supply of\s+as required\.?/gi) ?? [])];
 }
 
+/** Make writes these on the copy. A reset template still has the raw words, so the fill path writes them too. */
+const quoteHeaderTokens = ["quote_number", "issue_date", "valid_until", "property_address"] as const;
+
+export function quoteHeaderRequests(input: { docText: string; quoteId?: string; issueDate?: string; validUntil?: string; address?: string }): QuoteTextRequest[] {
+  const values: Record<(typeof quoteHeaderTokens)[number], string> = {
+    quote_number: (input.quoteId ?? "").trim(),
+    issue_date: (input.issueDate ?? "").trim(),
+    valid_until: (input.validUntil ?? "").trim(),
+    property_address: (input.address ?? "").replace(/\s+/g, " ").trim(),
+  };
+  return quoteHeaderTokens.flatMap((token) => {
+    const value = values[token];
+    if (!value || !input.docText.includes(token)) return [];
+    return [{ replaceAllText: { containsText: { text: token, matchCase: true }, replaceText: value } }];
+  });
+}
+
+type DocRange = { startIndex: number; endIndex: number };
+
+type EmptyBullet = { startIndex: number; endIndex: number; keepTrailingNewline: boolean };
+
+function paragraphText(paragraph: { elements?: { textRun?: { content?: unknown } }[] }): string {
+  return (paragraph.elements ?? []).map((element) => (typeof element.textRun?.content === "string" ? element.textRun.content : "")).join("");
+}
+
+/** A leftover scope bullet is ":" because the bold title and the colon are separate runs. */
+function emptyBulletText(text: string): boolean {
+  const line = text.endsWith("\n") ? text.slice(0, -1) : text;
+  return /^[\s:.\-–—]*$/.test(line);
+}
+
+function walkDocElements(elements: unknown[] | undefined, hits: EmptyBullet[], protectLastNewline: boolean): void {
+  if (!Array.isArray(elements)) return;
+  elements.forEach((element, index) => {
+    if (!element || typeof element !== "object") return;
+    const row = element as {
+      startIndex?: unknown;
+      endIndex?: unknown;
+      paragraph?: { elements?: { textRun?: { content?: unknown } }[]; bullet?: unknown };
+      table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] };
+    };
+    const paragraph = row.paragraph;
+    if (paragraph?.bullet && typeof row.startIndex === "number" && typeof row.endIndex === "number" && row.endIndex > row.startIndex) {
+      if (emptyBulletText(paragraphText(paragraph))) {
+        hits.push({
+          startIndex: row.startIndex,
+          endIndex: row.endIndex,
+          keepTrailingNewline: protectLastNewline && index === elements.length - 1,
+        });
+      }
+    }
+    for (const tableRow of row.table?.tableRows ?? []) {
+      for (const cell of tableRow.tableCells ?? []) walkDocElements(cell.content, hits, true);
+    }
+  });
+}
+
+export type QuoteBulletRequest =
+  | { deleteContentRange: { range: DocRange } }
+  | { deleteParagraphBullets: { range: DocRange } };
+
+function requestStart(request: QuoteBulletRequest): number {
+  return "deleteContentRange" in request ? request.deleteContentRange.range.startIndex : request.deleteParagraphBullets.range.startIndex;
+}
+
+/**
+ * Empty list items stay after a placeholder is cleared. Delete the paragraph.
+ * A table cell has to keep its final newline, so the last bullet loses its marker and its text instead.
+ */
+export function emptyBulletRequests(doc: unknown): QuoteBulletRequest[] {
+  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
+  const hits: EmptyBullet[] = [];
+  walkDocElements(body?.content, hits, true);
+  const requests: QuoteBulletRequest[] = [];
+  for (const hit of hits) {
+    if (!hit.keepTrailingNewline) {
+      requests.push({ deleteContentRange: { range: { startIndex: hit.startIndex, endIndex: hit.endIndex } } });
+      continue;
+    }
+    requests.push({ deleteParagraphBullets: { range: { startIndex: hit.startIndex, endIndex: hit.endIndex } } });
+    if (hit.endIndex - hit.startIndex > 1) {
+      requests.push({ deleteContentRange: { range: { startIndex: hit.startIndex, endIndex: hit.endIndex - 1 } } });
+    }
+  }
+  return requests.sort((left, right) => requestStart(right) - requestStart(left));
+}
+
 export function quoteCopyFixRequests(input: { docText: string; previousIssueDate?: string; today: string; addressee?: string }): QuoteTextRequest[] {
   const requests: QuoteTextRequest[] = [];
   const addressee = (input.addressee ?? "").trim();
@@ -521,36 +608,56 @@ export async function quoteDocHasPlaceholders(docId: string, fetchImpl: typeof f
   return docTextHasQuotePlaceholders(googleDocPlainText(await response.json()));
 }
 
-export async function fillQuotePlaceholders(
-  docId: string,
-  sections: QuoteSections,
-  fetchImpl: typeof fetch,
-  options: { previousIssueDate?: string; today?: string; addressee?: string } = {},
-): Promise<void> {
-  const token = await googleToken(fetchImpl);
-  const current = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`, {
+async function quoteDocJson(docId: string, token: string, fetchImpl: typeof fetch): Promise<unknown> {
+  const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`, {
     headers: { authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!current.ok) throw new Error(await googleFailure(current, "quote docs get"));
-  const today = options.today || melbourneDate(new Date());
-  const requests = [
-    ...quoteReplaceRequests(quotePlaceholderValues(sections)),
-    ...quoteCopyFixRequests({
-      docText: googleDocPlainText(await current.json()),
-      previousIssueDate: options.previousIssueDate ?? "",
-      today,
-      addressee: options.addressee ?? "",
-    }),
-  ];
+  if (!response.ok) throw new Error(await googleFailure(response, "quote docs get"));
+  console.error("quote docs get", response.status);
+  return response.json();
+}
+
+async function quoteDocBatch(docId: string, token: string, requests: readonly unknown[], fetchImpl: typeof fetch, label: string): Promise<void> {
+  if (requests.length === 0) return;
   const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ requests }),
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error(await googleFailure(response, "quote docs batchUpdate"));
-  console.error("quote docs batchUpdate", response.status);
+  if (!response.ok) throw new Error(await googleFailure(response, label));
+  console.error(label, response.status);
+}
+
+export async function fillQuotePlaceholders(
+  docId: string,
+  sections: QuoteSections,
+  fetchImpl: typeof fetch,
+  options: { previousIssueDate?: string; today?: string; validUntil?: string; addressee?: string; quoteId?: string; address?: string } = {},
+): Promise<void> {
+  const token = await googleToken(fetchImpl);
+  const current = await quoteDocJson(docId, token, fetchImpl);
+  const today = options.today || melbourneDate(new Date());
+  const docText = googleDocPlainText(current);
+  await quoteDocBatch(docId, token, [
+    ...quoteReplaceRequests(quotePlaceholderValues(sections)),
+    ...quoteCopyFixRequests({
+      docText,
+      previousIssueDate: options.previousIssueDate ?? "",
+      today,
+      addressee: options.addressee ?? "",
+    }),
+    ...quoteHeaderRequests({
+      docText,
+      quoteId: options.quoteId ?? "",
+      issueDate: today,
+      validUntil: options.validUntil || quoteValidUntil(today),
+      address: options.address ?? "",
+    }),
+  ], fetchImpl, "quote docs batchUpdate");
+  const filled = await quoteDocJson(docId, token, fetchImpl);
+  await quoteDocBatch(docId, token, emptyBulletRequests(filled), fetchImpl, "quote docs bullet cleanup");
 }
 
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {

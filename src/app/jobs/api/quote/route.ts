@@ -160,7 +160,8 @@ export async function POST(request: Request) {
         });
       }
       const issueDate = melbourneDate(new Date());
-      const addressee = quoteAddressee({ agency: job.customerName, tenant: customer, address: job.address || address });
+      const quoteAddress = job.address || address;
+      const addressee = quoteAddressee({ agency: job.customerName, tenant: customer, address: quoteAddress });
       const previousIssueDate = choice.action === "fill" ? choice.page.issueDate : "";
       if (choice.action === "fill" || choice.action === "reuse") {
         pageId = choice.page.pageId;
@@ -191,7 +192,14 @@ export async function POST(request: Request) {
       if (choice.action === "fill" || choice.action === "reuse") await updateQuotePage({ ...fields, pageId }, fetch);
       else pageId = await createQuotePage(fields, fetch);
       if (choice.action === "fill") {
-        await fillQuotePlaceholders(docId, sections(input.sections), fetch, { previousIssueDate, today: issueDate, addressee });
+        await fillQuotePlaceholders(docId, sections(input.sections), fetch, {
+          previousIssueDate,
+          today: issueDate,
+          validUntil: quoteValidUntil(issueDate),
+          addressee,
+          quoteId,
+          address: quoteAddress,
+        });
         return jobsJson({
           ok: true,
           mode: "quoteCreate",
@@ -207,7 +215,7 @@ export async function POST(request: Request) {
           pageId,
           quoteId,
           customer: addressee,
-          address: job.address || address,
+          address: quoteAddress,
           issueDate,
           validUntil: quoteValidUntil(issueDate),
         })),
@@ -216,7 +224,13 @@ export async function POST(request: Request) {
       if (!posted.ok && posted.status !== 202) return kept("The quote copy was not made.", { pageId, quoteId, docId });
       docId = await waitForQuoteDocId(pageId, fetch);
       if (!docId) return kept("The quote page is in Notion. The Word copy did not come back yet.", { pageId, quoteId, docId });
-      await fillQuotePlaceholders(docId, sections(input.sections), fetch, { today: issueDate, addressee });
+      await fillQuotePlaceholders(docId, sections(input.sections), fetch, {
+        today: issueDate,
+        validUntil: quoteValidUntil(issueDate),
+        addressee,
+        quoteId,
+        address: quoteAddress,
+      });
       return jobsJson({
         ok: true,
         mode: "quoteCreate",
