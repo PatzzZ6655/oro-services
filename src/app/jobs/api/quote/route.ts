@@ -1,6 +1,6 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
-import { libraryPrompt, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { libraryPrompt, suggestionFills, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
 import {
   createQuotePage,
@@ -14,6 +14,7 @@ import {
   planQuoteCreate,
   quoteCreateEnabled,
   quoteDocHasPlaceholders,
+  quoteAddressee,
   quoteHookBody,
   quoteHookEnv,
   quoteHookUrl,
@@ -109,16 +110,17 @@ export async function POST(request: Request) {
       ]);
       const photo = photoFactsText(facts);
       const context = [job?.description ?? "", spoken, title, photo].filter(Boolean).join("\n");
+      const fills = suggestionFills({ agency: job?.customerName, tenant: customer, address: job?.address || address });
       if (input.mode === "quoteRevise") {
         const message = typeof input.message === "string" ? input.message.trim() : "";
         if (!message) return jobsJson({ ok: false, error: "bad_request", message: "Say what to change." }, 400);
         const next = await reviseQuoteSections(sections(input.sections), message);
-        return jobsJson({ ok: true, mode: "quoteRevise", sections: next, suggestions: suggestAdditions(quotePlain(next), clauses, context) });
+        return jobsJson({ ok: true, mode: "quoteRevise", sections: next, suggestions: suggestAdditions(quotePlain(next), clauses, context, { minScore: 1, fills }) });
       }
       const brief = [job?.description ?? "", spoken, photo && !spoken.includes(facts[0]?.label ?? "\u0000") ? photo : ""].filter(Boolean).join("\n\n");
       if (!brief) return jobsJson({ ok: false, error: "bad_request", message: "Add the work order notes or the site notes." }, 400);
       const drafted = await draftQuoteSections({ kind, brief, library: libraryPrompt(examples, clauses) });
-      return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: suggestAdditions(quotePlain(drafted), clauses, context) });
+      return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: suggestAdditions(quotePlain(drafted), clauses, context, { minScore: 1, fills }) });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be written.";
       return jobsJson({ ok: false, error: "upstream", message }, 502);
@@ -157,6 +159,8 @@ export async function POST(request: Request) {
         });
       }
       const issueDate = melbourneDate(new Date());
+      const addressee = quoteAddressee({ agency: job.customerName, tenant: customer, address: job.address || address });
+      const previousIssueDate = choice.action === "fill" ? choice.page.issueDate : "";
       if (choice.action === "fill" || choice.action === "reuse") {
         pageId = choice.page.pageId;
         quoteId = choice.action === "reuse" && !isIssuedQuoteId(choice.page.quoteId, business)
@@ -186,7 +190,7 @@ export async function POST(request: Request) {
       if (choice.action === "fill" || choice.action === "reuse") await updateQuotePage({ ...fields, pageId }, fetch);
       else pageId = await createQuotePage(fields, fetch);
       if (choice.action === "fill") {
-        await fillQuotePlaceholders(docId, sections(input.sections), fetch);
+        await fillQuotePlaceholders(docId, sections(input.sections), fetch, { previousIssueDate, today: issueDate, addressee });
         return jobsJson({
           ok: true,
           mode: "quoteCreate",
@@ -201,7 +205,7 @@ export async function POST(request: Request) {
         body: JSON.stringify(quoteHookBody({
           pageId,
           quoteId,
-          customer: job.customerName || customer,
+          customer: addressee,
           address: job.address || address,
           issueDate,
           validUntil: quoteValidUntil(issueDate),
@@ -211,7 +215,7 @@ export async function POST(request: Request) {
       if (!posted.ok && posted.status !== 202) return kept("The quote copy was not made.", { pageId, quoteId, docId });
       docId = await waitForQuoteDocId(pageId, fetch);
       if (!docId) return kept("The quote page is in Notion. The Word copy did not come back yet.", { pageId, quoteId, docId });
-      await fillQuotePlaceholders(docId, sections(input.sections), fetch);
+      await fillQuotePlaceholders(docId, sections(input.sections), fetch, { today: issueDate, addressee });
       return jobsJson({
         ok: true,
         mode: "quoteCreate",

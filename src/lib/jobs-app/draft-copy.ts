@@ -48,19 +48,73 @@ export function clauseRelevance(context: string, clause: Pick<ClauseExample, "ti
   return score;
 }
 
-export function suggestAdditions(current: string, clauses: readonly ClauseExample[], context = ""): string[] {
+export function cleanQuoteProse(text: string): string {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^[:\-–—.]+$/.test(line) && !/^[^:\n]{0,80}:\s*$/.test(line));
+  return lines
+    .join("\n")
+    .replace(/Supply of\s+as required\.?/gi, "")
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !/exceeding\s+\$\s*(?!\d)/i.test(sentence))
+    .join(" ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function presentSuggestion(text: string, fills: Record<string, string> = {}): string {
+  const filled = text.replace(/\[([^[\]]+)\]/g, (whole, label: string) => {
+    const value = fills[label.trim().toLowerCase()];
+    return value ? value : whole;
+  });
+  if (/\[[^[\]]+\]/.test(filled)) return "";
+  return stripAmounts(filled).replace(/[ \t]{2,}/g, " ").trim();
+}
+
+export function suggestAdditions(
+  current: string,
+  clauses: readonly ClauseExample[],
+  context = "",
+  options: { minScore?: number; fills?: Record<string, string> } = {},
+): string[] {
   const haystack = current.toLowerCase();
+  const minScore = options.minScore ?? 0;
   const ranked = clauses
     .map((clause, index) => {
       const text = stripAmounts(clause.text);
       if (!text) return null;
       const probe = text.slice(0, 48).toLowerCase();
       if (haystack.includes(probe)) return null;
-      return { text, index, score: clauseRelevance(context, { ...clause, text }) };
+      const score = clauseRelevance(context, { ...clause, text });
+      if (score < minScore) return null;
+      const shown = options.fills ? presentSuggestion(text, options.fills) : text;
+      if (!shown) return null;
+      return { text: shown, index, score };
     })
     .filter((item): item is { text: string; index: number; score: number } => item !== null)
     .sort((left, right) => right.score - left.score || left.index - right.index);
   return ranked.slice(0, 8).map((item) => item.text);
+}
+
+export function suggestionFills(input: { agency?: string; tenant?: string; address?: string }): Record<string, string> {
+  const address = (input.address ?? "").replace(/\s+/g, " ").trim();
+  const name = ((input.agency ?? "").trim() || (input.tenant ?? "").trim()).replace(/\s+/g, " ").trim();
+  const fills: Record<string, string> = {};
+  if (address) {
+    fills.address = address;
+    fills.property = address;
+    fills["property address"] = address;
+  }
+  if (name) {
+    fills.customer = name;
+    fills.client = name;
+    fills.name = name;
+    fills.agency = name;
+  }
+  return fills;
 }
 
 export function appendQuoteNote(notes: readonly string[], addition: string): string[] {
@@ -166,11 +220,21 @@ export const quotePlaceholderKeys = [
   "job_specific_note_3",
 ] as const;
 
-export function quoteReplaceRequests(values: Partial<Record<(typeof quotePlaceholderKeys)[number], string>>): { replaceAllText: { containsText: { text: string; matchCase: true }; replaceText: string } }[] {
-  return quotePlaceholderKeys.map((key) => ({
-    replaceAllText: {
-      containsText: { text: `{{${key}}}`, matchCase: true as const },
-      replaceText: stripAmounts(values[key] ?? ""),
-    },
-  }));
+export type QuoteTextRequest = { replaceAllText: { containsText: { text: string; matchCase: boolean }; replaceText: string } };
+
+function quoteTextRequest(text: string, replaceText: string): QuoteTextRequest {
+  return { replaceAllText: { containsText: { text, matchCase: true }, replaceText } };
+}
+
+export function quoteReplaceRequests(values: Partial<Record<(typeof quotePlaceholderKeys)[number], string>>): QuoteTextRequest[] {
+  return quotePlaceholderKeys.flatMap((key) => {
+    const value = cleanQuoteProse(stripAmounts(values[key] ?? ""));
+    if (key === "main_materials" && !value) {
+      return [
+        quoteTextRequest("Supply of {{main_materials}} as required.", ""),
+        quoteTextRequest("Supply of {{main_materials}} as required", ""),
+      ];
+    }
+    return [quoteTextRequest(`{{${key}}}`, value)];
+  });
 }

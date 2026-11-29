@@ -1,5 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
-import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
 
 const notionVersion = "2025-09-03";
 const quoteSources: Record<Business, string> = {
@@ -97,6 +97,71 @@ function rollupValue(text: string) {
  * and data.properties is the page Make reads. Amounts stay empty.
  * Emoro reads Property (rollup). Emporo reads Property Address (rollup). Both are sent.
  */
+/** QUOTE TO: the agency or PM, then the tenant, then the property address. */
+export function quoteAddressee(input: { agency?: string; tenant?: string; address?: string }): string {
+  const agency = (input.agency ?? "").replace(/\s+/g, " ").trim();
+  const tenant = (input.tenant ?? "").replace(/\s+/g, " ").trim();
+  const address = (input.address ?? "").replace(/\s+/g, " ").trim();
+  return agency || tenant || address;
+}
+
+/** An empty name must not wipe the template word. Make replaces customer_name with this text. */
+export function quoteCustomerToken(name: string): string {
+  return name.trim() || "customer_name";
+}
+
+export function quoteDateUpdates(docText: string, previousIssueDate: string, today: string): { from: string; to: string }[] {
+  const nextValid = quoteValidUntil(today);
+  const pairs: { from: string; to: string }[] = [];
+  const add = (from: string, to: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || from === to || pairs.some((pair) => pair.from === from)) return;
+    pairs.push({ from, to });
+  };
+  const previous = previousIssueDate.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(previous)) {
+    add(previous, today);
+    add(quoteValidUntil(previous), nextValid);
+  }
+  const dates = [...new Set(docText.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [])];
+  for (const date of dates) {
+    const plus = quoteValidUntil(date);
+    if (date !== today && dates.includes(plus)) add(date, today);
+    if (plus !== nextValid && dates.includes(plus) && dates.includes(date)) add(plus, nextValid);
+  }
+  return pairs;
+}
+
+export function blankAmountSentences(text: string): string[] {
+  return [...new Set(
+    text
+      .split(/(?<=[.!?])\s+/)
+      .map((sentence) => sentence.trim())
+      .filter((sentence) => /exceeding\s+\$\s*(?!\d)/i.test(sentence)),
+  )];
+}
+
+export function emptyMaterialPhrases(text: string): string[] {
+  return [...new Set(text.match(/Supply of\s+as required\.?/gi) ?? [])];
+}
+
+export function quoteCopyFixRequests(input: { docText: string; previousIssueDate?: string; today: string; addressee?: string }): QuoteTextRequest[] {
+  const requests: QuoteTextRequest[] = [];
+  const addressee = (input.addressee ?? "").trim();
+  if (addressee) {
+    requests.push({ replaceAllText: { containsText: { text: "customer_name", matchCase: true }, replaceText: addressee } });
+  }
+  for (const pair of quoteDateUpdates(input.docText, input.previousIssueDate ?? "", input.today)) {
+    requests.push({ replaceAllText: { containsText: { text: pair.from, matchCase: true }, replaceText: pair.to } });
+  }
+  for (const phrase of emptyMaterialPhrases(input.docText)) {
+    requests.push({ replaceAllText: { containsText: { text: phrase, matchCase: false }, replaceText: "" } });
+  }
+  for (const sentence of blankAmountSentences(input.docText)) {
+    requests.push({ replaceAllText: { containsText: { text: sentence, matchCase: true }, replaceText: "" } });
+  }
+  return requests;
+}
+
 export function quoteHookBody(input: { pageId: string; quoteId: string; customer: string; address: string; issueDate: string; validUntil: string }): Record<string, unknown> {
   return {
     data: {
@@ -104,7 +169,7 @@ export function quoteHookBody(input: { pageId: string; quoteId: string; customer
       id: input.pageId,
       properties: {
         "Quote ID": titleValue(input.quoteId),
-        "Customer Name (rollup)": rollupValue(input.customer),
+        "Customer Name (rollup)": rollupValue(quoteCustomerToken(input.customer)),
         "Property (rollup)": rollupValue(input.address),
         "Property Address (rollup)": rollupValue(input.address),
         "Issue Date": { type: "date", date: { start: input.issueDate, end: null, time_zone: null } },
@@ -456,12 +521,32 @@ export async function quoteDocHasPlaceholders(docId: string, fetchImpl: typeof f
   return docTextHasQuotePlaceholders(googleDocPlainText(await response.json()));
 }
 
-export async function fillQuotePlaceholders(docId: string, sections: QuoteSections, fetchImpl: typeof fetch): Promise<void> {
+export async function fillQuotePlaceholders(
+  docId: string,
+  sections: QuoteSections,
+  fetchImpl: typeof fetch,
+  options: { previousIssueDate?: string; today?: string; addressee?: string } = {},
+): Promise<void> {
   const token = await googleToken(fetchImpl);
+  const current = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!current.ok) throw new Error(await googleFailure(current, "quote docs get"));
+  const today = options.today || melbourneDate(new Date());
+  const requests = [
+    ...quoteReplaceRequests(quotePlaceholderValues(sections)),
+    ...quoteCopyFixRequests({
+      docText: googleDocPlainText(await current.json()),
+      previousIssueDate: options.previousIssueDate ?? "",
+      today,
+      addressee: options.addressee ?? "",
+    }),
+  ];
   const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ requests: quoteReplaceRequests(quotePlaceholderValues(sections)) }),
+    body: JSON.stringify({ requests }),
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(await googleFailure(response, "quote docs batchUpdate"));

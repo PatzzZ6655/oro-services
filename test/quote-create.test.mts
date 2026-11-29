@@ -82,7 +82,8 @@ test("a Google wording failure keeps the status and drops tokens", async () => {
   const fetchImpl: typeof fetch = async (input) => {
     const url = String(input);
     if (url.includes("oauth2.googleapis.com")) return new Response(JSON.stringify({ access_token: "ya29.SECRETTOKEN" }), { status: 200 });
-    return new Response(body, { status: 403 });
+    if (url.includes(":batchUpdate")) return new Response(body, { status: 403 });
+    return new Response(JSON.stringify({ body: { content: [] } }), { status: 200 });
   };
   try {
     await assert.rejects(
