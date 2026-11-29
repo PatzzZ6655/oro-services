@@ -7,6 +7,7 @@ import type { Business } from "@/lib/jobs-app/types";
 export type WordingExample = {
   invoiceNo: string;
   brand: string;
+  jobType: string;
   objective: string;
   tasks: string;
   notes: string;
@@ -19,14 +20,26 @@ export type ClauseExample = {
   when: string;
 };
 
+export type LibraryContext = {
+  text?: string;
+  invoiceType?: string;
+};
+
 export type WordingLibrary = {
-  examples(brand: Business): Promise<WordingExample[]>;
-  clauses(brand: Business): Promise<ClauseExample[]>;
+  examples(brand: Business, context?: LibraryContext): Promise<WordingExample[]>;
+  clauses(brand: Business, context?: LibraryContext): Promise<ClauseExample[]>;
 };
 
 const wordingSource = "42091037-f9ca-8145-b1e0-000b3df98661";
 const clauseSource = "42091037-f9ca-81d0-9e78-000b2b6ad003";
 const notionVersion = "2025-09-03";
+
+/** Enough style for the model. The rest of the library stays out of the prompt. */
+export const wordingExampleLimit = 6;
+export const clauseExampleLimit = 10;
+
+const invoiceTypeNames = new Set(["General", "Final", "Deposit", "Stage 1", "Stage 2"]);
+const skipWords = new Set(["and", "the", "for", "with", "from", "only", "etc", "job", "work"]);
 
 function brandName(brand: Business): string {
   return brand === "emoro" ? "Emoro Building" : "Emporo Plumbing";
@@ -49,58 +62,132 @@ function selectName(value: unknown): string {
   return typeof name === "string" ? name : "";
 }
 
-export function notionWordingLibrary(fetchImpl: typeof fetch = fetch): WordingLibrary {
+function multi(value: unknown): string[] {
+  if (!value || typeof value !== "object") return [];
+  const items = (value as { multi_select?: { name?: string }[] }).multi_select;
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => item.name ?? "").filter(Boolean);
+}
+
+function words(value: string): string[] {
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 3 && !skipWords.has(word));
+}
+
+function overlap(context: string, sample: string): number {
+  const haystack = new Set(words(context));
+  if (haystack.size === 0) return 0;
+  let score = 0;
+  const seen = new Set<string>();
+  for (const word of words(sample)) {
+    if (seen.has(word) || !haystack.has(word)) continue;
+    seen.add(word);
+    score += 1;
+  }
+  return score;
+}
+
+type StoredClause = ClauseExample & { applies: string[] };
+
+export function selectWordingExamples(rows: readonly WordingExample[], brand: Business, context: LibraryContext = {}): WordingExample[] {
+  const company = brandName(brand);
+  const text = context.text ?? "";
+  return rows
+    .filter((row) => row.brand === company && (row.objective || row.tasks))
+    .map((row, index) => {
+      const typeHit = words(row.jobType).some((word) => text.toLowerCase().includes(word));
+      const quality = row.quality.startsWith("Gold") ? 3 : row.quality.startsWith("Good") ? 1 : 0;
+      const score = (typeHit ? 8 : 0) + quality + overlap(text, `${row.jobType} ${row.objective} ${row.tasks}`);
+      return { row, index, score };
+    })
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .slice(0, wordingExampleLimit)
+    .map((item) => item.row);
+}
+
+export function selectClauses(rows: readonly StoredClause[], brand: Business, context: LibraryContext = {}): ClauseExample[] {
+  const company = clauseBrand(brand);
+  const invoiceType = context.invoiceType ?? "";
+  const text = context.text ?? "";
+  return rows
+    .filter((row) => {
+      if (!row.text) return false;
+      const brands = row.applies.filter((item) => item === "Emoro" || item === "Emporo");
+      if (brands.length > 0 && !row.applies.includes(company) && !row.applies.includes("General")) return false;
+      const types = row.applies.filter((item) => invoiceTypeNames.has(item));
+      if (invoiceType && types.length > 0 && !types.includes(invoiceType) && !types.includes("General")) return false;
+      return true;
+    })
+    .map((row, index) => ({ row, index, score: overlap(text, `${row.title} ${row.when} ${row.text}`) }))
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .slice(0, clauseExampleLimit)
+    .map(({ row }) => ({ title: row.title, text: row.text, when: row.when }));
+}
+
+function wordingFrom(row: Record<string, unknown>): WordingExample {
   return {
-    async examples(brand) {
-      return query(wordingSource, { property: "Brand", select: { equals: brandName(brand) } }, fetchImpl).then((rows) =>
-        rows
-          .map((row) => ({
-            invoiceNo: plain(row["Invoice No"]),
-            brand: selectName(row.Brand),
-            objective: plain(row["Primary Objective"]),
-            tasks: plain(row["Tasks Completed"]),
-            notes: plain(row.Notes),
-            quality: selectName(row.Quality),
-          }))
-          .filter((row) => row.objective || row.tasks)
-          .sort((left, right) => Number(right.quality.startsWith("Gold")) - Number(left.quality.startsWith("Gold")))
-          .slice(0, 8),
-      );
+    invoiceNo: plain(row["Invoice No"]),
+    brand: selectName(row.Brand),
+    jobType: selectName(row["Job Type"]),
+    objective: plain(row["Primary Objective"]),
+    tasks: plain(row["Tasks Completed"]),
+    notes: plain(row.Notes),
+    quality: selectName(row.Quality),
+  };
+}
+
+function clauseFrom(row: Record<string, unknown>): StoredClause {
+  return {
+    title: plain(row.Clause),
+    text: plain(row.Text),
+    when: plain(row["When to use"]),
+    applies: multi(row["Applies to"]),
+  };
+}
+
+export function notionWordingLibrary(fetchImpl: typeof fetch = fetch): WordingLibrary {
+  const cache = new Map<string, Promise<Record<string, unknown>[]>>();
+  function load(source: string): Promise<Record<string, unknown>[]> {
+    const cached = cache.get(source);
+    if (cached) return cached;
+    const pending = queryAll(source, fetchImpl);
+    cache.set(source, pending);
+    return pending;
+  }
+  return {
+    async examples(brand, context) {
+      return selectWordingExamples((await load(wordingSource)).map(wordingFrom), brand, context);
     },
-    async clauses(brand) {
-      return query(clauseSource, { property: "Version", select: { equals: "v1 current" } }, fetchImpl).then((rows) =>
-        rows
-          .map((row) => ({
-            title: plain(row.Clause),
-            text: plain(row.Text),
-            when: plain(row["When to use"]),
-            applies: Array.isArray((row["Applies to"] as { multi_select?: { name?: string }[] } | undefined)?.multi_select)
-              ? ((row["Applies to"] as { multi_select: { name?: string }[] }).multi_select.map((item) => item.name ?? "").filter(Boolean))
-              : [],
-          }))
-          .filter((row) => row.text && (row.applies.length === 0 || row.applies.includes(clauseBrand(brand)) || row.applies.includes("General")))
-          .slice(0, 24)
-          .map(({ title, text, when }) => ({ title, text, when })),
-      );
+    async clauses(brand, context) {
+      const rows = (await load(clauseSource)).filter((row) => selectName(row.Version) === "v1 current").map(clauseFrom);
+      return selectClauses(rows, brand, context);
     },
   };
 }
 
-async function query(source: string, filter: Record<string, unknown>, fetchImpl: typeof fetch): Promise<Record<string, unknown>[]> {
+async function queryAll(source: string, fetchImpl: typeof fetch): Promise<Record<string, unknown>[]> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return [];
+  const rows: Record<string, unknown>[] = [];
+  let cursor = "";
   try {
-    const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
-      body: JSON.stringify({ filter, page_size: 25 }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) return [];
-    const json = (await response.json()) as { results?: { properties?: Record<string, unknown> }[] };
-    return (json.results ?? []).map((row) => row.properties ?? {});
+    for (let page = 0; page < 20; page += 1) {
+      const body: Record<string, unknown> = { page_size: 100 };
+      if (cursor) body.start_cursor = cursor;
+      const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) return rows;
+      const json = (await response.json()) as { results?: { properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null };
+      for (const result of json.results ?? []) rows.push(result.properties ?? {});
+      if (json.has_more !== true || !json.next_cursor) break;
+      cursor = json.next_cursor;
+    }
   } catch {
-    return [];
+    return rows;
   }
+  return rows;
 }
