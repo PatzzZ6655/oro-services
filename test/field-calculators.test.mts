@@ -8,6 +8,14 @@ import {
   inchesToMm,
   mmToInches,
   nearestFraction,
+  beddingVolumeM3,
+  catchmentLitresPerSecond,
+  coverMetres,
+  downstreamInvert,
+  hotWaterGuidance,
+  kpaFromHead,
+  kwToMjPerHour,
+  litresPerMinute,
   paintLitres,
   parseInches,
   pipeFallMm,
@@ -16,8 +24,12 @@ import {
   rectangularVolumeM3,
   removeGst,
   rightAngleDelta,
+  roofPitch,
+  sheetCount,
   stairCheck,
   triangle345,
+  unitsNeeded,
+  velocityMs,
 } from "@/lib/field-tools/calculators";
 import { fieldConstants, UNVERIFIED_TAG } from "@/lib/field-tools/constants";
 
@@ -94,10 +106,41 @@ test("NCC stair limits", () => {
 test("unverified figures stay tagged and unconfirmed tables are not coded as grades", () => {
   assert.equal(UNVERIFIED_TAG, "unverified - check standard");
   const calculators = readFileSync(new URL("../src/components/field-tools/calculators.tsx", import.meta.url), "utf8");
+  const toolbox = readFileSync(new URL("../src/components/field-tools/toolbox.tsx", import.meta.url), "utf8");
   assert.match(calculators, /UNVERIFIED_TAG/);
-  assert.equal(calculators.includes("2.50%"), false);
-  assert.equal(calculators.includes("1.65"), false);
+  assert.match(toolbox, /UNVERIFIED_TAG/);
+  for (const source of [calculators, toolbox]) {
+    assert.equal(source.includes("2.50%"), false);
+    assert.equal(source.includes("1.65"), false);
+  }
   const constants = readFileSync(new URL("../src/lib/field-tools/constants.ts", import.meta.url), "utf8");
   assert.equal(constants.includes("2.50"), false);
   assert.equal(constants.includes("450"), false);
+  assert.equal(fieldConstants.sanitaryGrades.values, null);
+  assert.equal(fieldConstants.coverDepths.values, null);
+  assert.equal(fieldConstants.gasSizing.values, null);
+  assert.equal(fieldConstants.roofDrainage.values, null);
+});
+
+test("toolbox maths stays free of unverified code tables", () => {
+  const pitch = roofPitch(1, 2);
+  assert.ok(pitch);
+  assert.ok(Math.abs(pitch.degrees - 26.565) < 0.01);
+  assert.equal(pitch.percent, 50);
+  assert.equal(sheetCount(10, 1.2, 2.4, 0), 4);
+  assert.equal(litresPerMinute(10, 20), 30);
+  assert.equal(kwToMjPerHour(1), 3.6);
+  const speed = velocityMs(1, 100);
+  assert.ok(speed);
+  assert.ok(Math.abs(speed - 0.1273) < 0.001);
+  assert.ok(Math.abs((kpaFromHead(10) ?? 0) - 98.0665) < 0.001);
+  assert.equal(catchmentLitresPerSecond(50, 150, 1), (50 * 150) / 3600);
+  assert.equal(unitsNeeded(2.1, 1), 3);
+  assert.ok(Math.abs((beddingVolumeM3(10, 0.45, 75) ?? 0) - 0.3375) < 1e-9);
+  assert.equal(downstreamInvert(12.5, 0.1), 12.4);
+  assert.ok(Math.abs((coverMetres(10, 9.2, 100) ?? 0) - 0.7) < 1e-9);
+  assert.equal(hotWaterGuidance(2)?.litres, "150–225 litres");
+  assert.equal(hotWaterGuidance(3)?.litres, "225–300 litres");
+  assert.equal(hotWaterGuidance(4)?.litres, "More than 300 litres");
+  assert.equal(hotWaterGuidance(1.5 as unknown as number), null);
 });

@@ -166,3 +166,72 @@ export function stairCheck(
   }
   return checks;
 }
+
+export function roofPitch(rise: number, run: number): { degrees: number; runPerRise: number; percent: number } | null {
+  if (!finite(rise) || !finite(run) || rise <= 0 || run <= 0) return null;
+  return { degrees: (Math.atan(rise / run) * 180) / Math.PI, runPerRise: run / rise, percent: (rise / run) * 100 };
+}
+
+export function sheetCount(areaM2: number, sheetWidthM: number, sheetLengthM: number, wastePercent: number): number | null {
+  if (![areaM2, sheetWidthM, sheetLengthM, wastePercent].every(finite)) return null;
+  if (areaM2 <= 0 || sheetWidthM <= 0 || sheetLengthM <= 0 || wastePercent < 0) return null;
+  return Math.ceil((areaM2 * (1 + wastePercent / 100)) / (sheetWidthM * sheetLengthM));
+}
+
+export function velocityMs(litresPerSecond: number, diameterMm: number): number | null {
+  if (!finite(litresPerSecond) || !finite(diameterMm) || litresPerSecond <= 0 || diameterMm <= 0) return null;
+  const areaM2 = Math.PI * (diameterMm / 2000) ** 2;
+  return litresPerSecond / 1000 / areaM2;
+}
+
+export function kpaFromHead(headM: number): number | null {
+  if (!finite(headM)) return null;
+  return headM * fieldConstants.waterColumn.kpaPerMetre;
+}
+
+export function headFromKpa(kpa: number): number | null {
+  if (!finite(kpa)) return null;
+  return kpa / fieldConstants.waterColumn.kpaPerMetre;
+}
+
+export function litresPerMinute(litres: number, seconds: number): number | null {
+  if (!finite(litres) || !finite(seconds) || litres < 0 || seconds <= 0) return null;
+  return (litres / seconds) * 60;
+}
+
+export function kwToMjPerHour(kilowatts: number): number | null {
+  if (!finite(kilowatts) || kilowatts < 0) return null;
+  return kilowatts * 3.6;
+}
+
+export function catchmentLitresPerSecond(areaM2: number, mmPerHour: number, factor: number): number | null {
+  if (![areaM2, mmPerHour, factor].every((value) => finite(value) && value > 0)) return null;
+  return (areaM2 * mmPerHour * factor) / 3600;
+}
+
+export function unitsNeeded(total: number, each: number): number | null {
+  if (!finite(total) || !finite(each) || total <= 0 || each <= 0) return null;
+  return Math.ceil(total / each);
+}
+
+export function beddingVolumeM3(lengthM: number, widthM: number, depthMm: number): number | null {
+  if (![lengthM, widthM, depthMm].every((value) => finite(value) && value > 0)) return null;
+  return lengthM * widthM * (depthMm / 1000);
+}
+
+export function downstreamInvert(upstreamM: number, fallM: number): number | null {
+  if (!finite(upstreamM) || !finite(fallM)) return null;
+  return upstreamM - fallM;
+}
+
+export function coverMetres(surfaceM: number, invertM: number, diameterMm: number): number | null {
+  if (![surfaceM, invertM, diameterMm].every(finite) || diameterMm <= 0) return null;
+  return surfaceM - (invertM + diameterMm / 1000);
+}
+
+export function hotWaterGuidance(bedrooms: number): { label: string; litres: string } | null {
+  if (!Number.isInteger(bedrooms) || bedrooms < 1) return null;
+  if (bedrooms <= 2) return { label: "1–2 bedrooms", litres: fieldConstants.hotWater.rows[0].litres };
+  if (bedrooms === 3) return { label: "3 bedrooms", litres: fieldConstants.hotWater.rows[1].litres };
+  return { label: "4 or more bedrooms", litres: fieldConstants.hotWater.rows[2].litres };
+}

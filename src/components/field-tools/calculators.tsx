@@ -19,6 +19,7 @@ import {
   stairCheck,
   triangle345,
 } from "@/lib/field-tools/calculators";
+import { Toolbox } from "@/components/field-tools/toolbox";
 import { fieldConstants, UNVERIFIED_TAG, type StairKind } from "@/lib/field-tools/constants";
 
 const fieldClass =
@@ -322,7 +323,12 @@ export function Calculators() {
   return (
     <section className="mt-8" aria-label="Calculators">
       <h2 className="text-lg font-semibold text-brand-navy">Calculators</h2>
-      <p className="mt-1 text-sm text-slate-600">Worked out in the browser. Downpipe, gutter and gas pipe sizing are not in this version.</p>
+      <p className="mt-1 text-sm text-slate-600">
+        Worked out in the browser.{" "}
+        <a href="/internal/field-tools/reference" className="font-semibold text-brand-navy underline">
+          Code reference
+        </a>
+      </p>
       <div className="mt-3 grid gap-3">
         <RightAngleCard />
         <InchCard />
@@ -333,6 +339,7 @@ export function Calculators() {
         <GstCard />
         <StairCard />
       </div>
+      <Toolbox />
       <p className="mt-3 text-sm text-slate-600">
         Cover depths: not calculated. <Unverified />{" "}
         <a href={fieldConstants.coverDepths.source} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-navy underline">
