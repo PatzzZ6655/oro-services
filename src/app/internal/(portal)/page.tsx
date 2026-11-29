@@ -33,6 +33,9 @@ async function Hub() {
           <Link href="/internal/jobs" className="text-sm font-semibold text-brand-navy underline">
             Jobs
           </Link>
+          <Link href="/internal/draw" className="text-sm font-semibold text-brand-navy underline">
+            Drawings
+          </Link>
         </div>
       </div>
       {showFieldJobs(user.email) ? <FieldJobTiles /> : null}
