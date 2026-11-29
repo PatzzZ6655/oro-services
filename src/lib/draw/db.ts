@@ -23,8 +23,10 @@ const query: Query = async <T>(text: string, params: unknown[] = []) => {
 
 function migrate(): Promise<void> {
   ready ??= (async () => {
-    const sql = readFileSync(join(process.cwd(), "db/migrations/002_drawings.sql"), "utf8");
-    for (const statement of sqlStatements(sql)) await getPool().query(statement);
+    for (const file of ["002_drawings.sql", "003_drawing_images.sql"]) {
+      const sql = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
+      for (const statement of sqlStatements(sql)) await getPool().query(statement);
+    }
   })();
   return ready;
 }

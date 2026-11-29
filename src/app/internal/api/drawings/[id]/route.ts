@@ -25,13 +25,13 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   const user = await requireDrawingUser(request);
   if (user instanceof Response) return user;
   const { id } = await context.params;
-  const body = await request.json().catch(() => null) as { drawing?: unknown } | null;
+  const body = await request.json().catch(() => null) as { drawing?: unknown; snapshot?: unknown } | null;
   const drawing = parseDrawing(body?.drawing, emptyDrawing(user.name || user.email, "", id));
   drawing.id = id;
   if (!isDrawingId(id)) return drawingsJson({ ok: false, message: "That drawing id is not valid." }, 400);
   try {
     const query = await drawingQuery();
-    const saved = await saveDrawing(query, user.email, drawing);
+    const saved = await saveDrawing(query, user.email, drawing, { snapshot: body?.snapshot === true });
     if ("error" in saved) return drawingsJson({ ok: false, message: saved.error }, saved.error.includes("deleted") ? 410 : 400);
     return drawingsJson({ ok: true, updatedAt: saved.updatedAt });
   } catch {

@@ -1,7 +1,7 @@
 import { drawingQuery } from "@/lib/draw/db";
 import { drawingsJson, requireDrawingUser } from "@/lib/draw/http";
 import { emptyDrawing, parseDrawing } from "@/lib/draw/model";
-import { isDrawingId, listDrawings, saveDrawing } from "@/lib/draw/store";
+import { drawingStorageBytes, drawingStorageLimitBytes, isDrawingId, listDrawings, saveDrawing, storageLabel } from "@/lib/draw/store";
 
 export const maxDuration = 30;
 
@@ -10,7 +10,8 @@ export async function GET(request: Request): Promise<Response> {
   if (user instanceof Response) return user;
   try {
     const query = await drawingQuery();
-    return drawingsJson({ ok: true, drawings: await listDrawings(query, user.email) });
+    const [drawings, usedBytes] = await Promise.all([listDrawings(query, user.email), drawingStorageBytes(query)]);
+    return drawingsJson({ ok: true, drawings, storage: { usedBytes, limitBytes: drawingStorageLimitBytes, label: storageLabel(usedBytes) } });
   } catch {
     return drawingsJson({ ok: false, message: "Drawings aren't connected." }, 503);
   }

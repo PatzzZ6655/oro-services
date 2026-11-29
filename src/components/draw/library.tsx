@@ -10,6 +10,7 @@ type Row = { id: string; title: string; updatedAt: string; dirty?: boolean };
 export function DrawingLibrary({ drawnBy }: { drawnBy: string }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>([]);
+  const [storage, setStorage] = useState("");
   const [message, setMessage] = useState("");
 
   async function reload() {
@@ -18,8 +19,9 @@ export function DrawingLibrary({ drawnBy }: { drawnBy: string }) {
     try {
       const response = await fetch("/internal/api/drawings");
       if (response.ok) {
-        const body = (await response.json()) as { drawings?: Row[] };
+        const body = (await response.json()) as { drawings?: Row[]; storage?: { label?: string } };
         server = body.drawings ?? [];
+        setStorage(body.storage?.label ?? "");
       } else setMessage("The drawing list could not be loaded. Drawings on this computer are still here.");
     } catch {
       setMessage("Offline. Drawings saved on this computer are listed.");
@@ -82,6 +84,7 @@ export function DrawingLibrary({ drawnBy }: { drawnBy: string }) {
         <button type="button" className="h-11 rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white" onClick={() => void create()}>New drawing</button>
       </div>
       <p className="mt-2 text-sm text-slate-600">Drawings save on the server about every 20 seconds, and on this computer if you are offline.</p>
+      {storage ? <p className="mt-1 text-sm text-slate-600">Storage {storage}</p> : null}
       {message ? <p className="mt-3 text-sm text-slate-700">{message}</p> : null}
       <ul className="mt-6 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
         {rows.length === 0 ? <li className="p-4 text-sm text-slate-600">No drawings yet.</li> : null}

@@ -68,7 +68,7 @@ export function useDrawingSync(id: string, doc: Drawing, replace: (drawing: Draw
     }
   }
 
-  async function flush() {
+  async function flush(close = false) {
     if (!dirty.current) return;
     const snapshot = docRef.current;
     const storedAt = new Date().toISOString();
@@ -87,7 +87,7 @@ export function useDrawingSync(id: string, doc: Drawing, replace: (drawing: Draw
       const response = await fetch(`/internal/api/drawings/${id}`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ drawing: packed }),
+        body: JSON.stringify({ drawing: packed, snapshot: close }),
         keepalive: true,
       });
       if (!response.ok) throw new Error("save");
@@ -156,13 +156,14 @@ export function useDrawingSync(id: string, doc: Drawing, replace: (drawing: Draw
     }
     const delay = nextSaveDelay(Date.now() - lastSaved.current);
     const timer = window.setTimeout(() => { void flush(); }, delay);
-    const flushNow = () => { void flush(); };
+    const flushNow = () => { void flush(false); };
+    const flushClose = () => { void flush(true); };
     window.addEventListener("blur", flushNow);
-    window.addEventListener("pagehide", flushNow);
+    window.addEventListener("pagehide", flushClose);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("blur", flushNow);
-      window.removeEventListener("pagehide", flushNow);
+      window.removeEventListener("pagehide", flushClose);
     };
   }, [doc, ready]);
 

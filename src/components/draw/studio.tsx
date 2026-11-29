@@ -544,7 +544,7 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
               <div className="mt-3">
                 <p className="text-xs font-semibold text-slate-500">Earlier versions</p>
                 <ul className="mt-1 space-y-1">
-                  {sync.versions.slice(1, 20).map((version) => (
+                  {sync.versions.slice(0, 20).map((version) => (
                     <li key={version.id}>
                       <button type="button" className="text-left text-xs underline" onClick={() => void sync.restore(version.id)}>
                         Restore {new Date(version.savedAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne" })}
