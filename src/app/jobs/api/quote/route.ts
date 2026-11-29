@@ -1,21 +1,31 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
-import { libraryPrompt, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { libraryPrompt, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
 import {
+  chooseQuotePage,
   createQuotePage,
   fillQuotePlaceholders,
-  findExistingQuoteDoc,
+  findJobQuotes,
+  isIssuedQuoteId,
+  listQuoteIds,
+  nextQuoteId,
+  notionPageUrl,
+  quoteCreateEnabled,
   quoteHookBody,
   quoteHookEnv,
   quoteHookUrl,
-  readQuoteDocId,
+  quoteIssueDate,
+  quoteValidUntil,
+  readJobQuoteContext,
+  updateQuotePage,
+  waitForQuoteDocId,
 } from "@/lib/jobs-app/quote-doc";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 function sections(value: unknown): QuoteSections {
   const row = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -36,6 +46,22 @@ function sections(value: unknown): QuoteSections {
   };
 }
 
+function quotePlain(value: QuoteSections): string {
+  return [value.serviceOverview, ...value.workItems.flatMap((item) => [item.title, item.desc]), value.materials, ...value.notes].join("\n");
+}
+
+function kept(message: string, pageId: string) {
+  return jobsJson(
+    {
+      ok: false,
+      error: "upstream",
+      message: `${message} Open the Notion quote page and press Create again. This same page is kept.`,
+      notionUrl: notionPageUrl(pageId),
+    },
+    502,
+  );
+}
+
 export async function POST(request: Request) {
   const denied = await requireJobsUser(request);
   if (denied) return denied;
@@ -54,24 +80,30 @@ export async function POST(request: Request) {
   const title = typeof input.title === "string" ? input.title : "";
   const address = typeof input.address === "string" ? input.address : "";
   const customer = typeof input.customer === "string" ? input.customer : "";
+  const spoken = typeof input.brief === "string" ? input.brief : "";
 
   if (input.mode === "quoteDraft" || input.mode === "quoteRevise") {
     try {
       const library = notionWordingLibrary();
-      const hint = { text: [title, typeof input.brief === "string" ? input.brief : ""].filter(Boolean).join("\n") };
-      const [examples, clauses] = await Promise.all([library.examples(business, hint), library.clauses(business, hint)]);
-      const style = libraryPrompt(examples, clauses);
+      const hint = { text: [title, spoken].filter(Boolean).join("\n") };
+      const [examples, clauses, job, facts] = await Promise.all([
+        library.examples(business, hint),
+        library.clauses(business, hint),
+        readJobQuoteContext(business, jobId, fetch),
+        loadJobPhotoFacts(business, jobId, title),
+      ]);
+      const photo = photoFactsText(facts);
+      const context = [job?.description ?? "", spoken, title, photo].filter(Boolean).join("\n");
       if (input.mode === "quoteRevise") {
         const message = typeof input.message === "string" ? input.message.trim() : "";
         if (!message) return jobsJson({ ok: false, error: "bad_request", message: "Say what to change." }, 400);
         const next = await reviseQuoteSections(sections(input.sections), message);
-        return jobsJson({ ok: true, mode: "quoteRevise", sections: next });
+        return jobsJson({ ok: true, mode: "quoteRevise", sections: next, suggestions: suggestAdditions(quotePlain(next), clauses, context) });
       }
-      const facts = kind === "inspection" ? await loadJobPhotoFacts(business, jobId, title) : [];
-      const brief = [typeof input.brief === "string" ? input.brief : "", photoFactsText(facts)].filter(Boolean).join("\n\n");
+      const brief = [job?.description ?? "", spoken, photo && !spoken.includes(facts[0]?.label ?? "\u0000") ? photo : ""].filter(Boolean).join("\n\n");
       if (!brief) return jobsJson({ ok: false, error: "bad_request", message: "Add the work order notes or the site notes." }, 400);
-      const drafted = await draftQuoteSections({ kind, brief, library: style });
-      return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: clauses.map((item) => item.text).filter(Boolean).slice(0, 8) });
+      const drafted = await draftQuoteSections({ kind, brief, library: libraryPrompt(examples, clauses) });
+      return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: suggestAdditions(quotePlain(drafted), clauses, context) });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be written.";
       return jobsJson({ ok: false, error: "upstream", message }, 502);
@@ -79,35 +111,84 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteCreate") {
-    const existing = await findExistingQuoteDoc(business, jobId, fetch);
-    if (existing) {
-      return jobsJson({ ok: true, mode: "quoteCreate", status: "exists", docId: existing, docUrl: `https://docs.google.com/document/d/${existing}`, message: "This job already has a quote document. A new copy was not made." });
+    if (!quoteCreateEnabled()) {
+      return jobsJson({ ok: false, error: "disabled", message: "Create is switched off. The quote draft stays on this screen." }, 503);
     }
     const hook = quoteHookUrl(business, pricing);
     if (!hook) {
       return jobsJson({ ok: false, error: "unconfigured", message: `Set ${quoteHookEnv(business, pricing)} to the existing quote button webhook. Make was not changed.` }, 503);
     }
+    let pageId = "";
     try {
-      const issueDate = new Date().toISOString().slice(0, 10);
-      const quoteTitle = (title || "Quote").slice(0, 80);
-      const pageId = await createQuotePage({ business, jobPageId: jobId, title: quoteTitle, pricing, issueDate }, fetch);
+      const job = await readJobQuoteContext(business, jobId, fetch);
+      if (!job) return jobsJson({ ok: false, error: "upstream", message: "The job could not be read, so the quote page was not created." }, 502);
+      const choice = chooseQuotePage(await findJobQuotes(business, jobId, fetch));
+      if (choice.action === "exists") {
+        return jobsJson({
+          ok: true,
+          mode: "quoteCreate",
+          status: "exists",
+          pageId: choice.page.pageId,
+          docId: choice.page.docId,
+          docUrl: `https://docs.google.com/document/d/${choice.page.docId}`,
+          notionUrl: notionPageUrl(choice.page.pageId),
+          message: "This job already has a quote document. A new copy was not made.",
+        });
+      }
+      if (choice.action === "reuse") pageId = choice.page.pageId;
+      const issueDate = quoteIssueDate(choice.action === "reuse" ? choice.page.issueDate : "", new Date());
+      const quoteId = choice.action === "reuse" && isIssuedQuoteId(choice.page.quoteId, business)
+        ? choice.page.quoteId
+        : nextQuoteId(await listQuoteIds(business, fetch), business);
+      const fields = {
+        business,
+        jobPageId: jobId,
+        quoteId,
+        pricing,
+        issueDate,
+        customerId: job.customerId,
+        propertyId: job.propertyId,
+      } satisfies {
+        business: typeof business;
+        jobPageId: string;
+        quoteId: string;
+        pricing: "one" | "two";
+        issueDate: string;
+        customerId: string;
+        propertyId: string;
+      };
+      if (choice.action === "reuse") await updateQuotePage({ ...fields, pageId }, fetch);
+      else pageId = await createQuotePage(fields, fetch);
       const posted = await fetch(hook, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(quoteHookBody({ quoteId: quoteTitle, customer, address, issueDate })),
-        signal: AbortSignal.timeout(50_000),
+        body: JSON.stringify(quoteHookBody({
+          pageId,
+          quoteId,
+          customer: job.customerName || customer,
+          address: job.address || address,
+          issueDate,
+          validUntil: quoteValidUntil(issueDate),
+        })),
+        signal: AbortSignal.timeout(25_000),
       });
-      if (!posted.ok && posted.status !== 202) return jobsJson({ ok: false, error: "upstream", message: "The quote copy was not made." }, 502);
-      let docId = "";
-      for (let attempt = 0; attempt < 5 && !docId; attempt += 1) {
-        docId = await readQuoteDocId(pageId, fetch);
-        if (!docId) await new Promise((resolve) => setTimeout(resolve, 1500));
-      }
-      if (!docId) return jobsJson({ ok: false, error: "upstream", message: "The quote page is in Notion. The Word copy did not come back." }, 502);
+      if (!posted.ok && posted.status !== 202) return kept("The quote copy was not made.", pageId);
+      const docId = await waitForQuoteDocId(pageId, fetch);
+      if (!docId) return kept("The quote page is in Notion. The Word copy did not come back yet.", pageId);
       await fillQuotePlaceholders(docId, sections(input.sections), fetch);
-      return jobsJson({ ok: true, mode: "quoteCreate", status: "created", pageId, docId, docUrl: `https://docs.google.com/document/d/${docId}`, message: "Quote draft is ready. Amounts are still blank." });
+      return jobsJson({
+        ok: true,
+        mode: "quoteCreate",
+        status: "created",
+        pageId,
+        docId,
+        docUrl: `https://docs.google.com/document/d/${docId}`,
+        notionUrl: notionPageUrl(pageId),
+        message: "Quote draft is ready. Amounts are still blank.",
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be created.";
+      if (pageId) return kept(message, pageId);
       return jobsJson({ ok: false, error: "upstream", message }, 502);
     }
   }

@@ -36,6 +36,21 @@ export function photoFactsText(facts: readonly PhotoFact[]): string {
   return ["Site photo record:", ...facts.map((fact) => `${fact.label}: ${fact.text}`)].join("\n");
 }
 
+/** Issue notes only, for the quote Notes box. Photo on-file lines are left out. */
+export function photoNotesText(facts: readonly PhotoFact[]): string {
+  return facts
+    .map((fact) => {
+      const note = fact.text
+        .replace(/\s*Before photo (?:on file|not on file)\.\s*/g, " ")
+        .replace(/\s*After photo (?:on file|not on file)\.\s*/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      return note ? `${fact.label}: ${note}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 export async function loadJobPhotoFacts(business: Business, jobId: string, title: string): Promise<PhotoFact[]> {
   try {
     const book = await loadPhotoBook(business, jobId, title);

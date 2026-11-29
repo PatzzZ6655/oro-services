@@ -1,4 +1,6 @@
 export class JobsClientError extends Error {
+  notionUrl = "";
+
   constructor(
     readonly status: number,
     readonly code: string,
@@ -9,12 +11,14 @@ export class JobsClientError extends Error {
 }
 
 async function read<T>(response: Response, path: string): Promise<T> {
-  const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; message?: string } | null;
+  const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; message?: string; notionUrl?: string } | null;
   if (response.status === 401 && !path.endsWith("/login")) {
     throw new JobsClientError(401, "unauthorized", "Sign in again.");
   }
   if (!response.ok || !data || data.ok === false) {
-    throw new JobsClientError(response.status, data?.error ?? "upstream", data?.message ?? "The server did not reply. Try again.");
+    const error = new JobsClientError(response.status, data?.error ?? "upstream", data?.message ?? "The server did not reply. Try again.");
+    if (typeof data?.notionUrl === "string" && data.notionUrl.startsWith("https://")) error.notionUrl = data.notionUrl;
+    throw error;
   }
   return data as T;
 }

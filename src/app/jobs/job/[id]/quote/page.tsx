@@ -3,6 +3,8 @@ import { connection } from "next/server";
 import { Authed } from "@/app/jobs/authed";
 import { QuoteWizard } from "@/components/jobs/quote-wizard";
 import { Screen, Spinner } from "@/components/jobs/ui";
+import { loadJobPhotoFacts, photoNotesText } from "@/lib/jobs-app/photo-facts";
+import { quoteCreateEnabled } from "@/lib/jobs-app/quote-doc";
 import { isBusiness } from "@/lib/jobs-app/types";
 
 export default function Page({
@@ -30,9 +32,18 @@ async function QuotePage({
   const { id } = await params;
   const query = await searchParams;
   const business = isBusiness(query.business) ? query.business : "emoro";
+  const facts = await loadJobPhotoFacts(business, id, query.title ?? "");
   return (
     <Authed>
-      <QuoteWizard business={business} jobId={id} title={query.title ?? ""} address={query.address ?? ""} customer={query.customer ?? ""} />
+      <QuoteWizard
+        business={business}
+        jobId={id}
+        title={query.title ?? ""}
+        address={query.address ?? ""}
+        customer={query.customer ?? ""}
+        initialNotes={photoNotesText(facts)}
+        createEnabled={quoteCreateEnabled()}
+      />
     </Authed>
   );
 }
