@@ -6,7 +6,11 @@ import { deflectionDegrees, lengthMm, mmPerPixel, polylineLength, snapAngle } fr
 import { lengthsOf, materialList } from "@/lib/draw/materials";
 import { buildDrawingPdf } from "@/lib/draw/pdf";
 import { drawingTitle, fittedSize, nextSaveDelay } from "@/lib/draw/model";
-import { defaultGrade } from "@/lib/draw/standards";
+import { complianceItems } from "@/lib/draw/compliance";
+import { emptyDrawing, makeRun, parseDrawing } from "@/lib/draw/model";
+import { suggestPath } from "@/lib/draw/route";
+import { splitRunAt } from "@/lib/draw/split";
+import { defaultGrade, fixtureUnitRatings, suggestedDrainSize } from "@/lib/draw/standards";
 
 const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
 
@@ -66,8 +70,8 @@ test("pipe metres round up to 6 m lengths and 100 mm and 65 mm grades match the 
   assert.equal(sixtyFive?.percent, 2.5);
   const list = materialList(
     [
-      { service: "drainage", status: "new", sizeMm: 100, material: "PVC DWV", points: [{ x: 0, y: 0 }, { x: 100, y: 0 }] },
-      { service: "drainage", status: "existing", sizeMm: 100, material: "PVC DWV", points: [{ x: 0, y: 0 }, { x: 500, y: 0 }] },
+      { service: "drainage", status: "new", sizeMm: 100, material: "PVC DWV", route: "underground", points: [{ x: 0, y: 0 }, { x: 100, y: 0 }] },
+      { service: "drainage", status: "existing", sizeMm: 100, material: "PVC DWV", route: "underground", points: [{ x: 0, y: 0 }, { x: 500, y: 0 }] },
     ],
     [{ id: "run", service: "drainage", status: "new", points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] }],
     [],
@@ -78,6 +82,38 @@ test("pipe metres round up to 6 m lengths and 100 mm and 65 mm grades match the 
   assert.equal(list.rows[0]?.metres, 1);
   assert.equal(list.rows[0]?.lengths, 1);
   assert.equal(list.glue[0]?.tins, 1);
+  assert.equal(list.segments.length, 1);
+  assert.equal(list.sand.unverified, true);
+  assert.ok(list.sand.cubicMetres > 0);
+});
+
+test("a wall route is an L, a slab route is straight, and a hold splits a segment", () => {
+  const wall = suggestPath({ x: 0, y: 0 }, { x: 100, y: 80 }, "wall");
+  assert.equal(wall.length, 3);
+  assert.deepEqual(wall[1], { x: 100, y: 0 });
+  const slab = suggestPath({ x: 0, y: 0 }, { x: 100, y: 80 }, "slab");
+  assert.equal(slab.length, 2);
+  const split = splitRunAt(makeRun("run", "drainage", "new", [{ x: 0, y: 0 }, { x: 100, y: 0 }]), 0, { x: 40, y: 0 });
+  assert.equal(split.points.length, 3);
+  assert.equal(split.segments.length, 2);
+  assert.equal(split.segments[0]?.vertical, "flat");
+});
+
+test("fixture units size the drain, and a WC without an IO is listed", () => {
+  assert.equal(fixtureUnitRatings.basin.units, 1);
+  assert.equal(fixtureUnitRatings.basin.unverified, false);
+  assert.equal(fixtureUnitRatings.wc.units, 4);
+  assert.equal(fixtureUnitRatings.bath.unverified, true);
+  assert.equal(suggestedDrainSize(4), 65);
+  assert.equal(suggestedDrainSize(30), 80);
+  const drawing = emptyDrawing("Pat", "2026-11-29", "11111111-1111-4111-8111-111111111111");
+  drawing.mmPerPx = 10;
+  drawing.floors.gf.symbols = [{ id: "pan", kind: "wc", x: 0, y: 0, label: "" }];
+  const items = complianceItems(drawing);
+  assert.ok(items.some((item) => item.id === "io-pan"));
+  assert.ok(items.some((item) => item.group === "Vents"));
+  const restored = parseDrawing({ ...drawing, floors: { ...drawing.floors, gf: { ...drawing.floors.gf, suggestions: undefined } } }, drawing);
+  assert.deepEqual(restored.floors.gf.suggestions, []);
 });
 
 test("a drawing saves about every 20 seconds and plan images are fitted before storage", () => {

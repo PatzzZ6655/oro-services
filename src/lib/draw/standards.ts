@@ -1,20 +1,28 @@
 /**
- * Minimum drain grades used as the assumed grade on a new drainage segment.
+ * Figures used while drawing. `unverified` means this repo has not read the
+ * licensed standard. A public summary or an older edition is not a substitute
+ * for the copy Pat lodges against.
  *
- * AS/NZS 3500.2 clause 3.4 (minimum grade of drains). The ratios below are the
- * figures commonly applied in practice: DN 65 at 1:40 (2.5%) and DN 100 at
- * 1:60 (1.65%). 1:60 is exactly 1.666…% and is written here as 1.65%.
- * TO VERIFY against the licensed copy of the current standard before this
- * is used on a lodged drawing. Other sizes in this table are the same kind
- * of working figure and are also TO VERIFY.
+ * Confirmed in the ABCB report "Sanitary plumbing and drainage pipe sizing"
+ * (LCE17364-004, 11 September 2019), which quotes AS/NZS 3500.2:2018:
+ * basin 1 FU, shower 2 FU, sink 3 FU, WC 4 FU with a cistern and 6 FU with a flush valve.
+ *
+ * Other numbers are the figures a public summary of AS/NZS 3500.2:2025 gives
+ * (Archidocky, citing the clauses named on each row). They are unverified.
  */
-export const minDrainGrades = [
-  { sizeMm: 65, oneIn: 40, percent: 2.5 },
-  { sizeMm: 80, oneIn: 60, percent: 1.65 },
-  { sizeMm: 100, oneIn: 60, percent: 1.65 },
-  { sizeMm: 150, oneIn: 100, percent: 1 },
-  { sizeMm: 225, oneIn: 150, percent: 0.67 },
-] as const;
+export type StandardFigure = { unverified: boolean; source: string };
+
+export const abcbFixtureSource = "ABCB report LCE17364-004, quoting AS/NZS 3500.2:2018";
+export const summarySource = "Public summary of AS/NZS 3500.2:2025 (not the licensed standard)";
+
+export const minDrainGrades: { sizeMm: number; oneIn: number; percent: number; unverified: true; source: string }[] = [
+  { sizeMm: 65, oneIn: 40, percent: 2.5, unverified: true, source: `${summarySource}, Table 3.4.1` },
+  { sizeMm: 80, oneIn: 60, percent: 1.65, unverified: true, source: `${summarySource}, Table 3.4.1` },
+  { sizeMm: 100, oneIn: 60, percent: 1.65, unverified: true, source: `${summarySource}, Table 3.4.1` },
+  { sizeMm: 125, oneIn: 80, percent: 1.25, unverified: true, source: `${summarySource}, Table 3.4.1` },
+  { sizeMm: 150, oneIn: 100, percent: 1, unverified: true, source: `${summarySource}, Table 3.4.1` },
+  { sizeMm: 225, oneIn: 154, percent: 0.65, unverified: true, source: `${summarySource}, Table 3.4.1` },
+];
 
 /** A bend flatter than this is treated as straight and is not counted. */
 export const bendIgnoreDegrees = 15;
@@ -78,5 +86,58 @@ export function defaultGrade(sizeMm: number): { oneIn: number; percent: number }
 
 export function gradeText(oneIn: number, percent: number, assumed: boolean): string {
   const label = `1:${oneIn} (${percent}%)`;
-  return assumed ? `${label} assumed` : label;
+  return assumed ? `${label} unverified` : label;
+}
+
+export type FixtureKind = "wc" | "basin" | "shower" | "bath" | "sink" | "trough" | "dishwasher" | "washing-machine";
+
+export const fixtureUnitRatings: Record<FixtureKind, { units: number; unverified: boolean; source: string; ownPipeMm: number }> = {
+  wc: { units: 4, unverified: false, source: abcbFixtureSource, ownPipeMm: 100 },
+  basin: { units: 1, unverified: false, source: abcbFixtureSource, ownPipeMm: 40 },
+  shower: { units: 2, unverified: false, source: abcbFixtureSource, ownPipeMm: 40 },
+  sink: { units: 3, unverified: false, source: abcbFixtureSource, ownPipeMm: 50 },
+  bath: { units: 4, unverified: true, source: `${summarySource}, Table 6.3(A)`, ownPipeMm: 40 },
+  trough: { units: 5, unverified: true, source: `${summarySource}, Table 6.3(A)`, ownPipeMm: 40 },
+  dishwasher: { units: 3, unverified: true, source: `${summarySource}, Table 6.3(A)`, ownPipeMm: 40 },
+  "washing-machine": { units: 5, unverified: true, source: `${summarySource}, Table 6.3(A)`, ownPipeMm: 40 },
+};
+
+/** Most fixture units a vented drain may carry at its least grade. Unverified. */
+export const drainCapacityAtMinGrade: { sizeMm: number; fixtureUnits: number; unverified: true; source: string }[] = [
+  { sizeMm: 65, fixtureUnits: 25, unverified: true, source: `${summarySource}, Table 3.3.1` },
+  { sizeMm: 80, fixtureUnits: 61, unverified: true, source: `${summarySource}, Table 3.3.1` },
+  { sizeMm: 100, fixtureUnits: 165, unverified: true, source: `${summarySource}, Table 3.3.1` },
+  { sizeMm: 150, fixtureUnits: 855, unverified: true, source: `${summarySource}, Table 3.3.1` },
+];
+
+/** Longest unvented fixture pipe to a vented drain, in metres. A blank means the summary gives no figure. */
+export const unventedToDrainMetres: Partial<Record<FixtureKind, number>> = {
+  basin: 10,
+  shower: 10,
+  sink: 10,
+  trough: 10,
+  "washing-machine": 10,
+  wc: 10,
+};
+
+export const ioNearWcMetres = 2.5;
+export const ioSpacingMetres = 30;
+export const otherPipeCoverMm = 300;
+export const vehicleCoverMm = 500;
+
+/** Planning volume only. Not a clause. Trench width is the pipe plus 300 mm, bedding 100 mm deep. */
+export const beddingSideMm = 150;
+export const beddingDepthMm = 100;
+
+export function isFixtureKind(kind: string): kind is FixtureKind {
+  return kind in fixtureUnitRatings;
+}
+
+export function suggestedDrainSize(fixtureUnits: number): number {
+  const row = drainCapacityAtMinGrade.find((item) => fixtureUnits <= item.fixtureUnits);
+  return row?.sizeMm ?? 150;
+}
+
+export function sizeLabel(sizeMm: number): string {
+  return `DN ${sizeMm}`;
 }

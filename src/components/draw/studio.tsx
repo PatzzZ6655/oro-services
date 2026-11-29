@@ -12,6 +12,7 @@ import {
   measuredSegments,
   parseDrawing,
   symbolCatalogue,
+  type FixtureRoute,
   type CompanyId,
   type Drawing,
   type FloorId,
@@ -20,17 +21,22 @@ import {
   type SegmentProps,
   type Status,
 } from "@/lib/draw/model";
-import { drawPlan, findSegment, findSymbol, type View } from "@/lib/draw/paint";
+import { drawPlan, findSegment, findSuggestion, findSymbol, type View } from "@/lib/draw/paint";
 import { buildDrawingPdf } from "@/lib/draw/pdf";
 import { rasterizePdfFirstPage } from "@/lib/draw/raster";
 import { bendLabel, type BendKind } from "@/lib/draw/fittings";
 import { compressDataUrl } from "@/lib/draw/compress";
 import { useDrawingSync } from "@/components/draw/sync";
-import { defaultGrade, gradeText, pipeMaterials, pipeSizes, routeLabel, routes, serviceColour, serviceLabel, services, type Route, type Service } from "@/lib/draw/standards";
+import { complianceItems, visibleChecks } from "@/lib/draw/compliance";
+import { fixtureRouteLabel, keptPolylines, refreshSuggestions } from "@/lib/draw/route";
+import { splitRunAt, splitRunAtSymbols } from "@/lib/draw/split";
+import { defaultGrade, fixtureUnitRatings, gradeText, isFixtureKind, pipeMaterials, pipeSizes, routeLabel, routes, serviceColour, serviceLabel, services, sizeLabel, type Route, type Service } from "@/lib/draw/standards";
 
+type SegmentPick = { runId: string; index: number };
 type Selection =
-  | { kind: "segment"; runId: string; index: number }
+  | { kind: "segment"; items: SegmentPick[] }
   | { kind: "symbol"; id: string }
+  | { kind: "suggestion"; id: string; index: number }
   | null;
 
 type History = { doc: Drawing; past: Drawing[]; future: Drawing[] };
@@ -104,6 +110,8 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
   const viewRef = useRef(view);
   const dragBefore = useRef<Drawing | null>(null);
   const panStart = useRef<{ x: number; y: number; view: View } | null>(null);
+  const pressTimer = useRef<number | null>(null);
+  const [checksOpen, setChecksOpen] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   viewRef.current = view;
   const sheet = doc.floors[doc.active];
@@ -136,7 +144,7 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
       mmPerPx: doc.mmPerPx,
       draft,
       hover: tool === "line" ? hover : null,
-      selected: selection?.kind === "segment" ? { runId: selection.runId, index: selection.index } : null,
+      selected: selection?.kind === "segment" ? selection.items : [],
       northDeg: doc.northDeg,
     });
   }
@@ -211,7 +219,10 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
         draftRef.current = [];
         setDraft([]);
         setHover(null);
-        if (points.length >= 2) updateSheet((current) => ({ ...current, runs: [...current.runs, makeRun(uid(), service, status, points)] }));
+        if (points.length >= 2) {
+          const run = splitRunAtSymbols(makeRun(uid(), service, status, points), sheet.symbols, 14);
+          updateSheet((current) => ({ ...current, runs: [...current.runs, run] }));
+        }
         return;
       }
       const next = snapped(point, event.shiftKey);
@@ -220,10 +231,12 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
       return;
     }
     if (tool === "symbol") {
-      updateSheet((current) => ({
-        ...current,
-        symbols: [...current.symbols, { id: uid(), kind: symbolKind, x: point.x, y: point.y, label: symbolKind === "other" ? otherLabel : "" }],
-      }));
+      const placed = { id: uid(), kind: symbolKind, x: point.x, y: point.y, label: symbolKind === "other" ? otherLabel : "" };
+      updateSheet((current) => {
+        const runs = current.runs.map((run) => splitRunAtSymbols(run, [placed], 14));
+        const refreshed = refreshSuggestions([...current.symbols, placed], current.suggestions, doc.mmPerPx);
+        return { ...current, runs, symbols: refreshed.symbols, suggestions: refreshed.suggestions };
+      });
       return;
     }
     if (tool === "note" && noteText.trim()) {
@@ -261,8 +274,39 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
+    const suggested = findSuggestion(sheet.suggestions, point, 10);
+    if (suggested) {
+      setSelection({ kind: "suggestion", ...suggested });
+      updateSheet((current) => ({
+        ...current,
+        suggestions: current.suggestions.map((item) =>
+          item.id === suggested.id ? { ...item, kept: item.kept.map((kept, index) => (index === suggested.index ? !kept : kept)) } : item,
+        ),
+      }));
+      return;
+    }
     const segment = findSegment(sheet.runs, point, 10);
-    setSelection(segment ? { kind: "segment", ...segment } : null);
+    if (!segment) {
+      setSelection(null);
+      return;
+    }
+    if (pressTimer.current) window.clearTimeout(pressTimer.current);
+    pressTimer.current = window.setTimeout(() => {
+      updateSheet((current) => ({
+        ...current,
+        runs: current.runs.map((run) => (run.id === segment.runId ? splitRunAt(run, segment.index, point) : run)),
+      }));
+      pressTimer.current = null;
+    }, 550);
+    setSelection((current) => {
+      const pick = { runId: segment.runId, index: segment.index };
+      if (event.shiftKey && current?.kind === "segment") {
+        const exists = current.items.some((item) => item.runId === pick.runId && item.index === pick.index);
+        const items = exists ? current.items.filter((item) => item.runId !== pick.runId || item.index !== pick.index) : [...current.items, pick];
+        return items.length ? { kind: "segment", items } : null;
+      }
+      return { kind: "segment", items: [pick] };
+    });
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -294,43 +338,52 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
   }
 
   function onPointerUp() {
+    if (pressTimer.current) window.clearTimeout(pressTimer.current);
+    pressTimer.current = null;
     panStart.current = null;
     if (dragBefore.current) {
+      const moved = doc;
       dispatch({ type: "settle", before: dragBefore.current });
       dragBefore.current = null;
+      const symbols = moved.floors[moved.active].symbols;
+      if (symbols.some((symbol) => symbol.kind === "io" || isFixtureKind(symbol.kind))) {
+        const refreshed = refreshSuggestions(symbols, moved.floors[moved.active].suggestions, moved.mmPerPx);
+        dispatch({
+          type: "preview",
+          doc: { ...moved, floors: { ...moved.floors, [moved.active]: { ...moved.floors[moved.active], symbols: refreshed.symbols, suggestions: refreshed.suggestions } } },
+        });
+      }
     }
   }
 
-  function selectedRun(): { run: Run; index: number } | null {
-    if (selection?.kind !== "segment") return null;
-    const run = sheet.runs.find((item) => item.id === selection.runId);
-    if (!run) return null;
-    return { run, index: selection.index };
+  function selectedItems(): SegmentPick[] {
+    return selection?.kind === "segment" ? selection.items : [];
   }
 
   function patchSegment(patch: Partial<SegmentProps>) {
-    const picked = selectedRun();
-    if (!picked) return;
+    const picks = selectedItems();
+    if (picks.length === 0) return;
     updateSheet((current) => ({
       ...current,
-      runs: current.runs.map((run) =>
-        run.id === picked.run.id
-          ? {
-              ...run,
-              segments: run.segments.map((segment, index) => (index === picked.index ? { ...segment, ...patch } : segment)),
-            }
-          : run,
-      ),
+      runs: current.runs.map((run) => ({
+        ...run,
+        segments: run.segments.map((segment, index) => (picks.some((pick) => pick.runId === run.id && pick.index === index) ? { ...segment, ...patch } : segment)),
+      })),
     }));
   }
 
   function removeSelection() {
     if (selection?.kind === "symbol") {
-      updateSheet((current) => ({ ...current, symbols: current.symbols.filter((symbol) => symbol.id !== selection.id) }));
+      updateSheet((current) => {
+        const symbols = current.symbols.filter((symbol) => symbol.id !== selection.id);
+        const refreshed = refreshSuggestions(symbols, current.suggestions, doc.mmPerPx);
+        return { ...current, symbols: refreshed.symbols, suggestions: refreshed.suggestions };
+      });
       setSelection(null);
     }
     if (selection?.kind === "segment") {
-      updateSheet((current) => ({ ...current, runs: current.runs.filter((run) => run.id !== selection.runId) }));
+      const runIds = new Set(selection.items.map((item) => item.runId));
+      updateSheet((current) => ({ ...current, runs: current.runs.filter((run) => !runIds.has(run.id)) }));
       setSelection(null);
     }
   }
@@ -358,8 +411,12 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
     () => materialList(measuredSegments(sheet.runs), fittingRuns(sheet.runs), sheet.symbols, doc.mmPerPx ?? 0, 12),
     [sheet, doc.mmPerPx],
   );
-  const picked = selectedRun();
-  const segment = picked?.run.segments[picked.index];
+  const picks = selectedItems();
+  const firstPick = picks[0];
+  const pickedRun = firstPick ? sheet.runs.find((run) => run.id === firstPick.runId) : undefined;
+  const segment = pickedRun && firstPick ? pickedRun.segments[firstPick.index] : undefined;
+  const selectedSymbol = selection?.kind === "symbol" ? sheet.symbols.find((item) => item.id === selection.id) : undefined;
+  const checks = visibleChecks(complianceItems(doc), doc.checks ?? {});
 
   async function onPlan(file: File) {
     const raw = file.type === "application/pdf" ? await rasterizePdfFirstPage(await file.arrayBuffer()) : await fileToDataUrl(file);
@@ -392,8 +449,38 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
   function exportCsv() {
     const header = "service,size_mm,material,metres,lengths_6m";
     const lines = list.rows.map((row) => [row.serviceLabel, row.sizeMm, row.material, row.metres.toFixed(3), row.lengths].join(","));
+    const parts = list.segments.map((row, index) => `segment ${index + 1},${row.serviceLabel},${row.sizeMm},${row.material},${row.metres.toFixed(3)}`);
     const glue = list.glue.map((row) => `${row.serviceLabel} solvent tins,${row.tins}`);
-    download([header, ...lines, ...glue].join("\n"), `${doc.job || "materials"}.csv`, "text/csv");
+    download([header, ...lines, "per segment", ...parts, `bedding sand m3,${list.sand.cubicMetres}`, ...glue].join("\n"), `${doc.job || "materials"}.csv`, "text/csv");
+  }
+
+  function setFixtureRoute(id: string, choice: FixtureRoute | "") {
+    updateSheet((current) => {
+      const symbols = current.symbols.map((symbol) => (symbol.id === id ? { ...symbol, fixtureRoute: choice || undefined } : symbol));
+      return { ...current, ...refreshSuggestions(symbols, current.suggestions, doc.mmPerPx) };
+    });
+  }
+
+  function acceptSuggestion(id: string, partial: boolean) {
+    updateSheet((current) => {
+      const suggestion = current.suggestions.find((item) => item.id === id);
+      if (!suggestion) return current;
+      const paths = partial ? keptPolylines(suggestion) : [suggestion.points];
+      const runs = paths.filter((points) => points.length >= 2).map((points) => makeRun(uid(), "drainage", "new", points));
+      return {
+        ...current,
+        runs: [...current.runs, ...runs],
+        symbols: current.symbols.map((symbol) => (symbol.suggested && symbol.kind === "io" ? { ...symbol, suggested: false } : symbol)),
+        suggestions: current.suggestions.filter((item) => item.id !== id),
+      };
+    });
+  }
+
+  function jumpTo(at: { x: number; y: number }) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const zoom = 1.6;
+    setView({ z: zoom, x: canvas.clientWidth / 2 - at.x * zoom, y: canvas.clientHeight / 2 - at.y * zoom });
   }
 
   return (
@@ -423,6 +510,7 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
           </label>
           <button type="button" className="h-9 rounded-md bg-brand-navy px-3 text-sm font-semibold text-white" onClick={() => void exportPdf()}>Export PDF</button>
           <button type="button" className="h-9 rounded-md border border-slate-300 px-3 text-sm" onClick={exportCsv}>Export CSV</button>
+          <button type="button" className="h-9 rounded-md border border-slate-300 px-3 text-sm" onClick={() => setChecksOpen(true)}>Check</button>
         </header>
         <div className="grid min-h-0 grid-cols-[200px_minmax(0,1fr)_320px]">
           <aside className="overflow-auto border-r border-slate-300 bg-white p-3">
@@ -446,11 +534,33 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
               <button type="button" onClick={() => setStatus("new")} className={`h-8 flex-1 rounded-md text-sm ${status === "new" ? "bg-brand-navy text-white" : "border border-slate-200"}`}>New</button>
               <button type="button" onClick={() => setStatus("existing")} className={`h-8 flex-1 rounded-md text-sm ${status === "existing" ? "bg-slate-500 text-white" : "border border-slate-200"}`}>Existing</button>
             </div>
-            <p className="mt-4 text-xs text-slate-500">Shift locks the next point to 45°. Double-click ends a line. Scroll to zoom.</p>
+            <p className="mt-4 text-xs text-slate-500">Shift locks 45°. Double-click ends a line. Shift-click adds segments. Hold a line to split it. Scroll to zoom.</p>
           </aside>
           <div className="relative min-h-0">
             <canvas ref={canvasRef} className="h-full w-full touch-none" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} />
             {measureLabel ? <p className="absolute bottom-3 left-3 rounded-md bg-white px-2 py-1 text-sm shadow">{measureLabel}</p> : null}
+            {checksOpen ? (
+              <div className="absolute inset-x-8 top-8 z-10 max-h-[70%] overflow-auto rounded-md border border-slate-300 bg-white p-4 shadow-lg">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-base font-semibold text-brand-navy">Compliance</h2>
+                  <button type="button" className="h-8 rounded-md border border-slate-300 px-2 text-sm" onClick={() => setChecksOpen(false)}>Close</button>
+                </div>
+                <ul className="mt-3 space-y-3">
+                  {checks.length === 0 ? <li className="text-sm">Nothing to flag on this floor.</li> : null}
+                  {checks.map((item) => (
+                    <li key={item.id} className="rounded-md border border-slate-200 p-2">
+                      <button type="button" className="text-left text-sm font-semibold" onClick={() => item.at && jumpTo(item.at)}>{item.group}: {item.title}</button>
+                      <p className="mt-1 text-xs text-slate-600">{item.detail}</p>
+                      <p className="mt-1 text-xs">{item.unverified ? "Unverified figure." : "Figure from the named source."} {item.state === "open" ? "" : item.state === "fixed" ? "Marked fixed." : "Marked intentional."}</p>
+                      <div className="mt-2 flex gap-2">
+                        <button type="button" className="h-8 rounded-md border border-slate-300 px-2 text-xs" onClick={() => patchDoc({ checks: { ...doc.checks, [item.id]: "fixed" } })}>Fixed</button>
+                        <button type="button" className="h-8 rounded-md border border-slate-300 px-2 text-xs" onClick={() => patchDoc({ checks: { ...doc.checks, [item.id]: "intentional" } })}>Intentional</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
           <aside className="overflow-auto border-l border-slate-300 bg-white p-3 text-sm">
             <label className="flex flex-col gap-1">
@@ -470,17 +580,43 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
               <input type="range" min={0} max={359} value={doc.northDeg} onChange={(event) => dispatch({ type: "commit", doc: { ...doc, northDeg: Number(event.target.value) } })} />
             </div>
             <p className="mt-2 text-xs text-slate-500">{doc.mmPerPx ? "Scale is set." : "Set scale: choose Set scale, click two points, then the distance is applied."}</p>
-            {segment && picked ? (
+            {selectedSymbol && isFixtureKind(selectedSymbol.kind) ? (
               <fieldset className="mt-4 space-y-2 rounded-md border border-slate-200 p-2">
-                <legend className="px-1 text-xs font-semibold">Segment</legend>
+                <legend className="px-1 text-xs font-semibold">Fixture {fixtureUnitRatings[selectedSymbol.kind].units} FU{fixtureUnitRatings[selectedSymbol.kind].unverified ? " unverified" : ""}</legend>
+                <label className="flex flex-col">Drainage route
+                  <select value={selectedSymbol.fixtureRoute ?? ""} onChange={(event) => setFixtureRoute(selectedSymbol.id, event.target.value as FixtureRoute | "")} className="h-8 rounded-md border border-slate-300 px-1">
+                    <option value="">Not set</option>
+                    {(Object.keys(fixtureRouteLabel) as FixtureRoute[]).map((choice) => <option key={choice} value={choice}>{fixtureRouteLabel[choice]}</option>)}
+                  </select>
+                </label>
+                <p className="text-xs text-slate-500">A dashed line is the suggested route. Click a part to keep it. Drag a dashed IO.</p>
+              </fieldset>
+            ) : null}
+            {sheet.suggestions.length > 0 ? (
+              <div className="mt-3 space-y-2">
+                {sheet.suggestions.map((suggestion) => (
+                  <div key={suggestion.id} className="rounded-md border border-dashed border-slate-400 p-2">
+                    <p className="text-xs font-semibold">Suggested {fixtureRouteLabel[suggestion.choice]}</p>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      <button type="button" className="h-8 rounded-md bg-brand-navy px-2 text-xs text-white" onClick={() => acceptSuggestion(suggestion.id, false)}>Accept</button>
+                      <button type="button" className="h-8 rounded-md border border-slate-300 px-2 text-xs" onClick={() => acceptSuggestion(suggestion.id, true)}>Keep parts</button>
+                      <button type="button" className="h-8 rounded-md border border-slate-300 px-2 text-xs" onClick={() => updateSheet((current) => ({ ...current, suggestions: current.suggestions.filter((item) => item.id !== suggestion.id) }))}>Redraw</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {segment && pickedRun ? (
+              <fieldset className="mt-4 space-y-2 rounded-md border border-slate-200 p-2">
+                <legend className="px-1 text-xs font-semibold">{picks.length > 1 ? `${picks.length} segments` : "Segment"} {sizeLabel(segment.sizeMm)}</legend>
                 <label className="flex flex-col">Size
                   <select value={segment.sizeMm} onChange={(event) => patchSegment({ sizeMm: Number(event.target.value) })} className="h-8 rounded-md border border-slate-300 px-1">
-                    {pipeSizes[picked.run.service].map((size) => <option key={size} value={size}>{size} mm</option>)}
+                    {pipeSizes[pickedRun.service].map((size) => <option key={size} value={size}>{sizeLabel(size)}</option>)}
                   </select>
                 </label>
                 <label className="flex flex-col">Material
                   <select value={segment.material} onChange={(event) => patchSegment({ material: event.target.value })} className="h-8 rounded-md border border-slate-300 px-1">
-                    {pipeMaterials[picked.run.service].map((material) => <option key={material}>{material}</option>)}
+                    {pipeMaterials[pickedRun.service].map((material) => <option key={material}>{material}</option>)}
                   </select>
                 </label>
                 <label className="flex flex-col">Route
@@ -488,7 +624,14 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
                     {routes.map((route) => <option key={route} value={route}>{routeLabel[route]}</option>)}
                   </select>
                 </label>
-                {picked.run.service === "drainage" ? (
+                <label className="flex flex-col">Line
+                  <select value={segment.vertical ?? "flat"} onChange={(event) => patchSegment({ vertical: event.target.value as SegmentProps["vertical"] })} className="h-8 rounded-md border border-slate-300 px-1">
+                    <option value="flat">Along the plan</option>
+                    <option value="rise">Rises</option>
+                    <option value="drop">Drops</option>
+                  </select>
+                </label>
+                {pickedRun.service === "drainage" ? (
                   <label className="flex flex-col">Grade 1:n
                     <input
                       value={segment.gradeAssumed ? (defaultGrade(segment.sizeMm)?.oneIn ?? "") : (segment.gradeOneIn ?? "")}
@@ -501,7 +644,7 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
                   </label>
                 ) : null}
                 <p className="text-xs text-slate-500">
-                  {picked.run.service === "drainage" && segment.gradeAssumed ? gradeText(defaultGrade(segment.sizeMm)?.oneIn ?? 60, defaultGrade(segment.sizeMm)?.percent ?? 1.65, true) : "Edited grade"}
+                  {pickedRun.service === "drainage" && segment.gradeAssumed ? gradeText(defaultGrade(segment.sizeMm)?.oneIn ?? 60, defaultGrade(segment.sizeMm)?.percent ?? 1.65, true) : "Edited grade"}
                 </p>
                 <label className="flex flex-col">Invert / depth
                   <input value={segment.invert} onChange={(event) => patchSegment({ invert: event.target.value })} className="h-8 rounded-md border border-slate-300 px-2" />
@@ -530,6 +673,11 @@ export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy:
                 ))}
               </tbody>
             </table>
+            <p className="mt-2 text-xs font-semibold">Per segment</p>
+            <ul className="text-xs">
+              {list.segments.map((row) => <li key={row.key}>{row.serviceLabel} {sizeLabel(row.sizeMm)} {row.material}: {row.metres.toFixed(2)} m</li>)}
+            </ul>
+            <p className="mt-1 text-xs">Bedding sand {list.sand.cubicMetres.toFixed(3)} m³. {list.sand.note}</p>
             {list.glue.map((row) => <p key={row.service} className="mt-1 text-xs">{row.serviceLabel}: {row.tins} × {row.label}</p>)}
             <p className="mt-1 text-xs text-slate-500">
               Bends {list.fittings.bends["bend-22"] + list.fittings.bends["bend-45"] + list.fittings.bends["bend-90"]}, junctions {list.fittings.junctions}. {(Object.entries(list.fittings.bends) as [BendKind, number][]).filter(([, count]) => count > 0).map(([kind, count]) => `${count} ${bendLabel(kind)}`).join(", ")}
