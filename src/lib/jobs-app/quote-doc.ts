@@ -7,6 +7,12 @@ const quoteSources: Record<Business, string> = {
   emporo: "ee091037-f9ca-8218-b523-87b16fdf4085",
 };
 
+/** Notion's Due Date formula is Issue Date plus 14 days. The quote doc calls that valid until. */
+export const quoteValidDays = 14;
+
+/** Reads after the first one. The waits add up to about 60 seconds. */
+export const quoteDocPollDelaysMs = [1_000, 2_000, 4_000, 7_000, 11_000, 15_000, 20_000];
+
 export function quoteHookEnv(business: Business, pricing: "one" | "two"): string {
   if (business === "emoro") return pricing === "one" ? "MAKE_QUOTE_EMORO_ONE_URL" : "MAKE_QUOTE_EMORO_TWO_URL";
   return pricing === "one" ? "MAKE_QUOTE_EMPORO_ONE_URL" : "MAKE_QUOTE_EMPORO_TWO_URL";
@@ -17,20 +23,99 @@ export function quoteHookUrl(business: Business, pricing: "one" | "two"): string
   return value.startsWith("https://") ? value : null;
 }
 
-/** Shape the existing One Price / Two Option button hooks already map (`1.data.properties`). Amounts stay empty. */
-export function quoteHookBody(input: { quoteId: string; customer: string; address: string; issueDate: string }): Record<string, unknown> {
-  const title = (text: string) => ({ title: [{ plain_text: text }] });
+export function quoteCreateEnabled(value = process.env.QUOTE_CREATE_ENABLED): boolean {
+  return value === "1";
+}
+
+export function quoteIdPrefix(business: Business): string {
+  return business === "emoro" ? "EMB_Q_" : "EMP_Q_";
+}
+
+/** Emoro's quote property is stored with a trailing space. Emporo's is not. */
+export function quotePropertyKey(business: Business): string {
+  return business === "emoro" ? "Property " : "Property";
+}
+
+export function jobPropertyKey(business: Business): string {
+  return business === "emoro" ? "Property" : "Properties (Plumbing)";
+}
+
+export function jobAddressKey(business: Business): string {
+  return business === "emoro" ? "Property Address (rollup)" : "Address Rollup";
+}
+
+export function melbourneDate(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+export function addCalendarDays(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.slice(0, 10).split("-").map(Number);
+  const date = new Date(Date.UTC(year, (month || 1) - 1, day || 1));
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function quoteValidUntil(issueDate: string): string {
+  return addCalendarDays(issueDate, quoteValidDays);
+}
+
+export function quoteIssueDate(existing: string, now: Date): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(existing) ? existing.slice(0, 10) : melbourneDate(now);
+}
+
+export function isIssuedQuoteId(value: string, business: Business): boolean {
+  return new RegExp(`^${quoteIdPrefix(business)}\\d{4,}$`).test(value.trim());
+}
+
+export function nextQuoteId(ids: readonly string[], business: Business): string {
+  const prefix = quoteIdPrefix(business);
+  const pattern = new RegExp(`^${prefix}(\\d+)$`);
+  let max = 0;
+  for (const id of ids) {
+    const match = pattern.exec(id.trim());
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (Number.isFinite(value)) max = Math.max(max, value);
+  }
+  return `${prefix}${String(max + 1).padStart(4, "0")}`;
+}
+
+export function notionPageUrl(pageId: string): string {
+  return `https://www.notion.so/${pageId.replace(/-/g, "")}`;
+}
+
+function titleValue(text: string) {
+  return { type: "title", title: [{ type: "text", text: { content: text }, plain_text: text }] };
+}
+
+function rollupValue(text: string) {
+  return { type: "rollup", rollup: { type: "array", array: [titleValue(text)], function: "show_unique" } };
+}
+
+/**
+ * The body the four quote buttons already post: data.id is the Notion quote page,
+ * and data.properties is the page Make reads. Amounts stay empty.
+ * Emoro reads Property (rollup). Emporo reads Property Address (rollup). Both are sent.
+ */
+export function quoteHookBody(input: { pageId: string; quoteId: string; customer: string; address: string; issueDate: string; validUntil: string }): Record<string, unknown> {
   return {
     data: {
+      object: "page",
+      id: input.pageId,
       properties: {
-        "Quote ID": title(input.quoteId),
-        "Customer Name (rollup)": { rollup: { array: [{ title: [{ plain_text: input.customer }] }] } },
-        "Property (rollup)": { rollup: { array: [{ title: [{ plain_text: input.address }] }] } },
-        "Issue Date": { date: { start: input.issueDate } },
-        "Due Date": { formula: { date: { start: input.issueDate } } },
-        "Quoted Amount": { number: null },
-        "Quoted Amount (inc GST)": { formula: { number: null } },
-        "Standard Increase Allowance (Number)": { formula: { number: null } },
+        "Quote ID": titleValue(input.quoteId),
+        "Customer Name (rollup)": rollupValue(input.customer),
+        "Property (rollup)": rollupValue(input.address),
+        "Property Address (rollup)": rollupValue(input.address),
+        "Issue Date": { type: "date", date: { start: input.issueDate, end: null, time_zone: null } },
+        "Due Date": { type: "formula", formula: { type: "date", date: { start: input.validUntil, end: null, time_zone: null } } },
+        "Quoted Amount": { type: "number", number: null },
+        "Quoted Amount (inc GST)": { type: "formula", formula: { type: "number", number: null } },
+        "Standard Increase Allowance (Number)": { type: "formula", formula: { type: "string", string: null, number: null } },
+        "Option A Min": { type: "number", number: null },
+        "Option A Max": { type: "number", number: null },
+        "Option B Min": { type: "number", number: null },
+        "Option B Max": { type: "number", number: null },
       },
     },
   };
@@ -56,48 +141,189 @@ function notionHeaders(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion };
 }
 
+function notionToken(): string {
+  return process.env.NOTION_TOKEN?.trim() ?? "";
+}
+
 function plain(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const row = value as { rich_text?: { plain_text?: string }[]; title?: { plain_text?: string }[] };
   return (row.rich_text ?? row.title ?? []).map((part) => part.plain_text ?? "").join("").trim();
 }
 
-export async function findExistingQuoteDoc(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<string> {
-  const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return "";
-  const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${quoteSources[business]}/query`, {
-    method: "POST",
+function pageTitle(properties: Record<string, unknown>): string {
+  for (const value of Object.values(properties)) {
+    if (!value || typeof value !== "object" || !Array.isArray((value as { title?: unknown }).title)) continue;
+    const text = plain(value);
+    if (text) return text;
+  }
+  return "";
+}
+
+function selectName(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const name = (value as { select?: { name?: string } }).select?.name;
+  return typeof name === "string" ? name : "";
+}
+
+function dateStart(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const start = (value as { date?: { start?: string } }).date?.start;
+  return typeof start === "string" ? start.slice(0, 10) : "";
+}
+
+function relationIds(value: unknown): string[] {
+  if (!value || typeof value !== "object") return [];
+  const relation = (value as { relation?: unknown }).relation;
+  if (!Array.isArray(relation)) return [];
+  return relation.flatMap((item) => (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? [(item as { id: string }).id] : []));
+}
+
+function rollupTitle(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const array = (value as { rollup?: { array?: unknown[] } }).rollup?.array;
+  if (!Array.isArray(array)) return "";
+  return array.map((item) => plain(item)).filter(Boolean).join(", ");
+}
+
+export type JobQuoteContext = {
+  customerId: string;
+  propertyId: string;
+  customerName: string;
+  address: string;
+  description: string;
+};
+
+export async function readJobQuoteContext(business: Business, jobId: string, fetchImpl: typeof fetch): Promise<JobQuoteContext | null> {
+  const token = notionToken();
+  if (!token) return null;
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
     headers: notionHeaders(token),
-    body: JSON.stringify({
-      filter: { and: [{ property: "Job", relation: { contains: jobPageId } }, { property: "Google Doc ID", rich_text: { is_not_empty: true } }] },
-      page_size: 1,
-    }),
     cache: "no-store",
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) return "";
-  const json = (await response.json()) as { results?: { properties?: Record<string, unknown> }[] };
-  return plain(json.results?.[0]?.properties?.["Google Doc ID"]);
+  if (!response.ok) return null;
+  const json = (await response.json()) as { properties?: Record<string, unknown> };
+  const properties = json.properties ?? {};
+  const customerId = relationIds(properties.Customer)[0] ?? "";
+  const propertyId = relationIds(properties[jobPropertyKey(business)])[0] ?? "";
+  let customerName = "";
+  if (customerId) {
+    const customer = await fetchImpl(`https://api.notion.com/v1/pages/${customerId}`, {
+      headers: notionHeaders(token),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (customer.ok) {
+      const body = (await customer.json()) as { properties?: Record<string, unknown> };
+      const fields = body.properties ?? {};
+      customerName = plain(fields.Customer) || plain(fields.Name) || pageTitle(fields);
+    }
+  }
+  return {
+    customerId,
+    propertyId,
+    customerName,
+    address: rollupTitle(properties[jobAddressKey(business)]),
+    description: plain(properties["Job Description"]),
+  };
+}
+
+export type StoredQuote = { pageId: string; quoteId: string; docId: string; issueDate: string; status: string };
+
+export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exists"; page: StoredQuote } | { action: "reuse"; page: StoredQuote } | { action: "create" } {
+  const withDoc = pages.find((page) => page.docId);
+  if (withDoc) return { action: "exists", page: withDoc };
+  const draft = pages.find((page) => page.status === "Draft");
+  if (draft) return { action: "reuse", page: draft };
+  return { action: "create" };
+}
+
+async function queryQuotes(business: Business, body: Record<string, unknown>, fetchImpl: typeof fetch): Promise<{ results: { id?: string; properties?: Record<string, unknown> }[]; hasMore: boolean; cursor: string }> {
+  const token = notionToken();
+  if (!token) throw new Error("Quotes aren't set up yet.");
+  const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${quoteSources[business]}/query`, {
+    method: "POST",
+    headers: notionHeaders(token),
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error("The quote list could not be read.");
+  const json = (await response.json()) as { results?: { id?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null };
+  return { results: json.results ?? [], hasMore: json.has_more === true && Boolean(json.next_cursor), cursor: json.next_cursor ?? "" };
+}
+
+export async function listQuoteIds(business: Business, fetchImpl: typeof fetch): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor = "";
+  for (let page = 0; page < 20; page += 1) {
+    const body: Record<string, unknown> = {
+      filter: { property: "Quote ID", title: { starts_with: quoteIdPrefix(business) } },
+      page_size: 100,
+    };
+    if (cursor) body.start_cursor = cursor;
+    const listed = await queryQuotes(business, body, fetchImpl);
+    for (const row of listed.results) ids.push(plain(row.properties?.["Quote ID"]));
+    if (!listed.hasMore) break;
+    cursor = listed.cursor;
+  }
+  return ids;
+}
+
+export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+  const found: StoredQuote[] = [];
+  let cursor = "";
+  for (let page = 0; page < 5; page += 1) {
+    const body: Record<string, unknown> = {
+      filter: { property: "Job", relation: { contains: jobPageId } },
+      sorts: [{ timestamp: "created_time", direction: "descending" }],
+      page_size: 20,
+    };
+    if (cursor) body.start_cursor = cursor;
+    const listed = await queryQuotes(business, body, fetchImpl);
+    for (const row of listed.results) {
+      if (!row.id) continue;
+      const properties = row.properties ?? {};
+      found.push({
+        pageId: row.id,
+        quoteId: plain(properties["Quote ID"]),
+        docId: plain(properties["Google Doc ID"]),
+        issueDate: dateStart(properties["Issue Date"]),
+        status: selectName(properties.Status),
+      });
+    }
+    if (!listed.hasMore) break;
+    cursor = listed.cursor;
+  }
+  return found;
+}
+
+function quotePageProperties(input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string }): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    "Quote ID": { title: [{ text: { content: input.quoteId } }] },
+    "Issue Date": { date: { start: input.issueDate } },
+    "Pricing Type": { select: { name: input.pricing === "one" ? "One price" : "Two options" } },
+    Status: { select: { name: "Draft" } },
+    Job: { relation: [{ id: input.jobPageId }] },
+  };
+  if (input.customerId) properties.Customer = { relation: [{ id: input.customerId }] };
+  if (input.propertyId) properties[quotePropertyKey(input.business)] = { relation: [{ id: input.propertyId }] };
+  return properties;
 }
 
 export async function createQuotePage(
-  input: { business: Business; jobPageId: string; title: string; pricing: "one" | "two"; issueDate: string },
+  input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string },
   fetchImpl: typeof fetch,
 ): Promise<string> {
-  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  const token = notionToken();
   if (!token) throw new Error("Quotes aren't set up yet.");
   const response = await fetchImpl("https://api.notion.com/v1/pages", {
     method: "POST",
     headers: notionHeaders(token),
     body: JSON.stringify({
       parent: { type: "data_source_id", data_source_id: quoteSources[input.business] },
-      properties: {
-        "Quote ID": { title: [{ text: { content: input.title.slice(0, 120) } }] },
-        "Issue Date": { date: { start: input.issueDate } },
-        "Pricing Type": { select: { name: input.pricing === "one" ? "One price" : "Two options" } },
-        Status: { select: { name: "Draft" } },
-        Job: { relation: [{ id: input.jobPageId }] },
-      },
+      properties: quotePageProperties(input),
     }),
     cache: "no-store",
     signal: AbortSignal.timeout(20_000),
@@ -108,8 +334,24 @@ export async function createQuotePage(
   return json.id;
 }
 
+export async function updateQuotePage(
+  input: { business: Business; pageId: string; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string },
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  const token = notionToken();
+  if (!token) throw new Error("Quotes aren't set up yet.");
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${input.pageId}`, {
+    method: "PATCH",
+    headers: notionHeaders(token),
+    body: JSON.stringify({ properties: quotePageProperties(input) }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error("The quote page could not be updated.");
+}
+
 export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): Promise<string> {
-  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  const token = notionToken();
   if (!token) return "";
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     headers: notionHeaders(token),
@@ -119,6 +361,20 @@ export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): P
   if (!response.ok) return "";
   const json = (await response.json()) as { properties?: Record<string, unknown> };
   return plain(json.properties?.["Google Doc ID"]);
+}
+
+export async function waitForQuoteDocId(
+  pageId: string,
+  fetchImpl: typeof fetch,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<string> {
+  let docId = await readQuoteDocId(pageId, fetchImpl);
+  for (const delay of quoteDocPollDelaysMs) {
+    if (docId) return docId;
+    await sleep(delay);
+    docId = await readQuoteDocId(pageId, fetchImpl);
+  }
+  return docId;
 }
 
 export async function fillQuotePlaceholders(docId: string, sections: QuoteSections, fetchImpl: typeof fetch): Promise<void> {

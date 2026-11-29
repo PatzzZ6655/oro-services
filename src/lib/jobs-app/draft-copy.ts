@@ -31,18 +31,49 @@ export function attachPhotoFacts(tasks: InvoiceTask[], facts: readonly PhotoFact
   return next.filter((task) => task.label || task.text).slice(0, 12);
 }
 
-export function suggestAdditions(current: string, clauses: readonly ClauseExample[]): string[] {
-  const haystack = current.toLowerCase();
-  const picked: string[] = [];
-  for (const clause of clauses) {
-    const text = stripAmounts(clause.text);
-    if (!text) continue;
-    const probe = text.slice(0, 48).toLowerCase();
-    if (haystack.includes(probe)) continue;
-    picked.push(text);
-    if (picked.length >= 8) break;
+function words(value: string): string[] {
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 4);
+}
+
+export function clauseRelevance(context: string, clause: Pick<ClauseExample, "title" | "when" | "text">): number {
+  const haystack = new Set(words(context));
+  if (haystack.size === 0) return 0;
+  let score = 0;
+  const seen = new Set<string>();
+  for (const word of words(`${clause.title} ${clause.when} ${clause.text}`)) {
+    if (seen.has(word) || !haystack.has(word)) continue;
+    seen.add(word);
+    score += word.length >= 6 ? 2 : 1;
   }
-  return picked;
+  return score;
+}
+
+export function suggestAdditions(current: string, clauses: readonly ClauseExample[], context = ""): string[] {
+  const haystack = current.toLowerCase();
+  const ranked = clauses
+    .map((clause, index) => {
+      const text = stripAmounts(clause.text);
+      if (!text) return null;
+      const probe = text.slice(0, 48).toLowerCase();
+      if (haystack.includes(probe)) return null;
+      return { text, index, score: clauseRelevance(context, { ...clause, text }) };
+    })
+    .filter((item): item is { text: string; index: number; score: number } => item !== null)
+    .sort((left, right) => right.score - left.score || left.index - right.index);
+  return ranked.slice(0, 8).map((item) => item.text);
+}
+
+export function appendQuoteNote(notes: readonly string[], addition: string): string[] {
+  const next = notes.slice(0, 3);
+  while (next.length < 3) next.push("");
+  const text = stripAmounts(addition).trim();
+  if (!text) return next;
+  const probe = text.slice(0, 48).toLowerCase();
+  if (next.some((note) => note.toLowerCase().includes(probe))) return next;
+  const empty = next.findIndex((note) => note.trim() === "");
+  if (empty >= 0) next[empty] = text;
+  else next[2] = `${next[2].trim()}\n${text}`;
+  return next;
 }
 
 export function libraryPrompt(examples: readonly WordingExample[], clauses: readonly ClauseExample[]): string {
