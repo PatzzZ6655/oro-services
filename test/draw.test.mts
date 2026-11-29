@@ -5,6 +5,7 @@ import { bendKind, countFittings } from "@/lib/draw/fittings";
 import { deflectionDegrees, lengthMm, mmPerPixel, polylineLength, snapAngle } from "@/lib/draw/geometry";
 import { lengthsOf, materialList } from "@/lib/draw/materials";
 import { buildDrawingPdf } from "@/lib/draw/pdf";
+import { drawingTitle, fittedSize, nextSaveDelay } from "@/lib/draw/model";
 import { defaultGrade } from "@/lib/draw/standards";
 
 const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
@@ -77,6 +78,17 @@ test("pipe metres round up to 6 m lengths and 100 mm and 65 mm grades match the 
   assert.equal(list.rows[0]?.metres, 1);
   assert.equal(list.rows[0]?.lengths, 1);
   assert.equal(list.glue[0]?.tins, 1);
+});
+
+test("a drawing saves about every 20 seconds and plan images are fitted before storage", () => {
+  assert.equal(nextSaveDelay(0), 20_000);
+  assert.equal(nextSaveDelay(5_000), 15_000);
+  assert.equal(nextSaveDelay(20_000), 0);
+  assert.equal(nextSaveDelay(45_000), 0);
+  assert.deepEqual(fittedSize(3200, 1600), { width: 1600, height: 800 });
+  assert.deepEqual(fittedSize(400, 300), { width: 400, height: 300 });
+  assert.equal(drawingTitle("  12 Smith Street  "), "12 Smith Street");
+  assert.equal(drawingTitle("   "), "Untitled drawing");
 });
 
 test("the drawing PDF is two A3 landscape pages", async () => {

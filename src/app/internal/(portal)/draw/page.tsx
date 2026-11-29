@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { DrawStudio } from "@/components/draw/studio";
+import { DrawingLibrary } from "@/components/draw/library";
 import { requireUser } from "@/lib/auth/current";
 
-export const metadata: Metadata = { title: "Drawings" };
+export const metadata: Metadata = { title: "My drawings" };
 
 export default async function Page() {
   const user = await requireUser();
-  return <DrawStudio drawnBy={user.name || user.email} />;
+  return <DrawingLibrary drawnBy={user.name || user.email} />;
 }

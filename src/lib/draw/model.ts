@@ -39,6 +39,7 @@ export type Sheet = {
 
 export type Drawing = {
   version: 1;
+  id: string;
   purpose: Purpose;
   company: CompanyId;
   address: string;
@@ -90,9 +91,15 @@ export function emptySheet(): Sheet {
   return { background: "", runs: [], symbols: [], notes: [], dimensions: [] };
 }
 
-export function emptyDrawing(drawnBy: string, date: string): Drawing {
+export function drawingTitle(address: string): string {
+  const title = address.replace(/\s+/g, " ").trim();
+  return title.slice(0, 160) || "Untitled drawing";
+}
+
+export function emptyDrawing(drawnBy: string, date: string, id = ""): Drawing {
   return {
     version: 1,
+    id,
     purpose: "design",
     company: "emporo",
     address: "",
@@ -150,12 +157,29 @@ export function parseDrawing(value: unknown, fallback: Drawing): Drawing {
   if (!value || typeof value !== "object") return fallback;
   const row = value as Partial<Drawing>;
   if (row.version !== 1 || !row.floors?.gf || !row.floors?.ff) return fallback;
+  const id = typeof row.id === "string" && row.id.trim() ? row.id.trim() : fallback.id;
   return {
     ...fallback,
     ...row,
+    id,
+    address: typeof row.address === "string" ? row.address.slice(0, 160) : fallback.address,
     floors: {
       gf: { ...emptySheet(), ...row.floors.gf },
       ff: { ...emptySheet(), ...row.floors.ff },
     },
   };
+}
+
+/** Wait after the last change, but never go longer than the window between server saves. */
+export function nextSaveDelay(msSinceLastSave: number, windowMs = 20_000): number {
+  if (!Number.isFinite(msSinceLastSave) || msSinceLastSave < 0) return windowMs;
+  if (msSinceLastSave >= windowMs) return 0;
+  return windowMs - msSinceLastSave;
+}
+
+export function fittedSize(width: number, height: number, maxEdge = 1600): { width: number; height: number } {
+  const edge = Math.max(width, height);
+  if (!(edge > maxEdge) || edge <= 0) return { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
+  const scale = maxEdge / edge;
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }

@@ -24,9 +24,9 @@ import { drawPlan, findSegment, findSymbol, type View } from "@/lib/draw/paint";
 import { buildDrawingPdf } from "@/lib/draw/pdf";
 import { rasterizePdfFirstPage } from "@/lib/draw/raster";
 import { bendLabel, type BendKind } from "@/lib/draw/fittings";
+import { compressDataUrl } from "@/lib/draw/compress";
+import { useDrawingSync } from "@/components/draw/sync";
 import { defaultGrade, gradeText, pipeMaterials, pipeSizes, routeLabel, routes, serviceColour, serviceLabel, services, type Route, type Service } from "@/lib/draw/standards";
-
-const storageKey = "oro-drawing-v1";
 
 type Selection =
   | { kind: "segment"; runId: string; index: number }
@@ -41,10 +41,10 @@ type HistoryAction =
   | { type: "settle"; before: Drawing }
   | { type: "undo" }
   | { type: "redo" }
-  | { type: "replace"; doc: Drawing };
+  | { type: "replace"; drawing: Drawing };
 
 function historyReducer(state: History, action: HistoryAction): History {
-  if (action.type === "replace") return { doc: action.doc, past: [], future: [] };
+  if (action.type === "replace") return { doc: action.drawing, past: [], future: [] };
   if (action.type === "preview") return { ...state, doc: action.doc };
   if (action.type === "settle") {
     if (action.before === state.doc) return state;
@@ -79,8 +79,8 @@ function download(bytes: BlobPart | Uint8Array, name: string, type: string) {
   URL.revokeObjectURL(url);
 }
 
-export function DrawStudio({ drawnBy }: { drawnBy: string }) {
-  const [history, dispatch] = useReducer(historyReducer, null, () => ({ doc: emptyDrawing(drawnBy, melbourneToday()), past: [], future: [] }));
+export function DrawStudio({ drawingId, drawnBy }: { drawingId: string; drawnBy: string }) {
+  const [history, dispatch] = useReducer(historyReducer, null, () => ({ doc: emptyDrawing(drawnBy, melbourneToday(), drawingId), past: [], future: [] }));
   const doc = history.doc;
   const [tool, setTool] = useState<"select" | "pan" | "line" | "symbol" | "note" | "dimension" | "measure" | "scale">("line");
   const [service, setService] = useState<Service>("drainage");
@@ -97,7 +97,7 @@ export function DrawStudio({ drawnBy }: { drawnBy: string }) {
   const [storageNote, setStorageNote] = useState("");
   const [scaleText, setScaleText] = useState("1000");
   const [scaleUnit, setScaleUnit] = useState<"mm" | "m">("mm");
-  const [ready, setReady] = useState(false);
+  const sync = useDrawingSync(drawingId, doc, (drawing) => dispatch({ type: "replace", drawing: { ...drawing, id: drawingId } }));
   const [measureLabel, setMeasureLabel] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -107,31 +107,6 @@ export function DrawStudio({ drawnBy }: { drawnBy: string }) {
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   viewRef.current = view;
   const sheet = doc.floors[doc.active];
-
-  useEffect(() => {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) {
-      try {
-        dispatch({ type: "replace", doc: parseDrawing(JSON.parse(raw), emptyDrawing(drawnBy, melbourneToday())) });
-      } catch {
-        setStorageNote("The saved drawing could not be opened.");
-      }
-    }
-    setReady(true);
-  }, [drawnBy]);
-
-  useEffect(() => {
-    if (!ready) return;
-    const handle = window.setTimeout(() => {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(doc));
-        setStorageNote("");
-      } catch {
-        setStorageNote("This drawing is too large for the browser. Save a JSON file.");
-      }
-    }, 400);
-    return () => window.clearTimeout(handle);
-  }, [doc, ready]);
 
   useEffect(() => {
     const url = sheet.background;
@@ -387,7 +362,8 @@ export function DrawStudio({ drawnBy }: { drawnBy: string }) {
   const segment = picked?.run.segments[picked.index];
 
   async function onPlan(file: File) {
-    const url = file.type === "application/pdf" ? await rasterizePdfFirstPage(await file.arrayBuffer()) : await fileToDataUrl(file);
+    const raw = file.type === "application/pdf" ? await rasterizePdfFirstPage(await file.arrayBuffer()) : await fileToDataUrl(file);
+    const url = await compressDataUrl(raw);
     updateSheet((current) => ({ ...current, background: url }));
   }
 
@@ -425,8 +401,9 @@ export function DrawStudio({ drawnBy }: { drawnBy: string }) {
       <p className="p-8 text-base text-slate-700 min-[1100px]:hidden">Open drawings on a desktop screen.</p>
       <div className="hidden h-screen min-h-0 grid-rows-[auto_minmax(0,1fr)] bg-slate-100 text-slate-800 min-[1100px]:grid">
         <header className="flex flex-wrap items-center gap-3 border-b border-slate-300 bg-white px-4 py-2">
-          <a href="/internal" className="text-sm font-semibold text-brand-navy underline">Staff portal</a>
-          <h1 className="text-base font-semibold text-brand-navy">Drawings</h1>
+          <a href="/internal/draw" className="text-sm font-semibold text-brand-navy underline">My drawings</a>
+          <h1 className="text-base font-semibold text-brand-navy">Drawing</h1>
+          <p className="text-sm font-semibold text-brand-navy">{sync.status}</p>
           <FloorButton active={doc.active === "gf"} onClick={() => patchDoc({ active: "gf" })}>GF</FloorButton>
           <FloorButton active={doc.active === "ff"} onClick={() => patchDoc({ active: "ff" })}>FF</FloorButton>
           <select value={doc.purpose} onChange={(event) => patchDoc({ purpose: event.target.value as Purpose })} className="h-9 rounded-md border border-slate-300 px-2 text-sm">
@@ -442,7 +419,7 @@ export function DrawStudio({ drawnBy }: { drawnBy: string }) {
           <button type="button" className="h-9 rounded-md border border-slate-300 px-3 text-sm" onClick={() => download(JSON.stringify(doc, null, 2), `${doc.job || "drawing"}.json`, "application/json")}>Save JSON</button>
           <label className="h-9 cursor-pointer rounded-md border border-slate-300 px-3 text-sm leading-9">
             Load JSON
-            <input type="file" accept="application/json" className="hidden" onChange={(event) => void loadJson(event.target.files?.[0], (next) => dispatch({ type: "replace", doc: next }))} />
+            <input type="file" accept="application/json" className="hidden" onChange={(event) => void loadJson(event.target.files?.[0], (next) => dispatch({ type: "replace", drawing: { ...next, id: drawingId } }))} />
           </label>
           <button type="button" className="h-9 rounded-md bg-brand-navy px-3 text-sm font-semibold text-white" onClick={() => void exportPdf()}>Export PDF</button>
           <button type="button" className="h-9 rounded-md border border-slate-300 px-3 text-sm" onClick={exportCsv}>Export CSV</button>
@@ -563,6 +540,20 @@ export function DrawStudio({ drawnBy }: { drawnBy: string }) {
             <label className="mt-1 flex flex-col">Drawn by<input value={doc.drawnBy} onChange={(event) => dispatch({ type: "commit", doc: { ...doc, drawnBy: event.target.value } })} className="h-8 rounded-md border border-slate-300 px-2" /></label>
             <label className="mt-1 flex flex-col">Date<input value={doc.date} onChange={(event) => dispatch({ type: "commit", doc: { ...doc, date: event.target.value } })} className="h-8 rounded-md border border-slate-300 px-2" /></label>
             {storageNote ? <p className="mt-2 text-xs text-slate-600">{storageNote}</p> : null}
+            {sync.versions.length > 1 ? (
+              <div className="mt-3">
+                <p className="text-xs font-semibold text-slate-500">Earlier versions</p>
+                <ul className="mt-1 space-y-1">
+                  {sync.versions.slice(1, 20).map((version) => (
+                    <li key={version.id}>
+                      <button type="button" className="text-left text-xs underline" onClick={() => void sync.restore(version.id)}>
+                        Restore {new Date(version.savedAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne" })}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </aside>
         </div>
       </div>
