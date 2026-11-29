@@ -1,12 +1,13 @@
 import { countFittings, type FittingRun, type FittingSymbol, type FittingTally } from "@/lib/draw/fittings";
 import { lengthMm, type Pt } from "@/lib/draw/geometry";
-import { pipeLengthMetres, serviceLabel, solventJointsPerTin, solventTinLabel, type Service } from "@/lib/draw/standards";
+import { beddingDepthMm, beddingSideMm, pipeLengthMetres, serviceLabel, solventJointsPerTin, solventTinLabel, type Service } from "@/lib/draw/standards";
 
 export type MeasuredSegment = {
   service: Service;
   status: "existing" | "new";
   sizeMm: number;
   material: string;
+  route: "underground" | "wall" | "ceiling" | "above";
   points: readonly Pt[];
 };
 
@@ -21,7 +22,18 @@ export type MaterialRow = {
 
 export type GlueRow = { service: Service; serviceLabel: string; tins: number; label: string };
 
-export type MaterialList = { rows: MaterialRow[]; glue: GlueRow[]; fittings: FittingTally };
+export type SegmentTotal = {
+  key: string;
+  service: Service;
+  serviceLabel: string;
+  sizeMm: number;
+  material: string;
+  metres: number;
+};
+
+export type BeddingSand = { cubicMetres: number; unverified: true; note: string };
+
+export type MaterialList = { rows: MaterialRow[]; segments: SegmentTotal[]; sand: BeddingSand; glue: GlueRow[]; fittings: FittingTally };
 
 function roundMetres(mm: number): number {
   return Math.round((mm / 1000) * 1000) / 1000;
@@ -44,11 +56,25 @@ export function materialList(
   tolerance: number,
 ): MaterialList {
   const grouped = new Map<string, MaterialRow>();
+  const segmentRows: SegmentTotal[] = [];
   const solventServices = new Set<Service>();
+  let sandMm3 = 0;
   for (const segment of segments) {
     if (segment.status !== "new" || !(mmPerPx > 0)) continue;
     const metres = roundMetres(lengthMm(segment.points, mmPerPx));
     if (!(metres > 0)) continue;
+    segmentRows.push({
+      key: `${segment.service}-${segment.sizeMm}-${segment.material}-${segmentRows.length}`,
+      service: segment.service,
+      serviceLabel: serviceLabel[segment.service],
+      sizeMm: segment.sizeMm,
+      material: segment.material,
+      metres,
+    });
+    if (segment.service === "drainage" && segment.route === "underground") {
+      const widthM = (segment.sizeMm + beddingSideMm * 2) / 1000;
+      sandMm3 += metres * widthM * (beddingDepthMm / 1000);
+    }
     const key = `${segment.service}|${segment.sizeMm}|${segment.material}`;
     const current = grouped.get(key) ?? {
       service: segment.service,
@@ -77,5 +103,10 @@ export function materialList(
     });
   }
   const rows = [...grouped.values()].sort((left, right) => left.service.localeCompare(right.service) || left.sizeMm - right.sizeMm || left.material.localeCompare(right.material));
-  return { rows, glue, fittings };
+  const sand: BeddingSand = {
+    cubicMetres: Math.round(sandMm3 * 1000) / 1000,
+    unverified: true,
+    note: "Unverified. Bedding is the pipe plus 150 mm each side, 100 mm deep, on new underground drainage only. Not a clause.",
+  };
+  return { rows, segments: segmentRows, sand, glue, fittings };
 }
