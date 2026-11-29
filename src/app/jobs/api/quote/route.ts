@@ -2,6 +2,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
 import { libraryPrompt, suggestionFills, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
+import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import {
   createQuotePage,
   fillQuotePlaceholders,
@@ -106,7 +107,7 @@ export async function POST(request: Request) {
         library.examples(business, hint),
         library.clauses(business, hint),
         readJobQuoteContext(business, jobId, fetch),
-        loadJobPhotoFacts(business, jobId, title),
+        loadJobPhotoFacts(business, photoJobId(jobId), title),
       ]);
       const photo = photoFactsText(facts);
       const context = [job?.description ?? "", spoken, title, photo].filter(Boolean).join("\n");
