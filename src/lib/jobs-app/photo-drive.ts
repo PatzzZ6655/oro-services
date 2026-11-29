@@ -1,4 +1,5 @@
 import { escapeDriveQuery } from "@/lib/reports/paths";
+import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import {
   attachPhotoFile,
   emptyPhotoBook,
@@ -16,6 +17,12 @@ const rootName = "ORO Before-After";
 const bookName = "before-after.json";
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Drive folders store oroJobId with the hyphens removed. Make's job id still has them. */
+export function photoJobId(value: string): string {
+  const cleaned = cleanJobId(value) ?? "";
+  return cleaned.replace(/-/g, "");
+}
 
 export function photoDriveConfigured(): boolean {
   const client = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
@@ -105,8 +112,10 @@ async function rootFolder(token: string, call: FetchLike): Promise<string> {
 }
 
 async function findJobFolder(token: string, jobId: string, call: FetchLike): Promise<string | null> {
+  const id = photoJobId(jobId);
+  if (!id) return null;
   const params = new URLSearchParams({
-    q: `mimeType = 'application/vnd.google-apps.folder' and trashed = false and appProperties has { key='oroApp' and value='${photoApp}' } and appProperties has { key='oroJobId' and value='${escapeDriveQuery(jobId)}' }`,
+    q: `mimeType = 'application/vnd.google-apps.folder' and trashed = false and appProperties has { key='oroApp' and value='${photoApp}' } and appProperties has { key='oroJobId' and value='${escapeDriveQuery(id)}' }`,
     pageSize: "1",
     fields: "files(id)",
     spaces: "drive",
@@ -118,13 +127,14 @@ async function findJobFolder(token: string, jobId: string, call: FetchLike): Pro
 }
 
 async function jobFolder(token: string, jobId: string, title: string, call: FetchLike): Promise<string> {
-  const existingJob = await findJobFolder(token, jobId, call);
+  const id = photoJobId(jobId);
+  const existingJob = await findJobFolder(token, id, call);
   if (existingJob) return existingJob;
   const rootId = await rootFolder(token, call);
   const base = photoFolderName(title);
   const taken = await findFolder(token, base, rootId, call);
-  const name = taken ? photoFolderName(`${base} ${jobId.slice(0, 8)}`) : base;
-  return createFolder(token, name, rootId, { oroJobId: jobId }, call);
+  const name = taken ? photoFolderName(`${base} ${id.slice(0, 8)}`) : base;
+  return createFolder(token, name, rootId, { oroJobId: id }, call);
 }
 
 function multipart(metadata: unknown, media: Uint8Array, mime: string): { body: Uint8Array; contentType: string } {
@@ -217,23 +227,24 @@ export async function loadPhotoBook(
   fetchImpl?: FetchLike,
 ): Promise<PhotoBook> {
   if (!photoDriveConfigured()) throw new Error("Google Drive isn't connected.");
+  const id = photoJobId(jobId);
   const call = fetchImpl ?? globalThis.fetch;
   const token = await accessToken(call);
-  const folderId = await findJobFolder(token, jobId, call);
-  if (!folderId) return emptyPhotoBook(business, jobId, title);
+  const folderId = await findJobFolder(token, id, call);
+  if (!folderId) return emptyPhotoBook(business, id, title);
   const fileId = await findBookFile(token, folderId, call);
-  if (!fileId) return emptyPhotoBook(business, jobId, title);
+  if (!fileId) return emptyPhotoBook(business, id, title);
   const response = await driveFetch(token, `${FILES_URL}/${encodeURIComponent(fileId)}?alt=media`, undefined, call);
   if (!response.ok) throw new Error("The photo list could not be opened.");
-  const parsed = parsePhotoBook(await response.json().catch(() => null), { business, jobId });
-  return parsed ?? emptyPhotoBook(business, jobId, title);
+  const parsed = parsePhotoBook(await response.json().catch(() => null), { business, jobId: id });
+  return parsed ?? emptyPhotoBook(business, id, title);
 }
 
 export async function savePhotoBook(book: PhotoBook, fetchImpl?: FetchLike): Promise<void> {
   if (!photoDriveConfigured()) throw new Error("Google Drive isn't connected.");
   const call = fetchImpl ?? globalThis.fetch;
   const token = await accessToken(call);
-  const folderId = await jobFolder(token, book.jobId, book.title, call);
+  const folderId = await jobFolder(token, photoJobId(book.jobId), book.title, call);
   await writeBookFile(token, folderId, book, call);
 }
 
