@@ -1,0 +1,148 @@
+{
+  "meta": {
+    "title": "orosvc.com staff field tools — statewide official links and address-to-LGA geocoding",
+    "generated": "2026-11-29",
+    "rules": "Official sources only. No paid keys were purchased and no new accounts were created."
+  },
+  "byda": {
+    "name": "Before You Dig Australia (BYDA)",
+    "homepage": "https://www.byda.com.au/",
+    "lodge_enquiry": "https://www.byda.com.au/contact/",
+    "how_to_lodge": "https://help.byda.com.au/article/lodging-enquiries/",
+    "guide_to_plans": "https://www.byda.com.au/before-you-dig/guide-to-free-plans/",
+    "phone_support": "1100",
+    "notes": "BYDA (formerly Dial Before You Dig) provides free plans of utility assets before excavation. Yarra Valley Water also directs customers to BYDA for a basic overview of water and sewer mains.",
+    "source_urls": [
+      "https://www.byda.com.au/",
+      "https://www.byda.com.au/contact/",
+      "https://help.byda.com.au/article/lodging-enquiries/",
+      "https://www.yvw.com.au/help-advice/develop-build/water-and-sewerage-plans"
+    ]
+  },
+  "bpc_compliance_certificates": {
+    "name": "Building and Plumbing Commission (formerly Victorian Building Authority) — plumbing compliance certificate lodgement",
+    "regulator": "Building and Plumbing Commission (BPC). The vba.vic.gov.au domain still redirects many pages to bpc.vic.gov.au.",
+    "lodgement_portal_name": "VBA360",
+    "lodgement_portal_url": "https://vba360.vba.vic.gov.au/",
+    "login_url": "https://vba360.vba.vic.gov.au/_login/default.aspx",
+    "information_pages": [
+      "https://www.vba.vic.gov.au/tools/vba360/compliance-certificates",
+      "https://www.vba.vic.gov.au/plumbing/renewals-other-requirements/compliance-certificates"
+    ],
+    "lookup_register": "https://vba360.vba.vic.gov.au/plumbing/Pages/cc-register.aspx",
+    "bpc_phone": "1300 067 088",
+    "bpc_phone_source": "https://www.bpc.vic.gov.au/resource-hub/practice-notes/dr-03-property-sewer-drains",
+    "notes": "Certificates are lodged through VBA360. Some information URLs on vba.vic.gov.au / bpc.vic.gov.au returned 403 to a non-browser client on 2026-11-29, but the URLs and the VBA360 portal are the official published locations. The coding agent should verify the live BPC information page at build time.",
+    "source_urls": [
+      "https://vba360.vba.vic.gov.au/",
+      "https://www.vba.vic.gov.au/tools/vba360/compliance-certificates",
+      "https://www.vba.vic.gov.au/plumbing/renewals-other-requirements/compliance-certificates",
+      "https://www.bpc.vic.gov.au/resource-hub/practice-notes/dr-03-property-sewer-drains"
+    ]
+  },
+  "energy_safe_victoria": {
+    "name": "Energy Safe Victoria",
+    "homepage": "https://www.energysafe.vic.gov.au/",
+    "emergencies": "https://www.energysafe.vic.gov.au/community-safety/emergencies",
+    "gas_emergencies": "https://www.energysafe.vic.gov.au/community-safety/emergencies/gas-emergencies",
+    "gasfitter_toolkit": "https://www.energysafe.vic.gov.au/industry-guidance/gas/gasfitters-toolkit",
+    "asnzs_5601_changes": "https://www.energysafe.vic.gov.au/industry-guidance/gas/gasfitters-toolkit/asnzs-5601-changes",
+    "source_urls": [
+      "https://www.energysafe.vic.gov.au/",
+      "https://www.energysafe.vic.gov.au/community-safety/emergencies/gas-emergencies",
+      "https://www.energysafe.vic.gov.au/industry-guidance/gas/gasfitters-toolkit"
+    ]
+  },
+  "vicplan_property_report": {
+    "name": "VicPlan / Vicmap Planning — planning property report",
+    "vicplan_map": "https://mapshare.vic.gov.au/Vicplan/",
+    "using_vicplan": "https://www.planning.vic.gov.au/planning-schemes/using-vicplan",
+    "planning_property_report_info": "https://www.planning.vic.gov.au/planning-schemes/planning-property-report",
+    "how_to": "Open VicPlan, search the address or parcel, then use 'Create planning property report' in the information panel to download the PDF. The report includes planning zones, overlays, maps and links to planning-scheme provisions.",
+    "source_urls": [
+      "https://mapshare.vic.gov.au/Vicplan/",
+      "https://www.planning.vic.gov.au/planning-schemes/using-vicplan",
+      "https://www.planning.vic.gov.au/planning-schemes/planning-property-report"
+    ]
+  },
+  "geocoding_address_to_lga": {
+    "recommended_official_no_signup_approach": {
+      "name": "Public Vicmap Address FeatureServer (DataVic REST API) plus LGA code reference table",
+      "licence": "Vicmap data is published under Creative Commons Attribution 4.0 (as stated on DataVic dataset pages).",
+      "dataset": "https://discover.data.vic.gov.au/dataset/vicmap-address-rest-api",
+      "feature_layer": "https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Address/FeatureServer/0",
+      "lga_code_lookup_table": "https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Address/FeatureServer/14",
+      "key_required": false,
+      "signup_required": false,
+      "tested": "Queried on 2026-11-29 without an API key. A sample query (where=1=1, resultRecordCount=2) returned address records including ezi_address, locality_name, lga_code and postcode, for example lga_code '333' for Westmeadows. Table 14 maps lga_code to gazetted_lga_name (for example 'SWAN HILL RURAL CITY'). A more specific attribute filter should use fields such as ezi_address, locality_name, house_number_1, road_name and road_type. maxRecordCount is 2000; paginate if needed. Treat this as a public government service that could later be rate-limited or moved; the coding agent should confirm the endpoint still answers without a key at build time.",
+      "how_to_map_an_address": [
+        "1. Query layer 0 by ezi_address or by house number + road + locality (and postcode if known).",
+        "2. Read lga_code from the matching record (and geometry if a map pin is needed).",
+        "3. Join lga_code to table 14 (gazetted_lga_name, abs_lga_code) or to the VicPlan LGA layer.",
+        "4. Use that LGA to look up council contacts and the utility assignments in councils.json. If the LGA is marked split, also run a point-in-polygon against the official water and electricity layers, or send the user to the official address lookups."
+      ],
+      "source_urls": [
+        "https://discover.data.vic.gov.au/dataset/vicmap-address-rest-api",
+        "https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Address/FeatureServer/0",
+        "https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Address/FeatureServer/14"
+      ]
+    },
+    "alternative_official_point_in_polygon": {
+      "name": "Public VicPlan Local Government Areas layer",
+      "layer": "https://plan-gis.mapshare.vic.gov.au/arcgis/rest/services/Planning/VicPlan_Other/MapServer/1",
+      "key_required": false,
+      "signup_required": false,
+      "tested": "Queried on 2026-11-29 without an API key; 87 LGA features including official names and codes were returned.",
+      "how_to": "If you already have a coordinate (from Vicmap Address geometry, or from a geocode), query this layer with a point and spatialRel intersects to get LGA_NAME / LGA_OFFICIAL_NAME / LGA_CODE / ABS_LGA_CODE.",
+      "source_urls": [
+        "https://plan-gis.mapshare.vic.gov.au/arcgis/rest/services/Planning/VicPlan_Other/MapServer/1"
+      ]
+    },
+    "interactive_official_tools_no_api": [
+      {
+        "name": "VicPlan address search and planning property report",
+        "url": "https://mapshare.vic.gov.au/Vicplan/",
+        "key_required": false,
+        "signup_required": false,
+        "notes": "Human-use map. Good as a fallback and for planning overlays, not a documented geocoding API."
+      },
+      {
+        "name": "Victorian Electoral Commission — which boundaries cover where I live",
+        "url": "https://maps.vec.vic.gov.au/",
+        "info_page": "https://vec.vic.gov.au/electoral-boundaries/which-boundaries-cover-where-i-live",
+        "key_required": false,
+        "signup_required": false,
+        "notes": "Official interactive address lookup that identifies the local council. Human-use map, not a documented open geocoding API."
+      },
+      {
+        "name": "Find your water corporation (address search on official map)",
+        "url": "https://www.water.vic.gov.au/for-households/find-your-water-corporation",
+        "key_required": false,
+        "signup_required": false
+      },
+      {
+        "name": "Find your energy distributor",
+        "url": "https://www.energy.vic.gov.au/households/find-your-energy-distributor",
+        "key_required": false,
+        "signup_required": false
+      }
+    ],
+    "options_that_need_signup_or_access_not_used": [
+      {
+        "name": "Vicmap Address / Melbourne Water Retailers download via DataShare",
+        "url": "https://datashare.maps.vic.gov.au/search?md=60bfa03f-4a74-5d8e-82a3-c55cd8dac79e",
+        "dataset_example": "https://discover.data.vic.gov.au/dataset/melbourne-water-retailers",
+        "key_or_signup": "DataShare typically requires a free account to download shapefiles. No account was created."
+      },
+      {
+        "name": "Victorian Government API catalogue (may include a Vicmap Address Validation API)",
+        "url": "https://wovg-shared.portal.prod.api.vic.gov.au/api-catalogue",
+        "key_or_signup": "Catalogue and any government validation API may require registration. Not used and no account was created."
+      }
+    ],
+    "not_recommended_as_the_official_source": {
+      "name": "OpenStreetMap Nominatim or other non-Victorian geocoders",
+      "notes": "Free and no key, but not an official Victorian government source for LGA assignment. Do not use as the primary method."
+    }
+  }
+}
