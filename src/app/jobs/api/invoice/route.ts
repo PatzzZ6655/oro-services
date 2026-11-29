@@ -1,4 +1,4 @@
-import { isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
+import { invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
 import { reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
@@ -56,8 +56,8 @@ export async function POST(request: Request) {
     const spoken = typeof input.dictation === "string" ? input.dictation : "";
     const title = typeof input.title === "string" ? input.title : "";
     const facts = await loadJobPhotoFacts(business, jobId, title);
-    const clauses = await notionWordingLibrary().clauses(business);
     const dictation = [spoken, photoFactsText(facts)].filter(Boolean).join("\n\n");
+    const clauses = await notionWordingLibrary().clauses(business, { text: `${title}\n${dictation}`, invoiceType: invoiceTypeLabel(type) });
     const result = await invoiceDraft({ business, type, jobId, dictation });
     if (!result.body.ok) return jobsJson(result.body, result.status);
     const nextTasks = attachPhotoFacts(result.body.draft.tasks, facts);
@@ -75,7 +75,11 @@ export async function POST(request: Request) {
     };
     try {
       const library = notionWordingLibrary();
-      const [examples, clauses] = await Promise.all([library.examples(business), library.clauses(business)]);
+      const hint = {
+        text: [current.primaryObjective, ...current.tasks.map((task) => `${task.label} ${task.text}`), current.notesText].join("\n"),
+        invoiceType: invoiceTypeLabel(type),
+      };
+      const [examples, clauses] = await Promise.all([library.examples(business, hint), library.clauses(business, hint)]);
       const next = await reviseInvoiceSections(current, instruction, libraryPrompt(examples, clauses));
       return jobsJson({ ok: true, mode: "invoiceRevise", draft: next });
     } catch (error) {

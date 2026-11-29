@@ -58,7 +58,8 @@ export async function POST(request: Request) {
   if (input.mode === "quoteDraft" || input.mode === "quoteRevise") {
     try {
       const library = notionWordingLibrary();
-      const [examples, clauses] = await Promise.all([library.examples(business), library.clauses(business)]);
+      const hint = { text: [title, typeof input.brief === "string" ? input.brief : ""].filter(Boolean).join("\n") };
+      const [examples, clauses] = await Promise.all([library.examples(business, hint), library.clauses(business, hint)]);
       const style = libraryPrompt(examples, clauses);
       if (input.mode === "quoteRevise") {
         const message = typeof input.message === "string" ? input.message.trim() : "";
