@@ -23,6 +23,8 @@ export type ClauseExample = {
 export type LibraryContext = {
   text?: string;
   invoiceType?: string;
+  /** Quote drafts skip invoice-only clauses. Invoice drafts skip quote-only clauses. */
+  document?: "invoice" | "quote";
 };
 
 export type WordingLibrary = {
@@ -38,7 +40,8 @@ const notionVersion = "2025-09-03";
 export const wordingExampleLimit = 6;
 export const clauseExampleLimit = 10;
 
-const invoiceTypeNames = new Set(["General", "Final", "Deposit", "Stage 1", "Stage 2"]);
+const invoiceTypeNamesList = ["General", "Final", "Deposit", "Stage 1", "Stage 2"] as const;
+const invoiceTypeNames = new Set<string>(invoiceTypeNamesList);
 const skipWords = new Set(["and", "the", "for", "with", "from", "only", "etc", "job", "work"]);
 
 function brandName(brand: Business): string {
@@ -86,7 +89,17 @@ function overlap(context: string, sample: string): number {
   return score;
 }
 
-type StoredClause = ClauseExample & { applies: string[] };
+type StoredClause = ClauseExample & { applies: string[]; code: string };
+
+/** N-QTE rows are written for quotations. Invoice types in Applies to mark an invoice clause. */
+export function clauseAudience(row: { code?: string; applies?: readonly string[] }): "quote" | "invoice" | "shared" {
+  const code = (row.code ?? "").trim().toUpperCase();
+  const quote = code.startsWith("N-QTE");
+  const invoice = (row.applies ?? []).some((item) => invoiceTypeNames.has(item));
+  if (quote && !invoice) return "quote";
+  if (invoice && !quote) return "invoice";
+  return "shared";
+}
 
 export function selectWordingExamples(rows: readonly WordingExample[], brand: Business, context: LibraryContext = {}): WordingExample[] {
   const company = brandName(brand);
@@ -111,6 +124,10 @@ export function selectClauses(rows: readonly StoredClause[], brand: Business, co
   return rows
     .filter((row) => {
       if (!row.text) return false;
+      const document = context.document ?? (invoiceType ? "invoice" : "");
+      const audience = clauseAudience(row);
+      if (document === "invoice" && audience === "quote") return false;
+      if (document === "quote" && audience === "invoice") return false;
       const brands = row.applies.filter((item) => item === "Emoro" || item === "Emporo");
       if (brands.length > 0 && !row.applies.includes(company) && !row.applies.includes("General")) return false;
       const types = row.applies.filter((item) => invoiceTypeNames.has(item));
@@ -141,6 +158,7 @@ function clauseFrom(row: Record<string, unknown>): StoredClause {
     text: plain(row.Text),
     when: plain(row["When to use"]),
     applies: multi(row["Applies to"]),
+    code: plain(row.Code),
   };
 }
 
@@ -171,7 +189,7 @@ async function queryAll(source: string, fetchImpl: typeof fetch): Promise<Record
   let cursor = "";
   try {
     for (let page = 0; page < 20; page += 1) {
-      const body: Record<string, unknown> = { page_size: 100 };
+      const body: Record<string, unknown> = { page_size: 100 }; // Notion may still return 25; has_more continues.
       if (cursor) body.start_cursor = cursor;
       const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
         method: "POST",

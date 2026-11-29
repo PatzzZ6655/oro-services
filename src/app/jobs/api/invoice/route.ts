@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const title = typeof input.title === "string" ? input.title : "";
     const facts = await loadJobPhotoFacts(business, photoJobId(jobId), title);
     const dictation = englishInvoiceDictation(spoken);
-    const clauses = await notionWordingLibrary().clauses(business, { text: `${title}\n${dictation}`, invoiceType: invoiceTypeLabel(type) });
+    const clauses = await notionWordingLibrary().clauses(business, { text: `${title}\n${dictation}`, invoiceType: invoiceTypeLabel(type), document: "invoice" });
     const result = await invoiceDraft({ business, type, jobId, dictation });
     if (!result.body.ok) return jobsJson(result.body, result.status);
     const nextTasks = attachPhotoFacts(result.body.draft.tasks, facts);
@@ -81,6 +81,7 @@ export async function POST(request: Request) {
       const hint = {
         text: [current.primaryObjective, ...current.tasks.map((task) => `${task.label} ${task.text}`), current.notesText].join("\n"),
         invoiceType: invoiceTypeLabel(type),
+        document: "invoice" as const,
       };
       const [examples, clauses] = await Promise.all([library.examples(business, hint), library.clauses(business, hint)]);
       const next = await reviseInvoiceSections(current, instruction, libraryPrompt(examples, clauses));
