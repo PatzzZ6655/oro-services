@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { FieldLink, MatchKind, UtilityGroup } from "@/lib/field-tools/lga";
-import type { LookupBody } from "@/lib/field-tools/result";
+import type { AddressHit, LookupBody } from "@/lib/field-tools/result";
 
 const fieldClass =
   "mt-1 w-full min-h-12 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-navy";
@@ -16,6 +16,13 @@ export function AddressLookup({ councils }: { councils: { lgaCode: string; name:
   const [locality, setLocality] = useState("");
   const [pending, setPending] = useState(false);
   const [body, setBody] = useState<LookupBody | null>(null);
+  const [suggestions, setSuggestions] = useState<AddressHit[]>([]);
+  const [suggesting, setSuggesting] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const listId = useId();
+  const suggestAbort = useRef<AbortController | null>(null);
+  const pickedAddress = useRef("");
 
   async function send(payload: Record<string, string>) {
     setPending(true);
@@ -34,8 +41,75 @@ export function AddressLookup({ councils }: { councils: { lgaCode: string; name:
     }
   }
 
+  useEffect(() => {
+    const typed = query.trim();
+    if (typed.length < 4 || typed === pickedAddress.current) {
+      suggestAbort.current?.abort();
+      setSuggestions([]);
+      setSuggesting(false);
+      setSuggestionsOpen(false);
+      return;
+    }
+    const handle = setTimeout(() => {
+      suggestAbort.current?.abort();
+      const controller = new AbortController();
+      suggestAbort.current = controller;
+      setSuggesting(true);
+      void fetch("/internal/api/field-tools", {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ suggest: typed }),
+        signal: controller.signal,
+      })
+        .then((response) => response.json())
+        .then((data: { ok?: boolean; suggestions?: AddressHit[] }) => {
+          if (controller.signal.aborted) return;
+          const next = data?.ok && Array.isArray(data.suggestions) ? data.suggestions : [];
+          setSuggestions(next);
+          setActiveSuggestion(-1);
+          setSuggestionsOpen(next.length > 0);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSuggestions([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSuggesting(false);
+        });
+    }, 300);
+    return () => {
+      clearTimeout(handle);
+      suggestAbort.current?.abort();
+    };
+  }, [query]);
+
+  function pickSuggestion(hit: AddressHit) {
+    pickedAddress.current = hit.eziAddress;
+    setQuery(hit.eziAddress);
+    setSuggestionsOpen(false);
+    setSuggestions([]);
+    void send({ eziAddress: hit.eziAddress });
+  }
+
+  function onAddressKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!suggestionsOpen || suggestions.length === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveSuggestion((current) => (current + 1) % suggestions.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveSuggestion((current) => (current <= 0 ? suggestions.length - 1 : current - 1));
+    } else if (event.key === "Escape") {
+      setSuggestionsOpen(false);
+    } else if (event.key === "Enter" && activeSuggestion >= 0) {
+      event.preventDefault();
+      const hit = suggestions[activeSuggestion];
+      if (hit) pickSuggestion(hit);
+    }
+  }
+
   function onSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSuggestionsOpen(false);
     const data = new FormData(event.currentTarget);
     void send({ query: String(data.get("query") ?? "") });
   }
@@ -54,15 +128,41 @@ export function AddressLookup({ councils }: { councils: { lgaCode: string; name:
         <label htmlFor="field-address" className="block text-sm font-medium text-slate-800">
           Address
         </label>
-        <input
-          id="field-address"
-          name="query"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          autoComplete="street-address"
-          placeholder="1 Smith St, Bentleigh"
-          className={fieldClass}
-        />
+        <div className="relative">
+          <input
+            id="field-address"
+            name="query"
+            value={query}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestionsOpen}
+            aria-controls={listId}
+            aria-activedescendant={activeSuggestion >= 0 ? `${listId}-${activeSuggestion}` : undefined}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onAddressKeyDown}
+            onBlur={() => setTimeout(() => setSuggestionsOpen(false), 150)}
+            autoComplete="off"
+            placeholder="2/15 Smith St, Bentleigh"
+            className={fieldClass}
+          />
+          {suggestionsOpen ? (
+            <ul id={listId} role="listbox" className="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+              {suggestions.map((hit, index) => (
+                <li key={hit.eziAddress} id={`${listId}-${index}`} role="option" aria-selected={index === activeSuggestion}>
+                  <button
+                    type="button"
+                    className={`block w-full px-3 py-2 text-left text-sm ${index === activeSuggestion ? "bg-slate-100" : "bg-white"}`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pickSuggestion(hit)}
+                  >
+                    {hit.eziAddress}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        {suggesting ? <p className="mt-1 text-xs text-slate-500">Looking up streets…</p> : null}
         <button type="submit" className={`${buttonClass} mt-3 w-full`} disabled={pending}>
           {pending ? "Searching Vicmap…" : "Look up"}
         </button>

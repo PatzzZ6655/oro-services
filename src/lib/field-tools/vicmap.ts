@@ -1,5 +1,6 @@
 import "server-only";
-import { addressWhere, eziEqualsWhere, isSafeEzi, parseAddress } from "@/lib/field-tools/address-query";
+import { eziEqualsWhere, isSafeEzi, parseAddress, suggestWhere } from "@/lib/field-tools/address-query";
+import { searchPlan, type LocalityIndex } from "@/lib/field-tools/address-match";
 import type { AddressHit } from "@/lib/field-tools/result";
 
 export type { AddressHit };
@@ -65,18 +66,35 @@ function uniqueHits(features: Feature[]): AddressHit[] {
   return hits;
 }
 
-export async function searchAddresses(query: string): Promise<{ ok: true; hits: AddressHit[] } | { ok: false; reason: "invalid" | "geocode" }> {
+function preferBaseAddress(hits: AddressHit[], unitAsked: boolean): AddressHit[] {
+  if (unitAsked) return hits;
+  const base = hits.filter((hit) => !/^\d+\//.test(hit.eziAddress));
+  return base.length > 0 ? base : hits;
+}
+
+export async function searchAddresses(
+  query: string,
+  index: LocalityIndex,
+): Promise<{ ok: true; hits: AddressHit[]; didYouMean: boolean } | { ok: false; reason: "invalid" | "geocode" }> {
   const parsed = parseAddress(query);
   if (!parsed) return { ok: false, reason: "invalid" };
-  const features = await arcgisQuery(
-    ADDRESS_LAYER,
-    addressWhere(parsed),
-    "ezi_address,locality_name,lga_code,postcode",
-    8,
-    15000,
-  );
-  if (!features) return { ok: false, reason: "geocode" };
-  return { ok: true, hits: uniqueHits(features) };
+  const steps = searchPlan(parsed, index);
+  if (steps.length === 0) return { ok: false, reason: "invalid" };
+  for (const step of steps) {
+    const features = await arcgisQuery(ADDRESS_LAYER, step.where, "ezi_address,locality_name,lga_code,postcode", 8, 18000);
+    if (!features) return { ok: false, reason: "geocode" };
+    const hits = preferBaseAddress(uniqueHits(features), Boolean(parsed.unit)).slice(0, 8);
+    if (hits.length > 0) return { ok: true, hits, didYouMean: step.didYouMean };
+  }
+  return { ok: true, hits: [], didYouMean: false };
+}
+
+export async function suggestAddresses(query: string): Promise<AddressHit[]> {
+  const where = suggestWhere(query);
+  if (!where) return [];
+  const features = await arcgisQuery(ADDRESS_LAYER, where, "ezi_address,locality_name,lga_code,postcode", 6, 8000);
+  if (!features) return [];
+  return uniqueHits(features).slice(0, 6);
 }
 
 export async function addressByEzi(eziAddress: string): Promise<{ ok: true; hit: AddressHit | null } | { ok: false; reason: "geocode" }> {

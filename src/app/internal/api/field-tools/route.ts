@@ -2,12 +2,12 @@ import { connection } from "next/server";
 import { publicOrigin } from "@/lib/auth/google";
 import { currentUser } from "@/lib/auth/current";
 import { isSafeEzi } from "@/lib/field-tools/address-query";
-import { lookupAddress, lookupCouncil, lookupEzi } from "@/lib/field-tools/lookup";
-import type { LookupBody } from "@/lib/field-tools/result";
+import { lookupAddress, lookupCouncil, lookupEzi, lookupSuggest } from "@/lib/field-tools/lookup";
+import type { AddressHit, LookupBody } from "@/lib/field-tools/result";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
-function json(body: LookupBody, status = 200): Response {
+function json(body: LookupBody | { ok: true; suggestions: AddressHit[] }, status = 200): Response {
   return Response.json(body, {
     status,
     headers: {
@@ -39,9 +39,13 @@ export async function POST(request: Request): Promise<Response> {
     return json({ ok: false, message: "That request was not valid." }, 400);
   }
   if (!body || typeof body !== "object") return json({ ok: false, message: "That request was not valid." }, 400);
-  const record = body as { query?: unknown; eziAddress?: unknown; lgaCode?: unknown; locality?: unknown };
-  const modes = [typeof record.query === "string", typeof record.eziAddress === "string", typeof record.lgaCode === "string"].filter(Boolean);
+  const record = body as { query?: unknown; eziAddress?: unknown; lgaCode?: unknown; locality?: unknown; suggest?: unknown };
+  const modes = [typeof record.query === "string", typeof record.eziAddress === "string", typeof record.lgaCode === "string", typeof record.suggest === "string"].filter(Boolean);
   if (modes.length !== 1) return json({ ok: false, message: "That request was not valid." }, 400);
+
+  if (typeof record.suggest === "string") {
+    return json({ ok: true, suggestions: await lookupSuggest(text(record.suggest, 120)) });
+  }
 
   if (typeof record.eziAddress === "string") {
     const eziAddress = text(record.eziAddress, 80).toUpperCase();

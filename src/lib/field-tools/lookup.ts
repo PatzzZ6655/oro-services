@@ -1,9 +1,12 @@
 import "server-only";
+import { buildLocalityIndex } from "@/lib/field-tools/address-match";
 import { cleanLocality } from "@/lib/field-tools/address-query";
 import { councilByLgaCode, councilView, describeUtilities, emptyUtilityGroup } from "@/lib/field-tools/lga";
 import { councilPack } from "@/lib/field-tools/pack";
 import type { LookupBody } from "@/lib/field-tools/result";
-import { addressByEzi, fetchGazettedName, searchAddresses, type AddressHit } from "@/lib/field-tools/vicmap";
+import { addressByEzi, fetchGazettedName, searchAddresses, suggestAddresses, type AddressHit } from "@/lib/field-tools/vicmap";
+
+const localities = buildLocalityIndex(councilPack.councils);
 
 export type { LookupBody };
 
@@ -37,9 +40,9 @@ async function resultFor(code: string, locality: string | null, address: Address
 }
 
 export async function lookupAddress(query: string): Promise<LookupBody> {
-  const found = await searchAddresses(query);
+  const found = await searchAddresses(query, localities);
   if (!found.ok && found.reason === "invalid") {
-    return { ok: false, message: "Type a house number, street and suburb. For example, 1 Smith St, Bentleigh." };
+    return { ok: false, message: "Type a house number, street and suburb. For example, 2/15 Smith St, Bentleigh." };
   }
   if (!found.ok) {
     return { ok: false, message: "Address search didn't respond. Pick the council below, or try the address again." };
@@ -47,8 +50,13 @@ export async function lookupAddress(query: string): Promise<LookupBody> {
   if (found.hits.length === 0) {
     return { ok: false, message: "No Vicmap address matched. Check the street and suburb, or pick the council below." };
   }
-  if (found.hits.length > 1) {
-    return { ok: true, kind: "choices", message: "Several addresses matched. Choose one.", candidates: found.hits };
+  if (found.hits.length > 1 || found.didYouMean) {
+    return {
+      ok: true,
+      kind: "choices",
+      message: found.didYouMean ? "Did you mean one of these?" : "Several addresses matched. Choose one.",
+      candidates: found.hits,
+    };
   }
   const hit = found.hits[0]!;
   return resultFor(hit.lgaCode, hit.locality, hit);
@@ -71,4 +79,8 @@ export async function lookupCouncil(lgaCode: string, localityRaw: string): Promi
   const locality = localityRaw.trim() ? cleanLocality(localityRaw) : null;
   if (localityRaw.trim() && !locality) return { ok: false, message: "Type the suburb in letters, or leave it blank." };
   return resultFor(council.lga_code, locality, null);
+}
+
+export async function lookupSuggest(query: string): Promise<AddressHit[]> {
+  return suggestAddresses(query);
 }
