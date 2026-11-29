@@ -65,7 +65,7 @@ The footer link Internal Login opens `/internal` on this site. After Google sign
 
 Sign-in is Google only. The allowlist is `INTERNAL_ALLOWED_EMAILS` (comma-separated). When that variable is blank, only `pat.z@orosvc.com` can sign in. Setting the variable replaces that default list, so `pat.z@orosvc.com` has to stay in the value or that account can no longer sign in. A rejected Google account is told it is not on the staff list. Failed attempts do not lock the account.
 
-Drive filing uses an OAuth refresh token for `pat.z@orosvc.com` with the `drive.file` scope, so the app can only see files it creates. It creates `ORO Reports/<report type>/<year>/<date address>` and does not update or delete existing Drive files. The exact setup steps are in the pull request for this portal. `scripts/google-drive-consent.mjs` prints the one-time consent URL and the refresh token. Do not commit that token.
+Drive filing uses an OAuth refresh token for `pat.z@orosvc.com` with the `drive.file` scope, so the app can only see files it creates. It creates `ORO Reports/<report type>/<year>/<date address>` and does not update or delete existing Drive files. The exact setup steps are in the pull request for this portal. `scripts/google-drive-consent.mjs` writes a new refresh token to `scripts/drive-refresh-token.txt` and does not print it. Do not commit that file.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |

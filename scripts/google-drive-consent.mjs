@@ -1,12 +1,14 @@
-// One-time consent for the Drive refresh token. Run locally. Prints the token to the terminal.
-// Do not commit the token or pass it as a shell argument that lands in a history file you share.
+// One-time consent for the Drive refresh token. Run locally.
+// The token is written to scripts/drive-refresh-token.txt and is not printed.
+// Do not commit that file.
 //
 //   GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... node scripts/google-drive-consent.mjs
 //
 // The OAuth client needs this redirect URI: http://127.0.0.1:53682/callback
-// Scope requested: https://www.googleapis.com/auth/drive.file
+// Scopes requested: https://www.googleapis.com/auth/drive.file and https://www.googleapis.com/auth/documents
 
 import { createServer } from "node:http";
+import { chmodSync, writeFileSync } from "node:fs";
 
 const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
 const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
@@ -22,7 +24,7 @@ const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
 url.searchParams.set("client_id", clientId);
 url.searchParams.set("redirect_uri", redirectUri);
 url.searchParams.set("response_type", "code");
-url.searchParams.set("scope", "https://www.googleapis.com/auth/drive.file");
+url.searchParams.set("scope", "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/documents");
 url.searchParams.set("access_type", "offline");
 url.searchParams.set("prompt", "consent");
 
@@ -60,8 +62,10 @@ const server = createServer(async (request, response) => {
       console.error("Google did not return a refresh token.", tokenResponse.status);
       process.exit(1);
     }
-    console.log("Set this as GOOGLE_DRIVE_REFRESH_TOKEN. Do not commit it.");
-    console.log(json.refresh_token);
+    const file = new URL("./drive-refresh-token.txt", import.meta.url);
+    writeFileSync(file, `${json.refresh_token}\n`, { mode: 0o600 });
+    chmodSync(file, 0o600);
+    console.log("Wrote the refresh token to scripts/drive-refresh-token.txt. Do not commit that file.");
   } catch {
     console.error("The token exchange failed.");
     process.exit(1);

@@ -8,6 +8,7 @@ export const MIN_SESSION_SECRET = 16;
 
 const SESSION_PREFIX = "oro_session.v1.";
 const OAUTH_PREFIX = "oro_oauth.v1.";
+const DRIVE_PREFIX = "oro_drive.v1.";
 const CLOCK_SKEW_SECONDS = 60;
 const STARTER_ALLOWLIST = "pat.z@orosvc.com";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -148,10 +149,12 @@ async function hmac(prefix: string, payload: string, secret: string): Promise<st
   return bytesToBase64Url(new Uint8Array(signature));
 }
 
-type TokenKind = "session" | "oauth";
+type TokenKind = "session" | "oauth" | "drive";
 
 function prefixFor(kind: TokenKind): string {
-  return kind === "session" ? SESSION_PREFIX : OAUTH_PREFIX;
+  if (kind === "session") return SESSION_PREFIX;
+  if (kind === "drive") return DRIVE_PREFIX;
+  return OAUTH_PREFIX;
 }
 
 export async function sealToken(
