@@ -31,19 +31,77 @@ export function attachPhotoFacts(tasks: InvoiceTask[], facts: readonly PhotoFact
   return next.filter((task) => task.label || task.text).slice(0, 12);
 }
 
+const suggestionStopwords = new Set([
+  "after",
+  "all",
+  "and",
+  "any",
+  "are",
+  "been",
+  "before",
+  "for",
+  "from",
+  "have",
+  "job",
+  "new",
+  "not",
+  "only",
+  "our",
+  "per",
+  "prior",
+  "repair",
+  "repairs",
+  "required",
+  "shall",
+  "site",
+  "that",
+  "the",
+  "their",
+  "them",
+  "they",
+  "this",
+  "upon",
+  "use",
+  "was",
+  "were",
+  "will",
+  "with",
+  "work",
+  "works",
+  "you",
+  "your",
+]);
+
+/** Gas, roof, and deck clauses stay out unless the job itself is about that work. */
+const suggestionTopicGates: { pattern: RegExp }[] = [
+  { pattern: /\bgas\b|\bgasfit/i },
+  { pattern: /\broofs?\b|\broofing\b|\bgutters?\b|\brainfall\b/i },
+  { pattern: /\bdecks?\b|\bdecking\b|\bcoating\b/i },
+];
+
 function words(value: string): string[] {
-  return value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 4);
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length >= 3 && !suggestionStopwords.has(word));
+}
+
+function offTopic(context: string, clause: Pick<ClauseExample, "title" | "when" | "text">): boolean {
+  const clauseText = `${clause.title} ${clause.when} ${clause.text}`;
+  return suggestionTopicGates.some((topic) => topic.pattern.test(clauseText) && !topic.pattern.test(context));
 }
 
 export function clauseRelevance(context: string, clause: Pick<ClauseExample, "title" | "when" | "text">): number {
   const haystack = new Set(words(context));
   if (haystack.size === 0) return 0;
+  const focus = new Set(words(`${clause.title} ${clause.when}`));
   let score = 0;
   const seen = new Set<string>();
   for (const word of words(`${clause.title} ${clause.when} ${clause.text}`)) {
     if (seen.has(word) || !haystack.has(word)) continue;
     seen.add(word);
-    score += word.length >= 6 ? 2 : 1;
+    const weight = word.length >= 6 ? 2 : 1;
+    score += focus.has(word) ? weight + 2 : weight;
   }
   return score;
 }
@@ -85,7 +143,7 @@ export function suggestAdditions(
   const ranked = clauses
     .map((clause, index) => {
       const text = stripAmounts(clause.text);
-      if (!text) return null;
+      if (!text || offTopic(`${current}\n${context}`, clause)) return null;
       const probe = text.slice(0, 48).toLowerCase();
       if (haystack.includes(probe)) return null;
       const score = clauseRelevance(context, { ...clause, text });

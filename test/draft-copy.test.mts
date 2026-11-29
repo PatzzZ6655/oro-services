@@ -95,6 +95,26 @@ test("quote fill covers a blank name, a stale date, an empty scope line, an empt
   });
   assert.deepEqual(picked, ["We will replace the tap cartridge at 12 Smith St."]);
   assert.equal(presentSuggestion("Paint the fence in [fence colour].", {}), "");
+  const scope = [
+    { title: "Tap", text: "Isolate the water and replace the cartridge.", when: "tap cartridge" },
+    { title: "Hinge", text: "Re-secure the loose door hinge and test the swing.", when: "hinge" },
+    { title: "Rainfall", text: "Carry out a rainfall test on the roof flashing.", when: "roof" },
+    { title: "Deck", text: "Deck coating aftercare: keep the coating dry.", when: "deck coating" },
+    { title: "Gas", text: "Gas work must be certified before the appliance is used.", when: "gas" },
+    { title: "General", text: "The work will be completed after approval.", when: "general work" },
+  ];
+  const relevant = suggestAdditions(
+    "Replace the vanity tap and the laundry door hinge.",
+    scope,
+    "bathroom vanity tap cartridge and laundry door hinge",
+    { minScore: 1 },
+  );
+  assert.equal(relevant.some((line) => /cartridge/i.test(line)), true);
+  assert.equal(relevant.some((line) => /hinge/i.test(line)), true);
+  assert.equal(relevant.some((line) => /rain|roof|deck|coat|gas/i.test(line)), false);
+  assert.equal(relevant.some((line) => /after approval/i.test(line)), false);
+  const gasJob = suggestAdditions("Install the gas cooktop.", scope, "gas cooktop", { minScore: 1 });
+  assert.deepEqual(gasJob, ["Gas work must be certified before the appliance is used."]);
 });
 
 test("quote placeholders stay the hand-filled tokens and amounts stay blank", () => {

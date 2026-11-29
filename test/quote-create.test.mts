@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fillQuotePlaceholders } from "@/lib/jobs-app/quote-doc";
+import { emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests } from "@/lib/jobs-app/quote-doc";
 import {
   chooseQuotePage,
   docTextHasQuotePlaceholders,
@@ -96,6 +96,191 @@ test("a Google wording failure keeps the status and drops tokens", async () => {
     assert.equal(logged.includes("ya29.SECRETTOKEN"), false);
     assert.equal(logged.includes("refresh-secret"), false);
     assert.equal(logged.includes("client-secret"), false);
+  } finally {
+    console.error = original;
+    if (previous.id === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = previous.id;
+    if (previous.secret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+    else process.env.GOOGLE_CLIENT_SECRET = previous.secret;
+    if (previous.refresh === undefined) delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
+    else process.env.GOOGLE_DRIVE_REFRESH_TOKEN = previous.refresh;
+  }
+});
+
+type TextRun = { startIndex: number; endIndex: number; textRun: { content: string; textStyle: { bold: boolean } } };
+
+function run(cursor: { n: number }, content: string, bold = false): TextRun {
+  const startIndex = cursor.n;
+  cursor.n += content.length;
+  return { startIndex, endIndex: cursor.n, textRun: { content, textStyle: { bold } } };
+}
+
+function docParagraph(runs: TextRun[], listId = "") {
+  return {
+    startIndex: runs[0]?.startIndex ?? 0,
+    endIndex: runs[runs.length - 1]?.endIndex ?? 0,
+    paragraph: {
+      elements: runs,
+      ...(listId ? { bullet: { listId, nestingLevel: 0 } } : {}),
+    },
+  };
+}
+
+/** The Emoro one-price template keeps each scope, inclusion, and note line as its own bullet inside a table cell. */
+function quoteBulletDoc() {
+  const cursor = { n: 20 };
+  const scope = [
+    docParagraph([
+      run(cursor, "Ground Floor Ensuite Vanity Tap Repair: ", true),
+      run(cursor, "We will replace the cartridge.\n"),
+    ], "kix.scope"),
+    docParagraph([
+      run(cursor, "Ground Floor Laundry Door Hinge: ", true),
+      run(cursor, "We will re-secure the hinge.\n"),
+    ], "kix.scope"),
+    docParagraph([
+      run(cursor, "", true),
+      run(cursor, ": ", true),
+      run(cursor, "", false),
+      run(cursor, "\n"),
+    ], "kix.scope"),
+  ];
+  const inclusions = [
+    docParagraph([run(cursor, "\n")], "kix.inclusions"),
+    docParagraph([run(cursor, "Installation labour and standard fixings.\n")], "kix.inclusions"),
+  ];
+  const notes = [
+    docParagraph([run(cursor, "TEST job for the draft trial.\n")], "kix.notes"),
+    docParagraph([run(cursor, "\n")], "kix.notes"),
+    docParagraph([run(cursor, "\n")], "kix.notes"),
+    docParagraph([run(cursor, "All works are subject to our standard terms.\n")], "kix.notes"),
+  ];
+  const details = [
+    docParagraph([run(cursor, "Quote No: quote_number\n")]),
+    docParagraph([run(cursor, "Date Issued: issue_date\n")]),
+    docParagraph([run(cursor, "Valid Until: valid_until\n")]),
+    docParagraph([run(cursor, "Property Address: property_address\n")]),
+    docParagraph([run(cursor, "$ stimated_total\n")]),
+    docParagraph([run(cursor, "$ Amount_estimate\n")]),
+    docParagraph([run(cursor, "$ {{deposit_amount_inc_gst}}\n")]),
+    docParagraph([run(cursor, "$ {{final_payment_inc_gst}}\n")]),
+  ];
+  const cell = (content: ReturnType<typeof docParagraph>[]) => ({ content });
+  return {
+    scope,
+    inclusions,
+    notes,
+    doc: {
+      body: {
+        content: [
+          {
+            startIndex: 2,
+            endIndex: cursor.n,
+            table: {
+              tableRows: [
+                { tableCells: [cell(scope)] },
+                { tableCells: [cell(inclusions)] },
+                { tableCells: [cell(notes)] },
+                { tableCells: [cell(details)] },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+test("empty quote bullets are removed and raw Make fields are filled without touching amounts", () => {
+  const built = quoteBulletDoc();
+  const colon = built.scope[2];
+  const requests = emptyBulletRequests(built.doc);
+  const starts = requests.map((request) => ("deleteContentRange" in request ? request.deleteContentRange.range.startIndex : request.deleteParagraphBullets.range.startIndex));
+  assert.deepEqual(starts, [...starts].sort((left, right) => right - left));
+  assert.equal(requests.some((request) => "deleteContentRange" in request && request.deleteContentRange.range.startIndex === built.scope[0]?.startIndex), false);
+  assert.equal(requests.some((request) => "deleteContentRange" in request && request.deleteContentRange.range.startIndex === built.scope[1]?.startIndex), false);
+  const colonBullet = requests.find((request) => "deleteParagraphBullets" in request && request.deleteParagraphBullets.range.startIndex === colon?.startIndex);
+  const colonText = requests.find((request) => "deleteContentRange" in request && request.deleteContentRange.range.startIndex === colon?.startIndex);
+  assert.equal(colonBullet && "deleteParagraphBullets" in colonBullet ? colonBullet.deleteParagraphBullets.range.endIndex : 0, colon?.endIndex);
+  assert.equal(colonText && "deleteContentRange" in colonText ? colonText.deleteContentRange.range.endIndex : 0, (colon?.endIndex ?? 0) - 1);
+  const emptyInclusion = built.inclusions[0];
+  assert.deepEqual(
+    requests.find((request) => "deleteContentRange" in request && request.deleteContentRange.range.startIndex === emptyInclusion?.startIndex),
+    { deleteContentRange: { range: { startIndex: emptyInclusion?.startIndex, endIndex: emptyInclusion?.endIndex } } },
+  );
+  for (const note of built.notes.slice(1, 3)) {
+    assert.deepEqual(
+      requests.find((request) => "deleteContentRange" in request && request.deleteContentRange.range.startIndex === note.startIndex),
+      { deleteContentRange: { range: { startIndex: note.startIndex, endIndex: note.endIndex } } },
+    );
+  }
+  const keptNote = built.notes[3]?.startIndex;
+  assert.equal(requests.some((request) => {
+    const range = "deleteContentRange" in request ? request.deleteContentRange.range : request.deleteParagraphBullets.range;
+    return range.startIndex === keptNote;
+  }), false);
+  const header = quoteHeaderRequests({
+    docText: googleDocPlainText(built.doc),
+    quoteId: "EMB_Q_0063",
+    issueDate: "2026-11-29",
+    validUntil: "2026-12-13",
+    address: "1 Test Street, Testville",
+  });
+  assert.deepEqual(header.map((request) => request.replaceAllText.containsText.text), ["quote_number", "issue_date", "valid_until", "property_address"]);
+  assert.equal(header[0]?.replaceAllText.replaceText, "EMB_Q_0063");
+  assert.equal(header[1]?.replaceAllText.replaceText, "2026-11-29");
+  assert.equal(header[2]?.replaceAllText.replaceText, "2026-12-13");
+  assert.equal(header[3]?.replaceAllText.replaceText, "1 Test Street, Testville");
+  assert.equal(header.some((request) => /stimated_total|Amount_estimate|deposit_amount_inc_gst|final_payment_inc_gst/.test(request.replaceAllText.containsText.text)), false);
+  assert.equal(quoteHeaderRequests({ docText: googleDocPlainText(built.doc), quoteId: "EMB_Q_0063", issueDate: "2026-11-29", validUntil: "2026-12-13" }).some((request) => request.replaceAllText.containsText.text === "property_address"), false);
+});
+
+test("filling a quote writes the raw Make fields and then deletes the empty bullets", async () => {
+  const built = quoteBulletDoc();
+  const previous = {
+    id: process.env.GOOGLE_CLIENT_ID,
+    secret: process.env.GOOGLE_CLIENT_SECRET,
+    refresh: process.env.GOOGLE_DRIVE_REFRESH_TOKEN,
+  };
+  process.env.GOOGLE_CLIENT_ID = "client";
+  process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+  process.env.GOOGLE_DRIVE_REFRESH_TOKEN = "refresh-secret";
+  const batches: { requests?: { replaceAllText?: { containsText?: { text?: string }; replaceText?: string }; deleteContentRange?: { range: { startIndex: number } } }[] }[] = [];
+  let reads = 0;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("oauth2.googleapis.com")) return new Response(JSON.stringify({ access_token: "token" }), { status: 200 });
+    if (url.includes(":batchUpdate")) {
+      batches.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 200 });
+    }
+    reads += 1;
+    return new Response(JSON.stringify(reads === 1 ? built.doc : built.doc), { status: 200 });
+  };
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    await fillQuotePlaceholders("doc-1", {
+      serviceOverview: "We will repair the tap and the hinge.",
+      workItems: [
+        { title: "Vanity tap", desc: "Replace the cartridge." },
+        { title: "Door hinge", desc: "Re-secure the hinge." },
+        { title: "", desc: "" },
+      ],
+      materials: "",
+      notes: ["Leave access.", "", ""],
+    }, fetchImpl, { today: "2026-11-29", quoteId: "EMB_Q_0063", address: "1 Test Street, Testville", addressee: "Test Agency" });
+    assert.equal(batches.length, 2);
+    const texts = (batches[0]?.requests ?? []).map((request) => request.replaceAllText?.containsText?.text ?? "");
+    assert.equal(texts.includes("quote_number"), true);
+    assert.equal(texts.includes("issue_date"), true);
+    assert.equal(texts.includes("valid_until"), true);
+    assert.equal(texts.includes("property_address"), true);
+    assert.equal(texts.some((text) => /stimated_total|Amount_estimate|deposit_amount_inc_gst|final_payment_inc_gst/.test(text)), false);
+    assert.equal((batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "quote_number")?.replaceAllText?.replaceText, "EMB_Q_0063");
+    assert.equal((batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "property_address")?.replaceAllText?.replaceText, "1 Test Street, Testville");
+    assert.equal((batches[1]?.requests ?? []).some((request) => request.deleteContentRange?.range.startIndex === built.inclusions[0]?.startIndex), true);
+    assert.equal((batches[1]?.requests ?? []).some((request) => request.deleteContentRange?.range.startIndex === built.scope[2]?.startIndex), true);
   } finally {
     console.error = original;
     if (previous.id === undefined) delete process.env.GOOGLE_CLIENT_ID;
