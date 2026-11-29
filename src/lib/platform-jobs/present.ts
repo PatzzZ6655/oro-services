@@ -3,8 +3,8 @@ import type { MappedContact, MappedInvoice, MappedJob, MappedProperty, MappedQuo
 import { aftercareDates } from "@/lib/platform/fields";
 import { compareJobs, gstInc, type SampleInvoice, type SampleJob, type SampleQuote, type SampleWarranty, type ScanStatus } from "@/lib/platform-jobs/sample";
 
-/** Notion stores invoice due as a formula: issue date plus 14 days. It is not copied. */
-export const invoiceDueDays = 14;
+/** Fallback only. Notion's Due Date formula is used when the API returns it. Terms changed to 30 days on 29 Nov 2026. */
+export const invoiceDueDays = 30;
 
 export type BoardSource = {
   jobs: MappedJob[];
@@ -21,6 +21,7 @@ export type StatusGap = { status: string; count: number };
 export type BoardRead = {
   jobs: SampleJob[];
   jobCounts: { emoro: number; emporo: number };
+  notionJobCounts: { emoro: number; emporo: number };
   notionCounts: { jobs: number; contacts: number; customers: number; properties: number; quotes: number; invoices: number; warranties: number };
   scanCounts: Record<ScanStatus, number>;
   contactCounts: { has_contact: number; contact_pending: number; vacant_key_pickup: number };
@@ -63,12 +64,18 @@ function money(value: string): number | null {
 
 type InvoiceMoney = "overdue" | "open" | "paid";
 
+function dueOn(invoice: MappedInvoice): string {
+  const fromNotion = calendarDay(invoice.dueDate);
+  if (fromNotion) return fromNotion;
+  const issued = calendarDay(invoice.issueDate);
+  return issued ? addCalendarDays(issued, invoiceDueDays) : "";
+}
+
 function invoiceMoney(invoice: MappedInvoice, today: string): InvoiceMoney {
   const status = invoice.status.trim().toLowerCase();
   if (invoice.paidDate.trim() || status === "paid" || status.startsWith("paid ")) return "paid";
-  const issued = calendarDay(invoice.issueDate);
-  const due = issued ? addCalendarDays(issued, invoiceDueDays) : "";
-  if (status.includes("overdue") || (due && due < today)) return "overdue";
+  const due = dueOn(invoice);
+  if (due && due < today) return "overdue";
   return "open";
 }
 
@@ -144,7 +151,7 @@ function toInvoice(invoice: MappedInvoice | null): SampleInvoice | null {
     status: invoice.status,
     invoiceType: invoice.invoiceType,
     issueDate: issued,
-    dueDate: issued ? addCalendarDays(issued, invoiceDueDays) : "",
+    dueDate: dueOn(invoice),
     paidDate: calendarDay(invoice.paidDate),
     amountExGst: amount ?? 0,
   };
@@ -200,6 +207,8 @@ export function presentBoard(source: BoardSource, today: string): BoardRead {
   const scanCounts = blankScanCounts();
   const contactCounts = { has_contact: 0, contact_pending: 0, vacant_key_pickup: 0 };
   const jobCounts = { emoro: 0, emporo: 0 };
+  const notionJobCounts = { emoro: 0, emporo: 0 };
+  for (const job of source.jobs) notionJobCounts[job.business] += 1;
   const jobs: SampleJob[] = [];
 
   for (const job of source.jobs) {
@@ -262,6 +271,7 @@ export function presentBoard(source: BoardSource, today: string): BoardRead {
   return {
     jobs,
     jobCounts,
+    notionJobCounts,
     notionCounts: {
       jobs: source.jobs.length,
       contacts: source.contacts.length,

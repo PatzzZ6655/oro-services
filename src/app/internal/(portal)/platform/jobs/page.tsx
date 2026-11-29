@@ -27,8 +27,11 @@ function JobsFallback() {
 }
 
 function boardNote(load: Extract<BoardLoad, { status: "ready" }>): string {
-  const { jobCounts, unmapped } = load.read;
-  const parts = [`Emoro ${jobCounts.emoro}`, `Emporo ${jobCounts.emporo}`, "read from Notion"];
+  const { jobCounts, notionJobCounts, unmapped } = load.read;
+  const parts = [
+    `Emoro ${jobCounts.emoro} of ${notionJobCounts.emoro} Notion jobs`,
+    `Emporo ${jobCounts.emporo} of ${notionJobCounts.emporo} Notion jobs`,
+  ];
   if (load.unreadable.length > 0) parts.push(`could not read ${load.unreadable.join(", ")}`);
   if (unmapped.length > 0) {
     const shown = unmapped.slice(0, 6).map((gap) => `${gap.status} (${gap.count})`);

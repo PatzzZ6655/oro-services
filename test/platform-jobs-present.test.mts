@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { MappedContact, MappedInvoice, MappedJob, MappedProperty, MappedQuote } from "@/lib/platform/map";
+import { formulaDate } from "@/lib/platform/fields";
+import { mapInvoice, type MappedContact, type MappedInvoice, type MappedJob, type MappedProperty, type MappedQuote } from "@/lib/platform/map";
 import { invoiceDueDays, presentBoard, type BoardSource } from "@/lib/platform-jobs/present";
 
 const today = "2026-11-30";
@@ -57,6 +58,7 @@ function invoice(overrides: Partial<MappedInvoice> & Pick<MappedInvoice, "notion
     issueDate: "2026-11-20",
     paidDate: "",
     amountExGst: "800",
+    dueDate: "",
     createdAt: "",
     documents: [],
     ...overrides,
@@ -77,7 +79,7 @@ function emptySource(overrides: Partial<BoardSource> = {}): BoardSource {
 }
 
 test("workflow status and invoice money pick the colour", () => {
-  assert.equal(invoiceDueDays, 14);
+  assert.equal(invoiceDueDays, 30);
   const read = presentBoard(
     emptySource({
       jobs: [
@@ -96,7 +98,7 @@ test("workflow status and invoice money pick the colour", () => {
       ],
       invoices: [
         invoice({ notionId: "i-open", jobId: "invoiced", issueDate: "2026-11-20", status: "Sent" }),
-        invoice({ notionId: "i-late", jobId: "overdue", issueDate: "2026-11-01", status: "Sent", invoiceNumber: "INV-LATE" }),
+        invoice({ notionId: "i-late", jobId: "overdue", issueDate: "2026-11-01", dueDate: "2026-11-10", status: "Sent", invoiceNumber: "INV-LATE" }),
         invoice({ notionId: "i-paid", jobId: "paid", issueDate: "2026-11-01", paidDate: "2026-11-20", status: "Paid" }),
         invoice({ notionId: "i-deposit", jobId: "deposit", issueDate: "2026-11-01", paidDate: "2026-11-10", status: "Paid" }),
         invoice({ notionId: "i-progress-late", jobId: "late-progress", issueDate: "2026-10-01", status: "Sent", invoiceNumber: "INV-PROGRESS" }),
@@ -120,7 +122,8 @@ test("workflow status and invoice money pick the colour", () => {
   assert.equal(scan.complete, "paid");
   assert.deepEqual(read.unmapped, [{ status: "On hold", count: 1 }]);
   assert.equal(read.jobs.find((row) => row.id === "overdue")?.invoice?.number, "INV-LATE");
-  assert.equal(read.jobs.find((row) => row.id === "overdue")?.invoice?.dueDate, "2026-11-15");
+  assert.equal(read.jobs.find((row) => row.id === "overdue")?.invoice?.dueDate, "2026-11-10");
+  assert.deepEqual(read.notionJobCounts, read.jobCounts);
   assert.equal(read.jobs.find((row) => row.id === "invoiced")?.amountIncGst, 880);
   assert.equal(read.notionCounts.jobs, 12);
   assert.equal(read.jobs.length, 12);
@@ -179,4 +182,41 @@ test("tenant, agency, address, and amount come from the linked records", () => {
   assert.equal(read.jobCounts.emporo, 1);
   assert.equal(read.contactCounts.contact_pending, 1);
   assert.equal(read.contactCounts.vacant_key_pickup, 1);
+});
+
+test("the Notion due date wins, and a missing formula falls back to issue plus 30 days", () => {
+  assert.equal(formulaDate({ formula: { type: "date", date: { start: "2026-12-01T00:00:00.000+11:00" } } }).slice(0, 10), "2026-12-01");
+  const mapped = mapInvoice("emoro", {
+    id: "inv",
+    properties: {
+      "Invoice ID": { title: [{ plain_text: "INV-9" }] },
+      Status: { select: { name: "Sent" } },
+      "Issue Date": { date: { start: "2026-10-01" } },
+      "Due Date": { formula: { type: "date", date: { start: "2026-12-20" } } },
+      "Invoice Amount (Exc.GST)": { number: 10 },
+    },
+  });
+  assert.equal(mapped.dueDate, "2026-12-20");
+  const read = presentBoard(
+    emptySource({
+      jobs: [
+        job({ notionId: "formula-future", status: "Invoicing" }),
+        job({ notionId: "fallback-open", status: "Invoicing" }),
+        job({ notionId: "fallback-late", status: "Invoicing" }),
+      ],
+      invoices: [
+        invoice({ notionId: "a", jobId: "formula-future", issueDate: "2026-10-01", dueDate: "2026-12-20", status: "Sent" }),
+        invoice({ notionId: "b", jobId: "fallback-open", issueDate: "2026-11-01", dueDate: "", status: "Sent" }),
+        invoice({ notionId: "c", jobId: "fallback-late", issueDate: "2026-10-01", dueDate: "", status: "Overdue", invoiceNumber: "INV-OLD" }),
+      ],
+    }),
+    today,
+  );
+  const scan = Object.fromEntries(read.jobs.map((row) => [row.id, row.scan]));
+  assert.equal(scan["formula-future"], "invoiced");
+  assert.equal(read.jobs.find((row) => row.id === "formula-future")?.invoice?.dueDate, "2026-12-20");
+  assert.equal(scan["fallback-open"], "invoiced");
+  assert.equal(read.jobs.find((row) => row.id === "fallback-open")?.invoice?.dueDate, "2026-12-01");
+  assert.equal(scan["fallback-late"], "overdue");
+  assert.equal(read.jobs.find((row) => row.id === "fallback-late")?.invoice?.dueDate, "2026-10-31");
 });

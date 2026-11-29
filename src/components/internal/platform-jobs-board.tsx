@@ -119,7 +119,7 @@ export function PlatformJobsBoard({
       </header>
 
       <div className="shrink-0 border-b border-amber-300 bg-amber-100 px-4 py-2 text-sm text-amber-950">
-        <strong>Read only.</strong> Notion is still where jobs are edited. This list refreshes about once a minute, and nothing here is saved.
+        <strong>Read only.</strong> Notion is still where jobs are edited. Archived and trashed pages are left out. This list refreshes about once a minute, and nothing here is saved.
       </div>
 
       <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-4">

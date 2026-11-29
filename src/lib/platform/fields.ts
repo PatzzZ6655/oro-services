@@ -101,6 +101,19 @@ export function dateStart(value: unknown): string {
   return typeof start === "string" ? start.trim() : "";
 }
 
+/** A formula property comes back already computed. Date formulas use formula.date.start. */
+export function formulaDate(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const formula = (value as { formula?: unknown }).formula;
+  if (formula && typeof formula === "object") {
+    const fromDate = dateStart(formula);
+    if (fromDate) return fromDate;
+    const text = (formula as { string?: unknown }).string;
+    if (typeof text === "string" && text.trim()) return text.trim();
+  }
+  return dateStart(value);
+}
+
 export function numberText(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const number = (value as { number?: unknown }).number;
