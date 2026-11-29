@@ -2,7 +2,7 @@ import { invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoic
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
 import { reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
-import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
+import { englishInvoiceDictation, invoicePhotoDictation, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -50,13 +50,15 @@ export async function POST(request: Request) {
   }
   if (mode === "invoiceContext") {
     const result = await invoiceContext({ business, type, jobId });
-    return jobsJson(result.body, result.status);
+    if (!result.body.ok) return jobsJson(result.body, result.status);
+    const facts = await loadJobPhotoFacts(business, jobId, result.body.jobTitle);
+    return jobsJson({ ...result.body, photoNotes: invoicePhotoDictation(facts) }, result.status);
   }
   if (mode === "invoiceDraft") {
     const spoken = typeof input.dictation === "string" ? input.dictation : "";
     const title = typeof input.title === "string" ? input.title : "";
     const facts = await loadJobPhotoFacts(business, jobId, title);
-    const dictation = [spoken, photoFactsText(facts)].filter(Boolean).join("\n\n");
+    const dictation = englishInvoiceDictation(spoken);
     const clauses = await notionWordingLibrary().clauses(business, { text: `${title}\n${dictation}`, invoiceType: invoiceTypeLabel(type) });
     const result = await invoiceDraft({ business, type, jobId, dictation });
     if (!result.body.ok) return jobsJson(result.body, result.status);

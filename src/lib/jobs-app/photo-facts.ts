@@ -36,6 +36,29 @@ export function photoFactsText(facts: readonly PhotoFact[]): string {
   return ["Site photo record:", ...facts.map((fact) => `${fact.label}: ${fact.text}`)].join("\n");
 }
 
+/** Before notes plus the After photo status, one block per floor and area. Empty when there are no notes. */
+export function invoicePhotoDictation(facts: readonly PhotoFact[]): string {
+  return facts
+    .map((fact) => {
+      const note = fact.text
+        .replace(/\s*Before photo (?:on file|not on file)\.\s*/g, " ")
+        .replace(/\s*After photo (?:on file|not on file)\.\s*/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!note) return "";
+      return `${fact.label}\nBefore: ${note}\nAfter: photo ${fact.after ? "on file" : "not on file"}`;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The Make draft must stay English when the site notes are Chinese or mixed. */
+export function englishInvoiceDictation(text: string): string {
+  const notes = text.trim();
+  if (!notes || !/[\u3400-\u9fff]/.test(notes)) return notes;
+  return `Write the tax invoice in English only. The notes may be Chinese, English, or both.\n\n${notes}`;
+}
+
 /** Issue notes only, for the quote Notes box. Photo on-file lines are left out. */
 export function photoNotesText(facts: readonly PhotoFact[]): string {
   return facts

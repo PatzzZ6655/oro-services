@@ -34,6 +34,7 @@ type ContextBody = {
   property: { name: string };
   existingInvoice: { number: string; status: string; url: string };
   reuseExistingPage: boolean;
+  photoNotes?: string;
 };
 
 type DraftBody = {
@@ -234,6 +235,7 @@ export function InvoiceWizard({
         address: context.property?.name || form.address,
         numberNote: context.numberNote,
         existingWarning: existing,
+        dictation: form.dictation || context.photoNotes || "",
       });
     } catch (reason) {
       fail(reason);
