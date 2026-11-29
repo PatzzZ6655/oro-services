@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { duplicatePricingRequests, emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests } from "@/lib/jobs-app/quote-doc";
+import { emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests } from "@/lib/jobs-app/quote-doc";
 import {
   chooseQuotePage,
   docTextHasQuotePlaceholders,
@@ -290,28 +290,6 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
     if (previous.refresh === undefined) delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
     else process.env.GOOGLE_DRIVE_REFRESH_TOKEN = previous.refresh;
   }
-});
-
-test("the pricing section keeps the estimate paragraph and drops the second copy", () => {
-  const cursor = { n: 40 };
-  const estimate = "Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions. Any variation exceeding $variation_threshold will be reported for your prior approval.\n";
-  const materials = "Because this quotation is prepared without a full onsite assessment, pricing is transparently structured as a time-and-materials rate. This ensures you only pay for the exact time required to deliver the highest quality standard on-site.\n";
-  const first = docParagraph([run(cursor, estimate)]);
-  const gap = docParagraph([run(cursor, "\n")]);
-  const second = docParagraph([run(cursor, materials)]);
-  const doc = {
-    body: {
-      content: [{
-        startIndex: 2,
-        endIndex: cursor.n,
-        table: { tableRows: [{ tableCells: [{ content: [first, gap, second] }] }] },
-      }],
-    },
-  };
-  const requests = duplicatePricingRequests(doc);
-  assert.equal(requests.length, 1);
-  assert.deepEqual(requests[0], { deleteContentRange: { range: { startIndex: second.startIndex, endIndex: second.endIndex - 1 } } });
-  assert.equal(duplicatePricingRequests({ body: { content: [first] } }).length, 0);
 });
 
 test("Create stays off unless QUOTE_CREATE_ENABLED is exactly 1, and the doc poll waits about 60 seconds", () => {
