@@ -30,6 +30,7 @@ const tones: Record<ScanStatus, { bar: string; pill: string }> = {
   invoiced: { bar: "bg-teal-700", pill: "bg-teal-100 text-teal-950" },
   overdue: { bar: "bg-rose-600", pill: "bg-rose-200 text-rose-950" },
   paid: { bar: "bg-emerald-700", pill: "bg-emerald-100 text-emerald-950" },
+  other: { bar: "bg-slate-400", pill: "bg-slate-200 text-slate-800" },
 };
 
 const chipOn: Record<JobChip, string> = {
@@ -52,11 +53,15 @@ export function PlatformJobsBoard({
   name,
   today,
   jobs,
+  note = "",
+  problem = "",
 }: {
   email: string;
   name: string;
   today: string;
   jobs: SampleJob[];
+  note?: string;
+  problem?: string;
 }) {
   const [chips, setChips] = useState<JobChip[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -114,7 +119,7 @@ export function PlatformJobsBoard({
       </header>
 
       <div className="shrink-0 border-b border-amber-300 bg-amber-100 px-4 py-2 text-sm text-amber-950">
-        <strong>Sample data.</strong> This board is a mockup. It is not connected to live jobs, and nothing here is saved.
+        <strong>Read only.</strong> Notion is still where jobs are edited. This list refreshes about once a minute, and nothing here is saved.
       </div>
 
       <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-4">
@@ -124,9 +129,10 @@ export function PlatformJobsBoard({
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
               Colour shows what needs you. Address and tenant stay put. Open a row for the rest.
             </p>
+            {note ? <p className="mt-1 max-w-3xl text-xs text-slate-500">{note}</p> : null}
           </div>
           <p className="text-sm font-medium text-slate-600" aria-live="polite">
-            {visible.length} sample {visible.length === 1 ? "job" : "jobs"}
+            {visible.length} {visible.length === 1 ? "job" : "jobs"}
           </p>
         </div>
         <div className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible" role="toolbar" aria-label="Job filters">
@@ -168,10 +174,14 @@ export function PlatformJobsBoard({
       </div>
 
       <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
-        {visible.length === 0 ? (
+        {problem ? (
+          <div className="flex h-full items-center justify-center">
+            <p className="max-w-md rounded-2xl border border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-700">{problem}</p>
+          </div>
+        ) : visible.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <div className="max-w-sm rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
-              <p className="text-sm font-semibold text-slate-800">No sample jobs match these filters.</p>
+              <p className="text-sm font-semibold text-slate-800">No jobs match these filters.</p>
               <button type="button" onClick={() => setChips([])} className="mt-3 min-h-11 text-sm font-semibold text-brand-navy underline">
                 Clear filters
               </button>
@@ -181,7 +191,7 @@ export function PlatformJobsBoard({
           <div className="h-full overflow-auto sm:rounded-2xl sm:border sm:border-slate-200 sm:bg-white sm:shadow-sm">
             <table className="hidden min-w-max border-separate border-spacing-0 sm:table">
               <caption className="sr-only">
-                Sample jobs. Address and tenant stay visible while the other columns scroll. Open a row for quote, invoice, keys, and warranty.
+                Jobs from Notion. Address and tenant stay visible while the other columns scroll. Open a row for quote, invoice, keys, and warranty.
               </caption>
               <thead>
                 <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -544,7 +554,7 @@ function JobPanel({
               <Field label="Note" value={job.quote.note} />
             </>
           ) : (
-            <p className="col-span-2 text-sm text-slate-500">No quote on this sample job.</p>
+            <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>
           )}
         </Section>
         <Section title="Invoice">
@@ -560,7 +570,7 @@ function JobPanel({
               <Field label="Amount inc GST" value={formatAud(gstInc(job.invoice.amountExGst))} />
             </>
           ) : (
-            <p className="col-span-2 text-sm text-slate-500">No invoice on this sample job.</p>
+            <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>
           )}
         </Section>
         <Section title="Warranty">
@@ -576,11 +586,11 @@ function JobPanel({
               <p className="col-span-2 text-xs leading-5 text-slate-500">Reminder, next aftercare, and end are worked out from the start date.</p>
             </>
           ) : (
-            <p className="col-span-2 text-sm text-slate-500">No warranty on this sample job.</p>
+            <p className="col-span-2 text-sm text-slate-500">No warranty on this job.</p>
           )}
         </Section>
         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
-          Sample detail. Quote, invoice, and warranty files are not attached, and closing this panel does not change the job.
+          Read only. Closing this panel does not change the job in Notion.
         </p>
       </div>
     </>

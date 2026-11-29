@@ -76,37 +76,41 @@ test("contact pending, key pickup, to invoice, and overdue are separate chips", 
   assert.equal(chipCount(jobs, "key_pickup", monday), 2);
 });
 
-test("the jobs board is sample data behind staff login and is not linked from the portal home", () => {
+test("the jobs board reads Notion behind staff login and is not linked from the portal home", () => {
   const page = readFileSync(new URL("../src/app/internal/(portal)/platform/jobs/page.tsx", import.meta.url), "utf8");
   const board = readFileSync(new URL("../src/components/internal/platform-jobs-board.tsx", import.meta.url), "utf8");
-  const sample = readFileSync(new URL("../src/lib/platform-jobs/sample.ts", import.meta.url), "utf8");
+  const live = readFileSync(new URL("../src/lib/platform-jobs/live.ts", import.meta.url), "utf8");
+  const read = readFileSync(new URL("../src/lib/platform-jobs/read.ts", import.meta.url), "utf8");
   const home = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", import.meta.url), "utf8");
   const frame = readFileSync(new URL("../src/components/internal/portal-frame.tsx", import.meta.url), "utf8");
-  const sources = [page, board, sample];
 
   assert.match(page, /await requireUser\(\)/);
-  assert.match(page, /sampleJobs\(today\)/);
-  assert.match(board, /Sample data\./);
+  assert.match(page, /loadCachedBoard\(today\)/);
+  assert.equal(page.includes("sampleJobs"), false);
+  assert.match(board, /Read only\./);
+  assert.equal(board.includes("Sample data."), false);
   assert.match(board, /sm:hidden/);
   assert.match(board, /hidden min-w-max[\s\S]*sm:table/);
   assert.match(board, /Contact pending/);
   assert.match(board, /Key pickup/);
   assert.match(board, /Invoice overdue/);
+  assert.match(live, /process\.env\.NOTION_TOKEN/);
+  assert.match(live, /revalidate: boardCacheSeconds/);
+  assert.match(read, /queryDataSource/);
   assert.equal(home.includes("/internal/platform/jobs"), false);
   assert.equal(frame.includes("/internal/platform/jobs"), false);
   assert.equal(home.includes("tape.orosvc.com"), false);
 
-  for (const source of sources) {
+  for (const source of [page, board, live, read]) {
     assert.equal(source.includes("PLATFORM_DATABASE_URL"), false);
-    assert.equal(source.includes("api.notion.com"), false);
     assert.equal(source.includes("notion.so"), false);
     assert.equal(source.toLowerCase().includes("make.com"), false);
     assert.equal(source.includes("from \"pg\""), false);
-    assert.equal(source.includes("fetch("), false);
+    assert.equal(source.includes("platform/store"), false);
+    assert.equal(source.includes("platform/copy"), false);
     assert.equal(source.includes("use server"), false);
     assert.equal(source.includes("tape.orosvc.com"), false);
   }
-  assert.equal(sample.includes("platform/store"), false);
-  assert.equal(sample.includes("platform/notion"), false);
-  assert.equal(sample.includes("platform/copy"), false);
+  assert.equal(page.includes("fetch("), false);
+  assert.equal(read.includes("fetch("), false);
 });

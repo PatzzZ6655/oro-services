@@ -14,7 +14,8 @@ export type ScanStatus =
   | "to_invoice"
   | "invoiced"
   | "overdue"
-  | "paid";
+  | "paid"
+  | "other";
 
 export type ContactState = "has_contact" | "contact_pending" | "vacant_key_pickup";
 
@@ -38,6 +39,7 @@ export const scanLabels: Record<ScanStatus, string> = {
   invoiced: "Invoiced",
   overdue: "Overdue",
   paid: "Paid",
+  other: "Other",
 };
 
 export const jobChips = [
@@ -890,6 +892,7 @@ const scanRank: Record<ScanStatus, number> = {
   in_progress: 4,
   invoiced: 5,
   paid: 6,
+  other: 7,
 };
 
 export function compareJobs(left: SampleJob, right: SampleJob): number {
