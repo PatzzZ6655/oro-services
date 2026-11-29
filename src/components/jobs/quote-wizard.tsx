@@ -32,6 +32,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [rounds, setRounds] = useState(0);
   const [docUrl, setDocUrl] = useState("");
+  const [quoteId, setQuoteId] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -43,6 +44,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       return;
     }
     setErrorLink(reason instanceof JobsClientError ? reason.notionUrl : "");
+    setQuoteId(reason instanceof JobsClientError ? reason.quoteId : "");
+    setDocUrl(reason instanceof JobsClientError ? reason.docUrl : "");
     setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
   }
 
@@ -98,8 +101,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Creating the quote");
     setError("");
     setErrorLink("");
+    setQuoteId("");
+    setDocUrl("");
     try {
-      const result = await postJobs<{ status: string; docUrl: string; message: string }>("/jobs/api/quote", {
+      const result = await postJobs<{ status: string; quoteId?: string; docUrl: string; message: string }>("/jobs/api/quote", {
         mode: "quoteCreate",
         business,
         jobId,
@@ -109,6 +114,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         pricing,
         sections,
       });
+      setQuoteId(result.quoteId ?? "");
       setDocUrl(result.docUrl);
       setMessage(result.message);
       setStep("ready");
@@ -132,10 +138,17 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       {error ? (
         <Alert>
           {error}
+          {quoteId ? <> Quote {quoteId}.</> : null}
           {errorLink ? (
             <>
               {" "}
               <a href={errorLink} className="font-semibold underline" target="_blank" rel="noopener noreferrer">Open the Notion quote page</a>
+            </>
+          ) : null}
+          {docUrl ? (
+            <>
+              {" "}
+              <a href={docUrl} className="font-semibold underline" target="_blank" rel="noopener noreferrer">Open doc</a>
             </>
           ) : null}
         </Alert>
@@ -204,6 +217,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       {step === "ready" && !busy ? (
         <div className="flex flex-col gap-4">
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
+          {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Open doc</JobsLink> : null}
         </div>
       ) : null}

@@ -3,19 +3,20 @@ import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai
 import { libraryPrompt, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
 import {
-  chooseQuotePage,
   createQuotePage,
   fillQuotePlaceholders,
   findJobQuotes,
   isIssuedQuoteId,
   listQuoteIds,
+  melbourneDate,
   nextQuoteId,
   notionPageUrl,
+  planQuoteCreate,
   quoteCreateEnabled,
+  quoteDocHasPlaceholders,
   quoteHookBody,
   quoteHookEnv,
   quoteHookUrl,
-  quoteIssueDate,
   quoteValidUntil,
   readJobQuoteContext,
   updateQuotePage,
@@ -50,16 +51,30 @@ function quotePlain(value: QuoteSections): string {
   return [value.serviceOverview, ...value.workItems.flatMap((item) => [item.title, item.desc]), value.materials, ...value.notes].join("\n");
 }
 
-function kept(message: string, pageId: string) {
+function kept(message: string, page: { pageId: string; quoteId?: string; docId?: string }) {
+  const docId = page.docId ?? "";
   return jobsJson(
     {
       ok: false,
       error: "upstream",
       message: `${message} Open the Notion quote page and press Create again. This same page is kept.`,
-      notionUrl: notionPageUrl(pageId),
+      notionUrl: notionPageUrl(page.pageId),
+      quoteId: page.quoteId ?? "",
+      docId,
+      docUrl: docId ? `https://docs.google.com/document/d/${docId}` : "",
     },
     502,
   );
+}
+
+function quoteLinks(page: { pageId: string; quoteId: string; docId: string }) {
+  return {
+    pageId: page.pageId,
+    quoteId: page.quoteId,
+    docId: page.docId,
+    docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
+    notionUrl: notionPageUrl(page.pageId),
+  };
 }
 
 export async function POST(request: Request) {
@@ -119,27 +134,38 @@ export async function POST(request: Request) {
       return jobsJson({ ok: false, error: "unconfigured", message: `Set ${quoteHookEnv(business, pricing)} to the existing quote button webhook. Make was not changed.` }, 503);
     }
     let pageId = "";
+    let quoteId = "";
+    let docId = "";
     try {
       const job = await readJobQuoteContext(business, jobId, fetch);
       if (!job) return jobsJson({ ok: false, error: "upstream", message: "The job could not be read, so the quote page was not created." }, 502);
-      const choice = chooseQuotePage(await findJobQuotes(business, jobId, fetch));
+      const pages = await findJobQuotes(business, jobId, fetch);
+      const draftWithDoc = pages.find((page) => page.status === "Draft" && page.docId);
+      if (draftWithDoc) {
+        pageId = draftWithDoc.pageId;
+        quoteId = draftWithDoc.quoteId;
+        docId = draftWithDoc.docId;
+      }
+      const choice = planQuoteCreate(pages, draftWithDoc ? await quoteDocHasPlaceholders(draftWithDoc.docId, fetch) : false);
       if (choice.action === "exists") {
         return jobsJson({
           ok: true,
           mode: "quoteCreate",
           status: "exists",
-          pageId: choice.page.pageId,
-          docId: choice.page.docId,
-          docUrl: `https://docs.google.com/document/d/${choice.page.docId}`,
-          notionUrl: notionPageUrl(choice.page.pageId),
+          ...quoteLinks(choice.page),
           message: "This job already has a quote document. A new copy was not made.",
         });
       }
-      if (choice.action === "reuse") pageId = choice.page.pageId;
-      const issueDate = quoteIssueDate(choice.action === "reuse" ? choice.page.issueDate : "", new Date());
-      const quoteId = choice.action === "reuse" && isIssuedQuoteId(choice.page.quoteId, business)
-        ? choice.page.quoteId
-        : nextQuoteId(await listQuoteIds(business, fetch), business);
+      const issueDate = melbourneDate(new Date());
+      if (choice.action === "fill" || choice.action === "reuse") {
+        pageId = choice.page.pageId;
+        quoteId = choice.action === "reuse" && !isIssuedQuoteId(choice.page.quoteId, business)
+          ? nextQuoteId(await listQuoteIds(business, fetch), business)
+          : choice.page.quoteId;
+        docId = choice.page.docId;
+      } else {
+        quoteId = nextQuoteId(await listQuoteIds(business, fetch), business);
+      }
       const fields = {
         business,
         jobPageId: jobId,
@@ -157,8 +183,18 @@ export async function POST(request: Request) {
         customerId: string;
         propertyId: string;
       };
-      if (choice.action === "reuse") await updateQuotePage({ ...fields, pageId }, fetch);
+      if (choice.action === "fill" || choice.action === "reuse") await updateQuotePage({ ...fields, pageId }, fetch);
       else pageId = await createQuotePage(fields, fetch);
+      if (choice.action === "fill") {
+        await fillQuotePlaceholders(docId, sections(input.sections), fetch);
+        return jobsJson({
+          ok: true,
+          mode: "quoteCreate",
+          status: "filled",
+          ...quoteLinks({ pageId, quoteId, docId }),
+          message: "Quote wording was written on the existing document. Amounts are still blank.",
+        });
+      }
       const posted = await fetch(hook, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
@@ -172,23 +208,20 @@ export async function POST(request: Request) {
         })),
         signal: AbortSignal.timeout(25_000),
       });
-      if (!posted.ok && posted.status !== 202) return kept("The quote copy was not made.", pageId);
-      const docId = await waitForQuoteDocId(pageId, fetch);
-      if (!docId) return kept("The quote page is in Notion. The Word copy did not come back yet.", pageId);
+      if (!posted.ok && posted.status !== 202) return kept("The quote copy was not made.", { pageId, quoteId, docId });
+      docId = await waitForQuoteDocId(pageId, fetch);
+      if (!docId) return kept("The quote page is in Notion. The Word copy did not come back yet.", { pageId, quoteId, docId });
       await fillQuotePlaceholders(docId, sections(input.sections), fetch);
       return jobsJson({
         ok: true,
         mode: "quoteCreate",
         status: "created",
-        pageId,
-        docId,
-        docUrl: `https://docs.google.com/document/d/${docId}`,
-        notionUrl: notionPageUrl(pageId),
+        ...quoteLinks({ pageId, quoteId, docId }),
         message: "Quote draft is ready. Amounts are still blank.",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be created.";
-      if (pageId) return kept(message, pageId);
+      if (pageId) return kept(message, { pageId, quoteId, docId });
       return jobsJson({ ok: false, error: "upstream", message }, 502);
     }
   }
