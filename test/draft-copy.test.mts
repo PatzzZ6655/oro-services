@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendQuoteNote, attachPhotoFacts, quoteReplaceRequests, stripAmounts, suggestAdditions } from "@/lib/jobs-app/draft-copy";
+import { appendQuoteNote, attachPhotoFacts, cleanQuoteProse, presentSuggestion, quoteReplaceRequests, stripAmounts, suggestAdditions, suggestionFills } from "@/lib/jobs-app/draft-copy";
 import { englishInvoiceDictation, invoicePhotoDictation, photoFactsFromBook, photoFactsText, photoNotesText } from "@/lib/jobs-app/photo-facts";
 import { emptyPhotoBook, addPhotoIssue, attachPhotoFile } from "@/lib/jobs-app/photo-book";
-import { quoteHookBody, quoteHookEnv } from "@/lib/jobs-app/quote-doc";
+import { blankAmountSentences, quoteAddressee, quoteCustomerToken, quoteDateUpdates, quoteHookBody, quoteHookEnv } from "@/lib/jobs-app/quote-doc";
 
 test("photo notes split on commas and name before and after", () => {
   const created = addPhotoIssue(emptyPhotoBook("emoro", "a".repeat(32), "Kitchen leak"), "Ground Floor", "Kitchen", "漏水, washer, 测试通过", "issue-001");
@@ -67,14 +67,45 @@ test("suggested additions rank by the job notes and append instead of replacing 
   assert.match(full[2] ?? "", /A further access note/);
 });
 
+test("quote fill covers a blank name, a stale date, an empty scope line, an empty material, a blank amount, and bracket suggestions", () => {
+  assert.equal(quoteAddressee({ tenant: "", agency: "Barry Plant", address: "12 Smith St" }), "Barry Plant");
+  assert.equal(quoteAddressee({ tenant: "", agency: "", address: "12 Smith St" }), "12 Smith St");
+  assert.equal(quoteCustomerToken(""), "customer_name");
+  const dates = quoteDateUpdates("Issued 2026-11-28. Valid until 2026-12-12.", "2026-11-28", "2026-11-29");
+  assert.deepEqual(dates, [
+    { from: "2026-11-28", to: "2026-11-29" },
+    { from: "2026-12-12", to: "2026-12-13" },
+  ]);
+  assert.equal(cleanQuoteProse("Ensuite: replace the cartridge\n: \nLaundry:"), "Ensuite: replace the cartridge");
+  const materials = quoteReplaceRequests({ main_materials: "" });
+  assert.equal(materials.some((request) => request.replaceAllText.containsText.text === "Supply of {{main_materials}} as required" && request.replaceAllText.replaceText === ""), true);
+  assert.equal(cleanQuoteProse("Supply of  as required"), "");
+  const priced = "The scope is listed. Variations exceeding $  need a new approval. Work can start.";
+  assert.match(blankAmountSentences(priced)[0] ?? "", /exceeding \$/);
+  assert.equal(cleanQuoteProse(priced).includes("exceeding $"), false);
+  assert.match(cleanQuoteProse(priced), /Work can start/);
+  const clauses = [
+    { title: "Tap", text: "We will replace the tap cartridge at [address].", when: "tap" },
+    { title: "Paint", text: "Paint the fence in [fence colour].", when: "paint" },
+    { title: "Keys", text: "Keys will be returned to the agency.", when: "keys" },
+  ];
+  const picked = suggestAdditions("We will replace the ensuite tap.", clauses, "ensuite tap cartridge", {
+    minScore: 1,
+    fills: suggestionFills({ address: "12 Smith St" }),
+  });
+  assert.deepEqual(picked, ["We will replace the tap cartridge at 12 Smith St."]);
+  assert.equal(presentSuggestion("Paint the fence in [fence colour].", {}), "");
+});
+
 test("quote placeholders stay the hand-filled tokens and amounts stay blank", () => {
   const requests = quoteReplaceRequests({
     service_overview: "Replace the kitchen tap washer. $240",
     work_item_1_title: "Kitchen tap",
     main_materials: "",
   });
-  assert.equal(requests.length, 11);
   assert.equal(requests[0]?.replaceAllText.containsText.text, "{{service_overview}}");
+  assert.equal(requests.some((request) => request.replaceAllText.containsText.text === "Supply of {{main_materials}} as required"), true);
+  assert.equal(requests.some((request) => request.replaceAllText.containsText.text === "{{main_materials}}"), false);
   assert.equal(requests[0]?.replaceAllText.replaceText.includes("$"), false);
   assert.equal(requests[0]?.replaceAllText.replaceText.includes("240"), false);
   const hook = quoteHookBody({ pageId: "page-1", quoteId: "EMB_Q_0063", customer: "Ada", address: "1 Test St", issueDate: "2026-11-29", validUntil: "2026-12-13" });
