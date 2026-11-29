@@ -2,7 +2,7 @@ import { SMS_GEMINI_MODEL, geminiSmsUrl } from "@/lib/sms-reply";
 import { parseDraftJson, parseQuoteJson, type DraftSections, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 
 const rules = [
-  "Write formal Australian English for a tax invoice or quote. Australian spelling.",
+  "Write formal Australian English for a tax invoice. Australian spelling. The invoice itself must be English, even when the notes are Chinese or mixed.",
   "Notes may arrive in Chinese, English, or both. Use only the facts. Do not invent work, parts, visits, or test results.",
   "Never write a price, rate, hour, dollar amount, or the words AUD or GST amount.",
   "Return JSON only.",
