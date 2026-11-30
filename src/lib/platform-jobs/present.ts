@@ -3,8 +3,11 @@ import type { MappedContact, MappedInvoice, MappedJob, MappedProperty, MappedQuo
 import { aftercareDates } from "@/lib/platform/fields";
 import { compareJobs, gstInc, type SampleInvoice, type SampleJob, type SampleQuote, type SampleWarranty, type ScanStatus } from "@/lib/platform-jobs/sample";
 
-/** Fallback only. Notion's Due Date formula is used when the API returns it. Terms changed to 30 days on 29 Nov 2026. */
-export const invoiceDueDays = 30;
+/**
+ * The tax invoice allows 30 days. The property manager is reminded on day 45.
+ * The Overdue colour starts once those 45 days have passed. The Notion due-date formula is not used.
+ */
+export const invoiceOverdueDays = 45;
 
 export type BoardSource = {
   jobs: MappedJob[];
@@ -65,15 +68,18 @@ function money(value: string): number | null {
 type InvoiceMoney = "overdue" | "open" | "paid";
 
 function dueOn(invoice: MappedInvoice): string {
-  const fromNotion = calendarDay(invoice.dueDate);
-  if (fromNotion) return fromNotion;
   const issued = calendarDay(invoice.issueDate);
-  return issued ? addCalendarDays(issued, invoiceDueDays) : "";
+  return issued ? addCalendarDays(issued, invoiceOverdueDays) : "";
+}
+
+function statusSaysOverdue(status: string): boolean {
+  return /\boverdue\b/i.test(status) && !/\bnot overdue\b/i.test(status);
 }
 
 function invoiceMoney(invoice: MappedInvoice, today: string): InvoiceMoney {
   const status = invoice.status.trim().toLowerCase();
   if (invoice.paidDate.trim() || status === "paid" || status.startsWith("paid ")) return "paid";
+  if (statusSaysOverdue(status)) return "overdue";
   const due = dueOn(invoice);
   if (due && due < today) return "overdue";
   return "open";

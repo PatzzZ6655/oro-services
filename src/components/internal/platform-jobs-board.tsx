@@ -564,7 +564,7 @@ function JobPanel({
               <Field label="Type" value={job.invoice.invoiceType} />
               <Field label="Status" value={job.invoice.status} />
               <Field label="Issued" value={formatLongDate(job.invoice.issueDate)} />
-              <Field label="Due" value={formatLongDate(job.invoice.dueDate)} />
+              <Field label="Overdue from" value={formatLongDate(job.invoice.dueDate)} />
               <Field label="Paid" value={formatLongDate(job.invoice.paidDate)} />
               <Field label="Amount ex GST" value={formatAud(job.invoice.amountExGst)} />
               <Field label="Amount inc GST" value={formatAud(gstInc(job.invoice.amountExGst))} />
