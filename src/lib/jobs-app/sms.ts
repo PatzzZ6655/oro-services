@@ -20,8 +20,8 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
  * single-person greeting is replaced:
  * - 1 name: "Hi Sam,"
  * - 2 names: "Hi Sam and Lee,"
- * - 3 or 4 names: "Hi Sam, Lee and Jo,"
- * - 5+ names, or several people with no name: "Hi all,"
+ * - 3 or more distinct names: "Hi all,"
+ * - several people with no name: "Hi all,"
  * - one person and no name: "Hi,"
  */
 export function groupGreeting(names: string[], recipientCount: number): string {
@@ -38,7 +38,6 @@ export function groupGreeting(names: string[], recipientCount: number): string {
   if (clean.length === 0) return recipientCount > 1 ? "Hi all," : "Hi,";
   if (clean.length === 1) return `Hi ${clean[0]},`;
   if (clean.length === 2) return `Hi ${clean[0]} and ${clean[1]},`;
-  if (clean.length <= 4) return `Hi ${clean.slice(0, -1).join(", ")} and ${clean[clean.length - 1]},`;
   return "Hi all,";
 }
 
