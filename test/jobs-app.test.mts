@@ -1039,7 +1039,7 @@ test("the new job screen checks the details before it creates the job", () => {
   assert.match(leavePage, /ErrorBanner/);
   assert.match(page, /title="Check job"/);
   assert.match(page, /Create job/);
-  assert.match(page, /CC property manager/);
+  assert.match(readFileSync(new URL("../src/components/jobs/intro-email-form.tsx", import.meta.url), "utf8"), /CC property manager/);
   assert.match(page, /result\.pmEmail/);
   assert.match(page, /introPhase === "sms"/);
   assert.match(page, /<SmsPicker/);

@@ -19,6 +19,7 @@ import {
   parseNewJobIntroHold,
   parseReadSnapshot,
   readNewJobSnapshot,
+  rewindIntroToCheck,
   writeStoredNewJobDraft,
   writeStoredNewJobIntro,
   type NewJobDraft,
@@ -38,7 +39,8 @@ import {
   tenantsFromTyped,
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
-import { introBody, introCcPayload, introStatusText, introSubject, introTenantLine, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { IntroEmailForm } from "@/components/jobs/intro-email-form";
+import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
@@ -148,6 +150,15 @@ function jobText(result: NewJobResult, notes: string, typedTitle: string, typedD
 
 type SkipFacts = { hide: boolean; status: string; vacant: boolean };
 
+function rememberSchedule(nextBusiness: Business, jobId: string, setWhen: (value: string) => void, goLogin: () => void) {
+  if (!jobId) return;
+  void postJobs<{ job: { scheduled?: string } }>("/jobs/api/job", { action: "load", business: nextBusiness, jobId })
+    .then((loaded) => setWhen(typeof loaded.job.scheduled === "string" ? loaded.job.scheduled : ""))
+    .catch((reason: unknown) => {
+      if (reason instanceof JobsClientError && reason.status === 401) goLogin();
+    });
+}
+
 /** Read the checkbox and status only. Skip does not write them. */
 async function tenantTextFacts(result: NewJobResult, business: Business, notes: string, typedTitle: string, typedDescription: string): Promise<SkipFacts> {
   const text = jobText(result, notes, typedTitle, typedDescription);
@@ -212,6 +223,12 @@ export function NewJobScreen() {
   const [introPhase, setIntroPhase] = useState<"preview" | "status" | "sms" | "done">("preview");
   const [introStatus, setIntroStatus] = useState<{ status: string; message: string; error: string } | null>(null);
   const [introBusy, setIntroBusy] = useState<"send" | "skip" | null>(null);
+  const [introEdit, setIntroEdit] = useState<{ key: string; subject: string; body: string; picked: boolean[]; extra: string } | null>(null);
+  const [introTemplate, setIntroTemplate] = useState<IntroTemplate>("default");
+  const [introScheduled, setIntroScheduled] = useState("");
+  const [introSwitch, setIntroSwitch] = useState<IntroTemplate | null>(null);
+  const [rewindAsk, setRewindAsk] = useState(false);
+  const [introIssue, setIntroIssue] = useState<IntroDraftIssue | null>(null);
   const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
   const router = useRouter();
@@ -233,6 +250,7 @@ export function NewJobScreen() {
         setTenants(held.tenants);
         setResult(held.result);
         setIntroPhase("preview");
+        if (held.result.jobId) rememberSchedule(held.business, held.result.jobId, setIntroScheduled, () => router.push("/jobs/login"));
       }
     } else if (stored.startsWith("draft\n")) {
       const draft = parseNewJobDraft(stored.slice(6));
@@ -481,6 +499,7 @@ export function NewJobScreen() {
       if (isBusiness(business)) writeStoredNewJobIntro({ business, tenants, result: created });
       setError("");
       setResult(created);
+      if (isBusiness(business) && created.jobId) rememberSchedule(business, created.jobId, setIntroScheduled, () => router.push("/jobs/login"));
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
         router.push("/jobs/login");
@@ -502,6 +521,33 @@ export function NewJobScreen() {
       name: row.name,
       email: row.email,
     }));
+    const named = people.find((row) => row.name.trim())?.name ?? "";
+    const generated = introTemplateText(
+      introTemplate,
+      { business, brand: businessLabel(business), address: result.address, pmAgency: result.pmAgency, desc: result.desc, tenants: people },
+      named,
+      introScheduled,
+    );
+    const defaults = {
+      key: `${result.jobId}|${result.address}|${people.length}`,
+      subject: generated.subject,
+      body: generated.body,
+      picked: people.map(() => true),
+      extra: "",
+    };
+    const draft = introEdit?.key === defaults.key ? introEdit : defaults;
+    const chosen = people.filter((_, index) => draft.picked[index] !== false);
+    const extra = introEmailAddress(draft.extra);
+    if (action === "send") {
+      const issue = introDraftIssue({ subject: draft.subject, body: draft.body, checked: chosen, extra: draft.extra });
+      if (issue) {
+        setIntroIssue(issue);
+        pending.current = false;
+        setIntroBusy(null);
+        return;
+      }
+    }
+    const recipients = extra ? [...chosen, { name: "", email: extra }] : chosen;
     try {
       const outcome = await postJobs<{ status: string; message: string; error: string }>("/jobs/api/new/intro", {
         action,
@@ -510,8 +556,9 @@ export function NewJobScreen() {
         desc: result.desc,
         address: result.address,
         pmAgency: result.pmAgency,
-        tenants: people,
+        tenants: action === "send" ? recipients : people,
         ...introCcPayload(ccPm, result.pmEmail),
+        ...(action === "send" ? { subject: draft.subject, body: draft.body } : {}),
       });
       clearStoredNewJobDraft();
       clearStoredNewJobIntro();
@@ -535,6 +582,53 @@ export function NewJobScreen() {
     }
   }
 
+  function commitRewind() {
+    if (!result || !isBusiness(business)) return;
+    const rows = (result.tenants.length > 0 ? result.tenants : tenants).map((row) => ({
+      name: row.name,
+      phone: "phone" in row ? row.phone : "",
+      email: row.email,
+    }));
+    const draft = rewindIntroToCheck({
+      business,
+      address: result.address || address,
+      pmAgency: result.pmAgency || pmAgency,
+      description: result.description || result.desc || description,
+      notes,
+      workOrderNumber: result.workOrderNumber || workOrderNumber,
+      voucher,
+      tenants: rows,
+    });
+    clearStoredNewJobIntro();
+    writeStoredNewJobDraft(draft);
+    draftCache.current = `draft\n${JSON.stringify(draft)}`;
+    setAddress(draft.address);
+    setPmAgency(draft.pmAgency);
+    setDescription(draft.description);
+    setNotes(draft.notes);
+    setWorkOrderNumber(draft.workOrderNumber);
+    setVoucher(draft.voucher);
+    setTenants(draft.tenants);
+    setTenantName(draft.tenantName);
+    setPhone(draft.phone);
+    setResult(null);
+    setIntroPhase("preview");
+    setIntroEdit(null);
+    setIntroTemplate("default");
+    setIntroSwitch(null);
+    setIntroIssue(null);
+    setRewindAsk(false);
+    setStep("check");
+  }
+
+  function requestRewind() {
+    if (introEmailWasSent(introStatus?.status ?? "")) {
+      setRewindAsk(true);
+      return;
+    }
+    commitRewind();
+  }
+
   if (!hydrated) {
     return (
       <KeepPage>
@@ -548,7 +642,27 @@ export function NewJobScreen() {
   if (result && isBusiness(business) && introPhase === "sms") {
     return (
       <KeepPage>
-        <Screen title="Contacting tenant" back={<BackLink href="/jobs" />}>
+        <Screen
+          title="Contacting tenant"
+          back={
+            <button type="button" onClick={requestRewind} className="min-h-11 text-base font-semibold underline">
+              Back
+            </button>
+          }
+        >
+          {rewindAsk ? (
+            <div className="rounded-2xl border border-black p-4">
+              <p className="text-base">This email was already sent or queued. Going back will not unsend it.</p>
+              <div className="mt-3 flex flex-col gap-2">
+                <JobsButton type="button" onClick={commitRewind}>
+                  Back to previous step
+                </JobsButton>
+                <JobsButton type="button" variant="outline" onClick={() => setRewindAsk(false)}>
+                  Stay here
+                </JobsButton>
+              </div>
+            </div>
+          ) : null}
           {introStatus ? <p className="text-lg font-semibold">{introStatusText(introStatus.status, introStatus.message)}</p> : null}
           <SmsPicker
             jobId={result.jobId}
@@ -584,6 +698,16 @@ export function NewJobScreen() {
     const named = people.find((row) => row.name.trim())?.name ?? "";
     const pmInbox = result.pmEmail.trim();
     const canCcPm = pmInbox.includes("@") && !/\s/.test(pmInbox);
+    const introKey = `${result.jobId}|${result.address}|${people.length}`;
+    const generated = introTemplateText(introTemplate, preview, named, introScheduled);
+    const defaults = {
+      key: introKey,
+      subject: generated.subject,
+      body: generated.body,
+      picked: people.map(() => true),
+      extra: "",
+    };
+    const editing = introEdit?.key === introKey ? introEdit : defaults;
     if (introPhase === "status" && introStatus) {
       return (
         <KeepPage>
@@ -608,31 +732,76 @@ export function NewJobScreen() {
     }
     return (
       <KeepPage>
-      <Screen title="Intro email" back={<BackLink href="/jobs" />}>
-        <p className="text-lg font-semibold">{introSubject(preview.address, preview.brand)}</p>
-        <ul className="space-y-2 text-base">
-          {people.map((row, index) => (
-            <li key={`${row.email}-${index}`}>{introTenantLine(row)}</li>
-          ))}
-        </ul>
-        <pre className="whitespace-pre-wrap rounded-2xl border border-black p-4 text-base">{introBody(preview, named)}</pre>
+      <Screen
+        title="Intro email"
+        back={
+          <button type="button" onClick={requestRewind} className="min-h-11 text-base font-semibold underline">
+            Back
+          </button>
+        }
+      >
+        {rewindAsk ? (
+          <div className="rounded-2xl border border-black p-4">
+            <p className="text-base">This email was already sent or queued. Going back will not unsend it.</p>
+            <div className="mt-3 flex flex-col gap-2">
+              <JobsButton type="button" onClick={commitRewind}>
+                Back to previous step
+              </JobsButton>
+              <JobsButton type="button" variant="outline" onClick={() => setRewindAsk(false)}>
+                Stay here
+              </JobsButton>
+            </div>
+          </div>
+        ) : (
+          <JobsButton type="button" variant="text" onClick={requestRewind}>
+            Back to previous step
+          </JobsButton>
+        )}
         <ErrorBanner message={error} />
-        <label className={`flex min-h-14 items-center gap-3 text-base ${canCcPm ? "" : "text-neutral-500"}`}>
-          <input
-            type="checkbox"
-            className="h-6 w-6 accent-black"
-            checked={canCcPm && ccPm}
-            disabled={!canCcPm || introBusy !== null}
-            onChange={(event) => setCcPm(event.target.checked)}
-          />
-          {canCcPm ? `CC property manager (${pmInbox})` : "CC property manager"}
-        </label>
-        <JobsButton type="button" onClick={() => finishIntro("send")} disabled={introBusy !== null}>
-          {introBusy === "send" ? "Sending" : "Send"}
-        </JobsButton>
-        <JobsButton type="button" variant="outline" onClick={() => finishIntro("skip")} disabled={introBusy !== null}>
-          {introBusy === "skip" ? "Skipping" : "Skip"}
-        </JobsButton>
+        <IntroEmailForm
+          subject={editing.subject}
+          body={editing.body}
+          people={people}
+          picked={editing.picked}
+          extra={editing.extra}
+          issue={introIssue}
+          busy={introBusy}
+          canCcPm={canCcPm}
+          ccPm={ccPm}
+          pmInbox={pmInbox}
+          onSubject={(value) => { setIntroEdit({ ...editing, subject: value }); setIntroIssue(null); }}
+          onBody={(value) => { setIntroEdit({ ...editing, body: value }); setIntroIssue(null); }}
+          onPicked={(index, on) => {
+            const next = people.map((_, item) => editing.picked[item] !== false);
+            next[index] = on;
+            setIntroEdit({ ...editing, picked: next });
+            setIntroIssue(null);
+          }}
+          onExtra={(value) => { setIntroEdit({ ...editing, extra: value }); setIntroIssue(null); }}
+          onCc={setCcPm}
+          onReset={() => { setIntroEdit(null); setIntroIssue(null); }}
+          onSend={() => finishIntro("send")}
+          onSkip={() => finishIntro("skip")}
+          template={introTemplate}
+          replaceAsk={introSwitch !== null}
+          onTemplate={(next) => {
+            if (next === introTemplate) return;
+            const dirty = editing.subject !== defaults.subject || editing.body !== defaults.body;
+            if (dirty) setIntroSwitch(next);
+            else {
+              setIntroEdit(null);
+              setIntroTemplate(next);
+            }
+          }}
+          onReplace={() => {
+            if (!introSwitch) return;
+            setIntroEdit(null);
+            setIntroTemplate(introSwitch);
+            setIntroSwitch(null);
+            setIntroIssue(null);
+          }}
+          onKeep={() => setIntroSwitch(null)}
+        />
       </Screen>
       </KeepPage>
     );

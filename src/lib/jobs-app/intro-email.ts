@@ -55,6 +55,76 @@ export function introCcPayload(checked: boolean, pmEmail: string): { ccPm: "0" |
   return { ccPm: cc ? "1" : "0", pmEmail: cc ? email : "" };
 }
 
+export type IntroTemplate = "default" | "booked";
+
+export function introBookedSubject(address: string, brand: string): string {
+  return `Repair booked at ${address} – ${brand}`;
+}
+
+/** A Melbourne calendar day, plus the clock when the job has one. Otherwise a placeholder Pat can edit. */
+export function introBookedWhen(scheduled: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(scheduled.trim());
+  if (!match) return "[date] [time]";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day, 12));
+  if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return "[date] [time]";
+  const date = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  })
+    .format(utc)
+    .replace(",", "");
+  if (!match[4] || !match[5]) return `${date}, [time]`;
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (hour > 23 || minute > 59) return `${date}, [time]`;
+  const suffix = hour >= 12 ? "pm" : "am";
+  const hour12 = hour % 12 || 12;
+  const clock = minute === 0 ? `${hour12}${suffix}` : `${hour12}:${String(minute).padStart(2, "0")}${suffix}`;
+  return `${date}, around ${clock}`;
+}
+
+function introSignOff(business: Business, brand: string): string[] {
+  const company = business === "emporo" ? "Emporo Plumbing Pty Ltd" : "Emoro Building Pty Ltd";
+  const email = business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
+  const abn = business === "emporo" ? "ABN 63 695 532 944" : "ABN 36 695 596 019";
+  return ["Kind regards,", brand, "", company, "P  0430 016 655", `E  ${email}`, "W  www.orosvc.com", abn];
+}
+
+export function introBookedBody(preview: IntroPreview, name: string, when: string): string {
+  const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
+  const brand = preview.brand || businessLabel(preview.business);
+  const agency = introAgencyBit(preview.pmAgency);
+  const slot = when.trim() || "[date] [time]";
+  return [
+    greeting,
+    "",
+    `We hope you're having a great week. We're ${brand}, and your property manager${agency} has kindly asked us to look after a repair at ${preview.address}:`,
+    "",
+    preview.desc,
+    "",
+    `As discussed, we've booked the repair in for ${slot}.`,
+    "",
+    "If anything changes, just reply to this email and let us know.",
+    "",
+    ...introSignOff(preview.business, brand),
+  ].join("\n");
+}
+
+export function introTemplateText(template: IntroTemplate, preview: IntroPreview, name: string, scheduled = ""): { subject: string; body: string } {
+  if (template === "booked") {
+    return {
+      subject: introBookedSubject(preview.address, preview.brand || businessLabel(preview.business)),
+      body: introBookedBody(preview, name, introBookedWhen(scheduled)),
+    };
+  }
+  return { subject: introSubject(preview.address, preview.brand || businessLabel(preview.business)), body: introBody(preview, name) };
+}
+
 export function introBody(preview: IntroPreview, name: string): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);
@@ -91,6 +161,40 @@ export function introBody(preview: IntroPreview, name: string): string {
     "W  www.orosvc.com",
     abn,
   ].join("\n");
+}
+
+const emailShape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** A single address, or null when it is blank or not an email. */
+export function introEmailAddress(value: string): string | null {
+  const email = value.replace(/[\u0000-\u001F]+/g, "").trim().slice(0, 120);
+  if (!email || /\s/.test(email) || !emailShape.test(email)) return null;
+  return email;
+}
+
+export type IntroDraftField = "subject" | "recipients" | "extra" | "body";
+
+export type IntroDraftIssue = { field: IntroDraftField; message: string };
+
+/** First problem with an edited intro. The default wording is not involved. */
+export function introDraftIssue(input: {
+  subject: string;
+  body: string;
+  checked: Array<{ email: string }>;
+  extra: string;
+}): IntroDraftIssue | null {
+  if (!input.subject.trim()) return { field: "subject", message: "Enter a subject." };
+  const extra = input.extra.trim();
+  if (extra && !introEmailAddress(extra)) return { field: "extra", message: "That email is not valid." };
+  const chosen = input.checked.some((row) => introEmailAddress(row.email));
+  if (!chosen && !extra) return { field: "recipients", message: "Choose at least one email." };
+  if (!input.body.trim()) return { field: "body", message: "Enter the email." };
+  return null;
+}
+
+/** The intro email left this phone. Rewinding must not pretend it was unsent. */
+export function introEmailWasSent(status: string): boolean {
+  return status === "sent" || status === "queued" || status === "alreadySent";
 }
 
 export function introStatusText(status: string, message: string): string {

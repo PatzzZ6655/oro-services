@@ -609,6 +609,8 @@ export async function sendIntroEmail(
     action: "send" | "skip";
     ccPm?: boolean;
     pmEmail?: string;
+    subject?: string;
+    body?: string;
   },
   fetchImpl?: FetchLike,
 ): Promise<JobsResult<IntroEmailOutcome>> {
@@ -625,6 +627,8 @@ export async function sendIntroEmail(
     .map((row) => ({ name: row.name.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, 80), email: row.email.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, 120) }))
     .filter((row) => row.name || row.email);
   const cc = introCcPayload(input.ccPm === true, input.pmEmail ?? "");
+  const subject = (input.subject ?? "").replace(/[\r\n\u0000-\u001F]+/g, " ").trim().slice(0, 200);
+  const mailBody = (input.body ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]+/g, "").trim().slice(0, 8000);
   try {
     const result = await postJson(
       config.newJob,
@@ -640,6 +644,8 @@ export async function sendIntroEmail(
         action: input.action,
         ccPm: cc.ccPm,
         pmEmail: cc.pmEmail,
+        ...(input.action === "send" && subject ? { subject } : {}),
+        ...(input.action === "send" && mailBody ? { body: mailBody } : {}),
       },
       call,
       JSON_TIMEOUT_MS,

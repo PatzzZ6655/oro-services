@@ -272,6 +272,38 @@ export function writeStoredNewJobIntro(hold: NewJobIntroHold): void {
   }
 }
 
+/**
+ * The check step to show again after leaving the intro screen.
+ * Session storage only. It does not touch Notion, Make, or the created job.
+ */
+export function rewindIntroToCheck(input: {
+  business: Business;
+  address: string;
+  pmAgency: string;
+  description: string;
+  notes: string;
+  workOrderNumber: string;
+  voucher: string;
+  tenants: JobTenant[];
+}): NewJobDraft {
+  const tenants = input.tenants.length > 0 ? input.tenants : blankTenants();
+  return {
+    step: "check",
+    business: input.business,
+    tenantName: tenants[0]?.name ?? "",
+    phone: tenants[0]?.phone ?? "",
+    tenants,
+    address: input.address,
+    pmAgency: input.pmAgency,
+    description: input.description,
+    notes: input.notes,
+    workOrderNumber: input.workOrderNumber,
+    voucher: input.voucher,
+    read: null,
+    screenshotCount: 0,
+  };
+}
+
 export function clearStoredNewJobIntro(): void {
   try {
     store()?.removeItem(newJobIntroKey);

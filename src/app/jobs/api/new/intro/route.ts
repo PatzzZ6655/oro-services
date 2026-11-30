@@ -41,6 +41,8 @@ export async function POST(request: Request) {
     action,
     ccPm: input.ccPm === true || input.ccPm === "1" || input.ccPm === 1,
     pmEmail: typeof input.pmEmail === "string" ? input.pmEmail : "",
+    subject: typeof input.subject === "string" ? input.subject : "",
+    body: typeof input.body === "string" ? input.body : "",
   });
   return jobsJson(result.body, result.status);
 }
