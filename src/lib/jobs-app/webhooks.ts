@@ -1,6 +1,5 @@
 import { introCcPayload } from "@/lib/jobs-app/intro-email";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
-import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
 import { jobPropertyAddress } from "@/lib/jobs-app/property-address";
 import {
   newJobNeedDetail,
@@ -581,26 +580,7 @@ export async function createJob(form: FormData, fetchImpl?: FetchLike): Promise<
       voucherBusiness: text(result.json.voucherBusiness, 40, secret),
       voucherRedeemedDate: text(result.json.voucherRedeemedDate, 10, secret),
     };
-    const saved = { status: 200 as const, body };
-    const returnedTenants = body.tenants ?? [];
-    const namedTenants = [
-      body.tenant1 ? { notionId: `${body.jobId}-1`, name: body.tenant1, phone: body.phone1, email: body.email1, role: "tenant" as const, googleContactId: "" } : null,
-      body.tenant2 ? { notionId: `${body.jobId}-2`, name: body.tenant2, phone: body.phone2, email: "", role: "tenant" as const, googleContactId: "" } : null,
-    ].filter((row) => row !== null);
-    const seenTenants = new Set(returnedTenants.map((row) => `${row.name}|${row.phone}|${row.email}`));
-    await scheduleNewJobContacts({
-      id: body.jobId,
-      business,
-      title: body.jobTitle,
-      address: body.address,
-      description: body.description || body.desc,
-      status: "New Work Order",
-      tenants: [
-        ...returnedTenants.map((row, index) => ({ notionId: `${body.jobId}-${index}`, name: row.name, phone: row.phone, email: row.email, role: "tenant" as const, googleContactId: "" })),
-        ...namedTenants.filter((row) => !seenTenants.has(`${row.name}|${row.phone}|${row.email}`)),
-      ],
-    }, "new-job");
-    return saved;
+    return { status: 200, body };
   } catch {
     return upstream();
   }
