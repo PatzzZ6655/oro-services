@@ -25,7 +25,9 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   assert.equal(introBookedSubject(preview.address, preview.brand), "Repair booked at 1 Test Street – Emoro Building");
   assert.match(booked, /your property manager at Test Agency has kindly asked us to look after a repair at 1 Test Street/);
   assert.match(booked, /As discussed, we've booked the repair in for \[date\] \[time\]/);
-  assert.match(booked, /If anything changes or you have any questions, just reply to this email and let us know/);
+  assert.match(booked, /If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time\./);
+  assert.match(booked, /If you have any other questions, just reply to this email\./);
+  assert.equal(booked.includes("If anything changes or you have any questions"), false);
   assert.equal(booked.includes("If anything changes, just reply"), false);
   assert.equal(booked.includes("will be in touch"), false);
   assert.equal(introBookedWhen("2026-12-02"), "Wednesday 2 December, [time]");
@@ -145,7 +147,9 @@ test("the booked intro includes the same six notes as the default", () => {
     cursor = at + note.length;
   }
   assert.equal(booked.includes("Our full terms are available at https://orosvc.com/terms."), true);
-  assert.equal(booked.includes("If anything changes or you have any questions, just reply to this email and let us know."), true);
+  assert.equal(booked.includes("If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time."), true);
+  assert.equal(booked.includes("If you have any other questions, just reply to this email."), true);
+  assert.equal(booked.includes("If anything changes or you have any questions"), false);
   assert.equal(booked.includes("If anything changes, just reply to this email and let us know."), false);
   assert.equal(booked.includes("One of our tradies will be in touch soon"), false);
   assert.equal(booked.includes("If you have any questions at all, please feel free to reply to this email."), false);

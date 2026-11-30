@@ -125,7 +125,9 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     "",
     "Our full terms are available at https://orosvc.com/terms.",
     "",
-    "If anything changes or you have any questions, just reply to this email and let us know.",
+    "If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time.",
+    "",
+    "If you have any other questions, just reply to this email.",
     "",
     ...introSignOff(preview.business, brand),
   ].join("\n");
