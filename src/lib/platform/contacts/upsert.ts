@@ -1,3 +1,4 @@
+import { addressesMatch } from "@/lib/platform/contacts/address";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { contactFamilyName, contactOrganization, placeholderTenantEmail, placeholderTenantName, type ContactJobInput, type TenantInput } from "@/lib/platform/contacts/plan";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
@@ -36,32 +37,6 @@ export function contactsAutosaveLive(env: { CONTACTS_AUTOSAVE_LIVE?: string } = 
   return liveWords.has(value);
 }
 
-const streetWords: Record<string, string> = {
-  road: "rd",
-  street: "st",
-  court: "ct",
-  close: "cl",
-  avenue: "ave",
-  drive: "dr",
-  place: "pl",
-  crescent: "cres",
-  parade: "pde",
-  lane: "ln",
-  boulevard: "blvd",
-  terrace: "tce",
-};
-
-/** Compare streets without caring about Rd versus Road, or a trailing state. */
-export function streetKey(value: string): string {
-  return contactFamilyName(value)
-    .toLowerCase()
-    .replace(/[.]/g, "")
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map((word) => streetWords[word] ?? word)
-    .join(" ");
-}
-
 function addressFromTitle(title: string): string {
   return title.split("_").map((part) => part.trim()).find((part) => /\d/.test(part) && part.includes(",")) ?? "";
 }
@@ -71,7 +46,8 @@ function jobPlace(job: Pick<ContactJobInput, "address" | "title">): string {
 }
 
 function isDarwinBoronia(job: Pick<ContactJobInput, "address" | "title">): boolean {
-  return streetKey(job.address) === "34 darwin rd boronia" || streetKey(addressFromTitle(job.title)) === "34 darwin rd boronia";
+  const sample = "34 Darwin Rd, Boronia";
+  return addressesMatch(job.address, sample) || addressesMatch(addressFromTitle(job.title), sample);
 }
 
 export function melbourneDay(now = new Date()): { month: string; date: string } {
@@ -120,9 +96,7 @@ export function matchTenant(person: DirectoryPerson, phone: string, email: strin
 }
 
 function sameAddress(left: string, right: string): boolean {
-  const a = streetKey(left);
-  const b = streetKey(right);
-  return a.length > 0 && a === b;
+  return addressesMatch(left, right);
 }
 
 function appendNote(existing: string, line: string): string {
