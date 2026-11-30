@@ -1,0 +1,266 @@
+import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
+import type { SampleJob } from "@/lib/platform-jobs/sample";
+import type { Query } from "@/lib/jobs/queries";
+
+export type JobAudit = {
+  jobId: string;
+  business: string;
+  who: string;
+  what: string;
+  reason: string;
+  before: string;
+  after: string;
+};
+
+export type StoredJob = JobFields & { id: string; address: string };
+
+type SaveJob = JobAudit & {
+  title: string;
+  address: string;
+  fields: JobFields;
+  priority: string;
+  contactState: SampleJob["contactState"];
+  rework: boolean;
+  scheduledEnd: string;
+  calendarEventId: string;
+  emailThreadId: string;
+  pmEmail: string;
+  propertyId: string;
+};
+
+const ensureSql = [
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS address text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS amount_ex_gst numeric(12, 2)`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS email_msg_id text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS last_schedule_emailed text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS edited_at timestamptz`,
+  `CREATE TABLE IF NOT EXISTS platform.job_tenants (
+      id text PRIMARY KEY,
+      job_id text NOT NULL,
+      business text NOT NULL,
+      name text NOT NULL,
+      phone text,
+      email text
+    )`,
+  `CREATE TABLE IF NOT EXISTS platform.job_edits (
+      id text PRIMARY KEY,
+      job_id text NOT NULL,
+      business text NOT NULL,
+      actor text NOT NULL,
+      action text NOT NULL,
+      reason text NOT NULL,
+      before_text text NOT NULL,
+      after_text text NOT NULL,
+      at timestamptz NOT NULL DEFAULT now()
+    )`,
+];
+
+async function guard(query: Query | null, branchId: string): Promise<{ ok: true; query: Query } | { ok: false; reason: string }> {
+  if (!query) return { ok: false, reason: "The test database is not connected. This is a preview only." };
+  if (branchId.includes(productionBranchId)) return { ok: false, reason: "Refusing the production database." };
+  try {
+    assertShadowBranch(branchId);
+  } catch {
+    return { ok: false, reason: "Shadow runs only use the platform test branch." };
+  }
+  if (branchId !== testBranchId) return { ok: false, reason: "Shadow runs only use the platform test branch." };
+  for (const statement of ensureSql) await query(statement);
+  return { ok: true, query };
+}
+
+function amountParam(value: string): string | null {
+  return value.trim() ? value.trim() : null;
+}
+
+/** Notion rows fill the platform only while nobody has edited that job here. */
+export async function importUneditedJobs(jobs: readonly SampleJob[], query: Query | null, branchId: string): Promise<{ ok: boolean; reason: string }> {
+  const guarded = await guard(query, branchId);
+  if (!guarded.ok) return guarded;
+  for (const job of jobs) {
+    if (job.propertyId && job.address && job.address !== "No address") {
+      await guarded.query(
+        `INSERT INTO platform.properties (notion_id, business, address)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (notion_id) DO UPDATE SET address = EXCLUDED.address`,
+        [job.propertyId, job.business, job.address],
+      );
+    }
+    const amount = job.invoice?.amountExGst ? job.invoice.amountExGst.toFixed(2) : job.quote?.amountExGst ? job.quote.amountExGst.toFixed(2) : null;
+    await guarded.query(
+      `INSERT INTO platform.jobs (
+         notion_id, business, title, description, status, priority, contact_state, property_id,
+         scheduled_at, scheduled_end, address, amount_ex_gst, google_calendar_event_id, email_thread_id,
+         email_msg_id, last_schedule_emailed, schedule_recipient, rework, keys_returned
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8,
+         $9, $10, $11, $12, $13, $14,
+         '', '', $15, $16, $17
+       )
+       ON CONFLICT (notion_id) DO UPDATE SET
+         title = EXCLUDED.title,
+         description = EXCLUDED.description,
+         status = EXCLUDED.status,
+         priority = EXCLUDED.priority,
+         contact_state = EXCLUDED.contact_state,
+         property_id = EXCLUDED.property_id,
+         scheduled_at = EXCLUDED.scheduled_at,
+         scheduled_end = EXCLUDED.scheduled_end,
+         address = EXCLUDED.address,
+         amount_ex_gst = EXCLUDED.amount_ex_gst,
+         google_calendar_event_id = EXCLUDED.google_calendar_event_id,
+         email_thread_id = EXCLUDED.email_thread_id,
+         schedule_recipient = EXCLUDED.schedule_recipient,
+         rework = EXCLUDED.rework,
+         keys_returned = EXCLUDED.keys_returned
+       WHERE platform.jobs.edited_at IS NULL`,
+      [
+        job.id,
+        job.business,
+        job.title || job.address || "Untitled job",
+        job.description,
+        job.notionStatus === "No status" ? "" : job.notionStatus,
+        job.priority,
+        job.contactState,
+        job.propertyId || null,
+        job.scheduledStart || job.scheduledOn,
+        job.scheduledEnd || "",
+        job.address === "No address" ? "" : job.address,
+        amount,
+        job.calendarEventId || "",
+        job.emailThreadId || "",
+        job.pmEmail.includes("@") ? job.pmEmail : "",
+        job.rework,
+        job.keysReturned,
+      ],
+    );
+    await guarded.query(
+      `DELETE FROM platform.job_tenants
+       WHERE job_id = $1
+         AND NOT EXISTS (SELECT 1 FROM platform.jobs WHERE notion_id = $1 AND edited_at IS NOT NULL)`,
+      [job.id],
+    );
+    const tenantName = hiddenName(job.tenantName) ? "" : job.tenantName.trim();
+    const tenantPhone = hiddenPhone(job.tenantPhone) ? "" : job.tenantPhone.trim();
+    const tenantEmail = hiddenEmail(job.tenantEmail) ? "" : job.tenantEmail.trim();
+    if (tenantName || tenantPhone || tenantEmail) {
+      await guarded.query(
+        `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email)
+         SELECT gen_random_uuid()::text, $1, $2, $3, $4, $5
+         WHERE NOT EXISTS (SELECT 1 FROM platform.jobs WHERE notion_id = $1 AND edited_at IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM platform.job_tenants WHERE job_id = $1)`,
+        [job.id, job.business, tenantName, tenantPhone, tenantEmail],
+      );
+    }
+  }
+  return { ok: true, reason: "Notion was imported into the test database. Later edits stay there." };
+}
+
+export async function loadEditedJobs(query: Query): Promise<StoredJob[]> {
+  const rows = await query<{
+    id: string;
+    status: string | null;
+    description: string | null;
+    booked: string | null;
+    amount: string | null;
+    address: string | null;
+    name: string | null;
+    phone: string | null;
+    email: string | null;
+  }>(
+    `SELECT j.notion_id AS id, j.status, j.description, j.scheduled_at AS booked, j.amount_ex_gst::text AS amount, j.address,
+            t.name, t.phone, t.email
+     FROM platform.jobs j
+     LEFT JOIN platform.job_tenants t ON t.job_id = j.notion_id
+     WHERE j.edited_at IS NOT NULL`,
+  );
+  const byId = new Map<string, StoredJob>();
+  for (const row of rows) {
+    if (byId.has(row.id)) continue;
+    byId.set(row.id, {
+      id: row.id,
+      status: row.status ?? "",
+      booked: row.booked ?? "",
+      description: row.description ?? "",
+      tenantName: row.name ?? "",
+      tenantPhone: row.phone ?? "",
+      tenantEmail: row.email ?? "",
+      amount: row.amount ?? "",
+      address: row.address ?? "",
+    });
+  }
+  return [...byId.values()];
+}
+
+/** Edited platform rows replace the imported Notion copy. Unedited jobs stay as imported. */
+export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly StoredJob[]): SampleJob[] {
+  const byId = new Map(stored.map((row) => [row.id, row]));
+  return jobs.map((job) => {
+    const saved = byId.get(job.id);
+    if (!saved) return job;
+    const amount = Number(saved.amount);
+    return {
+      ...job,
+      address: saved.address || job.address,
+      notionStatus: saved.status || job.notionStatus,
+      description: saved.description,
+      scheduledStart: saved.booked || job.scheduledStart,
+      scheduledOn: saved.booked ? saved.booked.slice(0, 10) : job.scheduledOn,
+      tenantName: saved.tenantName,
+      tenantPhone: saved.tenantPhone,
+      tenantEmail: saved.tenantEmail,
+      invoice: job.invoice && Number.isFinite(amount) && saved.amount ? { ...job.invoice, amountExGst: amount } : job.invoice,
+    };
+  });
+}
+
+/** Saves the platform job and an audit row. Notion is not written. */
+export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string }> {
+  const guarded = await guard(query, branchId);
+  if (!guarded.ok) return { recorded: false, reason: guarded.reason };
+  await guarded.query(
+    `INSERT INTO platform.jobs (
+       notion_id, business, title, description, status, priority, contact_state,
+       scheduled_at, scheduled_end, address, amount_ex_gst, google_calendar_event_id,
+       email_thread_id, schedule_recipient, rework, keys_returned, edited_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, false, now())
+     ON CONFLICT (notion_id) DO UPDATE SET
+       description = EXCLUDED.description,
+       status = EXCLUDED.status,
+       scheduled_at = EXCLUDED.scheduled_at,
+       address = EXCLUDED.address,
+       amount_ex_gst = EXCLUDED.amount_ex_gst,
+       edited_at = now()`,
+    [
+      row.jobId,
+      row.business,
+      row.title || row.address || "Untitled job",
+      row.fields.description,
+      row.fields.status,
+      row.priority,
+      row.contactState,
+      row.fields.booked,
+      row.scheduledEnd,
+      row.address,
+      amountParam(row.fields.amount),
+      row.calendarEventId,
+      row.emailThreadId,
+      row.pmEmail.includes("@") ? row.pmEmail : "",
+      row.rework,
+    ],
+  );
+  await guarded.query(`DELETE FROM platform.job_tenants WHERE job_id = $1`, [row.jobId]);
+  if (row.fields.tenantName || row.fields.tenantPhone || row.fields.tenantEmail) {
+    await guarded.query(
+      `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email)
+       VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5)`,
+      [row.jobId, row.business, row.fields.tenantName, row.fields.tenantPhone, row.fields.tenantEmail],
+    );
+  }
+  await guarded.query(
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
+     VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)`,
+    [row.jobId, row.business, row.who, row.what, row.reason, row.before, row.after],
+  );
+  return { recorded: true, reason: "Saved on the test branch only. Notion was not changed." };
+}

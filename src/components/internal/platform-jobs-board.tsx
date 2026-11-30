@@ -4,6 +4,8 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import Link from "next/link";
 import { Key, X } from "lucide-react";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
+import { JobShadowEdit } from "@/components/platform/job-edit";
+import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import {
   businessLabel,
   chipCount,
@@ -55,6 +57,7 @@ export function PlatformJobsBoard({
   jobs,
   note = "",
   problem = "",
+  storageNote = "",
 }: {
   email: string;
   name: string;
@@ -62,6 +65,7 @@ export function PlatformJobsBoard({
   jobs: SampleJob[];
   note?: string;
   problem?: string;
+  storageNote?: string;
 }) {
   const [chips, setChips] = useState<JobChip[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -119,7 +123,7 @@ export function PlatformJobsBoard({
       </header>
 
       <div className="shrink-0 border-b border-amber-300 bg-amber-100 px-4 py-2 text-sm text-amber-950">
-        <strong>Read only.</strong> Notion is still where jobs are edited. Archived and trashed pages are left out. This list refreshes about once a minute, and nothing here is saved.
+        <strong>平台底账。</strong> Edits are saved on the test database. Notion is only imported, and it is not written. {storageNote}
       </div>
 
       <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-4">
@@ -389,10 +393,11 @@ function StatusPill({ scan }: { scan: ScanStatus }) {
 }
 
 function TenantBlock({ job }: { job: SampleJob }) {
-  const phone = job.tenantPhone ? normalizePhone(job.tenantPhone) : null;
+  const name = hiddenName(job.tenantName) ? "" : job.tenantName;
+  const phone = job.tenantPhone && !hiddenPhone(job.tenantPhone) ? normalizePhone(job.tenantPhone) : null;
   return (
     <div>
-      <p className="text-sm font-semibold text-slate-900">{job.tenantName || "No name"}</p>
+      <p className="text-sm font-semibold text-slate-900">{name || "No name"}</p>
       {phone ? (
         <a
           href={`tel:${phone}`}
@@ -523,9 +528,9 @@ function JobPanel({
           <Field label="Contact" value={contactLabel(job.contactState)} />
         </Section>
         <Section title="People">
-          <Field label="Tenant" value={job.tenantName || "—"} />
-          <Field label="Tenant phone" value={job.tenantPhone ? formatPhone(job.tenantPhone) : "—"} />
-          <Field label="Tenant email" value={job.tenantEmail || "—"} />
+          <Field label="Tenant" value={hiddenName(job.tenantName) ? "—" : job.tenantName || "—"} />
+          <Field label="Tenant phone" value={job.tenantPhone && !hiddenPhone(job.tenantPhone) ? formatPhone(job.tenantPhone) : "—"} />
+          <Field label="Tenant email" value={job.tenantEmail.trim().toLowerCase() === "unknown@gmail.com" ? "—" : job.tenantEmail || "—"} />
           <Field label="PM / agency" value={job.pmName} />
           <Field label="PM email" value={job.pmEmail || "—"} />
           <Field label="Neighbour" value={job.neighbourName || "—"} />
@@ -589,8 +594,9 @@ function JobPanel({
             <p className="col-span-2 text-sm text-slate-500">No warranty on this job.</p>
           )}
         </Section>
+        <JobShadowEdit job={job} />
         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
-          Read only. Closing this panel does not change the job in Notion.
+          Closing this panel does not change the job in Notion.
         </p>
       </div>
     </>
