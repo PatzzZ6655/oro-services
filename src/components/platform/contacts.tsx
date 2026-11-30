@@ -15,7 +15,7 @@ export type ContactsConnectionView = {
 
 function ContactRow({ row }: { row: PlannedContact }) {
   return (
-    <li className="rounded-md border border-slate-200 p-3 text-sm">
+    <div className="rounded-md border border-slate-200 p-3 text-sm">
       <p className="font-semibold text-brand-navy">{row.familyName}</p>
       <p className="mt-1">{row.givenName}</p>
       <p className="text-slate-600">{row.jobTitle}</p>
@@ -25,7 +25,7 @@ function ContactRow({ row }: { row: PlannedContact }) {
         {row.tel ? <a href={row.tel} className="font-semibold text-brand-navy underline">Phone link</a> : null}
         {row.sms ? <a href={row.sms} className="font-semibold text-brand-navy underline">SMS link</a> : null}
       </p>
-    </li>
+    </div>
   );
 }
 
@@ -63,7 +63,28 @@ function PhoneFind() {
   );
 }
 
-export function ContactsScreen({ preview, plan, connection, notice }: { preview: ContactPreview; plan: ContactPlan; connection: ContactsConnectionView; notice: string }) {
+function SaveNow({ jobId, live }: { jobId: string; live: boolean }) {
+  const [result, setResult] = useState("");
+  if (!live) return null;
+  async function onClick() {
+    setResult("");
+    const response = await fetch("/internal/platform/contacts/save", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId }),
+    });
+    const body = (await response.json().catch(() => null)) as { written?: number; error?: string } | null;
+    setResult(response.ok ? `Saved ${body?.written ?? 0}.` : body?.error || "That job was not saved.");
+  }
+  return (
+    <p className="mt-2">
+      <button type="button" onClick={onClick} className="h-10 rounded-md border border-brand-navy px-3 text-sm font-semibold text-brand-navy">Save now</button>
+      {result ? <span className="ml-2 text-sm text-slate-600">{result}</span> : null}
+    </p>
+  );
+}
+
+export function ContactsScreen({ preview, plan, connection, notice, autosaveLive }: { preview: ContactPreview; plan: ContactPlan; connection: ContactsConnectionView; notice: string; autosaveLive: boolean }) {
   const [query, setQuery] = useState("");
   const planned = plan.planned.filter((row) => contactMatches(row, query));
   const reformat = plan.reformat.filter((row) => contactMatches(row, query));
@@ -89,8 +110,22 @@ export function ContactsScreen({ preview, plan, connection, notice }: { preview:
       <label className="mt-4 block text-sm font-semibold" htmlFor="contact-search">Search street number, street, suburb, or tenant</label>
       <input id="contact-search" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3 text-base" />
       <ul className="mt-4 space-y-2">
-        {planned.map((row) => <ContactRow key={`${row.jobId}-${row.contactId}`} row={row} />)}
+        {planned.map((row, index) => {
+          const first = planned.findIndex((item) => item.jobId === row.jobId) === index;
+          return (
+            <li key={`${row.jobId}-${row.contactId}`} className="list-none">
+              {first ? <SaveNow jobId={row.jobId} live={autosaveLive} /> : null}
+              <ContactRow row={row} />
+            </li>
+          );
+        })}
       </ul>
+      {autosaveLive ? preview.jobs.filter((job) => !planned.some((row) => row.jobId === job.id)).map((job) => (
+        <div key={job.id} className="mt-3 rounded-md border border-slate-200 p-3 text-sm">
+          <p className="font-semibold text-brand-navy">{job.title}</p>
+          <SaveNow jobId={job.id} live />
+        </div>
+      )) : null}
       {planned.length === 0 ? <p className="mt-3 text-sm text-slate-600">No contact matches that search.</p> : null}
       <details className="mt-8">
         <summary className="cursor-pointer text-sm font-semibold text-brand-navy">Details (后台详情)</summary>
@@ -111,7 +146,7 @@ export function ContactsScreen({ preview, plan, connection, notice }: { preview:
           <ul className="list-disc pl-5">
             {plan.trigger.map((line) => <li key={line}>{line}</li>)}
           </ul>
-          <p>{plan.scopeNote}</p>
+          <p>Old contacts to reformat stay a list. They are not written.</p>
         </div>
       </details>
     </div>
