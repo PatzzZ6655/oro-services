@@ -132,6 +132,12 @@ test("a schedule creates the calendar event and the legacy email only once", () 
   assert.equal(created[0]?.payload.summary, "1 Test Street_Schedule Created");
   assert.equal(created[0]?.payload.end, "2026-12-01T10:30:00.000+11:00");
   assert.equal(created[0]?.payload.location, "1 Test Street");
+  assert.equal(created[0]?.payload.colorId, "6");
+  assert.equal(created[0]?.payload.reminderMethod, "popup");
+  assert.equal(created[0]?.payload.reminderMinutes, "45");
+  assert.match(created[0]?.payload.description ?? "", /Depart: https:\/\/www\.orosvc\.com\/jobs\/depart/);
+  assert.match(created[0]?.payload.description ?? "", /Leave: https:\/\/www\.orosvc\.com\/jobs\/leave/);
+  assert.match(created[0]?.payload.description ?? "", /Photos: https:\/\/www\.orosvc\.com\/jobs\/photos/);
   assert.equal(created[0]?.payload.description, scheduleEventBody(booked()));
   assert.match(created[0]?.payload.description ?? "", /maps\/dir\/\?api=1&destination=1%20Test%20Street/);
   assert.match(created[0]?.payload.description ?? "", new RegExp(`Test Tenant — ${testPhone}`));
@@ -156,6 +162,8 @@ test("a schedule creates the calendar event and the legacy email only once", () 
   assert.equal(plumbing.find((action) => action.type === "email")?.payload.subject, "Job Scheduled_1 Test Street_Emporo Plumbing");
   assert.match(plumbing.find((action) => action.type === "email")?.payload.body ?? "", /Emporo Plumbing Calendar\. \n\nStart Date\/Time:   \n/);
   assert.equal(plumbing[0]?.payload.location, "1 Test Street");
+  assert.equal(plumbing[0]?.payload.colorId, "9");
+  assert.equal(plumbing[0]?.payload.reminderMinutes, "45");
   assert.match(plumbing[0]?.payload.description ?? "", /Test Tenant — /);
   const hidden = scheduleEventBody(booked({
     tenants: [

@@ -181,6 +181,12 @@ const scheduleCalendars = {
   emporo: "c_07c83fe3717a456f6c0bcc881ed4f4583d4ece64faadf992026db9c5df28c10d@group.calendar.google.com",
 } as const;
 
+/** Google Calendar colour ids. 6 is Tangerine. 9 is Blueberry, closest to the Emporo blue. */
+const scheduleColors = { emoro: "6", emporo: "9" } as const;
+
+/** No free origin-to-site travel time is available, so the popup stays 45 minutes. */
+export const scheduleReminderMinutes = "45";
+
 const scheduleFallbackRecipient = "zhuyubskl@gmail.com";
 
 export function addHours(start: string, hours: number): string {
@@ -255,6 +261,10 @@ export function scheduleEventBody(row: Pick<ScheduleShadow, "id" | "address" | "
     if (lines.length > 0) lines.push("");
     lines.push(`Priority: ${priority}`);
   }
+  if (lines.length > 0) lines.push("");
+  lines.push("Depart: https://www.orosvc.com/jobs/depart");
+  lines.push("Leave: https://www.orosvc.com/jobs/leave");
+  lines.push("Photos: https://www.orosvc.com/jobs/photos");
   const page = row.id.replace(/-/g, "").trim();
   if (page) {
     if (lines.length > 0) lines.push("");
@@ -285,6 +295,7 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
   const address = row.address;
   const description = scheduleEventBody(row);
   const calendar = scheduleCalendars[row.business];
+  const colour = scheduleColors[row.business];
   if (row.calendarEventId.trim()) {
     return planActions([
       {
@@ -299,6 +310,9 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
           start,
           end,
           description,
+          colorId: colour,
+          reminderMethod: "popup",
+          reminderMinutes: scheduleReminderMinutes,
         },
       },
     ]);
@@ -317,6 +331,9 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
         description,
         visibility: "default",
         transparency: "opaque",
+        colorId: colour,
+        reminderMethod: "popup",
+        reminderMinutes: scheduleReminderMinutes,
       },
     },
   ];
