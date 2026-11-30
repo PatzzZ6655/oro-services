@@ -1,4 +1,4 @@
-import { addressesMatch } from "@/lib/platform/contacts/address";
+import { addressesMatch, canonicalAddress } from "@/lib/platform/contacts/address";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { contactFamilyName, contactOrganization, placeholderTenantEmail, placeholderTenantName, type ContactJobInput, type TenantInput } from "@/lib/platform/contacts/plan";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
@@ -15,7 +15,7 @@ export type DirectoryPerson = {
 };
 
 export type UpsertChange = {
-  kind: "create" | "update-company" | "return" | "moved-out";
+  kind: "create" | "update-company" | "update-format" | "return" | "moved-out";
   resourceName: string;
   etag: string;
   givenName: string;
@@ -45,9 +45,11 @@ function jobPlace(job: Pick<ContactJobInput, "address" | "title">): string {
   return contactFamilyName(job.address) || contactFamilyName(addressFromTitle(job.title));
 }
 
-function isDarwinBoronia(job: Pick<ContactJobInput, "address" | "title">): boolean {
+export function isDarwinBoronia(job: Pick<ContactJobInput, "address" | "title">): boolean {
   const sample = "34 Darwin Rd, Boronia";
-  return addressesMatch(job.address, sample) || addressesMatch(addressFromTitle(job.title), sample);
+  if (addressesMatch(job.address, sample) || addressesMatch(addressFromTitle(job.title), sample)) return true;
+  const glued = canonicalAddress(job.address) || canonicalAddress(addressFromTitle(job.title));
+  return glued === "34 darwin road boronia";
 }
 
 export function melbourneDay(now = new Date()): { month: string; date: string } {
@@ -124,6 +126,20 @@ export function tenantsToSave(job: ContactJobInput): TenantInput[] {
   return [];
 }
 
+/** The preview and Save now both start from this job, including the PM-email fallback. */
+export function jobForPlan(job: ContactJobInput): ContactJobInput {
+  const saving = tenantsToSave(job);
+  const savingIds = new Set(saving.map((tenant) => tenant.notionId));
+  const already = saving.every((tenant) => job.tenants.some((item) => item.notionId === tenant.notionId));
+  if (already && saving.length > 0) return job;
+  const placeholders = job.tenants.filter((tenant) => !savingIds.has(tenant.notionId));
+  return { ...job, tenants: [...placeholders, ...saving] };
+}
+
+function inNewFormat(person: DirectoryPerson, tenantName: string, familyName: string): boolean {
+  return givenNameBase(person.givenName).toLowerCase() === tenantName.trim().toLowerCase() && addressesMatch(person.familyName, familyName);
+}
+
 /**
  * Current tenants are created or, when the same phone or email already exists, updated.
  * A repeat of the same tenant changes the company only.
@@ -159,6 +175,21 @@ export function planContactUpsert(job: ContactJobInput, directory: readonly Dire
       continue;
     }
     kept.add(existing.resourceName);
+    if (!movedOut.test(existing.givenName) && !inNewFormat(existing, tenant.name, familyName)) {
+      changes.push({
+        kind: "update-format",
+        resourceName: existing.resourceName,
+        etag: existing.etag,
+        givenName: tenant.name.trim(),
+        familyName,
+        organization,
+        phone: "",
+        email: "",
+        note: existing.note,
+        jobId: job.id,
+      });
+      continue;
+    }
     if (movedOut.test(existing.givenName)) {
       changes.push({
         kind: "return",
@@ -220,10 +251,19 @@ export function contactWriteRequest(change: UpsertChange): { method: "POST" | "P
     return { method: "POST", url: "https://people.googleapis.com/v1/people:createContact", body };
   }
   const resource = change.resourceName.replace(/^\/+/, "");
-  const fields = change.kind === "update-company" ? "organizations" : change.kind === "moved-out" ? "names,biographies" : "names,organizations,biographies";
+  const fields = change.kind === "update-company"
+    ? "organizations"
+    : change.kind === "update-format"
+      ? "names,organizations"
+      : change.kind === "moved-out"
+        ? "names,biographies"
+        : "names,organizations,biographies";
   const body: Record<string, unknown> = { etag: change.etag, resourceName: resource };
   if (change.kind === "update-company") body.organizations = organizations;
-  else {
+  else if (change.kind === "update-format") {
+    body.names = names;
+    body.organizations = organizations;
+  } else {
     body.names = names;
     body.biographies = [{ value: change.note, contentType: "TEXT_PLAIN" }];
     if (change.kind === "return") body.organizations = organizations;

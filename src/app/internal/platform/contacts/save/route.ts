@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { loadContactPreview } from "@/lib/platform/contacts/load";
-import { saveHttpResult } from "@/lib/platform/contacts/upsert";
+import { jobForPlan, saveHttpResult } from "@/lib/platform/contacts/upsert";
 import { runTenantUpsert } from "@/lib/platform/contacts/upsert-live";
 
 export async function POST(request: Request) {
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   const job = preview.jobs.find((item) => item.id === jobId);
   if (!job) return Response.json({ error: "That job is not on the list." }, { status: 404 });
   try {
-    const result = await runTenantUpsert(job, user.email);
+    const result = await runTenantUpsert(jobForPlan(job), user.email);
     const http = saveHttpResult(result);
     return Response.json(http.body, { status: http.status });
   } catch {
