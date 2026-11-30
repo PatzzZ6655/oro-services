@@ -56,7 +56,7 @@ export function bookedTenantSms(input: {
 }): string {
   const greeting = groupGreeting(input.names, input.recipientCount);
   const slot = introBookedWhen(input.scheduled);
-  return `${greeting} Pat from ${input.brand} here. Just confirming we're booked in for ${slot} for the repair at ${input.address}. Please make sure we can access the work area at that time. See you then, thanks!`;
+  return `${greeting} Pat from ${input.brand} here. Just confirming we're booked in for ${slot} for the repair at ${input.address}. Please make sure we can access the work area at that time. If you need to change it, just let me know as early as you can. Thanks!`;
 }
 
 function escapeName(name: string): string {

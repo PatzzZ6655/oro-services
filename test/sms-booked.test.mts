@@ -44,10 +44,12 @@ test("the booked tenant text confirms the slot and leaves the contact wording al
   const booked = bookedTenantSms({ names, recipientCount: names.length, brand, address, scheduled });
   assert.equal(
     booked,
-    `Hi all, Pat from Emoro Building here. Just confirming we're booked in for Tuesday 1 December, around 9am for the repair at ${address}. Please make sure we can access the work area at that time. See you then, thanks!`,
+    `Hi all, Pat from Emoro Building here. Just confirming we're booked in for Tuesday 1 December, around 9am for the repair at ${address}. Please make sure we can access the work area at that time. If you need to change it, just let me know as early as you can. Thanks!`,
   );
   assert.equal(booked.includes("When suits you"), false);
   assert.equal(booked.includes("If anything changes"), false);
+  assert.equal(booked.includes("24 hours"), false);
+  assert.equal(booked.includes("See you then"), false);
   assert.equal(
     bookedTenantSms({ names, recipientCount: names.length, brand, address, scheduled: "2026-12-01" }).includes("Tuesday 1 December, [time]"),
     true,
