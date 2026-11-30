@@ -1,5 +1,6 @@
 import { introCcPayload } from "@/lib/jobs-app/intro-email";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
+import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
 import { jobPropertyAddress } from "@/lib/jobs-app/property-address";
 import {
   newJobNeedDetail,
@@ -546,43 +547,60 @@ export async function createJob(form: FormData, fetchImpl?: FetchLike): Promise<
     const jobUrl = httpsUrl(result.json.jobUrl);
     if (!jobUrl) return upstream();
     const secret = config.secret;
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        jobUrl,
-        jobId: text(result.json.jobId, 40, secret).replace(/-/g, "") || notionPageId(jobUrl) || "",
-        jobTitle: text(result.json.jobTitle, 200, secret),
-        brand: text(result.json.brand, 80, secret),
-        address: text(result.json.address, 300, secret),
-        desc: text(result.json.desc, 4000, secret) || text(result.json.description, 4000, secret),
-        tenant1: text(result.json.tenant1, 80, secret),
-        phone1: text(result.json.phone1, 40, secret),
-        email1: text(result.json.email1, 120, secret),
-        tenant2: text(result.json.tenant2, 80, secret),
-        phone2: text(result.json.phone2, 40, secret),
-        pmName: text(result.json.pmName, 80, secret),
-        pmAgency: text(result.json.pmAgency, 80, secret),
-        pmEmail: text(result.json.pmEmail, 120, secret),
-        pmPhone: text(result.json.pmPhone, 40, secret),
-        workOrderNumber: text(result.json.workOrderNumber, 80, secret),
-        description: text(result.json.description, 2000, secret),
-        tenants: parseTenantList(result.json.tenants).map((row) => ({
-          name: text(row.name, 80, secret),
-          phone: text(row.phone, 40, secret),
-          email: text(row.email, 120, secret),
-        })),
-        propertyCreated: flag(result.json.propertyCreated),
-        customerCreated: flag(result.json.customerCreated),
-        contact1Created: flag(result.json.contact1Created),
-        voucherStatus: voucherStatus(result.json.voucherStatus),
-        voucherCode: text(result.json.voucherCode, 40, secret),
-        voucherValue: text(result.json.voucherValue, 20, secret),
-        voucherMessage: text(result.json.voucherMessage, 300, secret),
-        voucherBusiness: text(result.json.voucherBusiness, 40, secret),
-        voucherRedeemedDate: text(result.json.voucherRedeemedDate, 10, secret),
-      },
+    const body = {
+      ok: true as const,
+      jobUrl,
+      jobId: text(result.json.jobId, 40, secret).replace(/-/g, "") || notionPageId(jobUrl) || "",
+      jobTitle: text(result.json.jobTitle, 200, secret),
+      brand: text(result.json.brand, 80, secret),
+      address: text(result.json.address, 300, secret),
+      desc: text(result.json.desc, 4000, secret) || text(result.json.description, 4000, secret),
+      tenant1: text(result.json.tenant1, 80, secret),
+      phone1: text(result.json.phone1, 40, secret),
+      email1: text(result.json.email1, 120, secret),
+      tenant2: text(result.json.tenant2, 80, secret),
+      phone2: text(result.json.phone2, 40, secret),
+      pmName: text(result.json.pmName, 80, secret),
+      pmAgency: text(result.json.pmAgency, 80, secret),
+      pmEmail: text(result.json.pmEmail, 120, secret),
+      pmPhone: text(result.json.pmPhone, 40, secret),
+      workOrderNumber: text(result.json.workOrderNumber, 80, secret),
+      description: text(result.json.description, 2000, secret),
+      tenants: parseTenantList(result.json.tenants).map((row) => ({
+        name: text(row.name, 80, secret),
+        phone: text(row.phone, 40, secret),
+        email: text(row.email, 120, secret),
+      })),
+      propertyCreated: flag(result.json.propertyCreated),
+      customerCreated: flag(result.json.customerCreated),
+      contact1Created: flag(result.json.contact1Created),
+      voucherStatus: voucherStatus(result.json.voucherStatus),
+      voucherCode: text(result.json.voucherCode, 40, secret),
+      voucherValue: text(result.json.voucherValue, 20, secret),
+      voucherMessage: text(result.json.voucherMessage, 300, secret),
+      voucherBusiness: text(result.json.voucherBusiness, 40, secret),
+      voucherRedeemedDate: text(result.json.voucherRedeemedDate, 10, secret),
     };
+    const saved = { status: 200 as const, body };
+    const returnedTenants = body.tenants ?? [];
+    const namedTenants = [
+      body.tenant1 ? { notionId: `${body.jobId}-1`, name: body.tenant1, phone: body.phone1, email: body.email1, role: "tenant" as const, googleContactId: "" } : null,
+      body.tenant2 ? { notionId: `${body.jobId}-2`, name: body.tenant2, phone: body.phone2, email: "", role: "tenant" as const, googleContactId: "" } : null,
+    ].filter((row) => row !== null);
+    const seenTenants = new Set(returnedTenants.map((row) => `${row.name}|${row.phone}|${row.email}`));
+    await scheduleNewJobContacts({
+      id: body.jobId,
+      business,
+      title: body.jobTitle,
+      address: body.address,
+      description: body.description || body.desc,
+      status: "New Work Order",
+      tenants: [
+        ...returnedTenants.map((row, index) => ({ notionId: `${body.jobId}-${index}`, name: row.name, phone: row.phone, email: row.email, role: "tenant" as const, googleContactId: "" })),
+        ...namedTenants.filter((row) => !seenTenants.has(`${row.name}|${row.phone}|${row.email}`)),
+      ],
+    }, "new-job");
+    return saved;
   } catch {
     return upstream();
   }

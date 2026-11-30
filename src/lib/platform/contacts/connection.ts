@@ -33,8 +33,10 @@ const query: Query = async <T>(text: string, params: unknown[] = []) => {
 function ensureTable(): Promise<void> {
   if (!ready) {
     const pending = (async () => {
-      const sql = readFileSync(join(process.cwd(), "db/migrations/010_contacts_google_grant.sql"), "utf8");
-      for (const statement of sqlStatements(sql)) await getPool().query(statement);
+      for (const file of ["010_contacts_google_grant.sql", "011_contacts_google_audit.sql"]) {
+        const sql = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
+        for (const statement of sqlStatements(sql)) await getPool().query(statement);
+      }
     })();
     ready = pending.catch((error: unknown) => {
       ready = null;
@@ -66,6 +68,16 @@ export async function loadContactsConnection(): Promise<ContactsConnection> {
   } catch {
     return { configured: true, missing: [], connected: false, count: null, readError: "Contacts storage is not available." };
   }
+}
+
+export async function recordContactAudit(input: { actor: string; jobId: string; action: string; contactName: string; address: string; detail: string }): Promise<void> {
+  if (!process.env.DATABASE_URL?.trim()) return;
+  await ensureTable();
+  const clip = (value: string, max: number) => value.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, max);
+  await query(
+    `INSERT INTO contacts_google_audit (id, actor, job_id, action, contact_name, address, detail) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [crypto.randomUUID(), clip(input.actor, 120), clip(input.jobId, 80), clip(input.action, 40), clip(input.contactName, 120), clip(input.address, 200), clip(input.detail, 200)],
+  );
 }
 
 export async function loadContactsRefreshToken(): Promise<string | null> {

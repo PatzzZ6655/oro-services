@@ -100,9 +100,9 @@ export const peopleApiScope = "https://www.googleapis.com/auth/contacts";
 export const peopleScopeNote = "Going live needs https://www.googleapis.com/auth/contacts on a separate consent for the account that owns the phone contacts. The staff login stays openid email. The jobs login stays openid email profile. Neither client is changed here.";
 
 export const contactTriggerNotes = [
-  "When a job's status becomes New Work Order, build this plan.",
-  "When a job is created, build this plan.",
-  "This trigger is not wired. Make is not changed and Notion is not written.",
+  "When a job's status becomes New Work Order, tenants are saved if CONTACTS_AUTOSAVE_LIVE is 1.",
+  "When a job is created in the app, tenants are saved if CONTACTS_AUTOSAVE_LIVE is 1.",
+  "Make is not changed and Notion is not written. Old contacts stay a dry-run list.",
 ] as const;
 
 const createUrl = "https://people.googleapis.com/v1/people:createContact";

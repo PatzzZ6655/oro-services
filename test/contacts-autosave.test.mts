@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import type { ContactJobInput } from "@/lib/platform/contacts/plan";
+import { boroniaBackfill, contactWriteRequest, contactsAutosaveLive, melbourneDay, planContactUpsert, type DirectoryPerson } from "@/lib/platform/contacts/upsert";
+import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
+
+const boronia: ContactJobInput = {
+  id: "job-boronia",
+  business: "emoro",
+  title: "Jane_34 Darwin Rd, Boronia_Roof vent",
+  address: "34 Darwin Rd, Boronia VIC 3155",
+  description: "Roof vent",
+  status: "New Work Order",
+  tenants: [{ notionId: "unknown", name: "Unknown*", phone: "0400000000", email: "unknown@gmail.com", role: "tenant", googleContactId: "" }],
+};
+
+const kathy: DirectoryPerson = {
+  resourceName: "people/kathy",
+  etag: "etag-kathy",
+  givenName: "Kathy",
+  familyName: "34 Darwin Rd, Boronia",
+  organization: "Old work",
+  phones: ["+61 400 111 222"],
+  emails: [],
+  note: "",
+};
+
+test("a placeholder job at Boronia plans the three tenants and does not match by address", () => {
+  const now = new Date("2026-11-30T02:00:00.000Z");
+  assert.equal(melbourneDay(now).month, "2026-11");
+  assert.equal(melbourneDay(new Date("2026-11-30T14:00:00.000Z")).month, "2026-12");
+  const changes = planContactUpsert(boronia, [kathy], now);
+  assert.deepEqual(changes.filter((row) => row.kind === "create").map((row) => row.givenName), boroniaBackfill.map((row) => row.name));
+  const moved = changes.find((row) => row.kind === "moved-out");
+  assert.equal(moved?.givenName, "Kathy (moved out 2026-11)");
+  assert.equal(moved?.familyName, "34 Darwin Rd, Boronia");
+  assert.match(moved?.note ?? "", /Moved out 2026-11-30/);
+  assert.equal(changes.some((row) => row.resourceName === "people/kathy" && row.kind !== "moved-out"), false);
+  const frances = changes.find((row) => row.givenName === "Frances Quittner");
+  assert.equal(frances?.kind, "create");
+  assert.equal(frances?.familyName, "34 Darwin Rd, Boronia");
+  const request = contactWriteRequest(frances!);
+  assert.equal(request.method, "POST");
+  assert.equal(request.url, "https://people.googleapis.com/v1/people:createContact");
+  const movedRequest = contactWriteRequest(moved!);
+  assert.equal(movedRequest.method, "PATCH");
+  assert.match(movedRequest.url, /updatePersonFields=names,biographies/);
+  assert.equal(JSON.stringify(movedRequest.body).includes("delete"), false);
+});
+
+test("the same tenant only changes company, and a moved-out tenant who returns loses the tag", () => {
+  const frances: DirectoryPerson = {
+    resourceName: "people/frances",
+    etag: "etag-frances",
+    givenName: "Frances Quittner",
+    familyName: "34 Darwin Rd, Boronia",
+    organization: "Old work",
+    phones: ["+61418556297"],
+    emails: ["franquittner@gmail.com"],
+    note: "",
+  };
+  const kieran: DirectoryPerson = {
+    resourceName: "people/kieran",
+    etag: "etag-kieran",
+    givenName: "Kieran Quittner (moved out 2026-10)",
+    familyName: "10 Other St, Boronia",
+    organization: "Old",
+    phones: [],
+    emails: ["kieranqui@icloud.com"],
+    note: "Moved out 2026-10-01.",
+  };
+  const job: ContactJobInput = {
+    ...boronia,
+    description: "Roof vent repair",
+    tenants: boroniaBackfill,
+  };
+  const changes = planContactUpsert(job, [frances, kieran, kathy], new Date("2026-11-30T02:00:00.000Z"));
+  const company = changes.find((row) => row.resourceName === "people/frances");
+  assert.equal(company?.kind, "update-company");
+  assert.equal(company?.familyName, "34 Darwin Rd, Boronia");
+  assert.equal(company?.organization, "Roof vent repair");
+  const companyRequest = contactWriteRequest(company!);
+  assert.equal(companyRequest.url.includes("updatePersonFields=organizations"), true);
+  assert.equal("names" in companyRequest.body, false);
+  const returned = changes.find((row) => row.resourceName === "people/kieran");
+  assert.equal(returned?.kind, "return");
+  assert.equal(returned?.givenName, "Kieran Quittner");
+  assert.equal(returned?.familyName, "34 Darwin Rd, Boronia");
+  assert.match(returned?.note ?? "", /Returned 2026-11-30/);
+  assert.equal(changes.find((row) => row.resourceName === "people/kathy")?.kind, "moved-out");
+  const quiet = planContactUpsert({ ...job, description: "Old work" }, [frances], new Date("2026-11-30T02:00:00.000Z"));
+  assert.equal(quiet.some((row) => row.kind === "update-company"), false);
+});
+
+test("autosave stays off unless its own flag is set, and the page no longer asks for consent", async () => {
+  assert.equal(contactsAutosaveLive({}), false);
+  assert.equal(contactsAutosaveLive({ CONTACTS_AUTOSAVE_LIVE: "1" }), true);
+  await scheduleNewJobContacts(boronia, "new-job");
+  const screen = readFileSync(new URL("../src/components/platform/contacts.tsx", import.meta.url), "utf8");
+  assert.match(screen, /Save now/);
+  assert.equal(screen.includes("Going live needs"), false);
+  assert.match(screen, /<details/);
+  const sql = readFileSync(new URL("../db/migrations/011_contacts_google_audit.sql", import.meta.url), "utf8");
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS contacts_google_audit/);
+  assert.equal(sql.toLowerCase().includes("refresh"), false);
+  assert.equal(sql.includes("DROP"), false);
+  const upsert = readFileSync(new URL("../src/lib/platform/contacts/upsert.ts", import.meta.url), "utf8");
+  assert.equal(upsert.includes("PLATFORM_AUTOMATION_LIVE"), false);
+  const login = readFileSync(new URL("../src/lib/auth/google.ts", import.meta.url), "utf8");
+  const jobs = readFileSync(new URL("../src/lib/jobs-app/google.ts", import.meta.url), "utf8");
+  assert.match(login, /openid email"/);
+  assert.match(jobs, /openid email profile/);
+  assert.equal(login.includes("CONTACTS_AUTOSAVE_LIVE"), false);
+  assert.equal(jobs.includes("CONTACTS_AUTOSAVE_LIVE"), false);
+});
