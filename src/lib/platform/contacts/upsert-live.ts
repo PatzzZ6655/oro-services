@@ -2,7 +2,7 @@ import "server-only";
 
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken, recordContactAudit } from "@/lib/platform/contacts/connection";
-import { contactWriteRequest, contactsAutosaveLive, planContactUpsert, type DirectoryPerson, type SaveReport, type UpsertChange } from "@/lib/platform/contacts/upsert";
+import { contactWriteRequest, contactsAutosaveLive, jobForPlan, planContactUpsert, tenantsToSave, type DirectoryPerson, type SaveReport, type UpsertChange } from "@/lib/platform/contacts/upsert";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 
 type FetchLike = typeof fetch;
@@ -39,7 +39,7 @@ export function directoryFromConnections(payload: { connections?: unknown[] }): 
     people.push({
       resourceName,
       etag: textOf(person.etag) || textOf(metadata?.sources?.[0]?.etag),
-      givenName: textOf(names?.givenName),
+      givenName: textOf(names?.givenName) || textOf(names?.unstructuredName) || textOf(names?.displayName),
       familyName: textOf(names?.familyName),
       organization: textOf(org?.name),
       phones,
@@ -89,15 +89,16 @@ async function listDirectory(token: string, fetchImpl: FetchLike): Promise<Direc
 }
 
 export async function runTenantUpsert(job: ContactJobInput, actor: string, fetchImpl: FetchLike = fetch, now = new Date()): Promise<UpsertResult> {
+  const prepared = jobForPlan(job);
   if (!contactsAutosaveLive()) {
-    return { live: false, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: planContactUpsert(job, [], now), reason: "CONTACTS_AUTOSAVE_LIVE is not on. Nothing was written." };
+    return { live: false, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: planContactUpsert(prepared, [], now), reason: "CONTACTS_AUTOSAVE_LIVE is not on. Nothing was written." };
   }
   const refresh = await loadContactsRefreshToken();
   if (!refresh) return { live: true, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: [], reason: "Google Contacts is not connected." };
   const token = await accessToken(refresh, fetchImpl);
   const directory = await listDirectory(token, fetchImpl);
-  const changes = planContactUpsert(job, directory, now);
-  const counts = { create: 0, "update-company": 0, "moved-out": 0, return: 0 };
+  const changes = planContactUpsert(prepared, directory, now);
+  const counts = { create: 0, "update-company": 0, "update-format": 0, "moved-out": 0, return: 0 };
   let failed = 0;
   for (const change of changes) {
     const request = contactWriteRequest(change);
@@ -123,13 +124,12 @@ export async function runTenantUpsert(job: ContactJobInput, actor: string, fetch
       detail: response.ok ? change.organization : `status ${response.status}`,
     }).catch(() => undefined);
   }
-  const wrote = counts.create + counts["update-company"] + counts["moved-out"] + counts.return;
   const reason = changes.length === 0
-    ? "No tenant could be saved. Placeholders were skipped, and this job had no other tenant to write."
+    ? (tenantsToSave(prepared).length === 0
+      ? "No tenant could be saved. Placeholders were skipped, and this job had no other tenant to write."
+      : "Those tenants were already saved in the new format.")
     : failed > 0
       ? "Google Contacts rejected a write."
-      : wrote === 0
-        ? "Those tenants were already saved with this company."
-        : "Google Contacts was updated.";
-  return { live: true, created: counts.create, updated: counts["update-company"], movedOut: counts["moved-out"], returned: counts.return, failed, changes, reason };
+      : "Google Contacts was updated.";
+  return { live: true, created: counts.create, updated: counts["update-company"] + counts["update-format"], movedOut: counts["moved-out"], returned: counts.return, failed, changes, reason };
 }

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
-import { boroniaBackfill, contactWriteRequest, contactsAutosaveLive, melbourneDay, planContactUpsert, saveHttpResult, type DirectoryPerson } from "@/lib/platform/contacts/upsert";
+import { planTenantContacts } from "@/lib/platform/contacts/plan";
+import { boroniaBackfill, contactWriteRequest, contactsAutosaveLive, jobForPlan, melbourneDay, planContactUpsert, saveHttpResult, type DirectoryPerson } from "@/lib/platform/contacts/upsert";
 import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
 
 const boronia: ContactJobInput = {
@@ -91,6 +92,39 @@ test("the same tenant only changes company, and a moved-out tenant who returns l
   assert.equal(changes.find((row) => row.resourceName === "people/kathy")?.kind, "moved-out");
   const quiet = planContactUpsert({ ...job, description: "Old work" }, [frances], new Date("2026-11-30T02:00:00.000Z"));
   assert.equal(quiet.some((row) => row.kind === "update-company"), false);
+});
+
+test("preview and save plan the same fallback tenants, and old contacts are updated", () => {
+  const job: ContactJobInput = {
+    id: "42291037f9ca80b18fb5de09f2696281",
+    business: "emoro",
+    title: "34 Darwin Road",
+    address: "34 Darwin Road",
+    description: "Roof vent",
+    status: "New Work Order",
+    tenants: [{ notionId: "unknown", name: "Unknown*", phone: "0400000000", email: "unknown@gmail.com", role: "tenant", googleContactId: "" }],
+  };
+  const prepared = jobForPlan(job);
+  const preview = planTenantContacts([prepared]);
+  const saved = planContactUpsert(prepared, []);
+  assert.deepEqual(preview.planned.map((row) => row.givenName), boroniaBackfill.map((row) => row.name));
+  assert.deepEqual(saved.filter((row) => row.kind === "create").map((row) => row.givenName), preview.planned.map((row) => row.givenName));
+  assert.equal(preview.skipped.length, 1);
+  const old: DirectoryPerson[] = [
+    { resourceName: "people/frances", etag: "e1", givenName: "Frances Quittner 34 Darwin Rd, Boronia", familyName: "", organization: "Roof vent", phones: ["+61418556297"], emails: ["franquittner@gmail.com"], note: "" },
+    { resourceName: "people/kieran", etag: "e2", givenName: "Kieran Quittner 34 Darwin Rd, Boronia", familyName: "", organization: "Roof vent", phones: [], emails: ["kieranqui@icloud.com"], note: "" },
+    { resourceName: "people/lauren", etag: "e3", givenName: "Lauren Quittner 34 Darwin Rd, Boronia", familyName: "", organization: "Roof vent", phones: [], emails: ["laurenquittner@hotmail.com"], note: "" },
+  ];
+  const updates = planContactUpsert(prepared, old);
+  assert.deepEqual(updates.map((row) => row.kind), ["update-format", "update-format", "update-format"]);
+  assert.deepEqual(updates.map((row) => row.givenName), boroniaBackfill.map((row) => row.name));
+  assert.equal(updates[0]?.familyName, "34 Darwin Road");
+  assert.equal(updates.some((row) => row.kind === "create"), false);
+  const request = contactWriteRequest(updates[0]!);
+  assert.match(request.url, /people\/frances:updateContact/);
+  const names = request.body.names as { givenName: string; familyName: string }[];
+  assert.equal(names[0]?.givenName, "Frances Quittner");
+  assert.equal(names[0]?.familyName, "34 Darwin Road");
 });
 
 test("Road and a titled address still backfill Darwin, and a skip is not a 200", () => {

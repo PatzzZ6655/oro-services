@@ -1,6 +1,7 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { platformSources, contactJobNames, jobAddressNames } from "@/lib/platform/catalog";
 import { exampleContactJobs, unitContactJob } from "@/lib/platform/contacts/sample";
+import { isDarwinBoronia } from "@/lib/platform/contacts/upsert";
 import type { ContactJobInput, TenantInput } from "@/lib/platform/contacts/plan";
 import { dataStatus, emailText, isLivePage, notionId, phoneText, plain, relationIds, selectName, urlText, type NotionPage } from "@/lib/platform/fields";
 import { contactRole } from "@/lib/jobs-app/contact-groups";
@@ -90,7 +91,7 @@ async function queryPages(sourceId: string, token: string, filter: unknown, fetc
 }
 
 function withExamples(jobs: ContactJobInput[]): ContactJobInput[] {
-  const hasDarwin = jobs.some((job) => /34 darwin rd, boronia/i.test(`${job.title} ${job.address}`));
+  const hasDarwin = jobs.some((job) => isDarwinBoronia(job));
   const examples = hasDarwin ? [unitContactJob] : exampleContactJobs;
   return [...examples, ...jobs].slice(0, jobCap + examples.length);
 }
