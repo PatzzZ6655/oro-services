@@ -8,6 +8,7 @@ import {
   dataStatus,
   dateStart,
   emailText,
+  rollupEmail,
   formulaDate,
   firstValue,
   jobContactState,
@@ -56,6 +57,7 @@ export type MappedJob = {
   neighbourContacted: string;
   neighbourContactedAt: string;
   rework: boolean;
+  introEmailStatus: string;
   addressUrl: string;
   totalCostIncGst: string;
   createdAt: string;
@@ -97,6 +99,8 @@ export type MappedInvoice = {
   paidDate: string;
   /** Notion Due Date formula when the API returned it. Empty when the formula is missing. */
   dueDate: string;
+  reminderSend: boolean;
+  pmEmail: string;
   amountExGst: string;
   createdAt: string;
   documents: MappedDocument[];
@@ -202,6 +206,7 @@ export function mapJob(business: Business, page: NotionPage, people: readonly Pi
     neighbourContacted: dataStatus(selectName(properties["Neighbour Contacted"])),
     neighbourContactedAt: dateStart(properties["Neighbour Contacted At"]),
     rework: checked(properties.Rework),
+    introEmailStatus: dataStatus(selectName(properties["Intro Email status"])),
     addressUrl: urlText(properties["Address Link"]),
     totalCostIncGst: numberText(properties["Total Cost (inc GST)"]),
     createdAt: createdAt(page),
@@ -288,6 +293,8 @@ export function mapInvoice(business: Business, page: NotionPage): MappedInvoice 
     issueDate: day(dateStart(properties["Issue Date"])),
     paidDate: day(dateStart(properties["Paid Date"])),
     dueDate: day(formulaDate(properties["Due Date"])),
+    reminderSend: checked(properties["reminder send"]),
+    pmEmail: rollupEmail(properties["PM Email"]),
     amountExGst: numberText(properties["Invoice Amount (Exc.GST)"]),
     createdAt: createdAt(page),
     documents: documentsFrom(business, "invoice", id, properties, [

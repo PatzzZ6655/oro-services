@@ -79,6 +79,7 @@ function fixtureFetch(): FetchLike {
         Property: relation(propertyId),
         "Property Address (rollup)": title("1 Test Street"),
         Contacts: relation(tenantId),
+        "Intro Email status": select("queued"),
         "➡️ Create Quote ": { type: "button", button: {} },
       }),
       page(pendingJob, { Job: title("No contact yet"), Status: select("New Work Order"), Contacts: relation(unknownId), "Vacant Collect Keys": checkbox(false) }),
@@ -105,6 +106,8 @@ function fixtureFetch(): FetchLike {
       Job: relation(readyJob),
       Address: relation(propertyId),
       "Customer (PM)": relation(customerId),
+      "reminder send": checkbox(true),
+      "PM Email": { type: "rollup", rollup: { type: "array", array: [{ type: "email", email: "pm@example.com" }] } },
       "Doc ID (Final Invoice)": rich("inv-doc"),
     })],
     [sources.warranties]: [page(warrantyId, {
@@ -168,6 +171,11 @@ test("the copy is read-only, idempotent, and reconciles the test branch shape", 
   const stage = await query<{ aftercare_stage: string; start_date: string }>(`SELECT aftercare_stage, start_date FROM platform.warranties`);
   assert.equal(stage[0]?.aftercare_stage, "Contacting Tenant");
   assert.equal(stage[0]?.start_date, "2024-03-01");
+  const copiedJob = await query<{ intro_email_status: string }>(`SELECT intro_email_status FROM platform.jobs WHERE notion_id = $1`, [readyJob]);
+  assert.equal(copiedJob[0]?.intro_email_status, "queued");
+  const copiedInvoice = await query<{ reminder_send: boolean; pm_email: string }>(`SELECT reminder_send, pm_email FROM platform.invoices`);
+  assert.equal(copiedInvoice[0]?.reminder_send, true);
+  assert.equal(copiedInvoice[0]?.pm_email, "pm@example.com");
   const documents = await query<{ label: string }>(`SELECT label FROM platform.documents ORDER BY label`);
   assert.deepEqual(documents.map((row) => row.label), ["final_doc", "quote_doc", "quote_url"]);
   const links = await query<{ role: string }>(`SELECT role FROM platform.job_contacts WHERE job_id = $1 ORDER BY role`, [readyJob]);

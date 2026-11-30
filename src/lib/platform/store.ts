@@ -26,6 +26,11 @@ export async function applyPlatformSchema(query: Query, sql?: string): Promise<v
   for (const statement of sqlStatements(source)) await query(statement);
 }
 
+export async function applyShadowFieldSchema(query: Query, sql?: string): Promise<void> {
+  const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8");
+  for (const statement of sqlStatements(source)) await query(statement);
+}
+
 export async function upsertProperty(query: Query, row: MappedProperty): Promise<void> {
   await query(
     `INSERT INTO platform.properties (notion_id, business, address, notion_created_at)
@@ -51,11 +56,11 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, priority, contact_state, property_id, customer_id,
        scheduled_at, completed_at, departed_at, key_pickup_on, keys_returned, keys_returned_at, key_email_status,
-       neighbour_contacted, neighbour_contacted_at, rework, address_url, total_cost_inc_gst, notion_created_at
+       neighbour_contacted, neighbour_contacted_at, rework, intro_email_status, address_url, total_cost_inc_gst, notion_created_at
      ) VALUES (
        $1, $2, $3, $4, $5, $6, $7, $8, $9,
        $10, $11, $12, $13, $14, $15, $16,
-       $17, $18, $19, $20, $21, $22
+       $17, $18, $19, $20, $21, $22, $23
      )
      ON CONFLICT (notion_id) DO UPDATE SET
        business = EXCLUDED.business, title = EXCLUDED.title, description = EXCLUDED.description, status = EXCLUDED.status,
@@ -64,13 +69,13 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
        departed_at = EXCLUDED.departed_at, key_pickup_on = EXCLUDED.key_pickup_on, keys_returned = EXCLUDED.keys_returned,
        keys_returned_at = EXCLUDED.keys_returned_at, key_email_status = EXCLUDED.key_email_status,
        neighbour_contacted = EXCLUDED.neighbour_contacted, neighbour_contacted_at = EXCLUDED.neighbour_contacted_at,
-       rework = EXCLUDED.rework, address_url = EXCLUDED.address_url, total_cost_inc_gst = EXCLUDED.total_cost_inc_gst,
-       notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
+       rework = EXCLUDED.rework, intro_email_status = EXCLUDED.intro_email_status, address_url = EXCLUDED.address_url,
+       total_cost_inc_gst = EXCLUDED.total_cost_inc_gst, notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
     [
       row.notionId, row.business, row.title, empty(row.description), empty(row.status), empty(row.priority), row.contactState,
       empty(row.propertyId), empty(row.customerId), empty(row.scheduledAt), empty(row.completedAt), empty(row.departedAt),
       day(row.keyPickupOn), row.keysReturned, empty(row.keysReturnedAt), empty(row.keyEmailStatus), empty(row.neighbourContacted),
-      empty(row.neighbourContactedAt), row.rework, empty(row.addressUrl), empty(row.totalCostIncGst), empty(row.createdAt),
+      empty(row.neighbourContactedAt), row.rework, empty(row.introEmailStatus), empty(row.addressUrl), empty(row.totalCostIncGst), empty(row.createdAt),
     ],
   );
 }
@@ -110,16 +115,18 @@ export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<v
   await query(
     `INSERT INTO platform.invoices (
        notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
-       issue_date, paid_date, amount_ex_gst, notion_created_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       issue_date, paid_date, amount_ex_gst, reminder_send, pm_email, notion_created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      ON CONFLICT (notion_id) DO UPDATE SET
        business = EXCLUDED.business, invoice_number = EXCLUDED.invoice_number, job_id = EXCLUDED.job_id,
        property_id = EXCLUDED.property_id, customer_id = EXCLUDED.customer_id, status = EXCLUDED.status,
        invoice_type = EXCLUDED.invoice_type, issue_date = EXCLUDED.issue_date, paid_date = EXCLUDED.paid_date,
-       amount_ex_gst = EXCLUDED.amount_ex_gst, notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
+       amount_ex_gst = EXCLUDED.amount_ex_gst, reminder_send = EXCLUDED.reminder_send, pm_email = EXCLUDED.pm_email,
+       notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
     [
       row.notionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
-      empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), empty(row.amountExGst), empty(row.createdAt),
+      empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), empty(row.amountExGst),
+      row.reminderSend, empty(row.pmEmail), empty(row.createdAt),
     ],
   );
 }

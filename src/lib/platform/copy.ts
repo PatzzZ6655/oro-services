@@ -6,6 +6,7 @@ import { mapContact, mapCustomer, mapInvoice, mapJob, mapProperty, mapQuote, map
 import { reconcile, reportText, type BusinessSnapshot, type KeyRow, type ReconcileReport } from "@/lib/platform/reconcile";
 import {
   applyPlatformSchema,
+  applyShadowFieldSchema,
   replaceDocuments,
   replaceJobContacts,
   upsertContact,
@@ -44,6 +45,7 @@ export async function copyPlatform(input: {
   sql?: string;
 }): Promise<{ report: ReconcileReport; text: string }> {
   await applyPlatformSchema(input.query, input.sql);
+  await applyShadowFieldSchema(input.query);
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const selected = input.businesses ?? businesses;
   const snapshots: BusinessSnapshot[] = [];
@@ -135,7 +137,7 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
     })))),
     jobs: snapshot(jobs.length, jobs.length, rows(jobs.map((row) => ({
       id: row.notionId,
-      fields: { title: row.title, status: row.status, contactState: row.contactState, propertyId: row.propertyId, address: addressById.get(row.propertyId) ?? row.address },
+      fields: { title: row.title, status: row.status, contactState: row.contactState, propertyId: row.propertyId, address: addressById.get(row.propertyId) ?? row.address, introEmailStatus: row.introEmailStatus },
     })))),
     quotes: snapshot(quotes.length, quotes.length, rows(quotes.map((row) => ({
       id: row.notionId,
@@ -143,7 +145,7 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
     })))),
     invoices: snapshot(invoices.length, invoices.length, rows(invoices.map((row) => ({
       id: row.notionId,
-      fields: { invoiceNumber: row.invoiceNumber, status: row.status, invoiceType: row.invoiceType, issueDate: row.issueDate, amount: row.amountExGst },
+      fields: { invoiceNumber: row.invoiceNumber, status: row.status, invoiceType: row.invoiceType, issueDate: row.issueDate, amount: row.amountExGst, reminderSend: row.reminderSend ? "true" : "false", pmEmail: row.pmEmail },
     })))),
     warranties: snapshot(warranties.length, warranties.length, rows(warranties.map((row) => ({
       id: row.notionId,
@@ -179,8 +181,8 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
     const [properties, contacts, jobs, quotes, invoices, warranties, documents] = await Promise.all([
       query<{ notion_id: string; address: string }>(`SELECT notion_id, address FROM platform.properties WHERE business = $1`, [business]),
       query<{ notion_id: string; name: string; phone: string | null; email: string | null; role: string }>(`SELECT notion_id, name, phone, email, role FROM platform.contacts WHERE business = $1`, [business]),
-      query<{ notion_id: string; title: string; status: string | null; contact_state: string; property_id: string | null; address: string | null }>(
-        `SELECT j.notion_id, j.title, j.status, j.contact_state, j.property_id, p.address
+      query<{ notion_id: string; title: string; status: string | null; contact_state: string; property_id: string | null; address: string | null; intro_email_status: string | null }>(
+        `SELECT j.notion_id, j.title, j.status, j.contact_state, j.property_id, p.address, j.intro_email_status
          FROM platform.jobs j LEFT JOIN platform.properties p ON p.notion_id = j.property_id
          WHERE j.business = $1`,
         [business],
@@ -189,8 +191,8 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
         `SELECT notion_id, quote_number, status, issue_date, quoted_amount_ex_gst FROM platform.quotes WHERE business = $1`,
         [business],
       ),
-      query<{ notion_id: string; invoice_number: string; status: string | null; invoice_type: string | null; issue_date: unknown; amount_ex_gst: unknown }>(
-        `SELECT notion_id, invoice_number, status, invoice_type, issue_date, amount_ex_gst FROM platform.invoices WHERE business = $1`,
+      query<{ notion_id: string; invoice_number: string; status: string | null; invoice_type: string | null; issue_date: unknown; amount_ex_gst: unknown; reminder_send: boolean | null; pm_email: string | null }>(
+        `SELECT notion_id, invoice_number, status, invoice_type, issue_date, amount_ex_gst, reminder_send, pm_email FROM platform.invoices WHERE business = $1`,
         [business],
       ),
       query<{ notion_id: string; warranty_number: string; status: string | null; aftercare_stage: string | null; start_date: unknown }>(
@@ -208,9 +210,9 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
       skippedPlaceholders: 0,
       properties: entity(properties.map((row) => ({ id: row.notion_id, fields: { address: row.address } }))),
       contacts: entity(contacts.map((row) => ({ id: row.notion_id, fields: { name: row.name, phone: row.phone ?? "", email: row.email ?? "", role: row.role } }))),
-      jobs: entity(jobs.map((row) => ({ id: row.notion_id, fields: { title: row.title, status: row.status ?? "", contactState: row.contact_state, propertyId: row.property_id ?? "", address: row.address ?? "" } }))),
+      jobs: entity(jobs.map((row) => ({ id: row.notion_id, fields: { title: row.title, status: row.status ?? "", contactState: row.contact_state, propertyId: row.property_id ?? "", address: row.address ?? "", introEmailStatus: row.intro_email_status ?? "" } }))),
       quotes: entity(quotes.map((row) => ({ id: row.notion_id, fields: { quoteNumber: row.quote_number, status: row.status ?? "", issueDate: dayCell(row.issue_date), quotedAmount: textCell(row.quoted_amount_ex_gst) } }))),
-      invoices: entity(invoices.map((row) => ({ id: row.invoice_number ? row.notion_id : row.notion_id, fields: { invoiceNumber: row.invoice_number, status: row.status ?? "", invoiceType: row.invoice_type ?? "", issueDate: dayCell(row.issue_date), amount: textCell(row.amount_ex_gst) } }))),
+      invoices: entity(invoices.map((row) => ({ id: row.notion_id, fields: { invoiceNumber: row.invoice_number, status: row.status ?? "", invoiceType: row.invoice_type ?? "", issueDate: dayCell(row.issue_date), amount: textCell(row.amount_ex_gst), reminderSend: row.reminder_send ? "true" : "false", pmEmail: row.pm_email ?? "" } }))),
       warranties: entity(warranties.map((row) => ({ id: row.notion_id, fields: { warrantyNumber: row.warranty_number, status: row.status ?? "", aftercareStage: row.aftercare_stage ?? "", startDate: dayCell(row.start_date) } }))),
       documents: entity(documents.map((row) => ({ id: row.id, fields: { label: row.label, externalId: row.external_id ?? "", url: row.url ?? "" } }))),
       warrantiesDetail: [],
