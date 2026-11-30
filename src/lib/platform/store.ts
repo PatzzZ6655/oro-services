@@ -27,7 +27,7 @@ export async function applyPlatformSchema(query: Query, sql?: string): Promise<v
 }
 
 export async function applyShadowFieldSchema(query: Query, sql?: string): Promise<void> {
-  const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8");
+  const source = sql ?? `${readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8")}\n${readFileSync(join(process.cwd(), "db/migrations/007_platform_schedule_fields.sql"), "utf8")}`;
   for (const statement of sqlStatements(source)) await query(statement);
 }
 
@@ -55,17 +55,23 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
   await query(
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, priority, contact_state, property_id, customer_id,
-       scheduled_at, completed_at, departed_at, key_pickup_on, keys_returned, keys_returned_at, key_email_status,
-       neighbour_contacted, neighbour_contacted_at, rework, intro_email_status, address_url, total_cost_inc_gst, notion_created_at
+       scheduled_at, scheduled_end, google_calendar_event_id, scheduled_email_send, email_thread_id,
+       schedule_contact_name, schedule_contact_phone, schedule_recipient, completed_at, departed_at, key_pickup_on,
+       keys_returned, keys_returned_at, key_email_status, neighbour_contacted, neighbour_contacted_at, rework,
+       intro_email_status, address_url, total_cost_inc_gst, notion_created_at
      ) VALUES (
        $1, $2, $3, $4, $5, $6, $7, $8, $9,
-       $10, $11, $12, $13, $14, $15, $16,
-       $17, $18, $19, $20, $21, $22, $23
+       $10, $11, $12, $13, $14, $15, $16, $17, $18,
+       $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30
      )
      ON CONFLICT (notion_id) DO UPDATE SET
        business = EXCLUDED.business, title = EXCLUDED.title, description = EXCLUDED.description, status = EXCLUDED.status,
        priority = EXCLUDED.priority, contact_state = EXCLUDED.contact_state, property_id = EXCLUDED.property_id,
-       customer_id = EXCLUDED.customer_id, scheduled_at = EXCLUDED.scheduled_at, completed_at = EXCLUDED.completed_at,
+       customer_id = EXCLUDED.customer_id, scheduled_at = EXCLUDED.scheduled_at, scheduled_end = EXCLUDED.scheduled_end,
+       google_calendar_event_id = EXCLUDED.google_calendar_event_id, scheduled_email_send = EXCLUDED.scheduled_email_send,
+       email_thread_id = EXCLUDED.email_thread_id, schedule_contact_name = EXCLUDED.schedule_contact_name,
+       schedule_contact_phone = EXCLUDED.schedule_contact_phone, schedule_recipient = EXCLUDED.schedule_recipient,
+       completed_at = EXCLUDED.completed_at,
        departed_at = EXCLUDED.departed_at, key_pickup_on = EXCLUDED.key_pickup_on, keys_returned = EXCLUDED.keys_returned,
        keys_returned_at = EXCLUDED.keys_returned_at, key_email_status = EXCLUDED.key_email_status,
        neighbour_contacted = EXCLUDED.neighbour_contacted, neighbour_contacted_at = EXCLUDED.neighbour_contacted_at,
@@ -73,7 +79,9 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
        total_cost_inc_gst = EXCLUDED.total_cost_inc_gst, notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
     [
       row.notionId, row.business, row.title, empty(row.description), empty(row.status), empty(row.priority), row.contactState,
-      empty(row.propertyId), empty(row.customerId), empty(row.scheduledAt), empty(row.completedAt), empty(row.departedAt),
+      empty(row.propertyId), empty(row.customerId), empty(row.scheduledAt), empty(row.scheduledEnd), empty(row.googleCalendarEventId),
+      row.scheduledEmailSent, empty(row.emailThreadId), empty(row.scheduleContactName), empty(row.scheduleContactPhone),
+      empty(row.scheduleRecipient), empty(row.completedAt), empty(row.departedAt),
       day(row.keyPickupOn), row.keysReturned, empty(row.keysReturnedAt), empty(row.keyEmailStatus), empty(row.neighbourContacted),
       empty(row.neighbourContactedAt), row.rework, empty(row.introEmailStatus), empty(row.addressUrl), empty(row.totalCostIncGst), empty(row.createdAt),
     ],

@@ -101,6 +101,14 @@ export function dateStart(value: unknown): string {
   return typeof start === "string" ? start.trim() : "";
 }
 
+export function dateEnd(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const date = (value as { date?: unknown }).date;
+  if (!date || typeof date !== "object") return "";
+  const end = (date as { end?: unknown }).end;
+  return typeof end === "string" ? end.trim() : "";
+}
+
 /** A formula property comes back already computed. Date formulas use formula.date.start. */
 export function formulaDate(value: unknown): string {
   if (!value || typeof value !== "object") return "";
@@ -133,17 +141,33 @@ export function emailText(value: unknown): string {
   return typeof email === "string" ? email.trim() : "";
 }
 
+function rollupArray(value: unknown): unknown[] {
+  if (!value || typeof value !== "object") return [];
+  const rollup = (value as { rollup?: unknown }).rollup;
+  const array = rollup && typeof rollup === "object" ? (rollup as { array?: unknown }).array : undefined;
+  return Array.isArray(array) ? array : [];
+}
+
 /** First email on a Notion email property or a rollup of emails. */
 export function rollupEmail(value: unknown): string {
   const direct = emailText(value);
   if (direct.includes("@")) return direct;
   if (!value || typeof value !== "object") return "";
-  const rollup = (value as { rollup?: unknown }).rollup;
-  const array = rollup && typeof rollup === "object" ? (rollup as { array?: unknown }).array : undefined;
-  if (!Array.isArray(array)) return "";
+  const array = rollupArray(value);
   for (const item of array) {
     const email = emailText(item);
     if (email.includes("@")) return email;
+  }
+  return "";
+}
+
+/** First title, text, phone, or email on a property or its rollup. */
+export function rollupText(value: unknown): string {
+  const direct = plain(value) || phoneText(value) || emailText(value);
+  if (direct) return direct;
+  for (const item of rollupArray(value)) {
+    const text = plain(item) || phoneText(item) || emailText(item);
+    if (text) return text;
   }
   return "";
 }

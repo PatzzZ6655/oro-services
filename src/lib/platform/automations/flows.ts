@@ -1,5 +1,5 @@
 import { planActions } from "@/lib/platform/automations/actions";
-import type { FlowResult, PlannedAction } from "@/lib/platform/automations/types";
+import type { FlowResult, PlannedAction, ShadowAction } from "@/lib/platform/automations/types";
 
 export type InvoiceShadow = {
   id: string;
@@ -155,11 +155,142 @@ export function leaveActions(row: LeaveShadow): PlannedAction[] {
   ]);
 }
 
+export type ScheduleShadow = {
+  id: string;
+  business: "emoro" | "emporo";
+  address: string;
+  scheduledStart: string;
+  scheduledEnd: string;
+  contactName: string;
+  contactPhone: string;
+  priority: string;
+  recipient: string;
+  calendarEventId: string;
+  emailThreadId: string;
+  scheduleEmailSent: boolean;
+};
+
+const scheduleCalendars = {
+  emoro: "c_b4565175fe1c131942f0c08d05f4520023ca4a55886bf25f0a371754ba515ae0@group.calendar.google.com",
+  emporo: "c_07c83fe3717a456f6c0bcc881ed4f4583d4ece64faadf992026db9c5df28c10d@group.calendar.google.com",
+} as const;
+
+const scheduleFallbackRecipient = "zhuyubskl@gmail.com";
+
+export function addHours(start: string, hours: number): string {
+  const trimmed = start.trim();
+  const instant = Date.parse(trimmed);
+  if (!Number.isFinite(instant)) return trimmed;
+  const next = new Date(instant + hours * 3_600_000);
+  const zoned = /([+-]\d{2}:\d{2})$/.exec(trimmed);
+  if (!zoned) return next.toISOString();
+  const offset = zoned[1];
+  const sign = offset.startsWith("-") ? -1 : 1;
+  const [hour, minute] = offset.slice(1).split(":").map(Number);
+  const shifted = new Date(next.getTime() + sign * ((hour * 60) + minute) * 60_000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}T${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}:${pad(shifted.getUTCSeconds())}.000${offset}`;
+}
+
+export function scheduleEnd(row: Pick<ScheduleShadow, "scheduledStart" | "scheduledEnd">): string {
+  return row.scheduledEnd.trim() || addHours(row.scheduledStart, 1);
+}
+
+export function scheduleDescription(row: Pick<ScheduleShadow, "business" | "contactName" | "contactPhone" | "priority">): string {
+  const gap = row.business === "emoro" ? ": " : ":";
+  return `${row.contactName}${gap}${row.contactPhone}_${row.priority}`;
+}
+
+/** Legacy email only. A threaded job is left to the separate schedule-email scenarios. */
+export function scheduleEmailEligible(row: ScheduleShadow): boolean {
+  if (row.emailThreadId.trim()) return false;
+  if (row.business === "emoro" && row.scheduleEmailSent) return false;
+  return true;
+}
+
+export function scheduleEmailBody(row: ScheduleShadow, start: string, end: string): string {
+  if (row.business === "emoro") {
+    return `Confirmation: New Schedule Added to Emoro Building Calendar.\n\nStart Date/Time: ${start}\nEnd Date/Time: \n${end}`;
+  }
+  return `Confirmation: New Schedule Added to Emporo Plumbing Calendar. \n\nStart Date/Time:   \n${start}\nEnd Date/Time:   \n${end}`;
+}
+
+/** Make 5465627 (Emoro) and 7835663 (Emporo). Polls every 6 hours. Not replayed. */
+export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
+  const start = row.scheduledStart.trim();
+  if (!start) return [];
+  const end = scheduleEnd(row);
+  const address = row.address;
+  const description = scheduleDescription(row);
+  const calendar = scheduleCalendars[row.business];
+  if (row.calendarEventId.trim()) {
+    return planActions([
+      {
+        type: "calendar",
+        summary: "Would update the calendar event",
+        payload: {
+          action: "update",
+          calendar,
+          event: row.calendarEventId.trim(),
+          summary: `${address}_Schedule Updated`,
+          start,
+          end,
+          description,
+        },
+      },
+    ]);
+  }
+  const actions: ShadowAction[] = [
+    {
+      type: "calendar",
+      summary: "Would create the calendar event",
+      payload: {
+        action: "create",
+        calendar,
+        summary: `${address}_Schedule Created`,
+        start,
+        end,
+        description,
+        visibility: "default",
+        transparency: "opaque",
+      },
+    },
+  ];
+  if (scheduleEmailEligible(row)) {
+    const company = brand(row.business);
+    const subject = row.business === "emoro" ? `Job Scheduled_ ${address}_${company}` : `Job Scheduled_${address}_${company}`;
+    actions.push(
+      {
+        type: "email",
+        summary: `Schedule confirmation for ${address}`,
+        payload: {
+          to: row.recipient.trim() || scheduleFallbackRecipient,
+          bcc: inbox(row.business),
+          subject,
+          body: scheduleEmailBody(row, start, end),
+        },
+      },
+      {
+        type: "notion-mirror",
+        summary: "Would store the calendar event id",
+        payload: { page: row.id, field: "Google Calendar Event ID", value: "created event id" },
+      },
+      {
+        type: "notion-mirror",
+        summary: "Would tick scheduled email send",
+        payload: { page: row.id, field: "Scheduled Email Send", value: "true" },
+      },
+    );
+  }
+  return planActions(actions);
+}
+
 export function runShadow(input: {
   asOf: string;
   invoices: readonly InvoiceShadow[];
   intros: readonly IntroShadow[];
   leaves: readonly LeaveShadow[];
+  schedules?: readonly ScheduleShadow[];
 }): FlowResult[] {
   const results: FlowResult[] = [];
   for (const row of input.invoices) {
@@ -170,6 +301,9 @@ export function runShadow(input: {
   }
   for (const row of input.leaves) {
     results.push({ id: row.id, flow: "leave-completion-decision", actions: leaveActions(row), errors: [] });
+  }
+  for (const row of input.schedules ?? []) {
+    results.push({ id: row.id, flow: "schedule-calendar", actions: scheduleActions(row), errors: [] });
   }
   return results;
 }

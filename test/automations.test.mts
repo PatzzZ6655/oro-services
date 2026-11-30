@@ -4,8 +4,8 @@ import test from "node:test";
 import { newDb } from "pg-mem";
 import type { Query } from "@/lib/jobs/queries";
 import { planAction } from "@/lib/platform/automations/actions";
-import { compareInvoice, compareLeave } from "@/lib/platform/automations/compare";
-import { introActions, leaveActions, overdueActions, overdueEligible, reminderBody, reminderDate } from "@/lib/platform/automations/flows";
+import { compareInvoice, compareLeave, compareSchedule } from "@/lib/platform/automations/compare";
+import { introActions, leaveActions, overdueActions, overdueEligible, reminderBody, reminderDate, scheduleActions, scheduleEmailBody, type ScheduleShadow } from "@/lib/platform/automations/flows";
 import { sampleInvoices, sampleReport, testEmail, testPhone } from "@/lib/platform/automations/sample";
 import { applyAutomationSchema, rememberedBranch, saveShadowRun } from "@/lib/platform/automations/store";
 import { assertShadowBranch, hookPrefix, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -43,7 +43,7 @@ test("the three shadow flows match the sample and refuse the production branch",
   const intro = introActions({ id: "job", business: "emoro", address: "1 Test Street", brand: "Emoro Building", status: "queued", description: "Leaking tap", tenantEmail: testEmail, tenantName: "Test" });
   assert.match(intro[0]?.payload.subject ?? "", /Repair Request At 1 Test Street/);
   const report = sampleReport();
-  assert.equal(report.compare.filter((row) => row.match).length, 5);
+  assert.equal(report.compare.filter((row) => row.match).length, 6);
   assert.equal(report.compare.filter((row) => !row.match).length, 2);
   assert.equal(compareInvoice(sampleInvoices[0]!, "2026-11-30").match, false);
   assert.throws(() => assertShadowBranch(productionBranchId), /production/);
@@ -104,6 +104,51 @@ test("leave mirrors the Make job write and does not draft an invoice", () => {
   assert.match(fields, /ADD COLUMN IF NOT EXISTS intro_email_status/);
   assert.equal(fields.includes("DROP"), false);
   assert.equal(fields.includes("UPDATE"), false);
+});
+
+function booked(overrides: Partial<ScheduleShadow> = {}): ScheduleShadow {
+  return {
+    id: "job",
+    business: "emoro",
+    address: "1 Test Street",
+    scheduledStart: "2026-12-01T09:00:00.000+11:00",
+    scheduledEnd: "2026-12-01T10:30:00.000+11:00",
+    contactName: "Test Tenant",
+    contactPhone: testPhone,
+    priority: "High",
+    recipient: testEmail,
+    calendarEventId: "",
+    emailThreadId: "",
+    scheduleEmailSent: false,
+    ...overrides,
+  };
+}
+
+test("a schedule creates the calendar event and the legacy email only once", () => {
+  const created = scheduleActions(booked());
+  assert.equal(created[0]?.executed, false);
+  assert.equal(created[0]?.payload.summary, "1 Test Street_Schedule Created");
+  assert.equal(created[0]?.payload.end, "2026-12-01T10:30:00.000+11:00");
+  assert.equal(created[0]?.payload.description, `Test Tenant: ${testPhone}_High`);
+  assert.equal(created[1]?.payload.to, testEmail);
+  assert.equal(created[1]?.payload.bcc, "info.emoro@orosvc.com");
+  assert.equal(created[1]?.payload.subject, "Job Scheduled_ 1 Test Street_Emoro Building");
+  assert.equal(created[1]?.payload.body, scheduleEmailBody(booked(), booked().scheduledStart, booked().scheduledEnd));
+  assert.equal(created.some((action) => action.type === "sms-draft"), false);
+  const stored = scheduleActions(booked({ calendarEventId: "event-1", scheduleEmailSent: true }));
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0]?.payload.summary, "1 Test Street_Schedule Updated");
+  assert.equal(compareSchedule(booked({ calendarEventId: "event-1", scheduleEmailSent: true })).match, true);
+  assert.equal(compareSchedule(booked()).match, false);
+  const threaded = scheduleActions(booked({ emailThreadId: "thread-1" }));
+  assert.equal(threaded.some((action) => action.type === "email"), false);
+  const plumbing = scheduleActions(booked({ business: "emporo", scheduleEmailSent: true, calendarEventId: "" }));
+  assert.equal(plumbing.some((action) => action.type === "email"), true);
+  assert.equal(plumbing.find((action) => action.type === "email")?.payload.subject, "Job Scheduled_1 Test Street_Emporo Plumbing");
+  assert.match(plumbing.find((action) => action.type === "email")?.payload.body ?? "", /Emporo Plumbing Calendar\. \n\nStart Date\/Time:   \n/);
+  assert.equal(plumbing[0]?.payload.description, `Test Tenant:${testPhone}_High`);
+  const open = scheduleActions(booked({ scheduledEnd: "" }));
+  assert.equal(open[0]?.payload.end, "2026-12-01T10:00:00.000+11:00");
 });
 
 test("a shadow run can be stored on the test branch shape", async () => {

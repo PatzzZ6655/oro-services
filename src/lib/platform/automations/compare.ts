@@ -1,4 +1,4 @@
-import { introActions, leaveActions, overdueActions, overdueEligible, reminderBeforeNow, reminderDate, type IntroShadow, type InvoiceShadow, type LeaveShadow } from "@/lib/platform/automations/flows";
+import { introActions, leaveActions, overdueActions, overdueEligible, reminderBeforeNow, reminderDate, scheduleActions, type IntroShadow, type InvoiceShadow, type LeaveShadow, type ScheduleShadow } from "@/lib/platform/automations/flows";
 import type { CompareRow, PlannedAction } from "@/lib/platform/automations/types";
 
 function did(actions: readonly PlannedAction[], type: PlannedAction["type"]): boolean {
@@ -47,7 +47,28 @@ export function compareLeave(row: LeaveShadow): CompareRow {
     const match = observed === "Mark as Job Finish" && !draft;
     return { id: row.id, flow: "leave-completion-decision", engine: "would mark the job finish and set Completed At", observed: observed || "blank", match, reason: match ? "Completion matches." : "Shadow would mark the job Mark as Job Finish and set Completed At. It does not draft a tax invoice." };
   }
-  const finishesJob = actions.some((action) => action.payload.field === "Status");
+  const finishesJob = actions.some((action) => action.payload.field === "Status" && action.payload.value === "Mark as Job Finish");
   const match = !finishesJob && !draft && observed !== "Mark as Job Finish";
   return { id: row.id, flow: "leave-completion-decision", engine: "would mark the visit return visit needed", observed: observed || "blank", match, reason: match ? "A return visit leaves the job status unchanged." : "A return visit should not mark the job finish." };
+}
+
+export function compareSchedule(row: ScheduleShadow): CompareRow {
+  const actions = scheduleActions(row);
+  const updates = actions.some((action) => action.type === "calendar" && action.payload.action === "update");
+  const creates = actions.some((action) => action.type === "calendar" && action.payload.action === "create");
+  const emails = did(actions, "email");
+  const hasEvent = Boolean(row.calendarEventId.trim());
+  if (!row.scheduledStart.trim()) {
+    return { id: row.id, flow: "schedule-calendar", engine: "would do nothing", observed: "no scheduled date", match: !creates && !updates && !emails, reason: "No scheduled date, so neither side acts." };
+  }
+  if (hasEvent && updates && !emails) {
+    return { id: row.id, flow: "schedule-calendar", engine: "would update the calendar event", observed: "calendar event id stored", match: true, reason: "Make stored the event. The engine would update it and would not send the legacy email again." };
+  }
+  if (!hasEvent && creates && emails && !row.scheduleEmailSent) {
+    return { id: row.id, flow: "schedule-calendar", engine: "would create the event and email", observed: "no calendar event id", match: false, reason: "The engine would create the event, send the legacy email, and store the id. Notion has no event id." };
+  }
+  if (!hasEvent && creates && !emails) {
+    return { id: row.id, flow: "schedule-calendar", engine: "would create the event without the legacy email", observed: row.emailThreadId.trim() ? "email thread stored" : "scheduled email already ticked", match: true, reason: "Like Make, the legacy email is skipped and the event id is not stored. Google itself was not read." };
+  }
+  return { id: row.id, flow: "schedule-calendar", engine: creates ? "would create the event and email" : "would update the calendar event", observed: hasEvent ? "calendar event id stored" : "no calendar event id", match: false, reason: "The stored event id and send flag do not match the shadow decision." };
 }
