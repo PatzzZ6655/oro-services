@@ -93,6 +93,35 @@ export function introBody(preview: IntroPreview, name: string): string {
   ].join("\n");
 }
 
+const emailShape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** A single address, or null when it is blank or not an email. */
+export function introEmailAddress(value: string): string | null {
+  const email = value.replace(/[\u0000-\u001F]+/g, "").trim().slice(0, 120);
+  if (!email || /\s/.test(email) || !emailShape.test(email)) return null;
+  return email;
+}
+
+export type IntroDraftField = "subject" | "recipients" | "extra" | "body";
+
+export type IntroDraftIssue = { field: IntroDraftField; message: string };
+
+/** First problem with an edited intro. The default wording is not involved. */
+export function introDraftIssue(input: {
+  subject: string;
+  body: string;
+  checked: Array<{ email: string }>;
+  extra: string;
+}): IntroDraftIssue | null {
+  if (!input.subject.trim()) return { field: "subject", message: "Enter a subject." };
+  const extra = input.extra.trim();
+  if (extra && !introEmailAddress(extra)) return { field: "extra", message: "That email is not valid." };
+  const chosen = input.checked.some((row) => introEmailAddress(row.email));
+  if (!chosen && !extra) return { field: "recipients", message: "Choose at least one email." };
+  if (!input.body.trim()) return { field: "body", message: "Enter the email." };
+  return null;
+}
+
 export function introStatusText(status: string, message: string): string {
   if (status === "sent") return "Sent.";
   if (status === "queued") {

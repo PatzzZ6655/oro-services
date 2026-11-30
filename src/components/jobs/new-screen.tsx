@@ -38,7 +38,8 @@ import {
   tenantsFromTyped,
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
-import { introBody, introCcPayload, introStatusText, introSubject, introTenantLine, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { IntroEmailForm } from "@/components/jobs/intro-email-form";
+import { introBody, introCcPayload, introDraftIssue, introEmailAddress, introStatusText, introSubject, type IntroDraftIssue, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
@@ -212,6 +213,8 @@ export function NewJobScreen() {
   const [introPhase, setIntroPhase] = useState<"preview" | "status" | "sms" | "done">("preview");
   const [introStatus, setIntroStatus] = useState<{ status: string; message: string; error: string } | null>(null);
   const [introBusy, setIntroBusy] = useState<"send" | "skip" | null>(null);
+  const [introEdit, setIntroEdit] = useState<{ key: string; subject: string; body: string; picked: boolean[]; extra: string } | null>(null);
+  const [introIssue, setIntroIssue] = useState<IntroDraftIssue | null>(null);
   const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
   const router = useRouter();
@@ -502,6 +505,27 @@ export function NewJobScreen() {
       name: row.name,
       email: row.email,
     }));
+    const named = people.find((row) => row.name.trim())?.name ?? "";
+    const defaults = {
+      key: `${result.jobId}|${result.address}|${people.length}`,
+      subject: introSubject(result.address, businessLabel(business)),
+      body: introBody({ business, brand: businessLabel(business), address: result.address, pmAgency: result.pmAgency, desc: result.desc, tenants: people }, named),
+      picked: people.map(() => true),
+      extra: "",
+    };
+    const draft = introEdit?.key === defaults.key ? introEdit : defaults;
+    const chosen = people.filter((_, index) => draft.picked[index] !== false);
+    const extra = introEmailAddress(draft.extra);
+    if (action === "send") {
+      const issue = introDraftIssue({ subject: draft.subject, body: draft.body, checked: chosen, extra: draft.extra });
+      if (issue) {
+        setIntroIssue(issue);
+        pending.current = false;
+        setIntroBusy(null);
+        return;
+      }
+    }
+    const recipients = extra ? [...chosen, { name: "", email: extra }] : chosen;
     try {
       const outcome = await postJobs<{ status: string; message: string; error: string }>("/jobs/api/new/intro", {
         action,
@@ -510,8 +534,9 @@ export function NewJobScreen() {
         desc: result.desc,
         address: result.address,
         pmAgency: result.pmAgency,
-        tenants: people,
+        tenants: action === "send" ? recipients : people,
         ...introCcPayload(ccPm, result.pmEmail),
+        ...(action === "send" ? { subject: draft.subject, body: draft.body } : {}),
       });
       clearStoredNewJobDraft();
       clearStoredNewJobIntro();
@@ -584,6 +609,15 @@ export function NewJobScreen() {
     const named = people.find((row) => row.name.trim())?.name ?? "";
     const pmInbox = result.pmEmail.trim();
     const canCcPm = pmInbox.includes("@") && !/\s/.test(pmInbox);
+    const introKey = `${result.jobId}|${result.address}|${people.length}`;
+    const defaults = {
+      key: introKey,
+      subject: introSubject(preview.address, preview.brand),
+      body: introBody(preview, named),
+      picked: people.map(() => true),
+      extra: "",
+    };
+    const editing = introEdit?.key === introKey ? introEdit : defaults;
     if (introPhase === "status" && introStatus) {
       return (
         <KeepPage>
@@ -609,30 +643,32 @@ export function NewJobScreen() {
     return (
       <KeepPage>
       <Screen title="Intro email" back={<BackLink href="/jobs" />}>
-        <p className="text-lg font-semibold">{introSubject(preview.address, preview.brand)}</p>
-        <ul className="space-y-2 text-base">
-          {people.map((row, index) => (
-            <li key={`${row.email}-${index}`}>{introTenantLine(row)}</li>
-          ))}
-        </ul>
-        <pre className="whitespace-pre-wrap rounded-2xl border border-black p-4 text-base">{introBody(preview, named)}</pre>
         <ErrorBanner message={error} />
-        <label className={`flex min-h-14 items-center gap-3 text-base ${canCcPm ? "" : "text-neutral-500"}`}>
-          <input
-            type="checkbox"
-            className="h-6 w-6 accent-black"
-            checked={canCcPm && ccPm}
-            disabled={!canCcPm || introBusy !== null}
-            onChange={(event) => setCcPm(event.target.checked)}
-          />
-          {canCcPm ? `CC property manager (${pmInbox})` : "CC property manager"}
-        </label>
-        <JobsButton type="button" onClick={() => finishIntro("send")} disabled={introBusy !== null}>
-          {introBusy === "send" ? "Sending" : "Send"}
-        </JobsButton>
-        <JobsButton type="button" variant="outline" onClick={() => finishIntro("skip")} disabled={introBusy !== null}>
-          {introBusy === "skip" ? "Skipping" : "Skip"}
-        </JobsButton>
+        <IntroEmailForm
+          subject={editing.subject}
+          body={editing.body}
+          people={people}
+          picked={editing.picked}
+          extra={editing.extra}
+          issue={introIssue}
+          busy={introBusy}
+          canCcPm={canCcPm}
+          ccPm={ccPm}
+          pmInbox={pmInbox}
+          onSubject={(value) => { setIntroEdit({ ...editing, subject: value }); setIntroIssue(null); }}
+          onBody={(value) => { setIntroEdit({ ...editing, body: value }); setIntroIssue(null); }}
+          onPicked={(index, on) => {
+            const next = people.map((_, item) => editing.picked[item] !== false);
+            next[index] = on;
+            setIntroEdit({ ...editing, picked: next });
+            setIntroIssue(null);
+          }}
+          onExtra={(value) => { setIntroEdit({ ...editing, extra: value }); setIntroIssue(null); }}
+          onCc={setCcPm}
+          onReset={() => { setIntroEdit(defaults); setIntroIssue(null); }}
+          onSend={() => finishIntro("send")}
+          onSkip={() => finishIntro("skip")}
+        />
       </Screen>
       </KeepPage>
     );
