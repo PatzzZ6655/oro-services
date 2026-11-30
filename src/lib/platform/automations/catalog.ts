@@ -50,10 +50,27 @@ export const automations: readonly AutomationCard[] = [
       "outcome return: set the open visit to Return visit needed. The job status stays as it is.",
     ],
   },
+  {
+    id: "schedule-calendar",
+    name: "Scheduled reminder and calendar",
+    makeScenarioId: "5465627 / 7835663",
+    schedule: "Every 6 hours when a job is updated",
+    hookPrefix: "none",
+    why: "It would create or update a calendar event and, on the first legacy send, email the property manager. Nothing is sent.",
+    mapping: [
+      "A scheduled date is required. The split uses Google Calendar Event ID, not the calendar search.",
+      "No event id: create {address}_Schedule Created. End is the scheduled end, or the start plus one hour.",
+      "Event id stored: update {address}_Schedule Updated. No legacy email.",
+      "Location is the full address. The description adds maps, job contacts, the work text, priority, Depart, Leave, Photos, and the Notion job. That is richer than Make.",
+      "Emoro is calendar colour 6 (Tangerine). Emporo is colour 9 (Blueberry). A popup reminder is 60 minutes before the start.",
+      "A signed site hook can plan the same job when Scheduled Date changes. It does not call Notion, Google, or Make.",
+      "Legacy email only when there is no Email Thread ID. Emoro also requires Scheduled Email Send to be clear.",
+      "That email goes to the PM or customer email, then stores the event id and ticks Scheduled Email Send.",
+    ],
+  },
 ];
 
 export const laterFlows = [
-  "Job scheduled reminder and calendar update. It writes a calendar event, so it stays later.",
   "Tax invoice button scenarios. They copy a Google Doc.",
   "Moving the invoice PDF into the job folder.",
   "Aftercare reminder email.",

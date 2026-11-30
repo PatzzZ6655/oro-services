@@ -7,7 +7,8 @@ import { assertShadowBranch } from "@/lib/platform/automations/types";
 export async function applyAutomationSchema(query: Query, sql?: string): Promise<void> {
   const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/005_platform_automations.sql"), "utf8");
   const fields = readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8");
-  for (const statement of [...sqlStatements(source), ...sqlStatements(fields)]) await query(statement);
+  const schedule = readFileSync(join(process.cwd(), "db/migrations/007_platform_schedule_fields.sql"), "utf8");
+  for (const statement of [...sqlStatements(source), ...sqlStatements(fields), ...sqlStatements(schedule)]) await query(statement);
 }
 
 export async function saveShadowRun(query: Query, branchId: string, run: { id: string; automationId: string; inputs: string; actions: string; payloads: string; errors: string; compareReport: string }): Promise<void> {

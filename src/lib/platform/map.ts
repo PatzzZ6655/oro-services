@@ -6,9 +6,11 @@ import {
   checked,
   createdAt,
   dataStatus,
+  dateEnd,
   dateStart,
   emailText,
   rollupEmail,
+  rollupText,
   formulaDate,
   firstValue,
   jobContactState,
@@ -48,6 +50,13 @@ export type MappedJob = {
   propertyId: string;
   customerId: string;
   scheduledAt: string;
+  scheduledEnd: string;
+  googleCalendarEventId: string;
+  scheduledEmailSent: boolean;
+  emailThreadId: string;
+  scheduleContactName: string;
+  scheduleContactPhone: string;
+  scheduleRecipient: string;
   completedAt: string;
   departedAt: string;
   keyPickupOn: string;
@@ -197,6 +206,13 @@ export function mapJob(business: Business, page: NotionPage, people: readonly Pi
     propertyId: relationIds(firstValue(properties, jobPropertyNames))[0] ?? "",
     customerId: relationIds(properties.Customer)[0] ?? "",
     scheduledAt: dateStart(properties["Scheduled Date"]),
+    scheduledEnd: dateEnd(properties["Scheduled Date"]),
+    googleCalendarEventId: plain(properties["Google Calendar Event ID"]),
+    scheduledEmailSent: checked(properties["Scheduled Email Send"]),
+    emailThreadId: plain(properties["Email Thread ID"]),
+    scheduleContactName: rollupText(properties["Contacts Name (Rollup)"]) || rollupText(properties["Tenant Name (rollup)"]) || rollupText(properties["Contacts Rollup"]),
+    scheduleContactPhone: rollupText(properties["Contact Phone"]),
+    scheduleRecipient: rollupEmail(properties["PM Email (rollup)"]) || rollupEmail(properties["Customer Email"]),
     completedAt: dateStart(properties["Completed At"]),
     departedAt: dateStart(properties["Departed At"]),
     keyPickupOn: day(dateStart(properties["Key Pickup Date"])),

@@ -1,5 +1,5 @@
-import { compareIntro, compareInvoice, compareLeave } from "@/lib/platform/automations/compare";
-import { runShadow, type IntroShadow, type InvoiceShadow, type LeaveShadow } from "@/lib/platform/automations/flows";
+import { compareIntro, compareInvoice, compareLeave, compareSchedule } from "@/lib/platform/automations/compare";
+import { runShadow, type IntroShadow, type InvoiceShadow, type LeaveShadow, type ScheduleShadow } from "@/lib/platform/automations/flows";
 import type { CompareRow, FlowResult } from "@/lib/platform/automations/types";
 
 export const testEmail = "test@orosvc.com";
@@ -22,13 +22,33 @@ export const sampleLeaves: LeaveShadow[] = [
   { id: "job-return", business: "emporo", address: "2 Test Street", outcome: "return", rework: false, observedStatus: "In Progress" },
 ];
 
+export const sampleSchedules: ScheduleShadow[] = [
+  {
+    id: "job-booked",
+    business: "emoro",
+    address: "1 Test Street",
+    scheduledStart: "2026-12-01T09:00:00.000+11:00",
+    scheduledEnd: "",
+    contactName: "Test Tenant",
+    contactPhone: testPhone,
+    tenants: [{ name: "Test Tenant", phone: testPhone }],
+    jobDescription: "Leaking tap",
+    priority: "High",
+    recipient: testEmail,
+    calendarEventId: "event-1",
+    emailThreadId: "",
+    scheduleEmailSent: true,
+  },
+];
+
 export function sampleReport(asOf = sampleAsOf): { results: FlowResult[]; compare: CompareRow[] } {
-  const results = runShadow({ asOf, invoices: sampleInvoices, intros: sampleIntros, leaves: sampleLeaves });
+  const results = runShadow({ asOf, invoices: sampleInvoices, intros: sampleIntros, leaves: sampleLeaves, schedules: sampleSchedules });
   const compare = [
     ...sampleInvoices.map((row) => compareInvoice(row, asOf)),
     compareIntro(sampleIntros[0]!, "queued"),
     compareIntro(sampleIntros[1]!, "sent"),
     ...sampleLeaves.map((row) => compareLeave(row)),
+    ...sampleSchedules.map((row) => compareSchedule(row)),
   ];
   return { results, compare };
 }
