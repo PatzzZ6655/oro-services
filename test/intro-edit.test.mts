@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { introBody, introBookedBody, introBookedSubject, introBookedWhen, introDraftIssue, introSubject } from "@/lib/jobs-app/intro-email";
+import { readFileSync } from "node:fs";
+import { introBody, introBookedBody, introBookedSubject, introBookedWhen, introDraftIssue, introEmailWasSent, introSubject } from "@/lib/jobs-app/intro-email";
+import { parseNewJobDraft, rewindIntroToCheck } from "@/lib/jobs-app/new-job-draft";
 
 const preview = {
   business: "emoro" as const,
@@ -86,4 +88,32 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("back from the intro step returns to check job and does not unsend", () => {
+  const draft = rewindIntroToCheck({
+    business: "emoro",
+    address: "1 Test Street",
+    pmAgency: "Test Agency",
+    description: "TEST leak",
+    notes: "",
+    workOrderNumber: "WO-1",
+    voucher: "",
+    tenants: [{ name: "Test Tenant", phone: "0430016655", email: "test.tenant@example.com" }],
+  });
+  assert.equal(draft.step, "check");
+  assert.equal(draft.phone, "0430016655");
+  assert.equal(parseNewJobDraft(JSON.stringify(draft))?.step, "check");
+  assert.equal(JSON.stringify(draft).includes("Intro Email"), false);
+  assert.equal(introEmailWasSent("sent"), true);
+  assert.equal(introEmailWasSent("queued"), true);
+  assert.equal(introEmailWasSent("alreadySent"), true);
+  assert.equal(introEmailWasSent("skipped"), false);
+  const screen = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
+  assert.match(screen, /Back to previous step/);
+  assert.match(screen, /clearStoredNewJobIntro\(\)/);
+  assert.match(screen, /writeStoredNewJobDraft\(draft\)/);
+  assert.match(screen, /will not unsend it/);
+  assert.equal(screen.includes("Redo this step"), false);
+  assert.equal(screen.includes("重做"), false);
 });

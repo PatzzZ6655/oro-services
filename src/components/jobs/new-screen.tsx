@@ -19,6 +19,7 @@ import {
   parseNewJobIntroHold,
   parseReadSnapshot,
   readNewJobSnapshot,
+  rewindIntroToCheck,
   writeStoredNewJobDraft,
   writeStoredNewJobIntro,
   type NewJobDraft,
@@ -39,7 +40,7 @@ import {
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
-import { introCcPayload, introDraftIssue, introEmailAddress, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
@@ -226,6 +227,7 @@ export function NewJobScreen() {
   const [introTemplate, setIntroTemplate] = useState<IntroTemplate>("default");
   const [introScheduled, setIntroScheduled] = useState("");
   const [introSwitch, setIntroSwitch] = useState<IntroTemplate | null>(null);
+  const [rewindAsk, setRewindAsk] = useState(false);
   const [introIssue, setIntroIssue] = useState<IntroDraftIssue | null>(null);
   const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
@@ -580,6 +582,53 @@ export function NewJobScreen() {
     }
   }
 
+  function commitRewind() {
+    if (!result || !isBusiness(business)) return;
+    const rows = (result.tenants.length > 0 ? result.tenants : tenants).map((row) => ({
+      name: row.name,
+      phone: "phone" in row ? row.phone : "",
+      email: row.email,
+    }));
+    const draft = rewindIntroToCheck({
+      business,
+      address: result.address || address,
+      pmAgency: result.pmAgency || pmAgency,
+      description: result.description || result.desc || description,
+      notes,
+      workOrderNumber: result.workOrderNumber || workOrderNumber,
+      voucher,
+      tenants: rows,
+    });
+    clearStoredNewJobIntro();
+    writeStoredNewJobDraft(draft);
+    draftCache.current = `draft\n${JSON.stringify(draft)}`;
+    setAddress(draft.address);
+    setPmAgency(draft.pmAgency);
+    setDescription(draft.description);
+    setNotes(draft.notes);
+    setWorkOrderNumber(draft.workOrderNumber);
+    setVoucher(draft.voucher);
+    setTenants(draft.tenants);
+    setTenantName(draft.tenantName);
+    setPhone(draft.phone);
+    setResult(null);
+    setIntroPhase("preview");
+    setIntroEdit(null);
+    setIntroTemplate("default");
+    setIntroSwitch(null);
+    setIntroIssue(null);
+    setRewindAsk(false);
+    setStep("check");
+  }
+
+  function requestRewind() {
+    if (introEmailWasSent(introStatus?.status ?? "")) {
+      setRewindAsk(true);
+      return;
+    }
+    commitRewind();
+  }
+
   if (!hydrated) {
     return (
       <KeepPage>
@@ -593,7 +642,27 @@ export function NewJobScreen() {
   if (result && isBusiness(business) && introPhase === "sms") {
     return (
       <KeepPage>
-        <Screen title="Contacting tenant" back={<BackLink href="/jobs" />}>
+        <Screen
+          title="Contacting tenant"
+          back={
+            <button type="button" onClick={requestRewind} className="min-h-11 text-base font-semibold underline">
+              Back
+            </button>
+          }
+        >
+          {rewindAsk ? (
+            <div className="rounded-2xl border border-black p-4">
+              <p className="text-base">This email was already sent or queued. Going back will not unsend it.</p>
+              <div className="mt-3 flex flex-col gap-2">
+                <JobsButton type="button" onClick={commitRewind}>
+                  Back to previous step
+                </JobsButton>
+                <JobsButton type="button" variant="outline" onClick={() => setRewindAsk(false)}>
+                  Stay here
+                </JobsButton>
+              </div>
+            </div>
+          ) : null}
           {introStatus ? <p className="text-lg font-semibold">{introStatusText(introStatus.status, introStatus.message)}</p> : null}
           <SmsPicker
             jobId={result.jobId}
@@ -663,7 +732,31 @@ export function NewJobScreen() {
     }
     return (
       <KeepPage>
-      <Screen title="Intro email" back={<BackLink href="/jobs" />}>
+      <Screen
+        title="Intro email"
+        back={
+          <button type="button" onClick={requestRewind} className="min-h-11 text-base font-semibold underline">
+            Back
+          </button>
+        }
+      >
+        {rewindAsk ? (
+          <div className="rounded-2xl border border-black p-4">
+            <p className="text-base">This email was already sent or queued. Going back will not unsend it.</p>
+            <div className="mt-3 flex flex-col gap-2">
+              <JobsButton type="button" onClick={commitRewind}>
+                Back to previous step
+              </JobsButton>
+              <JobsButton type="button" variant="outline" onClick={() => setRewindAsk(false)}>
+                Stay here
+              </JobsButton>
+            </div>
+          </div>
+        ) : (
+          <JobsButton type="button" variant="text" onClick={requestRewind}>
+            Back to previous step
+          </JobsButton>
+        )}
         <ErrorBanner message={error} />
         <IntroEmailForm
           subject={editing.subject}

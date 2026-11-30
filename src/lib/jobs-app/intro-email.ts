@@ -192,6 +192,11 @@ export function introDraftIssue(input: {
   return null;
 }
 
+/** The intro email left this phone. Rewinding must not pretend it was unsent. */
+export function introEmailWasSent(status: string): boolean {
+  return status === "sent" || status === "queued" || status === "alreadySent";
+}
+
 export function introStatusText(status: string, message: string): string {
   if (status === "sent") return "Sent.";
   if (status === "queued") {
