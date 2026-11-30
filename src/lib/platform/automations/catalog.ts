@@ -71,7 +71,6 @@ export const automations: readonly AutomationCard[] = [
 ];
 
 export const laterFlows = [
-  "Tax invoice button scenarios. They copy a Google Doc.",
   "Moving the invoice PDF into the job folder.",
   "Aftercare reminder email.",
   "Depart and new-job webhooks last, because they create records.",

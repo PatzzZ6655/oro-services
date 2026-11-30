@@ -45,6 +45,9 @@ async function Hub() {
           <Link href="/internal/platform/automations" className="text-sm font-semibold text-brand-navy underline">
             Automations
           </Link>
+          <Link href="/internal/platform/invoices" className="text-sm font-semibold text-brand-navy underline">
+            Tax invoices
+          </Link>
         </div>
       </div>
       {showFieldJobs(user.email) ? <FieldJobTiles /> : null}
