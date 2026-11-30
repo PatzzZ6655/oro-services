@@ -48,6 +48,9 @@ async function Hub() {
           <Link href="/internal/platform/invoices" className="text-sm font-semibold text-brand-navy underline">
             Tax invoices
           </Link>
+          <Link href="/internal/platform/schedule" className="text-sm font-semibold text-brand-navy underline">
+            Schedule
+          </Link>
           <Link href="/internal/platform/contacts" className="text-sm font-semibold text-brand-navy underline">
             Contacts
           </Link>
