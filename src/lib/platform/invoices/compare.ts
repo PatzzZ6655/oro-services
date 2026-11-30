@@ -25,6 +25,28 @@ function hasWholeNumber(haystack: string, printed: string): boolean {
   return new RegExp(`(?:^|[^A-Z0-9_])${escaped}(?![A-Z0-9_])`).test(haystack);
 }
 
+const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Docs print the due day as 2026-12-01, 1/12/2026, or 1 December 2026. */
+function dueAppears(text: string, iso: string): boolean {
+  if (text.includes(iso)) return true;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const long = monthNames[month - 1] ?? "";
+  const short = shortMonths[month - 1] ?? "";
+  const forms = [
+    `${day}/${month}/${year}`,
+    `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`,
+    `${day} ${long} ${year}`,
+    `${day} ${short} ${year}`,
+  ];
+  return forms.some((form) => text.includes(form));
+}
+
 function hasAmount(text: string, amount: string): boolean {
   const [whole, frac] = amount.split(".");
   const withComma = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${frac}`;
@@ -50,7 +72,7 @@ export function compareTaxInvoice(source: InvoiceSource, doc: RealDoc, options?:
   const mismatches: string[] = [];
   if (!hasWholeNumber(haystack, printed)) mismatches.push("invoice number");
   const due = invoiceDueDate(source.issueDate, options?.due ?? "current");
-  if (!due || !doc.docText.includes(due)) mismatches.push("due date");
+  if (!due || !dueAppears(doc.docText, due)) mismatches.push("due date");
   const money = deriveMoney(source.amountExGst);
   if (!money || !hasAmount(doc.docText, money.ex)) mismatches.push("amount");
   if (source.customerName.trim() && !doc.docText.includes(source.customerName.trim())) mismatches.push("customer");

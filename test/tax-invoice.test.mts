@@ -90,6 +90,7 @@ test("compare reads the doc, treats an empty amount as missing, and keeps data e
   assert.equal(compareTaxInvoice(source, doc).match, true);
   assert.equal(compareTaxInvoice({ ...source, amountExGst: "" }, doc).status, "missing");
   assert.equal(compareTaxInvoice(source, { ...doc, docText: doc.docText.replace("2026-12-01", "2026-12-16") }, { due: "historical" }).match, true);
+  assert.equal(compareTaxInvoice(source, { ...doc, docText: doc.docText.replace("2026-12-01", "1 December 2026") }).match, true);
   assert.equal(compareTaxInvoice(source, { ...doc, docText: doc.docText.replace("2026-12-01", "2026-12-16") }).mismatches.includes("due date"), true);
   assert.equal(compareTaxInvoice({ ...source, kind: "final" }, { ...doc, docName: "EMB_INV_0038_F_F", docText: "EMB_INV_0038_F_F Test Client 1 Test Street 1000.00 2026-12-01" }).mismatches.includes("invoice number"), true);
   assert.equal(compareTaxInvoice({ ...source, invoiceId: "Invoice" }, doc).status, "exception");
@@ -101,7 +102,7 @@ test("compare reads the doc, treats an empty amount as missing, and keeps data e
 
 test("each company has its own counter, a job keeps one base, and a used number is refused", () => {
   assert.deepEqual(sequenceSeeds, { emoro: 170, emporo: 138 });
-  assert.match(creditNumberPending, /waiting on Pat/);
+  assert.match(creditNumberPending, /EMB_CN_0001/);
   const first = issueInvoice(emptyLedger(), { business: "emoro", jobId: "job-1", amount: "1000.00", ...who, why: "First" });
   assert.equal(first.ok, true);
   if (!first.ok) return;
