@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { automations } from "@/lib/platform/automations/catalog";
-import { assertShadowBranch, testBranchId } from "@/lib/platform/automations/types";
+import { assertShadowBranch } from "@/lib/platform/automations/types";
 
 export async function applyAutomationSchema(query: Query, sql?: string): Promise<void> {
   const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/005_platform_automations.sql"), "utf8");
@@ -26,8 +26,7 @@ export async function saveShadowRun(query: Query, branchId: string, run: { id: s
   );
 }
 
-export function rememberedBranch(branchId: string | null, connectionUrl = ""): string {
-  if (branchId) return branchId;
-  if (connectionUrl.includes(testBranchId)) return testBranchId;
-  return "";
+/** The branch id comes from SELECT neon.branch_id(), not from the connection URL. */
+export function rememberedBranch(branchId: string | null): string {
+  return typeof branchId === "string" ? branchId.trim() : "";
 }

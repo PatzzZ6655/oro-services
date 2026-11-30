@@ -4,10 +4,10 @@ import test from "node:test";
 import { newDb } from "pg-mem";
 import type { Query } from "@/lib/jobs/queries";
 import { planAction } from "@/lib/platform/automations/actions";
-import { compareInvoice } from "@/lib/platform/automations/compare";
-import { introActions, overdueActions, reminderDate } from "@/lib/platform/automations/flows";
+import { compareInvoice, compareLeave } from "@/lib/platform/automations/compare";
+import { introActions, leaveActions, overdueActions, overdueEligible, reminderBody, reminderDate } from "@/lib/platform/automations/flows";
 import { sampleInvoices, sampleReport, testEmail, testPhone } from "@/lib/platform/automations/sample";
-import { applyAutomationSchema, saveShadowRun } from "@/lib/platform/automations/store";
+import { applyAutomationSchema, rememberedBranch, saveShadowRun } from "@/lib/platform/automations/store";
 import { assertShadowBranch, hookPrefix, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 
 const migration = readFileSync(new URL("../db/migrations/005_platform_automations.sql", import.meta.url), "utf8");
@@ -48,6 +48,59 @@ test("the three shadow flows match the sample and refuse the production branch",
   assert.equal(compareInvoice(sampleInvoices[0]!, "2026-11-30").match, false);
   assert.throws(() => assertShadowBranch(productionBranchId), /production/);
   assert.doesNotThrow(() => assertShadowBranch(testBranchId));
+  assert.equal(rememberedBranch("br-soft-paper-a7pdzxfd"), testBranchId);
+  assert.equal(rememberedBranch(null), "");
+  assert.throws(() => assertShadowBranch(rememberedBranch(productionBranchId)), /production/);
+});
+
+test("a reminder is due on day 45, and a later status still counts once it was sent", () => {
+  const emoroRun = "2026-11-07T12:08:00.000Z";
+  const emporoRun = "2026-11-29T09:32:00.000Z";
+  const emoro = { id: "emb", business: "emoro" as const, invoiceNumber: "EMB_INV_0113", status: "Sent (Final Tax Invoice)", issueDate: "2026-09-23", address: "1 Test Street", pmEmail: testEmail, reminderSent: false };
+  const emporo = { ...emoro, id: "emp", business: "emporo" as const, invoiceNumber: "EMP_INV_0133", issueDate: "2026-10-15" };
+  assert.equal(overdueEligible(emoro, emoroRun), true);
+  assert.equal(overdueEligible(emoro, "2026-11-07T00:00:00.000Z"), false);
+  assert.equal(overdueEligible(emporo, emporoRun), true);
+  const paid = compareInvoice({ ...emoro, status: "Paid", reminderSent: true }, "2026-11-30T12:08:00.000Z");
+  const overdue = compareInvoice({ ...emoro, status: "Overdue", reminderSent: true }, emoroRun);
+  const debt = compareInvoice({ ...emporo, status: "Bad Debt", reminderSent: true }, emporoRun);
+  assert.equal(paid.match, true);
+  assert.equal(overdue.match, true);
+  assert.equal(debt.match, true);
+  assert.equal(compareInvoice({ ...emoro, reminderSent: true }, "2026-11-06T12:08:00.000Z").match, false);
+  const body = overdueActions(emoro, emoroRun)[0]?.payload.body ?? "";
+  assert.equal(body, reminderBody("emoro", "EMB_INV_0113", "1 Test Street"));
+  assert.match(body, /^Hi there, \nThis is a gentle reminder/);
+  assert.match(body, /Kind regards,\nEmoro Building $/);
+  const plumbing = reminderBody("emporo", "EMP_INV_0133", "2 Test Street");
+  assert.match(plumbing, /^Dear Team, \n/);
+  assert.match(plumbing, /Kind regards,\nEmporo Plumbing$/);
+  assert.equal(plumbing.includes("Hi there"), false);
+});
+
+test("leave mirrors the Make job write and does not draft an invoice", () => {
+  const complete = leaveActions({ id: "job", business: "emoro", address: "1 Test Street", outcome: "complete", rework: false, observedStatus: "Mark as Job Finish" });
+  const rework = leaveActions({ id: "job", business: "emoro", address: "1 Test Street", outcome: "complete", rework: true, observedStatus: "Mark as Job Finish" });
+  const returned = leaveActions({ id: "job", business: "emporo", address: "2 Test Street", outcome: "return", rework: false, observedStatus: "In Progress" });
+  assert.equal(complete.some((action) => action.type === "doc-generate"), false);
+  assert.equal(rework.some((action) => action.type === "doc-generate"), false);
+  assert.deepEqual(complete.map((action) => action.payload.value), ["Mark as Job Finish", "leave time"]);
+  assert.deepEqual(rework.map((action) => action.payload.value), ["Mark as Job Finish", "leave time"]);
+  assert.equal(returned[0]?.payload.value, "Return visit needed");
+  assert.equal(returned.some((action) => action.payload.field === "Status"), false);
+  assert.equal(compareLeave({ id: "job", business: "emoro", address: "1 Test Street", outcome: "complete", rework: true, observedStatus: "Mark as Job Finish" }).match, true);
+  assert.equal(compareLeave({ id: "job", business: "emporo", address: "2 Test Street", outcome: "return", rework: false, observedStatus: "In Progress" }).match, true);
+  const shadow = readFileSync(new URL("../scripts/platform-shadow.mts", import.meta.url), "utf8");
+  const fields = readFileSync(new URL("../db/migrations/006_platform_shadow_fields.sql", import.meta.url), "utf8");
+  assert.match(shadow, /SELECT neon\.branch_id\(\) AS branch/);
+  assert.match(shadow, /@neondatabase\/serverless/);
+  assert.equal(shadow.includes("new pg.Pool"), false);
+  assert.equal(shadow.includes("connectionUrl.includes"), false);
+  assert.match(fields, /ADD COLUMN IF NOT EXISTS reminder_send/);
+  assert.match(fields, /ADD COLUMN IF NOT EXISTS pm_email/);
+  assert.match(fields, /ADD COLUMN IF NOT EXISTS intro_email_status/);
+  assert.equal(fields.includes("DROP"), false);
+  assert.equal(fields.includes("UPDATE"), false);
 });
 
 test("a shadow run can be stored on the test branch shape", async () => {

@@ -18,7 +18,7 @@ export const automations: readonly AutomationCard[] = [
     why: "It only decides to email a property manager. It does not create a document.",
     mapping: [
       "Status equals Sent (Final Tax Invoice).",
-      "Reminder date is the issue date plus 45 days, and that day is before today.",
+      "Reminder date is the issue date plus 45 days. Make stores that date at 00:00 UTC and sends on that day.",
       "reminder send is clear, and PM Email exists.",
       "Would email the PM and bcc the brand inbox, then tick reminder send.",
     ],
@@ -45,9 +45,9 @@ export const automations: readonly AutomationCard[] = [
     hookPrefix: "withheld",
     why: "Only the complete versus return decision is ported. The live scenario is not replayed.",
     mapping: [
-      "outcome complete and not a rework: draft a tax invoice and mark Complete.",
-      "outcome complete and rework: mark Complete and do not draft.",
-      "outcome return: mark Return Visit and do not draft.",
+      "outcome complete: mark the job Mark as Job Finish and set Completed At. No tax invoice is drafted here.",
+      "A rework uses the same job write. The voucher path is separate and is not run.",
+      "outcome return: set the open visit to Return visit needed. The job status stays as it is.",
     ],
   },
 ];

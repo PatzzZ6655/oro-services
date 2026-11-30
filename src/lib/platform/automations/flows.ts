@@ -47,6 +47,25 @@ export function reminderDate(issueDate: string): string | null {
   return addDays(issueDate, 45);
 }
 
+/** Reminder Date is a date-only value, which Make compares as 00:00 UTC. */
+export function reminderBeforeNow(issueDate: string, asOf: string): boolean {
+  const due = reminderDate(issueDate);
+  if (!due) return false;
+  const dueAt = Date.parse(`${due}T00:00:00.000Z`);
+  const trimmed = asOf.trim();
+  const now = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? Date.parse(`${trimmed}T00:00:00.000Z`) + 86_400_000 - 1 : Date.parse(trimmed);
+  return Number.isFinite(dueAt) && Number.isFinite(now) && dueAt < now;
+}
+
+const reminderClose = "Could you please review this and arrange for payment at your earliest convenience? If you have any questions or need another copy of the invoice, just let us know.\n\nKind regards,\n";
+
+/** Verbatim bodies from Make 5463781 (Emoro) and 7889255 (Emporo). */
+export function reminderBody(business: "emoro" | "emporo", invoiceNumber: string, address: string): string {
+  const greeting = business === "emoro" ? "Hi there, " : "Dear Team, ";
+  const signoff = business === "emoro" ? "Emoro Building " : "Emporo Plumbing";
+  return `${greeting}\nThis is a gentle reminder that the following invoice has now passed its due date and remains unpaid:\n\nInvoice ID: \n${invoiceNumber}\nAddress: \n${address}\n\n${reminderClose}${signoff}`;
+}
+
 function brand(business: "emoro" | "emporo"): string {
   return business === "emoro" ? "Emoro Building" : "Emporo Plumbing";
 }
@@ -56,9 +75,8 @@ function inbox(business: "emoro" | "emporo"): string {
 }
 
 export function overdueEligible(row: InvoiceShadow, asOf: string): boolean {
-  const due = reminderDate(row.issueDate);
   const email = row.pmEmail.trim();
-  return row.status === finalStatus && Boolean(due && due < asOf.slice(0, 10)) && email.includes("@");
+  return row.status === finalStatus && reminderBeforeNow(row.issueDate, asOf) && email.includes("@");
 }
 
 /** Make scenario 5463781 (Emoro) and 7889255 (Emporo): daily, no hook. */
@@ -74,7 +92,7 @@ export function overdueActions(row: InvoiceShadow, asOf: string): PlannedAction[
         to: email,
         bcc: inbox(row.business),
         subject: `Invoice Payment Reminder_${row.address}_${company}`,
-        body: `Invoice ID:\n${row.invoiceNumber}\nAddress:\n${row.address}`,
+        body: reminderBody(row.business, row.invoiceNumber, row.address),
       },
     },
     {
@@ -108,36 +126,31 @@ export function introActions(row: IntroShadow): PlannedAction[] {
   ]);
 }
 
-/** Decision only from the Leave shortcut payload. Make scenario 8699248 is not replayed. */
+/**
+ * Decision only from the Leave shortcut payload. Make scenario 8699248 is not replayed.
+ * A complete outcome writes the job. A return visit writes the visit outcome only.
+ * Rework does not change either write, and this scenario does not draft a tax invoice.
+ */
 export function leaveActions(row: LeaveShadow): PlannedAction[] {
   if (row.outcome === "return") {
     return planActions([
       {
         type: "notion-mirror",
-        summary: "Would keep the job open for another visit",
-        payload: { page: row.id, field: "Status", value: "Return Visit" },
-      },
-    ]);
-  }
-  if (row.rework) {
-    return planActions([
-      {
-        type: "notion-mirror",
-        summary: "Would complete the job without a new invoice draft",
-        payload: { page: row.id, field: "Status", value: "Complete" },
+        summary: "Would mark the open visit as return visit needed",
+        payload: { page: row.id, field: "Visit Outcome", value: "Return visit needed" },
       },
     ]);
   }
   return planActions([
     {
-      type: "doc-generate",
-      summary: "Would draft the completion tax invoice",
-      payload: { template: "tax-invoice", job: row.id, address: row.address },
+      type: "notion-mirror",
+      summary: "Would mark the job finish",
+      payload: { page: row.id, field: "Status", value: "Mark as Job Finish" },
     },
     {
       type: "notion-mirror",
-      summary: "Would mark the job complete",
-      payload: { page: row.id, field: "Status", value: "Complete" },
+      summary: "Would set Completed At",
+      payload: { page: row.id, field: "Completed At", value: "leave time" },
     },
   ]);
 }

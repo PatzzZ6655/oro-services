@@ -133,6 +133,21 @@ export function emailText(value: unknown): string {
   return typeof email === "string" ? email.trim() : "";
 }
 
+/** First email on a Notion email property or a rollup of emails. */
+export function rollupEmail(value: unknown): string {
+  const direct = emailText(value);
+  if (direct.includes("@")) return direct;
+  if (!value || typeof value !== "object") return "";
+  const rollup = (value as { rollup?: unknown }).rollup;
+  const array = rollup && typeof rollup === "object" ? (rollup as { array?: unknown }).array : undefined;
+  if (!Array.isArray(array)) return "";
+  for (const item of array) {
+    const email = emailText(item);
+    if (email.includes("@")) return email;
+  }
+  return "";
+}
+
 export function urlText(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const url = (value as { url?: unknown }).url;

@@ -18,7 +18,7 @@ export const sampleIntros: IntroShadow[] = [
 ];
 
 export const sampleLeaves: LeaveShadow[] = [
-  { id: "job-complete", business: "emoro", address: "1 Test Street", outcome: "complete", rework: false, observedStatus: "Complete" },
+  { id: "job-complete", business: "emoro", address: "1 Test Street", outcome: "complete", rework: false, observedStatus: "Mark as Job Finish" },
   { id: "job-return", business: "emporo", address: "2 Test Street", outcome: "return", rework: false, observedStatus: "In Progress" },
 ];
 
