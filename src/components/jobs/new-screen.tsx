@@ -6,6 +6,7 @@ import { JobsClientError, postJobs, postJobsForm } from "@/components/jobs/api";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { PhotoBurst } from "@/components/jobs/photo-burst";
 import { SmsPicker } from "@/components/jobs/sms-picker";
+import { SkipContinueScreen } from "@/components/jobs/skip-continue-screen";
 import { compressFiles } from "@/components/jobs/resize-image";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
@@ -38,6 +39,7 @@ import {
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
 import { introBody, introCcPayload, introStatusText, introSubject, introTenantLine, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
 import { voucherNote } from "@/lib/jobs-app/voucher";
@@ -140,6 +142,33 @@ function contactingSms(result: NewJobResult, business: Business): string {
   });
 }
 
+function jobText(result: NewJobResult, notes: string, typedTitle: string, typedDescription: string): string {
+  return [result.jobTitle, typedTitle, result.description, result.desc, typedDescription, notes].join("\n");
+}
+
+type SkipFacts = { hide: boolean; status: string; vacant: boolean };
+
+/** Read the checkbox and status only. Skip does not write them. */
+async function tenantTextFacts(result: NewJobResult, business: Business, notes: string, typedTitle: string, typedDescription: string): Promise<SkipFacts> {
+  const text = jobText(result, notes, typedTitle, typedDescription);
+  if (!result.jobId) return { hide: skipHidesTenantSms({ text }), status: "", vacant: false };
+  try {
+    const loaded = await postJobs<{ job: { vacant: boolean; status: string } }>("/jobs/api/job", {
+      action: "load",
+      business,
+      jobId: result.jobId,
+    });
+    return {
+      hide: skipHidesTenantSms({ vacant: loaded.job.vacant, status: loaded.job.status, text }),
+      status: loaded.job.status,
+      vacant: loaded.job.vacant,
+    };
+  } catch (reason) {
+    if (reason instanceof JobsClientError && reason.status === 401) throw reason;
+    return { hide: skipHidesTenantSms({ text }), status: "", vacant: false };
+  }
+}
+
 function contactingContacts(result: NewJobResult): Contact[] {
   const listed = result.tenants
     .filter((row) => row.phone.trim())
@@ -183,6 +212,7 @@ export function NewJobScreen() {
   const [introPhase, setIntroPhase] = useState<"preview" | "status" | "sms" | "done">("preview");
   const [introStatus, setIntroStatus] = useState<{ status: string; message: string; error: string } | null>(null);
   const [introBusy, setIntroBusy] = useState<"send" | "skip" | null>(null);
+  const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
   const router = useRouter();
   const draftCache = useRef<string | null>(null);
@@ -486,7 +516,12 @@ export function NewJobScreen() {
       clearStoredNewJobDraft();
       clearStoredNewJobIntro();
       setIntroStatus({ status: outcome.status, message: outcome.message, error: "" });
-      setIntroPhase(action === "send" ? "sms" : "status");
+      if (action === "skip") {
+        setSkipFacts(await tenantTextFacts(result, business, notes, jobTitle, description));
+        setIntroPhase("status");
+      } else {
+        setIntroPhase("sms");
+      }
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
         router.push("/jobs/login");
@@ -552,12 +587,22 @@ export function NewJobScreen() {
     if (introPhase === "status" && introStatus) {
       return (
         <KeepPage>
-          <Screen title="Intro email" back={<BackLink href="/jobs" />}>
-            <p className="text-lg font-semibold">{introStatusText(introStatus.status, introStatus.message)}</p>
-            <JobsButton type="button" variant="outline" onClick={() => setIntroPhase("done")}>
-              Done
-            </JobsButton>
-          </Screen>
+          <SkipContinueScreen
+            message={introStatusText(introStatus.status, introStatus.message)}
+            hideTenantSms={skipFacts.hide}
+            smsHref={firstContactChooserHref({
+              status: skipFacts.status,
+              name: result.tenants.find((row) => row.name.trim())?.name || result.tenant1,
+              address: result.address,
+              brand: result.brand || businessLabel(business),
+              phone: result.tenants.find((row) => row.phone.trim())?.phone || result.phone1,
+              pmName: result.pmName,
+              pmPhone: result.pmPhone,
+              agency: result.pmAgency,
+            })}
+            jobHref={jobRecordHref(business, result.jobId)}
+            onDone={() => setIntroPhase("done")}
+          />
         </KeepPage>
       );
     }
