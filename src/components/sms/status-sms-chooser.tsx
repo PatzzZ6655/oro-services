@@ -1,0 +1,225 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
+import { smsComposeHref } from "@/lib/sms-link";
+import type { SmsChooserFields } from "@/lib/sms-chooser";
+import {
+  dateFromChip,
+  fillSmsTemplate,
+  smsButtonLabel,
+  smsDateChips,
+  smsDraftNeeds,
+  smsDraftSource,
+  smsTemplateById,
+  smsTimeChips,
+  suggestTemplates,
+  type SmsTemplateFields,
+} from "@/lib/sms-templates";
+
+export type { SmsChooserFields };
+
+function choiceLabel(option: string): string {
+  if (option.startsWith("Just grabbing")) return "Grabbing materials";
+  if (option.startsWith("finishing up")) return "Another job first";
+  if (option.startsWith("around [Time]") || option.startsWith("should be there")) return "Around a time";
+  if (option.startsWith("in about") || option.startsWith("about [xx]")) return "In a few minutes";
+  if (option === "traffic") return "Traffic";
+  if (option.startsWith("previous")) return "Previous job ran over";
+  return option.replace(/\[[^\]]+\]/g, "").replace(/\s+/g, " ").trim() || option;
+}
+
+function chipClass(on: boolean, tone: "portal" | "jobs"): string {
+  const selected = tone === "jobs" ? "border-black bg-black text-white" : "border-brand-navy bg-brand-navy text-white";
+  const idle = "border-slate-300 bg-white text-slate-800";
+  return `min-h-11 rounded-full border px-3 text-sm font-semibold ${on ? selected : idle}`;
+}
+
+export function StatusSmsChooser({
+  job,
+  tone = "portal",
+  clock = "",
+  onDraft,
+}: {
+  job: SmsChooserFields;
+  tone?: "portal" | "jobs";
+  clock?: string;
+  onDraft?: (draft: string) => void;
+}) {
+  const suggestions = useMemo(() => suggestTemplates(job.status, { vacant: job.vacant }), [job.status, job.vacant]);
+  const jobKey = `${job.status}\n${job.vacant ? "1" : "0"}`;
+  const [seenJob, setSeenJob] = useState(jobKey);
+  const [index, setIndex] = useState(0);
+  const [choices, setChoices] = useState<number[]>([]);
+  const [dayKey, setDayKey] = useState("");
+  const [dayLabel, setDayLabel] = useState("");
+  const [time, setTime] = useState("");
+  const [mins, setMins] = useState("15");
+  const [reason, setReason] = useState("");
+  const [agency, setAgency] = useState(job.agency);
+  if (seenJob !== jobKey) {
+    setSeenJob(jobKey);
+    setIndex(0);
+    setChoices([]);
+    setAgency(job.agency);
+  }
+  const picked = suggestions[index] ?? suggestions[0];
+  const source = picked ? smsDraftSource(picked, choices) : "";
+  const needs = smsDraftNeeds(source);
+  const choiceGroups = picked?.id === "on-the-way" ? onTheWayChoices(picked.variant) : [];
+  const template = picked ? smsTemplateById(picked.id) : null;
+  const audience = template?.audience ?? "tenant";
+  const phone = audience === "pm" ? job.pmPhone : job.tenantPhone;
+  const fields: SmsTemplateFields = {
+    name: job.name.trim(),
+    pmName: job.pmName.trim(),
+    brand: job.brand.trim(),
+    agency: agency.trim() || job.agency.trim() || job.pmName.trim(),
+    address: job.address.trim(),
+    day: dayLabel,
+    time: time.trim() || clock.trim(),
+    mins: needs.mins ? mins || "15" : "",
+    reason: reason.trim(),
+    issue: "",
+  };
+  const draft = source ? fillSmsTemplate(source, fields) : "";
+  const missingTime = needs.time && !time.trim() && !clock.trim();
+  const href = !missingTime && draft ? smsComposeHref(phone, draft) : "";
+  useEffect(() => {
+    onDraft?.(draft);
+  }, [draft, onDraft]);
+
+  function chooseSuggestion(next: number) {
+    setIndex(next);
+    setChoices([]);
+  }
+
+  if (suggestions.length === 0 || !picked) {
+    return <p className="text-base text-slate-700">No SMS for this status.</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <p className="text-sm text-slate-600">{index === 0 ? "Suggested" : "Other wording"}</p>
+        <div className="mt-2 flex flex-col gap-2">
+          {suggestions.map((item, itemIndex) => (
+            <button
+              key={`${item.id}:${item.variant}:${itemIndex}`}
+              type="button"
+              aria-pressed={itemIndex === index}
+              onClick={() => chooseSuggestion(itemIndex)}
+              className={chipClass(itemIndex === index, tone)}
+            >
+              {smsButtonLabel(item)}
+            </button>
+          ))}
+        </div>
+      </div>
+      {choiceGroups.map((options, group) => (
+        <div key={`${picked.id}:${group}`} className="flex flex-wrap gap-2" role="group" aria-label="Choose one">
+          {options.map((option, optionIndex) => {
+            const selected = (choices[group] ?? 0) === optionIndex;
+            return (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={selected}
+                onClick={() =>
+                  setChoices((current) => {
+                    const next = [...current];
+                    next[group] = optionIndex;
+                    return next;
+                  })
+                }
+                className={chipClass(selected, tone)}
+              >
+                {choiceLabel(option)}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      {needs.day ? (
+        <div className="flex flex-wrap gap-2">
+          {smsDateChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              aria-pressed={dayKey === chip.key}
+              onClick={() => {
+                setDayKey(chip.key);
+                setDayLabel(dateFromChip(chip.key));
+              }}
+              className={chipClass(dayKey === chip.key, tone)}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {needs.time ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-2">
+            {smsTimeChips.map((chip) => (
+              <button key={chip} type="button" aria-pressed={time === chip} onClick={() => setTime(chip)} className={chipClass(time === chip, tone)}>
+                {chip}
+              </button>
+            ))}
+          </div>
+          <label className="text-sm text-slate-700">
+            Time
+            <input
+              value={time}
+              onChange={(event) => setTime(event.target.value.slice(0, 40))}
+              className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base"
+              placeholder="9:30am"
+            />
+          </label>
+        </div>
+      ) : null}
+      {needs.mins ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-2">
+            {onTheWayMinuteChips.map((chip) => (
+              <button key={chip.value} type="button" aria-pressed={mins === chip.value} onClick={() => setMins(chip.value)} className={chipClass(mins === chip.value, tone)}>
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <label className="text-sm text-slate-700">
+            Minutes
+            <input
+              value={mins === "1 hour" ? "" : mins}
+              inputMode="numeric"
+              onChange={(event) => setMins(event.target.value.replace(/[^\d]/g, "").slice(0, 3) || "15")}
+              className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base"
+              placeholder="45"
+            />
+          </label>
+        </div>
+      ) : null}
+      {needs.reason ? (
+        <label className="text-sm text-slate-700">
+          Reason
+          <input value={reason} onChange={(event) => setReason(event.target.value.slice(0, 80))} className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base" />
+        </label>
+      ) : null}
+      {needs.agency ? (
+        <label className="text-sm text-slate-700">
+          Agency
+          <input value={agency} onChange={(event) => setAgency(event.target.value.slice(0, 80))} className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base" />
+        </label>
+      ) : null}
+      <p className="text-sm text-slate-600">{audience === "pm" ? "Text the property manager" : "Text the tenant"}{phone ? ` · ${phone}` : " · no number on the job"}</p>
+      {draft && !onDraft ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
+      {missingTime ? <p className="text-sm text-slate-700">Choose a time before opening Messages.</p> : null}
+      {href && !onDraft ? (
+        <a href={href} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+          Open Messages
+        </a>
+      ) : null}
+      <p className="text-center text-sm text-slate-600">This opens Messages so you can review it. Nothing is sent from this page.</p>
+    </div>
+  );
+}

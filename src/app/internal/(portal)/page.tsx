@@ -30,6 +30,9 @@ async function Hub() {
           <Link href="/internal/sms-reply" className="text-sm font-semibold text-brand-navy underline">
             SMS reply
           </Link>
+          <Link href="/internal/job-sms" className="text-sm font-semibold text-brand-navy underline">
+            Job SMS
+          </Link>
           <Link href="/jobs/photos" className="text-sm font-semibold text-brand-navy underline">
             Photos
           </Link>

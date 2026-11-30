@@ -51,6 +51,14 @@ export function smsLinkResponse(url: string): Response {
   });
 }
 
+/** Messages compose link. Nothing is sent until the person taps send on the phone. */
+export function smsComposeHref(number: string, body: string): string {
+  const cleaned = australianSmsNumber(number);
+  const text = body.trim();
+  if (!cleaned) return text ? `sms:&body=${encodeURIComponent(text)}` : "sms:";
+  return text ? `sms:${cleaned}?&body=${encodeURIComponent(text)}` : `sms:${cleaned}`;
+}
+
 export function smsBridgePage(number: string, body = ""): string {
   const href = body ? `sms:${number}?&body=${encodeURIComponent(body)}` : `sms:${number}`;
   const attr = href.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");

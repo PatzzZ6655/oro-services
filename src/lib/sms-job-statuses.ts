@@ -89,16 +89,44 @@ export function smsJobStage(status: string): number {
   return index === -1 ? smsJobStageOrder.length : index;
 }
 
+const onTheWay = [
+  { id: "on-the-way", variant: "1" },
+  { id: "on-the-way", variant: "2" },
+  { id: "on-the-way", variant: "3" },
+  { id: "on-the-way", variant: "4" },
+  { id: "on-the-way", variant: "5" },
+  { id: "confirm", variant: "" },
+  { id: "reschedule", variant: "" },
+] as const;
+
+const firstVisit = [
+  { id: "first-visit", variant: "" },
+  { id: "follow-up", variant: "" },
+] as const;
+
+const keysCollect = [{ id: "keys", variant: "collect" }] as const;
+
+/** Statuses with no SMS button. "Invoicing…" is matched separately. */
+const silentStatuses = new Set([
+  "Draft",
+  "Mark as Job Finish",
+  "Complete",
+  "Refund",
+  "Overdued",
+  "Cancelled",
+  "Combined",
+]);
+
+export function smsStatusHasMessage(status: string): boolean {
+  const text = status.trim();
+  if (/^invoicing\b/i.test(text)) return false;
+  return !silentStatuses.has(text);
+}
+
 /** Template ids for each exact status. Unknown labels fall back in suggestTemplates. */
 export const smsStageSuggestions: Record<string, Array<{ id: string; variant: string }>> = {
-  "New Work Order": [
-    { id: "first-visit", variant: "" },
-    { id: "follow-up", variant: "" },
-  ],
-  "Contacting Tenant 0": [
-    { id: "first-visit", variant: "" },
-    { id: "follow-up", variant: "" },
-  ],
+  "New Work Order": [...firstVisit],
+  "Contacting Tenant 0": [...firstVisit],
   "Contacting Tenant 1": [
     { id: "follow-up", variant: "" },
     { id: "first-visit", variant: "" },
@@ -111,39 +139,26 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
     { id: "cant-reach", variant: "" },
     { id: "follow-up", variant: "" },
   ],
-  "Quoting (Collect Key)": [
-    { id: "keys", variant: "collect" },
-    { id: "first-visit", variant: "" },
-  ],
-  "Quoting (Contacting Tenant)": [
-    { id: "first-visit", variant: "" },
+  "Contacting Tenant (Waiting)": [
     { id: "follow-up", variant: "" },
+    { id: "confirm", variant: "" },
   ],
-  Quoting: [
-    { id: "first-visit", variant: "" },
-    { id: "follow-up", variant: "" },
-  ],
+  "Quoting (Collect Key)": [...keysCollect],
+  "Quoting (Contacting Tenant)": [...firstVisit],
+  Quoting: [...firstVisit],
   "Quote (Approved)": [
     { id: "confirm", variant: "" },
-    { id: "keys", variant: "collect" },
+    { id: "arrival", variant: "today" },
+    { id: "reschedule", variant: "" },
   ],
   "Time Confirming": [
     { id: "confirm", variant: "" },
     { id: "arrival", variant: "today" },
     { id: "reschedule", variant: "" },
   ],
-  "Job Key Appointing": [
-    { id: "keys", variant: "collect" },
-    { id: "confirm", variant: "" },
-  ],
-  "In Progress (Collect Key)": [
-    { id: "keys", variant: "collect" },
-    { id: "arrival", variant: "today" },
-  ],
-  "In Progress": [
-    { id: "arrival", variant: "today" },
-    { id: "confirm", variant: "" },
-  ],
+  "Job Key Appointing": [...keysCollect],
+  "In Progress (Collect Key)": [...keysCollect],
+  "In Progress": [...onTheWay],
   "In Progress (Waiting)": [
     { id: "follow-up", variant: "" },
     { id: "confirm", variant: "" },
@@ -151,12 +166,28 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
   "In Progress (Purchase Material)": [
     { id: "return-finish", variant: "" },
     { id: "confirm", variant: "" },
+    { id: "reschedule", variant: "" },
   ],
   "In Progress (Customer Service)": [
     { id: "follow-up", variant: "" },
     { id: "confirm", variant: "" },
   ],
   "In Progress (Return Key)": [{ id: "keys", variant: "return" }],
+  "Return Visit": [
+    { id: "return-finish", variant: "" },
+    { id: "confirm", variant: "" },
+    { id: "reschedule", variant: "" },
+  ],
+  "Awaiting Approval": [{ id: "awaiting-approval", variant: "" }],
+  "Variation 1": [
+    { id: "variation", variant: "" },
+    { id: "variation-tenant", variant: "" },
+  ],
+  "Variation 2": [
+    { id: "variation", variant: "" },
+    { id: "variation-tenant", variant: "" },
+  ],
+  Aftercare: [{ id: "aftercare", variant: "" }],
 };
 
 /** A test job title or address starts with TEST, in any case, after trimming. */

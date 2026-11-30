@@ -30,7 +30,7 @@ const full = {
 test("the ten templates keep Pat's English and drop empty brackets", () => {
   assert.deepEqual(smsTemplateGroups, ["约时间", "到场", "钥匙·物业", "特殊"]);
   assert.deepEqual(
-    smsTemplates.map((template) => template.label),
+    smsTemplates.slice(0, 10).map((template) => template.label),
     ["首次约时间", "跟进没回复", "确认预约", "到场提醒", "改期", "回来继续", "法规说明", "钥匙", "联系不上租客", "紧急报修"],
   );
   const text = (id: string, variant = "") => {
@@ -82,7 +82,10 @@ test("a job stage suggests a few templates, and the Chinese note can pick one", 
   assert.deepEqual(suggestTemplates("New Work Order").map((item) => item.id), ["first-visit", "follow-up"]);
   assert.deepEqual(suggestTemplates("Contacting Tenant 3 Cc PM").map((item) => item.id), ["cant-reach", "follow-up"]);
   assert.deepEqual(suggestTemplates("Time Confirming").map((item) => item.id), ["confirm", "arrival", "reschedule"]);
-  assert.deepEqual(suggestTemplates("In Progress").map((item) => item.id), ["arrival", "confirm"]);
+  assert.deepEqual(
+    suggestTemplates("In Progress").map((item) => `${item.id}:${item.variant}`),
+    ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "confirm:", "reschedule:"],
+  );
   assert.equal(suggestTemplates("In Progress (Collect Key)")[0]?.variant, "collect");
   assert.equal(suggestTemplates("In Progress (Return Key)")[0]?.variant, "return");
   assert.equal(suggestTemplates("Job Key Appointing")[0]?.variant, "collect");
