@@ -111,5 +111,6 @@ test("the contacts page keeps the list and search visible and closes the dry-run
   assert.ok(screen.indexOf("Old contacts to reformat") > detailsAt);
   assert.ok(screen.indexOf("When it would run") > detailsAt);
   assert.ok(screen.indexOf("Skipped") > detailsAt);
-  assert.ok(screen.indexOf("Dry run only") > detailsAt);
+  assert.ok(screen.indexOf("CONTACTS_AUTOSAVE_LIVE") > detailsAt);
+  assert.equal(screen.includes("Shadow mode is on"), false);
 });

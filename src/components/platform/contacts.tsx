@@ -73,14 +73,14 @@ function SaveNow({ jobId, live }: { jobId: string; live: boolean }) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jobId }),
     });
-    const body = (await response.json().catch(() => null)) as { written?: number; error?: string } | null;
-    setResult(response.ok ? `Saved ${body?.written ?? 0}.` : body?.error || "That job was not saved.");
+    const body = (await response.json().catch(() => null)) as { reason?: string; error?: string } | null;
+    setResult(body?.reason || body?.error || "That job was not saved.");
   }
   return (
-    <p className="mt-2">
+    <div className="mt-2">
       <button type="button" onClick={onClick} className="h-10 rounded-md border border-brand-navy px-3 text-sm font-semibold text-brand-navy">Save now</button>
-      {result ? <span className="ml-2 text-sm text-slate-600">{result}</span> : null}
-    </p>
+      {result ? <p className="mt-2 text-sm text-slate-800">{result}</p> : null}
+    </div>
   );
 }
 
@@ -130,7 +130,7 @@ export function ContactsScreen({ preview, plan, connection, notice, autosaveLive
       <details className="mt-8">
         <summary className="cursor-pointer text-sm font-semibold text-brand-navy">Details (后台详情)</summary>
         <div className="mt-3 space-y-4 text-sm text-slate-700">
-          <p>Dry run only. Google Contacts is not changed, and nothing is texted or called. The phone and SMS lines are links. {preview.note} {plan.reason}</p>
+          <p>The phone and SMS lines are links. {autosaveLive ? "Saving is on." : "Saving is off until CONTACTS_AUTOSAVE_LIVE is turned on."} {preview.note}</p>
           <p>{creates} would be created, {updates} would be updated, {plan.skipped.length} skipped.</p>
           {connection.missing.length > 0 ? <p>Still to set: {connection.missing.join(", ")}.</p> : null}
           <h2 className="text-base font-semibold text-brand-navy">Old contacts to reformat</h2>

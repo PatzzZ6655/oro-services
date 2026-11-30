@@ -1,3 +1,4 @@
+import { addressesMatch } from "@/lib/platform/contacts/address";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { contactFamilyName, contactOrganization, placeholderTenantEmail, placeholderTenantName, type ContactJobInput, type TenantInput } from "@/lib/platform/contacts/plan";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
@@ -28,9 +29,25 @@ export type UpsertChange = {
 
 const movedOut = / \(moved out \d{4}-\d{2}\)$/;
 
-/** CONTACTS_AUTOSAVE_LIVE is the only switch for Google Contacts writes. */
-export function contactsAutosaveLive(env: { CONTACTS_AUTOSAVE_LIVE?: string } = { CONTACTS_AUTOSAVE_LIVE: process.env.CONTACTS_AUTOSAVE_LIVE }): boolean {
-  return env.CONTACTS_AUTOSAVE_LIVE === "1";
+const liveWords = new Set(["1", "true", "yes", "on"]);
+
+/** CONTACTS_AUTOSAVE_LIVE is the only switch. "1", "true", "yes", and "on" count, after trimming. */
+export function contactsAutosaveLive(env: { CONTACTS_AUTOSAVE_LIVE?: string } = { CONTACTS_AUTOSAVE_LIVE: process.env["CONTACTS_AUTOSAVE_LIVE"] }): boolean {
+  const value = typeof env.CONTACTS_AUTOSAVE_LIVE === "string" ? env.CONTACTS_AUTOSAVE_LIVE.trim().toLowerCase() : "";
+  return liveWords.has(value);
+}
+
+function addressFromTitle(title: string): string {
+  return title.split("_").map((part) => part.trim()).find((part) => /\d/.test(part) && part.includes(",")) ?? "";
+}
+
+function jobPlace(job: Pick<ContactJobInput, "address" | "title">): string {
+  return contactFamilyName(job.address) || contactFamilyName(addressFromTitle(job.title));
+}
+
+function isDarwinBoronia(job: Pick<ContactJobInput, "address" | "title">): boolean {
+  const sample = "34 Darwin Rd, Boronia";
+  return addressesMatch(job.address, sample) || addressesMatch(addressFromTitle(job.title), sample);
 }
 
 export function melbourneDay(now = new Date()): { month: string; date: string } {
@@ -79,7 +96,7 @@ export function matchTenant(person: DirectoryPerson, phone: string, email: strin
 }
 
 function sameAddress(left: string, right: string): boolean {
-  return contactFamilyName(left).toLowerCase() === contactFamilyName(right).toLowerCase();
+  return addressesMatch(left, right);
 }
 
 function appendNote(existing: string, line: string): string {
@@ -103,7 +120,7 @@ export function tenantsToSave(job: ContactJobInput): TenantInput[] {
   const listed = job.tenants.filter((tenant) => tenant.role === "tenant");
   const real = listed.filter((tenant) => !placeholderTenantName(tenant.name) && (phoneKey(tenant.phone) || emailKey(tenant.email)));
   if (real.length > 0) return real;
-  if (contactFamilyName(job.address).toLowerCase() === "34 darwin rd, boronia") return boroniaBackfill;
+  if (isDarwinBoronia(job)) return boroniaBackfill;
   return [];
 }
 
@@ -114,7 +131,7 @@ export function tenantsToSave(job: ContactJobInput): TenantInput[] {
  * Anyone else already filed under this address is marked moved out. Nobody is deleted.
  */
 export function planContactUpsert(job: ContactJobInput, directory: readonly DirectoryPerson[], now = new Date()): UpsertChange[] {
-  const familyName = contactFamilyName(job.address);
+  const familyName = jobPlace(job);
   const organization = contactOrganization(job.description);
   if (!familyName) return [];
   const when = melbourneDay(now);
@@ -212,4 +229,25 @@ export function contactWriteRequest(change: UpsertChange): { method: "POST" | "P
     if (change.kind === "return") body.organizations = organizations;
   }
   return { method: "PATCH", url: `https://people.googleapis.com/v1/${resource}:updateContact?updatePersonFields=${fields}`, body };
+}
+
+export type SaveReport = {
+  live: boolean;
+  created: number;
+  updated: number;
+  movedOut: number;
+  returned: number;
+  failed: number;
+  reason: string;
+};
+
+/** A skip or a failed write is not a 200. */
+export function saveHttpResult(report: SaveReport): { status: number; body: SaveReport & { ok: boolean; error: string } } {
+  const summary = `${report.created} created, ${report.updated} updated, ${report.movedOut} moved out, ${report.returned} returned, ${report.failed} failed. ${report.reason}`;
+  const body = { ...report, ok: false, error: summary, reason: summary };
+  if (!report.live) return { status: 409, body };
+  if (report.failed > 0) return { status: 502, body };
+  const wrote = report.created + report.updated + report.movedOut + report.returned;
+  if (wrote === 0) return { status: 422, body };
+  return { status: 200, body: { ...body, ok: true } };
 }
