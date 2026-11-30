@@ -1,3 +1,4 @@
+import { introBookedWhen } from "@/lib/jobs-app/intro-email";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 
 /**
@@ -19,8 +20,8 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
  * single-person greeting is replaced:
  * - 1 name: "Hi Sam,"
  * - 2 names: "Hi Sam and Lee,"
- * - 3 or 4 names: "Hi Sam, Lee and Jo,"
- * - 5+ names, or several people with no name: "Hi all,"
+ * - 3 or more distinct names: "Hi all,"
+ * - several people with no name: "Hi all,"
  * - one person and no name: "Hi,"
  */
 export function groupGreeting(names: string[], recipientCount: number): string {
@@ -37,8 +38,25 @@ export function groupGreeting(names: string[], recipientCount: number): string {
   if (clean.length === 0) return recipientCount > 1 ? "Hi all," : "Hi,";
   if (clean.length === 1) return `Hi ${clean[0]},`;
   if (clean.length === 2) return `Hi ${clean[0]} and ${clean[1]},`;
-  if (clean.length <= 4) return `Hi ${clean.slice(0, -1).join(", ")} and ${clean[clean.length - 1]},`;
   return "Hi all,";
+}
+
+/** A Notion Scheduled Date means the tenant text should confirm the booking. */
+export function defaultTenantSmsMode(scheduled: string): "contact" | "booked" {
+  return scheduled.trim() ? "booked" : "contact";
+}
+
+/** Same greeting as the group SMS. The slot uses the intro email's date wording. */
+export function bookedTenantSms(input: {
+  names: string[];
+  recipientCount: number;
+  brand: string;
+  address: string;
+  scheduled: string;
+}): string {
+  const greeting = groupGreeting(input.names, input.recipientCount);
+  const slot = introBookedWhen(input.scheduled);
+  return `${greeting} Pat from ${input.brand} here. Just confirming we're booked in for ${slot} for the repair at ${input.address}. Please make sure we can access the work area at that time. See you then, thanks!`;
 }
 
 function escapeName(name: string): string {
