@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
-import { boroniaBackfill, contactWriteRequest, contactsAutosaveLive, melbourneDay, planContactUpsert, type DirectoryPerson } from "@/lib/platform/contacts/upsert";
+import { boroniaBackfill, contactWriteRequest, contactsAutosaveLive, melbourneDay, planContactUpsert, saveHttpResult, type DirectoryPerson } from "@/lib/platform/contacts/upsert";
 import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
 
 const boronia: ContactJobInput = {
@@ -93,9 +93,27 @@ test("the same tenant only changes company, and a moved-out tenant who returns l
   assert.equal(quiet.some((row) => row.kind === "update-company"), false);
 });
 
+test("Road and a titled address still backfill Darwin, and a skip is not a 200", () => {
+  const road: ContactJobInput = { ...boronia, address: "34 Darwin Road, Boronia VIC 3155", title: "Roof vent" };
+  const fromRoad = planContactUpsert(road, [], new Date("2026-11-30T02:00:00.000Z"));
+  assert.equal(fromRoad.filter((row) => row.kind === "create").length, 3);
+  const fromTitle: ContactJobInput = { ...boronia, address: "", title: "Jane_34 Darwin Rd, Boronia_Roof vent" };
+  assert.equal(planContactUpsert(fromTitle, [], new Date("2026-11-30T02:00:00.000Z")).some((row) => row.givenName === "Frances Quittner"), true);
+  const skipped = saveHttpResult({ live: true, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, reason: "No tenant could be saved." });
+  assert.equal(skipped.status, 422);
+  assert.match(skipped.body.error, /No tenant could be saved/);
+  const failed = saveHttpResult({ live: true, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 1, reason: "Google Contacts rejected a write." });
+  assert.equal(failed.status, 502);
+  const saved = saveHttpResult({ live: true, created: 3, updated: 0, movedOut: 0, returned: 0, failed: 0, reason: "Google Contacts was updated." });
+  assert.equal(saved.status, 200);
+});
+
 test("autosave stays off unless its own flag is set, and the page no longer asks for consent", async () => {
   assert.equal(contactsAutosaveLive({}), false);
   assert.equal(contactsAutosaveLive({ CONTACTS_AUTOSAVE_LIVE: "1" }), true);
+  assert.equal(contactsAutosaveLive({ CONTACTS_AUTOSAVE_LIVE: " true " }), true);
+  assert.equal(contactsAutosaveLive({ CONTACTS_AUTOSAVE_LIVE: "yes" }), true);
+  assert.equal(contactsAutosaveLive({ CONTACTS_AUTOSAVE_LIVE: "0" }), false);
   await scheduleNewJobContacts(boronia, "new-job");
   const screen = readFileSync(new URL("../src/components/platform/contacts.tsx", import.meta.url), "utf8");
   assert.match(screen, /Save now/);

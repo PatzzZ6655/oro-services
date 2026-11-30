@@ -2,7 +2,7 @@ import "server-only";
 
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken, recordContactAudit } from "@/lib/platform/contacts/connection";
-import { contactWriteRequest, contactsAutosaveLive, planContactUpsert, type DirectoryPerson, type UpsertChange } from "@/lib/platform/contacts/upsert";
+import { contactWriteRequest, contactsAutosaveLive, planContactUpsert, type DirectoryPerson, type SaveReport, type UpsertChange } from "@/lib/platform/contacts/upsert";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 
 type FetchLike = typeof fetch;
@@ -10,12 +10,7 @@ type FetchLike = typeof fetch;
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const CONNECTIONS = "https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,biographies,metadata&pageSize=200&sources=READ_SOURCE_TYPE_CONTACT";
 
-export type UpsertResult = {
-  live: boolean;
-  written: number;
-  changes: UpsertChange[];
-  reason: string;
-};
+export type UpsertResult = SaveReport & { changes: UpsertChange[] };
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -94,17 +89,16 @@ async function listDirectory(token: string, fetchImpl: FetchLike): Promise<Direc
 }
 
 export async function runTenantUpsert(job: ContactJobInput, actor: string, fetchImpl: FetchLike = fetch, now = new Date()): Promise<UpsertResult> {
-  const live = contactsAutosaveLive();
-  if (!live) {
-    const changes = planContactUpsert(job, [], now);
-    return { live: false, written: 0, changes, reason: "CONTACTS_AUTOSAVE_LIVE is unset. Nothing was written." };
+  if (!contactsAutosaveLive()) {
+    return { live: false, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: planContactUpsert(job, [], now), reason: "CONTACTS_AUTOSAVE_LIVE is not on. Nothing was written." };
   }
   const refresh = await loadContactsRefreshToken();
-  if (!refresh) return { live: true, written: 0, changes: [], reason: "Google Contacts is not connected." };
+  if (!refresh) return { live: true, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: [], reason: "Google Contacts is not connected." };
   const token = await accessToken(refresh, fetchImpl);
   const directory = await listDirectory(token, fetchImpl);
   const changes = planContactUpsert(job, directory, now);
-  let written = 0;
+  const counts = { create: 0, "update-company": 0, "moved-out": 0, return: 0 };
+  let failed = 0;
   for (const change of changes) {
     const request = contactWriteRequest(change);
     const response = await fetchImpl(request.url, {
@@ -115,17 +109,27 @@ export async function runTenantUpsert(job: ContactJobInput, actor: string, fetch
       redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
-    const action = response.ok ? change.kind : "failed";
-    if (response.ok) written += 1;
-    else console.error("contacts write failed", response.status);
+    if (response.ok) counts[change.kind] += 1;
+    else {
+      failed += 1;
+      console.error("contacts write failed", response.status);
+    }
     await recordContactAudit({
       actor,
       jobId: change.jobId,
-      action,
+      action: response.ok ? change.kind : "failed",
       contactName: change.givenName,
       address: change.familyName,
       detail: response.ok ? change.organization : `status ${response.status}`,
     }).catch(() => undefined);
   }
-  return { live: true, written, changes, reason: written > 0 ? "Google Contacts was updated." : "Nothing needed writing." };
+  const wrote = counts.create + counts["update-company"] + counts["moved-out"] + counts.return;
+  const reason = changes.length === 0
+    ? "No tenant could be saved. Placeholders were skipped, and this job had no other tenant to write."
+    : failed > 0
+      ? "Google Contacts rejected a write."
+      : wrote === 0
+        ? "Those tenants were already saved with this company."
+        : "Google Contacts was updated.";
+  return { live: true, created: counts.create, updated: counts["update-company"], movedOut: counts["moved-out"], returned: counts.return, failed, changes, reason };
 }

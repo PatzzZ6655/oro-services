@@ -3,6 +3,7 @@ import { clientAddress } from "@/lib/rate-limit";
 import { allowScheduleHook, scheduleSecretOk } from "@/lib/platform/automations/schedule-hook";
 import { dataStatus } from "@/lib/platform/fields";
 import type { ContactJobInput, TenantInput } from "@/lib/platform/contacts/plan";
+import { saveHttpResult } from "@/lib/platform/contacts/upsert";
 import { runTenantUpsert } from "@/lib/platform/contacts/upsert-live";
 
 export const maxDuration = 30;
@@ -57,7 +58,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!job?.id) return Response.json({ ok: true, skipped: true }, { status: 200, headers: { "cache-control": "no-store" } });
   try {
     const result = await runTenantUpsert(job, "status-hook");
-    return Response.json({ ok: true, live: result.live, written: result.written, reason: result.reason }, { headers: { "cache-control": "no-store" } });
+    const http = saveHttpResult(result);
+    return Response.json(http.body, { status: http.status, headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ ok: false, message: "Google Contacts could not be updated." }, { status: 502, headers: { "cache-control": "no-store" } });
   }
