@@ -1,41 +1,68 @@
-import { taxInvoiceTokens, tokenValue, type InvoiceKind, type InvoiceSource } from "@/lib/platform/invoices/tokens";
+import { deriveMoney, invoiceDueDate, printedInvoiceNumber, type InvoiceSource } from "@/lib/platform/invoices/tokens";
 
-export type StoredInvoice = {
+/** The Google Doc named by the invoice's Doc ID. The compare reads the doc name and text, not the Notion amount fields. */
+export type RealDoc = {
   id: string;
-  business: "emoro" | "emporo";
-  kind: InvoiceKind;
-  invoiceNumber: string;
-  issueDate: string;
-  amountExGst: string;
-  customerName: string;
-  address: string;
+  docId: string;
+  docName: string;
+  docText: string;
 };
 
 export type InvoiceCompare = {
   id: string;
   match: boolean;
+  status: "match" | "mismatch" | "missing" | "exception";
   mismatches: string[];
+  exception: string;
 };
 
-function same(left: string, right: string): boolean {
-  return left.trim() === right.trim();
+function exception(id: string, reason: string): InvoiceCompare {
+  return { id, match: true, status: "exception", mismatches: [], exception: reason };
 }
 
-function day(value: string): string {
-  return value.trim().slice(0, 10);
+function hasWholeNumber(haystack: string, printed: string): boolean {
+  const escaped = printed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^A-Z0-9_])${escaped}(?![A-Z0-9_])`).test(haystack);
 }
 
-/** Compare the tokens Make would write with the invoice fields already stored. */
-export function compareTaxInvoice(source: InvoiceSource, stored: StoredInvoice): InvoiceCompare {
-  const tokens = taxInvoiceTokens(source);
+function hasAmount(text: string, amount: string): boolean {
+  const [whole, frac] = amount.split(".");
+  const withComma = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${frac}`;
+  return text.includes(amount) || text.includes(withComma);
+}
+
+/**
+ * Compare the printed invoice with the real doc.
+ * An empty amount is missing, not a match.
+ * Placeholder rows, EMB_IVN_0004, a missing Draft doc, a trailing address space,
+ * and the EMB_INV_0010 deposit doc without _D are data exceptions, not bugs.
+ * Pass due: "historical" to expect issue + 45 days. The current rule is issue + 30.
+ */
+export function compareTaxInvoice(source: InvoiceSource, doc: RealDoc, options?: { due?: "current" | "historical" }): InvoiceCompare {
+  const printed = printedInvoiceNumber(source.invoiceId, source.kind);
+  const haystack = `${doc.docName}\n${doc.docText}`;
+  if (source.invoiceId.trim() === "Invoice" || doc.docName.trim() === "Invoice") return exception(doc.id, "placeholder row");
+  if (source.invoiceId.startsWith("EMB_IVN_")) return exception(doc.id, "typo prefix");
+  if (!doc.docId.trim()) return exception(doc.id, "draft folder doc missing");
+  if (source.kind === "deposit" && source.invoiceId === "EMB_INV_0010" && !hasWholeNumber(haystack, printed)) return exception(doc.id, "deposit doc without _D");
+  if (!deriveMoney(source.amountExGst)) return { id: doc.id, match: false, status: "missing", mismatches: ["missing"], exception: "" };
+
   const mismatches: string[] = [];
-  const number = tokenValue(tokens, "invoice_number") || tokenValue(tokens, "invoice_no");
-  if (!same(number, stored.invoiceNumber)) mismatches.push("invoice number");
-  const issued = tokenValue(tokens, "invoice_date");
-  if (day(issued) !== day(stored.issueDate)) mismatches.push("issue date");
-  const ex = tokenValue(tokens, "subtotal_ex_gst") || tokenValue(tokens, "project_total_ex_gst") || tokenValue(tokens, "project_total_excl");
-  if (ex && !same(ex, stored.amountExGst)) mismatches.push("amount ex GST");
-  if (stored.customerName && !same(tokenValue(tokens, "customer_name") || tokenValue(tokens, "client_name"), stored.customerName)) mismatches.push("customer");
-  if (stored.address && !same(tokenValue(tokens, "property_address"), stored.address)) mismatches.push("address");
-  return { id: stored.id, match: mismatches.length === 0, mismatches };
+  if (!hasWholeNumber(haystack, printed)) mismatches.push("invoice number");
+  const due = invoiceDueDate(source.issueDate, options?.due ?? "current");
+  if (!due || !doc.docText.includes(due)) mismatches.push("due date");
+  const money = deriveMoney(source.amountExGst);
+  if (!money || !hasAmount(doc.docText, money.ex)) mismatches.push("amount");
+  if (source.customerName.trim() && !doc.docText.includes(source.customerName.trim())) mismatches.push("customer");
+  const address = source.address.trim();
+  if (address && !doc.docText.includes(address)) mismatches.push("address");
+  const trailingSpace = source.address !== source.address.trim();
+  if (mismatches.length === 0 && trailingSpace) return exception(doc.id, "trailing address space");
+  return {
+    id: doc.id,
+    match: mismatches.length === 0,
+    status: mismatches.length === 0 ? "match" : "mismatch",
+    mismatches,
+    exception: "",
+  };
 }

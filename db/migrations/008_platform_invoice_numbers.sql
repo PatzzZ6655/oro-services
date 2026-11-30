@@ -1,5 +1,6 @@
 -- Invoice numbers and versions. Production migrators do not run this file.
--- Apply it on Neon branch br-soft-paper-a7pdzxfd. Additive only.
+-- Apply it on Neon branch br-soft-paper-a7pdzxfd (p0-platform-copy). Additive only.
+-- 008 is already applied on that branch. Amount type, the audit id default, and the seeds are in 009.
 
 CREATE TABLE IF NOT EXISTS platform.invoice_sequences (
   business text PRIMARY KEY,

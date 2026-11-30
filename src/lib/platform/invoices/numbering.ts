@@ -21,57 +21,87 @@ export type NumberLedger = {
   next: Record<InvoiceBusiness, { invoice: number; credit: number }>;
   versions: InvoiceVersion[];
   audit: AuditEntry[];
+  /** One base number for a job. Stages add a suffix. They do not take a new number. */
+  jobBases: Record<string, string>;
 };
 
-export function emptyLedger(start = 1): NumberLedger {
+/**
+ * Pat decided on 30 Nov 2026: each company has its own counter.
+ * Emoro's next number is EMB_INV_0170. Emporo's next number is EMP_INV_0138.
+ */
+export const sequenceSeeds = { emoro: 170, emporo: 138 } as const;
+
+/** Proposed only. Pat has not approved the credit-note format. */
+export const creditNumberPending = "Credit notes are proposed as EMB_CN_0001 and EMP_CN_0001. That format is waiting on Pat.";
+
+export function emptyLedger(): NumberLedger {
   return {
     next: {
-      emoro: { invoice: start, credit: start },
-      emporo: { invoice: start, credit: start },
+      emoro: { invoice: sequenceSeeds.emoro, credit: 1 },
+      emporo: { invoice: sequenceSeeds.emporo, credit: 1 },
     },
     versions: [],
     audit: [],
+    jobBases: {},
   };
 }
 
 export function formatInvoiceNumber(business: InvoiceBusiness, sequence: number, kind: "invoice" | "credit" = "invoice"): string {
   const prefix = business === "emoro" ? "EMB" : "EMP";
-  const mark = kind === "credit" ? "C" : "I";
-  return `${prefix}_${mark}_${String(sequence).padStart(6, "0")}`;
+  const mark = kind === "credit" ? "CN" : "INV";
+  return `${prefix}_${mark}_${String(sequence).padStart(4, "0")}`;
 }
 
-function take(ledger: NumberLedger, business: InvoiceBusiness, kind: "invoice" | "credit"): { ledger: NumberLedger; number: string } {
-  const current = ledger.next[business][kind];
-  const number = formatInvoiceNumber(business, current, kind);
-  return {
-    number,
-    ledger: {
-      ...ledger,
-      next: {
-        ...ledger.next,
-        [business]: { ...ledger.next[business], [kind]: current + 1 },
-      },
-    },
-  };
+function jobKey(business: InvoiceBusiness, jobId: string): string {
+  return `${business}:${jobId}`;
 }
 
 function record(ledger: NumberLedger, version: InvoiceVersion, audit: AuditEntry): NumberLedger {
   return { ...ledger, versions: [...ledger.versions, version], audit: [...ledger.audit, audit] };
 }
 
-/** The next number is used once. Nothing is deleted or issued again. */
-export function issueInvoice(ledger: NumberLedger, input: { business: InvoiceBusiness; amount: string; who: string; when: string; why: string }): { ledger: NumberLedger; number: string } {
-  const taken = take(ledger, input.business, "invoice");
+type Claim = { ok: true; ledger: NumberLedger; number: string } | { ok: false; ledger: NumberLedger; number: string; reason: string };
+
+/** The next number is refused when platform.invoices already has it. The counter stays put, so the gap is not skipped in silence. */
+function claim(ledger: NumberLedger, business: InvoiceBusiness, kind: "invoice" | "credit", taken: ReadonlySet<string>): Claim {
+  const current = ledger.next[business][kind];
+  const number = formatInvoiceNumber(business, current, kind);
+  const usedHere = ledger.versions.some((item) => item.number === number);
+  if (taken.has(number) || usedHere) {
+    const reason = taken.has(number) ? `${number} is already in platform.invoices` : `${number} is already used`;
+    return { ok: false, ledger, number, reason };
+  }
   return {
-    number: taken.number,
-    ledger: record(taken.ledger, { number: taken.number, revision: 1, amount: input.amount, paid: false, reason: input.why, kind: "invoice" }, {
-      who: input.who,
-      what: "issue",
-      why: input.why,
-      when: input.when,
-      number: taken.number,
-    }),
+    ok: true,
+    number,
+    ledger: {
+      ...ledger,
+      next: { ...ledger.next, [business]: { ...ledger.next[business], [kind]: current + 1 } },
+    },
   };
+}
+
+export type IssueResult = { ok: true; ledger: NumberLedger; number: string; created: boolean } | { ok: false; ledger: NumberLedger; number: string; reason: string };
+
+/**
+ * Issues the job's base number. A later call for the same job returns that base.
+ * Deposit, stage, and final docs add _D, _S1, _S2, or _F to this base. They do not take a new number.
+ * allowNew is only for a replacement invoice after a credit note.
+ */
+export function issueInvoice(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; amount: string; who: string; when: string; why: string; taken?: ReadonlySet<string>; allowNew?: boolean }): IssueResult {
+  const key = jobKey(input.business, input.jobId);
+  const existing = ledger.jobBases[key];
+  if (existing && !input.allowNew) return { ok: true, ledger, number: existing, created: false };
+  const claimed = claim(ledger, input.business, "invoice", input.taken ?? new Set());
+  if (!claimed.ok) return { ok: false, ledger, number: claimed.number, reason: claimed.reason };
+  const recorded = record(claimed.ledger, { number: claimed.number, revision: 1, amount: input.amount, paid: false, reason: input.why, kind: "invoice" }, {
+    who: input.who,
+    what: "issue",
+    why: input.why,
+    when: input.when,
+    number: claimed.number,
+  });
+  return { ok: true, created: true, number: claimed.number, ledger: { ...recorded, jobBases: { ...recorded.jobBases, [key]: claimed.number } } };
 }
 
 /** An unpaid invoice keeps its number. The old revision stays. */
@@ -89,10 +119,12 @@ export function reviseUnpaid(ledger: NumberLedger, input: { number: string; amou
 }
 
 /** A paid invoice is not edited. A credit note takes the next credit number, and a replacement invoice takes the next invoice number. */
-export function creditPaid(ledger: NumberLedger, input: { number: string; replacementAmount: string; reason: string; who: string; when: string; business: InvoiceBusiness }): { ledger: NumberLedger; credit: string; replacement: string } | null {
+export function creditPaid(ledger: NumberLedger, input: { number: string; jobId: string; replacementAmount: string; reason: string; who: string; when: string; business: InvoiceBusiness; taken?: ReadonlySet<string> }): { ledger: NumberLedger; credit: string; replacement: string } | null {
   const latest = ledger.versions.filter((item) => item.number === input.number && item.kind === "invoice").at(-1);
   if (!latest?.paid) return null;
-  const credit = take(ledger, input.business, "credit");
+  const taken = input.taken ?? new Set();
+  const credit = claim(ledger, input.business, "credit", taken);
+  if (!credit.ok) return null;
   const credited = record(credit.ledger, { number: credit.number, revision: 1, amount: latest.amount, paid: true, reason: input.reason, kind: "credit" }, {
     who: input.who,
     what: "credit",
@@ -100,7 +132,8 @@ export function creditPaid(ledger: NumberLedger, input: { number: string; replac
     when: input.when,
     number: credit.number,
   });
-  const replacement = issueInvoice(credited, { business: input.business, amount: input.replacementAmount, who: input.who, when: input.when, why: input.reason });
+  const replacement = issueInvoice(credited, { business: input.business, jobId: input.jobId, amount: input.replacementAmount, who: input.who, when: input.when, why: input.reason, taken, allowNew: true });
+  if (!replacement.ok) return null;
   return { ledger: replacement.ledger, credit: credit.number, replacement: replacement.number };
 }
 
@@ -114,7 +147,7 @@ export type AmountEditPlan = {
 };
 
 /** Shows the records and the updates that would follow. No file is written and QuickBooks is not called. */
-export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceBusiness; number: string; newAmount: string; reason: string; who: string; when: string; reminderSent: boolean }): { ledger: NumberLedger; plan: AmountEditPlan } {
+export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; number: string; newAmount: string; reason: string; who: string; when: string; reminderSent: boolean; taken?: ReadonlySet<string> }): { ledger: NumberLedger; plan: AmountEditPlan } {
   const latest = ledger.versions.filter((item) => item.number === input.number && item.kind === "invoice").at(-1);
   if (!latest) {
     return {
