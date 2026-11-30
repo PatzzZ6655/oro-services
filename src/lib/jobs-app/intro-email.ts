@@ -88,6 +88,16 @@ export function introBookedWhen(scheduled: string): string {
   return `${date}, around ${clock}`;
 }
 
+/** The six visit notes. Both intro templates use this list so the wording cannot drift. */
+const introHelpNotes = [
+  "Timing: We always do our best to arrive on time. Occasionally, Melbourne traffic, an earlier job running over, or an urgent safety call such as a gas leak may mean we need to adjust the time. If so, we'll let you know as early as we can and rearrange at no extra cost. We really appreciate your flexibility.",
+  "Access: Where possible, please make sure our tradie can reach the work area. It helps a lot if furniture or stored items are moved out of the way, and if you can let us know about any access codes, parking or building rules.",
+  "Pets and children: For everyone's safety, we'd appreciate it if pets could be secured and children kept clear of the work area while we're working.",
+  "Missed appointments: If we're unable to get access at the agreed time, we may need to rebook, and your property manager may be advised.",
+  "Safety first: If our technician finds anything unsafe, we may need to isolate the gas, water or power, or postpone and reschedule the visit until it's made safe. Urgent safety repairs may extend the attendance time. Your safety and the property's safety come first, so we may use fixtures and fittings on site (such as taps and appliances) for safety checks and testing without prior notice.",
+  "Photos: We may take before and after photos of the work area for your property manager's records.",
+];
+
 function introSignOff(business: Business, brand: string): string[] {
   const company = business === "emporo" ? "Emporo Plumbing Pty Ltd" : "Emoro Building Pty Ltd";
   const email = business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
@@ -109,7 +119,13 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     "",
     `As discussed, we've booked the repair in for ${slot}.`,
     "",
-    "If anything changes, just reply to this email and let us know.",
+    "To help everything go smoothly, we'd be grateful for your help with a few things:",
+    "",
+    ...introHelpNotes,
+    "",
+    "Our full terms are available at https://orosvc.com/terms.",
+    "",
+    "If anything changes or you have any questions, just reply to this email and let us know.",
     "",
     ...introSignOff(preview.business, brand),
   ].join("\n");
@@ -141,12 +157,7 @@ export function introBody(preview: IntroPreview, name: string): string {
     "",
     "One of our tradies will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:",
     "",
-    "Timing: We always do our best to arrive on time. Occasionally, Melbourne traffic, an earlier job running over, or an urgent safety call such as a gas leak may mean we need to adjust the time. If so, we'll let you know as early as we can and rearrange at no extra cost. We really appreciate your flexibility.",
-    "Access: Where possible, please make sure our tradie can reach the work area. It helps a lot if furniture or stored items are moved out of the way, and if you can let us know about any access codes, parking or building rules.",
-    "Pets and children: For everyone's safety, we'd appreciate it if pets could be secured and children kept clear of the work area while we're working.",
-    "Missed appointments: If we're unable to get access at the agreed time, we may need to rebook, and your property manager may be advised.",
-    "Safety first: If our technician finds anything unsafe, we may need to isolate the gas, water or power, or postpone and reschedule the visit until it's made safe. Urgent safety repairs may extend the attendance time. Your safety and the property's safety come first, so we may use fixtures and fittings on site (such as taps and appliances) for safety checks and testing without prior notice.",
-    "Photos: We may take before and after photos of the work area for your property manager's records.",
+    ...introHelpNotes,
     "",
     "Our full terms are available at https://orosvc.com/terms.",
     "",

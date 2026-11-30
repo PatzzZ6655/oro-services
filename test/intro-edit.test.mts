@@ -25,7 +25,8 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   assert.equal(introBookedSubject(preview.address, preview.brand), "Repair booked at 1 Test Street – Emoro Building");
   assert.match(booked, /your property manager at Test Agency has kindly asked us to look after a repair at 1 Test Street/);
   assert.match(booked, /As discussed, we've booked the repair in for \[date\] \[time\]/);
-  assert.match(booked, /If anything changes, just reply to this email and let us know/);
+  assert.match(booked, /If anything changes or you have any questions, just reply to this email and let us know/);
+  assert.equal(booked.includes("If anything changes, just reply"), false);
   assert.equal(booked.includes("will be in touch"), false);
   assert.equal(introBookedWhen("2026-12-02"), "Wednesday 2 December, [time]");
   assert.equal(introBookedWhen("2026-12-02T14:30:00+11:00"), "Wednesday 2 December, around 2:30pm");
@@ -88,6 +89,66 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   } finally {
     globalThis.fetch = original;
   }
+});
+
+const defaultIntroBody = `Hi Test,
+
+We hope you're having a great week. We're Emoro Building, and your property manager at Test Agency has kindly asked us to look after a repair at 1 Test Street:
+
+TEST leak
+
+One of our tradies will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:
+
+Timing: We always do our best to arrive on time. Occasionally, Melbourne traffic, an earlier job running over, or an urgent safety call such as a gas leak may mean we need to adjust the time. If so, we'll let you know as early as we can and rearrange at no extra cost. We really appreciate your flexibility.
+Access: Where possible, please make sure our tradie can reach the work area. It helps a lot if furniture or stored items are moved out of the way, and if you can let us know about any access codes, parking or building rules.
+Pets and children: For everyone's safety, we'd appreciate it if pets could be secured and children kept clear of the work area while we're working.
+Missed appointments: If we're unable to get access at the agreed time, we may need to rebook, and your property manager may be advised.
+Safety first: If our technician finds anything unsafe, we may need to isolate the gas, water or power, or postpone and reschedule the visit until it's made safe. Urgent safety repairs may extend the attendance time. Your safety and the property's safety come first, so we may use fixtures and fittings on site (such as taps and appliances) for safety checks and testing without prior notice.
+Photos: We may take before and after photos of the work area for your property manager's records.
+
+Our full terms are available at https://orosvc.com/terms.
+
+If you have any questions at all, please feel free to reply to this email.
+
+Kind regards,
+Emoro Building
+
+Emoro Building Pty Ltd
+P  0430 016 655
+E  info.emoro@orosvc.com
+W  www.orosvc.com
+ABN 36 695 596 019`;
+
+test("the default intro body stays byte-identical", () => {
+  assert.equal(introBody(preview, "Test Tenant"), defaultIntroBody);
+  assert.equal(introSubject(preview.address, preview.brand), "Repair Request At 1 Test Street – Emoro Building");
+});
+
+test("the booked intro includes the same six notes as the default", () => {
+  const booked = introBookedBody(preview, "Test Tenant", introBookedWhen(""));
+  const notes = [
+    "Timing: We always do our best to arrive on time. Occasionally, Melbourne traffic, an earlier job running over, or an urgent safety call such as a gas leak may mean we need to adjust the time. If so, we'll let you know as early as we can and rearrange at no extra cost. We really appreciate your flexibility.",
+    "Access: Where possible, please make sure our tradie can reach the work area. It helps a lot if furniture or stored items are moved out of the way, and if you can let us know about any access codes, parking or building rules.",
+    "Pets and children: For everyone's safety, we'd appreciate it if pets could be secured and children kept clear of the work area while we're working.",
+    "Missed appointments: If we're unable to get access at the agreed time, we may need to rebook, and your property manager may be advised.",
+    "Safety first: If our technician finds anything unsafe, we may need to isolate the gas, water or power, or postpone and reschedule the visit until it's made safe. Urgent safety repairs may extend the attendance time. Your safety and the property's safety come first, so we may use fixtures and fittings on site (such as taps and appliances) for safety checks and testing without prior notice.",
+    "Photos: We may take before and after photos of the work area for your property manager's records.",
+  ];
+  const bookedAt = booked.indexOf("As discussed, we've booked the repair in for [date] [time].");
+  const helpAt = booked.indexOf("To help everything go smoothly, we'd be grateful for your help with a few things:");
+  assert.equal(bookedAt >= 0 && helpAt === bookedAt + "As discussed, we've booked the repair in for [date] [time].\n\n".length, true);
+  let cursor = helpAt;
+  for (const note of notes) {
+    const at = booked.indexOf(note, cursor);
+    assert.equal(at > cursor, true);
+    assert.equal(defaultIntroBody.includes(note), true);
+    cursor = at + note.length;
+  }
+  assert.equal(booked.includes("Our full terms are available at https://orosvc.com/terms."), true);
+  assert.equal(booked.includes("If anything changes or you have any questions, just reply to this email and let us know."), true);
+  assert.equal(booked.includes("If anything changes, just reply to this email and let us know."), false);
+  assert.equal(booked.includes("One of our tradies will be in touch soon"), false);
+  assert.equal(booked.includes("If you have any questions at all, please feel free to reply to this email."), false);
 });
 
 test("back from the intro step returns to check job and does not unsend", () => {
