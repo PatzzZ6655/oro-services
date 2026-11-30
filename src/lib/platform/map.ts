@@ -8,6 +8,7 @@ import {
   dataStatus,
   dateStart,
   emailText,
+  formulaDate,
   firstValue,
   jobContactState,
   notionId,
@@ -94,6 +95,8 @@ export type MappedInvoice = {
   invoiceType: string;
   issueDate: string;
   paidDate: string;
+  /** Notion Due Date formula when the API returned it. Empty when the formula is missing. */
+  dueDate: string;
   amountExGst: string;
   createdAt: string;
   documents: MappedDocument[];
@@ -284,6 +287,7 @@ export function mapInvoice(business: Business, page: NotionPage): MappedInvoice 
     invoiceType: selectName(properties["Invoice Type"]),
     issueDate: day(dateStart(properties["Issue Date"])),
     paidDate: day(dateStart(properties["Paid Date"])),
+    dueDate: day(formulaDate(properties["Due Date"])),
     amountExGst: numberText(properties["Invoice Amount (Exc.GST)"]),
     createdAt: createdAt(page),
     documents: documentsFrom(business, "invoice", id, properties, [
