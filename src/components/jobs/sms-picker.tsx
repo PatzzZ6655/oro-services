@@ -7,10 +7,14 @@ import { JobsButton } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
 import { StatusSmsChooser } from "@/components/sms/status-sms-chooser";
-import { messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
+import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
 import { browserSmsMemory, rememberSelection, tickedFromMemory } from "@/lib/jobs-app/sms-memory";
 import type { Contact } from "@/lib/jobs-app/types";
 import { buildVCard, buildVCardFile } from "@/lib/jobs-app/vcf";
+
+function modeChip(on: boolean): string {
+  return `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white"}`;
+}
 
 export function SmsPicker({
   jobId,
@@ -20,6 +24,7 @@ export function SmsPicker({
   jobTitle,
   allowManual,
   verbatim = false,
+  booking = null,
   nextVisit = null,
   arrival = null,
 }: {
@@ -30,6 +35,8 @@ export function SmsPicker({
   jobTitle: string;
   allowManual: boolean;
   verbatim?: boolean;
+  /** Contact / Already booked. Absent on depart and leave, which keep their own texts. */
+  booking?: { brand: string; scheduled: string } | null;
   nextVisit?: {
     brand: string;
     address: string;
@@ -50,6 +57,7 @@ export function SmsPicker({
   const [draft, setDraft] = useState("");
   const [manualError, setManualError] = useState("");
   const [arrivalDraft, setArrivalDraft] = useState("");
+  const [bookingChoice, setBookingChoice] = useState<{ key: string; mode: "contact" | "booked" } | null>(null);
   const keepArrivalDraft = useCallback((value: string) => {
     setArrivalDraft((current) => (current === value ? current : value));
   }, []);
@@ -123,15 +131,28 @@ export function SmsPicker({
   const selected = recipients.filter((recipient) => ticked?.includes(recipient.phone));
   const scheduled = !verbatim && nextVisit ? nextVisitBody(nextVisit) : null;
   const arriving = !verbatim && !scheduled && arrival ? arrivalDraft : null;
+  const bookingKey = booking ? `${jobId}\n${booking.scheduled}` : "";
+  const bookingMode = booking ? (bookingChoice?.key === bookingKey ? bookingChoice.mode : defaultTenantSmsMode(booking.scheduled)) : "contact";
+  const contactBody = !ticked
+    ? ""
+    : verbatim
+      ? tenantSms(topSms, recipients, ticked)
+      : sharedSms(topSms, recipients, ticked);
   const body = !ticked
     ? ""
     : scheduled
       ? messageBody(scheduled, selected.map((recipient) => recipient.name), selected.length)
       : arriving
         ? messageBody(arriving, selected.map((recipient) => recipient.name), selected.length)
-        : verbatim
-          ? tenantSms(topSms, recipients, ticked)
-          : sharedSms(topSms, recipients, ticked);
+        : booking && bookingMode === "booked"
+          ? bookedTenantSms({
+              names: selected.map((recipient) => recipient.name),
+              recipientCount: selected.length,
+              brand: booking.brand,
+              address,
+              scheduled: booking.scheduled,
+            })
+          : contactBody;
   const link = body ? smsHref(selected.map((recipient) => recipient.phone), body) : null;
 
   function remember() {
@@ -228,6 +249,16 @@ export function SmsPicker({
             Next visit time
             <input type="time" value={nextVisit.time} onChange={(event) => nextVisit.onTime(event.target.value)} className="min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black" />
           </label>
+        </div>
+      ) : null}
+      {booking && !scheduled && !arriving ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Message">
+          <button type="button" aria-pressed={bookingMode === "contact"} className={modeChip(bookingMode === "contact")} onClick={() => setBookingChoice({ key: bookingKey, mode: "contact" })}>
+            Contact
+          </button>
+          <button type="button" aria-pressed={bookingMode === "booked"} className={modeChip(bookingMode === "booked")} onClick={() => setBookingChoice({ key: bookingKey, mode: "booked" })}>
+            Already booked
+          </button>
         </div>
       ) : null}
       {body ? <p className="whitespace-pre-wrap rounded-2xl bg-neutral-100 px-4 py-3 text-base">{body}</p> : null}

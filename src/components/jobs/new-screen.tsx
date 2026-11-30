@@ -671,6 +671,7 @@ export function NewJobScreen() {
             address={result.address}
             jobTitle={result.jobTitle}
             allowManual
+            booking={{ brand: businessLabel(business), scheduled: introScheduled }}
           />
           {result.jobUrl ? (
             <a href={result.jobUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-sm underline">
