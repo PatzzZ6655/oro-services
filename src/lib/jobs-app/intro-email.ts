@@ -107,7 +107,7 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     "",
     preview.desc,
     "",
-    `We've already locked in ${slot} with you, so there's no need to arrange another time.`,
+    `As discussed, we've booked the repair in for ${slot}.`,
     "",
     "If anything changes, just reply to this email and let us know.",
     "",

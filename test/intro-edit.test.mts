@@ -24,7 +24,7 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   const booked = introBookedBody(preview, "Test Tenant", introBookedWhen(""));
   assert.equal(introBookedSubject(preview.address, preview.brand), "Repair booked at 1 Test Street – Emoro Building");
   assert.match(booked, /your property manager at Test Agency has kindly asked us to look after a repair at 1 Test Street/);
-  assert.match(booked, /We've already locked in \[date\] \[time\] with you, so there's no need to arrange another time/);
+  assert.match(booked, /As discussed, we've booked the repair in for \[date\] \[time\]/);
   assert.match(booked, /If anything changes, just reply to this email and let us know/);
   assert.equal(booked.includes("will be in touch"), false);
   assert.equal(introBookedWhen("2026-12-02"), "Wednesday 2 December, [time]");
