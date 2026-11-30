@@ -181,7 +181,7 @@ export function NoteScreen() {
     setError("");
     try {
       await postJobs("/jobs/api/notes", { text, jobId: id, parsed: next, needsReview: review, draft: false });
-      setSaved("Saved.");
+      setSaved("Saved");
       setParsed(null);
       setText("");
       localStorage.removeItem(draftKey);
@@ -199,13 +199,6 @@ export function NoteScreen() {
     setError("");
     setSaved("");
     try {
-      await postJobs("/jobs/api/notes", {
-        text: spoken,
-        jobId: group === "chore" ? "" : jobId,
-        parsed: { notes: [spoken.slice(0, 200)] },
-        draft: true,
-        needsReview: false,
-      }).catch(() => undefined);
       const result = await postJobs<ParsedResponse>("/jobs/api/notes/parse", {
         text: spoken,
         group,
@@ -228,7 +221,7 @@ export function NoteScreen() {
   function leave() {
     setParsed(null);
     setSuggestion(null);
-    setSaved("Kept as a draft.");
+    setSaved("");
   }
 
   if (!jobs) return <Spinner label="Opening" />;
@@ -236,7 +229,12 @@ export function NoteScreen() {
   return (
     <div data-note-scroll="page" className="fixed inset-0 overflow-y-auto overscroll-none bg-white text-black">
     <main className="mx-auto flex w-full max-w-md flex-col gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <h1 className="text-center text-xl font-semibold">随手记</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold">随手记</h1>
+        <a href="/jobs/note/list" className="inline-flex min-h-11 items-center text-base font-semibold underline">
+          View notes
+        </a>
+      </div>
       <div className="grid grid-cols-2 gap-2">
         {noteGroups.map((item) => (
           <button
@@ -381,7 +379,7 @@ export function NoteScreen() {
               Save
             </JobsButton>
             <JobsButton type="button" variant="outline" onClick={leave}>
-              Leave it
+              Don't save
             </JobsButton>
           </div>
         </section>

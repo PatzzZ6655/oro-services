@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { inflateSync } from "node:zlib";
 import { normaliseNote, noteCost, noteNotionProperties, notePropertyNames, resolveNoteDate } from "@/lib/jobs-app/job-notes";
-import { noteSecretOk } from "@/lib/jobs-app/job-notes-store";
+import { clearJobNoteListCache, listJobNotes, noteSecretOk, type ReadNote } from "@/lib/jobs-app/job-notes-store";
+import { filterViewNotes, jobLink, notesForStaff } from "@/lib/jobs-app/note-list";
 import { guessNoteJob, isOpenClawTestJob, jobsInGroup, noteJobSections, scheduledOnToday, type NoteJob } from "@/lib/jobs-app/note-groups";
 
 function pngRgb(png: Buffer, x: number, y: number): number[] {
@@ -197,5 +198,86 @@ test("the note page is its own home screen and is not on the jobs home", () => {
   assert.match(screen, /重新输入/);
   assert.match(screen, /void submit\(spoken\)/);
   assert.match(screen, /Not job-related/);
-  assert.match(screen, /Leave it/);
+  assert.match(screen, /Don't save/);
+  assert.match(screen, /View notes/);
+  assert.match(screen, /\/jobs\/note\/list/);
+  assert.equal(screen.includes("draft: true"), false);
+  assert.equal(screen.includes("Kept as a draft."), false);
+  const list = readFileSync(new URL("../src/app/jobs/note/list/page.tsx", import.meta.url), "utf8");
+  assert.match(list, /<Authed>/);
+  assert.match(list, /View notes/);
+});
+
+function readNote(input: Partial<ReadNote> & Pick<ReadNote, "id" | "savedAt" | "type">): ReadNote {
+  return {
+    title: input.title ?? "TEST note",
+    jobId: input.jobId ?? "",
+    items: input.items ?? { materials: [], tools: [], notes: [], todos: [], text: "TEST note" },
+    cost: 0,
+    created: input.created ?? "2026-11-30",
+    needsReview: false,
+    open: false,
+    ...input,
+  };
+}
+
+test("view notes hides drafts, sorts newest first, and filters by kind, week, and address", () => {
+  const jobId = "a".repeat(32);
+  const jobs = [{ jobId, title: "TEST Smith job", address: "12 Test Street", business: "emoro" as const }];
+  const visible = notesForStaff([
+    readNote({ id: "old", savedAt: "2026-11-23T01:00:00.000Z", type: "chore", title: "old chore", items: { materials: [], tools: [], notes: [], todos: [], text: "old bins" } }),
+    readNote({ id: "draft", savedAt: "2026-11-30T06:00:00.000Z", type: "chore", items: { materials: [], tools: [], notes: [], todos: [], text: "TEST draft", draft: true } }),
+    readNote({ id: "job", savedAt: "2026-11-30T05:00:00.000Z", type: "job", jobId, title: "TEST tape", items: { materials: [{ item: "tape", qty: "1", costAud: null, store: "" }], tools: [], notes: [], todos: [], text: "TEST tape" } }),
+    readNote({ id: "newer", savedAt: "2026-11-30T07:00:00.000Z", type: "chore", title: "TEST chore", items: { materials: [], tools: [], notes: [], todos: [], text: "TEST chore" } }),
+  ]);
+  assert.deepEqual(visible.map((note) => note.id), ["newer", "job", "old"]);
+  const now = new Date("2026-11-30T06:00:00.000Z");
+  assert.deepEqual(filterViewNotes(visible, { kind: "chore", thisWeek: false, query: "", now, jobs }).map((note) => note.id), ["newer", "old"]);
+  assert.deepEqual(filterViewNotes(visible, { kind: "all", thisWeek: true, query: "", now, jobs }).map((note) => note.id), ["newer", "job"]);
+  assert.deepEqual(filterViewNotes(visible, { kind: "job", thisWeek: false, query: "test street", now, jobs }).map((note) => note.id), ["job"]);
+  assert.equal(jobLink(visible[1], jobs)?.href, `/jobs/job/${jobId}?business=emoro`);
+  assert.equal(jobLink(visible[0], jobs), null);
+});
+
+test("the notes list reads Notion once and reuses the short cache", async () => {
+  const previousToken = process.env.NOTION_TOKEN;
+  const previousSource = process.env.NOTION_JOB_NOTES_DATA_SOURCE;
+  process.env.NOTION_TOKEN = "test-token";
+  process.env.NOTION_JOB_NOTES_DATA_SOURCE = "42391037-f9ca-8113-b1ea-000b32047d1e";
+  clearJobNoteListCache();
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({
+      results: [{
+        id: "c".repeat(8) + "-cccc-4ccc-8ccc-cccccccccccc",
+        created_time: "2026-11-30T05:00:00.000Z",
+        properties: {
+          Name: { title: [{ plain_text: "TEST tape" }] },
+          Job: { rich_text: [{ plain_text: "a".repeat(32) }] },
+          Type: { select: { name: "Job" } },
+          Items: { rich_text: [{ plain_text: JSON.stringify({ text: "TEST tape", materials: [], tools: [], notes: [], todos: [] }) }] },
+          Created: { date: { start: "2026-11-30" } },
+        },
+      }],
+      has_more: false,
+    }));
+  };
+  try {
+    const first = await listJobNotes(fetchImpl, 1_000);
+    const second = await listJobNotes(fetchImpl, 2_000);
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(calls, 1);
+    if (first.ok) assert.equal(first.notes[0]?.title, "TEST tape");
+    const later = await listJobNotes(fetchImpl, 40_000);
+    assert.equal(later.ok, true);
+    assert.equal(calls, 2);
+  } finally {
+    clearJobNoteListCache();
+    if (previousToken === undefined) delete process.env.NOTION_TOKEN;
+    else process.env.NOTION_TOKEN = previousToken;
+    if (previousSource === undefined) delete process.env.NOTION_JOB_NOTES_DATA_SOURCE;
+    else process.env.NOTION_JOB_NOTES_DATA_SOURCE = previousSource;
+  }
 });
