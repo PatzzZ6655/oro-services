@@ -61,6 +61,7 @@ export const automations: readonly AutomationCard[] = [
       "A scheduled date is required. The split uses Google Calendar Event ID, not the calendar search.",
       "No event id: create {address}_Schedule Created. End is the scheduled end, or the start plus one hour.",
       "Event id stored: update {address}_Schedule Updated. No legacy email.",
+      "Location is the full address. The description adds maps, job contacts, the work text, priority, and the Notion job. That is richer than Make.",
       "Legacy email only when there is no Email Thread ID. Emoro also requires Scheduled Email Send to be clear.",
       "That email goes to the PM or customer email, then stores the event id and ticks Scheduled Email Send.",
     ],

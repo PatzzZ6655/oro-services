@@ -1,4 +1,5 @@
 import { planActions } from "@/lib/platform/automations/actions";
+import { australianSmsNumber } from "@/lib/sms-link";
 import type { FlowResult, PlannedAction, ShadowAction } from "@/lib/platform/automations/types";
 
 export type InvoiceShadow = {
@@ -155,14 +156,19 @@ export function leaveActions(row: LeaveShadow): PlannedAction[] {
   ]);
 }
 
+export type ScheduleTenant = { name: string; phone: string };
+
 export type ScheduleShadow = {
   id: string;
   business: "emoro" | "emporo";
   address: string;
   scheduledStart: string;
   scheduledEnd: string;
+  /** Rollup fallback when the job has no Contacts name. */
   contactName: string;
   contactPhone: string;
+  tenants: ScheduleTenant[];
+  jobDescription: string;
   priority: string;
   recipient: string;
   calendarEventId: string;
@@ -196,9 +202,65 @@ export function scheduleEnd(row: Pick<ScheduleShadow, "scheduledStart" | "schedu
   return row.scheduledEnd.trim() || addHours(row.scheduledStart, 1);
 }
 
-export function scheduleDescription(row: Pick<ScheduleShadow, "business" | "contactName" | "contactPhone" | "priority">): string {
-  const gap = row.business === "emoro" ? ": " : ":";
-  return `${row.contactName}${gap}${row.contactPhone}_${row.priority}`;
+/** Unknown, Unknow, or Vacant, with an optional star. */
+export function placeholderContactName(name: string): boolean {
+  return /^(unknown|unknow|vacant)\s*\*?$/i.test(name.trim());
+}
+
+/** Subscriber digits are all one digit, such as 0400 000 000 or 0411 111 111. */
+export function placeholderContactPhone(phone: string): boolean {
+  const digits = phone.replace(/\D/g, "");
+  if (!digits) return false;
+  let local = digits.startsWith("61") ? `0${digits.slice(2)}` : digits;
+  if (!local.startsWith("0") && local.length === 9) local = `0${local}`;
+  const subscriber = local.length >= 8 ? local.slice(-8) : local;
+  return subscriber.length >= 6 && /^(\d)\1+$/.test(subscriber);
+}
+
+export function visibleScheduleTenants(row: Pick<ScheduleShadow, "tenants" | "contactName" | "contactPhone">): ScheduleTenant[] {
+  const linked = row.tenants.filter((tenant) => tenant.name.trim() || tenant.phone.trim());
+  const source = linked.length > 0 ? linked : [{ name: row.contactName, phone: row.contactPhone }];
+  return source.filter((tenant) => {
+    const name = tenant.name.trim();
+    const phone = tenant.phone.trim();
+    if (!name && !phone) return false;
+    if (name && placeholderContactName(name)) return false;
+    if (phone && placeholderContactPhone(phone)) return false;
+    return true;
+  });
+}
+
+export function scheduleEventBody(row: Pick<ScheduleShadow, "id" | "address" | "tenants" | "contactName" | "contactPhone" | "jobDescription" | "priority">): string {
+  const lines: string[] = [];
+  const address = row.address.trim();
+  if (address) lines.push(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`);
+  const people = visibleScheduleTenants(row);
+  if (people.length > 0) {
+    if (lines.length > 0) lines.push("");
+    for (const person of people) {
+      const name = person.name.trim();
+      const phone = person.phone.trim();
+      const who = [name, phone].filter(Boolean).join(" — ");
+      if (who) lines.push(who);
+      if (phone && australianSmsNumber(phone)) lines.push(`https://www.orosvc.com/sms?to=${encodeURIComponent(phone)}`);
+    }
+  }
+  const work = row.jobDescription.trim();
+  if (work) {
+    if (lines.length > 0) lines.push("");
+    lines.push(work);
+  }
+  const priority = row.priority.trim();
+  if (priority) {
+    if (lines.length > 0) lines.push("");
+    lines.push(`Priority: ${priority}`);
+  }
+  const page = row.id.replace(/-/g, "").trim();
+  if (page) {
+    if (lines.length > 0) lines.push("");
+    lines.push(`https://www.notion.so/${page}`);
+  }
+  return lines.join("\n");
 }
 
 /** Legacy email only. A threaded job is left to the separate schedule-email scenarios. */
@@ -221,7 +283,7 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
   if (!start) return [];
   const end = scheduleEnd(row);
   const address = row.address;
-  const description = scheduleDescription(row);
+  const description = scheduleEventBody(row);
   const calendar = scheduleCalendars[row.business];
   if (row.calendarEventId.trim()) {
     return planActions([
@@ -233,6 +295,7 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
           calendar,
           event: row.calendarEventId.trim(),
           summary: `${address}_Schedule Updated`,
+          location: address,
           start,
           end,
           description,
@@ -248,6 +311,7 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
         action: "create",
         calendar,
         summary: `${address}_Schedule Created`,
+        location: address,
         start,
         end,
         description,

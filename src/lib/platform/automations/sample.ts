@@ -31,6 +31,8 @@ export const sampleSchedules: ScheduleShadow[] = [
     scheduledEnd: "",
     contactName: "Test Tenant",
     contactPhone: testPhone,
+    tenants: [{ name: "Test Tenant", phone: testPhone }],
+    jobDescription: "Leaking tap",
     priority: "High",
     recipient: testEmail,
     calendarEventId: "event-1",

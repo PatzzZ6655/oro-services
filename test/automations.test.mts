@@ -5,7 +5,7 @@ import { newDb } from "pg-mem";
 import type { Query } from "@/lib/jobs/queries";
 import { planAction } from "@/lib/platform/automations/actions";
 import { compareInvoice, compareLeave, compareSchedule } from "@/lib/platform/automations/compare";
-import { introActions, leaveActions, overdueActions, overdueEligible, reminderBody, reminderDate, scheduleActions, scheduleEmailBody, type ScheduleShadow } from "@/lib/platform/automations/flows";
+import { introActions, leaveActions, overdueActions, overdueEligible, placeholderContactName, placeholderContactPhone, reminderBody, reminderDate, scheduleActions, scheduleEmailBody, scheduleEventBody, type ScheduleShadow } from "@/lib/platform/automations/flows";
 import { sampleInvoices, sampleReport, testEmail, testPhone } from "@/lib/platform/automations/sample";
 import { applyAutomationSchema, rememberedBranch, saveShadowRun } from "@/lib/platform/automations/store";
 import { assertShadowBranch, hookPrefix, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -115,6 +115,8 @@ function booked(overrides: Partial<ScheduleShadow> = {}): ScheduleShadow {
     scheduledEnd: "2026-12-01T10:30:00.000+11:00",
     contactName: "Test Tenant",
     contactPhone: testPhone,
+    tenants: [{ name: "Test Tenant", phone: testPhone }],
+    jobDescription: "Leaking tap",
     priority: "High",
     recipient: testEmail,
     calendarEventId: "",
@@ -129,7 +131,14 @@ test("a schedule creates the calendar event and the legacy email only once", () 
   assert.equal(created[0]?.executed, false);
   assert.equal(created[0]?.payload.summary, "1 Test Street_Schedule Created");
   assert.equal(created[0]?.payload.end, "2026-12-01T10:30:00.000+11:00");
-  assert.equal(created[0]?.payload.description, `Test Tenant: ${testPhone}_High`);
+  assert.equal(created[0]?.payload.location, "1 Test Street");
+  assert.equal(created[0]?.payload.description, scheduleEventBody(booked()));
+  assert.match(created[0]?.payload.description ?? "", /maps\/dir\/\?api=1&destination=1%20Test%20Street/);
+  assert.match(created[0]?.payload.description ?? "", new RegExp(`Test Tenant — ${testPhone}`));
+  assert.match(created[0]?.payload.description ?? "", /https:\/\/www\.orosvc\.com\/sms\?to=0430016655/);
+  assert.match(created[0]?.payload.description ?? "", /Leaking tap/);
+  assert.match(created[0]?.payload.description ?? "", /Priority: High/);
+  assert.match(created[0]?.payload.description ?? "", /https:\/\/www\.notion\.so\/job/);
   assert.equal(created[1]?.payload.to, testEmail);
   assert.equal(created[1]?.payload.bcc, "info.emoro@orosvc.com");
   assert.equal(created[1]?.payload.subject, "Job Scheduled_ 1 Test Street_Emoro Building");
@@ -146,7 +155,28 @@ test("a schedule creates the calendar event and the legacy email only once", () 
   assert.equal(plumbing.some((action) => action.type === "email"), true);
   assert.equal(plumbing.find((action) => action.type === "email")?.payload.subject, "Job Scheduled_1 Test Street_Emporo Plumbing");
   assert.match(plumbing.find((action) => action.type === "email")?.payload.body ?? "", /Emporo Plumbing Calendar\. \n\nStart Date\/Time:   \n/);
-  assert.equal(plumbing[0]?.payload.description, `Test Tenant:${testPhone}_High`);
+  assert.equal(plumbing[0]?.payload.location, "1 Test Street");
+  assert.match(plumbing[0]?.payload.description ?? "", /Test Tenant — /);
+  const hidden = scheduleEventBody(booked({
+    tenants: [
+      { name: "Unknown*", phone: "0400000000" },
+      { name: "Vacant", phone: "0411111111" },
+      { name: "Unknow", phone: testPhone },
+      { name: "Ada Tenant", phone: "0400000000" },
+    ],
+    contactName: "Tenant Name",
+    contactPhone: testPhone,
+  }));
+  assert.equal(hidden.includes("Unknown"), false);
+  assert.equal(hidden.includes("Vacant"), false);
+  assert.equal(hidden.includes("Unknow"), false);
+  assert.equal(hidden.includes("Ada"), false);
+  assert.equal(hidden.includes("0400000000"), false);
+  assert.equal(hidden.includes(testPhone), false);
+  assert.equal(placeholderContactName("Unknown*"), true);
+  assert.equal(placeholderContactPhone("0400 000 000"), true);
+  assert.equal(placeholderContactPhone("0411 111 111"), true);
+  assert.equal(placeholderContactPhone(testPhone), false);
   const open = scheduleActions(booked({ scheduledEnd: "" }));
   assert.equal(open[0]?.payload.end, "2026-12-01T10:00:00.000+11:00");
 });
