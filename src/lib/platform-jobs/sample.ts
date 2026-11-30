@@ -94,6 +94,10 @@ export type SampleJob = {
   notionStatus: string;
   scan: ScanStatus;
   scheduledOn: string;
+  scheduledStart?: string;
+  scheduledEnd?: string;
+  calendarEventId?: string;
+  emailThreadId?: string;
   pmName: string;
   pmEmail: string;
   amountIncGst: number | null;
