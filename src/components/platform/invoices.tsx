@@ -7,6 +7,7 @@ import type { ListedJob } from "@/lib/platform/invoices/jobs";
 import { editAmountPlan, emptyLedger, type NumberLedger } from "@/lib/platform/invoices/numbering";
 import type { CompareView } from "@/lib/platform/invoices/recent";
 import { sampleInvoiceReport } from "@/lib/platform/invoices/sample";
+import { invoiceSaveTarget, renderInvoicePreview, type InvoiceSaveTarget } from "@/lib/platform/invoices/pdf";
 import { printedInvoiceNumber, type InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 const kinds: { id: InvoiceKind; label: string }[] = [
@@ -28,6 +29,8 @@ export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; comp
   const [paid, setPaid] = useState(false);
   const [bas, setBas] = useState(false);
   const [adjust, setAdjust] = useState("");
+  const [save, setSave] = useState<InvoiceSaveTarget | null>(null);
+  const [place, setPlace] = useState("");
 
   function remember(row: { number: string; revision: number; business: string; amount: string; reason: string; kind: string; jobId: string; what: string }) {
     void fetch("/internal/platform/invoices/record", {
@@ -53,9 +56,35 @@ export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; comp
     }
     setLedger(result.ledger);
     setDraft(result);
+    setPlace(job.address);
+    setSave(invoiceSaveTarget({ business: job.business, printed: result.printed, address: job.address, issueDate: result.issueDate }));
     setAdjust("");
     setNote(`${result.printed} · GST ${result.gst} · 合计 total ${result.total}`);
     remember({ number: result.number, revision: result.revision, business: job.business, amount: result.amountEx, reason: "Issue", kind: "invoice", jobId: job.id, what: "issue" });
+  }
+
+  async function openPdf() {
+    if (!draft || !save) return;
+    const bytes = await renderInvoicePreview({
+      business: draft.business,
+      printed: draft.printed,
+      customer: draft.tokens.find((token) => token.token === "customer_name" || token.token === "client_name")?.value ?? "",
+      address: place,
+      description: draft.tokens.find((token) => token.token === "scope_area")?.value ?? "",
+      amountEx: draft.amountEx,
+      gst: draft.gst,
+      total: draft.total,
+      due: draft.due,
+      folder: save.folder,
+      fileName: save.fileName,
+    });
+    const blob = new Blob([Uint8Array.from(bytes)], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = save.fileName;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   function changeAmount() {
@@ -83,8 +112,10 @@ export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; comp
     });
     setLedger(edited.ledger);
     const nextNumber = edited.plan.replacementNumber || draft.number;
+    const nextPrinted = edited.plan.replacementNumber ? printedInvoiceNumber(edited.plan.replacementNumber, draft.kind) : draft.printed;
     const nextRevision = edited.plan.replacementNumber ? 1 : edited.plan.version?.revision ?? draft.revision;
-    setDraft({ ...draft, number: nextNumber, printed: edited.plan.replacementNumber ? printedInvoiceNumber(edited.plan.replacementNumber, draft.kind) : draft.printed, revision: nextRevision, amountEx: nextAmount });
+    setDraft({ ...draft, number: nextNumber, printed: nextPrinted, revision: nextRevision, amountEx: nextAmount });
+    setSave(invoiceSaveTarget({ business: draft.business, printed: nextPrinted, address: place, issueDate: draft.issueDate }));
     const credit = edited.plan.creditNumber ? ` 贷项通知单 Credit note ${edited.plan.creditNumber}. 新发票 New invoice ${edited.plan.replacementNumber}.` : ` 修订 Revision ${nextRevision}.`;
     setAdjust(`${edited.plan.reminder}${credit}`);
     remember({
@@ -130,6 +161,15 @@ export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; comp
           <p className="font-semibold">预览 Preview · {draft.printed}</p>
           <p>不含税 Ex GST {draft.amountEx} · GST {draft.gst} · 合计 Total {draft.total}</p>
           <p>到期 Due {draft.due}. 逾期提醒 Overdue reminder {draft.reminderDue}, using the current amount.</p>
+          {save ? (
+            <div className="mt-3">
+              <p className="font-semibold">PDF 预览 Shadow PDF</p>
+              <p>会放在 Would be saved in {save.folder}</p>
+              <p>{save.fileName}</p>
+              <p>没有写入 Drive。The live folder is left as it is.</p>
+              <button type="button" onClick={() => void openPdf()} className="mt-2 h-10 rounded-md border border-brand-navy px-3 font-semibold text-brand-navy">打开 PDF Open PDF</button>
+            </div>
+          ) : null}
           <label className="mt-3 block font-semibold" htmlFor="adjust-reason">原因 Reason</label>
           <input id="adjust-reason" value={reason} onChange={(event) => setReason(event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
           <label className="mt-2 flex items-center gap-2"><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} />已付款 Paid</label>
