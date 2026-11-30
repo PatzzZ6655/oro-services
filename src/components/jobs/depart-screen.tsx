@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { KeepPage } from "@/components/jobs/keep-page";
@@ -22,6 +22,7 @@ export function DepartScreen() {
   const [pendingId, setPendingId] = useState("");
   const [attempt, setAttempt] = useState(0);
   const router = useRouter();
+  const requestedJob = (useSearchParams().get("job") ?? "").replace(/-/g, "");
   const ready = useClientReady();
   const visit = ready ? loadVisit() : null;
   const [done, setDone] = useState<{ job: TodayJob; result: DepartResult } | null>(null);
@@ -134,8 +135,9 @@ export function DepartScreen() {
       {jobs === null && !error ? <Spinner label="Loading today's jobs" /> : null}
       {jobs && jobs.length === 0 ? <p className="text-lg">No jobs scheduled today</p> : null}
       <div className="flex flex-col gap-3">
-        {jobs?.map((job) => {
+        {(jobs ? [...jobs].sort((left, right) => Number(right.jobId.replace(/-/g, "") === requestedJob) - Number(left.jobId.replace(/-/g, "") === requestedJob)) : jobs)?.map((job) => {
           const failed = failedId === job.jobId;
+          const fromCalendar = requestedJob !== "" && job.jobId.replace(/-/g, "") === requestedJob;
           return (
             <Marked key={`${job.business}:${job.jobId}`} active={failed} className="flex flex-col gap-2">
               <button
@@ -144,7 +146,7 @@ export function DepartScreen() {
                 onClick={() => depart(job)}
                 className={redBorder("w-full rounded-2xl border border-black px-4 py-4 text-left disabled:opacity-50", failed)}
               >
-                <span className="block text-sm">{businessLabel(job.business)}</span>
+                <span className="block text-sm">{businessLabel(job.business)}{fromCalendar ? " · Calendar job" : ""}</span>
                 <span className="mt-1 block text-lg font-semibold">{job.title}</span>
                 <span className="mt-1 block text-base">{job.address}</span>
                 {pendingId === job.jobId ? <span className="mt-2 block text-sm">Recording departure</span> : null}

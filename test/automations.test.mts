@@ -134,7 +134,9 @@ test("a schedule creates the calendar event and the legacy email only once", () 
   assert.equal(created[0]?.payload.location, "1 Test Street");
   assert.equal(created[0]?.payload.colorId, "6");
   assert.equal(created[0]?.payload.reminderMethod, "popup");
-  assert.equal(created[0]?.payload.reminderMinutes, "45");
+  assert.equal(created[0]?.payload.reminderMinutes, "60");
+  assert.match(created[0]?.payload.description ?? "", /Depart: https:\/\/www\.orosvc\.com\/jobs\/depart\?job=job/);
+  assert.match(created[0]?.payload.description ?? "", /Photos: https:\/\/www\.orosvc\.com\/jobs\/photos\?job=job/);
   assert.match(created[0]?.payload.description ?? "", /Depart: https:\/\/www\.orosvc\.com\/jobs\/depart/);
   assert.match(created[0]?.payload.description ?? "", /Leave: https:\/\/www\.orosvc\.com\/jobs\/leave/);
   assert.match(created[0]?.payload.description ?? "", /Photos: https:\/\/www\.orosvc\.com\/jobs\/photos/);
@@ -163,7 +165,7 @@ test("a schedule creates the calendar event and the legacy email only once", () 
   assert.match(plumbing.find((action) => action.type === "email")?.payload.body ?? "", /Emporo Plumbing Calendar\. \n\nStart Date\/Time:   \n/);
   assert.equal(plumbing[0]?.payload.location, "1 Test Street");
   assert.equal(plumbing[0]?.payload.colorId, "9");
-  assert.equal(plumbing[0]?.payload.reminderMinutes, "45");
+  assert.equal(plumbing[0]?.payload.reminderMinutes, "60");
   assert.match(plumbing[0]?.payload.description ?? "", /Test Tenant — /);
   const hidden = scheduleEventBody(booked({
     tenants: [

@@ -184,8 +184,8 @@ const scheduleCalendars = {
 /** Google Calendar colour ids. 6 is Tangerine. 9 is Blueberry, closest to the Emporo blue. */
 const scheduleColors = { emoro: "6", emporo: "9" } as const;
 
-/** No free origin-to-site travel time is available, so the popup stays 45 minutes. */
-export const scheduleReminderMinutes = "45";
+/** No free origin-to-site travel time is available, so the popup is a fixed 60 minutes. */
+export const scheduleReminderMinutes = "60";
 
 const scheduleFallbackRecipient = "zhuyubskl@gmail.com";
 
@@ -262,9 +262,10 @@ export function scheduleEventBody(row: Pick<ScheduleShadow, "id" | "address" | "
     lines.push(`Priority: ${priority}`);
   }
   if (lines.length > 0) lines.push("");
-  lines.push("Depart: https://www.orosvc.com/jobs/depart");
+  const job = row.id.replace(/-/g, "").trim();
+  lines.push(`Depart: https://www.orosvc.com/jobs/depart${job ? `?job=${encodeURIComponent(job)}` : ""}`);
   lines.push("Leave: https://www.orosvc.com/jobs/leave");
-  lines.push("Photos: https://www.orosvc.com/jobs/photos");
+  lines.push(`Photos: https://www.orosvc.com/jobs/photos${job ? `?job=${encodeURIComponent(job)}` : ""}`);
   const page = row.id.replace(/-/g, "").trim();
   if (page) {
     if (lines.length > 0) lines.push("");

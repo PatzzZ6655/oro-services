@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs, postJobsForm } from "@/components/jobs/api";
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { KeepPage } from "@/components/jobs/keep-page";
@@ -66,6 +66,7 @@ async function takenStamp(file: File): Promise<string> {
 
 export function PhotosScreen() {
   const router = useRouter();
+  const requestedJob = (useSearchParams().get("job") ?? "").replace(/-/g, "");
   const [step, setStep] = useState<Step>("mode");
   const [mode, setMode] = useState<Mode>("before");
   const [jobs, setJobs] = useState<ListedJob[] | null>(null);
@@ -88,6 +89,7 @@ export function PhotosScreen() {
   const [cameraReturn, setCameraReturn] = useState<Step>("after");
   const [pending, setPending] = useState<ShownPhoto[]>([]);
   const restored = useRef(false);
+  const linkedJob = useRef("");
   const flushTail = useRef(Promise.resolve());
 
   useEffect(() => {
@@ -282,6 +284,10 @@ export function PhotosScreen() {
 
   useEffect(() => {
     if (!jobs || restored.current) return;
+    if (requestedJob) {
+      restored.current = true;
+      return;
+    }
     restored.current = true;
     const raw = localStorage.getItem(progressKey);
     if (!raw) return;
@@ -298,7 +304,7 @@ export function PhotosScreen() {
     } catch {
       localStorage.removeItem(progressKey);
     }
-  }, [jobs]);
+  }, [jobs, requestedJob]);
 
   async function openJob(next: ListedJob) {
     setBusy("Opening");
@@ -324,6 +330,14 @@ export function PhotosScreen() {
       setStep(mode === "after" ? "places" : "level");
     }
   }
+
+  useEffect(() => {
+    if (!jobs || !requestedJob || linkedJob.current === requestedJob) return;
+    const match = jobs.find((item) => item.jobId.replace(/-/g, "") === requestedJob);
+    if (!match) return;
+    linkedJob.current = requestedJob;
+    void openJob(match);
+  }, [jobs, requestedJob]);
 
   function chooseLevel(next: string) {
     if (next !== "All levels") {
