@@ -4,7 +4,7 @@ import test from "node:test";
 import { smsComposeHref } from "@/lib/sms-link";
 import { isSmsChooserUrl, smsChooserFromParams } from "@/lib/sms-chooser";
 import { findSmsPick, searchSmsPicks, smsPicksFromPages, type SmsPick } from "@/lib/sms-job-pick";
-import { onTheWayApproved, resolveOnTheWay } from "@/lib/sms-on-the-way";
+import { choiceAtSentenceStart, onTheWayApproved, resolveOnTheWay } from "@/lib/sms-on-the-way";
 import { fillSmsTemplate, suggestTemplates } from "@/lib/sms-templates";
 
 const fields = {
@@ -47,6 +47,19 @@ test("on-the-way sentences keep the approved slash choices", () => {
   assert.match(materials, /in about 30 mins/);
   assert.equal(fillSmsTemplate(resolveOnTheWay("3", [0]), { ...fields, mins: "1 hour" }), "Hi Test Tenant, Pat from Emoro Building here. On my way to 12 Test Street now, about 1 hour away. See you soon!");
   assert.equal(fillSmsTemplate(resolveOnTheWay("4", [1]), fields).includes("previous job ran over"), true);
+});
+
+test("a slash option that starts a sentence takes a capital", () => {
+  const alone = fillSmsTemplate(resolveOnTheWay("2", [1, 0]), fields);
+  assert.match(alone, /Emoro Building\. Finishing up another job first, then heading to you/);
+  assert.equal(alone.includes("finishing up"), false);
+  const midSentence = resolveOnTheWay("2", [0, 1]);
+  assert.match(midSentence, /Should be there in about \[xx\] mins/);
+  assert.equal(midSentence.includes("In about"), false);
+  assert.equal(choiceAtSentenceStart("See you soon.", "should be there around [Time]"), "Should be there around [Time]");
+  assert.equal(choiceAtSentenceStart("On my way now, ", "about [xx] mins away"), "about [xx] mins away");
+  assert.equal(choiceAtSentenceStart("", "finishing up another job first"), "Finishing up another job first");
+  assert.match(onTheWayApproved("2"), /\/ finishing up another job first/);
 });
 
 test("status mapping follows the approved list and stays quiet when there is no text", () => {

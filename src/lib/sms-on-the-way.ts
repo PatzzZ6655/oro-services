@@ -94,18 +94,29 @@ export function onTheWayDefault(id: string): string {
   return resolveOnTheWay(id, []);
 }
 
+/** A choice that opens the message, or follows . ! ?, starts with a capital. */
+export function choiceAtSentenceStart(before: string, option: string): string {
+  const previous = before.trimEnd();
+  const starts = previous.length === 0 || /[.!?]$/.test(previous);
+  if (!starts) return option;
+  return option.replace(/^(\s*)(\p{Ll})/u, (_, lead: string, letter: string) => lead + letter.toUpperCase());
+}
+
 export function resolveOnTheWay(id: string, indexes: readonly number[]): string {
   const variant = onTheWayVariant(id);
   if (!variant) return "";
+  let built = "";
   let choice = 0;
-  return variant.parts
-    .map((part) => {
-      if (part.kind === "text") return part.text;
-      const picked = indexes[choice] ?? 0;
-      choice += 1;
-      return part.options[picked === 1 ? 1 : 0];
-    })
-    .join("");
+  for (const part of variant.parts) {
+    if (part.kind === "text") {
+      built += part.text;
+      continue;
+    }
+    const picked = indexes[choice] ?? 0;
+    choice += 1;
+    built += choiceAtSentenceStart(built, part.options[picked === 1 ? 1 : 0]);
+  }
+  return built;
 }
 
 export function onTheWayChoices(id: string): Array<readonly [string, string]> {
