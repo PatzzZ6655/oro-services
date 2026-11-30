@@ -31,7 +31,7 @@ function safeMessage(error: unknown): string {
 }
 
 try {
-  const rows = await query<{ branch: string | null }>(`SELECT neon.branch_id() AS branch`);
+  const rows = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
   const branch = rememberedBranch(rows[0]?.branch ?? null);
   assertShadowBranch(branch);
   await applyAutomationSchema(query);

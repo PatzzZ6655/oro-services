@@ -65,6 +65,8 @@ test("a reminder is due on day 45, and a later status still counts once it was s
   const overdue = compareInvoice({ ...emoro, status: "Overdue", reminderSent: true }, emoroRun);
   const debt = compareInvoice({ ...emporo, status: "Bad Debt", reminderSent: true }, emporoRun);
   assert.equal(paid.match, true);
+  assert.match(paid.reason, /Reminder ticked and issue\+45 passed \(historical send\)/);
+  assert.equal(paid.reason.includes("status at send"), false);
   assert.equal(overdue.match, true);
   assert.equal(debt.match, true);
   assert.equal(compareInvoice({ ...emoro, reminderSent: true }, "2026-11-06T12:08:00.000Z").match, false);
@@ -92,7 +94,8 @@ test("leave mirrors the Make job write and does not draft an invoice", () => {
   assert.equal(compareLeave({ id: "job", business: "emporo", address: "2 Test Street", outcome: "return", rework: false, observedStatus: "In Progress" }).match, true);
   const shadow = readFileSync(new URL("../scripts/platform-shadow.mts", import.meta.url), "utf8");
   const fields = readFileSync(new URL("../db/migrations/006_platform_shadow_fields.sql", import.meta.url), "utf8");
-  assert.match(shadow, /SELECT neon\.branch_id\(\) AS branch/);
+  assert.match(shadow, /SELECT current_setting\('neon\.branch_id', true\) AS branch/);
+  assert.equal(shadow.includes("neon.branch_id()"), false);
   assert.match(shadow, /@neondatabase\/serverless/);
   assert.equal(shadow.includes("new pg.Pool"), false);
   assert.equal(shadow.includes("connectionUrl.includes"), false);
@@ -116,7 +119,16 @@ test("a shadow run can be stored on the test branch shape", async () => {
     const result = await pool.query(text, params);
     return result.rows as never[];
   };
+  await query(`CREATE TABLE IF NOT EXISTS platform.invoices (notion_id text PRIMARY KEY)`);
+  await query(`CREATE TABLE IF NOT EXISTS platform.jobs (notion_id text PRIMARY KEY)`);
   await applyAutomationSchema(query, migration);
+  await query(`INSERT INTO platform.invoices (notion_id, reminder_send, pm_email) VALUES ('inv', true, 'pm@example.com')`);
+  await query(`INSERT INTO platform.jobs (notion_id, intro_email_status) VALUES ('job', 'queued')`);
+  const invoice = await query<{ reminder_send: boolean; pm_email: string }>(`SELECT reminder_send, pm_email FROM platform.invoices`);
+  const job = await query<{ intro_email_status: string }>(`SELECT intro_email_status FROM platform.jobs`);
+  assert.equal(invoice[0]?.reminder_send, true);
+  assert.equal(invoice[0]?.pm_email, "pm@example.com");
+  assert.equal(job[0]?.intro_email_status, "queued");
   await saveShadowRun(query, testBranchId, {
     id: "run-1",
     automationId: "invoice-overdue-reminder",

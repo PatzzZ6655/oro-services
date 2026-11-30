@@ -10,7 +10,7 @@ export function compareInvoice(row: InvoiceShadow, asOf: string): CompareRow {
   const eligible = overdueEligible(row, asOf);
   const due = reminderDate(row.issueDate) ?? "unknown";
   if (row.reminderSent && reminderBeforeNow(row.issueDate, asOf)) {
-    return { id: row.id, flow: "invoice-overdue-reminder", engine: "would not email again", observed: "reminder send is ticked", match: true, reason: `Already reminded. Issue date plus 45 days was ${due}, and the status at send was Sent (Final Tax Invoice).` };
+    return { id: row.id, flow: "invoice-overdue-reminder", engine: "would not email again", observed: "reminder send is ticked", match: true, reason: `Reminder ticked and issue+45 passed (historical send). Issue date plus 45 days was ${due}.` };
   }
   if (would && !row.reminderSent) {
     return { id: row.id, flow: "invoice-overdue-reminder", engine: "would email", observed: "reminder send is still clear", match: false, reason: `Issue date plus 45 days is ${due}. That date at 00:00 UTC is before ${asOf}, and the PM email is present. Make has not ticked reminder send.` };

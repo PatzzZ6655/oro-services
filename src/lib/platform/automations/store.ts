@@ -6,7 +6,8 @@ import { assertShadowBranch } from "@/lib/platform/automations/types";
 
 export async function applyAutomationSchema(query: Query, sql?: string): Promise<void> {
   const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/005_platform_automations.sql"), "utf8");
-  for (const statement of sqlStatements(source)) await query(statement);
+  const fields = readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8");
+  for (const statement of [...sqlStatements(source), ...sqlStatements(fields)]) await query(statement);
 }
 
 export async function saveShadowRun(query: Query, branchId: string, run: { id: string; automationId: string; inputs: string; actions: string; payloads: string; errors: string; compareReport: string }): Promise<void> {
@@ -26,7 +27,7 @@ export async function saveShadowRun(query: Query, branchId: string, run: { id: s
   );
 }
 
-/** The branch id comes from SELECT neon.branch_id(), not from the connection URL. */
+/** The branch id comes from current_setting('neon.branch_id'), not from the connection URL. */
 export function rememberedBranch(branchId: string | null): string {
   return typeof branchId === "string" ? branchId.trim() : "";
 }
