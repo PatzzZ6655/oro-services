@@ -226,6 +226,7 @@ export type ReadNote = {
   items: ParsedNote & { draft?: boolean; text?: string };
   cost: number;
   created: string;
+  savedAt: string;
   needsReview: boolean;
   open: boolean;
 };
@@ -237,7 +238,7 @@ export function notesFromNotion(payload: unknown): ReadNote[] {
   const notes: ReadNote[] = [];
   for (const item of results) {
     if (!item || typeof item !== "object") continue;
-    const page = item as { id?: unknown; properties?: unknown };
+    const page = item as { id?: unknown; created_time?: unknown; properties?: unknown };
     const id = cleanJobId(typeof page.id === "string" ? page.id : "");
     if (!id || !page.properties || typeof page.properties !== "object") continue;
     const row = page.properties as Record<string, unknown>;
@@ -259,6 +260,7 @@ export function notesFromNotion(payload: unknown): ReadNote[] {
       items,
       cost,
       created: typeof created === "string" ? created.slice(0, 25) : "",
+      savedAt: typeof page.created_time === "string" ? page.created_time.slice(0, 30) : "",
       needsReview: Boolean(row.Review && typeof row.Review === "object" && (row.Review as { checkbox?: unknown }).checkbox),
       open: Boolean(row.Open && typeof row.Open === "object" && (row.Open as { checkbox?: unknown }).checkbox),
     });
@@ -291,6 +293,57 @@ export async function readJobNotes(
     });
     if (!response.ok) return { ok: false, status: 502, message: "The notes could not be read." };
     return { ok: true, notes: notesFromNotion(await response.json().catch(() => null)) };
+  } catch {
+    return { ok: false, status: 502, message: "The notes could not be read." };
+  }
+}
+
+const listCacheMs = 30_000;
+let listCache: { source: string; at: number; notes: ReadNote[] } | null = null;
+
+export function clearJobNoteListCache(): void {
+  listCache = null;
+}
+
+/** Recent Job Notes, newest first. Reuses the Notion token and keeps the result for a short time. */
+export async function listJobNotes(
+  fetchImpl: typeof fetch = fetch,
+  nowMs = Date.now(),
+): Promise<{ ok: true; notes: ReadNote[] } | { ok: false; status: number; message: string }> {
+  const source = noteDataSource();
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
+  if (listCache && listCache.source === source && nowMs - listCache.at < listCacheMs) {
+    return { ok: true, notes: listCache.notes };
+  }
+  const notes: ReadNote[] = [];
+  let cursor = "";
+  try {
+    for (let page = 0; page < 3; page += 1) {
+      const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "notion-version": notionVersion,
+        },
+        body: JSON.stringify({
+          page_size: 50,
+          sorts: [{ timestamp: "created_time", direction: "descending" }],
+          ...(cursor ? { start_cursor: cursor } : {}),
+        }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) return { ok: false, status: 502, message: "The notes could not be read." };
+      const payload = (await response.json().catch(() => null)) as { has_more?: unknown; next_cursor?: unknown } | null;
+      notes.push(...notesFromNotion(payload));
+      cursor = payload && typeof payload.next_cursor === "string" ? payload.next_cursor : "";
+      if (!payload || payload.has_more !== true || !cursor) break;
+    }
+    notes.sort((left, right) => (left.savedAt < right.savedAt ? 1 : left.savedAt > right.savedAt ? -1 : 0));
+    listCache = { source, at: nowMs, notes };
+    return { ok: true, notes };
   } catch {
     return { ok: false, status: 502, message: "The notes could not be read." };
   }
