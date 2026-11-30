@@ -1,4 +1,10 @@
+import { invoiceDueDate } from "@/lib/platform/invoices/tokens";
+
 export type InvoiceBusiness = "emoro" | "emporo";
+
+function invoiceReminderDue(issueDate: string): string {
+  return invoiceDueDate(issueDate, "historical") ?? "";
+}
 
 export type InvoiceVersion = {
   number: string;
@@ -31,8 +37,8 @@ export type NumberLedger = {
  */
 export const sequenceSeeds = { emoro: 170, emporo: 138 } as const;
 
-/** Proposed only. Pat has not approved the credit-note format. */
-export const creditNumberPending = "Credit notes are proposed as EMB_CN_0001 and EMP_CN_0001. That format is waiting on Pat.";
+/** Shadow credit notes use this format. */
+export const creditNumberPending = "Credit notes use EMB_CN_0001 and EMP_CN_0001.";
 
 export function emptyLedger(): NumberLedger {
   return {
@@ -119,9 +125,9 @@ export function reviseUnpaid(ledger: NumberLedger, input: { number: string; amou
 }
 
 /** A paid invoice is not edited. A credit note takes the next credit number, and a replacement invoice takes the next invoice number. */
-export function creditPaid(ledger: NumberLedger, input: { number: string; jobId: string; replacementAmount: string; reason: string; who: string; when: string; business: InvoiceBusiness; taken?: ReadonlySet<string> }): { ledger: NumberLedger; credit: string; replacement: string } | null {
+export function creditPaid(ledger: NumberLedger, input: { number: string; jobId: string; replacementAmount: string; reason: string; who: string; when: string; business: InvoiceBusiness; taken?: ReadonlySet<string>; basReported?: boolean }): { ledger: NumberLedger; credit: string; replacement: string } | null {
   const latest = ledger.versions.filter((item) => item.number === input.number && item.kind === "invoice").at(-1);
-  if (!latest?.paid) return null;
+  if (!latest || !(latest.paid || input.basReported)) return null;
   const taken = input.taken ?? new Set();
   const credit = claim(ledger, input.business, "credit", taken);
   if (!credit.ok) return null;
@@ -147,7 +153,7 @@ export type AmountEditPlan = {
 };
 
 /** Shows the records and the updates that would follow. No file is written and QuickBooks is not called. */
-export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; number: string; newAmount: string; reason: string; who: string; when: string; reminderSent: boolean; taken?: ReadonlySet<string> }): { ledger: NumberLedger; plan: AmountEditPlan } {
+export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; number: string; newAmount: string; reason: string; who: string; when: string; reminderSent: boolean; taken?: ReadonlySet<string>; basReported?: boolean; issueDate?: string }): { ledger: NumberLedger; plan: AmountEditPlan } {
   const latest = ledger.versions.filter((item) => item.number === input.number && item.kind === "invoice").at(-1);
   if (!latest) {
     return {
@@ -155,7 +161,9 @@ export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceB
       plan: { version: null, creditNumber: "", replacementNumber: "", pdf: "No invoice to edit.", quickbooks: "No QuickBooks change.", reminder: "No reminder change." },
     };
   }
-  if (!latest.paid) {
+  const due = input.issueDate ? invoiceReminderDue(input.issueDate) : "";
+  const reminderAmount = `The reminder uses ${input.newAmount} ex GST${due ? ` and is overdue on ${due}` : ""}. The reminder sender is not called.`;
+  if (!(latest.paid || input.basReported)) {
     const next = reviseUnpaid(ledger, { number: input.number, amount: input.newAmount, reason: input.reason, who: input.who, when: input.when });
     const version = next.versions.at(-1) ?? null;
     return {
@@ -166,7 +174,7 @@ export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceB
         replacementNumber: "",
         pdf: `Would fill a new PDF for ${input.number} revision ${version?.revision ?? ""}. The old PDF stays. Nothing is copied in Drive.`,
         quickbooks: `Would update the open QuickBooks invoice ${input.number} to ${input.newAmount}. QuickBooks is not called.`,
-        reminder: input.reminderSent ? "The reminder was already sent, so it would not be sent again." : "A later reminder would use this same invoice number.",
+        reminder: input.reminderSent ? "The reminder was already sent, so it would not be sent again." : reminderAmount,
       },
     };
   }
@@ -179,7 +187,7 @@ export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceB
       replacementNumber: credited?.replacement ?? "",
       pdf: "Would fill a credit note and, if a replacement is needed, a new invoice PDF. Nothing is copied in Drive.",
       quickbooks: "Would record a credit and a new invoice in QuickBooks. QuickBooks is not called.",
-      reminder: "The paid invoice is not reminded again. A replacement invoice would wait for its own due date.",
+      reminder: `The paid or BAS-reported invoice is not reminded again. A replacement would use ${input.newAmount} ex GST and its own issue-plus-45 date. The reminder sender is not called.`,
     },
   };
 }
