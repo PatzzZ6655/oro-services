@@ -4,7 +4,8 @@
  * Anything else that cannot be filled is removed, and brackets never stay in the text.
  */
 
-import { smsStageSuggestions } from "@/lib/sms-job-statuses";
+import { smsStageSuggestions, smsStatusHasMessage } from "@/lib/sms-job-statuses";
+import { onTheWayDefault, onTheWayVariant, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
 
 export const smsTemplateGroups = ["约时间", "到场", "钥匙·物业", "特殊"] as const;
 
@@ -119,6 +120,48 @@ export const smsTemplates: SmsTemplate[] = [
     intent: "紧急报修",
     english:
       "Hi [PM Name], got your request about the emergency at [Address]. I can attend [Time]. In the meantime, if it's a [water/gas] issue, please ask the tenant to turn off the main. I'll update you once I'm on site. Thanks, Pat – [Brand]",
+  },
+  {
+    id: "on-the-way",
+    label: "出发",
+    group: "到场",
+    audience: "tenant",
+    intent: "出发",
+    variants: onTheWayVariants.map((item) => ({ id: item.id, label: item.label, english: onTheWayDefault(item.id) })),
+  },
+  {
+    id: "awaiting-approval",
+    label: "等批准",
+    group: "钥匙·物业",
+    audience: "pm",
+    intent: "等批准",
+    english:
+      "Hi [PM Name], just a reminder that we're waiting on approval for the work at [Address] before we can book it in. Happy to start as soon as you give us the go-ahead. Thanks, Pat – [Brand]",
+  },
+  {
+    id: "variation",
+    label: "变更",
+    group: "钥匙·物业",
+    audience: "pm",
+    intent: "变更",
+    english:
+      "Hi [PM Name], we've found some extra work needed at [Address] and have sent through a variation. Happy to proceed once you approve it. Thanks, Pat – [Brand]",
+  },
+  {
+    id: "variation-tenant",
+    label: "变更通知租客",
+    group: "特殊",
+    audience: "tenant",
+    intent: "变更通知租客",
+    english: "Hi [Name], we may need a bit of extra work at [Address]. I'll update you once the agent has confirmed. Thanks, Pat – [Brand]",
+  },
+  {
+    id: "aftercare",
+    label: "售后",
+    group: "特殊",
+    audience: "tenant",
+    intent: "售后",
+    english: "Hi [Name], just checking the repair at [Address] is still going well. Any issues, just text me. Thanks, Pat – [Brand]",
   },
 ];
 
@@ -273,11 +316,62 @@ export function scheduleFromJob(scheduled: string, now = new Date()): JobSchedul
 
 export type SmsSuggestion = { id: string; variant: string };
 
-/** Two or three templates for the job's current stage. Exact Notion statuses win. */
-export function suggestTemplates(status: string): SmsSuggestion[] {
-  const exact = smsStageSuggestions[status.trim()];
+const buttonLabels: Record<string, string> = {
+  "first-visit": "First visit",
+  "follow-up": "Follow-up",
+  confirm: "Confirm the time",
+  "arrival:today": "Arriving today",
+  "arrival:enroute": "On the way",
+  reschedule: "Reschedule",
+  "return-finish": "Come back to finish",
+  "keys:collect": "Collect keys",
+  "keys:return": "Return keys",
+  "cant-reach": "Can't reach the tenant",
+  "rental-law": "Rental law",
+  emergency: "Emergency",
+  "awaiting-approval": "Waiting on approval",
+  variation: "Variation",
+  "variation-tenant": "Tell the tenant",
+  aftercare: "Aftercare",
+};
+
+/** Short label for a suggestion button. */
+export function smsButtonLabel(item: SmsSuggestion): string {
+  if (item.id === "on-the-way") return onTheWayVariant(item.variant)?.label ?? "On the way";
+  return buttonLabels[item.variant ? `${item.id}:${item.variant}` : item.id] ?? smsTemplateById(item.id)?.label ?? item.id;
+}
+
+/** Template sentence before names and times are filled. On-the-way uses the chosen chips. */
+export function smsDraftSource(item: SmsSuggestion, choiceIndexes: readonly number[] = []): string {
+  if (item.id === "on-the-way") return resolveOnTheWay(item.variant, choiceIndexes);
+  const template = smsTemplateById(item.id);
+  return template ? templateEnglish(template, item.variant) : "";
+}
+
+export function smsDraftNeeds(source: string): { day: boolean; time: boolean; mins: boolean; reason: boolean; agency: boolean } {
+  return {
+    day: source.includes("[Day"),
+    time: source.includes("[Time]"),
+    mins: source.includes("[xx]"),
+    reason: source.includes("[Reason]"),
+    agency: source.includes("[Agency]"),
+  };
+}
+
+/** Templates for this status. A vacant key pickup is the PM collect-keys text only. Closed statuses return none. */
+export function suggestTemplates(status: string, options?: { vacant?: boolean }): SmsSuggestion[] {
+  const exactName = status.trim();
+  if (!smsStatusHasMessage(exactName)) return [];
+  if (options?.vacant) return [{ id: "keys", variant: "collect" }];
+  const exact = smsStageSuggestions[exactName];
   if (exact) return exact;
-  const text = status.trim().toLowerCase();
+  if (!exactName) {
+    return [
+      { id: "first-visit", variant: "" },
+      { id: "follow-up", variant: "" },
+    ];
+  }
+  const text = exactName.toLowerCase();
   if (/complete|completed|done|finished|closed|完工/.test(text)) {
     return [
       { id: "keys", variant: "return" },
@@ -426,7 +520,9 @@ export function fillSmsTemplate(english: string, fields: SmsTemplateFields): str
     : text.replace(/ about the emergency at \[Address\]/g, "").replace(/ for \[Address\]/g, "").replace(/ at \[Address\]/g, "").replace(/ on \[Address\]/g, "");
   text = day ? text.replace(/\[Day Date\]/g, day).replace(/\[Day\]/g, day) : text.replace(/ on \[Day Date\]/g, "").replace(/ \[Day\]/g, "");
   text = time ? text.replace(/\[Time\]/g, time) : text.replace(/ around \[Time\]/g, "").replace(/ \[Time\]/g, "");
-  text = mins ? text.replace(/\[xx\]/g, mins) : text.replace(/, about \[xx\] mins away/g, "");
+  if (!mins) text = text.replace(/, about \[xx\] mins away/g, "").replace(/ in about \[xx\] mins/g, "");
+  else if (mins === "1 hour") text = text.replace(/\[xx\] mins/g, "1 hour").replace(/\[xx\]/g, "1 hour");
+  else text = text.replace(/\[xx\]/g, mins);
   text = reason ? text.replace(/\[Reason\]/g, reason) : text.replace(/ as \[Reason\]/g, "");
   text = issue ? text.replace(/\[water\/gas\]/g, issue) : text.replace(/ if it's a \[water\/gas\] issue,/g, "");
   text = text.replace(/\[[^\]]+\]/g, "");

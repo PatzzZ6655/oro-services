@@ -1,0 +1,115 @@
+/**
+ * Pat's five In Progress / Depart messages.
+ * A " / " in the approved sentence is a choice. The UI shows those as chips.
+ * The stored parts join back to the approved sentence, including the slashes.
+ */
+
+export type SmsBit = { kind: "text"; text: string } | { kind: "choice"; options: readonly [string, string] };
+
+export type OnTheWayVariant = {
+  id: "1" | "2" | "3" | "4" | "5";
+  label: string;
+  parts: readonly SmsBit[];
+};
+
+export const onTheWayMinuteChips = [
+  { value: "15", label: "15 min" },
+  { value: "30", label: "30 min" },
+  { value: "1 hour", label: "1 hour" },
+] as const;
+
+function text(value: string): SmsBit {
+  return { kind: "text", text: value };
+}
+
+function choice(left: string, right: string): SmsBit {
+  return { kind: "choice", options: [left, right] };
+}
+
+export const onTheWayVariants: readonly OnTheWayVariant[] = [
+  {
+    id: "1",
+    label: "Up next",
+    parts: [
+      text(
+        "Hi [Name], it's Pat from [Brand]. Your repair at [Address] is up next on our schedule today, and we'll see you shortly. Thanks!",
+      ),
+    ],
+  },
+  {
+    id: "2",
+    label: "Materials or another job",
+    parts: [
+      text("Hi [Name], it's Pat from [Brand]. "),
+      choice("Just grabbing materials for the job at [Address]", "finishing up another job first"),
+      text(", then heading to you. Should be there "),
+      choice("around [Time]", "in about [xx] mins"),
+      text(". Thanks!"),
+    ],
+  },
+  {
+    id: "3",
+    label: "On my way",
+    parts: [
+      text("Hi [Name], Pat from [Brand] here. On my way to [Address] now, "),
+      choice("about [xx] mins away", "should be there around [Time]"),
+      text(". See you soon!"),
+    ],
+  },
+  {
+    id: "4",
+    label: "Running behind",
+    parts: [
+      text("Hi [Name], Pat from [Brand]. Running a little behind today ("),
+      choice("traffic", "previous job ran over"),
+      text("). Now expecting to be at [Address] around [Time]. Sorry for the wait!"),
+    ],
+  },
+  {
+    id: "5",
+    label: "Running ahead",
+    parts: [
+      text(
+        "Hi [Name], Pat from [Brand]. We're running ahead of schedule and can be at [Address] around [Time] if that suits. Just reply if you'd prefer the original time. Thanks!",
+      ),
+    ],
+  },
+];
+
+export function onTheWayVariant(id: string): OnTheWayVariant | null {
+  return onTheWayVariants.find((item) => item.id === id) ?? null;
+}
+
+/** The approved sentence, with " / " between each pair of choices. */
+export function onTheWayApproved(id: string): string {
+  const variant = onTheWayVariant(id);
+  if (!variant) return "";
+  return variant.parts
+    .map((part) => (part.kind === "text" ? part.text : part.options.join(" / ")))
+    .join("");
+}
+
+/** First option of each choice. Placeholders are still in the text. */
+export function onTheWayDefault(id: string): string {
+  return resolveOnTheWay(id, []);
+}
+
+export function resolveOnTheWay(id: string, indexes: readonly number[]): string {
+  const variant = onTheWayVariant(id);
+  if (!variant) return "";
+  let choice = 0;
+  return variant.parts
+    .map((part) => {
+      if (part.kind === "text") return part.text;
+      const picked = indexes[choice] ?? 0;
+      choice += 1;
+      return part.options[picked === 1 ? 1 : 0];
+    })
+    .join("");
+}
+
+export function onTheWayChoices(id: string): Array<readonly [string, string]> {
+  const variant = onTheWayVariant(id);
+  if (!variant) return [];
+  return variant.parts.flatMap((part) => (part.kind === "choice" ? [part.options] : []));
+}

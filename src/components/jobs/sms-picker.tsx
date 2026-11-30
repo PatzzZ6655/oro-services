@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { downloadText } from "@/components/jobs/download";
 import { JobsButton } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
-import { arrivalBody, nextVisitBody } from "@/lib/jobs-app/next-visit";
+import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
+import { StatusSmsChooser } from "@/components/sms/status-sms-chooser";
 import { messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
 import { browserSmsMemory, rememberSelection, tickedFromMemory } from "@/lib/jobs-app/sms-memory";
 import type { Contact } from "@/lib/jobs-app/types";
@@ -48,6 +49,10 @@ export function SmsPicker({
   const [manual, setManual] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [manualError, setManualError] = useState("");
+  const [arrivalDraft, setArrivalDraft] = useState("");
+  const keepArrivalDraft = useCallback((value: string) => {
+    setArrivalDraft((current) => (current === value ? current : value));
+  }, []);
   const ready = useClientReady();
   const [override, setOverride] = useState<{ key: string; ticked: string[] } | null>(null);
   const recipients = useMemo<SmsContact[]>(() => {
@@ -117,7 +122,7 @@ export function SmsPicker({
 
   const selected = recipients.filter((recipient) => ticked?.includes(recipient.phone));
   const scheduled = !verbatim && nextVisit ? nextVisitBody(nextVisit) : null;
-  const arriving = !verbatim && !scheduled && arrival ? arrivalBody(arrival) : null;
+  const arriving = !verbatim && !scheduled && arrival ? arrivalDraft : null;
   const body = !ticked
     ? ""
     : scheduled
@@ -194,6 +199,24 @@ export function SmsPicker({
           Arrival time
           <input type="time" value={arrival.time} onChange={(event) => arrival.onTime(event.target.value)} className="min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black" />
         </label>
+      ) : null}
+      {arrival && !scheduled ? (
+        <StatusSmsChooser
+          tone="jobs"
+          clock={formatArrivalTime(arrival.time) ?? ""}
+          onDraft={keepArrivalDraft}
+          job={{
+            status: "In Progress",
+            vacant: false,
+            name: selected[0]?.name ?? "",
+            pmName: "",
+            brand: arrival.brand,
+            agency: "",
+            address: arrival.address,
+            tenantPhone: selected[0]?.phone ?? "",
+            pmPhone: "",
+          }}
+        />
       ) : null}
       {nextVisit ? (
         <div className="flex flex-col gap-3">
