@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { introBody, introDraftIssue, introSubject } from "@/lib/jobs-app/intro-email";
+import { introBody, introBookedBody, introBookedSubject, introBookedWhen, introDraftIssue, introSubject } from "@/lib/jobs-app/intro-email";
 
 const preview = {
   business: "emoro" as const,
@@ -18,6 +18,16 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   assert.match(body, /We hope you're having a great week\. We're Emoro Building, and your property manager at Test Agency/);
   assert.match(body, /One of our tradies will be in touch soon/);
   assert.match(body, /P {2}0430 016 655/);
+  assert.equal(body.includes("will be in touch soon"), true);
+  const booked = introBookedBody(preview, "Test Tenant", introBookedWhen(""));
+  assert.equal(introBookedSubject(preview.address, preview.brand), "Repair booked at 1 Test Street – Emoro Building");
+  assert.match(booked, /your property manager at Test Agency has kindly asked us to look after a repair at 1 Test Street/);
+  assert.match(booked, /We've already locked in \[date\] \[time\] with you, so there's no need to arrange another time/);
+  assert.match(booked, /If anything changes, just reply to this email and let us know/);
+  assert.equal(booked.includes("will be in touch"), false);
+  assert.equal(introBookedWhen("2026-12-02"), "Wednesday 2 December, [time]");
+  assert.equal(introBookedWhen("2026-12-02T14:30:00+11:00"), "Wednesday 2 December, around 2:30pm");
+  assert.equal(introBody(preview, "Test Tenant"), body);
   assert.equal(introDraftIssue({ subject: "", body, checked: preview.tenants, extra: "" })?.field, "subject");
   assert.equal(introDraftIssue({ subject, body: "", checked: [], extra: "" })?.field, "recipients");
   assert.equal(introDraftIssue({ subject, body, checked: [], extra: "not-an-email" })?.field, "extra");

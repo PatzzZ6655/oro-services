@@ -55,6 +55,76 @@ export function introCcPayload(checked: boolean, pmEmail: string): { ccPm: "0" |
   return { ccPm: cc ? "1" : "0", pmEmail: cc ? email : "" };
 }
 
+export type IntroTemplate = "default" | "booked";
+
+export function introBookedSubject(address: string, brand: string): string {
+  return `Repair booked at ${address} – ${brand}`;
+}
+
+/** A Melbourne calendar day, plus the clock when the job has one. Otherwise a placeholder Pat can edit. */
+export function introBookedWhen(scheduled: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(scheduled.trim());
+  if (!match) return "[date] [time]";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day, 12));
+  if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return "[date] [time]";
+  const date = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  })
+    .format(utc)
+    .replace(",", "");
+  if (!match[4] || !match[5]) return `${date}, [time]`;
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (hour > 23 || minute > 59) return `${date}, [time]`;
+  const suffix = hour >= 12 ? "pm" : "am";
+  const hour12 = hour % 12 || 12;
+  const clock = minute === 0 ? `${hour12}${suffix}` : `${hour12}:${String(minute).padStart(2, "0")}${suffix}`;
+  return `${date}, around ${clock}`;
+}
+
+function introSignOff(business: Business, brand: string): string[] {
+  const company = business === "emporo" ? "Emporo Plumbing Pty Ltd" : "Emoro Building Pty Ltd";
+  const email = business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
+  const abn = business === "emporo" ? "ABN 63 695 532 944" : "ABN 36 695 596 019";
+  return ["Kind regards,", brand, "", company, "P  0430 016 655", `E  ${email}`, "W  www.orosvc.com", abn];
+}
+
+export function introBookedBody(preview: IntroPreview, name: string, when: string): string {
+  const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
+  const brand = preview.brand || businessLabel(preview.business);
+  const agency = introAgencyBit(preview.pmAgency);
+  const slot = when.trim() || "[date] [time]";
+  return [
+    greeting,
+    "",
+    `We hope you're having a great week. We're ${brand}, and your property manager${agency} has kindly asked us to look after a repair at ${preview.address}:`,
+    "",
+    preview.desc,
+    "",
+    `We've already locked in ${slot} with you, so there's no need to arrange another time.`,
+    "",
+    "If anything changes, just reply to this email and let us know.",
+    "",
+    ...introSignOff(preview.business, brand),
+  ].join("\n");
+}
+
+export function introTemplateText(template: IntroTemplate, preview: IntroPreview, name: string, scheduled = ""): { subject: string; body: string } {
+  if (template === "booked") {
+    return {
+      subject: introBookedSubject(preview.address, preview.brand || businessLabel(preview.business)),
+      body: introBookedBody(preview, name, introBookedWhen(scheduled)),
+    };
+  }
+  return { subject: introSubject(preview.address, preview.brand || businessLabel(preview.business)), body: introBody(preview, name) };
+}
+
 export function introBody(preview: IntroPreview, name: string): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);

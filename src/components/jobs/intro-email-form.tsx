@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { FieldReason, Marked } from "@/components/jobs/field-error";
 import { JobsButton } from "@/components/jobs/ui";
-import { introTenantLine, type IntroDraftIssue, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { introTenantLine, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 
 const field =
   "min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black";
@@ -27,6 +27,11 @@ export function IntroEmailForm({
   onReset,
   onSend,
   onSkip,
+  template,
+  onTemplate,
+  replaceAsk,
+  onReplace,
+  onKeep,
 }: {
   subject: string;
   body: string;
@@ -46,6 +51,11 @@ export function IntroEmailForm({
   onReset: () => void;
   onSend: () => void;
   onSkip: () => void;
+  template: IntroTemplate;
+  onTemplate: (template: IntroTemplate) => void;
+  replaceAsk: boolean;
+  onReplace: () => void;
+  onKeep: () => void;
 }) {
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -55,8 +65,32 @@ export function IntroEmailForm({
     el.style.height = `${Math.max(el.scrollHeight, 192)}px`;
   }, [body]);
 
+  const chip = (on: boolean) =>
+    `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+
   return (
     <>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Email template">
+        <button type="button" aria-pressed={template === "default"} className={chip(template === "default")} onClick={() => onTemplate("default")}>
+          Default
+        </button>
+        <button type="button" aria-pressed={template === "booked"} className={chip(template === "booked")} onClick={() => onTemplate("booked")}>
+          Already booked
+        </button>
+      </div>
+      {replaceAsk ? (
+        <div className="rounded-2xl border border-black p-4">
+          <p className="text-base">Switching will replace what you&apos;ve written.</p>
+          <div className="mt-3 flex gap-2">
+            <button type="button" className={chip(true)} onClick={onReplace}>
+              Replace
+            </button>
+            <button type="button" className={chip(false)} onClick={onKeep}>
+              Keep my edits
+            </button>
+          </div>
+        </div>
+      ) : null}
       <Marked active={issue?.field === "subject"}>
         <label className="flex flex-col gap-2 text-base" htmlFor="intro-subject">
           Subject

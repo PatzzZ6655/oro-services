@@ -39,7 +39,7 @@ import {
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
-import { introBody, introCcPayload, introDraftIssue, introEmailAddress, introStatusText, introSubject, type IntroDraftIssue, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { introCcPayload, introDraftIssue, introEmailAddress, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
@@ -149,6 +149,15 @@ function jobText(result: NewJobResult, notes: string, typedTitle: string, typedD
 
 type SkipFacts = { hide: boolean; status: string; vacant: boolean };
 
+function rememberSchedule(nextBusiness: Business, jobId: string, setWhen: (value: string) => void, goLogin: () => void) {
+  if (!jobId) return;
+  void postJobs<{ job: { scheduled?: string } }>("/jobs/api/job", { action: "load", business: nextBusiness, jobId })
+    .then((loaded) => setWhen(typeof loaded.job.scheduled === "string" ? loaded.job.scheduled : ""))
+    .catch((reason: unknown) => {
+      if (reason instanceof JobsClientError && reason.status === 401) goLogin();
+    });
+}
+
 /** Read the checkbox and status only. Skip does not write them. */
 async function tenantTextFacts(result: NewJobResult, business: Business, notes: string, typedTitle: string, typedDescription: string): Promise<SkipFacts> {
   const text = jobText(result, notes, typedTitle, typedDescription);
@@ -214,6 +223,9 @@ export function NewJobScreen() {
   const [introStatus, setIntroStatus] = useState<{ status: string; message: string; error: string } | null>(null);
   const [introBusy, setIntroBusy] = useState<"send" | "skip" | null>(null);
   const [introEdit, setIntroEdit] = useState<{ key: string; subject: string; body: string; picked: boolean[]; extra: string } | null>(null);
+  const [introTemplate, setIntroTemplate] = useState<IntroTemplate>("default");
+  const [introScheduled, setIntroScheduled] = useState("");
+  const [introSwitch, setIntroSwitch] = useState<IntroTemplate | null>(null);
   const [introIssue, setIntroIssue] = useState<IntroDraftIssue | null>(null);
   const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
@@ -236,6 +248,7 @@ export function NewJobScreen() {
         setTenants(held.tenants);
         setResult(held.result);
         setIntroPhase("preview");
+        if (held.result.jobId) rememberSchedule(held.business, held.result.jobId, setIntroScheduled, () => router.push("/jobs/login"));
       }
     } else if (stored.startsWith("draft\n")) {
       const draft = parseNewJobDraft(stored.slice(6));
@@ -484,6 +497,7 @@ export function NewJobScreen() {
       if (isBusiness(business)) writeStoredNewJobIntro({ business, tenants, result: created });
       setError("");
       setResult(created);
+      if (isBusiness(business) && created.jobId) rememberSchedule(business, created.jobId, setIntroScheduled, () => router.push("/jobs/login"));
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
         router.push("/jobs/login");
@@ -506,10 +520,16 @@ export function NewJobScreen() {
       email: row.email,
     }));
     const named = people.find((row) => row.name.trim())?.name ?? "";
+    const generated = introTemplateText(
+      introTemplate,
+      { business, brand: businessLabel(business), address: result.address, pmAgency: result.pmAgency, desc: result.desc, tenants: people },
+      named,
+      introScheduled,
+    );
     const defaults = {
       key: `${result.jobId}|${result.address}|${people.length}`,
-      subject: introSubject(result.address, businessLabel(business)),
-      body: introBody({ business, brand: businessLabel(business), address: result.address, pmAgency: result.pmAgency, desc: result.desc, tenants: people }, named),
+      subject: generated.subject,
+      body: generated.body,
       picked: people.map(() => true),
       extra: "",
     };
@@ -610,10 +630,11 @@ export function NewJobScreen() {
     const pmInbox = result.pmEmail.trim();
     const canCcPm = pmInbox.includes("@") && !/\s/.test(pmInbox);
     const introKey = `${result.jobId}|${result.address}|${people.length}`;
+    const generated = introTemplateText(introTemplate, preview, named, introScheduled);
     const defaults = {
       key: introKey,
-      subject: introSubject(preview.address, preview.brand),
-      body: introBody(preview, named),
+      subject: generated.subject,
+      body: generated.body,
       picked: people.map(() => true),
       extra: "",
     };
@@ -665,9 +686,28 @@ export function NewJobScreen() {
           }}
           onExtra={(value) => { setIntroEdit({ ...editing, extra: value }); setIntroIssue(null); }}
           onCc={setCcPm}
-          onReset={() => { setIntroEdit(defaults); setIntroIssue(null); }}
+          onReset={() => { setIntroEdit(null); setIntroIssue(null); }}
           onSend={() => finishIntro("send")}
           onSkip={() => finishIntro("skip")}
+          template={introTemplate}
+          replaceAsk={introSwitch !== null}
+          onTemplate={(next) => {
+            if (next === introTemplate) return;
+            const dirty = editing.subject !== defaults.subject || editing.body !== defaults.body;
+            if (dirty) setIntroSwitch(next);
+            else {
+              setIntroEdit(null);
+              setIntroTemplate(next);
+            }
+          }}
+          onReplace={() => {
+            if (!introSwitch) return;
+            setIntroEdit(null);
+            setIntroTemplate(introSwitch);
+            setIntroSwitch(null);
+            setIntroIssue(null);
+          }}
+          onKeep={() => setIntroSwitch(null)}
         />
       </Screen>
       </KeepPage>
