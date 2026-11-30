@@ -2,12 +2,48 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { issueDraft } from "@/lib/platform/invoices/issue";
-import { exampleIssueJobs } from "@/lib/platform/invoices/jobs";
+import { exampleIssueJobs, invoiceJobsFromBoard, jobsReadyToInvoice } from "@/lib/platform/invoices/jobs";
 import { editAmountPlan, emptyLedger } from "@/lib/platform/invoices/numbering";
-import { compareRecentInvoices, duePolicy, invoiceKindFrom, type RecentInvoice } from "@/lib/platform/invoices/recent";
+import { compareRecentInvoices, compareView, duePolicy, invoiceKindFrom, type RecentInvoice } from "@/lib/platform/invoices/recent";
+import type { SampleJob } from "@/lib/platform-jobs/sample";
 import { recordShadowInvoice } from "@/lib/platform/invoices/shadow-record";
 import type { InvoiceSource } from "@/lib/platform/invoices/tokens";
 import type { Query } from "@/lib/jobs/queries";
+
+function listedJob(overrides: Partial<SampleJob>): SampleJob {
+  return {
+    id: "job",
+    business: "emoro",
+    address: "1 Test Street",
+    tenantName: "No name",
+    tenantPhone: "",
+    tenantEmail: "",
+    notionStatus: "In Progress",
+    scan: "in_progress",
+    scheduledOn: "",
+    pmName: "No agency",
+    pmEmail: "",
+    amountIncGst: null,
+    contactState: "has_contact",
+    priority: "",
+    rework: false,
+    title: "Job",
+    description: "Leak",
+    completedOn: "",
+    departedOn: "",
+    keyPickupOn: "",
+    keysReturned: false,
+    keysReturnedOn: "",
+    keyEmailStatus: "",
+    neighbourName: "",
+    neighbourContacted: "",
+    neighbourContactedOn: "",
+    quote: null,
+    invoice: null,
+    warranty: null,
+    ...overrides,
+  };
+}
 
 test("issuing a draft uses the company counter and does not call another system", () => {
   const issued = issueDraft(emptyLedger(), { job: exampleIssueJobs[0]!, kind: "general", amountEx: "1000", who: "Pat", when: "2026-12-01T00:00:00.000Z" });
@@ -17,7 +53,7 @@ test("issuing a draft uses the company counter and does not call another system"
   assert.equal(issued.printed, "EMB_INV_0170");
   assert.equal(issued.external, "none");
   assert.equal(issued.reminderDue, "2027-01-15");
-  const plumbing = issueDraft(issued.ledger, { job: exampleIssueJobs[1]!, kind: "deposit", amountEx: "1000", who: "Pat", when: "2026-12-01T00:00:00.000Z" });
+  const plumbing = issueDraft(issued.ledger, { job: { id: "example-emporo", business: "emporo", title: "Example", customer: "Test Client", address: "2 Test St", description: "Leak" }, kind: "deposit", amountEx: "1000", who: "Pat", when: "2026-12-01T00:00:00.000Z" });
   assert.equal(plumbing.ok, true);
   if (!plumbing.ok) return;
   assert.equal(plumbing.number, "EMP_INV_0138");
@@ -52,6 +88,18 @@ test("the last 20 invoices are compared, and the production database is refused"
   assert.deepEqual(invoiceKindFrom("Final", "EMB_INV_0038_F_F"), { kind: "final", base: "EMB_INV_0038" });
   assert.equal(duePolicy("2026-11-01"), "historical");
   assert.equal(duePolicy("2026-11-29"), "current");
+  assert.equal(compareView({ compared: 20, matches: 19, rows: [{ id: "EMB_INV_0160", match: false, status: "mismatch", mismatches: ["due date"], exception: "" }] }).headline, "20 张里 19 张一致");
+  const listed = jobsReadyToInvoice([
+    listedJob({ id: "old", notionStatus: "Mark as Job Finish", scan: "to_invoice", completedOn: "2026-10-01", address: "1 Old St" }),
+    listedJob({ id: "paid", notionStatus: "Invoicing", scan: "paid", completedOn: "2026-12-01" }),
+    listedJob({ id: "open", notionStatus: "In Progress", scan: "in_progress", scheduledOn: "2026-12-01" }),
+    listedJob({ id: "new", notionStatus: "Invoicing", scan: "invoiced", completedOn: "2026-11-20", address: "9 New St", pmName: "Agency", invoice: { number: "EMB_INV_0169", status: "Sent", invoiceType: "General", issueDate: "2026-11-20", dueDate: "2026-12-20", paidDate: "", amountExGst: 450 } }),
+  ]);
+  assert.deepEqual(listed.map((job) => job.id), ["new", "old"]);
+  assert.equal(listed[0]?.customer, "Agency");
+  assert.equal(listed[0]?.amountEx, "450.00");
+  assert.equal(invoiceJobsFromBoard({ status: "error" })[0]?.id, exampleIssueJobs[0]?.id);
+  assert.equal(invoiceJobsFromBoard({ status: "unconfigured" }).length, 1);
   const calls: string[] = [];
   const query: Query = async (text) => {
     calls.push(text);

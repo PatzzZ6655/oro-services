@@ -1,9 +1,11 @@
+import "server-only";
+import { unstable_cache } from "next/cache";
 import { googleDocPlainText } from "@/lib/jobs-app/quote-doc";
 import { mapInvoice } from "@/lib/platform/map";
 import { isLivePage, type NotionPage } from "@/lib/platform/fields";
 import { readOnlyNotionFetch, type FetchLike } from "@/lib/platform/notion";
 import { platformSources } from "@/lib/platform/catalog";
-import { compareRecentInvoices, duePolicy, invoiceKindFrom } from "@/lib/platform/invoices/recent";
+import { compareRecentInvoices, compareUnread, compareView, duePolicy, invoiceKindFrom, type CompareView } from "@/lib/platform/invoices/recent";
 import type { InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 const notionVersion = "2025-09-03";
@@ -15,7 +17,7 @@ const docLabel: Record<InvoiceKind, string> = {
   final: "final_doc",
 };
 
-const unread = "The last 20 real invoices were not read. Nothing was copied from Drive or Notion.";
+const unread = compareUnread;
 
 async function latestInvoicePages(sourceId: string, token: string, fetchImpl: FetchLike): Promise<NotionPage[]> {
   const call = readOnlyNotionFetch(fetchImpl);
@@ -59,20 +61,34 @@ async function readDoc(docId: string, token: string, fetchImpl: FetchLike): Prom
 }
 
 /** Read-only. Queries Notion and reads Google Doc text. It does not copy, send, or edit anything. */
-export async function recentInvoiceNote(fetchImpl: FetchLike = fetch): Promise<string> {
+export async function recentInvoiceNote(fetchImpl: FetchLike = fetch): Promise<CompareView> {
   const notion = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!notion) return unread;
   try {
     return await Promise.race([
       readLatest(notion, fetchImpl),
-      new Promise<string>((resolve) => setTimeout(() => resolve(unread), 12_000)),
+      new Promise<CompareView>((resolve) => setTimeout(() => resolve(unread), 45_000)),
     ]);
   } catch {
     return unread;
   }
 }
 
-async function readLatest(notion: string, fetchImpl: FetchLike): Promise<string> {
+async function pooled<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await run(items[index] as T);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+  return results;
+}
+
+async function readLatest(notion: string, fetchImpl: FetchLike): Promise<CompareView> {
   try {
     const google = await googleAccessToken(fetchImpl);
     if (!google) return unread;
@@ -85,33 +101,29 @@ async function readLatest(notion: string, fetchImpl: FetchLike): Promise<string>
       ...emporo.map((page) => mapInvoice("emporo", page)),
     ].sort((left, right) => right.issueDate.localeCompare(left.issueDate)).slice(0, 20);
     if (mapped.length === 0) return unread;
-    let unreadable = 0;
-    const rows = [];
-    for (const invoice of mapped) {
+    const rows = await pooled(mapped, 4, async (invoice) => {
       const parsed = invoiceKindFrom(invoice.invoiceType, invoice.invoiceNumber);
       const doc = invoice.documents.find((item) => item.label === docLabel[parsed.kind] && item.externalId) ?? invoice.documents.find((item) => item.label.endsWith("_doc") && item.externalId);
+      const source = { business: invoice.business, kind: parsed.kind, customerName: "", address: "", invoiceId: parsed.base, issueDate: invoice.issueDate, amountExGst: invoice.amountExGst };
+      const due = duePolicy(invoice.issueDate);
       if (!doc?.externalId) {
-        rows.push({
-          source: { business: invoice.business, kind: parsed.kind, customerName: "", address: "", invoiceId: parsed.base, issueDate: invoice.issueDate, amountExGst: invoice.amountExGst },
-          doc: { id: invoice.invoiceNumber, docId: "", docName: invoice.invoiceNumber, docText: "" },
-          due: duePolicy(invoice.issueDate),
-        });
-        continue;
+        return { source, doc: { id: invoice.invoiceNumber, docId: "", docName: invoice.invoiceNumber, docText: "" }, due };
       }
       const text = await readDoc(doc.externalId, google, fetchImpl);
-      if (!text) {
-        unreadable += 1;
-        continue;
-      }
-      rows.push({
-        source: { business: invoice.business, kind: parsed.kind, customerName: "", address: "", invoiceId: parsed.base, issueDate: invoice.issueDate, amountExGst: invoice.amountExGst },
-        doc: { id: invoice.invoiceNumber, docId: doc.externalId, docName: text.title, docText: text.text },
-        due: duePolicy(invoice.issueDate),
-      });
-    }
-    const report = compareRecentInvoices(rows);
-    return `Read ${report.compared} of the latest invoices. ${report.matches} match the doc, ${report.mismatches} differ, ${report.missing} have no amount, ${report.exceptions} are data exceptions. ${unreadable} docs could not be read. Nothing was changed in Drive or Notion.`;
+      if (!text) return null;
+      return { source, doc: { id: invoice.invoiceNumber, docId: doc.externalId, docName: text.title, docText: text.text }, due };
+    });
+    const readable = rows.filter((row) => row !== null);
+    if (readable.length === 0) return unread;
+    return compareView(compareRecentInvoices(readable));
   } catch {
     return unread;
   }
 }
+
+async function loadRecentCompare(): Promise<CompareView> {
+  return recentInvoiceNote();
+}
+
+/** Same 60 second cache as the jobs board. The read stays on Notion and Google Docs. */
+export const loadCachedInvoiceCompare = unstable_cache(loadRecentCompare, ["platform-invoice-compare"], { revalidate: 60 });

@@ -39,3 +39,18 @@ export function compareRecentInvoices(rows: readonly RecentInvoice[]): { compare
     rows: compared,
   };
 }
+
+export type CompareView = { headline: string; lines: string[] };
+
+export const compareUnread: CompareView = {
+  headline: "最近 20 张发票没有读到。",
+  lines: ["Notion or Google Docs was not read. Nothing was copied."],
+};
+
+/** The count Pat sees. Mismatch lines stay in the details. */
+export function compareView(report: { compared: number; matches: number; rows: readonly InvoiceCompare[] }): CompareView {
+  const lines = report.rows
+    .filter((row) => row.status === "mismatch" || row.status === "missing")
+    .map((row) => `${row.id} · ${row.mismatches.join(", ") || row.status}`);
+  return { headline: `${report.compared} 张里 ${report.matches} 张一致`, lines };
+}

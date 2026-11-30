@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { issueDraft, type InvoiceDraft, type IssueJob } from "@/lib/platform/invoices/issue";
+import { issueDraft, type InvoiceDraft } from "@/lib/platform/invoices/issue";
+import type { ListedJob } from "@/lib/platform/invoices/jobs";
 import { editAmountPlan, emptyLedger, type NumberLedger } from "@/lib/platform/invoices/numbering";
+import type { CompareView } from "@/lib/platform/invoices/recent";
 import { sampleInvoiceReport } from "@/lib/platform/invoices/sample";
 import { printedInvoiceNumber, type InvoiceKind } from "@/lib/platform/invoices/tokens";
 
@@ -15,10 +17,10 @@ const kinds: { id: InvoiceKind; label: string }[] = [
   { id: "final", label: "尾款 Final" },
 ];
 
-export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; compareNote: string }) {
+export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; compare: CompareView }) {
   const report = sampleInvoiceReport();
   const [ledger, setLedger] = useState<NumberLedger>(() => emptyLedger());
-  const [amount, setAmount] = useState("1000");
+  const [amount, setAmount] = useState("");
   const [kind, setKind] = useState<InvoiceKind>("general");
   const [draft, setDraft] = useState<InvoiceDraft | null>(null);
   const [note, setNote] = useState("");
@@ -38,8 +40,13 @@ export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; c
     }).catch(() => undefined);
   }
 
-  function issue(job: IssueJob) {
-    const result = issueDraft(ledger, { job, kind, amountEx: amount, who: "Staff", when: new Date().toISOString() });
+  function issue(job: ListedJob) {
+    const amountEx = amount.trim() || job.amountEx;
+    if (!amountEx) {
+      setNote("填写金额 Enter an amount.");
+      return;
+    }
+    const result = issueDraft(ledger, { job, kind, amountEx, who: "Staff", when: new Date().toISOString() });
     if (!result.ok) {
       setNote(result.reason);
       return;
@@ -52,8 +59,9 @@ export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; c
   }
 
   function changeAmount() {
-    if (!draft || !reason.trim()) {
-      setAdjust("填写原因 Enter a reason.");
+    const nextAmount = amount.trim() || draft?.amountEx || "";
+    if (!draft || !reason.trim() || !nextAmount) {
+      setAdjust(reason.trim() && nextAmount ? "填写原因 Enter a reason." : !nextAmount ? "填写金额 Enter an amount." : "填写原因 Enter a reason.");
       return;
     }
     const latest = ledger.versions.filter((item) => item.number === draft.number && item.kind === "invoice").at(-1);
@@ -65,7 +73,7 @@ export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; c
       business: draft.business,
       jobId: draft.jobId,
       number: draft.number,
-      newAmount: amount,
+      newAmount: nextAmount,
       reason: reason.trim(),
       who: "Staff",
       when,
@@ -76,14 +84,14 @@ export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; c
     setLedger(edited.ledger);
     const nextNumber = edited.plan.replacementNumber || draft.number;
     const nextRevision = edited.plan.replacementNumber ? 1 : edited.plan.version?.revision ?? draft.revision;
-    setDraft({ ...draft, number: nextNumber, printed: edited.plan.replacementNumber ? printedInvoiceNumber(edited.plan.replacementNumber, draft.kind) : draft.printed, revision: nextRevision, amountEx: amount });
+    setDraft({ ...draft, number: nextNumber, printed: edited.plan.replacementNumber ? printedInvoiceNumber(edited.plan.replacementNumber, draft.kind) : draft.printed, revision: nextRevision, amountEx: nextAmount });
     const credit = edited.plan.creditNumber ? ` 贷项通知单 Credit note ${edited.plan.creditNumber}. 新发票 New invoice ${edited.plan.replacementNumber}.` : ` 修订 Revision ${nextRevision}.`;
     setAdjust(`${edited.plan.reminder}${credit}`);
     remember({
       number: nextNumber,
       revision: nextRevision,
       business: draft.business,
-      amount,
+      amount: nextAmount,
       reason: reason.trim(),
       kind: "invoice",
       jobId: draft.jobId,
@@ -99,17 +107,19 @@ export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; c
       <p className="text-sm"><Link href="/internal/platform/automations" className="font-semibold text-brand-navy underline">Automations</Link></p>
       <h1 className="mt-2 text-2xl font-semibold text-brand-navy">发票 Tax invoices</h1>
       <p className="mt-2 text-sm text-slate-600">预览 Preview only. Nothing is emailed, and nothing is written to Drive, Make, Notion, or QuickBooks.</p>
+      <p className="mt-3 text-sm font-semibold text-brand-navy">{compare.headline}</p>
       <label className="mt-4 block text-sm font-semibold" htmlFor="invoice-kind">类型 Type</label>
       <select id="invoice-kind" value={kind} onChange={(event) => setKind(event.target.value as InvoiceKind)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3">
         {kinds.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>
       <label className="mt-3 block text-sm font-semibold" htmlFor="invoice-amount">金额 Amount ex GST</label>
       <input id="invoice-amount" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      {jobs.length === 0 ? <p className="mt-4 text-sm">没有待开票的工单 No jobs are ready to invoice.</p> : null}
       <ul className="mt-4 space-y-3">
         {jobs.map((job) => (
           <li key={job.id} className="rounded-md border border-slate-200 p-3 text-sm">
             <p className="font-semibold text-brand-navy">{job.title}</p>
-            <p className="text-slate-600">{job.business === "emoro" ? "Emoro" : "Emporo"} · {job.customer}</p>
+            <p className="text-slate-600">{job.business === "emoro" ? "Emoro" : "Emporo"} · {job.status}{job.customer ? ` · ${job.customer}` : ""}{job.amountEx ? ` · ${job.amountEx} ex GST` : ""}</p>
             <button type="button" onClick={() => issue(job)} className="mt-2 h-10 rounded-md bg-brand-navy px-3 text-sm font-semibold text-white">开票 Issue</button>
           </li>
         ))}
@@ -133,7 +143,7 @@ export function InvoiceShadowScreen({ jobs, compareNote }: { jobs: IssueJob[]; c
       ) : null}
       <details className="mt-8">
         <summary className="cursor-pointer text-sm font-semibold text-brand-navy">Details (后台详情)</summary>
-        <p className="mt-3 text-sm text-slate-700">{compareNote}</p>
+        {compare.lines.length > 0 ? <ul className="mt-3 list-disc pl-5 text-sm text-slate-700">{compare.lines.map((line) => <li key={line}>{line}</li>)}</ul> : null}
         <p className="mt-2 text-sm text-slate-700">Separate counters start at EMB_INV_{String(report.seeds.emoro).padStart(4, "0")} and EMP_INV_{String(report.seeds.emporo).padStart(4, "0")}. {report.creditPending} One job keeps one base number. The reminder sender is not called.</p>
         <p className="mt-2 text-sm text-slate-700">Sample compare: {report.matches} matches, {report.mismatches} mismatches, {report.missing} missing, {report.exceptionCount} data exceptions. This sample is not the live count.</p>
         <h2 className="mt-4 text-sm font-semibold">Make bugs, not copied</h2>
