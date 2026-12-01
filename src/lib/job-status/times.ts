@@ -73,25 +73,29 @@ export function rescheduleDraft(input: {
   threadId: string;
   pmEmail: string;
   tenantEmail: string;
+  brand: string;
 }): ThreadDraft | null {
   if (input.kind === "waiting" || !input.date.trim()) return null;
   const when = visitWhenLabel(input.date, input.time);
   if (!when) return null;
   const reschedule = input.before.trim().length > 0;
+  const brand = input.brand.trim();
   if (input.kind === "collect") {
     return collectKeyDraft({
       address: input.address,
       date: input.date,
       time: input.time,
+      brand,
       subject: input.subject,
       threadId: input.threadId,
       pmEmail: input.pmEmail,
       reschedule,
     });
   }
+  const close = `Kind regards,\n${brand}`;
   const body = input.kind === "return"
-    ? `Hi,\n\nWe'll return the key for ${input.address.trim()} on ${when}.\n\nKind regards,`
-    : `Hi,\n\nThe visit for ${input.address.trim()} is now on ${when}. Please reply if another time suits better.\n\nKind regards,`;
+    ? `Hi,\n\nWe'll return the key for ${input.address.trim()} on ${when}.\n\n${close}`
+    : `Hi,\n\nThe visit for ${input.address.trim()} is now on ${when}. Please reply if another time suits better.\n\n${close}`;
   const tenant = input.tenantEmail.includes("@") ? input.tenantEmail.trim() : "";
   const pm = input.pmEmail.includes("@") ? input.pmEmail.trim() : "";
   if (input.kind === "work" && tenant) return draft({ to: tenant, cc: pm, subject: input.subject, threadId: input.threadId, body });
@@ -161,6 +165,7 @@ export function syncJobTime(input: {
       threadId: input.threadId,
       pmEmail: input.pmEmail,
       tenantEmail: input.tenantEmail,
+      brand: input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
     }),
     sends: false,
     writesNotion: false,

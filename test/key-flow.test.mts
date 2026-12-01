@@ -64,13 +64,13 @@ test("a date-only key visit is an all-day calendar plan and does not mention a t
   const updated = shadowVisitPlan({ id: "job-1", business: "emoro", address: "TEST 1 Test Street", date: "2026-12-04", time: "09:00", eventId: "event-1" });
   assert.equal(updated.allDay, false);
   assert.equal(updated.summary, "TEST 1 Test Street_Schedule Updated");
-  const email = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "", subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.com", reschedule: false });
+  const email = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "", brand: "Emoro Building", subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.com", reschedule: false });
   assert.match(email.body, /on Friday 4 December/);
   assert.equal(/time slot/i.test(email.body), false);
   assert.equal(/\b(am|pm)\b/.test(email.body), false);
   assert.equal(email.sends, false);
   assert.equal(email.inReplyTo, "thread-1");
-  const timed = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "09:00", subject: "Repair Request", threadId: "thread-1", pmEmail: "pm@example.com", reschedule: false });
+  const timed = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "09:00", brand: "Emoro Building", subject: "Repair Request", threadId: "thread-1", pmEmail: "pm@example.com", reschedule: false });
   assert.match(timed.body, /at 9:00 am/);
 });
 

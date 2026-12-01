@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
+import { tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
 
 /** How long a chase waits with no status change before the reminder. */
@@ -49,11 +50,10 @@ export function chaseDue(recordedAt: string, statusNow: string, snapshot: string
 }
 
 export function chase2Sms(input: { name: string; brand: string; address: string }): string {
-  const name = input.name.trim() || "there";
-  return `Hi ${name}, Pat from ${input.brand} again. Just following up on the repair at ${input.address}. Sorry if I've called a few times. When's a good time to come by? Thanks!`;
+  return tenantChaseSms(2, input);
 }
 
-export function chase3Draft(input: { name: string; address: string; subject: string; threadId: string; pmEmail: string }): {
+export function chase3Draft(input: { name: string; brand: string; address: string; subject: string; threadId: string; pmEmail: string }): {
   subject: string;
   inReplyTo: string;
   references: string;
@@ -61,15 +61,8 @@ export function chase3Draft(input: { name: string; address: string; subject: str
   body: string;
   sends: false;
 } {
-  const subject = input.subject.trim().toLowerCase().startsWith("re:") ? input.subject.trim() : `Re: ${input.subject.trim()}`;
-  return {
-    subject,
-    inReplyTo: input.threadId.trim(),
-    references: input.threadId.trim(),
-    cc: input.pmEmail.trim(),
-    body: `Hi ${input.name.trim() || "there"},\n\nWe've tried to reach you about the repair at ${input.address.trim()}. Please reply with a time that suits, and we'll come by.\n\nKind regards,`,
-    sends: false,
-  };
+  const draft = tenantChaseEmail(input);
+  return { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, body: draft.body, sends: false };
 }
 
 export function shadowCalendar(input: { address: string; start: string }): { title: string; start: string; created: false } {
@@ -228,7 +221,7 @@ export function nextStepView(input: ChaseContact):
     kind: "email",
     step: 3,
     nextStatus: chaseNextStatus(3),
-    draft: chase3Draft({ name: input.tenantName, address: input.address, subject: input.subject, threadId: input.threadId, pmEmail: input.pmEmail }),
+    draft: chase3Draft({ name: input.tenantName, brand: input.brand, address: input.address, subject: input.subject, threadId: input.threadId, pmEmail: input.pmEmail }),
   };
 }
 

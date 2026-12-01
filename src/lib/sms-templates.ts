@@ -45,7 +45,7 @@ export const smsTemplates: SmsTemplate[] = [
     audience: "tenant",
     intent: "跟进没回复",
     english:
-      "Hi [Name], Pat from [Brand] again. Just following up on the repair at [Address]. Sorry if I've called a few times. When's a good time to come by? Thanks!",
+      "Hi [Name], Pat from [Brand] again. Just following up on the repair at [Address]. When's a good time to come by? Thanks!",
   },
   {
     id: "confirm",

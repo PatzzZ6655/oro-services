@@ -179,11 +179,11 @@ export function shadowVisitPlan(input: {
   return { created: false, executed: planned.executed, allDay, summary: planned.payload.summary ?? "", payload: planned.payload };
 }
 
-export function collectKeyDraft(input: { address: string; date: string; time: string; subject: string; threadId: string; pmEmail: string; reschedule: boolean }): ThreadDraft {
+export function collectKeyDraft(input: { address: string; date: string; time: string; brand: string; subject: string; threadId: string; pmEmail: string; reschedule: boolean }): ThreadDraft {
   return collectKeyEmail({ ...input, whenLabel: visitWhenLabel(input.date, input.time) });
 }
 
-export function returnKeyDraft(input: { address: string; subject: string; threadId: string; pmEmail: string }): ThreadDraft {
+export function returnKeyDraft(input: { address: string; brand: string; subject: string; threadId: string; pmEmail: string }): ThreadDraft {
   return keyReturnedEmail(input);
 }
 
