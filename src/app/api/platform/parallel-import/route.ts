@@ -9,6 +9,7 @@ import { importUneditedJobs, loadEditedJobs } from "@/lib/platform/jobs/shadow-r
 import { applyPlatformMigrations } from "@/lib/platform/parallel/migrate";
 import { importWindow, melbourneHour, parallelSummary, scheduleCopyCheck } from "@/lib/platform/parallel/report";
 import { recentInvoiceNote } from "@/lib/platform/invoices/recent-live";
+import { nagFollowAlerts } from "@/lib/platform/feedback/telegram-live";
 
 export const maxDuration = 60;
 
@@ -40,6 +41,11 @@ export async function GET(request: Request): Promise<Response> {
     const jobs = board.status === "ready" ? board.read.jobs : [];
     const imported = await importUneditedJobs(jobs, query, branch);
     if (!imported.ok) return json({ ok: false, message: imported.reason }, 503);
+    try {
+      await nagFollowAlerts(query, branch);
+    } catch {
+      console.info("Telegram nag did not finish.");
+    }
     if (report) {
       const edited = await loadEditedJobs(query);
       const invoices = await recentInvoiceNote();

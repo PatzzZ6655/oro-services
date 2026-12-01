@@ -6,6 +6,7 @@ import { productionBranchId } from "@/lib/platform/automations/types";
 import { siteUrl } from "@/lib/content";
 import { leaveFeedbackCopy, quietHours, testFeedbackJob, type FeedbackBusiness, type FeedbackCopy } from "@/lib/platform/feedback/copy";
 import { planFollowUp, restoreFollowUp } from "@/lib/platform/feedback/job-status";
+import { sendFollowAlert } from "@/lib/platform/feedback/telegram-live";
 import { listFeedback, markFeedbackQuoted, markFeedbackResolved, saveFeedback, setFollowPlan, type FeedbackRow } from "@/lib/platform/feedback/store";
 import { feedbackSecret, feedbackTokenHash, signFeedbackToken } from "@/lib/platform/feedback/token";
 
@@ -66,7 +67,23 @@ export async function recordPublicFeedback(input: {
         opened.query,
         opened.branch,
       );
-      if (planned.ok) await setFollowPlan(saved.row.id, planned.plan, opened.query);
+      if (planned.ok) {
+        await setFollowPlan(saved.row.id, planned.plan, opened.query);
+        if (planned.plan !== "already") {
+          try {
+            await sendFollowAlert({
+              jobId: input.jobId,
+              business: input.business,
+              address: input.address,
+              stars: saved.row.stars,
+              comment: saved.row.comment,
+              receivedAt: saved.row.receivedAt,
+            }, opened.query, opened.branch);
+          } catch {
+            console.info("Telegram alert was not delivered.");
+          }
+        }
+      }
     }
     return { ok: true, already: saved.already };
   } catch {

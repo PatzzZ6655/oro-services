@@ -139,6 +139,16 @@ export async function setFollowPlan(id: string, plan: string, query: Query): Pro
   await query(`UPDATE platform.feedback SET follow_plan = $2 WHERE id = $1`, [id, plan]);
 }
 
+export async function resolveOpenFeedback(jobId: string, query: Query, branchId: string): Promise<number> {
+  if (refused(branchId)) return 0;
+  await ensureFeedbackTable(query);
+  const rows = await query<{ id: string }>(
+    `UPDATE platform.feedback SET follow_state = 'resolved' WHERE job_id = $1 AND follow_state = 'open' RETURNING id`,
+    [jobId],
+  );
+  return rows.length;
+}
+
 export async function markFeedbackResolved(id: string, query: Query, branchId: string): Promise<FeedbackRow | null> {
   if (refused(branchId)) return null;
   await ensureFeedbackTable(query);

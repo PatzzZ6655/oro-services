@@ -6,7 +6,17 @@ const columnSql = [
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS needs_follow_up boolean NOT NULL DEFAULT false`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS follow_email_state text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS address text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS follow_alert_at timestamptz`,
+  `CREATE TABLE IF NOT EXISTS platform.telegram_callbacks (
+     id text PRIMARY KEY,
+     job_id text NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT now()
+   )`,
 ];
+
+export async function ensureFollowColumns(query: Query): Promise<void> {
+  for (const statement of columnSql) await query(statement);
+}
 
 function refused(branchId: string): string {
   if (!branchId) return "The test database is not connected.";
@@ -29,7 +39,7 @@ export async function planFollowUp(
 ): Promise<{ ok: true; plan: FollowPlan } | { ok: false; message: string }> {
   const reason = refused(branchId);
   if (reason || !query) return { ok: false, message: reason || "The test database is not connected." };
-  for (const statement of columnSql) await query(statement);
+  await ensureFollowColumns(query);
   const found = await query<{ status: string | null; follow_email_state: string | null }>(
     `SELECT status, follow_email_state FROM platform.jobs WHERE notion_id = $1`,
     [input.jobId],
@@ -60,7 +70,7 @@ export async function planFollowUp(
 export async function restoreFollowUp(jobId: string, query: Query | null, branchId: string): Promise<{ ok: boolean; message: string }> {
   const reason = refused(branchId);
   if (reason || !query) return { ok: false, message: reason || "The test database is not connected." };
-  for (const statement of columnSql) await query(statement);
+  await ensureFollowColumns(query);
   await query(`UPDATE platform.jobs SET needs_follow_up = false WHERE notion_id = $1`, [jobId]);
   return { ok: true, message: "Cleared the follow-up flag on the test branch." };
 }
