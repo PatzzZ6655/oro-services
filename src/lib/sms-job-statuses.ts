@@ -8,7 +8,8 @@
  * stored as "Contacting Tenant 3 Cc PM". Edit the lists to change the dropdown.
  *
  * Closed options such as Complete, Cancelled, Draft, and Mark as Job Finish
- * are left out on purpose.
+ * are left out on purpose. Emoro "Contacting Tenant (Waiting)" is included.
+ * The names come from src/lib/job-status/map.ts.
  *
  * Every Status option whose name starts with "In Progress" is included.
  * Re-read from both Jobs databases on 22 Nov 2026:
@@ -18,67 +19,20 @@
  * Emporo: In Progress, In Progress (Purchase Material).
  */
 
+import { smsJobStageOrder as stageOrder, smsStatuses } from "@/lib/job-status/map";
+
 export const smsJobStatuses = {
-  emoro: [
-    "New Work Order",
-    "Contacting Tenant 0",
-    "Contacting Tenant 1",
-    "Contacting Tenant 2",
-    "Contacting Tenant 3 Cc PM",
-    "Quoting (Collect Key)",
-    "Quoting (Contacting Tenant)",
-    "Quoting",
-    "Quote (Approved)",
-    "Time Confirming",
-    "Job Key Appointing",
-    "In Progress (Collect Key)",
-    "In Progress",
-    "In Progress (Waiting)",
-    "In Progress (Purchase Material)",
-    "In Progress (Customer Service)",
-    "In Progress (Return Key)",
-  ],
-  emporo: [
-    "New Work Order",
-    "Contacting Tenant 0",
-    "Contacting Tenant 1",
-    "Contacting Tenant 2",
-    "Contacting Tenant 3 Cc PM",
-    "Quoting (Contacting Tenant)",
-    "Quoting",
-    "Quote (Approved)",
-    "Time Confirming",
-    "Job Key Appointing",
-    "In Progress",
-    "In Progress (Purchase Material)",
-  ],
-} as const;
+  emoro: smsStatuses("emoro"),
+  emporo: smsStatuses("emporo"),
+};
 
 /** Stage order for the dropdown. Earlier stages sort first. */
-export const smsJobStageOrder = [
-  "New Work Order",
-  "Contacting Tenant 0",
-  "Contacting Tenant 1",
-  "Contacting Tenant 2",
-  "Contacting Tenant 3 Cc PM",
-  "Quoting (Collect Key)",
-  "Quoting (Contacting Tenant)",
-  "Quoting",
-  "Quote (Approved)",
-  "Time Confirming",
-  "Job Key Appointing",
-  "In Progress (Collect Key)",
-  "In Progress",
-  "In Progress (Waiting)",
-  "In Progress (Purchase Material)",
-  "In Progress (Customer Service)",
-  "In Progress (Return Key)",
-] as const;
+export const smsJobStageOrder = stageOrder;
 
 /** Show a filter box once the dropdown has more jobs than this. */
 export const smsJobSearchAfter = 8;
 
-const allowed = new Set<string>(smsJobStageOrder);
+const allowed = new Set<string>(smsJobStageOrder as readonly string[]);
 
 export function isAllowedSmsStatus(status: string): boolean {
   return allowed.has(status);

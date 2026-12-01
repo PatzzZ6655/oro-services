@@ -92,6 +92,8 @@ export type SampleJob = {
   tenantPhone: string;
   tenantEmail: string;
   notionStatus: string;
+  /** Separate from status. A finished job can still carry this flag. */
+  needsFollowUp?: boolean;
   scan: ScanStatus;
   scheduledOn: string;
   scheduledStart?: string;

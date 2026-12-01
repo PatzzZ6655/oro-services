@@ -1,6 +1,7 @@
 import { addCalendarDays } from "@/lib/appointments";
 import type { MappedContact, MappedInvoice, MappedJob, MappedProperty, MappedQuote, MappedWarranty } from "@/lib/platform/map";
 import { aftercareDates } from "@/lib/platform/fields";
+import { boardGroup } from "@/lib/job-status/map";
 import { compareJobs, gstInc, type SampleInvoice, type SampleJob, type SampleQuote, type SampleWarranty, type ScanStatus } from "@/lib/platform-jobs/sample";
 
 /**
@@ -86,24 +87,8 @@ function invoiceMoney(invoice: MappedInvoice, today: string): InvoiceMoney {
 }
 
 function workflowScan(status: string): ScanStatus | null {
-  const name = status.trim();
-  if (!name) return null;
-  if (/contacting/i.test(name)) return "contacting_tenant";
-  if (name.startsWith("In Progress")) return "in_progress";
-  if (name === "Mark as Job Finish") return "to_invoice";
-  if (name === "Invoicing" || name.startsWith("Invoicing ") || name.startsWith("Invoicing(") || name.startsWith("Invoicing_")) return "to_invoice";
-  if (
-    name === "New Work Order" ||
-    name === "Time Confirming" ||
-    name === "Job Key Appointing" ||
-    name === "Quote (Approved)" ||
-    name === "Awaiting Approval" ||
-    name === "Return Visit" ||
-    name.startsWith("Quoting") ||
-    name.startsWith("Variation")
-  ) {
-    return "scheduled";
-  }
+  const group = boardGroup(status);
+  if (group === "contacting_tenant" || group === "in_progress" || group === "to_invoice" || group === "scheduled") return group;
   return null;
 }
 

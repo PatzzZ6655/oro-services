@@ -1,3 +1,4 @@
+import { finishStatus } from "@/lib/job-status/map";
 import { planActions } from "@/lib/platform/automations/actions";
 import { australianSmsNumber } from "@/lib/sms-link";
 import type { FlowResult, PlannedAction, ShadowAction } from "@/lib/platform/automations/types";
@@ -11,6 +12,8 @@ export type InvoiceShadow = {
   address: string;
   pmEmail: string;
   reminderSent: boolean;
+  /** Separate red flag. Overdue reminders do not read it and do not change job status. */
+  needsFollowUp?: boolean;
 };
 
 export type IntroShadow = {
@@ -146,7 +149,7 @@ export function leaveActions(row: LeaveShadow): PlannedAction[] {
     {
       type: "notion-mirror",
       summary: "Would mark the job finish",
-      payload: { page: row.id, field: "Status", value: "Mark as Job Finish" },
+      payload: { page: row.id, field: "Status", value: finishStatus },
     },
     {
       type: "notion-mirror",

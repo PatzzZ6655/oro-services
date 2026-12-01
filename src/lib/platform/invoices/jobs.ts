@@ -1,3 +1,4 @@
+import { mapStatus } from "@/lib/job-status/map";
 import type { BoardLoad } from "@/lib/platform-jobs/read";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 import type { IssueJob } from "@/lib/platform/invoices/issue";
@@ -13,7 +14,9 @@ function invoiceStage(job: SampleJob): boolean {
   if (job.scan === "paid") return false;
   if (job.scan === "to_invoice" || job.scan === "invoiced") return true;
   const status = job.notionStatus.trim();
-  if (status === "Mark as Job Finish" || status === "Completed" || status === "Job Completed") return true;
+  const mapped = mapStatus(status);
+  if (mapped?.label === "Mark as Job Finish" || mapped?.label.startsWith("Invoicing")) return true;
+  if (status === "Completed" || status === "Job Completed") return true;
   if (/^job complete/i.test(status)) return true;
   return status === "Invoicing" || status.startsWith("Invoicing ") || status.startsWith("Invoicing(") || status.startsWith("Invoicing_") || /^invoiced\b/i.test(status);
 }

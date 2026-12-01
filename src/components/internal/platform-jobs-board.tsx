@@ -299,7 +299,10 @@ function JobRow({ job, today, open, onOpen }: { job: SampleJob; today: string; o
           }}
           className="max-w-52 rounded-lg text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-navy"
         >
-          <StatusPill scan={job.scan} />
+          <span className="flex flex-wrap items-center gap-1.5">
+            <StatusPill scan={job.scan} />
+            {job.needsFollowUp ? <span className="inline-flex rounded-full bg-red-600 px-2.5 py-1 text-xs font-semibold text-white">需要跟进</span> : null}
+          </span>
           <span className="mt-1 block text-[11px] leading-4 text-slate-500">{job.notionStatus}</span>
         </button>
       </td>

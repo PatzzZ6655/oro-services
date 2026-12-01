@@ -1,3 +1,4 @@
+import { mapStatus } from "@/lib/job-status/map";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
@@ -35,6 +36,10 @@ const ensureSql = [
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS email_msg_id text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS last_schedule_emailed text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS edited_at timestamptz`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_main text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_sub text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_raw text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS needs_follow_up boolean NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS platform.job_tenants (
       id text PRIMARY KEY,
       job_id text NOT NULL,
@@ -152,6 +157,12 @@ export async function importUneditedJobs(jobs: readonly SampleJob[], query: Quer
         [job.id, job.business, tenantName, tenantPhone, tenantEmail],
       );
     }
+    const raw = job.notionStatus === "No status" ? "" : job.notionStatus;
+    const mapped = mapStatus(raw);
+    await guarded.query(
+      `UPDATE platform.jobs SET status_main = $2, status_sub = $3, status_raw = $4 WHERE notion_id = $1`,
+      [job.id, mapped?.main ?? "", mapped?.sub ?? raw, raw],
+    );
   }
   return { ok: true, reason: "Notion was imported. Later edits stay on the platform." };
 }

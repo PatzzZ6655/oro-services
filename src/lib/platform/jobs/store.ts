@@ -51,7 +51,12 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     const imported = await importUneditedJobs(jobs, opened.query, opened.branch);
     if (!imported.ok) return { jobs: [...jobs], note: imported.reason };
     const stored = await loadEditedJobs(opened.query);
-    return { jobs: applyStoredJobs(jobs, stored), note: `The test database is connected. ${imported.reason}` };
+    const flags = await opened.query<{ id: string }>(`SELECT notion_id AS id FROM platform.jobs WHERE needs_follow_up = true`).catch(() => []);
+    const flagged = new Set(flags.map((row) => row.id));
+    return {
+      jobs: applyStoredJobs(jobs, stored).map((job) => (flagged.has(job.id) ? { ...job, needsFollowUp: true } : job)),
+      note: `The test database is connected. ${imported.reason}`,
+    };
   } catch {
     return { jobs: [...jobs], note: "The test database did not save this import. This is a preview only." };
   }

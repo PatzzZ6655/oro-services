@@ -9,6 +9,7 @@ import { importUneditedJobs, loadEditedJobs } from "@/lib/platform/jobs/shadow-r
 import { applyPlatformMigrations } from "@/lib/platform/parallel/migrate";
 import { importWindow, melbourneHour, parallelSummary, scheduleCopyCheck } from "@/lib/platform/parallel/report";
 import { recentInvoiceNote } from "@/lib/platform/invoices/recent-live";
+import { postTelegram, runChaseNag } from "@/lib/job-status/chase";
 
 export const maxDuration = 60;
 
@@ -40,6 +41,16 @@ export async function GET(request: Request): Promise<Response> {
     const jobs = board.status === "ready" ? board.read.jobs : [];
     const imported = await importUneditedJobs(jobs, query, branch);
     if (!imported.ok) return json({ ok: false, message: imported.reason }, 503);
+    try {
+      await runChaseNag({
+        env: process.env,
+        query,
+        origin: "https://www.orosvc.com",
+        send: (method, body) => postTelegram(process.env.TELEGRAM_BOT_TOKEN ?? "", method, body, fetch),
+      });
+    } catch {
+      // A chase reminder must not fail the import.
+    }
     if (report) {
       const edited = await loadEditedJobs(query);
       const invoices = await recentInvoiceNote();

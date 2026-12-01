@@ -13,6 +13,7 @@ const files = [
   "012_platform_invoice_issue.sql",
   "013_platform_job_edits.sql",
   "014_platform_parallel_reports.sql",
+  "015_platform_job_status.sql",
 ];
 
 /** Additive platform migrations. Refuses any branch except the test branch. */
