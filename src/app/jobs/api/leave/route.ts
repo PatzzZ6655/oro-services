@@ -25,5 +25,6 @@ export async function POST(request: Request) {
   const token = signFeedbackToken({ jobId, business, address: result.body.address }, feedbackSecret());
   const link = token ? `${siteUrl}/rate/${token}` : "The rating link is not ready.";
   const preview = leaveFeedbackCopy({ business, address: result.body.address, link });
-  return jobsJson({ ...result.body, feedbackPreview: preview }, result.status);
+  const hidePersonalSms = process.env.PLATFORM_AUTOMATION_LIVE === "1";
+  return jobsJson({ ...result.body, feedbackPreview: preview, hidePersonalSms }, result.status);
 }

@@ -142,10 +142,11 @@ export async function markFeedbackResolved(id: string, query: Query, branchId: s
   return rows[0] ? mapFeedback(rows[0]) : null;
 }
 
-export type FeedbackFilter = "all" | "good" | "follow-up" | "resolved" | "unquoted" | "quoted";
+export type FeedbackFilter = "all" | "good" | "mid" | "follow-up" | "resolved" | "unquoted" | "quoted";
 
 export function feedbackMatches(row: FeedbackRow, filter: FeedbackFilter): boolean {
   if (filter === "good") return row.stars >= 4;
+  if (filter === "mid") return row.stars === 3;
   if (filter === "follow-up") return row.followState === "open";
   if (filter === "resolved") return row.followState === "resolved";
   if (filter === "unquoted") return row.quoteState === "unquoted";

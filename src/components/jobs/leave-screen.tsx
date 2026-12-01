@@ -189,9 +189,7 @@ export function LeaveScreen() {
             {result.voucherExpiry ? <p className="mt-2 text-base">Valid until {result.voucherExpiry}</p> : null}
           </section>
         ) : null}
-        {result.outcome === "complete" && result.feedbackPreview ? (
-          <LeaveFeedbackPreview preview={result.feedbackPreview} />
-        ) : (
+        {result.hidePersonalSms ? null : (
           <SmsPicker
             jobId={current.jobId}
             contacts={result.contacts}
@@ -199,7 +197,7 @@ export function LeaveScreen() {
             address={result.address || current.address}
             jobTitle={result.jobTitle || current.title}
             allowManual={result.contacts.length === 0}
-            verbatim={false}
+            verbatim={result.outcome === "complete"}
             nextVisit={
               result.outcome === "return"
                 ? {
@@ -214,6 +212,7 @@ export function LeaveScreen() {
             }
           />
         )}
+        {result.outcome === "complete" && result.feedbackPreview ? <LeaveFeedbackPreview preview={result.feedbackPreview} /> : null}
         {result.outcome === "complete" ? (
           <>
             <JobsButton type="button" onClick={() => setInvoiceOpen(true)}>

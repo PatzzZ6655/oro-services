@@ -30,10 +30,13 @@ export function quoteLine(stars: number, comment: string): string {
   return text ? `Tenant feedback: "${text}" (${words})` : `Tenant feedback: (${words})`;
 }
 
-export type FeedbackKind = "good" | "follow-up";
+export type FeedbackKind = "good" | "mid" | "follow-up";
 
+/** 4–5 can be quoted. 3 is stored only. 1–2 needs a follow-up. */
 export function feedbackKind(stars: number): FeedbackKind {
-  return stars >= 4 ? "good" : "follow-up";
+  if (stars >= 4) return "good";
+  if (stars === 3) return "mid";
+  return "follow-up";
 }
 
 export function slackPreview(input: { business: FeedbackBusiness; address: string; stars: number; comment: string }): string {

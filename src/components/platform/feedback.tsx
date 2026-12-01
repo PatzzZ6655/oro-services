@@ -8,6 +8,7 @@ import { feedbackMatches, type FeedbackFilter, type FeedbackRow } from "@/lib/pl
 const filters: { id: FeedbackFilter; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "good", label: "好评" },
+  { id: "mid", label: "3星/中评" },
   { id: "follow-up", label: "需要跟进" },
   { id: "resolved", label: "已解决" },
   { id: "unquoted", label: "未引用" },
@@ -87,6 +88,7 @@ export function FeedbackScreen({ rows, note, preview }: { rows: FeedbackRow[]; n
             </p>
             <p className="text-slate-600">
               {row.address || row.jobId} · {when(row.receivedAt)}
+              {row.stars === 3 ? " · 中评" : ""}
               {row.quoteState === "unquoted" ? " · 未引用" : ""}
               {row.quoteState === "quoted" ? " · 已引用" : ""}
               {row.followState === "open" ? " · 需要跟进" : ""}

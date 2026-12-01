@@ -25,10 +25,11 @@ test("the leave message is from the company and is not sent as Pat", () => {
   assert.equal(testFeedbackJob.phone, "0430016655");
 });
 
-test("four and five stars can be quoted, and one to three stars need a follow-up", () => {
+test("four and five stars can be quoted, three is stored only, and one or two need a follow-up", () => {
   assert.equal(feedbackKind(5), "good");
   assert.equal(feedbackKind(4), "good");
-  assert.equal(feedbackKind(3), "follow-up");
+  assert.equal(feedbackKind(3), "mid");
+  assert.equal(feedbackKind(2), "follow-up");
   assert.equal(feedbackKind(1), "follow-up");
   assert.equal(quoteLine(5, "Quick and tidy."), 'Tenant feedback: "Quick and tidy." (5 stars)');
   assert.equal(quoteLine(4, "  "), "Tenant feedback: (4 stars)");
@@ -115,6 +116,20 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   const resolved = await markFeedbackResolved(low.row.id, query, testBranchId);
   assert.equal(resolved?.followState, "resolved");
 
+  const mid = await saveFeedback(
+    { id: "m", jobId: testFeedbackJob.id, business: "emoro", stars: 3, comment: "It was fine.", address: testFeedbackJob.address, tokenHash: "hash-m" },
+    query,
+    testBranchId,
+  );
+  assert.equal(mid.ok, true);
+  if (!mid.ok) return;
+  assert.equal(mid.row.quoteState, "none");
+  assert.equal(mid.row.followState, "none");
+  assert.equal(feedbackMatches(mid.row, "mid"), true);
+  assert.equal(feedbackMatches(mid.row, "follow-up"), false);
+  assert.equal(feedbackMatches(mid.row, "unquoted"), false);
+  assert.equal(await markFeedbackQuoted(mid.row.id, query, testBranchId), null);
+
   const refused = await saveFeedback(
     { id: "c", jobId: testFeedbackJob.id, business: "emoro", stars: 5, comment: "", address: "", tokenHash: "hash-c" },
     query,
@@ -130,16 +145,20 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   if (again.ok) assert.equal(again.row.comment, "Quick and tidy.");
 });
 
-test("Leave shows the preview instead of a second SMS, and the rating page asks only for stars and a comment", () => {
+test("Leave keeps the personal SMS and shows the company preview beside it", () => {
   const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
   const preview = readFileSync(new URL("../src/components/platform/leave-feedback.tsx", import.meta.url), "utf8");
   const rate = readFileSync(new URL("../src/components/rate/form.tsx", import.meta.url), "utf8");
   const route = readFileSync(new URL("../src/app/jobs/api/leave/route.ts", import.meta.url), "utf8");
-  assert.match(leave, /outcome === "complete" && result.feedbackPreview/);
+  assert.match(leave, /verbatim=\{result\.outcome === "complete"\}/);
+  assert.match(leave, /<SmsPicker/);
+  assert.match(leave, /hidePersonalSms \? null/);
   assert.match(leave, /<LeaveFeedbackPreview/);
   assert.match(preview, /不会发送/);
+  assert.equal(preview.includes("不再另发"), false);
   assert.equal(preview.includes("href=\"sms:"), false);
-  assert.equal(route.includes("PLATFORM_AUTOMATION_LIVE"), false);
+  assert.match(route, /PLATFORM_AUTOMATION_LIVE === "1"/);
+  assert.equal(route.includes("PLATFORM_AUTOMATION_LIVE="), false);
   assert.match(rate, /How did we go\?/);
   assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
   assert.match(rate, /Submit/);
