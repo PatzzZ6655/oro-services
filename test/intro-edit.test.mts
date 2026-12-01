@@ -18,7 +18,8 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
   const body = introBody(preview, "Test Tenant");
   assert.equal(subject, "Repair Request At 1 Test Street – Emoro Building");
   assert.match(body, /We hope you're having a great week\. We're Emoro Building, and your property manager at Test Agency/);
-  assert.match(body, /One of our tradies will be in touch soon/);
+  assert.match(body, /Our tradie will be in touch soon to arrange a time that works for you/);
+  assert.equal(body.includes("One of our tradies"), false);
   assert.match(body, /P {2}0430 016 655/);
   assert.equal(body.includes("will be in touch soon"), true);
   const booked = introBookedBody(preview, "Test Tenant", introBookedWhen(""));
@@ -99,7 +100,7 @@ We hope you're having a great week. We're Emoro Building, and your property mana
 
 TEST leak
 
-One of our tradies will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:
+Our tradie will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:
 
 Timing: We always do our best to arrive on time. Occasionally, Melbourne traffic, an earlier job running over, or an urgent safety call such as a gas leak may mean we need to adjust the time. If so, we'll let you know as early as we can and rearrange at no extra cost. We really appreciate your flexibility.
 Access: Where possible, please make sure our tradie can reach the work area. It helps a lot if furniture or stored items are moved out of the way, and if you can let us know about any access codes, parking or building rules.
@@ -151,7 +152,7 @@ test("the booked intro includes the same six notes as the default", () => {
   assert.equal(booked.includes("If you have any other questions, just reply to this email."), true);
   assert.equal(booked.includes("If anything changes or you have any questions"), false);
   assert.equal(booked.includes("If anything changes, just reply to this email and let us know."), false);
-  assert.equal(booked.includes("One of our tradies will be in touch soon"), false);
+  assert.equal(booked.includes("Our tradie will be in touch soon"), false);
   assert.equal(booked.includes("If you have any questions at all, please feel free to reply to this email."), false);
 });
 

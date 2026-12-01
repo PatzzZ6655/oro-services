@@ -157,7 +157,7 @@ export function introBody(preview: IntroPreview, name: string): string {
     "",
     preview.desc,
     "",
-    "One of our tradies will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:",
+    "Our tradie will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:",
     "",
     ...introHelpNotes,
     "",
