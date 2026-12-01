@@ -24,7 +24,7 @@ async function Screen() {
       <p className="mt-4 text-sm font-semibold">{report?.summary || "还没有每日对照。No daily compare yet."}</p>
       <details className="mt-6">
         <summary className="cursor-pointer text-sm font-semibold text-brand-navy">Details (后台详情)</summary>
-        <pre className="mt-3 whitespace-pre-wrap font-sans text-sm text-slate-700">{report?.detail || "The import runs through the day. Nothing is emailed."}</pre>
+        <pre className="mt-3 whitespace-pre-wrap font-sans text-sm text-slate-700">{report?.detail || "One daily import runs at 6:00 pm Melbourne. A 15-minute schedule needs the Vercel Pro plan. Nothing is emailed."}</pre>
       </details>
     </div>
   );
