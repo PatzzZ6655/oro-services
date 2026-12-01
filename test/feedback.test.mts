@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import type { Query } from "@/lib/jobs/queries";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { feedbackKind, leaveFeedbackCopy, quoteLine, slackPreview, testFeedbackJob } from "@/lib/platform/feedback/copy";
+import { feedbackMatches, markFeedbackQuoted, markFeedbackResolved, saveFeedback } from "@/lib/platform/feedback/store";
+import { readFeedbackToken, signFeedbackToken } from "@/lib/platform/feedback/token";
+
+const secret = "test-secret-value-16";
+const link = "https://www.orosvc.com/rate/abc";
+
+test("the leave message is from the company and is not sent as Pat", () => {
+  const emoro = leaveFeedbackCopy({ business: "emoro", address: testFeedbackJob.address, link });
+  assert.match(emoro.sms, /Hi, this is Emoro Building\./);
+  assert.match(emoro.sms, /The job at TEST 1 Test Street, Testville is done\. Thanks for your patience\. How did we go\?/);
+  assert.match(emoro.email, /How did we go\?\nhttps:\/\/www\.orosvc\.com\/rate\/abc\n\nEmoro Building/);
+  assert.equal(emoro.subject, "How did we go?");
+  assert.equal(emoro.sms.includes("Pat"), false);
+  assert.equal(emoro.email.includes("Pat"), false);
+  assert.equal(emoro.sms.includes("voucher"), false);
+  const emporo = leaveFeedbackCopy({ business: "emporo", address: "2 Pipe Lane", link });
+  assert.match(emporo.sms, /Emporo Plumbing/);
+  assert.equal(emporo.email.includes("Google"), false);
+  assert.equal(testFeedbackJob.phone, "0430016655");
+});
+
+test("four and five stars can be quoted, and one to three stars need a follow-up", () => {
+  assert.equal(feedbackKind(5), "good");
+  assert.equal(feedbackKind(4), "good");
+  assert.equal(feedbackKind(3), "follow-up");
+  assert.equal(feedbackKind(1), "follow-up");
+  assert.equal(quoteLine(5, "Quick and tidy."), 'Tenant feedback: "Quick and tidy." (5 stars)');
+  assert.equal(quoteLine(4, "  "), "Tenant feedback: (4 stars)");
+  const slack = slackPreview({ business: "emoro", address: testFeedbackJob.address, stars: 2, comment: "Still leaking" });
+  assert.match(slack, /Still leaking/);
+  assert.match(slack, /Nothing was posted to Slack/);
+  assert.match(slack, /property manager was not told/);
+});
+
+test("the rating link signs the test job and rejects a different secret", () => {
+  const token = signFeedbackToken(testFeedbackJob, secret);
+  assert.deepEqual(readFeedbackToken(token, secret), {
+    jobId: testFeedbackJob.id,
+    business: "emoro",
+    address: testFeedbackJob.address,
+  });
+  assert.equal(readFeedbackToken(`${token}x`, secret), null);
+  assert.equal(readFeedbackToken(token, "another-secret-value"), null);
+  assert.equal(signFeedbackToken(testFeedbackJob, "short"), "");
+});
+
+test("feedback is saved on the test branch, quoting and resolving update that row, and production is refused", async () => {
+  const saved: Record<string, unknown>[] = [];
+  const query: Query = async <T,>(text: string, params: unknown[] = []): Promise<T[]> => {
+    if (text.startsWith("CREATE")) return [] as T[];
+    if (text.startsWith("INSERT")) {
+      if (saved.some((item) => item.token_hash === params[8])) return [] as T[];
+      const row = {
+        id: params[0],
+        job_id: params[1],
+        business: params[2],
+        stars: params[3],
+        comment: params[4],
+        quote_state: params[5],
+        follow_state: params[6],
+        address: params[7],
+        token_hash: params[8],
+        received_at: "2026-12-01T03:00:00.000Z",
+      };
+      saved.push(row);
+      return [row] as T[];
+    }
+    if (text.includes("token_hash =")) return saved.filter((item) => item.token_hash === params[0]) as T[];
+    if (text.startsWith("UPDATE") && text.includes("quoted")) {
+      const row = saved.find((item) => item.id === params[0] && item.quote_state === "unquoted");
+      if (!row) return [] as T[];
+      row.quote_state = "quoted";
+      return [row] as T[];
+    }
+    if (text.startsWith("UPDATE") && text.includes("resolved")) {
+      const row = saved.find((item) => item.id === params[0] && item.follow_state === "open");
+      if (!row) return [] as T[];
+      row.follow_state = "resolved";
+      return [row] as T[];
+    }
+    return [] as T[];
+  };
+
+  const good = await saveFeedback(
+    { id: "a", jobId: testFeedbackJob.id, business: "emoro", stars: 5, comment: "Quick and tidy.", address: testFeedbackJob.address, tokenHash: "hash-a" },
+    query,
+    testBranchId,
+  );
+  assert.equal(good.ok, true);
+  if (!good.ok) return;
+  assert.equal(good.row.quoteState, "unquoted");
+  assert.equal(good.row.followState, "none");
+  assert.equal(feedbackMatches(good.row, "good"), true);
+  const quoted = await markFeedbackQuoted(good.row.id, query, testBranchId);
+  assert.equal(quoted?.quoteState, "quoted");
+  assert.equal(feedbackMatches(quoted!, "quoted"), true);
+  assert.equal(feedbackMatches(quoted!, "unquoted"), false);
+
+  const low = await saveFeedback(
+    { id: "b", jobId: testFeedbackJob.id, business: "emoro", stars: 2, comment: "Still leaking", address: testFeedbackJob.address, tokenHash: "hash-b" },
+    query,
+    testBranchId,
+  );
+  assert.equal(low.ok, true);
+  if (!low.ok) return;
+  assert.equal(low.row.quoteState, "none");
+  assert.equal(low.row.followState, "open");
+  assert.equal(feedbackMatches(low.row, "follow-up"), true);
+  const resolved = await markFeedbackResolved(low.row.id, query, testBranchId);
+  assert.equal(resolved?.followState, "resolved");
+
+  const refused = await saveFeedback(
+    { id: "c", jobId: testFeedbackJob.id, business: "emoro", stars: 5, comment: "", address: "", tokenHash: "hash-c" },
+    query,
+    productionBranchId,
+  );
+  assert.equal(refused.ok, false);
+  const again = await saveFeedback(
+    { id: "d", jobId: testFeedbackJob.id, business: "emoro", stars: 5, comment: "later", address: testFeedbackJob.address, tokenHash: "hash-a" },
+    query,
+    testBranchId,
+  );
+  assert.equal(again.ok && again.already, true);
+  if (again.ok) assert.equal(again.row.comment, "Quick and tidy.");
+});
+
+test("Leave shows the preview instead of a second SMS, and the rating page asks only for stars and a comment", () => {
+  const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
+  const preview = readFileSync(new URL("../src/components/platform/leave-feedback.tsx", import.meta.url), "utf8");
+  const rate = readFileSync(new URL("../src/components/rate/form.tsx", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../src/app/jobs/api/leave/route.ts", import.meta.url), "utf8");
+  assert.match(leave, /outcome === "complete" && result.feedbackPreview/);
+  assert.match(leave, /<LeaveFeedbackPreview/);
+  assert.match(preview, /不会发送/);
+  assert.equal(preview.includes("href=\"sms:"), false);
+  assert.equal(route.includes("PLATFORM_AUTOMATION_LIVE"), false);
+  assert.match(rate, /How did we go\?/);
+  assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
+  assert.match(rate, /Submit/);
+  assert.equal(rate.includes("Google"), false);
+  assert.equal(rate.includes("voucher"), false);
+  assert.equal(rate.includes("within"), false);
+});

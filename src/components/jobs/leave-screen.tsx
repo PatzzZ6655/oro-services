@@ -10,6 +10,7 @@ import { KeepPage } from "@/components/jobs/keep-page";
 import { PhotoBurst } from "@/components/jobs/photo-burst";
 import { compressFiles } from "@/components/jobs/resize-image";
 import { SmsPicker } from "@/components/jobs/sms-picker";
+import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { OPTIONAL_ITEMS, REQUIRED_ITEMS, checklistText } from "@/lib/jobs-app/checklist";
@@ -188,27 +189,31 @@ export function LeaveScreen() {
             {result.voucherExpiry ? <p className="mt-2 text-base">Valid until {result.voucherExpiry}</p> : null}
           </section>
         ) : null}
-        <SmsPicker
-          jobId={current.jobId}
-          contacts={result.contacts}
-          topSms={result.sms}
-          address={result.address || current.address}
-          jobTitle={result.jobTitle || current.title}
-          allowManual={result.contacts.length === 0}
-          verbatim={result.outcome === "complete"}
-          nextVisit={
-            result.outcome === "return"
-              ? {
-                  brand: result.brand,
-                  address: result.address || current.address,
-                  date: nextDate,
-                  time: nextTime,
-                  onDate: setNextDate,
-                  onTime: setNextTime,
-                }
-              : null
-          }
-        />
+        {result.outcome === "complete" && result.feedbackPreview ? (
+          <LeaveFeedbackPreview preview={result.feedbackPreview} />
+        ) : (
+          <SmsPicker
+            jobId={current.jobId}
+            contacts={result.contacts}
+            topSms={result.sms}
+            address={result.address || current.address}
+            jobTitle={result.jobTitle || current.title}
+            allowManual={result.contacts.length === 0}
+            verbatim={false}
+            nextVisit={
+              result.outcome === "return"
+                ? {
+                    brand: result.brand,
+                    address: result.address || current.address,
+                    date: nextDate,
+                    time: nextTime,
+                    onDate: setNextDate,
+                    onTime: setNextTime,
+                  }
+                : null
+            }
+          />
+        )}
         {result.outcome === "complete" ? (
           <>
             <JobsButton type="button" onClick={() => setInvoiceOpen(true)}>

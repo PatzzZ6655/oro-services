@@ -65,6 +65,7 @@ export type LeaveResult = {
   voucherCode: string;
   voucherExpiry: string;
   leftAt: string;
+  feedbackPreview?: { sms: string; subject: string; email: string };
 };
 
 export type NewJobResult = {

@@ -9,6 +9,8 @@ import type { CompareView } from "@/lib/platform/invoices/recent";
 import { sampleInvoiceReport } from "@/lib/platform/invoices/sample";
 import { invoiceSaveTarget, renderInvoicePreview, type InvoiceSaveTarget } from "@/lib/platform/invoices/pdf";
 import { printedInvoiceNumber, type InvoiceKind } from "@/lib/platform/invoices/tokens";
+import { ReviewCopyButton } from "@/components/platform/feedback";
+import type { FeedbackRow } from "@/lib/platform/feedback/store";
 
 const kinds: { id: InvoiceKind; label: string }[] = [
   { id: "general", label: "普通 General" },
@@ -18,7 +20,7 @@ const kinds: { id: InvoiceKind; label: string }[] = [
   { id: "final", label: "尾款 Final" },
 ];
 
-export function InvoiceShadowScreen({ jobs, compare, databaseNote }: { jobs: ListedJob[]; compare: CompareView; databaseNote: string }) {
+export function InvoiceShadowScreen({ jobs, compare, databaseNote, reviews = [] }: { jobs: ListedJob[]; compare: CompareView; databaseNote: string; reviews?: FeedbackRow[] }) {
   const report = sampleInvoiceReport();
   const [ledger, setLedger] = useState<NumberLedger>(() => emptyLedger());
   const [amount, setAmount] = useState("");
@@ -156,6 +158,19 @@ export function InvoiceShadowScreen({ jobs, compare, databaseNote }: { jobs: Lis
           </li>
         ))}
       </ul>
+      <section className="mt-6">
+        <h2 className="text-sm font-semibold text-brand-navy">好评</h2>
+        {reviews.length === 0 ? <p className="mt-2 text-sm">没有可引用的好评。</p> : null}
+        <ul className="mt-2 space-y-3">
+          {reviews.map((review) => (
+            <li key={review.id} className="rounded-md border border-slate-200 p-3 text-sm">
+              <p className="font-semibold">{review.address || review.jobId}</p>
+              <p className="mt-1 text-slate-700">{review.comment ? `"${review.comment}"` : "No comment."} · {review.stars} stars · {review.quoteState === "quoted" ? "已引用" : "未引用"}</p>
+              <ReviewCopyButton row={review} />
+            </li>
+          ))}
+        </ul>
+      </section>
       {note ? <p className="mt-4 text-sm">{note}</p> : null}
       {draft ? (
         <div className="mt-4 rounded-md border border-slate-200 p-3 text-sm">

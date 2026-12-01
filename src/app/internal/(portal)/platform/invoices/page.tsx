@@ -6,6 +6,7 @@ import { melbourneToday } from "@/lib/appointments";
 import { loadCachedBoard } from "@/lib/platform-jobs/live";
 import { invoiceJobsFromBoard } from "@/lib/platform/invoices/jobs";
 import { loadCachedInvoiceCompare } from "@/lib/platform/invoices/recent-live";
+import { loadFeedback } from "@/lib/platform/feedback/live";
 import { platformConnectionNote } from "@/lib/platform/jobs/store";
 
 export const metadata: Metadata = { title: "Tax invoices" };
@@ -21,6 +22,7 @@ export default function Page() {
 
 async function Screen() {
   await requireUser();
-  const [load, compare, databaseNote] = await Promise.all([loadCachedBoard(melbourneToday()), loadCachedInvoiceCompare(), platformConnectionNote()]);
-  return <InvoiceShadowScreen jobs={invoiceJobsFromBoard(load)} compare={compare} databaseNote={databaseNote} />;
+  const [load, compare, databaseNote, feedback] = await Promise.all([loadCachedBoard(melbourneToday()), loadCachedInvoiceCompare(), platformConnectionNote(), loadFeedback()]);
+  const reviews = feedback.rows.filter((row) => row.stars >= 4);
+  return <InvoiceShadowScreen jobs={invoiceJobsFromBoard(load)} compare={compare} databaseNote={databaseNote} reviews={reviews} />;
 }
