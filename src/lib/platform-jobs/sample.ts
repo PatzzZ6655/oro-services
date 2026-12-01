@@ -98,6 +98,7 @@ export type SampleJob = {
   scheduledEnd?: string;
   calendarEventId?: string;
   emailThreadId?: string;
+  propertyId?: string;
   pmName: string;
   pmEmail: string;
   amountIncGst: number | null;

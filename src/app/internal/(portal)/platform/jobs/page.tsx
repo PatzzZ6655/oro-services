@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth/current";
 import { melbourneToday } from "@/lib/appointments";
 import { PlatformJobsBoard } from "@/components/internal/platform-jobs-board";
 import { loadCachedBoard } from "@/lib/platform-jobs/live";
+import { prepareJobBoard } from "@/lib/platform/jobs/store";
 import type { BoardLoad } from "@/lib/platform-jobs/read";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 
@@ -51,15 +52,17 @@ async function Board() {
   const user = await requireUser();
   const today = melbourneToday();
   const load = await loadCachedBoard(today);
-  const jobs: SampleJob[] = load.status === "ready" ? load.read.jobs : [];
+  const loaded: SampleJob[] = load.status === "ready" ? load.read.jobs : [];
+  const stored = await prepareJobBoard(loaded);
   return (
     <PlatformJobsBoard
       email={user.email}
       name={user.name}
       today={today}
-      jobs={jobs}
+      jobs={stored.jobs}
       note={load.status === "ready" ? boardNote(load) : ""}
       problem={boardProblem(load)}
+      storageNote={stored.note}
     />
   );
 }

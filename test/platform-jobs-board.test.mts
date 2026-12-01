@@ -87,7 +87,7 @@ test("the jobs board reads Notion behind staff login and is not linked from the 
   assert.match(page, /await requireUser\(\)/);
   assert.match(page, /loadCachedBoard\(today\)/);
   assert.equal(page.includes("sampleJobs"), false);
-  assert.match(board, /Read only\./);
+  assert.match(board, /Notion is only imported/);
   assert.equal(board.includes("Sample data."), false);
   assert.match(board, /sm:hidden/);
   assert.match(board, /hidden min-w-max[\s\S]*sm:table/);

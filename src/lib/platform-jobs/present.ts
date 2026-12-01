@@ -250,6 +250,7 @@ export function presentBoard(source: BoardSource, today: string): BoardRead {
       scheduledEnd: job.scheduledEnd,
       calendarEventId: job.googleCalendarEventId,
       emailThreadId: job.emailThreadId,
+      propertyId: job.propertyId,
       pmName: customer?.name || "No agency",
       pmEmail: customer?.email || "",
       amountIncGst: amountFor(invoice, quote, job.totalCostIncGst),
