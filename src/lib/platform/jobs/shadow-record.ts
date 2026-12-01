@@ -1,5 +1,4 @@
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { shownScan } from "@/lib/platform-jobs/follow-up";
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 import type { Query } from "@/lib/jobs/queries";
@@ -204,7 +203,6 @@ export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly Sto
       ...job,
       address: saved.address || job.address,
       notionStatus: saved.status || job.notionStatus,
-      scan: shownScan(job, saved.status),
       description: saved.description,
       scheduledStart: saved.booked || job.scheduledStart,
       scheduledOn: saved.booked ? saved.booked.slice(0, 10) : job.scheduledOn,

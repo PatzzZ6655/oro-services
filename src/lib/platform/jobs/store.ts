@@ -3,6 +3,8 @@ import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { assertShadowBranch, platformDatabaseDecision } from "@/lib/platform/automations/types";
+import { applyFollowFlags } from "@/lib/platform-jobs/follow-up";
+import { loadFollowFlags } from "@/lib/platform/feedback/job-status";
 import { applyStoredJobs, importUneditedJobs, loadEditedJobs } from "@/lib/platform/jobs/shadow-record";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 
@@ -51,7 +53,8 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     const imported = await importUneditedJobs(jobs, opened.query, opened.branch);
     if (!imported.ok) return { jobs: [...jobs], note: imported.reason };
     const stored = await loadEditedJobs(opened.query);
-    return { jobs: applyStoredJobs(jobs, stored), note: `The test database is connected. ${imported.reason}` };
+    const flags = await loadFollowFlags(opened.query);
+    return { jobs: applyFollowFlags(applyStoredJobs(jobs, stored), flags), note: `The test database is connected. ${imported.reason}` };
   } catch {
     return { jobs: [...jobs], note: "The test database did not save this import. This is a preview only." };
   }

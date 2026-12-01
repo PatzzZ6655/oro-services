@@ -1,7 +1,6 @@
 import { addCalendarDays } from "@/lib/appointments";
 import type { MappedContact, MappedInvoice, MappedJob, MappedProperty, MappedQuote, MappedWarranty } from "@/lib/platform/map";
 import { aftercareDates } from "@/lib/platform/fields";
-import { followUpStatus } from "@/lib/platform-jobs/follow-up";
 import { compareJobs, gstInc, type SampleInvoice, type SampleJob, type SampleQuote, type SampleWarranty, type ScanStatus } from "@/lib/platform-jobs/sample";
 
 /**
@@ -41,7 +40,6 @@ function blankScanCounts(): Record<ScanStatus, number> {
     invoiced: 0,
     overdue: 0,
     paid: 0,
-    follow_up: 0,
     other: 0,
   };
 }
@@ -90,7 +88,6 @@ function invoiceMoney(invoice: MappedInvoice, today: string): InvoiceMoney {
 function workflowScan(status: string): ScanStatus | null {
   const name = status.trim();
   if (!name) return null;
-  if (name === followUpStatus) return "follow_up";
   if (/contacting/i.test(name)) return "contacting_tenant";
   if (name.startsWith("In Progress")) return "in_progress";
   if (name === "Mark as Job Finish") return "to_invoice";

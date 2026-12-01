@@ -1,8 +1,7 @@
-import type { SampleJob, ScanStatus } from "@/lib/platform-jobs/sample";
-
-/** Platform-only status. Notion is not given this value. */
+/** Badge only. It is not a job status, so invoice and reminder rules stay as they are. */
 export const followUpStatus = "需要跟进";
 
-export function shownScan(job: SampleJob, status: string): ScanStatus {
-  return status.trim() === followUpStatus ? "follow_up" : job.scan;
+export function applyFollowFlags<T extends { id: string }>(jobs: readonly T[], ids: readonly string[]): (T & { needsFollowUp: boolean })[] {
+  const flagged = new Set(ids);
+  return jobs.map((job) => ({ ...job, needsFollowUp: flagged.has(job.id) }));
 }

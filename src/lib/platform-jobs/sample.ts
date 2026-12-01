@@ -15,7 +15,6 @@ export type ScanStatus =
   | "invoiced"
   | "overdue"
   | "paid"
-  | "follow_up"
   | "other";
 
 export type ContactState = "has_contact" | "contact_pending" | "vacant_key_pickup";
@@ -40,7 +39,6 @@ export const scanLabels: Record<ScanStatus, string> = {
   invoiced: "Invoiced",
   overdue: "Overdue",
   paid: "Paid",
-  follow_up: "需要跟进",
   other: "Other",
 };
 
@@ -114,6 +112,7 @@ export type SampleJob = {
   keyPickupOn: string;
   keysReturned: boolean;
   keysReturnedOn: string;
+  needsFollowUp?: boolean;
   keyEmailStatus: string;
   neighbourName: string;
   neighbourContacted: string;
@@ -899,7 +898,6 @@ const scanRank: Record<ScanStatus, number> = {
   in_progress: 4,
   invoiced: 5,
   paid: 6,
-  follow_up: -1,
   other: 7,
 };
 
