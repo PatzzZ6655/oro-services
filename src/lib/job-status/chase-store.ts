@@ -3,7 +3,9 @@ import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { assertShadowBranch, platformDatabaseDecision } from "@/lib/platform/automations/types";
+import { applyPlatformMigrations } from "@/lib/platform/parallel/migrate";
 import { confirmBooking, insertChase, nextStepView, type ChaseContact, type ChaseStep } from "@/lib/job-status/chase";
+import { shadowVisitPlan } from "@/lib/job-status/keys";
 
 export async function openChaseQuery(): Promise<{ query: Query; branch: string } | { note: string }> {
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
@@ -15,6 +17,7 @@ export async function openChaseQuery(): Promise<{ query: Query; branch: string }
   const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
   const branch = found[0]?.branch ?? "";
   assertShadowBranch(branch);
+  await applyPlatformMigrations(query, branch);
   return { query, branch };
 }
 
@@ -65,16 +68,24 @@ export async function loadChase(query: Query, id: string): Promise<ChaseContact 
   };
 }
 
-/** Records the booked time on the chase row. Notion and Google Calendar are not written. */
-export async function storeBooking(query: Query, chaseId: string, start: string, address: string): Promise<ReturnType<typeof confirmBooking>> {
+/** Records the booked time and the same shadow calendar plan the schedule flow would use. Google is not written. */
+export async function storeBooking(query: Query, chaseId: string, start: string, address: string, business: "emoro" | "emporo" = "emoro"): Promise<ReturnType<typeof confirmBooking> & { calendarPlan: ReturnType<typeof shadowVisitPlan> }> {
   const booked = confirmBooking({ address, start });
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(start.trim());
+  const plan = shadowVisitPlan({
+    id: chaseId,
+    business,
+    address,
+    date: match?.[1] ?? "",
+    time: match?.[2] ?? "",
+  });
   await query(
     `UPDATE platform.tenant_chases
-     SET stopped_at = now(), booked_start = $2, intended_status = $3
+     SET stopped_at = now(), booked_start = $2, intended_status = $3, calendar_plan = $4, when_date = $5, when_time = $6, all_day = false
      WHERE id = $1 AND stopped_at IS NULL`,
-    [chaseId, start, booked.status],
+    [chaseId, start, booked.status, JSON.stringify(plan), match?.[1] ?? "", match?.[2] ?? ""],
   );
-  return booked;
+  return { ...booked, calendar: { ...booked.calendar, title: plan.summary || booked.calendar.title }, calendarPlan: plan };
 }
 
 export async function storeNextStep(query: Query, chase: ChaseContact, chaseId: string): Promise<{ nextStatus: string; sends: false }> {

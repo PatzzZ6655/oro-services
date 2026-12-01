@@ -179,6 +179,40 @@ export type ScheduleShadow = {
   scheduleEmailSent: boolean;
 };
 
+/** The calendar half of Make 5465627 / 7835663. All-day visits use a date, not a clock time. */
+export function calendarEventAction(input: {
+  business: "emoro" | "emporo";
+  address: string;
+  start: string;
+  end: string;
+  eventId: string;
+  description: string;
+  allDay?: boolean;
+}): ShadowAction {
+  const calendar = scheduleCalendars[input.business];
+  const colour = scheduleColors[input.business];
+  const updating = input.eventId.trim().length > 0;
+  return {
+    type: "calendar",
+    summary: updating ? "Would update the calendar event" : "Would create the calendar event",
+    payload: {
+      action: updating ? "update" : "create",
+      calendar,
+      ...(updating ? { event: input.eventId.trim() } : {}),
+      summary: `${input.address}_${updating ? "Schedule Updated" : "Schedule Created"}`,
+      location: input.address,
+      start: input.start,
+      end: input.end,
+      description: input.description,
+      ...(updating ? {} : { visibility: "default", transparency: "opaque" }),
+      ...(input.allDay ? { allDay: "true" } : {}),
+      colorId: colour,
+      reminderMethod: "popup",
+      reminderMinutes: scheduleReminderMinutes,
+    },
+  };
+}
+
 const scheduleCalendars = {
   emoro: "c_b4565175fe1c131942f0c08d05f4520023ca4a55886bf25f0a371754ba515ae0@group.calendar.google.com",
   emporo: "c_07c83fe3717a456f6c0bcc881ed4f4583d4ece64faadf992026db9c5df28c10d@group.calendar.google.com",
@@ -298,49 +332,17 @@ export function scheduleActions(row: ScheduleShadow): PlannedAction[] {
   const end = scheduleEnd(row);
   const address = row.address;
   const description = scheduleEventBody(row);
-  const calendar = scheduleCalendars[row.business];
-  const colour = scheduleColors[row.business];
-  if (row.calendarEventId.trim()) {
-    return planActions([
-      {
-        type: "calendar",
-        summary: "Would update the calendar event",
-        payload: {
-          action: "update",
-          calendar,
-          event: row.calendarEventId.trim(),
-          summary: `${address}_Schedule Updated`,
-          location: address,
-          start,
-          end,
-          description,
-          colorId: colour,
-          reminderMethod: "popup",
-          reminderMinutes: scheduleReminderMinutes,
-        },
-      },
-    ]);
-  }
   const actions: ShadowAction[] = [
-    {
-      type: "calendar",
-      summary: "Would create the calendar event",
-      payload: {
-        action: "create",
-        calendar,
-        summary: `${address}_Schedule Created`,
-        location: address,
-        start,
-        end,
-        description,
-        visibility: "default",
-        transparency: "opaque",
-        colorId: colour,
-        reminderMethod: "popup",
-        reminderMinutes: scheduleReminderMinutes,
-      },
-    },
+    calendarEventAction({
+      business: row.business,
+      address,
+      start,
+      end,
+      eventId: row.calendarEventId,
+      description,
+    }),
   ];
+  if (row.calendarEventId.trim()) return planActions(actions);
   if (scheduleEmailEligible(row)) {
     const company = brand(row.business);
     const subject = row.business === "emoro" ? `Job Scheduled_ ${address}_${company}` : `Job Scheduled_${address}_${company}`;

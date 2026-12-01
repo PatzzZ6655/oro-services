@@ -84,9 +84,22 @@ function sign(id: string, secret: string): string {
   return createHmac("sha256", secret).update(id).digest("hex").slice(0, 16);
 }
 
-export function chaseCallback(kind: "book" | "next", id: string, secret: string): string {
-  const prefix = kind === "book" ? "cb" : "cn";
+export function signedCallback(prefix: string, id: string, secret: string): string {
   return `${prefix}.${id}${sign(id, secret)}`;
+}
+
+export function readSignedCallback(value: string, secret: string, prefixes: readonly string[]): { prefix: string; id: string } | null {
+  const match = /^([a-z]{2})\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
+  if (!match || secret.trim().length < 16 || !prefixes.includes(match[1]!)) return null;
+  const id = match[2]!;
+  const given = Buffer.from(match[3]!);
+  const expected = Buffer.from(sign(id, secret));
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  return { prefix: match[1]!, id };
+}
+
+export function chaseCallback(kind: "book" | "next", id: string, secret: string): string {
+  return signedCallback(kind === "book" ? "cb" : "cn", id, secret);
 }
 
 export function readChaseCallback(value: string, secret: string): { kind: "book" | "next"; id: string } | null {
@@ -121,10 +134,12 @@ export function readBookToken(token: string, secret: string, now = Date.now()): 
   }
 }
 
-export type ChasePage = { jobId: string; chaseId: string; kind: "book" | "next"; step: ChaseStep };
+export type ChasePageKind = "book" | "next" | "landlord" | "when" | "draft" | "wait";
+
+export type ChasePage = { jobId: string; chaseId: string; kind: ChasePageKind; step: ChaseStep; reschedule?: boolean };
 
 export function chasePageToken(page: ChasePage, secret: string, expiresAt: number): string {
-  const body = Buffer.from(JSON.stringify({ j: page.jobId, c: page.chaseId, k: page.kind, s: page.step, e: expiresAt }), "utf8").toString("base64url");
+  const body = Buffer.from(JSON.stringify({ j: page.jobId, c: page.chaseId, k: page.kind, s: page.step, e: expiresAt, r: page.reschedule ? 1 : 0 }), "utf8").toString("base64url");
   const sig = createHmac("sha256", secret).update(body).digest("base64url");
   return `${body}.${sig}`;
 }
@@ -137,10 +152,11 @@ export function readChasePageToken(token: string, secret: string, now = Date.now
   const right = Buffer.from(expected);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { j?: unknown; c?: unknown; k?: unknown; s?: unknown; e?: unknown };
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { j?: unknown; c?: unknown; k?: unknown; s?: unknown; e?: unknown; r?: unknown };
     const step = parsed.s === 1 || parsed.s === 2 || parsed.s === 3 ? parsed.s : 0;
-    if (typeof parsed.j !== "string" || typeof parsed.c !== "string" || (parsed.k !== "book" && parsed.k !== "next") || !step || typeof parsed.e !== "number" || parsed.e < now) return null;
-    return { jobId: parsed.j, chaseId: parsed.c, kind: parsed.k, step };
+    const kind = parsed.k === "book" || parsed.k === "next" || parsed.k === "landlord" || parsed.k === "when" || parsed.k === "draft" || parsed.k === "wait" ? parsed.k : "";
+    if (typeof parsed.j !== "string" || typeof parsed.c !== "string" || !kind || !step || typeof parsed.e !== "number" || parsed.e < now) return null;
+    return { jobId: parsed.j, chaseId: parsed.c, kind, step, reschedule: parsed.r === 1 };
   } catch {
     return null;
   }
@@ -167,6 +183,8 @@ export function chaseKeyboard(id: string, secret: string): { inline_keyboard: { 
     inline_keyboard: [[
       { text: "已回复，约时间", callback_data: chaseCallback("book", id, secret) },
       { text: "还没回", callback_data: chaseCallback("next", id, secret) },
+    ], [
+      { text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) },
     ]],
   };
 }
@@ -334,15 +352,17 @@ export async function runChaseNag(input: {
     address: string | null;
     reminded_at: string | Date | null;
     status_now: string | null;
+    reminder_paused_at: string | Date | null;
   }>(
     `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at,
-            j.status_raw AS status_now
+            j.status_raw AS status_now, j.reminder_paused_at
      FROM platform.tenant_chases c
      LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
-     WHERE c.stopped_at IS NULL`,
+     WHERE c.stopped_at IS NULL AND j.reminder_paused_at IS NULL`,
   );
   let sent = 0;
   for (const row of rows) {
+    if (row.reminder_paused_at) continue;
     const statusNow = (row.status_now ?? "").trim();
     const recordedAt = asIso(row.recorded_at);
     const remindedAt = asIso(row.reminded_at);
