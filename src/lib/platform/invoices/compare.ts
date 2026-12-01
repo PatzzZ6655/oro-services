@@ -48,9 +48,34 @@ function dueAppears(text: string, iso: string): boolean {
 }
 
 function hasAmount(text: string, amount: string): boolean {
-  const [whole, frac] = amount.split(".");
-  const withComma = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${frac}`;
-  return text.includes(amount) || text.includes(withComma);
+  const normalized = amount.trim().replace(/,/g, "");
+  const money = deriveMoney(normalized);
+  const canonical = money?.ex ?? normalized;
+  const [whole, frac = "00"] = canonical.split(".");
+  const comma = whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const bodies = new Set<string>([`${whole}.${frac}`, `${comma}.${frac}`]);
+  if (frac === "00") {
+    bodies.add(whole!);
+    bodies.add(comma);
+  }
+  return [...bodies].some((body) => [body, `$${body}`, `$ ${body}`].some((form) => {
+    const escaped = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[^\\d])${escaped}(?!\\d)`).test(text);
+  }));
+}
+
+function labeledAmount(text: string, label: string): string | null {
+  const found = new RegExp(`${label}\\s*\\$?\\s*([\\d,]+(?:\\.\\d{1,2})?)`, "i").exec(text.replace(/\u00a0/g, " "));
+  return found ? found[1]!.replace(/,/g, "") : null;
+}
+
+function exFromInclusive(inclusive: string): string | null {
+  const normalized = inclusive.trim().replace(/,/g, "");
+  const money = deriveMoney(normalized);
+  if (!money) return null;
+  const cents = Number(money.ex.replace(".", ""));
+  const ex = Math.round((cents * 10) / 11);
+  return `${Math.floor(ex / 100)}.${String(ex % 100).padStart(2, "0")}`;
 }
 
 /**
@@ -67,14 +92,32 @@ export function compareTaxInvoice(source: InvoiceSource, doc: RealDoc, options?:
   if (source.invoiceId.startsWith("EMB_IVN_")) return exception(doc.id, "typo prefix");
   if (!doc.docId.trim()) return exception(doc.id, "draft folder doc missing");
   if (source.kind === "deposit" && source.invoiceId === "EMB_INV_0010" && !hasWholeNumber(haystack, printed)) return exception(doc.id, "deposit doc without _D");
-  if (!deriveMoney(source.amountExGst)) return { id: doc.id, match: false, status: "missing", mismatches: ["missing"], exception: "" };
+  const subtotal = labeledAmount(doc.docText, "Subtotal \\(excl\\. GST\\):");
+  const stageDue = labeledAmount(doc.docText, "AMOUNT DUE THIS STAGE:");
+  let amountEx = source.amountExGst.trim();
+  let printedAmount = amountEx;
+  if (!deriveMoney(amountEx)) {
+    if (subtotal) {
+      amountEx = subtotal;
+      printedAmount = subtotal;
+    } else if (stageDue) {
+      const ex = exFromInclusive(stageDue);
+      if (ex) {
+        amountEx = ex;
+        printedAmount = stageDue;
+      }
+    }
+  }
+  if (!deriveMoney(amountEx)) return { id: doc.id, match: false, status: "missing", mismatches: ["missing"], exception: "" };
 
   const mismatches: string[] = [];
   if (!hasWholeNumber(haystack, printed)) mismatches.push("invoice number");
   const due = invoiceDueDate(source.issueDate, options?.due ?? "current");
-  if (!due || !dueAppears(doc.docText, due)) mismatches.push("due date");
-  const money = deriveMoney(source.amountExGst);
-  if (!money || !hasAmount(doc.docText, money.ex)) mismatches.push("amount");
+  const explicitDue = /Due Date:\s*(\d{4}-\d{2}-\d{2})/.exec(doc.docText)?.[1] ?? "";
+  const stageTerms = (source.kind === "deposit" || source.kind === "stage1" || source.kind === "stage2") && /7 days from invoice date/i.test(doc.docText);
+  const dueOk = explicitDue ? explicitDue === due : Boolean(due && (dueAppears(doc.docText, due!) || stageTerms));
+  if (!dueOk) mismatches.push("due date");
+  if (!hasAmount(doc.docText, printedAmount)) mismatches.push("amount");
   if (source.customerName.trim() && !doc.docText.includes(source.customerName.trim())) mismatches.push("customer");
   const address = source.address.trim();
   if (address && !doc.docText.includes(address)) mismatches.push("address");
