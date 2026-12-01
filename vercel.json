@@ -1,4 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["syd1"]
+  "regions": ["syd1"],
+  "crons": [
+    { "path": "/api/platform/parallel-import", "schedule": "*/15 20-23 * * *" },
+    { "path": "/api/platform/parallel-import", "schedule": "*/15 0-7 * * *" },
+    { "path": "/api/platform/parallel-import?report=1", "schedule": "0 8 * * *" }
+  ]
 }

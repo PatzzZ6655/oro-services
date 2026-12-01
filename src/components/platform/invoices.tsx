@@ -18,7 +18,7 @@ const kinds: { id: InvoiceKind; label: string }[] = [
   { id: "final", label: "尾款 Final" },
 ];
 
-export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; compare: CompareView }) {
+export function InvoiceShadowScreen({ jobs, compare, databaseNote }: { jobs: ListedJob[]; compare: CompareView; databaseNote: string }) {
   const report = sampleInvoiceReport();
   const [ledger, setLedger] = useState<NumberLedger>(() => emptyLedger());
   const [amount, setAmount] = useState("");
@@ -138,6 +138,7 @@ export function InvoiceShadowScreen({ jobs, compare }: { jobs: ListedJob[]; comp
       <p className="text-sm"><Link href="/internal/platform/automations" className="font-semibold text-brand-navy underline">Automations</Link></p>
       <h1 className="mt-2 text-2xl font-semibold text-brand-navy">发票 Tax invoices</h1>
       <p className="mt-2 text-sm text-slate-600">预览 Preview only. Nothing is emailed, and nothing is written to Drive, Make, Notion, or QuickBooks.</p>
+      <p className="mt-3 text-sm">{databaseNote}</p>
       <p className="mt-3 text-sm font-semibold text-brand-navy">{compare.headline}</p>
       <label className="mt-4 block text-sm font-semibold" htmlFor="invoice-kind">类型 Type</label>
       <select id="invoice-kind" value={kind} onChange={(event) => setKind(event.target.value as InvoiceKind)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3">
