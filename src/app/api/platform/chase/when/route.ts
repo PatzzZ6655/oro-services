@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
 import { syncJobTime, type JobClock } from "@/lib/job-status/times";
+import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 
 export async function POST(request: Request): Promise<Response> {
   await connection();
@@ -74,15 +75,17 @@ export async function POST(request: Request): Promise<Response> {
       pmEmail: row.pm_email ?? "",
       tenantEmail: "",
     });
+    const written = plan.calendar ? await applyCalendarPlan(plan.calendar.payload) : null;
+    const eventId = written && written.eventId && written.action !== "skipped" && written.action !== "failed" ? written.eventId : plan.eventId;
     if (kind === "collect") {
       await opened.query(
         `UPDATE platform.jobs SET key_collect_date = $2, key_collect_time = $3, key_collect_event_id = $4 WHERE notion_id = $1`,
-        [page.jobId, date, time, plan.eventId],
+        [page.jobId, date, time, eventId],
       );
     } else {
       await opened.query(
         `UPDATE platform.jobs SET key_return_date = $2, key_return_time = $3, key_return_event_id = $4 WHERE notion_id = $1`,
-        [page.jobId, date, time, plan.eventId],
+        [page.jobId, date, time, eventId],
       );
     }
     await opened.query(

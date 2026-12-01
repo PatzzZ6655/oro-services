@@ -1,4 +1,5 @@
 import { mapStatus } from "@/lib/job-status/map";
+import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
@@ -345,6 +346,11 @@ async function writeJobTimes(query: Query, row: SaveJob): Promise<TimeSync[]> {
     pmEmail: row.pmEmail,
     tenantEmail: row.fields.tenantEmail,
   }));
+  for (const plan of plans) {
+    if (plan.effect !== "move" || !plan.calendar) continue;
+    const written = await applyCalendarPlan(plan.calendar.payload);
+    if (written.eventId && written.action !== "skipped" && written.action !== "failed") plan.eventId = written.eventId;
+  }
   const work = plans.find((item) => item.kind === "work");
   const collect = plans.find((item) => item.kind === "collect");
   const back = plans.find((item) => item.kind === "return");

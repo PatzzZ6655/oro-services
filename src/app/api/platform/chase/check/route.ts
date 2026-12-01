@@ -10,10 +10,9 @@ import { runReminderCheck } from "@/lib/job-status/reminders";
 
 /**
  * Idempotent reminder check. The daily import calls the same function.
- * An hourly cron is not enabled. Pat has not approved one.
- * If he does, and the plan allows more than one cron a day, add:
- * { "path": "/api/platform/chase/check", "schedule": "0 * * * *" }
- * Do not add that line to vercel.json until then. Hobby rejects a second cron.
+ * Vercel Hobby cannot run this hourly. OpenClaw can curl it instead:
+ * TZ=Australia/Melbourne cron '0 7-21 * * *' with Authorization: Bearer $CRON_SECRET.
+ * Sends still happen only from 08:00 through 20:59 Melbourne.
  */
 export async function GET(request: Request): Promise<Response> {
   await connection();

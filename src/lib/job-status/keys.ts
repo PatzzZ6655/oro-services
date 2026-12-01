@@ -68,10 +68,14 @@ export const waitingButtonLabel = "PM 让等 / Waiting";
 export const resumeButtonLabel = "可以开工 / Resume";
 
 /** Not added to vercel.json. Hobby allows one cron a day, and Pat has not approved this. */
+/** Vercel Hobby only allows a daily cron. Do not put this in vercel.json. */
 export const proposedHourlyChaseCron = {
   path: "/api/platform/chase/check",
-  schedule: "0 * * * *",
+  schedule: "0 7-21 * * *",
+  timezone: "Australia/Melbourne",
   enabled: false as const,
+  hobby: "Vercel Hobby allows only daily cron jobs. This schedule would fail the deploy.",
+  openClaw: "TZ=Australia/Melbourne cron '0 7-21 * * *' curl -fsS -H \"Authorization: Bearer $CRON_SECRET\" https://www.orosvc.com/api/platform/chase/check",
 };
 
 export type KeyFlow = "collect" | "return";

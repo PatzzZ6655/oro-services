@@ -6,6 +6,7 @@ import { assertShadowBranch, platformDatabaseDecision } from "@/lib/platform/aut
 import { applyPlatformMigrations } from "@/lib/platform/parallel/migrate";
 import { confirmBooking, insertChase, nextStepView, type ChaseContact, type ChaseStep } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
+import { applyCalendarPlan, realCalendarEventId } from "@/lib/platform/calendar/write";
 
 export async function openChaseQuery(): Promise<{ query: Query; branch: string } | { note: string }> {
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
@@ -69,16 +70,25 @@ export async function loadChase(query: Query, id: string): Promise<ChaseContact 
 }
 
 /** Records the booked time and the same shadow calendar plan the schedule flow would use. Google is not written. */
-export async function storeBooking(query: Query, chaseId: string, start: string, address: string, business: "emoro" | "emporo" = "emoro"): Promise<ReturnType<typeof confirmBooking> & { calendarPlan: ReturnType<typeof shadowVisitPlan> }> {
+export async function storeBooking(query: Query, chaseId: string, start: string, address: string, business: "emoro" | "emporo" = "emoro", jobId = ""): Promise<ReturnType<typeof confirmBooking> & { calendarPlan: ReturnType<typeof shadowVisitPlan> }> {
   const booked = confirmBooking({ address, start });
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(start.trim());
+  const existing = jobId
+    ? await query<{ google_calendar_event_id: string | null; business: string | null }>(`SELECT google_calendar_event_id, business FROM platform.jobs WHERE notion_id = $1`, [jobId]).catch(() => [])
+    : [];
+  const company = existing[0]?.business === "emporo" || existing[0]?.business === "emoro" ? existing[0].business : business;
   const plan = shadowVisitPlan({
-    id: chaseId,
-    business,
+    id: jobId || chaseId,
+    business: company,
     address,
     date: match?.[1] ?? "",
     time: match?.[2] ?? "",
+    eventId: realCalendarEventId(existing[0]?.google_calendar_event_id ?? ""),
   });
+  const written = await applyCalendarPlan(plan.payload);
+  if (jobId && written.eventId && written.action !== "skipped" && written.action !== "failed") {
+    await query(`UPDATE platform.jobs SET google_calendar_event_id = $2, scheduled_at = $3 WHERE notion_id = $1`, [jobId, written.eventId, start]).catch(() => []);
+  }
   await query(
     `UPDATE platform.tenant_chases
      SET stopped_at = now(), booked_start = $2, intended_status = $3, calendar_plan = $4, when_date = $5, when_time = $6, all_day = false

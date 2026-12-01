@@ -18,7 +18,7 @@ export async function POST(request: Request): Promise<Response> {
     if ("note" in opened) return Response.json({ saved: false, message: opened.note }, { status: 503 });
     const chase = await loadChase(opened.query, page.chaseId);
     if (!chase || chase.jobId !== page.jobId) return Response.json({ saved: false, message: "找不到这条跟进。" }, { status: 404 });
-    const booked = await storeBooking(opened.query, page.chaseId, `${date}T${time}`, chase.address);
+    const booked = await storeBooking(opened.query, page.chaseId, `${date}T${time}`, chase.address, "emoro", chase.jobId);
     return Response.json({
       saved: true,
       sends: false,

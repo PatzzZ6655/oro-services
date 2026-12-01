@@ -1,0 +1,99 @@
+export const calendarEventsScope = "https://www.googleapis.com/auth/calendar.events";
+
+const tokenUrl = "https://oauth2.googleapis.com/token";
+
+export type CalendarWrite = {
+  action: "insert" | "patch" | "skipped" | "failed";
+  created: boolean;
+  eventId: string;
+  reason: string;
+};
+
+export function calendarSyncEnabled(env: NodeJS.ProcessEnv | { CALENDAR_SYNC_ENABLED?: string } = process.env): boolean {
+  return (env as { CALENDAR_SYNC_ENABLED?: string }).CALENDAR_SYNC_ENABLED === "1";
+}
+
+/** A local placeholder is not a Google event id. */
+export function realCalendarEventId(value: string): string {
+  const id = value.trim();
+  if (!id || id.startsWith("shadow-")) return "";
+  return id;
+}
+
+export function googleEventResource(payload: Record<string, string>): Record<string, unknown> {
+  const allDay = payload.allDay === "true";
+  const minutes = Number(payload.reminderMinutes || "60");
+  return {
+    summary: payload.summary,
+    location: payload.location,
+    description: payload.description,
+    start: allDay ? { date: payload.start } : { dateTime: payload.start, timeZone: "Australia/Melbourne" },
+    end: allDay ? { date: payload.end } : { dateTime: payload.end, timeZone: "Australia/Melbourne" },
+    colorId: payload.colorId,
+    reminders: { useDefault: false, overrides: [{ method: payload.reminderMethod || "popup", minutes: Number.isFinite(minutes) ? minutes : 60 }] },
+  };
+}
+
+function credentials(env: { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_REFRESH_TOKEN?: string }): { clientId: string; clientSecret: string; refreshToken: string } | null {
+  const clientId = env.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  const refreshToken = env.GOOGLE_CALENDAR_REFRESH_TOKEN?.trim() ?? "";
+  if (!clientId || !clientSecret || !refreshToken) return null;
+  return { clientId, clientSecret, refreshToken };
+}
+
+async function accessToken(creds: { clientId: string; clientSecret: string; refreshToken: string }, fetchImpl: typeof fetch): Promise<string> {
+  const body = new URLSearchParams({
+    client_id: creds.clientId,
+    client_secret: creds.clientSecret,
+    refresh_token: creds.refreshToken,
+    grant_type: "refresh_token",
+  });
+  const response = await fetchImpl(tokenUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body,
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("calendar token");
+  const json = (await response.json()) as { access_token?: unknown };
+  if (typeof json.access_token !== "string" || !json.access_token) throw new Error("calendar token");
+  return json.access_token;
+}
+
+/** Inserts a new event or patches the stored id. Off unless CALENDAR_SYNC_ENABLED=1. Does not read PLATFORM_AUTOMATION_LIVE. */
+export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | { CALENDAR_SYNC_ENABLED?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_REFRESH_TOKEN?: string; PLATFORM_AUTOMATION_LIVE?: string } = process.env): Promise<CalendarWrite> {
+  const eventId = realCalendarEventId(payload?.event ?? "");
+  if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
+  const creds = credentials(env as { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_REFRESH_TOKEN?: string });
+  if (!payload?.calendar || !creds) {
+    console.info("Calendar sync skipped: calendar credentials are not set.");
+    return { action: "skipped", created: false, eventId, reason: "Calendar credentials are not set." };
+  }
+  try {
+    const token = await accessToken(creds, fetchImpl);
+    const calendar = encodeURIComponent(payload.calendar);
+    const patching = Boolean(eventId);
+    const url = patching
+      ? `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(eventId)}`
+      : `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events`;
+    const response = await fetchImpl(url, {
+      method: patching ? "PATCH" : "POST",
+      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(googleEventResource(payload)),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      console.info("Calendar sync did not write.", response.status);
+      return { action: "failed", created: false, eventId, reason: "Calendar did not write." };
+    }
+    const json = (await response.json()) as { id?: unknown };
+    const id = typeof json.id === "string" && json.id ? json.id : eventId;
+    return { action: patching ? "patch" : "insert", created: !patching, eventId: id, reason: patching ? "patched" : "inserted" };
+  } catch {
+    console.info("Calendar sync did not write.");
+    return { action: "failed", created: false, eventId, reason: "Calendar did not write." };
+  }
+}

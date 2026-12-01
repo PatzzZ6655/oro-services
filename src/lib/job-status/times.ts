@@ -135,6 +135,7 @@ export function syncJobTime(input: {
   const before = joinStamp(previous.date, previous.time);
   const after = joinStamp(upcoming.date, upcoming.time);
   const effect = reminderMove(before, after);
+  const eventId = previous.eventId.startsWith("shadow-") ? "" : previous.eventId.trim();
   const calendar = upcoming.date
     ? shadowVisitPlan({
       id: input.jobId,
@@ -142,12 +143,11 @@ export function syncJobTime(input: {
       address: input.address,
       date: upcoming.date,
       time: upcoming.time,
-      eventId: previous.eventId,
+      eventId,
       contactName: input.contactName,
       contactPhone: input.contactPhone,
     })
     : null;
-  const eventId = previous.eventId || (calendar ? `shadow-${input.kind}-${input.jobId.replace(/-/g, "").slice(0, 12)}` : "");
   return {
     kind: input.kind,
     before,
