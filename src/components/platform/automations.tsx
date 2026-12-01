@@ -12,6 +12,7 @@ export function AutomationsScreen() {
       <h1 className="text-2xl font-semibold text-brand-navy">Shadow automations</h1>
       <p className="mt-2 text-sm"><a href="/internal/platform/invoices" className="font-semibold text-brand-navy underline">Tax invoice shadow</a></p>
       <p className="mt-2 text-sm"><a href="/internal/platform/schedule" className="font-semibold text-brand-navy underline">Schedule emails</a></p>
+      <p className="mt-2 text-sm"><a href="/internal/platform/parallel" className="font-semibold text-brand-navy underline">Parallel run</a></p>
       <p className="mt-2 text-sm text-slate-600">Dry run only. Nothing is emailed, texted, posted, or written to Notion, Make, or Google. Live sending is off.</p>
       <p className="mt-2 text-sm text-slate-600">Sample uses {testEmail} and {testPhone}. Make scenario numbers are shown. Hook addresses are not.</p>
       <button type="button" className="mt-4 h-10 rounded-md bg-brand-navy px-3 text-sm font-semibold text-white" onClick={() => setReport(sampleReport())}>Run shadow sample</button>

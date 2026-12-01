@@ -153,7 +153,7 @@ export async function importUneditedJobs(jobs: readonly SampleJob[], query: Quer
       );
     }
   }
-  return { ok: true, reason: "Notion was imported into the test database. Later edits stay there." };
+  return { ok: true, reason: "Notion was imported. Later edits stay on the platform." };
 }
 
 export async function loadEditedJobs(query: Query): Promise<StoredJob[]> {

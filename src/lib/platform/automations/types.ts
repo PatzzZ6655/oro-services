@@ -41,3 +41,11 @@ export function assertShadowBranch(branchId: string): void {
   if (branchId === productionBranchId) throw new Error("Refusing the production Neon branch.");
   if (branchId !== testBranchId) throw new Error("Shadow runs only use the platform test branch.");
 }
+
+/** A URL that names the production branch is refused before any connection. */
+export function platformDatabaseDecision(url: string): "missing" | "refused" | "check" {
+  const trimmed = url.trim();
+  if (!trimmed) return "missing";
+  if (trimmed.includes(productionBranchId)) return "refused";
+  return "check";
+}
