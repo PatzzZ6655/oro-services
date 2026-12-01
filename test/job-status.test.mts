@@ -102,8 +102,8 @@ test("the OpenClaw copy matches the map and is not a deploy", () => {
 
 test("a chase waits 24 hours inside the day, and the third step is only an email draft", () => {
   assert.equal(chaseEnabled({}), false);
-  assert.equal(chaseEnabled({ TELEGRAM_ALERTS_ENABLED: "1" }), true);
-  assert.equal(chaseEnabled({ CHASE_REMINDERS_ENABLED: "1" }), true);
+  assert.equal(chaseEnabled({ TELEGRAM_ALERTS_ENABLED: "1" }), false);
+  assert.equal(chaseEnabled({ CHASE_REMINDERS_ENABLED: "1", TELEGRAM_ALERTS_ENABLED: "1" }), true);
   assert.equal(chaseNextStatus(1), "Contacting Tenant 1");
   assert.equal(chaseNextStatus(2), "Contacting Tenant 2");
   assert.equal(chaseNextStatus(3), "Contacting Tenant 3 Cc PM");
@@ -175,8 +175,22 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   const id = "cd".repeat(8);
   let queries = 0;
   let sends = 0;
-  const quiet = await runChaseNag({
+  const alertsOnly = await runChaseNag({
     env: { TELEGRAM_ALERTS_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_ALERT_CHAT_ID: "99", TELEGRAM_WEBHOOK_SECRET: secret },
+    query: async () => {
+      queries += 1;
+      return [];
+    },
+    send: async () => {
+      sends += 1;
+      return true;
+    },
+  });
+  assert.equal(alertsOnly.reason, "disabled");
+  assert.equal(queries, 0);
+  assert.equal(sends, 0);
+  const quiet = await runChaseNag({
+    env: { CHASE_REMINDERS_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_ALERT_CHAT_ID: "99", TELEGRAM_WEBHOOK_SECRET: secret },
     now: new Date("2026-12-01T10:00:00.000Z"),
     query: async () => {
       queries += 1;

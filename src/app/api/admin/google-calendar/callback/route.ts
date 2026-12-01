@@ -1,8 +1,7 @@
 import { connection } from "next/server";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth/current";
-import { staffRole } from "@/lib/auth/session";
-import { CALENDAR_OAUTH_COOKIE, CALENDAR_OAUTH_PATH, calendarRedirect, exchangeCalendarCode, openCalendarState, tokenPage } from "@/lib/platform/calendar/consent";
+import { CALENDAR_OAUTH_COOKIE, CALENDAR_OAUTH_PATH, calendarConnectAllowed, calendarRedirect, exchangeCalendarCode, openCalendarState, tokenPage } from "@/lib/platform/calendar/consent";
 
 function originOf(request: Request): string {
   const url = new URL(request.url);
@@ -35,7 +34,7 @@ export async function GET(request: Request) {
   const origin = originOf(request);
   const user = await currentUser();
   if (!user) return NextResponse.redirect(new URL("/internal/login", origin), 302);
-  if (staffRole(user.email) !== "owner") return new Response("Only the owner can connect Calendar.", { status: 403 });
+  if (!calendarConnectAllowed(user.email)) return new Response("Only the owner can connect Calendar.", { status: 403 });
   const url = new URL(request.url);
   const saved = await openCalendarState(cookieValue(request, CALENDAR_OAUTH_COOKIE));
   const code = url.searchParams.get("code") ?? "";

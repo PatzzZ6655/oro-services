@@ -1,5 +1,5 @@
-import { bytesToBase64Url, tokensMatch } from "@/lib/auth/session";
-import { calendarEventsScope } from "@/lib/platform/calendar/write";
+import { bytesToBase64Url, staffRole, tokensMatch } from "@/lib/auth/session";
+import { calendarEventsScope, calendarOAuthClient } from "@/lib/platform/calendar/write";
 
 export const CALENDAR_CONNECT_PATH = "/api/admin/google-calendar/connect";
 export const CALENDAR_CALLBACK_PATH = "/api/admin/google-calendar/callback";
@@ -13,8 +13,12 @@ const STATE_PREFIX = "oro_calendar_oauth.v1.";
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-/** Production redirect. Add this on the GOOGLE_CLIENT_ID client, not the jobs client. */
+/** Production redirect. Add this on the Calendar OAuth client, not the jobs client. */
 export const calendarRedirectUri = `https://www.orosvc.com${CALENDAR_CALLBACK_PATH}`;
+
+export function calendarConnectAllowed(email: string, raw?: string): boolean {
+  return staffRole(email, raw) === "owner";
+}
 
 export function calendarRedirect(origin: string): string {
   return `${origin}${CALENDAR_CALLBACK_PATH}`;
@@ -83,9 +87,9 @@ async function codeChallenge(verifier: string): Promise<string> {
   return bytesToBase64Url(new Uint8Array(digest));
 }
 
-/** Consent for calendar events only. Uses GOOGLE_CLIENT_ID, not the jobs client. */
+/** Consent for calendar events only. Uses the Calendar client when set. */
 export async function calendarAuthUrl(origin: string, email: string): Promise<{ url: string; cookie: string }> {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const clientId = calendarOAuthClient().clientId;
   if (!clientId || !sessionSecret()) throw new Error("Calendar consent is not configured.");
   const state = randomToken();
   const verifier = randomToken();
@@ -105,8 +109,7 @@ export async function calendarAuthUrl(origin: string, email: string): Promise<{ 
 }
 
 export async function exchangeCalendarCode(input: { code: string; verifier: string; redirectUri: string }, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  const { clientId, clientSecret } = calendarOAuthClient();
   if (!clientId || !clientSecret) throw new Error("Calendar consent is not configured.");
   const body = new URLSearchParams({
     code: input.code,

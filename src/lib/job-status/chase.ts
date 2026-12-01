@@ -15,9 +15,9 @@ export const chasePageTtlMs = 2 * 60 * 60 * 1000;
 
 export type ChaseStep = 1 | 2 | 3;
 
+/** Chase and key reminders. Feedback alerts stay on TELEGRAM_ALERTS_ENABLED and do not turn this on. */
 export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string } = {}): boolean {
-  const row = env as { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string };
-  return row.CHASE_REMINDERS_ENABLED === "1" || row.TELEGRAM_ALERTS_ENABLED === "1";
+  return (env as { CHASE_REMINDERS_ENABLED?: string }).CHASE_REMINDERS_ENABLED === "1";
 }
 
 export function chaseNextStatus(step: ChaseStep): string {

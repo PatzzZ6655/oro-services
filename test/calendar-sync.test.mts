@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { proposedHourlyChaseCron } from "@/lib/job-status/keys";
-import { calendarAuthUrl, calendarRedirectUri } from "@/lib/platform/calendar/consent";
-import { applyCalendarPlan, calendarEventsScope, calendarSyncEnabled, googleEventResource, realCalendarEventId } from "@/lib/platform/calendar/write";
+import { calendarAuthUrl, calendarConnectAllowed, calendarRedirectUri } from "@/lib/platform/calendar/consent";
+import { applyCalendarPlan, calendarEventsScope, calendarOAuthClient, calendarSyncEnabled, googleEventResource, realCalendarEventId } from "@/lib/platform/calendar/write";
 
 const calendarId = "c_test@group.calendar.google.com";
 
@@ -45,10 +45,12 @@ test("a date-only visit is inserted as an all-day event and a later change is pa
   const timed = googleEventResource(payload({ allDay: "", start: "2026-12-04T09:00:00+11:00", end: "2026-12-04T10:00:00+11:00", event: "evt-1", action: "update" }));
   assert.deepEqual(timed.start, { dateTime: "2026-12-04T09:00:00+11:00", timeZone: "Australia/Melbourne" });
   const seen: { url: string; method: string; body: string }[] = [];
-  const env = { CALENDAR_SYNC_ENABLED: "1", GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret", GOOGLE_CALENDAR_REFRESH_TOKEN: "refresh-token-value" };
+  const env = { CALENDAR_SYNC_ENABLED: "1", GOOGLE_CALENDAR_CLIENT_ID: "cal-client", GOOGLE_CALENDAR_CLIENT_SECRET: "cal-secret", GOOGLE_CLIENT_ID: "staff-client", GOOGLE_CLIENT_SECRET: "staff-secret", GOOGLE_CALENDAR_REFRESH_TOKEN: "refresh-token-value" };
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    seen.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" });
+    const raw = init?.body;
+    const body = typeof raw === "string" ? raw : raw instanceof URLSearchParams ? raw.toString() : "";
+    seen.push({ url, method: init?.method ?? "GET", body });
     if (url.includes("oauth2.googleapis.com")) return Response.json({ access_token: "ya29.test" });
     return Response.json({ id: url.includes("/events/") ? "evt-1" : "evt-new" });
   }) as typeof fetch;
@@ -59,6 +61,8 @@ test("a date-only visit is inserted as an all-day event and a later change is pa
   assert.match(seen[1]?.url ?? "", /\/calendars\/c_test%40group\.calendar\.google\.com\/events$/);
   assert.equal(seen[1]?.method, "POST");
   assert.equal(seen.some((call) => call.body.includes("refresh-token-value") && call.url.includes("calendar/v3")), false);
+  assert.match(seen[0]?.body ?? "", /client_id=cal-client/);
+  assert.equal((seen[0]?.body ?? "").includes("staff-secret"), false);
   const patched = await applyCalendarPlan(payload({ event: "evt-1", action: "update", summary: "TEST 1 Test Street_Schedule Updated" }), fetchImpl, env);
   assert.equal(patched.action, "patch");
   assert.equal(patched.created, false);
@@ -70,11 +74,17 @@ test("a date-only visit is inserted as an all-day event and a later change is pa
 test("calendar consent uses the staff client and does not change login scopes", async () => {
   const previous = process.env.INTERNAL_SESSION_SECRET;
   const client = process.env.GOOGLE_CLIENT_ID;
+  const calendarIdEnv = process.env.GOOGLE_CALENDAR_CLIENT_ID;
   process.env.INTERNAL_SESSION_SECRET = "session-secret-value";
   process.env.GOOGLE_CLIENT_ID = "staff-client-id";
-  const auth = await calendarAuthUrl("https://www.orosvc.com", "pat.z@orosvc.com");
+  process.env.GOOGLE_CALENDAR_CLIENT_ID = "calendar-client-id";
+  const auth = await calendarAuthUrl("https://www.orosvc.com", "owner@example.com");
   const url = new URL(auth.url);
-  assert.equal(url.searchParams.get("client_id"), "staff-client-id");
+  assert.equal(url.searchParams.get("client_id"), "calendar-client-id");
+  delete process.env.GOOGLE_CALENDAR_CLIENT_ID;
+  assert.equal(calendarOAuthClient().clientId, "staff-client-id");
+  assert.equal(calendarConnectAllowed("owner@example.com", "owner@example.com,staff@example.com"), true);
+  assert.equal(calendarConnectAllowed("staff@example.com", "owner@example.com,staff@example.com"), false);
   assert.equal(url.searchParams.get("scope"), calendarEventsScope);
   assert.equal(url.searchParams.get("redirect_uri"), calendarRedirectUri);
   assert.equal(url.searchParams.get("include_granted_scopes"), "false");
@@ -96,4 +106,6 @@ test("calendar consent uses the staff client and does not change login scopes", 
   else process.env.INTERNAL_SESSION_SECRET = previous;
   if (client === undefined) delete process.env.GOOGLE_CLIENT_ID;
   else process.env.GOOGLE_CLIENT_ID = client;
+  if (calendarIdEnv === undefined) delete process.env.GOOGLE_CALENDAR_CLIENT_ID;
+  else process.env.GOOGLE_CALENDAR_CLIENT_ID = calendarIdEnv;
 });

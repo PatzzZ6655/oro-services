@@ -34,10 +34,26 @@ export function googleEventResource(payload: Record<string, string>): Record<str
   };
 }
 
-function credentials(env: { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_REFRESH_TOKEN?: string }): { clientId: string; clientSecret: string; refreshToken: string } | null {
-  const clientId = env.GOOGLE_CLIENT_ID?.trim() ?? "";
-  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
-  const refreshToken = env.GOOGLE_CALENDAR_REFRESH_TOKEN?.trim() ?? "";
+type CalendarEnv = {
+  GOOGLE_CALENDAR_CLIENT_ID?: string;
+  GOOGLE_CALENDAR_CLIENT_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_CALENDAR_REFRESH_TOKEN?: string;
+};
+
+/** Prefer a dedicated Calendar client. Fall back to the staff login client only when those are unset. */
+export function calendarOAuthClient(env: NodeJS.ProcessEnv | CalendarEnv = process.env): { clientId: string; clientSecret: string } {
+  const row = env as CalendarEnv;
+  return {
+    clientId: row.GOOGLE_CALENDAR_CLIENT_ID?.trim() || row.GOOGLE_CLIENT_ID?.trim() || "",
+    clientSecret: row.GOOGLE_CALENDAR_CLIENT_SECRET?.trim() || row.GOOGLE_CLIENT_SECRET?.trim() || "",
+  };
+}
+
+function credentials(env: NodeJS.ProcessEnv | CalendarEnv): { clientId: string; clientSecret: string; refreshToken: string } | null {
+  const { clientId, clientSecret } = calendarOAuthClient(env);
+  const refreshToken = (env as CalendarEnv).GOOGLE_CALENDAR_REFRESH_TOKEN?.trim() ?? "";
   if (!clientId || !clientSecret || !refreshToken) return null;
   return { clientId, clientSecret, refreshToken };
 }
@@ -63,10 +79,10 @@ async function accessToken(creds: { clientId: string; clientSecret: string; refr
 }
 
 /** Inserts a new event or patches the stored id. Off unless CALENDAR_SYNC_ENABLED=1. Does not read PLATFORM_AUTOMATION_LIVE. */
-export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | { CALENDAR_SYNC_ENABLED?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_REFRESH_TOKEN?: string; PLATFORM_AUTOMATION_LIVE?: string } = process.env): Promise<CalendarWrite> {
+export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; PLATFORM_AUTOMATION_LIVE?: string }) = process.env): Promise<CalendarWrite> {
   const eventId = realCalendarEventId(payload?.event ?? "");
   if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
-  const creds = credentials(env as { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_REFRESH_TOKEN?: string });
+  const creds = credentials(env);
   if (!payload?.calendar || !creds) {
     console.info("Calendar sync skipped: calendar credentials are not set.");
     return { action: "skipped", created: false, eventId, reason: "Calendar credentials are not set." };
