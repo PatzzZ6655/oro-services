@@ -1,4 +1,5 @@
 import { mapStatus } from "@/lib/job-status/map";
+import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
@@ -198,6 +199,12 @@ export async function loadEditedJobs(query: Query): Promise<StoredJob[]> {
       tenantEmail: row.email ?? "",
       amount: row.amount ?? "",
       address: row.address ?? "",
+      keyCollectDate: "",
+      keyCollectTime: "",
+      keyReturnDate: "",
+      keyReturnTime: "",
+      waitingDate: "",
+      waitingTime: "",
     });
   }
   return [...byId.values()];
@@ -225,8 +232,8 @@ export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly Sto
   });
 }
 
-/** Saves the platform job and an audit row. Notion is not written. */
-export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string }> {
+/** Saves the platform job and an audit row. Notion is not written. A changed time also plans a shadow calendar event and a draft. */
+export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string; drafts?: TimeSync[] }> {
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return { recorded: false, reason: guarded.reason };
   await guarded.query(
@@ -268,10 +275,120 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
       [row.jobId, row.business, row.fields.tenantName, row.fields.tenantPhone, row.fields.tenantEmail],
     );
   }
+  const drafts = await writeJobTimes(guarded.query, row);
   await guarded.query(
     `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
      VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)`,
     [row.jobId, row.business, row.who, row.what, row.reason, row.before, row.after],
   );
-  return { recorded: true, reason: "Saved on the test branch only. Notion was not changed." };
+  const prepared = drafts.filter((item) => item.effect !== "keep");
+  const extra = prepared.length ? " A time change prepared a draft. Nothing was sent." : "";
+  return { recorded: true, reason: `Saved on the test branch only. Notion was not changed.${extra}`, drafts: prepared };
+}
+
+async function writeJobTimes(query: Query, row: SaveJob): Promise<TimeSync[]> {
+  const found = await query<{
+    scheduled_at: string | null;
+    google_calendar_event_id: string | null;
+    key_collect_date: string | null;
+    key_collect_time: string | null;
+    key_collect_event_id: string | null;
+    key_return_date: string | null;
+    key_return_time: string | null;
+    key_return_event_id: string | null;
+    waiting_follow_date: string | null;
+    waiting_follow_time: string | null;
+    waiting_event_id: string | null;
+    email_thread_id: string | null;
+  }>(
+    `SELECT scheduled_at, google_calendar_event_id, key_collect_date, key_collect_time, key_collect_event_id,
+            key_return_date, key_return_time, key_return_event_id, waiting_follow_date, waiting_follow_time,
+            waiting_event_id, email_thread_id
+     FROM platform.jobs WHERE notion_id = $1`,
+    [row.jobId],
+  ).catch(() => []);
+  const current = found[0];
+  const before: JobClock = {
+    work: current?.scheduled_at ?? "",
+    collectDate: current?.key_collect_date ?? "",
+    collectTime: current?.key_collect_time ?? "",
+    returnDate: current?.key_return_date ?? "",
+    returnTime: current?.key_return_time ?? "",
+    waitingDate: current?.waiting_follow_date ?? "",
+    waitingTime: current?.waiting_follow_time ?? "",
+    workEventId: current?.google_calendar_event_id ?? row.calendarEventId,
+    collectEventId: current?.key_collect_event_id ?? "",
+    returnEventId: current?.key_return_event_id ?? "",
+    waitingEventId: current?.waiting_event_id ?? "",
+  };
+  const next: JobClock = {
+    ...before,
+    work: row.fields.booked,
+    collectDate: row.fields.keyCollectDate,
+    collectTime: row.fields.keyCollectTime,
+    returnDate: row.fields.keyReturnDate,
+    returnTime: row.fields.keyReturnTime,
+    waitingDate: row.fields.waitingDate,
+    waitingTime: row.fields.waitingTime,
+  };
+  const business = row.business === "emporo" ? "emporo" : "emoro";
+  const subject = current?.email_thread_id || row.emailThreadId ? `Repair Request At ${row.address}` : `Repair Request At ${row.address}`;
+  const plans = (["work", "collect", "return", "waiting"] as TimeKind[]).map((kind) => syncJobTime({
+    kind,
+    before,
+    next,
+    jobId: row.jobId,
+    business,
+    address: row.address,
+    subject,
+    threadId: current?.email_thread_id || row.emailThreadId,
+    pmEmail: row.pmEmail,
+    tenantEmail: row.fields.tenantEmail,
+  }));
+  const work = plans.find((item) => item.kind === "work");
+  const collect = plans.find((item) => item.kind === "collect");
+  const back = plans.find((item) => item.kind === "return");
+  const waiting = plans.find((item) => item.kind === "waiting");
+  await query(
+    `UPDATE platform.jobs SET
+       key_collect_date = $2, key_collect_time = $3, key_collect_event_id = $4,
+       key_return_date = $5, key_return_time = $6, key_return_event_id = $7,
+       waiting_follow_date = $8, waiting_follow_time = $9, waiting_event_id = $10,
+       waiting_calendar_plan = $11, google_calendar_event_id = CASE WHEN $12 = '' THEN google_calendar_event_id ELSE $12 END
+     WHERE notion_id = $1`,
+    [
+      row.jobId,
+      next.collectDate,
+      next.collectTime,
+      collect?.eventId ?? "",
+      next.returnDate,
+      next.returnTime,
+      back?.eventId ?? "",
+      next.waitingDate,
+      next.waitingTime,
+      waiting?.eventId ?? "",
+      JSON.stringify(waiting?.calendar ?? null),
+      work?.eventId ?? "",
+    ],
+  ).catch(() => []);
+  for (const plan of plans) {
+    if (plan.effect === "keep" || plan.kind === "work") continue;
+    const flow = plan.kind === "collect" ? "collect" : plan.kind === "return" ? "return" : "";
+    if (!flow) {
+      if (plan.effect === "move" || plan.effect === "cancel") {
+        await query(`UPDATE platform.jobs SET waiting_reminded_at = NULL WHERE notion_id = $1`, [row.jobId]).catch(() => []);
+      }
+      continue;
+    }
+    if (plan.effect === "cancel") {
+      await query(`UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND flow = $2 AND stopped_at IS NULL`, [row.jobId, flow]).catch(() => []);
+    } else {
+      const [date, time] = plan.after.includes("T") ? plan.after.split("T") : [plan.after, ""];
+      await query(
+        `UPDATE platform.tenant_chases SET when_date = $3, when_time = $4, asked_at = NULL WHERE job_id = $1 AND flow = $2 AND stopped_at IS NULL`,
+        [row.jobId, flow, date, time],
+      ).catch(() => []);
+    }
+  }
+  return plans;
 }

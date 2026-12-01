@@ -98,6 +98,12 @@ export type SampleJob = {
   scheduledOn: string;
   scheduledStart?: string;
   scheduledEnd?: string;
+  keyCollectDate?: string;
+  keyCollectTime?: string;
+  keyReturnDate?: string;
+  keyReturnTime?: string;
+  waitingDate?: string;
+  waitingTime?: string;
   calendarEventId?: string;
   emailThreadId?: string;
   propertyId?: string;

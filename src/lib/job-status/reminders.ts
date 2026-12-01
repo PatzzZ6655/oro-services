@@ -30,7 +30,10 @@ export async function runReminderCheck(input: {
     address: string | null;
     reminder_paused_at: string | Date | null;
   }>(
-    `SELECT c.id, c.flow, c.when_date, c.when_time, c.asked_at, c.stopped_at, c.address, j.reminder_paused_at
+    `SELECT c.id, c.flow,
+            CASE WHEN c.flow = 'return' THEN COALESCE(NULLIF(j.key_return_date, ''), c.when_date) ELSE COALESCE(NULLIF(j.key_collect_date, ''), c.when_date) END AS when_date,
+            CASE WHEN c.flow = 'return' THEN COALESCE(NULLIF(j.key_return_time, ''), c.when_time) ELSE COALESCE(NULLIF(j.key_collect_time, ''), c.when_time) END AS when_time,
+            c.asked_at, c.stopped_at, c.address, j.reminder_paused_at
      FROM platform.tenant_chases c
      LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
      WHERE c.stopped_at IS NULL AND c.flow IN ('collect', 'return')`,

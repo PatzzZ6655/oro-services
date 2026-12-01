@@ -53,8 +53,35 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     const stored = await loadEditedJobs(opened.query);
     const flags = await opened.query<{ id: string }>(`SELECT notion_id AS id FROM platform.jobs WHERE needs_follow_up = true`).catch(() => []);
     const flagged = new Set(flags.map((row) => row.id));
+    const times = await opened.query<{
+      id: string;
+      key_collect_date: string | null;
+      key_collect_time: string | null;
+      key_return_date: string | null;
+      key_return_time: string | null;
+      waiting_follow_date: string | null;
+      waiting_follow_time: string | null;
+    }>(
+      `SELECT notion_id AS id, key_collect_date, key_collect_time, key_return_date, key_return_time, waiting_follow_date, waiting_follow_time
+       FROM platform.jobs`,
+    ).catch(() => []);
+    const clocks = new Map(times.map((row) => [row.id, row]));
     return {
-      jobs: applyStoredJobs(jobs, stored).map((job) => (flagged.has(job.id) ? { ...job, needsFollowUp: true } : job)),
+      jobs: applyStoredJobs(jobs, stored).map((job) => {
+        const clock = clocks.get(job.id);
+        return {
+          ...job,
+          ...(flagged.has(job.id) ? { needsFollowUp: true } : {}),
+          ...(clock ? {
+            keyCollectDate: clock.key_collect_date ?? "",
+            keyCollectTime: clock.key_collect_time ?? "",
+            keyReturnDate: clock.key_return_date ?? "",
+            keyReturnTime: clock.key_return_time ?? "",
+            waitingDate: clock.waiting_follow_date ?? "",
+            waitingTime: clock.waiting_follow_time ?? "",
+          } : {}),
+        };
+      }),
       note: `The test database is connected. ${imported.reason}`,
     };
   } catch {

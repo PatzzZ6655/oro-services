@@ -6,6 +6,12 @@ export type JobFields = {
   tenantPhone: string;
   tenantEmail: string;
   amount: string;
+  keyCollectDate: string;
+  keyCollectTime: string;
+  keyReturnDate: string;
+  keyReturnTime: string;
+  waitingDate: string;
+  waitingTime: string;
 };
 
 export type JobChange = {
@@ -23,6 +29,12 @@ const labels: Record<keyof JobFields, string> = {
   tenantPhone: "Phone",
   tenantEmail: "Email",
   amount: "Amount ex GST",
+  keyCollectDate: "Key collect date",
+  keyCollectTime: "Key collect time",
+  keyReturnDate: "Key return date",
+  keyReturnTime: "Key return time",
+  waitingDate: "Waiting follow-up date",
+  waitingTime: "Waiting follow-up time",
 };
 
 export function hiddenName(value: string): boolean {
@@ -52,6 +64,12 @@ export function shownFields(input: JobFields): JobFields {
     tenantPhone: hiddenPhone(input.tenantPhone) ? "" : input.tenantPhone.trim(),
     tenantEmail: hiddenEmail(input.tenantEmail) ? "" : input.tenantEmail.trim(),
     amount: input.amount.trim(),
+    keyCollectDate: input.keyCollectDate.trim(),
+    keyCollectTime: input.keyCollectTime.trim(),
+    keyReturnDate: input.keyReturnDate.trim(),
+    keyReturnTime: input.keyReturnTime.trim(),
+    waitingDate: input.waitingDate.trim(),
+    waitingTime: input.waitingTime.trim(),
   };
 }
 

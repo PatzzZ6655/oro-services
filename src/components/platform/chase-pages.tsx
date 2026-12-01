@@ -98,6 +98,45 @@ export function ChaseDraftForm({ token }: { token: string }) {
   );
 }
 
+export function ChaseWhenForm({ token }: { token: string }) {
+  const [note, setNote] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setPending(true);
+    try {
+      const response = await fetch("/api/platform/chase/when", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token, date: data.get("date"), time: data.get("time") }),
+      });
+      const payload = (await response.json().catch(() => null)) as { message?: string; draft?: { body?: string } } | null;
+      setNote([payload?.message, payload?.draft?.body].filter(Boolean).join("\n\n") || "没有保存。");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-4 flex flex-col gap-3">
+      <label className="text-sm text-slate-700">
+        日期
+        <input name="date" type="date" required className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base" />
+      </label>
+      <label className="text-sm text-slate-700">
+        时间（可不填）
+        <input name="time" type="time" className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base" />
+      </label>
+      <button type="submit" disabled={pending} className="min-h-14 rounded-2xl bg-brand-navy px-4 text-lg font-semibold text-white">
+        改时间
+      </button>
+      {note ? <p className="whitespace-pre-wrap text-base text-slate-800">{note}</p> : null}
+    </form>
+  );
+}
+
 export function ChaseWaitForm({ token }: { token: string }) {
   const [note, setNote] = useState("");
   const [pending, setPending] = useState(false);
