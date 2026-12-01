@@ -11,6 +11,7 @@ import { importWindow, melbourneHour, parallelSummary, scheduleCopyCheck } from 
 import { recentInvoiceNote } from "@/lib/platform/invoices/recent-live";
 import { postTelegram } from "@/lib/job-status/chase";
 import { runReminderCheck } from "@/lib/job-status/reminders";
+import { nagFollowAlerts } from "@/lib/platform/feedback/telegram-live";
 
 export const maxDuration = 60;
 
@@ -42,6 +43,11 @@ export async function GET(request: Request): Promise<Response> {
     const jobs = board.status === "ready" ? board.read.jobs : [];
     const imported = await importUneditedJobs(jobs, query, branch);
     if (!imported.ok) return json({ ok: false, message: imported.reason }, 503);
+    try {
+      await nagFollowAlerts(query, branch);
+    } catch {
+      console.info("Telegram nag did not finish.");
+    }
     try {
       await runReminderCheck({
         env: process.env,

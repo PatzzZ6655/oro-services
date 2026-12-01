@@ -1,9 +1,10 @@
 import { connection } from "next/server";
 import { siteUrl } from "@/lib/content";
-import { applyChaseCallback, chaseEnabled, postTelegram, webhookAuthorized } from "@/lib/job-status/chase";
+import { applyChaseCallback, chaseEnabled, postTelegram } from "@/lib/job-status/chase";
 import { loadChase, openChaseQuery } from "@/lib/job-status/chase-store";
 import { resumeWorkStatus } from "@/lib/job-status/keys";
-import { applyKeyCallback, applyOkCallback, applyWaitCallback, callbackFamily } from "@/lib/job-status/telegram-dispatch";
+import { applyKeyCallback, applyWaitCallback, callbackFamily } from "@/lib/job-status/telegram-dispatch";
+import { receiveTelegramUpdate, webhookHeaderOk } from "@/lib/platform/feedback/telegram-live";
 
 function callbackData(update: unknown): string {
   if (!update || typeof update !== "object") return "";
@@ -12,43 +13,30 @@ function callbackData(update: unknown): string {
 }
 
 /**
- * One webhook for every Telegram button.
- * Merge order: land PR #132 first if both edit this file, then keep this dispatcher.
- * ok. resolves a follow-up flag. cb./cn. are the tenant chase. kc./kl./ky./kn./kt. are keys.
- * kw. pauses. kr. resumes.
+ * One webhook. ok. is the 1–2 star follow-up button from the feedback work.
+ * cb./cn. are the tenant chase. kc./kl./ky./kn./kt. are keys. kw./kr. wait and resume.
  */
 export async function POST(request: Request): Promise<Response> {
   await connection();
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET ?? "";
-  if (!webhookAuthorized(request.headers.get("x-telegram-bot-api-secret-token"), secret)) {
+  if (!webhookHeaderOk(request.headers.get("x-telegram-bot-api-secret-token"))) {
     return Response.json({ ok: false }, { status: 401 });
   }
   const update = await request.json().catch(() => null);
+  const family = callbackFamily(callbackData(update));
+  if (family === "ok" || family === "unknown") {
+    const result = await receiveTelegramUpdate(update);
+    const unavailable = result.reason.includes("database") || result.reason.includes("Refusing") || result.reason.includes("not connected");
+    return Response.json({ ok: result.ok }, { status: unavailable ? 503 : 200 });
+  }
   if (!chaseEnabled(process.env)) return Response.json({ ok: true, skipped: true });
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
   const chatId = process.env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET ?? "";
   const send = (method: string, body: Record<string, unknown>) => postTelegram(token, method, body, fetch);
   try {
     const opened = await openChaseQuery();
     if ("note" in opened) return Response.json({ ok: false }, { status: 503 });
-    const family = callbackFamily(callbackData(update));
     const query = opened.query;
-    if (family === "ok") {
-      const reason = await applyOkCallback({
-        update,
-        secret,
-        expectedChatId: chatId,
-        lookup: async (id) => {
-          const found = await query<{ job_id: string }>(`SELECT job_id FROM platform.telegram_callbacks WHERE id = $1`, [id]);
-          return found[0]?.job_id ?? null;
-        },
-        clearFlag: async (jobId) => {
-          await query(`UPDATE platform.jobs SET needs_follow_up = false WHERE notion_id = $1`, [jobId]);
-        },
-        send,
-      });
-      return Response.json({ ok: reason !== "chat", reason });
-    }
     if (family === "wait") {
       const reason = await applyWaitCallback({
         update,

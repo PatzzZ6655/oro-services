@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Key, X } from "lucide-react";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { JobShadowEdit } from "@/components/platform/job-edit";
+import { followUpStatus } from "@/lib/platform-jobs/follow-up";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import {
   businessLabel,
@@ -301,7 +302,7 @@ function JobRow({ job, today, open, onOpen }: { job: SampleJob; today: string; o
         >
           <span className="flex flex-wrap items-center gap-1.5">
             <StatusPill scan={job.scan} />
-            {job.needsFollowUp ? <span className="inline-flex rounded-full bg-red-600 px-2.5 py-1 text-xs font-semibold text-white">需要跟进</span> : null}
+            {job.needsFollowUp ? <FollowBadge /> : null}
           </span>
           <span className="mt-1 block text-[11px] leading-4 text-slate-500">{job.notionStatus}</span>
         </button>
@@ -329,7 +330,10 @@ function JobCard({ job, today, open, onOpen }: { job: SampleJob; today: string; 
       <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${tones[job.scan].bar}`} />
       <div className="space-y-3 p-3 pl-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CompanyBadge business={job.business} />
+          <span className="flex flex-wrap items-center gap-1.5">
+            <CompanyBadge business={job.business} />
+            {job.needsFollowUp ? <FollowBadge /> : null}
+          </span>
           <StatusPill scan={job.scan} />
         </div>
         <a
@@ -393,6 +397,10 @@ function CompanyBadge({ business }: { business: SampleJob["business"] }) {
 
 function StatusPill({ scan }: { scan: ScanStatus }) {
   return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${tones[scan].pill}`}>{scanLabels[scan]}</span>;
+}
+
+function FollowBadge() {
+  return <span className="inline-flex rounded-full bg-fuchsia-600 px-2.5 py-1 text-xs font-semibold text-white">{followUpStatus}</span>;
 }
 
 function TenantBlock({ job }: { job: SampleJob }) {
@@ -524,6 +532,7 @@ function JobPanel({
         ) : null}
         <p className="text-sm leading-6 text-slate-700">{job.description}</p>
         <Section title="Job">
+          {job.needsFollowUp ? <FollowBadge /> : null}
           <Field label="Status in the workflow" value={job.notionStatus} />
           <Field label="Shown as" value={scanLabels[job.scan]} />
           <Field label="Priority" value={job.priority || "—"} />

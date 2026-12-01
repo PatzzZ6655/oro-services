@@ -12,7 +12,7 @@ export type InvoiceShadow = {
   address: string;
   pmEmail: string;
   reminderSent: boolean;
-  /** Separate red flag. Overdue reminders do not read it and do not change job status. */
+  /** Tenant follow-up flag. The reminder does not read it. */
   needsFollowUp?: boolean;
 };
 

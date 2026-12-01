@@ -1,5 +1,9 @@
+import { siteUrl } from "@/lib/content";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { isBusiness } from "@/lib/jobs-app/types";
 import { leaveJob } from "@/lib/jobs-app/webhooks";
+import { leaveFeedbackCopy } from "@/lib/platform/feedback/copy";
+import { feedbackSecret, signFeedbackToken } from "@/lib/platform/feedback/token";
 
 export const maxDuration = 60;
 
@@ -13,5 +17,14 @@ export async function POST(request: Request) {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
   const result = await leaveJob(form);
-  return jobsJson(result.body, result.status);
+  if (!result.body.ok || result.body.outcome !== "complete") return jobsJson(result.body, result.status);
+  const business = form.get("business");
+  const jobValue = form.get("jobId");
+  const jobId = typeof jobValue === "string" ? jobValue.trim() : "";
+  if (!isBusiness(business) || !jobId) return jobsJson(result.body, result.status);
+  const token = signFeedbackToken({ jobId, business, address: result.body.address }, feedbackSecret());
+  const link = token ? `${siteUrl}/rate/${token}` : "The rating link is not ready.";
+  const preview = leaveFeedbackCopy({ business, address: result.body.address, link, firstName: result.body.tenant });
+  const hidePersonalSms = process.env.PLATFORM_AUTOMATION_LIVE === "1";
+  return jobsJson({ ...result.body, feedbackPreview: preview, hidePersonalSms }, result.status);
 }

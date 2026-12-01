@@ -3,6 +3,8 @@ import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { assertShadowBranch, platformDatabaseDecision } from "@/lib/platform/automations/types";
+import { applyFollowFlags } from "@/lib/platform-jobs/follow-up";
+import { loadFollowFlags } from "@/lib/platform/feedback/job-status";
 import { applyStoredJobs, importUneditedJobs, loadEditedJobs } from "@/lib/platform/jobs/shadow-record";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 
@@ -51,8 +53,7 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     const imported = await importUneditedJobs(jobs, opened.query, opened.branch);
     if (!imported.ok) return { jobs: [...jobs], note: imported.reason };
     const stored = await loadEditedJobs(opened.query);
-    const flags = await opened.query<{ id: string }>(`SELECT notion_id AS id FROM platform.jobs WHERE needs_follow_up = true`).catch(() => []);
-    const flagged = new Set(flags.map((row) => row.id));
+    const flags = await loadFollowFlags(opened.query);
     const times = await opened.query<{
       id: string;
       key_collect_date: string | null;
@@ -67,20 +68,19 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     ).catch(() => []);
     const clocks = new Map(times.map((row) => [row.id, row]));
     return {
-      jobs: applyStoredJobs(jobs, stored).map((job) => {
+      jobs: applyFollowFlags(applyStoredJobs(jobs, stored), flags).map((job) => {
         const clock = clocks.get(job.id);
-        return {
-          ...job,
-          ...(flagged.has(job.id) ? { needsFollowUp: true } : {}),
-          ...(clock ? {
+        return clock
+          ? {
+            ...job,
             keyCollectDate: clock.key_collect_date ?? "",
             keyCollectTime: clock.key_collect_time ?? "",
             keyReturnDate: clock.key_return_date ?? "",
             keyReturnTime: clock.key_return_time ?? "",
             waitingDate: clock.waiting_follow_date ?? "",
             waitingTime: clock.waiting_follow_time ?? "",
-          } : {}),
-        };
+          }
+          : job;
       }),
       note: `The test database is connected. ${imported.reason}`,
     };
