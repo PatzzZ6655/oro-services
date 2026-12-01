@@ -98,6 +98,27 @@ test("compare reads the doc, treats an empty amount as missing, and keeps data e
   assert.equal(compareTaxInvoice(source, { ...doc, docId: "" }).exception, "draft folder doc missing");
   assert.equal(compareTaxInvoice({ ...source, kind: "deposit", invoiceId: "EMB_INV_0010" }, { ...doc, docName: "EMB_INV_0010", docText: "EMB_INV_0010 Test Client" }).exception, "deposit doc without _D");
   assert.equal(compareTaxInvoice({ ...source, address: "1 Test Street " }, doc).exception, "trailing address space");
+  const maple = {
+    id: "EMB_INV_0169",
+    docId: "doc",
+    docName: "EMB_INV_0169_6 Maple Gr, MITCHAM_2026-11-29_Emoro Building",
+    docText: "Invoice No: EMB_INV_0169\nInvoice Date:  2026-11-29\nDue Date:  2026-12-29\nSubtotal (excl. GST):\n$ 233\nGST (10%):\n$ 23.30\nTOTAL (incl. GST) — AMOUNT DUE:\n$ 256.30",
+  };
+  assert.equal(compareTaxInvoice({ ...source, invoiceId: "EMB_INV_0169", issueDate: "2026-11-29", amountExGst: "", customerName: "", address: "" }, maple).match, true);
+  const richmond = {
+    id: "EMB_INV_0166",
+    docId: "doc",
+    docName: "EMB_INV_0166",
+    docText: "Invoice No: EMB_INV_0166\nDue Date:  2027-01-09\nSubtotal (excl. GST): $ 496\nGST (10%): $ 49.60",
+  };
+  assert.equal(compareTaxInvoice({ ...source, invoiceId: "EMB_INV_0166", issueDate: "2026-11-25", amountExGst: "", customerName: "", address: "" }, richmond, { due: "historical" }).match, true);
+  const stage = {
+    id: "EMB_INV_0159",
+    docId: "doc",
+    docName: "EMB_INV_0159_S2",
+    docText: "Invoice No: EMB_INV_0159_S2\nPayment Terms: 7 days from invoice date\nAMOUNT DUE THIS STAGE: $ 3,217.50",
+  };
+  assert.equal(compareTaxInvoice({ ...source, invoiceId: "EMB_INV_0159", kind: "stage2", issueDate: "2026-11-15", amountExGst: "", customerName: "", address: "" }, stage, { due: "historical" }).match, true);
 });
 
 test("each company has its own counter, a job keeps one base, and a used number is refused", () => {
