@@ -15,6 +15,7 @@ export type FeedbackRow = {
   quoteState: QuoteState;
   followState: FollowState;
   address: string;
+  followPlan: string;
 };
 
 type DbFeedback = {
@@ -27,6 +28,7 @@ type DbFeedback = {
   quote_state: string;
   follow_state: string;
   address: string;
+  follow_plan?: string | null;
 };
 
 const tableSql = `CREATE TABLE IF NOT EXISTS platform.feedback (
@@ -39,7 +41,8 @@ const tableSql = `CREATE TABLE IF NOT EXISTS platform.feedback (
   quote_state text NOT NULL DEFAULT 'none',
   follow_state text NOT NULL DEFAULT 'none',
   address text NOT NULL DEFAULT '',
-  token_hash text UNIQUE
+  token_hash text UNIQUE,
+  follow_plan text NOT NULL DEFAULT ''
 )`;
 
 function asState(value: string, allowed: readonly string[], fallback: string): string {
@@ -58,6 +61,7 @@ export function mapFeedback(row: DbFeedback): FeedbackRow {
     quoteState: asState(row.quote_state, ["unquoted", "quoted", "none"], "none") as QuoteState,
     followState: asState(row.follow_state, ["none", "open", "resolved"], "none") as FollowState,
     address: row.address ?? "",
+    followPlan: row.follow_plan ?? "",
   };
 }
 
@@ -74,6 +78,7 @@ function refused(branchId: string): string {
 
 export async function ensureFeedbackTable(query: Query): Promise<void> {
   await query(tableSql);
+  await query(`ALTER TABLE platform.feedback ADD COLUMN IF NOT EXISTS follow_plan text NOT NULL DEFAULT ''`);
 }
 
 export async function saveFeedback(
@@ -93,13 +98,13 @@ export async function saveFeedback(
     `INSERT INTO platform.feedback (id, job_id, business, stars, comment, quote_state, follow_state, address, token_hash)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (token_hash) DO NOTHING
-     RETURNING id, job_id, business, stars, comment, received_at, quote_state, follow_state, address`,
+     RETURNING id, job_id, business, stars, comment, received_at, quote_state, follow_state, address, follow_plan`,
     [input.id, input.jobId, input.business, input.stars, comment, quoteState, followState, input.address.slice(0, 160), input.tokenHash],
   );
   const row = inserted[0];
   if (row) return { ok: true, row: mapFeedback(row), already: false };
   const existing = await query<DbFeedback>(
-    `SELECT id, job_id, business, stars, comment, received_at, quote_state, follow_state, address
+    `SELECT id, job_id, business, stars, comment, received_at, quote_state, follow_state, address, follow_plan
      FROM platform.feedback WHERE token_hash = $1`,
     [input.tokenHash],
   );
@@ -112,7 +117,7 @@ export async function listFeedback(query: Query, branchId: string): Promise<Feed
   if (refused(branchId)) return [];
   await ensureFeedbackTable(query);
   const rows = await query<DbFeedback>(
-    `SELECT id, job_id, business, stars, comment, received_at, quote_state, follow_state, address
+    `SELECT id, job_id, business, stars, comment, received_at, quote_state, follow_state, address, follow_plan
      FROM platform.feedback ORDER BY received_at DESC`,
   );
   return rows.map(mapFeedback);
@@ -124,10 +129,14 @@ export async function markFeedbackQuoted(id: string, query: Query, branchId: str
   const rows = await query<DbFeedback>(
     `UPDATE platform.feedback SET quote_state = 'quoted'
      WHERE id = $1 AND quote_state = 'unquoted'
-     RETURNING id, job_id, business, stars, comment, received_at, quote_state, follow_state, address`,
+     RETURNING id, job_id, business, stars, comment, received_at, quote_state, follow_state, address, follow_plan`,
     [id],
   );
   return rows[0] ? mapFeedback(rows[0]) : null;
+}
+
+export async function setFollowPlan(id: string, plan: string, query: Query): Promise<void> {
+  await query(`UPDATE platform.feedback SET follow_plan = $2 WHERE id = $1`, [id, plan]);
 }
 
 export async function markFeedbackResolved(id: string, query: Query, branchId: string): Promise<FeedbackRow | null> {
@@ -136,7 +145,7 @@ export async function markFeedbackResolved(id: string, query: Query, branchId: s
   const rows = await query<DbFeedback>(
     `UPDATE platform.feedback SET follow_state = 'resolved'
      WHERE id = $1 AND follow_state = 'open'
-     RETURNING id, job_id, business, stars, comment, received_at, quote_state, follow_state, address`,
+     RETURNING id, job_id, business, stars, comment, received_at, quote_state, follow_state, address, follow_plan`,
     [id],
   );
   return rows[0] ? mapFeedback(rows[0]) : null;

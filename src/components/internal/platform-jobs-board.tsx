@@ -32,6 +32,7 @@ const tones: Record<ScanStatus, { bar: string; pill: string }> = {
   invoiced: { bar: "bg-teal-700", pill: "bg-teal-100 text-teal-950" },
   overdue: { bar: "bg-rose-600", pill: "bg-rose-200 text-rose-950" },
   paid: { bar: "bg-emerald-700", pill: "bg-emerald-100 text-emerald-950" },
+  follow_up: { bar: "bg-fuchsia-600", pill: "bg-fuchsia-100 text-fuchsia-950" },
   other: { bar: "bg-slate-400", pill: "bg-slate-200 text-slate-800" },
 };
 
@@ -168,7 +169,7 @@ export function PlatformJobsBoard({
           ) : null}
         </div>
         <ul className="mt-3 hidden flex-wrap gap-x-3 gap-y-1 sm:flex" aria-label="Status colours">
-          {scanOrder.map((scan) => (
+          {[...scanOrder, "follow_up" as const].map((scan) => (
             <li key={scan} className="inline-flex items-center gap-1.5 text-xs text-slate-600">
               <span aria-hidden="true" className={`h-3.5 w-1.5 rounded-full ${tones[scan].bar}`} />
               {scanLabels[scan]}

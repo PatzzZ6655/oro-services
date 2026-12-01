@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { feedbackKind, leaveFeedbackCopy, quoteLine, slackPreview, testFeedbackJob } from "@/lib/platform/feedback/copy";
+import { feedbackKind, followUpLetter, leaveFeedbackCopy, quietHours, quoteLine, replySubject, slackPreview, testFeedbackJob } from "@/lib/platform/feedback/copy";
+import { planFollowUp, restoreFollowUp } from "@/lib/platform/feedback/job-status";
+import { followUpStatus, shownScan } from "@/lib/platform-jobs/follow-up";
+import type { SampleJob } from "@/lib/platform-jobs/sample";
 import { feedbackMatches, markFeedbackQuoted, markFeedbackResolved, saveFeedback } from "@/lib/platform/feedback/store";
 import { readFeedbackToken, signFeedbackToken } from "@/lib/platform/feedback/token";
 
@@ -14,8 +17,11 @@ test("the leave message is from the company and is not sent as Pat", () => {
   const emoro = leaveFeedbackCopy({ business: "emoro", address: testFeedbackJob.address, link });
   assert.match(emoro.sms, /Hi, this is Emoro Building\./);
   assert.match(emoro.sms, /The job at TEST 1 Test Street, Testville is done\. Thanks for your patience\. How did we go\?/);
-  assert.match(emoro.email, /How did we go\?\nhttps:\/\/www\.orosvc\.com\/rate\/abc\n\nEmoro Building/);
-  assert.equal(emoro.subject, "How did we go?");
+  assert.match(emoro.email, /How did we go\?\nhttps:\/\/www\.orosvc\.com\/rate\/abc/);
+  assert.match(emoro.email, /Kind regards,\nEmoro Building/);
+  assert.match(emoro.subject, /^Re: Repair Request At /);
+  assert.match(emoro.thread, /one email thread/);
+  assert.match(emoro.thread, /Nothing is sent/);
   assert.equal(emoro.sms.includes("Pat"), false);
   assert.equal(emoro.email.includes("Pat"), false);
   assert.equal(emoro.sms.includes("voucher"), false);
@@ -143,6 +149,54 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   );
   assert.equal(again.ok && again.already, true);
   if (again.ok) assert.equal(again.row.comment, "Quick and tidy.");
+});
+
+test("a low score plans one company reply, queues overnight, and a resolved job gets its old status back", async () => {
+  const letter = followUpLetter({ firstName: "Lumi", business: "emoro", address: testFeedbackJob.address });
+  assert.match(letter, /^Hi Lumi,/);
+  assert.match(letter, /recent work at TEST 1 Test Street, Testville/);
+  assert.match(letter, /didn't fully meet your expectations/);
+  assert.match(letter, /what didn't go well/);
+  assert.match(letter, /Just reply to this email whenever it suits you\./);
+  assert.match(letter, /Kind regards,\nEmoro Building$/);
+  assert.equal(letter.includes("Pat"), false);
+  assert.equal(replySubject("Repair Request At 1 Test St – Emoro Building"), "Re: Repair Request At 1 Test St – Emoro Building");
+  assert.equal(replySubject("Re: already"), "Re: already");
+  assert.equal(quietHours(new Date("2026-12-01T10:00:00.000Z")).queued, true);
+  assert.equal(quietHours(new Date("2026-12-01T20:59:00.000Z")).queued, true);
+  assert.equal(quietHours(new Date("2026-12-01T09:59:00.000Z")).queued, false);
+  assert.equal(quietHours(new Date("2026-12-01T21:00:00.000Z")).queued, false);
+  assert.equal(shownScan({ scan: "paid" } as SampleJob, followUpStatus), "follow_up");
+  assert.equal(shownScan({ scan: "paid" } as SampleJob, "Complete"), "paid");
+
+  const row = { status: "In Progress", follow_email_state: null as string | null, before: null as string | null };
+  const query: Query = async <T,>(text: string, params: unknown[] = []): Promise<T[]> => {
+    if (text.startsWith("ALTER") || text.startsWith("INSERT")) return [] as T[];
+    if (text.startsWith("SELECT")) return [row] as T[];
+    if (text.includes("status_before_follow_up = CASE WHEN status IS DISTINCT")) {
+      if (!row.follow_email_state) row.follow_email_state = String(params[2]);
+      if (row.status !== params[1]) row.before = row.status;
+      row.status = String(params[1]);
+      return [] as T[];
+    }
+    if (text.includes("status_before_follow_up = NULL")) {
+      if (row.before) row.status = row.before;
+      row.before = null;
+      return [] as T[];
+    }
+    return [] as T[];
+  };
+  const first = await planFollowUp({ jobId: testFeedbackJob.id, business: "emoro", address: testFeedbackJob.address, queued: true }, query, testBranchId);
+  assert.equal(first.ok && first.plan, "queued");
+  assert.equal(row.status, followUpStatus);
+  assert.equal(row.before, "In Progress");
+  const second = await planFollowUp({ jobId: testFeedbackJob.id, business: "emoro", address: testFeedbackJob.address, queued: false }, query, testBranchId);
+  assert.equal(second.ok && second.plan, "already");
+  const restored = await restoreFollowUp(testFeedbackJob.id, query, testBranchId);
+  assert.equal(restored.ok, true);
+  assert.equal(row.status, "In Progress");
+  const refused = await planFollowUp({ jobId: "x", business: "emoro", address: "", queued: false }, query, productionBranchId);
+  assert.equal(refused.ok, false);
 });
 
 test("Leave keeps the personal SMS and shows the company preview beside it", () => {

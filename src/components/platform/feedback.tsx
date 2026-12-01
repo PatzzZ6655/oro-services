@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { companyName, quoteLine, slackPreview, testFeedbackJob, type FeedbackCopy } from "@/lib/platform/feedback/copy";
+import { companyName, followUpLetter, quietHours, quoteLine, replySubject, slackPreview, testFeedbackJob, threadSubject, type FeedbackCopy } from "@/lib/platform/feedback/copy";
 import { feedbackMatches, type FeedbackFilter, type FeedbackRow } from "@/lib/platform/feedback/store";
 
 const filters: { id: FeedbackFilter; label: string }[] = [
@@ -95,7 +95,7 @@ export function FeedbackScreen({ rows, note, preview }: { rows: FeedbackRow[]; n
               {row.followState === "resolved" ? " · 已解决" : ""}
             </p>
             {row.comment ? <p className="mt-2 whitespace-pre-wrap">{row.comment}</p> : null}
-            {row.followState !== "none" ? <pre className="mt-2 whitespace-pre-wrap font-sans text-slate-700">{slackPreview(row)}</pre> : null}
+            {row.stars <= 2 ? <FollowUpPreview row={row} /> : null}
             {row.followState === "open" ? (
               <button type="button" onClick={() => void resolve(row.id)} className="mt-2 h-10 rounded-md border border-brand-navy px-3 font-semibold text-brand-navy">
                 已解决
@@ -105,6 +105,21 @@ export function FeedbackScreen({ rows, note, preview }: { rows: FeedbackRow[]; n
         ))}
       </ul>
       {status ? <p className="mt-4 text-sm">{status}</p> : null}
+    </div>
+  );
+}
+
+function FollowUpPreview({ row }: { row: FeedbackRow }) {
+  const timing = quietHours(new Date(row.receivedAt));
+  const plan = row.followPlan || (timing.queued ? "queued" : "preview");
+  const note = plan === "already" ? "这单已经排过一封，不会再发。" : plan === "queued" ? "排队到早上 8 点。预览，不会发送。" : "预览，不会发送。回复原邮件线程，公司署名，不是 Pat。";
+  return (
+    <div className="mt-3 rounded-md bg-fuchsia-50 p-3">
+      <p className="font-semibold">跟进邮件</p>
+      <p className="mt-1">{replySubject(threadSubject(row.address, row.business))}</p>
+      <pre className="mt-2 whitespace-pre-wrap font-sans">{followUpLetter({ firstName: "there", business: row.business, address: row.address })}</pre>
+      <p className="mt-2">{note}</p>
+      <pre className="mt-2 whitespace-pre-wrap font-sans text-slate-700">{slackPreview(row)}</pre>
     </div>
   );
 }

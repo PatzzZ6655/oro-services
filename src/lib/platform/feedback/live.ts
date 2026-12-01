@@ -4,8 +4,9 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId } from "@/lib/platform/automations/types";
 import { siteUrl } from "@/lib/content";
-import { leaveFeedbackCopy, testFeedbackJob, type FeedbackBusiness, type FeedbackCopy } from "@/lib/platform/feedback/copy";
-import { listFeedback, markFeedbackQuoted, markFeedbackResolved, saveFeedback, type FeedbackRow } from "@/lib/platform/feedback/store";
+import { leaveFeedbackCopy, quietHours, testFeedbackJob, type FeedbackBusiness, type FeedbackCopy } from "@/lib/platform/feedback/copy";
+import { planFollowUp, restoreFollowUp } from "@/lib/platform/feedback/job-status";
+import { listFeedback, markFeedbackQuoted, markFeedbackResolved, saveFeedback, setFollowPlan, type FeedbackRow } from "@/lib/platform/feedback/store";
 import { feedbackSecret, feedbackTokenHash, signFeedbackToken } from "@/lib/platform/feedback/token";
 
 async function open(): Promise<{ query: Query; branch: string } | { note: string }> {
@@ -58,6 +59,15 @@ export async function recordPublicFeedback(input: {
       opened.branch,
     );
     if (!saved.ok) return saved;
+    if (saved.row.followState === "open" && !saved.already) {
+      const timing = quietHours(new Date(saved.row.receivedAt));
+      const planned = await planFollowUp(
+        { jobId: input.jobId, business: input.business, address: input.address, queued: timing.queued },
+        opened.query,
+        opened.branch,
+      );
+      if (planned.ok) await setFollowPlan(saved.row.id, planned.plan, opened.query);
+    }
     return { ok: true, already: saved.already };
   } catch {
     return { ok: false, message: "The feedback was not saved." };
@@ -80,7 +90,9 @@ export async function resolveFeedback(id: string): Promise<{ resolved: boolean; 
     const opened = await open();
     if ("note" in opened) return { resolved: false, reason: opened.note };
     const row = await markFeedbackResolved(id, opened.query, opened.branch);
-    return row ? { resolved: true, reason: "已解决" } : { resolved: false, reason: "That job was not waiting for a follow-up." };
+    if (!row) return { resolved: false, reason: "That job was not waiting for a follow-up." };
+    await restoreFollowUp(row.jobId, opened.query, opened.branch);
+    return { resolved: true, reason: "已解决" };
   } catch {
     return { resolved: false, reason: "The test database did not save this." };
   }
