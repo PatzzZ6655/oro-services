@@ -112,6 +112,7 @@ export type SampleJob = {
   keyPickupOn: string;
   keysReturned: boolean;
   keysReturnedOn: string;
+  needsFollowUp?: boolean;
   keyEmailStatus: string;
   neighbourName: string;
   neighbourContacted: string;

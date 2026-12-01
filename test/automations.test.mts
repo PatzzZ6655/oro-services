@@ -70,6 +70,13 @@ test("a reminder is due on day 45, and a later status still counts once it was s
   assert.equal(overdue.match, true);
   assert.equal(debt.match, true);
   assert.equal(compareInvoice({ ...emoro, reminderSent: true }, "2026-11-06T12:08:00.000Z").match, false);
+  const flagged = { ...emoro, needsFollowUp: true };
+  assert.equal(flagged.status, "Sent (Final Tax Invoice)");
+  assert.equal(overdueEligible(flagged, emoroRun), true);
+  const flaggedActions = overdueActions(flagged, emoroRun);
+  assert.equal(flaggedActions[0]?.type, "email");
+  assert.match(flaggedActions[0]?.payload.subject ?? "", /Invoice Payment Reminder/);
+  assert.equal(flaggedActions.some((action) => action.type === "notion-mirror"), true);
   const body = overdueActions(emoro, emoroRun)[0]?.payload.body ?? "";
   assert.equal(body, reminderBody("emoro", "EMB_INV_0113", "1 Test Street"));
   assert.match(body, /^Hi there, \nThis is a gentle reminder/);

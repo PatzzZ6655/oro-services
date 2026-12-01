@@ -11,6 +11,8 @@ export type InvoiceShadow = {
   address: string;
   pmEmail: string;
   reminderSent: boolean;
+  /** Tenant follow-up flag. The reminder does not read it. */
+  needsFollowUp?: boolean;
 };
 
 export type IntroShadow = {
