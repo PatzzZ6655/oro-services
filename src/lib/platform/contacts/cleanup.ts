@@ -1,14 +1,16 @@
 import { contactFamilyName, contactOrganization } from "@/lib/platform/contacts/plan";
-import { contactLabel, creationSkipReason, type SavePerson } from "@/lib/platform/contacts/creation-save";
+import { collapseRepeatedName, contactLabel, creationSkipReason, personNameParts, pmJobTitle, samePartyName, type SavePerson } from "@/lib/platform/contacts/creation-save";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
 
 export const cleanupConfirm = "apply-contacts-cleanup";
 
-/** Personal contacts that must never be changed, even if a phone or email matches. */
-export const personalExclusions = [
-  { displayName: "Jane Gao (干妈)" },
-] as const;
+/** Kept so older callers still import it. Personal-name exclusions are no longer applied. */
+export const personalExclusions = [] as const;
+
+const janeEmail = "jgao@barryplant.com.au";
+const janePhone = "+61419476590";
+const janeAgency = "Barry Plant Eastern Group";
 
 export const testContactsToDelete = [
   "TEST Lumi Contact · TEST – 1 Test Street, Testville · Tenant",
@@ -81,6 +83,8 @@ export type UnmatchedContact = ContactShape & {
 
 export type CleanupReport = {
   excluded: string[];
+  /** Contacts held back by the address list. Names are not included. */
+  excludedByAddress: number;
   untouched: number;
   unmatched: UnmatchedContact[];
   actions: CleanupAction[];
@@ -104,9 +108,73 @@ function displayOf(person: Pick<CleanupContact, "displayName" | "givenName" | "f
 }
 
 export function isExcludedContact(person: Pick<CleanupContact, "displayName" | "givenName" | "familyName" | "resourceName">): boolean {
-  const text = `${person.displayName} ${person.givenName} ${person.familyName} ${person.resourceName}`;
-  if (text.includes("干妈")) return true;
-  return /jane\s+gao/i.test(text);
+  return personalExclusions.some((item) => displayOf(person) === item.displayName);
+}
+
+function contactBlob(person: Pick<CleanupContact, "displayName" | "givenName" | "familyName" | "organization">): string {
+  return tidy(`${person.displayName} ${person.givenName} ${person.familyName} ${person.organization}`);
+}
+
+function isBlankContact(person: CleanupContact): boolean {
+  const named = tidy(`${person.displayName} ${person.givenName} ${person.familyName}`);
+  return !named && !person.phones.some((phone) => phone.trim()) && !person.emails.some((email) => email.trim());
+}
+
+/** Address list. Matched contacts are counted and otherwise left out of the report. */
+export function isAddressListed(person: Pick<CleanupContact, "displayName" | "givenName" | "familyName" | "organization" | "phones">, people: readonly Pick<CleanupPerson, "name" | "phone" | "address">[] = []): boolean {
+  const blob = contactBlob(person);
+  if (/12\s+burgundy\s+(?:dr|drive)\b/i.test(blob) && /doncaster/i.test(blob)) return true;
+  const dials = person.phones.map((phone) => phoneKey(phone)).filter(Boolean);
+  if ((/sharton|sharon/i.test(blob) && /white/i.test(blob) && dials.some((phone) => phone.endsWith("330"))) || (/interlandi|morgana/i.test(blob) && dials.some((phone) => phone.endsWith("148")))) return true;
+  if (people.some((item) => isListedAddress(item.address) && dials.includes(phoneKey(item.phone)))) return true;
+  return false;
+}
+
+export function isListedAddress(address: string): boolean {
+  return /12\s+burgundy\s+(?:dr|drive)\b/i.test(address) && /doncaster/i.test(address);
+}
+
+function isHelenLandlord(person: CleanupContact): boolean {
+  return /helen/i.test(contactBlob(person)) && contactBlob(person).includes("干妈客户");
+}
+
+function helenNames(person: CleanupContact): { givenName: string; familyName: string } {
+  const strip = (value: string) => tidy(value.replace(/\(\s*干妈客户\s*\)/g, " "));
+  const given = strip(person.givenName);
+  const family = strip(person.familyName);
+  const display = strip(person.displayName);
+  let familyName = family;
+  if (!familyName && given && !/^helen$/i.test(given)) familyName = tidy(given.replace(/^helen\s+/i, ""));
+  if (!familyName && display && !/^helen$/i.test(display)) familyName = tidy(display.replace(/^helen\s+/i, ""));
+  return { givenName: "Helen", familyName };
+}
+
+function isJanePm(person: CleanupContact): boolean {
+  if (person.emails.some((email) => email.trim().toLowerCase() === janeEmail)) return true;
+  if (person.phones.some((phone) => phoneKey(phone) === janePhone)) return true;
+  const blob = contactBlob(person);
+  if (blob.toLowerCase().includes(janeEmail)) return true;
+  return /jane\s+gao/i.test(blob);
+}
+
+const testMarker = /\btest\b|\btestville\b|\bfake\s+avenue\b|\bfaketown\b/i;
+
+export function hasTestMarker(person: Pick<CleanupContact, "displayName" | "givenName" | "familyName">): boolean {
+  return testMarker.test(`${person.displayName} ${person.givenName} ${person.familyName}`);
+}
+
+export function canDeleteTest(person: Pick<CleanupContact, "displayName" | "givenName" | "familyName" | "phones">): boolean {
+  return isNamedTestContact(person) || hasTestMarker(person);
+}
+
+function isStewartTrade(name: string, phones: readonly string[]): boolean {
+  const blob = name;
+  if (!/stewart/i.test(blob)) return false;
+  return /window\s*door/i.test(blob) || phones.some((phone) => phoneKey(phone).endsWith("002"));
+}
+
+function isDankaOwner(name: string, address: string): boolean {
+  return /danka\s+simic/i.test(name) && /thiele/i.test(address) && /doncaster/i.test(address);
 }
 
 function phoneKey(phone: string): string {
@@ -271,7 +339,25 @@ export function mergePeople(...lists: readonly (readonly CleanupPerson[])[]): Cl
   })));
 }
 
-/** Only people matched by phone or email are changed. Personal contacts stay out. Nothing is written here. */
+function deleteAction(person: CleanupContact, detail: string): CleanupAction {
+  const resource = person.resourceName.replace(/^\/+/, "");
+  return {
+    action: "delete",
+    resourceName: person.resourceName,
+    displayName: displayOf(person),
+    detail,
+    phones: person.phones,
+    before: shape(person),
+    after: { givenName: "", familyName: "", labels: [] },
+    request: resource ? { method: "DELETE", url: `https://people.googleapis.com/v1/${resource}:deleteContact`, body: null } : null,
+  };
+}
+
+function orgField(name: string, title = ""): { name: string; title?: string }[] {
+  return [{ name, ...(title ? { title } : {}) }];
+}
+
+/** Only people matched by phone or email are changed. Nothing is written here. */
 export function planContactCleanup(input: { directory: readonly CleanupContact[]; people: readonly CleanupPerson[]; groups?: Record<string, string> }): CleanupReport {
   const groups = input.groups ?? {};
   const excluded: string[] = [];
@@ -279,32 +365,40 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
   const actions: CleanupAction[] = [];
   const skipped: { name: string; reason: string }[] = [];
   let untouched = 0;
+  let excludedByAddress = 0;
   const buckets = new Map<string, CleanupContact[]>();
+  const janes: CleanupContact[] = [];
+  const helens: CleanupContact[] = [];
 
   for (const person of input.directory) {
-    if (isExcludedContact(person) || personalExclusions.some((item) => displayOf(person) === item.displayName)) {
-      excluded.push(displayOf(person) || person.resourceName);
+    if (isBlankContact(person)) {
+      skipped.push({ name: "(blank)", reason: "blank" });
       continue;
     }
-    if (isNamedTestContact(person)) {
-      const resource = person.resourceName.replace(/^\/+/, "");
-      actions.push({
-        action: "delete",
-        resourceName: person.resourceName,
-        displayName: displayOf(person),
-        detail: "Named test contact.",
-        phones: person.phones,
-        before: shape(person),
-        after: { givenName: "", familyName: "", labels: [] },
-        request: resource ? { method: "DELETE", url: `https://people.googleapis.com/v1/${resource}:deleteContact`, body: null } : null,
-      });
+    if (isAddressListed(person, input.people)) {
+      excludedByAddress += 1;
+      continue;
+    }
+    if (isHelenLandlord(person)) {
+      helens.push(person);
+      continue;
+    }
+    if (isJanePm(person)) {
+      janes.push(person);
       continue;
     }
     const known = matchPeople(person, input.people);
+    if (known && isListedAddress(known.address)) {
+      excludedByAddress += 1;
+      continue;
+    }
+    if (isNamedTestContact(person) || (!known && hasTestMarker(person))) {
+      actions.push(deleteAction(person, isNamedTestContact(person) ? "Named test contact." : "Unmatched test contact."));
+      continue;
+    }
     if (!known) {
-      if (isAddressFirst(person)) {
-        unmatched.push({ resourceName: person.resourceName, displayName: displayOf(person), ...shape(person), note: "unmatched, left as is" });
-      } else untouched += 1;
+      if (isAddressFirst(person)) unmatched.push({ resourceName: person.resourceName, displayName: displayOf(person), ...shape(person), note: "unmatched, left as is" });
+      else untouched += 1;
       continue;
     }
     const key = phoneKey(known.phone) || emailKey(known.email) || person.resourceName;
@@ -313,74 +407,109 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     buckets.set(key, list);
   }
 
+  if (janes.length > 0) {
+    const keeper = janes.find((item) => item.emails.some((email) => email.trim().toLowerCase() === janeEmail))
+      ?? janes.find((item) => contactBlob(item).toLowerCase().includes(janeEmail))
+      ?? janes[0]!;
+    const phones = [...new Set([...janes.flatMap((item) => item.phones), janePhone].map((phone) => phoneKey(phone)).filter(Boolean))];
+    const emails = [...new Set([...janes.flatMap((item) => item.emails), janeEmail].map((email) => emailKey(email)).filter(Boolean))];
+    const label = contactLabel.pm;
+    const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
+    const extras = janes.filter((item) => item.resourceName !== keeper.resourceName).map((item) => item.resourceName);
+    actions.push({
+      action: extras.length > 0 ? "merge" : "reformat",
+      resourceName: keeper.resourceName,
+      displayName: displayOf(keeper),
+      detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : `${label}`,
+      phones: keeper.phones,
+      before: shape(keeper),
+      after: { givenName: "Jane", familyName: "Gao", labels: withLabel(keeper.labels, label) },
+      request: {
+        method: "PATCH",
+        url: `https://people.googleapis.com/v1/${keeper.resourceName.replace(/^\/+/, "")}:updateContact?updatePersonFields=names,organizations,phoneNumbers,emailAddresses,memberships`,
+        body: {
+          names: [{ givenName: "Jane", familyName: "Gao" }],
+          organizations: orgField(janeAgency, pmJobTitle),
+          phoneNumbers: phones.map((value) => ({ value })),
+          emailAddresses: emails.map((value) => ({ value })),
+          memberships,
+        },
+      },
+    });
+  }
+
+  for (const person of helens) {
+    const names = helenNames(person);
+    const label = contactLabel.owner;
+    const memberships = membershipBody(person.groupIds ?? [], label, groups);
+    actions.push({
+      action: "reformat",
+      resourceName: person.resourceName,
+      displayName: displayOf(person),
+      detail: label,
+      phones: person.phones,
+      before: shape(person),
+      after: { givenName: names.givenName, familyName: names.familyName, labels: withLabel(person.labels, label) },
+      request: {
+        method: "PATCH",
+        url: `https://people.googleapis.com/v1/${person.resourceName.replace(/^\/+/, "")}:updateContact?updatePersonFields=names,memberships`,
+        body: { names: [{ givenName: names.givenName, familyName: names.familyName }], memberships },
+      },
+    });
+  }
+
   for (const [key, list] of buckets) {
     const known = input.people.find((item) => phoneKey(item.phone) === key || emailKey(item.email) === key);
     if (!known) continue;
     const keeper = list.find((item) => item.emails.some((email) => emailKey(email))) ?? list[0]!;
-    const label = labelFor(known.role);
-    const familyName = known.role === "pm" ? (known.agency ?? "").trim() : contactFamilyName(known.address);
-    const organization = known.role === "pm" ? "Property Manager" : contactOrganization(known.description ?? "");
-    const givenName = stripTenantSuffix(known.name);
-    const phones = [...new Set([...keeper.phones, ...list.flatMap((item) => item.phones), known.phone].map((phone) => phoneKey(phone)).filter(Boolean))];
+    const phonesForRole = [...keeper.phones, ...list.flatMap((item) => item.phones), known.phone];
+    const roleName = `${known.name} ${keeper.givenName} ${keeper.familyName} ${keeper.displayName}`;
+    const label = isStewartTrade(roleName, phonesForRole) ? contactLabel.trade : isDankaOwner(`${known.name} ${roleName}`, `${known.address} ${roleName}`) ? contactLabel.owner : labelFor(known.role);
+    const pm = known.role === "pm" && label === contactLabel.pm;
+    const collapsed = collapseRepeatedName(stripTenantSuffix(known.name));
+    const parts = personNameParts(collapsed);
+    const givenName = pm ? parts.givenName : collapsed;
+    const familyName = pm ? parts.familyName : contactFamilyName(known.address);
+    const organization = pm ? (known.agency ?? "").trim() : contactOrganization(known.description ?? "");
+    const title = pm ? pmJobTitle : "";
+    const needsCollapse = tidy(keeper.givenName).toLowerCase() !== collapseRepeatedName(keeper.givenName).toLowerCase();
+    const needsReformat = needsCollapse || (isAddressFirst(keeper) && tidy(keeper.givenName).toLowerCase() !== givenName.toLowerCase()) || (pm && (tidy(keeper.givenName).toLowerCase() !== givenName.toLowerCase() || tidy(keeper.familyName).toLowerCase() !== familyName.toLowerCase() || keeper.organization !== organization));
+    const needsLabel = !hasLabel(keeper, label, groups);
+    const extras = list.filter((item) => item.resourceName !== keeper.resourceName);
+    if (!needsReformat && !needsLabel && extras.length === 0) continue;
+    const phones = [...new Set(phonesForRole.map((phone) => phoneKey(phone)).filter(Boolean))];
     const emails = [...new Set([...keeper.emails, ...list.flatMap((item) => item.emails), known.email].map((email) => emailKey(email)).filter(Boolean))];
     const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
-    const nextLabels = withLabel(keeper.labels, label);
-    const patchBody: Record<string, unknown> = {
-      names: [{ givenName, familyName }],
-      organizations: [{ name: organization }],
-      memberships,
-      ...(phones.length ? { phoneNumbers: phones.map((value) => ({ value })) } : {}),
-      ...(emails.length ? { emailAddresses: emails.map((value) => ({ value })) } : {}),
-    };
-    const after = { givenName, familyName, labels: nextLabels };
-    if (isAddressFirst(keeper) && tidy(keeper.givenName).toLowerCase() !== givenName.toLowerCase()) {
-      const resource = keeper.resourceName.replace(/^\/+/, "");
-      actions.push({
-        action: "reformat",
-        resourceName: keeper.resourceName,
-        displayName: displayOf(keeper),
-        detail: `${givenName} / ${familyName} / ${organization}`,
-        phones: keeper.phones,
-        before: shape(keeper),
-        after,
-        request: { method: "PATCH", url: `https://people.googleapis.com/v1/${resource}:updateContact?updatePersonFields=names,organizations,phoneNumbers,emailAddresses,memberships`, body: patchBody },
-      });
+    const after = { givenName, familyName, labels: withLabel(keeper.labels, label) };
+    const resource = keeper.resourceName.replace(/^\/+/, "");
+    const action = needsReformat ? "reformat" : extras.length > 0 ? "merge" : "label";
+    const fields = action === "label" ? "memberships" : "names,organizations,phoneNumbers,emailAddresses,memberships";
+    const body: Record<string, unknown> = { memberships };
+    if (action !== "label") {
+      body.names = [{ givenName, familyName }];
+      body.organizations = orgField(organization, title);
+      if (phones.length > 0) body.phoneNumbers = phones.map((value) => ({ value }));
+      if (emails.length > 0) body.emailAddresses = emails.map((value) => ({ value }));
     }
-    if (!hasLabel(keeper, label, groups)) {
-      const resource = keeper.resourceName.replace(/^\/+/, "");
-      actions.push({
-        action: "label",
-        resourceName: keeper.resourceName,
-        displayName: displayOf(keeper),
-        detail: label,
-        phones: keeper.phones,
-        before: shape(keeper),
-        after: { givenName: keeper.givenName, familyName: keeper.familyName, labels: nextLabels },
-        request: {
-          method: "PATCH",
-          url: `https://people.googleapis.com/v1/${resource}:updateContact?updatePersonFields=memberships`,
-          body: { memberships },
-        },
-      });
-    }
-    for (const extra of list) {
-      if (extra.resourceName === keeper.resourceName) continue;
-      const resource = keeper.resourceName.replace(/^\/+/, "");
-      actions.push({
-        action: "merge",
-        resourceName: keeper.resourceName,
-        displayName: displayOf(extra),
-        detail: `Copy fields onto ${keeper.resourceName}. Not deleted.`,
-        phones: extra.phones,
-        before: shape(extra),
-        after,
-        request: { method: "PATCH", url: `https://people.googleapis.com/v1/${resource}:updateContact?updatePersonFields=names,organizations,phoneNumbers,emailAddresses,memberships`, body: patchBody },
-      });
-    }
+    actions.push({
+      action,
+      resourceName: keeper.resourceName,
+      displayName: extras[0] ? displayOf(extras[0]) : displayOf(keeper),
+      detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : action === "label" ? label : `${givenName} / ${familyName} / ${organization}`,
+      phones: keeper.phones,
+      before: shape(extras[0] ?? keeper),
+      after,
+      request: { method: "PATCH", url: `https://people.googleapis.com/v1/${resource}:updateContact?updatePersonFields=${fields}`, body },
+    });
   }
 
   for (const person of input.people) {
+    if (isListedAddress(person.address)) continue;
     if (!person.createdAt || person.createdAt < backfillSince) continue;
+    if (person.role === "pm" && samePartyName(person.name, person.agency ?? "")) {
+      skipped.push({ name: person.name, reason: "agency name" });
+      continue;
+    }
     const save: SavePerson = { role: person.role, name: person.name, phone: person.phone, email: person.email };
     const job = { title: person.address, address: person.address, description: person.description ?? "" };
     const reason = creationSkipReason(save, job);
@@ -388,14 +517,17 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       skipped.push({ name: person.name, reason });
       continue;
     }
-    const already = input.directory.some((item) => !isExcludedContact(item) && matchPeople(item, [person]));
+    const already = input.directory.some((item) => !isBlankContact(item) && !isAddressListed(item, input.people) && matchPeople(item, [person]));
     if (already) continue;
-    const familyName = person.role === "pm" ? (person.agency ?? "") : contactFamilyName(person.address);
-    const organization = person.role === "pm" ? "Property Manager" : contactOrganization(person.description ?? "");
-    const givenName = stripTenantSuffix(person.name);
+    const collapsed = collapseRepeatedName(stripTenantSuffix(person.name));
+    const parts = personNameParts(collapsed);
+    const pm = person.role === "pm";
+    const givenName = pm ? parts.givenName : collapsed;
+    const familyName = pm ? parts.familyName : contactFamilyName(person.address);
+    const organization = pm ? (person.agency ?? "").trim() : contactOrganization(person.description ?? "");
     const phone = phoneKey(person.phone);
     const email = emailKey(person.email);
-    const label = labelFor(person.role);
+    const label = isStewartTrade(person.name, [person.phone]) ? contactLabel.trade : isDankaOwner(person.name, person.address) ? contactLabel.owner : labelFor(person.role);
     const memberships = membershipBody([], label, groups);
     actions.push({
       action: "backfill",
@@ -410,7 +542,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
         url: "https://people.googleapis.com/v1/people:createContact",
         body: {
           names: [{ givenName, familyName }],
-          organizations: [{ name: organization }],
+          organizations: orgField(organization, pm ? pmJobTitle : ""),
           memberships,
           ...(phone ? { phoneNumbers: [{ value: phone }] } : {}),
           ...(email ? { emailAddresses: [{ value: email }] } : {}),
@@ -418,7 +550,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       },
     });
   }
-  return { excluded, untouched, unmatched, actions, skipped };
+  return { excluded, excludedByAddress, untouched, unmatched, actions, skipped };
 }
 
 export function contactsFromPayload(payload: { connections?: unknown[] }, groupNames: Record<string, string> = {}): CleanupContact[] {
@@ -499,11 +631,11 @@ export function assignPendingGroups(body: Record<string, unknown> | null, groups
 
 export type CleanupWrite = CleanupRequest & { action: CleanupAction["action"]; displayName: string };
 
-/** The writes an apply would make. Deletes are only the three named test contacts. */
+/** The writes an apply would make. Deletes are only named test contacts and unmatched test markers. */
 export function cleanupWrites(report: CleanupReport): CleanupWrite[] {
   return report.actions.flatMap((action) => {
     if (!action.request) return [];
-    if (action.action === "delete" && !isNamedTestContact({
+    if (action.action === "delete" && !canDeleteTest({
       displayName: action.displayName,
       givenName: action.before.givenName,
       familyName: action.before.familyName,
