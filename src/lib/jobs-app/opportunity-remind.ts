@@ -1,0 +1,155 @@
+import { randomBytes } from "node:crypto";
+import { chaseEnabled, chaseWindow, readSignedCallback, signedCallback } from "@/lib/job-status/chase";
+import { melbourneYmd } from "@/lib/jobs-app/note-groups";
+import { listJobNotes, patchJobNoteItems, type ReadNote } from "@/lib/jobs-app/job-notes-store";
+import {
+  absoluteStaffUrl,
+  opportunityAfterAction,
+  opportunityDue,
+  opportunityJobHref,
+  opportunityNoteHref,
+  opportunityPhotosHref,
+  opportunityQuoteHref,
+  opportunityReminderText,
+} from "@/lib/jobs-app/opportunity";
+
+type Send = (method: string, body: Record<string, unknown>) => Promise<boolean>;
+
+function newOpportunityToken(): string {
+  return randomBytes(8).toString("hex");
+}
+
+function opportunityKeyboard(token: string, secret: string): { inline_keyboard: { text: string; callback_data: string }[][] } {
+  return {
+    inline_keyboard: [[
+      { text: "Done", callback_data: signedCallback("od", token, secret) },
+      { text: "Snooze 1 month", callback_data: signedCallback("os", token, secret) },
+    ]],
+  };
+}
+
+function todayOf(now: Date): string {
+  return melbourneYmd(now);
+}
+
+function asOpportunity(note: ReadNote) {
+  return {
+    done: note.items.done === true,
+    remindOn: note.items.remindOn ?? "",
+    remindedOn: note.items.remindedOn ?? "",
+    token: note.items.remindToken ?? "",
+  };
+}
+
+/** Due opportunities for Pat. No tenant, PM, SMS, or email is involved. */
+export async function sendOpportunityReminders(input: {
+  env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
+  now?: Date;
+  send: Send;
+  origin?: string;
+}): Promise<number> {
+  const now = input.now ?? new Date();
+  if (!chaseEnabled(input.env) || !chaseWindow(now)) return 0;
+  const chatId = input.env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+  const secret = input.env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
+  if (!chatId || secret.length < 16) return 0;
+  const listed = await listJobNotes();
+  if (!listed.ok) return 0;
+  const today = todayOf(now);
+  let sent = 0;
+  for (const note of listed.notes) {
+    if (note.type !== "opportunity" || note.items.deleted === true || note.items.draft === true) continue;
+    const fields = asOpportunity(note);
+    if (!opportunityDue(fields, today)) continue;
+    const business = note.items.business === "emoro" || note.items.business === "emporo" ? note.items.business : "";
+    const address = note.items.address?.trim() || note.title;
+    const token = newOpportunityToken();
+    const text = opportunityReminderText({
+      address,
+      suggested: note.items.suggested ?? "",
+      observed: note.items.observed ?? "",
+      jobHref: absoluteStaffUrl(opportunityJobHref({ jobId: note.jobId, business }), input.origin),
+      quoteHref: absoluteStaffUrl(opportunityQuoteHref({ jobId: note.jobId, business, address, title: note.title }), input.origin),
+      noteHref: absoluteStaffUrl(opportunityNoteHref(note.id), input.origin),
+      photosHref: absoluteStaffUrl(opportunityPhotosHref(note.jobId), input.origin),
+    });
+    const delivered = await input.send("sendMessage", {
+      chat_id: chatId,
+      text,
+      reply_markup: opportunityKeyboard(token, secret),
+    });
+    if (!delivered) continue;
+    const marked = await patchJobNoteItems(note.id, { remindedOn: fields.remindOn, remindToken: token });
+    if (marked.ok) sent += 1;
+  }
+  return sent;
+}
+
+type CallbackQuery = {
+  id?: unknown;
+  data?: unknown;
+  message?: { message_id?: unknown; text?: unknown; chat?: { id?: unknown } };
+};
+
+/** Done hides later reminders. Snooze moves the same note one month. */
+export async function applyOpportunityCallback(input: {
+  update: unknown;
+  secret: string;
+  expectedChatId: string;
+  now?: Date;
+  send: Send;
+}): Promise<"ignored" | "chat" | "unknown" | "done" | "snoozed"> {
+  const update = input.update;
+  const query = update && typeof update === "object" ? (update as { callback_query?: CallbackQuery }).callback_query : undefined;
+  const data = query && typeof query.data === "string" ? query.data : "";
+  const parsed = readSignedCallback(data, input.secret, ["od", "os"]);
+  if (!parsed || !query || typeof query.id !== "string") return "ignored";
+  const chat = query.message?.chat?.id;
+  const chatId = typeof chat === "number" || typeof chat === "string" ? String(chat) : "";
+  if (!input.expectedChatId || chatId !== input.expectedChatId) {
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "未授权" });
+    return "chat";
+  }
+  const listed = await listJobNotes();
+  const note = listed.ok ? listed.notes.find((item) => item.items.remindToken === parsed.id) : undefined;
+  if (!note) {
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "找不到这条跟进" });
+    return "unknown";
+  }
+  const today = todayOf(input.now ?? new Date());
+  const next = opportunityAfterAction(
+    {
+      observed: note.items.observed ?? "",
+      suggested: note.items.suggested ?? "",
+      remindOn: note.items.remindOn ?? "",
+      remindedOn: note.items.remindedOn ?? "",
+      done: note.items.done === true,
+      remindToken: note.items.remindToken ?? "",
+    },
+    parsed.prefix === "od" ? "done" : "snooze",
+    today,
+  );
+  const saved = await patchJobNoteItems(note.id, {
+    done: next.done,
+    remindOn: next.remindOn,
+    remindedOn: next.remindedOn,
+    remindToken: next.remindToken,
+  });
+  if (!saved.ok) {
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "找不到这条跟进" });
+    return "unknown";
+  }
+  const label = parsed.prefix === "od" ? "Done" : "Snoozed 1 month";
+  await input.send("answerCallbackQuery", { callback_query_id: query.id, text: label });
+  const messageId = typeof query.message?.message_id === "number" ? query.message.message_id : null;
+  const text = typeof query.message?.text === "string" ? query.message.text : "";
+  if (messageId !== null) {
+    await input.send("editMessageText", {
+      chat_id: input.expectedChatId,
+      message_id: messageId,
+      text: `${text.trim()}\n\n${label}`,
+      reply_markup: { inline_keyboard: [] },
+    });
+  }
+  return parsed.prefix === "od" ? "done" : "snoozed";
+}

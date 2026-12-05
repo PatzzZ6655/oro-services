@@ -1,8 +1,8 @@
 import { contactingTenantStatusOrder } from "@/lib/job-status/map";
 import type { Business } from "@/lib/jobs-app/types";
 
-/** The four choices on the note page. They follow the Slack job channels. */
-export const noteGroups = ["progress", "contacting", "active", "chore"] as const;
+/** Choices on the note page. The first three follow the Slack job channels. */
+export const noteGroups = ["progress", "contacting", "active", "chore", "opportunity"] as const;
 
 export type NoteGroup = (typeof noteGroups)[number];
 
@@ -34,13 +34,14 @@ export const activeJobGroupSpecs = [
 ] as const;
 
 export function isNoteGroup(value: unknown): value is NoteGroup {
-  return value === "progress" || value === "contacting" || value === "active" || value === "chore";
+  return value === "progress" || value === "contacting" || value === "active" || value === "chore" || value === "opportunity";
 }
 
 export function noteGroupLabel(group: NoteGroup): string {
   if (group === "progress") return "In Progress";
   if (group === "contacting") return "Contacting Tenant";
   if (group === "active") return "Active Jobs";
+  if (group === "opportunity") return "Future opportunity";
   return "Not job-related";
 }
 
@@ -128,6 +129,7 @@ export type NoteJobSection = { label: string; jobs: NoteJob[] };
 export function noteJobSections(jobs: NoteJob[], group: NoteGroup, today: string): NoteJobSection[] {
   const open = jobs.filter((job) => !isOpenClawTestJob(job));
   if (group === "chore") return [];
+  if (group === "opportunity") return noteJobSections(open, "active", today);
   if (group === "progress") {
     const todayJobs = open
       .filter((job) => !job.status.startsWith("Invoicing") && scheduledOnToday(job.scheduled, today))

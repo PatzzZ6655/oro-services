@@ -6,6 +6,7 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { JobsButton, Spinner, fieldClass } from "@/components/jobs/ui";
 import type { ParsedNote } from "@/lib/jobs-app/job-notes";
 import { noteGroupLabel, noteGroups, noteJobLabel, noteJobSections, type NoteGroup, type NoteJob } from "@/lib/jobs-app/note-groups";
+import { opportunityMonths, opportunityPhotosHref, opportunityRemindOn } from "@/lib/jobs-app/opportunity";
 
 const draftKey = "oro.jobs.note.draft";
 
@@ -40,6 +41,11 @@ export function NoteScreen() {
   const [parsed, setParsed] = useState<ParsedNote | null>(null);
   const [suggestion, setSuggestion] = useState<NoteJob | null>(null);
   const [saved, setSaved] = useState("");
+  const [observed, setObserved] = useState("");
+  const [suggested, setSuggested] = useState("");
+  const [months, setMonths] = useState<(typeof opportunityMonths)[number]>(3);
+  const [remindDate, setRemindDate] = useState("");
+  const [confirmOpportunity, setConfirmOpportunity] = useState(false);
 
   useEffect(() => {
     box.current?.focus();
@@ -176,6 +182,35 @@ export function NoteScreen() {
     box.current?.focus();
   }
 
+  async function saveOpportunity() {
+    const remindOn = opportunityRemindOn({ months: remindDate ? undefined : months, date: remindDate, today });
+    if (!jobId || !observed.trim() || !suggested.trim() || !remindOn || busy) return;
+    setBusy("Saving");
+    setError("");
+    try {
+      await postJobs("/jobs/api/notes", {
+        kind: "opportunity",
+        jobId,
+        observed: observed.trim(),
+        suggested: suggested.trim(),
+        remindOn,
+        address: chosen?.address ?? "",
+        business: chosen?.business ?? "",
+      });
+      setSaved("Saved");
+      setConfirmOpportunity(false);
+      setObserved("");
+      setSuggested("");
+      setRemindDate("");
+      setText("");
+      localStorage.removeItem(draftKey);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The note could not be saved.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function keep(next: ParsedNote, review: boolean, id: string) {
     setBusy("Saving");
     setError("");
@@ -275,6 +310,42 @@ export function NoteScreen() {
           ))}
         </div>
       )}
+      {group === "opportunity" ? (
+        <>
+          <label className="flex flex-col gap-2 text-base">
+            What you saw
+            <textarea value={observed} onChange={(event) => setObserved(event.target.value)} rows={4} className={`${fieldClass} py-3`} />
+          </label>
+          <label className="flex flex-col gap-2 text-base">
+            Suggested work
+            <textarea value={suggested} onChange={(event) => setSuggested(event.target.value)} rows={3} className={`${fieldClass} py-3`} />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {opportunityMonths.map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => {
+                  setMonths(item);
+                  setRemindDate("");
+                }}
+                className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${!remindDate && months === item ? "bg-black text-white" : "bg-white"}`}
+              >
+                {item} months
+              </button>
+            ))}
+          </div>
+          <label className="flex flex-col gap-2 text-base">
+            Or a date
+            <input type="date" value={remindDate} onChange={(event) => setRemindDate(event.target.value)} className={fieldClass} />
+          </label>
+          {chosen ? (
+            <a href={opportunityPhotosHref(chosen.jobId)} className="inline-flex min-h-11 items-center text-base font-semibold underline">
+              Photos for this job
+            </a>
+          ) : null}
+        </>
+      ) : (
       <textarea
         ref={box}
         value={text}
@@ -283,6 +354,7 @@ export function NoteScreen() {
         placeholder="Dictate with the keyboard mic, or type."
         className={`${fieldClass} min-h-40 py-3`}
       />
+      )}
       <div className="grid grid-cols-2 gap-2">
         <JobsButton type="button" variant="outline" onClick={dictate}>
           {listening ? "Listening" : "Mic"}
@@ -291,12 +363,39 @@ export function NoteScreen() {
           重新输入
         </JobsButton>
       </div>
-      <JobsButton type="button" onClick={() => void submit()} disabled={Boolean(busy) || !text.trim()}>
+      <JobsButton
+        type="button"
+        onClick={() => {
+          if (group === "opportunity") {
+            setConfirmOpportunity(true);
+            return;
+          }
+          void submit();
+        }}
+        disabled={Boolean(busy) || (group === "opportunity" ? !jobId || !observed.trim() || !suggested.trim() : !text.trim())}
+      >
         {busy || "Save note"}
       </JobsButton>
       {error ? <p role="alert" className="text-base">{error}</p> : null}
       {saved ? <p className="text-base">{saved}</p> : null}
-      {parsed ? (
+      {confirmOpportunity && group === "opportunity" ? (
+        <section className="rounded-2xl border border-black p-3">
+          <p className="text-base font-semibold">{chosen ? noteJobLabel(chosen) : "No job picked"}</p>
+          <p className="mt-2 whitespace-pre-wrap text-base">{observed}</p>
+          <p className="mt-2 whitespace-pre-wrap text-base">{suggested}</p>
+          <p className="mt-2 text-sm">Remind {opportunityRemindOn({ months: remindDate ? undefined : months, date: remindDate, today })}</p>
+          {chosen ? <a href={opportunityPhotosHref(chosen.jobId)} className="mt-2 inline-flex min-h-11 items-center text-base underline">Photos for this job</a> : null}
+          <div className="mt-3 flex flex-col gap-2">
+            <JobsButton type="button" onClick={() => void saveOpportunity()} disabled={Boolean(busy) || !chosen}>
+              Save
+            </JobsButton>
+            <JobsButton type="button" variant="outline" onClick={() => setConfirmOpportunity(false)}>
+              {"Don't save"}
+            </JobsButton>
+          </div>
+        </section>
+      ) : null}
+      {parsed && group !== "opportunity" ? (
         <section className="rounded-2xl border border-black p-3">
           <p className="text-base font-semibold">{chosen ? noteJobLabel(chosen) : group === "chore" ? "Not job-related" : "No job picked"}</p>
           {suggestion ? (
@@ -379,7 +478,7 @@ export function NoteScreen() {
               Save
             </JobsButton>
             <JobsButton type="button" variant="outline" onClick={leave}>
-              Don't save
+              {"Don't save"}
             </JobsButton>
           </div>
         </section>

@@ -1,16 +1,20 @@
 import type { ReadNote } from "@/lib/jobs-app/job-notes-store";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
+import { sortByRemindDate } from "@/lib/jobs-app/opportunity";
 
-export type NoteKindFilter = "all" | "job" | "chore";
+export type NoteKindFilter = "all" | "job" | "chore" | "opportunity";
 
 export type ViewNote = {
   id: string;
   title: string;
   body: string;
   jobId: string;
-  type: "job" | "chore";
+  type: "job" | "chore" | "opportunity";
   created: string;
   savedAt: string;
+  remindOn: string;
+  observed: string;
+  suggested: string;
 };
 
 export function melbourneDate(now: Date): string {
@@ -63,14 +67,18 @@ export function noteIsHidden(items: { draft?: boolean; deleted?: boolean }): boo
 export function notesForStaff(notes: ReadNote[]): ViewNote[] {
   return notes
     .filter((note) => !noteIsHidden(note.items))
+    .filter((note) => note.items.done !== true)
     .map((note) => ({
       id: note.id,
       title: note.title,
-      body: noteFullText(note),
+      body: note.type === "opportunity" ? [note.items.observed, note.items.suggested].filter(Boolean).join("\n") || noteFullText(note) : noteFullText(note),
       jobId: note.jobId,
       type: note.type,
       created: note.created,
       savedAt: note.savedAt,
+      remindOn: note.items.remindOn ?? "",
+      observed: note.items.observed ?? "",
+      suggested: note.items.suggested ?? "",
     }))
     .sort((left, right) => (left.savedAt < right.savedAt ? 1 : left.savedAt > right.savedAt ? -1 : 0));
 }
@@ -87,7 +95,7 @@ export function filterViewNotes(
 ): ViewNote[] {
   const needle = input.query.trim().toLowerCase();
   const start = input.thisWeek ? melbourneWeekStart(input.now) : "";
-  return notes.filter((note) => {
+  const filtered = notes.filter((note) => {
     if (input.kind !== "all" && note.type !== input.kind) return false;
     if (start && noteDay(note) < start) return false;
     if (!needle) return true;
@@ -95,6 +103,8 @@ export function filterViewNotes(
     const hay = [note.title, note.body, note.jobId, job?.title ?? "", job?.address ?? ""].join("\n").toLowerCase();
     return hay.includes(needle);
   });
+  if (input.kind !== "opportunity") return filtered;
+  return sortByRemindDate(filtered, melbourneDate(input.now));
 }
 
 /** Width of the revealed Delete control. A later action can use the other side. */

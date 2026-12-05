@@ -223,8 +223,21 @@ export type ReadNote = {
   id: string;
   title: string;
   jobId: string;
-  type: "job" | "chore";
-  items: ParsedNote & { draft?: boolean; text?: string; deleted?: boolean };
+  type: "job" | "chore" | "opportunity";
+  items: ParsedNote & {
+    draft?: boolean;
+    text?: string;
+    deleted?: boolean;
+    kind?: string;
+    observed?: string;
+    suggested?: string;
+    remindOn?: string;
+    remindedOn?: string;
+    done?: boolean;
+    remindToken?: string;
+    address?: string;
+    business?: string;
+  };
   cost: number;
   created: string;
   savedAt: string;
@@ -246,7 +259,7 @@ export function notesFromNotion(payload: unknown): ReadNote[] {
     const typeName = row.Type && typeof row.Type === "object" ? (row.Type as { select?: { name?: unknown } }).select?.name : "";
     let items: ReadNote["items"] = { materials: [], tools: [], notes: [], todos: [] };
     try {
-      const parsed = JSON.parse(rich(row.Items)) as ParsedNote & { draft?: boolean; text?: string; deleted?: boolean };
+      const parsed = JSON.parse(rich(row.Items)) as ParsedNote & { draft?: boolean; text?: string; deleted?: boolean; kind?: string };
       items = { ...fallbackNote(""), ...parsed };
     } catch {
       items = fallbackNote(rich(row.Items));
@@ -257,7 +270,7 @@ export function notesFromNotion(payload: unknown): ReadNote[] {
       id,
       title: plainTitle(row.Name).slice(0, 80),
       jobId: rich(row.Job).replace(/-/g, "").slice(0, 32),
-      type: typeName === "Chore" ? "chore" : "job",
+      type: typeName === "Chore" ? "chore" : typeName === "Opportunity" || items.kind === "opportunity" ? "opportunity" : "job",
       items,
       cost,
       created: typeof created === "string" ? created.slice(0, 25) : "",
@@ -429,22 +442,74 @@ export async function hideJobNote(
   }
 }
 
+/** Merge fields into one Job Notes page. Refuses any page that is not in Job Notes. */
+export async function patchJobNoteItems(
+  pageId: string,
+  patch: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
+  const source = noteDataSource();
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
+  if (!id) return { ok: false, status: 400, message: "That note was not recognised." };
+  const headers = {
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+    "notion-version": notionVersion,
+  };
+  try {
+    const loaded = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!loaded.ok) return { ok: false, status: 502, message: "The note could not be updated." };
+    const page = await loaded.json().catch(() => null);
+    if (!isJobNotePage(page, source)) return { ok: false, status: 400, message: "That note was not recognised." };
+    const content = JSON.stringify({ ...noteItemsFromPage(page), ...patch });
+    if (content.length > 1900) return { ok: false, status: 400, message: "The note could not be updated." };
+    const saved = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ properties: { Items: { rich_text: [{ type: "text", text: { content } }] } } }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!saved.ok) return { ok: false, status: 502, message: "The note could not be updated." };
+    clearJobNoteListCache();
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 502, message: "The note could not be updated." };
+  }
+}
+
 export function storedFromParsed(input: {
   text: string;
   parsed: ParsedNote;
   jobId: string;
-  type: "job" | "chore";
+  type: "job" | "chore" | "opportunity";
   needsReview: boolean;
   draft: boolean;
+  observed?: string;
+  suggested?: string;
+  remindOn?: string;
+  address?: string;
+  business?: string;
 }): StoredNote {
   return {
     ...input.parsed,
-    title: noteTitle(input.text),
+    title: noteTitle(input.type === "opportunity" ? input.suggested || input.text : input.text),
     text: input.text.slice(0, 1500),
     jobId: input.jobId,
     type: input.type,
     needsReview: input.needsReview,
     draft: input.draft,
+    observed: input.observed,
+    suggested: input.suggested,
+    remindOn: input.remindOn,
+    address: input.address,
+    business: input.business,
   };
 }
 
