@@ -10,10 +10,33 @@ import {
   opportunityNoteHref,
   opportunityPhotosHref,
   opportunityQuoteHref,
-  opportunityReminderText,
 } from "@/lib/jobs-app/opportunity";
 
 type Send = (method: string, body: Record<string, unknown>) => Promise<boolean>;
+
+/** Pat-only Telegram text. It has no phone number and does not ask anyone else to be contacted. */
+export function opportunityReminderText(input: {
+  address: string;
+  suggested: string;
+  observed: string;
+  jobHref: string;
+  quoteHref: string;
+  noteHref: string;
+  photosHref: string;
+}): string {
+  return [
+    "以后的机会",
+    input.address.trim() || "（没有地址）",
+    input.suggested.trim() ? `建议：${input.suggested.trim()}` : "",
+    input.observed.trim() ? `看到：${input.observed.trim()}` : "",
+    input.jobHref ? `工单：${input.jobHref}` : "",
+    input.quoteHref ? `报价草稿：${input.quoteHref}` : "",
+    input.photosHref ? `照片：${input.photosHref}` : "",
+    `笔记：${input.noteHref}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 function newOpportunityToken(): string {
   return randomBytes(8).toString("hex");

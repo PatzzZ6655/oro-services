@@ -3,7 +3,7 @@ import { siteUrl } from "@/lib/content";
 import { applyChaseCallback, chaseEnabled, postTelegram } from "@/lib/job-status/chase";
 import { loadChase, openChaseQuery } from "@/lib/job-status/chase-store";
 import { resumeWorkStatus } from "@/lib/job-status/keys";
-import { applyOpportunityCallback } from "@/lib/jobs-app/opportunity-remind";
+import { applyOpportunityCallback } from "@/lib/job-status/opportunity-remind";
 import { applyKeyCallback, applyWaitCallback, callbackFamily } from "@/lib/job-status/telegram-dispatch";
 import { receiveTelegramUpdate, webhookHeaderOk } from "@/lib/platform/feedback/telegram-live";
 

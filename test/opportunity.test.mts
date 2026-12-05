@@ -10,10 +10,10 @@ import {
   opportunityDue,
   opportunityPhotosHref,
   opportunityQuoteHref,
-  opportunityReminderText,
   opportunityRemindOn,
   sortByRemindDate,
 } from "@/lib/jobs-app/opportunity";
+import { opportunityReminderText } from "@/lib/job-status/opportunity-remind";
 import { callbackFamily } from "@/lib/job-status/telegram-dispatch";
 
 const today = "2026-12-06";
@@ -134,7 +134,7 @@ test("the reminder is a Telegram note to Pat and not a customer message", () => 
   const screen = readFileSync(new URL("../src/components/jobs/note-screen.tsx", import.meta.url), "utf8");
   const list = readFileSync(new URL("../src/components/jobs/view-notes.tsx", import.meta.url), "utf8");
   const check = readFileSync(new URL("../src/app/api/platform/chase/check/route.ts", import.meta.url), "utf8");
-  const remind = readFileSync(new URL("../src/lib/jobs-app/opportunity-remind.ts", import.meta.url), "utf8");
+  const remind = readFileSync(new URL("../src/lib/job-status/opportunity-remind.ts", import.meta.url), "utf8");
   assert.match(groups, /Future opportunity/);
   assert.match(screen, /group === "opportunity"/);
   assert.match(screen, /Don't save/);

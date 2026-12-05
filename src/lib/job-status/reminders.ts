@@ -1,7 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { chaseEnabled, chaseWindow, newChaseId, runChaseNag, signedCallback } from "@/lib/job-status/chase";
 import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldResume, vacantAskDue, vacantKeyboard, visitWhenLabel, returnPromptDue, waitingFollowUpDue, type KeyFlow } from "@/lib/job-status/keys";
-import { sendOpportunityReminders } from "@/lib/jobs-app/opportunity-remind";
+import { sendOpportunityReminders } from "@/lib/job-status/opportunity-remind";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
 function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
