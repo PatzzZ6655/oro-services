@@ -12,6 +12,7 @@ import {
   type ParsedNote,
   type StoredNote,
 } from "@/lib/jobs-app/job-notes";
+import type { NoteReminder } from "@/lib/jobs-app/note-reminders";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
 
 const notionVersion = "2025-09-03";
@@ -237,6 +238,7 @@ export type ReadNote = {
     remindToken?: string;
     address?: string;
     business?: string;
+    reminders?: NoteReminder[];
   };
   cost: number;
   created: string;
@@ -369,7 +371,7 @@ function sameSource(left: string, right: string): boolean {
   return a.length > 0 && a === b;
 }
 
-function noteItemsFromPage(page: unknown): ParsedNote & { draft?: boolean; text?: string; deleted?: boolean } {
+function noteItemsFromPage(page: unknown): ReadNote["items"] {
   if (!page || typeof page !== "object") return fallbackNote("");
   const properties = (page as { properties?: unknown }).properties;
   if (!properties || typeof properties !== "object") return fallbackNote("");
@@ -398,6 +400,7 @@ export function isJobNotePage(page: unknown, source: string): boolean {
 export async function hideJobNote(
   pageId: string,
   fetchImpl: typeof fetch = fetch,
+  beforeHide?: (items: ReadNote["items"]) => Promise<void>,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
   const source = noteDataSource();
@@ -419,6 +422,7 @@ export async function hideJobNote(
     const page = await loaded.json().catch(() => null);
     if (!isJobNotePage(page, source)) return { ok: false, status: 400, message: "That note was not recognised." };
     const items = noteItemsFromPage(page);
+    if (beforeHide) await beforeHide(items);
     if (items.deleted === true) {
       clearJobNoteListCache();
       return { ok: true };
@@ -439,6 +443,37 @@ export async function hideJobNote(
     return { ok: true };
   } catch {
     return { ok: false, status: 502, message: "The note could not be hidden." };
+  }
+}
+
+/** Read one Job Notes page. Refuses any page that is not in Job Notes. */
+export async function loadJobNote(
+  pageId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; id: string; jobId: string; title: string; items: ReadNote["items"] } | { ok: false; status: number; message: string }> {
+  const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
+  const source = noteDataSource();
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
+  if (!id) return { ok: false, status: 400, message: "That note was not recognised." };
+  try {
+    const loaded = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "notion-version": notionVersion,
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!loaded.ok) return { ok: false, status: 502, message: "The note could not be read." };
+    const page = await loaded.json().catch(() => null);
+    if (!isJobNotePage(page, source)) return { ok: false, status: 400, message: "That note was not recognised." };
+    const properties = page && typeof page === "object" ? (page as { properties?: unknown }).properties : null;
+    const row = properties && typeof properties === "object" ? (properties as Record<string, unknown>) : {};
+    return { ok: true, id, jobId: rich(row.Job).replace(/-/g, "").slice(0, 32), title: plainTitle(row.Name).slice(0, 80), items: noteItemsFromPage(page) };
+  } catch {
+    return { ok: false, status: 502, message: "The note could not be read." };
   }
 }
 
@@ -496,6 +531,7 @@ export function storedFromParsed(input: {
   remindOn?: string;
   address?: string;
   business?: string;
+  reminders?: StoredNote["reminders"];
 }): StoredNote {
   return {
     ...input.parsed,
@@ -510,6 +546,7 @@ export function storedFromParsed(input: {
     remindOn: input.remindOn,
     address: input.address,
     business: input.business,
+    reminders: input.reminders,
   };
 }
 

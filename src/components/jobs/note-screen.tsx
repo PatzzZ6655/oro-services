@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { NoteReminderFields } from "@/components/jobs/note-reminders";
 import { JobsButton, Spinner, fieldClass } from "@/components/jobs/ui";
 import type { ParsedNote } from "@/lib/jobs-app/job-notes";
 import { noteGroupLabel, noteGroups, noteJobLabel, noteJobSections, type NoteGroup, type NoteJob } from "@/lib/jobs-app/note-groups";
+import { reminderFallbackTitle, remindersHaveDates, type NoteReminder } from "@/lib/jobs-app/note-reminders";
 import { opportunityMonths, opportunityPhotosHref, opportunityRemindOn } from "@/lib/jobs-app/opportunity";
 
 const draftKey = "oro.jobs.note.draft";
@@ -46,6 +48,7 @@ export function NoteScreen() {
   const [months, setMonths] = useState<(typeof opportunityMonths)[number]>(3);
   const [remindDate, setRemindDate] = useState("");
   const [confirmOpportunity, setConfirmOpportunity] = useState(false);
+  const [reminders, setReminders] = useState<NoteReminder[]>([]);
 
   useEffect(() => {
     box.current?.focus();
@@ -178,6 +181,7 @@ export function NoteScreen() {
     setSuggestion(null);
     setError("");
     setSaved("");
+    setReminders([]);
     localStorage.removeItem(draftKey);
     box.current?.focus();
   }
@@ -185,10 +189,14 @@ export function NoteScreen() {
   async function saveOpportunity() {
     const remindOn = opportunityRemindOn({ months: remindDate ? undefined : months, date: remindDate, today });
     if (!jobId || !observed.trim() || !suggested.trim() || !remindOn || busy) return;
+    if (!remindersHaveDates(reminders)) {
+      setError("Add a date for each reminder.");
+      return;
+    }
     setBusy("Saving");
     setError("");
     try {
-      await postJobs("/jobs/api/notes", {
+      const saved = await postJobs<{ calendar?: string }>("/jobs/api/notes", {
         kind: "opportunity",
         jobId,
         observed: observed.trim(),
@@ -196,12 +204,14 @@ export function NoteScreen() {
         remindOn,
         address: chosen?.address ?? "",
         business: chosen?.business ?? "",
+        reminders,
       });
-      setSaved("Saved");
+      setSaved(reminders.length > 0 && saved.calendar !== "synced" ? "Saved. The calendar was not updated." : "Saved");
       setConfirmOpportunity(false);
       setObserved("");
       setSuggested("");
       setRemindDate("");
+      setReminders([]);
       setText("");
       localStorage.removeItem(draftKey);
     } catch (reason) {
@@ -212,12 +222,25 @@ export function NoteScreen() {
   }
 
   async function keep(next: ParsedNote, review: boolean, id: string) {
+    if (!remindersHaveDates(reminders)) {
+      setError("Add a date for each reminder.");
+      return;
+    }
     setBusy("Saving");
     setError("");
     try {
-      await postJobs("/jobs/api/notes", { text, jobId: id, parsed: next, needsReview: review, draft: false });
-      setSaved("Saved");
+      const saved = await postJobs<{ calendar?: string }>("/jobs/api/notes", {
+        text,
+        jobId: id,
+        parsed: next,
+        needsReview: review,
+        draft: false,
+        address: id ? (chosen?.address ?? "") : "",
+        reminders,
+      });
+      setSaved(reminders.length > 0 && saved.calendar !== "synced" ? "Saved. The calendar was not updated." : "Saved");
       setParsed(null);
+      setReminders([]);
       setText("");
       localStorage.removeItem(draftKey);
     } catch (reason) {
@@ -257,6 +280,7 @@ export function NoteScreen() {
     setParsed(null);
     setSuggestion(null);
     setSaved("");
+    setReminders([]);
   }
 
   if (!jobs) return <Spinner label="Opening" />;
@@ -385,6 +409,7 @@ export function NoteScreen() {
           <p className="mt-2 whitespace-pre-wrap text-base">{suggested}</p>
           <p className="mt-2 text-sm">Remind {opportunityRemindOn({ months: remindDate ? undefined : months, date: remindDate, today })}</p>
           {chosen ? <a href={opportunityPhotosHref(chosen.jobId)} className="mt-2 inline-flex min-h-11 items-center text-base underline">Photos for this job</a> : null}
+          <NoteReminderFields reminders={reminders} onChange={setReminders} fallbackTitle={reminderFallbackTitle(suggested || observed)} />
           <div className="mt-3 flex flex-col gap-2">
             <JobsButton type="button" onClick={() => void saveOpportunity()} disabled={Boolean(busy) || !chosen}>
               Save
@@ -473,6 +498,7 @@ export function NoteScreen() {
               </button>
             </label>
           ))}
+          <NoteReminderFields reminders={reminders} onChange={setReminders} fallbackTitle={reminderFallbackTitle(text)} />
           <div className="mt-3 flex flex-col gap-2">
             <JobsButton type="button" onClick={() => void keep(parsed, Boolean(suggestion && suggestion.jobId === jobId), group === "chore" ? "" : jobId)} disabled={Boolean(busy)}>
               Save

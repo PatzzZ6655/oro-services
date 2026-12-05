@@ -1,4 +1,5 @@
 import { guessNoteJob, melbourneYmd, type NoteJob } from "@/lib/jobs-app/note-groups";
+import { normaliseReminders, type NoteReminder } from "@/lib/jobs-app/note-reminders";
 
 export type NoteMaterial = { item: string; qty: string; costAud: number | null; store: string };
 export type NoteTodo = { text: string; due: string };
@@ -21,6 +22,7 @@ export type StoredNote = ParsedNote & {
   remindOn?: string;
   address?: string;
   business?: string;
+  reminders?: NoteReminder[];
 };
 
 const weekdayIndex: Record<string, number> = {
@@ -135,14 +137,17 @@ export function noteCost(materials: NoteMaterial[]): number {
 export const notePropertyNames = ["Name", "Job", "Type", "Items", "Cost", "Created", "Review", "Open"] as const;
 
 /** Properties for the new Job Notes database. None of these are Jobs database fields. */
-export function noteNotionProperties(note: StoredNote, now = new Date()): Record<string, unknown> {
-  const items = JSON.stringify({
+function noteItemsJson(note: StoredNote): string {
+  const reminders = normaliseReminders(note.reminders, note.title);
+  let text = note.text.slice(0, 1500);
+  const payload = (spoken: string) => ({
     draft: note.draft,
-    text: note.text.slice(0, 1500),
+    text: spoken,
     materials: note.materials,
     tools: note.tools,
     notes: note.notes,
     todos: note.todos,
+    ...(reminders.length > 0 ? { reminders } : {}),
     ...(note.type === "opportunity"
       ? {
           kind: "opportunity",
@@ -153,7 +158,17 @@ export function noteNotionProperties(note: StoredNote, now = new Date()): Record
           business: note.business === "emoro" || note.business === "emporo" ? note.business : "",
         }
       : {}),
-  }).slice(0, 1900);
+  });
+  let json = JSON.stringify(payload(text));
+  while (json.length > 1900 && text.length > 0) {
+    text = text.slice(0, Math.max(0, text.length - 80));
+    json = JSON.stringify(payload(text));
+  }
+  return json.length > 1900 ? json.slice(0, 1900) : json;
+}
+
+export function noteNotionProperties(note: StoredNote, now = new Date()): Record<string, unknown> {
+  const items = noteItemsJson(note);
   return {
     Name: { title: [{ type: "text", text: { content: note.title.slice(0, 80) || "Note" } }] },
     Job: { rich_text: note.jobId ? [{ type: "text", text: { content: note.jobId } }] : [] },
