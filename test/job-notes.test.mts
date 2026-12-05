@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { inflateSync } from "node:zlib";
-import { normaliseNote, noteCost, noteNotionProperties, notePropertyNames, resolveNoteDate } from "@/lib/jobs-app/job-notes";
-import { clearJobNoteListCache, listJobNotes, noteSecretOk, type ReadNote } from "@/lib/jobs-app/job-notes-store";
-import { filterViewNotes, jobLink, notesForStaff } from "@/lib/jobs-app/note-list";
+import { deletedNoteItems, normaliseNote, noteCost, noteNotionProperties, notePropertyNames, resolveNoteDate } from "@/lib/jobs-app/job-notes";
+import { clearJobNoteListCache, hideJobNote, isJobNotePage, listJobNotes, noteSecretOk, type ReadNote } from "@/lib/jobs-app/job-notes-store";
+import { filterViewNotes, jobLink, noteSwipeEnd, noteSwipeOffset, notesForStaff } from "@/lib/jobs-app/note-list";
 import { guessNoteJob, isOpenClawTestJob, jobsInGroup, noteJobSections, scheduledOnToday, type NoteJob } from "@/lib/jobs-app/note-groups";
 
 function pngRgb(png: Buffer, x: number, y: number): number[] {
@@ -280,4 +280,84 @@ test("the notes list reads Notion once and reuses the short cache", async () => 
     if (previousSource === undefined) delete process.env.NOTION_JOB_NOTES_DATA_SOURCE;
     else process.env.NOTION_JOB_NOTES_DATA_SOURCE = previousSource;
   }
+});
+
+test("a deleted note stays stored and drops out of the staff list", () => {
+  const items = { materials: [], tools: [], notes: [], todos: [], text: "TEST bins", deleted: true };
+  const visible = notesForStaff([
+    readNote({ id: "gone", savedAt: "2026-11-30T07:00:00.000Z", type: "chore", items }),
+    readNote({ id: "kept", savedAt: "2026-11-30T06:00:00.000Z", type: "chore" }),
+  ]);
+  assert.deepEqual(visible.map((note) => note.id), ["kept"]);
+  const stored = deletedNoteItems({ materials: [], tools: [], notes: ["bins"], todos: [], text: "TEST bins" });
+  assert.equal(stored?.includes('"deleted":true'), true);
+  assert.equal(stored?.includes("TEST bins"), true);
+});
+
+test("hiding a note patches only that Job Notes page", async () => {
+  const previousToken = process.env.NOTION_TOKEN;
+  const previousSource = process.env.NOTION_JOB_NOTES_DATA_SOURCE;
+  const source = "42391037-f9ca-8113-b1ea-000b32047d1e";
+  const id = "c".repeat(32);
+  process.env.NOTION_TOKEN = "test-token";
+  process.env.NOTION_JOB_NOTES_DATA_SOURCE = source;
+  clearJobNoteListCache();
+  const calls: Array<{ url: string; method: string; body: string }> = [];
+  const page = {
+    parent: { type: "data_source_id", data_source_id: source },
+    properties: {
+      Items: { rich_text: [{ plain_text: JSON.stringify({ text: "TEST bins", materials: [], tools: [], notes: ["bins"], todos: [] }) }] },
+    },
+  };
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls.push({ url: String(input), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" });
+    return new Response(JSON.stringify(page), { status: 200 });
+  };
+  try {
+    assert.equal(isJobNotePage({ parent: { database_id: "job-database" } }, source), false);
+    const refused = await hideJobNote(id, async (input, init) => {
+      calls.push({ url: String(input), method: init?.method ?? "GET", body: "" });
+      return new Response(JSON.stringify({ parent: { type: "database_id", database_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }), { status: 200 });
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(calls.some((call) => call.method === "PATCH"), false);
+    calls.length = 0;
+    const hidden = await hideJobNote(id, fetchImpl);
+    assert.equal(hidden.ok, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]?.method, "GET");
+    assert.equal(calls[1]?.method, "PATCH");
+    assert.equal(calls.every((call) => call.url.endsWith(`/pages/${id}`)), true);
+    const body = JSON.parse(calls[1]?.body ?? "{}") as { archived?: boolean; properties?: Record<string, unknown> };
+    assert.equal(body.archived, undefined);
+    assert.deepEqual(Object.keys(body.properties ?? {}), ["Items"]);
+    const content = (body.properties?.Items as { rich_text: Array<{ text: { content: string } }> }).rich_text[0]?.text.content ?? "";
+    assert.equal(content.includes('"deleted":true'), true);
+    assert.equal(content.includes("TEST bins"), true);
+  } finally {
+    clearJobNoteListCache();
+    if (previousToken === undefined) delete process.env.NOTION_TOKEN;
+    else process.env.NOTION_TOKEN = previousToken;
+    if (previousSource === undefined) delete process.env.NOTION_JOB_NOTES_DATA_SOURCE;
+    else process.env.NOTION_JOB_NOTES_DATA_SOURCE = previousSource;
+  }
+});
+
+test("a note card only opens Delete after a left swipe and a confirm", () => {
+  assert.equal(noteSwipeOffset({ dx: -40, open: false }), -40);
+  assert.equal(noteSwipeOffset({ dx: 40, open: false }), 0);
+  assert.equal(noteSwipeOffset({ dx: -200, open: false }), -88);
+  assert.equal(noteSwipeEnd(-50), "open");
+  assert.equal(noteSwipeEnd(-20), "closed");
+  assert.equal(noteSwipeOffset({ dx: 40, open: true }), -48);
+  const screen = readFileSync(new URL("../src/components/jobs/view-notes.tsx", import.meta.url), "utf8");
+  const save = readFileSync(new URL("../src/components/jobs/note-screen.tsx", import.meta.url), "utf8");
+  assert.match(screen, /Delete this note\?/);
+  assert.match(screen, />\s*Delete\s*</);
+  assert.match(screen, />\s*Cancel\s*</);
+  assert.match(screen, /data-note-later/);
+  assert.match(screen, /\/jobs\/api\/notes\/hide/);
+  assert.equal(screen.includes("Delay"), false);
+  assert.match(save, /Don't save/);
+  assert.match(save, /Save/);
 });

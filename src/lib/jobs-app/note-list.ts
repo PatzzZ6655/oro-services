@@ -54,10 +54,15 @@ function sameJob(left: string, right: string): boolean {
   return a.length > 0 && a === b;
 }
 
-/** Drop draft rows, then newest first. */
+/** A hidden note stays in storage. It is only left out of the list. */
+export function noteIsHidden(items: { draft?: boolean; deleted?: boolean }): boolean {
+  return items.draft === true || items.deleted === true;
+}
+
+/** Drop draft and deleted rows, then newest first. */
 export function notesForStaff(notes: ReadNote[]): ViewNote[] {
   return notes
-    .filter((note) => note.items.draft !== true)
+    .filter((note) => !noteIsHidden(note.items))
     .map((note) => ({
       id: note.id,
       title: note.title,
@@ -90,6 +95,23 @@ export function filterViewNotes(
     const hay = [note.title, note.body, note.jobId, job?.title ?? "", job?.address ?? ""].join("\n").toLowerCase();
     return hay.includes(needle);
   });
+}
+
+/** Width of the revealed Delete control. A later action can use the other side. */
+export const noteDeleteWidth = 88;
+
+/**
+ * Horizontal drag for a note card. Only a left swipe moves it.
+ * `open` is the card that already shows Delete. Positive movement is ignored so a right swipe can be added later.
+ */
+export function noteSwipeOffset(input: { dx: number; open: boolean; width?: number }): number {
+  const width = input.width ?? noteDeleteWidth;
+  const base = input.open ? -width : 0;
+  return Math.min(0, Math.max(-width, base + input.dx));
+}
+
+export function noteSwipeEnd(offset: number, width = noteDeleteWidth): "open" | "closed" {
+  return offset <= -width / 2 ? "open" : "closed";
 }
 
 export function jobLink(

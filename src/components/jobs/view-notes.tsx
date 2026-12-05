@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
-import { BackLink, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
-import { filterViewNotes, jobLink, noteDay, type NoteKindFilter, type ViewNote } from "@/lib/jobs-app/note-list";
+import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { filterViewNotes, jobLink, noteDay, noteDeleteWidth, noteSwipeEnd, noteSwipeOffset, type NoteKindFilter, type ViewNote } from "@/lib/jobs-app/note-list";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
 
 const kinds: Array<[NoteKindFilter, string]> = [
@@ -12,6 +12,97 @@ const kinds: Array<[NoteKindFilter, string]> = [
   ["job", "Job notes"],
   ["chore", "Chore"],
 ];
+
+function NoteCard({
+  note,
+  label,
+  revealed,
+  onOpen,
+  onReveal,
+  onAskDelete,
+}: {
+  note: ViewNote;
+  label: string;
+  revealed: boolean;
+  onOpen: () => void;
+  onReveal: (id: string) => void;
+  onAskDelete: (id: string) => void;
+}) {
+  const start = useRef<{ x: number; y: number; axis: "" | "x" | "y" } | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const moved = useRef(false);
+  const offset = drag ?? (revealed ? -noteDeleteWidth : 0);
+
+  function down(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    start.current = { x: event.clientX, y: event.clientY, axis: "" };
+    moved.current = false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function move(event: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = start.current;
+    if (!gesture) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      gesture.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    }
+    if (gesture.axis !== "x") return;
+    moved.current = true;
+    setDrag(noteSwipeOffset({ dx, open: revealed }));
+  }
+
+  function up() {
+    const gesture = start.current;
+    start.current = null;
+    if (!gesture || gesture.axis !== "x") {
+      setDrag(null);
+      return;
+    }
+    const next = noteSwipeEnd(drag ?? (revealed ? -noteDeleteWidth : 0));
+    setDrag(null);
+    onReveal(next === "open" ? note.id : "");
+  }
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl" data-note-row="">
+      <div className="absolute inset-y-0 left-0 w-0 overflow-hidden" data-note-later="" aria-hidden="true" />
+      <button
+        type="button"
+        className="absolute inset-y-0 right-0 flex w-[5.5rem] items-center justify-center bg-red-600 text-base font-semibold text-white"
+        onClick={() => onAskDelete(note.id)}
+      >
+        Delete
+      </button>
+      <div
+        className="relative bg-white"
+        style={{ transform: `translateX(${offset}px)`, touchAction: "pan-y" }}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (moved.current) return;
+            if (revealed) {
+              onReveal("");
+              return;
+            }
+            onOpen();
+          }}
+          className="flex min-h-16 w-full flex-col items-start justify-center border border-black px-4 py-3 text-left"
+        >
+          <span className="text-base font-semibold">{note.title || "Note"}</span>
+          <span className="text-sm">{label} · {shownDate(note)}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function shownDate(note: ViewNote): string {
   const day = noteDay(note);
@@ -29,13 +120,16 @@ export function ViewNotesScreen() {
   const [kind, setKind] = useState<NoteKindFilter>("all");
   const [week, setWeek] = useState(false);
   const [openId, setOpenId] = useState("");
+  const [revealed, setRevealed] = useState("");
+  const [askDelete, setAskDelete] = useState("");
+  const [hiding, setHiding] = useState(false);
 
   useEffect(() => {
     let live = true;
     void (async () => {
       try {
         const [listed, loaded] = await Promise.all([
-          fetch("/jobs/api/notes/list", { headers: { accept: "application/json" } }).then(async (response) => {
+          fetch("/jobs/api/notes/list", { headers: { accept: "application/json" }, cache: "no-store" }).then(async (response) => {
             const data = (await response.json().catch(() => null)) as { ok?: boolean; notes?: ViewNote[]; message?: string } | null;
             if (response.status === 401) throw new JobsClientError(401, "unauthorized", "Sign in again.");
             if (!response.ok || !data || data.ok === false || !Array.isArray(data.notes)) {
@@ -69,6 +163,37 @@ export function ViewNotesScreen() {
   );
   const open = shown.find((note) => note.id === openId) ?? notes?.find((note) => note.id === openId) ?? null;
 
+  async function confirmDelete() {
+    if (!askDelete || hiding) return;
+    setHiding(true);
+    setError("");
+    try {
+      const response = await fetch("/jobs/api/notes/hide", {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ id: askDelete }),
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      if (response.status === 401) {
+        router.push("/jobs/login");
+        return;
+      }
+      if (!response.ok || !data || data.ok === false) {
+        setError(data?.message || "The note could not be hidden.");
+        return;
+      }
+      const removed = askDelete;
+      setNotes((current) => (current ? current.filter((note) => note.id !== removed) : current));
+      setAskDelete("");
+      setRevealed("");
+      if (openId === removed) setOpenId("");
+    } catch {
+      setError("The note could not be hidden.");
+    } finally {
+      setHiding(false);
+    }
+  }
+
   if (notes === null && !error) {
     return (
       <Screen title="View notes" back={<BackLink href="/jobs/note" />}>
@@ -90,6 +215,14 @@ export function ViewNotesScreen() {
 
   return (
     <Screen title="View notes" back={<BackLink href="/jobs/note" />}>
+      <div
+        className="flex flex-col gap-4"
+        onPointerDown={(event) => {
+          const target = event.target;
+          if (!(target instanceof Element) || target.closest("[data-note-row]")) return;
+          setRevealed("");
+        }}
+      >
       {error ? <p role="alert" className="rounded-2xl border border-black px-4 py-3 text-base">{error}</p> : null}
       <input
         value={query}
@@ -122,18 +255,32 @@ export function ViewNotesScreen() {
         {shown.map((note) => {
           const link = jobLink(note, jobs);
           return (
-            <button
+            <NoteCard
               key={note.id}
-              type="button"
-              onClick={() => setOpenId(note.id)}
-              className="flex min-h-16 w-full flex-col items-start justify-center rounded-2xl border border-black px-4 py-3 text-left"
-            >
-              <span className="text-base font-semibold">{note.title || "Note"}</span>
-              <span className="text-sm">{note.type === "chore" ? "Chore" : link?.label || "Job note"} · {shownDate(note)}</span>
-            </button>
+              note={note}
+              label={note.type === "chore" ? "Chore" : link?.label || "Job note"}
+              revealed={revealed === note.id}
+              onOpen={() => setOpenId(note.id)}
+              onReveal={setRevealed}
+              onAskDelete={setAskDelete}
+            />
           );
         })}
       </div>
+      </div>
+      {askDelete ? (
+        <div role="alertdialog" aria-labelledby="delete-note-title" className="fixed inset-0 z-20 flex items-end bg-black/40 p-4">
+          <div className="flex w-full flex-col gap-3 rounded-2xl bg-white p-4">
+            <h2 id="delete-note-title" className="text-lg font-semibold">Delete this note?</h2>
+            <JobsButton type="button" disabled={hiding} onClick={() => void confirmDelete()}>
+              {hiding ? "Deleting" : "Delete"}
+            </JobsButton>
+            <JobsButton type="button" variant="outline" disabled={hiding} onClick={() => setAskDelete("")}>
+              Cancel
+            </JobsButton>
+          </div>
+        </div>
+      ) : null}
     </Screen>
   );
 }

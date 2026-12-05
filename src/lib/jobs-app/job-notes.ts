@@ -151,6 +151,13 @@ export function noteNotionProperties(note: StoredNote, now = new Date()): Record
   };
 }
 
+/** Mark one note hidden without dropping its text. Too long to store means it was not changed. */
+export function deletedNoteItems(items: ParsedNote & { draft?: boolean; text?: string; deleted?: boolean }): string | null {
+  const json = JSON.stringify({ ...items, deleted: true });
+  if (json.length > 1900) return null;
+  return json;
+}
+
 export function noteTitle(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   return (line || "Note").slice(0, 80);
