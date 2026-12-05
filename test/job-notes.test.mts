@@ -105,10 +105,14 @@ test("note groups follow the OpenClaw Slack lists", () => {
   const rows = [...sample, quotingToday, waiting, laterContact, approved, testWord, addressOnly];
 
   assert.equal(scheduledOnToday("2026-11-24T23:00:00Z", today), true);
-  assert.deepEqual(
-    jobsInGroup(rows, "progress", today).map((item) => item.jobId[0]),
-    ["a", "f", "k", "b"],
-  );
+  const collectKey = job({ business: "emoro", jobId: "m".repeat(32), status: "In Progress (Collect Key)", address: "10 Loraine Av", scheduled: "" });
+  const withVariant = [...rows, collectKey];
+  const progress = jobsInGroup(withVariant, "progress", today);
+  const activeProgress = noteJobSections(withVariant, "active", today).find((section) => section.label === "In Progress")?.jobs ?? [];
+  assert.deepEqual(progress.map((item) => item.jobId), activeProgress.map((item) => item.jobId));
+  assert.deepEqual(progress.map((item) => item.jobId[0]), ["a", "c", "b", "m"]);
+  assert.equal(progress.some((item) => item.status === "Quoting"), false);
+  assert.equal(progress.some((item) => item.jobId[0] === "k"), false);
   assert.deepEqual(
     jobsInGroup(rows, "contacting", today).map((item) => item.status),
     ["Contacting Tenant 1", "Contacting Tenant (Waiting)", "Contacting Owner"],
