@@ -1,5 +1,6 @@
 import { mapStatus } from "@/lib/job-status/map";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
+import type { JobDetails } from "@/lib/jobs-app/job-details";
 import { planVisitMail, planVisitSteps, cleanVisitPlace, type JobVisit, type VisitMail } from "@/lib/platform/jobs/visits";
 import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -34,6 +35,7 @@ type SaveJob = JobAudit & {
   visits?: JobVisit[];
   notify?: boolean;
   ccPm?: boolean;
+  details?: JobDetails;
 };
 
 const ensureSql = [
@@ -282,6 +284,12 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
     );
   }
   const drafts = await writeJobTimes(guarded.query, row, previous);
+  if (row.details) {
+    await guarded.query(
+      `UPDATE platform.jobs SET detail_area = $2, detail_time = $3, detail_visits = $4 WHERE notion_id = $1`,
+      [row.jobId, row.details.area, row.details.time, row.details.visits],
+    ).catch(() => []);
+  }
   const mail = row.visits ? await saveJobVisits(guarded.query, row, previous, drafts) : null;
   await guarded.query(
     `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)

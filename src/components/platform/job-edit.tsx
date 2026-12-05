@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { JobDetailChips } from "@/components/jobs/job-detail-chips";
+import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import { jobChanges, shownFields, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 
@@ -45,6 +47,7 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
   const [extras, setExtras] = useState<{ id: string; date: string; time: string; place: "" | "outdoor" | "roof" }[]>([]);
   const [notify, setNotify] = useState(false);
   const [ccPm, setCcPm] = useState(false);
+  const [details, setDetails] = useState<JobDetails>(emptyJobDetails);
   if (job.id !== jobId) {
     setJobId(job.id);
     setFields(original);
@@ -54,6 +57,7 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
     setExtras([]);
     setNotify(false);
     setCcPm(false);
+    setDetails(emptyJobDetails);
   }
   const changes = jobChanges({
     status: job.notionStatus === "No status" ? "" : job.notionStatus,
@@ -127,6 +131,7 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
         after: JSON.stringify(Object.fromEntries(changes.map((change) => [change.field, change.after]))),
         notify,
         ccPm,
+        details,
         visits: visitPayload(fields.booked, place, job.calendarEventId || "", extras),
       }),
     });
@@ -185,6 +190,13 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
       <input id="job-wait-date" type="date" value={fields.waitingDate} onChange={(event) => set("waitingDate", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-wait-time">等待跟进时间 Waiting time</label>
       <input id="job-wait-time" type="time" value={fields.waitingTime} onChange={(event) => set("waitingTime", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <div className="mt-4">
+        <p className="text-sm font-semibold">Job details</p>
+        <p className="mt-1 text-xs text-slate-500">Optional. Nothing is selected until you tap. Unpicked lines stay out of the email.</p>
+        <div className="mt-3">
+          <JobDetailChips value={details} onChange={setDetails} />
+        </div>
+      </div>
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-description">说明 Description</label>
       <textarea id="job-description" value={fields.description} onChange={(event) => set("description", event.target.value)} className="mt-1 min-h-24 w-full rounded-md border border-slate-300 px-3 py-2" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-tenant">租客 Tenant</label>

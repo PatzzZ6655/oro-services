@@ -4,6 +4,7 @@ import { currentUser } from "@/lib/auth/current";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import { productionBranchId } from "@/lib/platform/automations/types";
 import type { JobFields } from "@/lib/platform/jobs/edit";
+import { cleanJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import { cleanVisitPlace, type JobVisit } from "@/lib/platform/jobs/visits";
 import { recordJobEdit } from "@/lib/platform/jobs/shadow-record";
 import type { Query } from "@/lib/jobs/queries";
@@ -47,6 +48,7 @@ type Body = {
   visits?: unknown;
   notify?: boolean;
   ccPm?: boolean;
+  details?: Partial<JobDetails> | null;
 };
 
 export async function POST(request: Request) {
@@ -80,6 +82,7 @@ export async function POST(request: Request) {
     visits: cleanVisits(body.visits),
     notify: body.notify === true,
     ccPm: body.ccPm === true,
+    details: body.details ? cleanJobDetails(body.details) : undefined,
   };
   if (!url) return Response.json(await recordJobEdit(row, null, ""));
   if (url.includes(productionBranchId)) return Response.json(await recordJobEdit(row, async () => [], productionBranchId));

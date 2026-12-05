@@ -85,10 +85,15 @@ export function datedVisits(visits: readonly JobVisit[]): JobVisit[] {
   return visits.filter((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date.trim()));
 }
 
-/** The sentence inside the already-booked intro. One visit keeps today's wording. */
+/** The sentence inside the already-booked intro. One plain visit keeps today's wording. */
 export function bookedVisitsParagraph(singleWhen: string, visits: readonly JobVisit[] = []): string {
   const rows = datedVisits(visits);
-  if (rows.length < 2) return `As discussed, we've booked the repair in for ${singleWhen.trim() || "[date] [time]"}.`;
+  const when = singleWhen.trim() || "[date] [time]";
+  if (rows.length === 0) return `As discussed, we've booked the repair in for ${when}.`;
+  if (rows.length === 1) {
+    const note = visitPlaceNote(rows[0]?.place ?? "");
+    return note ? `As discussed, we've booked the repair in for ${when}. ${note}` : `As discussed, we've booked the repair in for ${when}.`;
+  }
   return ["As discussed, we've booked the repair in for:", "", ...rows.map(visitLine)].join("\n");
 }
 

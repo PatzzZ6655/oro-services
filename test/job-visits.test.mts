@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { introBody } from "@/lib/jobs-app/intro-email";
+import { introBody, introBookedBody } from "@/lib/jobs-app/intro-email";
+import { jobDetailsBlock } from "@/lib/jobs-app/job-details";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import {
   bookedVisitsParagraph,
   planVisitMail,
   planVisitSteps,
+  scheduleUpdatedBody,
   scheduledAtFromVisits,
   type JobVisit,
 } from "@/lib/platform/jobs/visits";
@@ -17,6 +19,10 @@ const later: JobVisit = { id: "visit-2", date: "2026-12-09", time: "08:00", plac
 
 test("the first booking email lists every visit and can CC the property manager", () => {
   assert.equal(bookedVisitsParagraph("Wednesday 2 December, around 2:30pm"), "As discussed, we've booked the repair in for Wednesday 2 December, around 2:30pm.");
+  const alone = bookedVisitsParagraph("Monday 8 Dec, 8am", [{ id: "one", date: "2026-12-08", time: "08:00", place: "outdoor", eventId: "" }]);
+  assert.equal(alone, "As discussed, we've booked the repair in for Monday 8 Dec, 8am. Please note we'll be working outside on this day, so you don't need to be home. If this time doesn't suit you, just reply to this email and we'll work around you.");
+  assert.match(bookedVisitsParagraph("Monday 8 Dec, 8am", [{ id: "one", date: "2026-12-08", time: "08:00", place: "roof", eventId: "" }]), /working on the roof/);
+  assert.match(scheduleUpdatedBody({ greeting: "Jean", address: "1 Test Street", business: "emoro", visits: [{ id: "one", date: "2026-12-07", time: "08:00", place: "outdoor", eventId: "" }] }), /Monday 7 Dec, 8am\. Please note we'll be working outside/);
   const paragraph = bookedVisitsParagraph("Monday 7 Dec, 8am", [outdoor, later]);
   assert.match(paragraph, /Monday 7 Dec, 8am/);
   assert.match(paragraph, /Wednesday 9 Dec, 8am/);
@@ -156,6 +162,30 @@ test("each visit gets its own calendar event and a removed visit is deleted", as
   const migration = readFileSync(new URL("../db/migrations/020_platform_job_visits.sql", import.meta.url), "utf8");
   assert.equal(/\bDROP\b/i.test(migration), false);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS platform.job_visits/);
+  assert.match(migration, /detail_area/);
+  assert.equal(jobDetailsBlock({}), "");
+  assert.equal(jobDetailsBlock({ area: "outside" }).includes("The work should take about"), false);
+  assert.equal(jobDetailsBlock({ time: "half" }), "To give you a better idea of what's involved:\n\n• The work should take about half a day.");
+  const preview = { business: "emoro" as const, brand: "Emoro Building", address: "1 Test Street", pmAgency: "Test Agency", desc: "The kitchen tap is dripping.", tenants: [{ name: "Jean", email: "jean@example.com" }] };
+  const plain = introBody(preview, "Jean");
+  assert.equal(plain.includes("To give you a better idea"), false);
+  const withDetails = introBody(preview, "Jean", { area: "inside", time: "hours", visits: "1" });
+  const descAt = withDetails.indexOf("The kitchen tap is dripping.");
+  const blockAt = withDetails.indexOf("To give you a better idea of what's involved:");
+  const tradieAt = withDetails.indexOf("Our tradie will be in touch soon");
+  assert.equal(descAt < blockAt && blockAt < tradieAt, true);
+  assert.match(withDetails, /We'll be working inside the home/);
+  assert.match(withDetails, /about 1–2 hours/);
+  assert.match(withDetails, /It should only need one visit/);
+  const booked = introBookedBody(preview, "Jean", "Monday 7 Dec, 8am", bookedVisitsParagraph("Monday 7 Dec, 8am", [
+    { id: "a", date: "2026-12-07", time: "08:00", place: "", eventId: "" },
+    { id: "b", date: "2026-12-09", time: "08:00", place: "outdoor", eventId: "" },
+  ]), { area: "outside", time: "half", visits: "2" });
+  assert.match(booked, /Monday 7 Dec, 8am\nWednesday 9 Dec, 8am\. Please note we'll be working outside/);
+  assert.match(booked, /We'll mainly be working outside/);
+  assert.match(booked, /about half a day/);
+  assert.match(booked, /It'll likely need 2 visits/);
+  assert.equal(booked.indexOf("The kitchen tap is dripping.") < booked.indexOf("To give you a better idea"), true);
   const runner = readFileSync(new URL("../src/lib/platform/parallel/migrate.ts", import.meta.url), "utf8");
   assert.match(runner, /020_platform_job_visits.sql/);
 });
