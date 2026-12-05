@@ -3,6 +3,7 @@ import "server-only";
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken, recordContactAudit } from "@/lib/platform/contacts/connection";
 import { creationWriteRequest, planCreationContacts, type CreationChange } from "@/lib/platform/contacts/creation-save";
+import { ensureContactGroups } from "@/lib/platform/contacts/group-write";
 import { contactsAutosaveLive, jobForPlan, type DirectoryPerson, type SaveReport, type UpsertChange } from "@/lib/platform/contacts/upsert";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 
@@ -123,10 +124,11 @@ export async function runTenantUpsert(job: ContactJobInput, actor: string, fetch
   const directory = await listDirectory(token, fetchImpl);
   const plannedLive = planCreationContacts(prepared, directory);
   const changes = plannedLive.changes;
+  const groups = await ensureContactGroups(token, changes.map((change) => change.addLabel), fetchImpl);
   const counts = { create: 0, update: 0 };
   let failed = 0;
   for (const change of changes) {
-    const request = creationWriteRequest(change);
+    const request = creationWriteRequest(change, groups);
     const response = await fetchImpl(request.url, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" },
