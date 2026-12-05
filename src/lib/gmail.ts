@@ -18,6 +18,7 @@ export async function sendGmailMessage(message: {
   replyTo?: string;
   subject: string;
   text: string;
+  html?: string;
   attachments?: GmailAttachment[];
 }): Promise<boolean> {
   const auth = gmailCredentials();
@@ -40,6 +41,7 @@ export async function sendGmailMessage(message: {
       replyTo: message.replyTo,
       subject: message.subject.replace(/[\r\n]+/g, " ").slice(0, 180),
       text: message.text,
+      ...(message.html?.trim() ? { html: message.html } : {}),
       attachments: message.attachments?.map((attachment) => ({
         filename: attachment.filename,
         content: attachment.content,
@@ -91,6 +93,7 @@ async function deliverMail(
     replyTo?: string;
     subject: string;
     text: string;
+    html?: string;
     attachments?: GmailAttachment[];
   },
   from: { name: string; address: string },
@@ -110,6 +113,7 @@ async function deliverMail(
       replyTo: message.replyTo,
       subject: message.subject.replace(/[\r\n]+/g, " ").slice(0, 180),
       text: message.text,
+      ...(message.html?.trim() ? { html: message.html } : {}),
       attachments: message.attachments?.map((attachment) => ({
         filename: attachment.filename,
         content: attachment.content,

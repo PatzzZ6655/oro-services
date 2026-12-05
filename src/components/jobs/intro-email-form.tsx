@@ -3,7 +3,8 @@
 import { useEffect, useRef } from "react";
 import { FieldReason, Marked } from "@/components/jobs/field-error";
 import { JobsButton } from "@/components/jobs/ui";
-import { introTenantLine, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { introBodyToHtml, introTenantLine, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import type { Business } from "@/lib/jobs-app/types";
 
 const field =
   "min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black";
@@ -11,6 +12,7 @@ const field =
 export function IntroEmailForm({
   subject,
   body,
+  business,
   people,
   picked,
   extra,
@@ -35,6 +37,7 @@ export function IntroEmailForm({
 }: {
   subject: string;
   body: string;
+  business: Business;
   people: IntroTenant[];
   picked: boolean[];
   extra: string;
@@ -150,6 +153,9 @@ export function IntroEmailForm({
         <button type="button" onClick={onReset} className="min-h-11 self-start text-base font-semibold underline">
           Reset to default
         </button>
+        <div className="overflow-x-auto rounded-2xl border border-black bg-white p-4" aria-label="Email preview">
+          <div dangerouslySetInnerHTML={{ __html: introBodyToHtml(body, business) }} />
+        </div>
         <FieldReason message={issue?.field === "body" ? issue.message : ""} />
       </Marked>
       <label className={`flex min-h-14 items-center gap-3 text-base ${canCcPm ? "" : "text-neutral-500"}`}>

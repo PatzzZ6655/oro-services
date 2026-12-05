@@ -143,6 +143,105 @@ export function introTemplateText(template: IntroTemplate, preview: IntroPreview
   return { subject: introSubject(preview.address, preview.brand || businessLabel(preview.business)), body: introBody(preview, name) };
 }
 
+const introNoteLabel = /^(Timing|Access|Pets and children|Missed appointments|Safety first|Photos):\s*([\s\S]*)$/;
+
+function introEscape(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function introLinkTerms(escaped: string): string {
+  return escaped.replace(/https:\/\/orosvc\.com\/terms/g, '<a href="https://orosvc.com/terms">https://orosvc.com/terms</a>');
+}
+
+function introAccent(brand: string): string {
+  return /emporo/i.test(brand) ? "#1E40AF" : "#CA3500";
+}
+
+function introInline(text: string): string {
+  return introLinkTerms(introEscape(text)).replace(/\n/g, "<br>");
+}
+
+function introParagraph(text: string): string {
+  return `<p style="margin:0 0 16px">${introInline(text)}</p>`;
+}
+
+function introNoteItems(block: string): { label: string; rest: string }[] | null {
+  const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) return null;
+  const items: { label: string; rest: string }[] = [];
+  for (const line of lines) {
+    const match = introNoteLabel.exec(line);
+    if (!match?.[1]) return null;
+    items.push({ label: match[1], rest: match[2] ?? "" });
+  }
+  return items;
+}
+
+/** HTML for the same plain intro. Pat's text is escaped. Schedule letters use a different builder. */
+export function introBodyToHtml(plainBody: string, brand: string): string {
+  const blocks = plainBody.replace(/\r\n/g, "\n").trim().split(/\n{2,}/);
+  const accent = introAccent(brand);
+  const parts: string[] = [];
+  const described: string[] = [];
+  let describing = false;
+  let listing = false;
+  const closeList = () => {
+    if (!listing) return;
+    parts.push("</ul>");
+    listing = false;
+  };
+  const flushBox = () => {
+    if (described.length === 0) return;
+    const inner = described
+      .map((text, index) => `<p style="margin:${index === 0 ? "0" : "12px 0 0"}">${introInline(text)}</p>`)
+      .join("");
+    parts.push(`<div style="background:#f4f4f5;border-left:3px solid ${accent};padding:12px 16px;margin:0 0 16px">${inner}</div>`);
+    described.length = 0;
+  };
+  const openList = (items: { label: string; rest: string }[]) => {
+    flushBox();
+    describing = false;
+    if (!listing) {
+      parts.push('<ul style="margin:0 0 16px;padding-left:20px">');
+      listing = true;
+    }
+    for (const item of items) {
+      parts.push(`<li style="margin:0 0 8px"><b>${introEscape(item.label)}:</b> ${introInline(item.rest)}</li>`);
+    }
+  };
+  for (let index = 0; index < blocks.length; index += 1) {
+    const trimmed = blocks[index]?.trim() ?? "";
+    if (!trimmed) continue;
+    if (/^Kind regards,/i.test(trimmed)) {
+      flushBox();
+      closeList();
+      parts.push(`<div style="margin-top:8px">${introInline(blocks.slice(index).join("\n\n"))}</div>`);
+      describing = false;
+      break;
+    }
+    const notes = introNoteItems(trimmed);
+    const closes = /will be in touch/i.test(trimmed) || /we've booked/i.test(trimmed);
+    if (describing && (closes || notes)) {
+      flushBox();
+      describing = false;
+    }
+    if (notes) {
+      openList(notes);
+      continue;
+    }
+    closeList();
+    if (describing) {
+      described.push(trimmed);
+      continue;
+    }
+    parts.push(introParagraph(trimmed));
+    if (/repair at [^\n]*:\s*$/i.test(trimmed)) describing = true;
+  }
+  flushBox();
+  closeList();
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1f2937">${parts.join("")}</div>`;
+}
+
 export function introBody(preview: IntroPreview, name: string): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);

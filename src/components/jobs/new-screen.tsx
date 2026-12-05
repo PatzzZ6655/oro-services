@@ -762,6 +762,7 @@ export function NewJobScreen() {
         <IntroEmailForm
           subject={editing.subject}
           body={editing.body}
+          business={business ?? "emoro"}
           people={people}
           picked={editing.picked}
           extra={editing.extra}
