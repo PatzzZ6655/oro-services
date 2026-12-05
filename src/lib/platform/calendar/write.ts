@@ -1,3 +1,5 @@
+import { logSkippedNotTest, passesTestJobGate, skippedNotTest } from "@/lib/platform/test-job";
+
 export const calendarEventsScope = "https://www.googleapis.com/auth/calendar.events";
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -79,9 +81,13 @@ async function accessToken(creds: { clientId: string; clientSecret: string; refr
 }
 
 /** Inserts a new event or patches the stored id. Off unless CALENDAR_SYNC_ENABLED=1. Does not read PLATFORM_AUTOMATION_LIVE. */
-export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; PLATFORM_AUTOMATION_LIVE?: string }) = process.env): Promise<CalendarWrite> {
+export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env): Promise<CalendarWrite> {
   const eventId = realCalendarEventId(payload?.event ?? "");
   if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
+  if (!passesTestJobGate(payload?.phone ?? "", env)) {
+    logSkippedNotTest();
+    return { action: "skipped", created: false, eventId, reason: skippedNotTest };
+  }
   const creds = credentials(env);
   if (!payload?.calendar || !creds) {
     console.info("Calendar sync skipped: calendar credentials are not set.");

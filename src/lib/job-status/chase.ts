@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
+import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
 /** How long a chase waits with no status change before the reminder. */
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
@@ -361,6 +362,10 @@ export async function runChaseNag(input: {
     const remindedAt = asIso(row.reminded_at);
     if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now)) continue;
     if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now)) continue;
+    if (!passesTestJobGate(row.phone ?? "", env)) {
+      logSkippedNotTest();
+      continue;
+    }
     const text = chaseReminderText({ step: row.step, address: row.address ?? "", tenantName: row.tenant_name ?? "", phone: row.phone ?? "" });
     const delivered = await input.send("sendMessage", { chat_id: chatId, text, reply_markup: chaseKeyboard(row.id, secret) });
     if (!delivered) continue;

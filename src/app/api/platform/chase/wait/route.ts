@@ -3,6 +3,7 @@ import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
+import { waitSavedMessage } from "@/lib/job-status/wait-copy";
 
 export async function POST(request: Request): Promise<Response> {
   await connection();
@@ -31,6 +32,7 @@ export async function POST(request: Request): Promise<Response> {
       `SELECT business, address, waiting_event_id FROM platform.jobs WHERE notion_id = $1`,
       [page.jobId],
     );
+    const phones = await opened.query<{ phone: string | null }>(`SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [page.jobId]).catch(() => []);
     const job = jobs[0];
     const business = job?.business === "emporo" ? "emporo" : "emoro";
     const plan = shadowVisitPlan({
@@ -41,7 +43,7 @@ export async function POST(request: Request): Promise<Response> {
       time,
       eventId: job?.waiting_event_id ?? "",
     });
-    const written = await applyCalendarPlan(plan.payload);
+    const written = await applyCalendarPlan({ ...plan.payload, phone: phones.map((item) => item.phone ?? "").filter(Boolean).join(",") });
     const eventId = written.eventId && written.action !== "skipped" && written.action !== "failed" ? written.eventId : plan.payload.event ?? "";
     await opened.query(
       `UPDATE platform.jobs
@@ -54,9 +56,7 @@ export async function POST(request: Request): Promise<Response> {
       sends: false,
       writesNotion: false,
       calendar: plan,
-      message: time
-        ? `已记下 ${date} ${time}。到那时再提醒。日历是影子计划，没有写入 Google。`
-        : `已记下 ${date}。当天 18:00 再提醒。日历是全天的影子计划，没有写入 Google。`,
+      message: waitSavedMessage(date, time, written),
     });
   } catch {
     return Response.json({ saved: false, message: "没有保存。" }, { status: 503 });

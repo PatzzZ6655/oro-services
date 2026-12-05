@@ -348,7 +348,7 @@ async function writeJobTimes(query: Query, row: SaveJob): Promise<TimeSync[]> {
   }));
   for (const plan of plans) {
     if (plan.effect !== "move" || !plan.calendar) continue;
-    const written = await applyCalendarPlan(plan.calendar.payload);
+    const written = await applyCalendarPlan({ ...plan.calendar.payload, phone: row.fields.tenantPhone });
     if (written.eventId && written.action !== "skipped" && written.action !== "failed") plan.eventId = written.eventId;
   }
   const work = plans.find((item) => item.kind === "work");
