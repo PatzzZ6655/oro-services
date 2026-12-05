@@ -4,6 +4,7 @@ import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { primarySelectFilter } from "@/lib/jobs-app/contact-groups";
 import { listAllNotionJobs, type SmsOpenJob } from "@/lib/sms-reply-jobs";
 import {
+  deletedNoteItems,
   fallbackNote,
   noteFromGeminiText,
   noteNotionProperties,
@@ -223,7 +224,7 @@ export type ReadNote = {
   title: string;
   jobId: string;
   type: "job" | "chore";
-  items: ParsedNote & { draft?: boolean; text?: string };
+  items: ParsedNote & { draft?: boolean; text?: string; deleted?: boolean };
   cost: number;
   created: string;
   savedAt: string;
@@ -245,7 +246,7 @@ export function notesFromNotion(payload: unknown): ReadNote[] {
     const typeName = row.Type && typeof row.Type === "object" ? (row.Type as { select?: { name?: unknown } }).select?.name : "";
     let items: ReadNote["items"] = { materials: [], tools: [], notes: [], todos: [] };
     try {
-      const parsed = JSON.parse(rich(row.Items)) as ParsedNote & { draft?: boolean; text?: string };
+      const parsed = JSON.parse(rich(row.Items)) as ParsedNote & { draft?: boolean; text?: string; deleted?: boolean };
       items = { ...fallbackNote(""), ...parsed };
     } catch {
       items = fallbackNote(rich(row.Items));
@@ -346,6 +347,85 @@ export async function listJobNotes(
     return { ok: true, notes };
   } catch {
     return { ok: false, status: 502, message: "The notes could not be read." };
+  }
+}
+
+function sameSource(left: string, right: string): boolean {
+  const a = left.replace(/-/g, "");
+  const b = right.replace(/-/g, "");
+  return a.length > 0 && a === b;
+}
+
+function noteItemsFromPage(page: unknown): ParsedNote & { draft?: boolean; text?: string; deleted?: boolean } {
+  if (!page || typeof page !== "object") return fallbackNote("");
+  const properties = (page as { properties?: unknown }).properties;
+  if (!properties || typeof properties !== "object") return fallbackNote("");
+  try {
+    const parsed = JSON.parse(rich((properties as Record<string, unknown>).Items)) as ParsedNote & { draft?: boolean; text?: string; deleted?: boolean };
+    return { ...fallbackNote(""), ...parsed };
+  } catch {
+    return fallbackNote(rich((properties as Record<string, unknown>).Items));
+  }
+}
+
+/** True only when the page belongs to the Job Notes data source. */
+export function isJobNotePage(page: unknown, source: string): boolean {
+  if (!page || typeof page !== "object") return false;
+  const parent = (page as { parent?: unknown }).parent;
+  if (!parent || typeof parent !== "object") return false;
+  const row = parent as { data_source_id?: unknown; database_id?: unknown };
+  const id = typeof row.data_source_id === "string" ? row.data_source_id : typeof row.database_id === "string" ? row.database_id : "";
+  return sameSource(id, source);
+}
+
+/**
+ * Hide one Job Notes page by marking its items deleted.
+ * The page stays in Notion. Jobs, photos, invoices, and other databases are refused.
+ */
+export async function hideJobNote(
+  pageId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
+  const source = noteDataSource();
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
+  if (!id) return { ok: false, status: 400, message: "That note was not recognised." };
+  const headers = {
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+    "notion-version": notionVersion,
+  };
+  try {
+    const loaded = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!loaded.ok) return { ok: false, status: 502, message: "The note could not be hidden." };
+    const page = await loaded.json().catch(() => null);
+    if (!isJobNotePage(page, source)) return { ok: false, status: 400, message: "That note was not recognised." };
+    const items = noteItemsFromPage(page);
+    if (items.deleted === true) {
+      clearJobNoteListCache();
+      return { ok: true };
+    }
+    const content = deletedNoteItems(items);
+    if (!content) return { ok: false, status: 400, message: "The note could not be hidden." };
+    const saved = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        properties: { Items: { rich_text: [{ type: "text", text: { content } }] } },
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!saved.ok) return { ok: false, status: 502, message: "The note could not be hidden." };
+    clearJobNoteListCache();
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 502, message: "The note could not be hidden." };
   }
 }
 
