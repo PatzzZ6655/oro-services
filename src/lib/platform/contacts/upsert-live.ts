@@ -2,13 +2,14 @@ import "server-only";
 
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken, recordContactAudit } from "@/lib/platform/contacts/connection";
-import { contactWriteRequest, contactsAutosaveLive, jobForPlan, planContactUpsert, tenantsToSave, type DirectoryPerson, type SaveReport, type UpsertChange } from "@/lib/platform/contacts/upsert";
+import { creationWriteRequest, planCreationContacts, type CreationChange } from "@/lib/platform/contacts/creation-save";
+import { contactsAutosaveLive, jobForPlan, type DirectoryPerson, type SaveReport, type UpsertChange } from "@/lib/platform/contacts/upsert";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 
 type FetchLike = typeof fetch;
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const CONNECTIONS = "https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,biographies,metadata&pageSize=200&sources=READ_SOURCE_TYPE_CONTACT";
+const CONNECTIONS = "https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,biographies,memberships,metadata&pageSize=200&sources=READ_SOURCE_TYPE_CONTACT";
 
 export type UpsertResult = SaveReport & { changes: UpsertChange[] };
 
@@ -34,6 +35,11 @@ export function directoryFromConnections(payload: { connections?: unknown[] }): 
       if (!email || typeof email !== "object") return [];
       return [textOf((email as { value?: unknown }).value)].filter(Boolean);
     }) : [];
+    const memberships = Array.isArray(person.memberships) ? person.memberships.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const group = (item as { contactGroupMembership?: { contactGroupResourceName?: unknown } }).contactGroupMembership;
+      return [textOf(group?.contactGroupResourceName)].filter(Boolean);
+    }) : [];
     const resourceName = textOf(person.resourceName);
     if (!resourceName) continue;
     people.push({
@@ -45,6 +51,7 @@ export function directoryFromConnections(payload: { connections?: unknown[] }): 
       phones,
       emails,
       note: textOf(bio?.value),
+      memberships,
     });
   }
   return people;
@@ -88,20 +95,38 @@ async function listDirectory(token: string, fetchImpl: FetchLike): Promise<Direc
   return directoryFromConnections((await response.json()) as { connections?: unknown[] });
 }
 
-export async function runTenantUpsert(job: ContactJobInput, actor: string, fetchImpl: FetchLike = fetch, now = new Date()): Promise<UpsertResult> {
+function asUpsert(change: CreationChange): UpsertChange {
+  return {
+    kind: change.action === "create" ? "create" : "update-format",
+    resourceName: change.resourceName,
+    etag: change.etag,
+    givenName: change.givenName,
+    familyName: change.familyName,
+    organization: change.organization,
+    phone: change.phones[0] ?? "",
+    email: change.emails[0] ?? "",
+    note: "",
+    jobId: change.jobId,
+  };
+}
+
+export async function runTenantUpsert(job: ContactJobInput, actor: string, fetchImpl: FetchLike = fetch, _now = new Date()): Promise<UpsertResult> {
+  void _now;
   const prepared = jobForPlan(job);
+  const planned = planCreationContacts(prepared, []);
   if (!contactsAutosaveLive()) {
-    return { live: false, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: planContactUpsert(prepared, [], now), reason: "CONTACTS_AUTOSAVE_LIVE is not on. Nothing was written." };
+    return { live: false, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: planned.changes.map(asUpsert), reason: "CONTACTS_AUTOSAVE_LIVE is not on. Nothing was written." };
   }
   const refresh = await loadContactsRefreshToken();
   if (!refresh) return { live: true, created: 0, updated: 0, movedOut: 0, returned: 0, failed: 0, changes: [], reason: "Google Contacts is not connected." };
   const token = await accessToken(refresh, fetchImpl);
   const directory = await listDirectory(token, fetchImpl);
-  const changes = planContactUpsert(prepared, directory, now);
-  const counts = { create: 0, "update-company": 0, "update-format": 0, "moved-out": 0, return: 0 };
+  const plannedLive = planCreationContacts(prepared, directory);
+  const changes = plannedLive.changes;
+  const counts = { create: 0, update: 0 };
   let failed = 0;
   for (const change of changes) {
-    const request = contactWriteRequest(change);
+    const request = creationWriteRequest(change);
     const response = await fetchImpl(request.url, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" },
@@ -110,7 +135,7 @@ export async function runTenantUpsert(job: ContactJobInput, actor: string, fetch
       redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
-    if (response.ok) counts[change.kind] += 1;
+    if (response.ok) counts[change.action] += 1;
     else {
       failed += 1;
       console.error("contacts write failed", response.status);
@@ -118,18 +143,16 @@ export async function runTenantUpsert(job: ContactJobInput, actor: string, fetch
     await recordContactAudit({
       actor,
       jobId: change.jobId,
-      action: response.ok ? change.kind : "failed",
+      action: response.ok ? change.action : "failed",
       contactName: change.givenName,
       address: change.familyName,
       detail: response.ok ? change.organization : `status ${response.status}`,
     }).catch(() => undefined);
   }
   const reason = changes.length === 0
-    ? (tenantsToSave(prepared).length === 0
-      ? "No tenant could be saved. Placeholders were skipped, and this job had no other tenant to write."
-      : "Those tenants were already saved in the new format.")
+    ? "No tenant could be saved. Placeholders were skipped, and this job had no other tenant to write."
     : failed > 0
       ? "Google Contacts rejected a write."
       : "Google Contacts was updated.";
-  return { live: true, created: counts.create, updated: counts["update-company"] + counts["update-format"], movedOut: counts["moved-out"], returned: counts.return, failed, changes, reason };
+  return { live: true, created: counts.create, updated: counts.update, movedOut: 0, returned: 0, failed, changes: changes.map(asUpsert), reason };
 }

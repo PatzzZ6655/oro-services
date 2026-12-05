@@ -30,6 +30,10 @@ export async function POST(request: Request) {
       address: body.address,
       description: body.description || body.desc,
       status: "New Work Order",
+      pmName: body.pmName,
+      pmAgency: body.pmAgency,
+      pmPhone: body.pmPhone,
+      pmEmail: body.pmEmail,
       tenants: [
         ...returned.map((row, index) => ({ notionId: `${body.jobId}-${index}`, name: row.name, phone: row.phone, email: row.email, role: "tenant" as const, googleContactId: "" })),
         ...named.filter((row) => !seen.has(`${row.name}|${row.phone}|${row.email}`)),
