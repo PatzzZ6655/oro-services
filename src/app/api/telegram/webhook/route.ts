@@ -3,6 +3,7 @@ import { siteUrl } from "@/lib/content";
 import { applyChaseCallback, chaseEnabled, postTelegram } from "@/lib/job-status/chase";
 import { loadChase, openChaseQuery } from "@/lib/job-status/chase-store";
 import { resumeWorkStatus } from "@/lib/job-status/keys";
+import { applyOpportunityCallback } from "@/lib/job-status/opportunity-remind";
 import { applyKeyCallback, applyWaitCallback, callbackFamily } from "@/lib/job-status/telegram-dispatch";
 import { receiveTelegramUpdate, webhookHeaderOk } from "@/lib/platform/feedback/telegram-live";
 
@@ -27,6 +28,15 @@ export async function POST(request: Request): Promise<Response> {
     const result = await receiveTelegramUpdate(update);
     const unavailable = result.reason.includes("database") || result.reason.includes("Refusing") || result.reason.includes("not connected");
     return Response.json({ ok: result.ok }, { status: unavailable ? 503 : 200 });
+  }
+  if (family === "opportunity") {
+    if (!chaseEnabled(process.env)) return Response.json({ ok: true, skipped: true });
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+    const chatId = process.env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+    const secret = process.env.TELEGRAM_WEBHOOK_SECRET ?? "";
+    const send = (method: string, body: Record<string, unknown>) => postTelegram(token, method, body, fetch);
+    const reason = await applyOpportunityCallback({ update, secret, expectedChatId: chatId, send });
+    return Response.json({ ok: reason !== "chat", reason });
   }
   if (!chaseEnabled(process.env)) return Response.json({ ok: true, skipped: true });
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";

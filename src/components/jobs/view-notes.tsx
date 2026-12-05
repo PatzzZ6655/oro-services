@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { filterViewNotes, jobLink, noteDay, noteDeleteWidth, noteSwipeEnd, noteSwipeOffset, type NoteKindFilter, type ViewNote } from "@/lib/jobs-app/note-list";
@@ -11,7 +11,14 @@ const kinds: Array<[NoteKindFilter, string]> = [
   ["all", "All"],
   ["job", "Job notes"],
   ["chore", "Chore"],
+  ["opportunity", "Opportunities"],
 ];
+
+function remindLabel(note: ViewNote): string {
+  const [year, month, date] = note.remindOn.split("-");
+  if (!year || !month || !date) return shownDate(note);
+  return `${date}/${month}/${year}`;
+}
 
 function NoteCard({
   note,
@@ -97,7 +104,7 @@ function NoteCard({
           className="flex min-h-16 w-full flex-col items-start justify-center border border-black px-4 py-3 text-left"
         >
           <span className="text-base font-semibold">{note.title || "Note"}</span>
-          <span className="text-sm">{label} · {shownDate(note)}</span>
+          <span className="text-sm">{label}</span>
         </button>
       </div>
     </div>
@@ -113,6 +120,7 @@ function shownDate(note: ViewNote): string {
 
 export function ViewNotesScreen() {
   const router = useRouter();
+  const requestedNote = useSearchParams().get("note") ?? "";
   const [notes, setNotes] = useState<ViewNote[] | null>(null);
   const [jobs, setJobs] = useState<NoteJob[]>([]);
   const [error, setError] = useState("");
@@ -156,6 +164,11 @@ export function ViewNotesScreen() {
       live = false;
     };
   }, [router]);
+  const [linkedNote, setLinkedNote] = useState("");
+  if (requestedNote && requestedNote !== linkedNote && notes?.some((note) => note.id === requestedNote)) {
+    setLinkedNote(requestedNote);
+    setOpenId(requestedNote);
+  }
 
   const shown = useMemo(
     () => (notes ? filterViewNotes(notes, { kind, thisWeek: week, query, now: new Date(), jobs }) : []),
@@ -258,7 +271,11 @@ export function ViewNotesScreen() {
             <NoteCard
               key={note.id}
               note={note}
-              label={note.type === "chore" ? "Chore" : link?.label || "Job note"}
+              label={
+                note.type === "opportunity"
+                  ? `Opportunity · ${remindLabel(note)}`
+                  : `${note.type === "chore" ? "Chore" : link?.label || "Job note"} · ${shownDate(note)}`
+              }
               revealed={revealed === note.id}
               onOpen={() => setOpenId(note.id)}
               onReveal={setRevealed}

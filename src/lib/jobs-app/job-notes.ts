@@ -13,9 +13,14 @@ export type StoredNote = ParsedNote & {
   title: string;
   text: string;
   jobId: string;
-  type: "job" | "chore";
+  type: "job" | "chore" | "opportunity";
   needsReview: boolean;
   draft: boolean;
+  observed?: string;
+  suggested?: string;
+  remindOn?: string;
+  address?: string;
+  business?: string;
 };
 
 const weekdayIndex: Record<string, number> = {
@@ -138,11 +143,21 @@ export function noteNotionProperties(note: StoredNote, now = new Date()): Record
     tools: note.tools,
     notes: note.notes,
     todos: note.todos,
+    ...(note.type === "opportunity"
+      ? {
+          kind: "opportunity",
+          observed: (note.observed ?? "").slice(0, 500),
+          suggested: (note.suggested ?? "").slice(0, 500),
+          remindOn: note.remindOn ?? "",
+          address: (note.address ?? "").slice(0, 200),
+          business: note.business === "emoro" || note.business === "emporo" ? note.business : "",
+        }
+      : {}),
   }).slice(0, 1900);
   return {
     Name: { title: [{ type: "text", text: { content: note.title.slice(0, 80) || "Note" } }] },
     Job: { rich_text: note.jobId ? [{ type: "text", text: { content: note.jobId } }] : [] },
-    Type: { select: { name: note.type === "chore" ? "Chore" : "Job" } },
+    Type: { select: { name: note.type === "chore" ? "Chore" : note.type === "opportunity" ? "Opportunity" : "Job" } },
     Items: { rich_text: [{ type: "text", text: { content: items } }] },
     Cost: { number: noteCost(note.materials) },
     Created: { date: { start: melbourneYmd(now) } },

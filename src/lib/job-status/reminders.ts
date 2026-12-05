@@ -1,6 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { chaseEnabled, chaseWindow, newChaseId, runChaseNag, signedCallback } from "@/lib/job-status/chase";
 import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldResume, vacantAskDue, vacantKeyboard, visitWhenLabel, returnPromptDue, waitingFollowUpDue, type KeyFlow } from "@/lib/job-status/keys";
+import { sendOpportunityReminders } from "@/lib/job-status/opportunity-remind";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
 function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
@@ -23,7 +24,7 @@ export async function runReminderCheck(input: {
   now?: Date;
   query: Query;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
-}): Promise<{ sent: number; reason: string; chase: number; keys: number }> {
+}): Promise<{ sent: number; reason: string; chase: number; keys: number; opportunities?: number }> {
   const now = input.now ?? new Date();
   const nag = await runChaseNag({ env: input.env, now, query: input.query, send: input.send });
   if (nag.reason !== "done") return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0 };
@@ -152,5 +153,11 @@ export async function runReminderCheck(input: {
     await input.query(`UPDATE platform.jobs SET waiting_reminded_at = now() WHERE notion_id = $1`, [job.id]);
     keys += 1;
   }
-  return { sent: nag.sent + keys, reason: "done", chase: nag.sent, keys };
+  let opportunities = 0;
+  try {
+    opportunities = await sendOpportunityReminders({ env: input.env, now, send: input.send });
+  } catch {
+    opportunities = 0;
+  }
+  return { sent: nag.sent + keys + opportunities, reason: "done", chase: nag.sent, keys, opportunities };
 }
