@@ -29,6 +29,7 @@ function view(input: Partial<ViewNote> & Pick<ViewNote, "id" | "remindOn">): Vie
     observed: input.observed ?? "vents",
     suggested: input.suggested ?? "repaint",
     ...input,
+    reminders: input.reminders ?? [],
   };
 }
 

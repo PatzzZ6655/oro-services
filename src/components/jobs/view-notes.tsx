@@ -3,15 +3,18 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { NoteReminderFields } from "@/components/jobs/note-reminders";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { filterViewNotes, jobLink, noteDay, noteDeleteWidth, noteSwipeEnd, noteSwipeOffset, type NoteKindFilter, type ViewNote } from "@/lib/jobs-app/note-list";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
+import { reminderFallbackTitle, reminderLabel, remindersHaveDates, type NoteReminder } from "@/lib/jobs-app/note-reminders";
 
 const kinds: Array<[NoteKindFilter, string]> = [
   ["all", "All"],
   ["job", "Job notes"],
   ["chore", "Chore"],
   ["opportunity", "Opportunities"],
+  ["reminders", "Reminders"],
 ];
 
 function remindLabel(note: ViewNote): string {
@@ -105,9 +108,75 @@ function NoteCard({
         >
           <span className="text-base font-semibold">{note.title || "Note"}</span>
           <span className="text-sm">{label}</span>
+          {note.reminders.length > 0 ? <span className="text-sm">{note.reminders.map((reminder) => reminderLabel(reminder)).join(" · ")}</span> : null}
         </button>
       </div>
     </div>
+  );
+}
+
+function OpenNote({
+  note,
+  address,
+  link,
+  onBack,
+  onSaved,
+}: {
+  note: ViewNote;
+  address: string;
+  link: { href: string; label: string } | null;
+  onBack: () => void;
+  onSaved: (reminders: NoteReminder[]) => void;
+}) {
+  const router = useRouter();
+  const [reminders, setReminders] = useState(note.reminders);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+
+  async function save() {
+    if (busy) return;
+    if (!remindersHaveDates(reminders)) {
+      setError("Add a date for each reminder.");
+      setSaved("");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      const result = await postJobs<{ reminders: NoteReminder[]; calendar?: string }>("/jobs/api/notes/reminders", {
+        id: note.id,
+        reminders,
+        address,
+      });
+      const next = Array.isArray(result.reminders) ? result.reminders : reminders;
+      setReminders(next);
+      onSaved(next);
+      setSaved(result.calendar === "synced" ? "Saved" : "Saved. The calendar was not updated.");
+    } catch (reason) {
+      if (reason instanceof JobsClientError && reason.status === 401) {
+        router.push("/jobs/login");
+        return;
+      }
+      setError(reason instanceof JobsClientError ? reason.message : "The reminder could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Screen title="Note" back={<button type="button" onClick={onBack} className="min-h-11 text-base font-semibold underline">Back</button>}>
+      <p className="text-sm font-semibold">{note.type === "chore" ? "Chore" : note.type === "opportunity" ? "Opportunity" : "Job note"} · {shownDate(note)}</p>
+      <p className="whitespace-pre-wrap text-base">{note.body}</p>
+      {link ? <JobsLink href={link.href} variant="outline">{link.label}</JobsLink> : <p className="text-base">Not job-related.</p>}
+      <NoteReminderFields reminders={reminders} onChange={setReminders} fallbackTitle={reminderFallbackTitle(note.title)} />
+      {error ? <p role="alert" className="text-base">{error}</p> : null}
+      {saved ? <p className="text-base">{saved}</p> : null}
+      <JobsButton type="button" disabled={busy} onClick={() => void save()}>
+        {busy ? "Saving" : "Save reminders"}
+      </JobsButton>
+    </Screen>
   );
 }
 
@@ -217,12 +286,18 @@ export function ViewNotesScreen() {
 
   if (open) {
     const link = jobLink(open, jobs);
+    const address = jobs.find((job) => job.jobId.replace(/-/g, "") === open.jobId.replace(/-/g, ""))?.address ?? "";
     return (
-      <Screen title="Note" back={<button type="button" onClick={() => setOpenId("")} className="min-h-11 text-base font-semibold underline">Back</button>}>
-        <p className="text-sm font-semibold">{open.type === "chore" ? "Chore" : "Job note"} · {shownDate(open)}</p>
-        <p className="whitespace-pre-wrap text-base">{open.body}</p>
-        {link ? <JobsLink href={link.href} variant="outline">{link.label}</JobsLink> : <p className="text-base">Not job-related.</p>}
-      </Screen>
+      <OpenNote
+        key={open.id}
+        note={open}
+        address={address}
+        link={link}
+        onBack={() => setOpenId("")}
+        onSaved={(reminders) => {
+          setNotes((current) => (current ? current.map((item) => (item.id === open.id ? { ...item, reminders } : item)) : current));
+        }}
+      />
     );
   }
 

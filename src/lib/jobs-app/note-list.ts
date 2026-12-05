@@ -1,8 +1,9 @@
 import type { ReadNote } from "@/lib/jobs-app/job-notes-store";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
+import { earliestReminder, normaliseReminders, type NoteReminder } from "@/lib/jobs-app/note-reminders";
 import { sortByRemindDate } from "@/lib/jobs-app/opportunity";
 
-export type NoteKindFilter = "all" | "job" | "chore" | "opportunity";
+export type NoteKindFilter = "all" | "job" | "chore" | "opportunity" | "reminders";
 
 export type ViewNote = {
   id: string;
@@ -15,6 +16,7 @@ export type ViewNote = {
   remindOn: string;
   observed: string;
   suggested: string;
+  reminders: NoteReminder[];
 };
 
 export function melbourneDate(now: Date): string {
@@ -79,6 +81,7 @@ export function notesForStaff(notes: ReadNote[]): ViewNote[] {
       remindOn: note.items.remindOn ?? "",
       observed: note.items.observed ?? "",
       suggested: note.items.suggested ?? "",
+      reminders: normaliseReminders(note.items.reminders, note.title),
     }))
     .sort((left, right) => (left.savedAt < right.savedAt ? 1 : left.savedAt > right.savedAt ? -1 : 0));
 }
@@ -96,13 +99,18 @@ export function filterViewNotes(
   const needle = input.query.trim().toLowerCase();
   const start = input.thisWeek ? melbourneWeekStart(input.now) : "";
   const filtered = notes.filter((note) => {
-    if (input.kind !== "all" && note.type !== input.kind) return false;
+    if (input.kind === "reminders") {
+      if (note.reminders.length === 0) return false;
+    } else if (input.kind !== "all" && note.type !== input.kind) return false;
     if (start && noteDay(note) < start) return false;
     if (!needle) return true;
     const job = input.jobs.find((item) => sameJob(item.jobId, note.jobId));
-    const hay = [note.title, note.body, note.jobId, job?.title ?? "", job?.address ?? ""].join("\n").toLowerCase();
+    const hay = [note.title, note.body, note.jobId, job?.title ?? "", job?.address ?? "", ...note.reminders.map((reminder) => reminder.title)].join("\n").toLowerCase();
     return hay.includes(needle);
   });
+  if (input.kind === "reminders") {
+    return [...filtered].sort((left, right) => earliestReminder(left.reminders).localeCompare(earliestReminder(right.reminders)));
+  }
   if (input.kind !== "opportunity") return filtered;
   return sortByRemindDate(filtered, melbourneDate(input.now));
 }
