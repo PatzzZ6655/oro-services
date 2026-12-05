@@ -36,8 +36,10 @@ export async function POST(request: Request): Promise<Response> {
       waiting_follow_date: string | null;
       waiting_follow_time: string | null;
       waiting_event_id: string | null;
+      phone: string | null;
+      job_id: string | null;
     }>(
-      `SELECT c.flow, COALESCE(j.address, c.address) AS address, COALESCE(NULLIF(c.business, ''), j.business, 'emoro') AS business,
+      `SELECT c.flow, c.job_id, c.phone, COALESCE(j.address, c.address) AS address, COALESCE(NULLIF(c.business, ''), j.business, 'emoro') AS business,
               COALESCE(NULLIF(c.pm_email, ''), j.schedule_recipient, '') AS pm_email, COALESCE(NULLIF(c.thread_id, ''), j.email_thread_id, '') AS thread_id,
               c.subject, j.scheduled_at, j.google_calendar_event_id, j.key_collect_date, j.key_collect_time, j.key_collect_event_id,
               j.key_return_date, j.key_return_time, j.key_return_event_id, j.waiting_follow_date, j.waiting_follow_time, j.waiting_event_id
@@ -75,7 +77,9 @@ export async function POST(request: Request): Promise<Response> {
       pmEmail: row.pm_email ?? "",
       tenantEmail: "",
     });
-    const written = plan.calendar ? await applyCalendarPlan(plan.calendar.payload) : null;
+    const tenants = await opened.query<{ phone: string | null }>(`SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [row.job_id ?? page.jobId]).catch(() => []);
+    const phone = [row.phone ?? "", ...tenants.map((item) => item.phone ?? "")].filter(Boolean).join(",");
+    const written = plan.calendar ? await applyCalendarPlan({ ...plan.calendar.payload, phone }) : null;
     const eventId = written && written.eventId && written.action !== "skipped" && written.action !== "failed" ? written.eventId : plan.eventId;
     if (kind === "collect") {
       await opened.query(

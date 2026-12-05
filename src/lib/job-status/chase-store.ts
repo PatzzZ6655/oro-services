@@ -85,7 +85,12 @@ export async function storeBooking(query: Query, chaseId: string, start: string,
     time: match?.[2] ?? "",
     eventId: realCalendarEventId(existing[0]?.google_calendar_event_id ?? ""),
   });
-  const written = await applyCalendarPlan(plan.payload);
+  const chasePhones = await query<{ phone: string | null }>(`SELECT phone FROM platform.tenant_chases WHERE id = $1`, [chaseId]).catch(() => []);
+  const tenantPhones = jobId
+    ? await query<{ phone: string | null }>(`SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]).catch(() => [])
+    : [];
+  const phone = [...chasePhones, ...tenantPhones].map((item) => item.phone ?? "").filter(Boolean).join(",");
+  const written = await applyCalendarPlan({ ...plan.payload, phone });
   if (jobId && written.eventId && written.action !== "skipped" && written.action !== "failed") {
     await query(`UPDATE platform.jobs SET google_calendar_event_id = $2, scheduled_at = $3 WHERE notion_id = $1`, [jobId, written.eventId, start]).catch(() => []);
   }

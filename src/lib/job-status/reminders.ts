@@ -1,6 +1,18 @@
 import type { Query } from "@/lib/jobs/queries";
 import { chaseEnabled, chaseWindow, newChaseId, runChaseNag, signedCallback } from "@/lib/job-status/chase";
 import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldResume, vacantAskDue, vacantKeyboard, visitWhenLabel, returnPromptDue, waitingFollowUpDue, type KeyFlow } from "@/lib/job-status/keys";
+import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
+
+function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
+  if (passesTestJobGate(phone, env)) return true;
+  logSkippedNotTest();
+  return false;
+}
+
+async function jobPhones(query: Query, jobId: string): Promise<string[]> {
+  const rows = await query<{ phone: string | null }>(`SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]).catch(() => []);
+  return rows.map((row) => row.phone ?? "").filter(Boolean);
+}
 
 /**
  * One idempotent check for tenant chases, key pickup, and key return.
@@ -28,9 +40,11 @@ export async function runReminderCheck(input: {
     asked_at: string | Date | null;
     stopped_at: string | Date | null;
     address: string | null;
+    phone: string | null;
+    job_id: string | null;
     reminder_paused_at: string | Date | null;
   }>(
-    `SELECT c.id, c.flow,
+    `SELECT c.id, c.flow, c.job_id, c.phone,
             CASE WHEN c.flow = 'return' THEN COALESCE(NULLIF(j.key_return_date, ''), c.when_date) ELSE COALESCE(NULLIF(j.key_collect_date, ''), c.when_date) END AS when_date,
             CASE WHEN c.flow = 'return' THEN COALESCE(NULLIF(j.key_return_time, ''), c.when_time) ELSE COALESCE(NULLIF(j.key_collect_time, ''), c.when_time) END AS when_time,
             c.asked_at, c.stopped_at, c.address, j.reminder_paused_at
@@ -42,6 +56,7 @@ export async function runReminderCheck(input: {
     const askedAt = row.asked_at instanceof Date ? row.asked_at.toISOString() : row.asked_at ?? "";
     const stoppedAt = row.stopped_at instanceof Date ? row.stopped_at.toISOString() : row.stopped_at ?? "";
     if (!keyReminderDue({ id: row.id, flow: row.flow, whenDate: row.when_date ?? "", whenTime: row.when_time ?? "", askedAt, stoppedAt, paused: Boolean(row.reminder_paused_at) }, now)) continue;
+    if (!reminderAllowed([row.phone ?? "", ...(await jobPhones(input.query, row.job_id ?? ""))], input.env)) continue;
     const flow: KeyFlow = row.flow === "return" ? "return" : "collect";
     const text = keyCheckText({ flow, address: row.address ?? "", whenLabel: visitWhenLabel(row.when_date ?? "", row.when_time ?? "") });
     const delivered = await input.send("sendMessage", { chat_id: chatId, text, reply_markup: keyCheckKeyboard(row.id, secret, signedCallback, flow === "return") });
@@ -57,6 +72,7 @@ export async function runReminderCheck(input: {
   );
   for (const job of vacant) {
     if (!vacantAskDue({ contactState: job.contact_state ?? "", status: job.status ?? "", alreadyAsked: Boolean(job.asked), paused: Boolean(job.reminder_paused_at) })) continue;
+    if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
     const id = newChaseId();
     await input.query(
       `INSERT INTO platform.tenant_chases (id, job_id, step, status_snapshot, next_status, flow, address, intended_status)
@@ -78,6 +94,7 @@ export async function runReminderCheck(input: {
   );
   for (const job of finished) {
     if (!returnPromptDue({ status: job.status ?? "", contactState: job.contact_state ?? "", keysReturned: Boolean(job.keys_returned), alreadyAsked: Boolean(job.asked), paused: Boolean(job.reminder_paused_at) })) continue;
+    if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
     const id = newChaseId();
     await input.query(
       `INSERT INTO platform.tenant_chases (id, job_id, step, status_snapshot, next_status, flow, address, intended_status)
@@ -124,6 +141,7 @@ export async function runReminderCheck(input: {
     const pausedAt = job.paused_at instanceof Date ? job.paused_at.toISOString() : job.paused_at ?? "";
     const remindedAt = job.reminded_at instanceof Date ? job.reminded_at.toISOString() : job.reminded_at ?? "";
     if (!waitingFollowUpDue({ pausedAt, followDate: job.follow_date ?? "", followTime: job.follow_time ?? "", lastRemindedAt: remindedAt }, now)) continue;
+    if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
     const chaseId = /^[0-9a-f]{16}$/.test(job.chase_id ?? "") ? job.chase_id ?? "" : "";
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,

@@ -20,6 +20,7 @@ function payload(extra: Record<string, string> = {}): Record<string, string> {
     colorId: "6",
     reminderMethod: "popup",
     reminderMinutes: "60",
+    phone: "0430016655",
     ...extra,
   };
 }
