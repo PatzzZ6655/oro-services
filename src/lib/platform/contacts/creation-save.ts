@@ -19,6 +19,8 @@ export type SavePerson = {
   email: string;
 };
 
+export const pmJobTitle = "Property Manager";
+
 export type CreationChange = {
   action: "create" | "update";
   role: SavePerson["role"];
@@ -27,6 +29,7 @@ export type CreationChange = {
   givenName: string;
   familyName: string;
   organization: string;
+  jobTitle: string;
   phones: string[];
   emails: string[];
   addLabel: string;
@@ -97,6 +100,32 @@ function peopleOf(job: ContactJobInput): SavePerson[] {
   return rows;
 }
 
+/** "Aryan Mehan Aryan Mehan" becomes "Aryan Mehan". A name that is not repeated stays as written. */
+export function collapseRepeatedName(name: string): string {
+  const parts = name.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (parts.length >= 2 && parts.length % 2 === 0) {
+    const half = parts.length / 2;
+    const left = parts.slice(0, half).join(" ");
+    const right = parts.slice(half).join(" ");
+    if (left.toLowerCase() === right.toLowerCase()) return left;
+  }
+  return parts.join(" ");
+}
+
+/** First word is the given name. The rest is the family name. */
+export function personNameParts(name: string): { givenName: string; familyName: string } {
+  const bits = collapseRepeatedName(name).split(" ").filter(Boolean);
+  if (bits.length <= 1) return { givenName: bits[0] ?? "", familyName: "" };
+  return { givenName: bits[0] ?? "", familyName: bits.slice(1).join(" ") };
+}
+
+export function samePartyName(left: string, right: string): boolean {
+  const norm = (value: string) => value.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim();
+  const a = norm(left);
+  const b = norm(right);
+  return Boolean(a && b && a === b);
+}
+
 function labelFor(role: SavePerson["role"]): string {
   if (role === "pm") return contactLabel.pm;
   if (role === "owner") return contactLabel.owner;
@@ -117,11 +146,16 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
     }
     const existing = findPerson(directory, person.phone, person.email);
     const pm = person.role === "pm";
-    const givenName = person.name.trim();
-    const familyName = pm ? (job.pmAgency ?? "").trim() : family;
-    const company = pm ? "Property Manager" : organization;
-    if (!familyName && !pm) {
-      skipped.push({ name: givenName, reason: "no street address" });
+    if (pm && samePartyName(person.name, job.pmAgency ?? "")) {
+      skipped.push({ name: person.name.trim(), reason: "agency name" });
+      continue;
+    }
+    const parts = personNameParts(person.name);
+    const givenName = pm ? parts.givenName : collapseRepeatedName(person.name.trim());
+    const familyName = pm ? parts.familyName : family;
+    const company = pm ? (job.pmAgency ?? "").trim() : organization;
+    if (!givenName || (!familyName && !pm)) {
+      skipped.push({ name: givenName || person.name.trim(), reason: "no street address" });
       continue;
     }
     changes.push({
@@ -132,6 +166,7 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
       givenName,
       familyName,
       organization: company,
+      jobTitle: pm ? pmJobTitle : "",
       phones: merged(existing?.phones ?? [], person.phone, phoneKey),
       emails: merged(existing?.emails ?? [], person.email, emailKey),
       addLabel: labelFor(person.role),
@@ -144,7 +179,7 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
 
 export function creationWriteRequest(change: CreationChange, groups: Record<string, string> = {}): { method: "POST" | "PATCH"; url: string; body: Record<string, unknown> } {
   const names = [{ givenName: change.givenName, familyName: change.familyName }];
-  const organizations = [{ name: change.organization }];
+  const organizations = [{ name: change.organization, ...(change.jobTitle ? { title: change.jobTitle } : {}) }];
   const phoneNumbers = change.phones.map((value) => ({ value }));
   const emailAddresses = change.emails.map((value) => ({ value }));
   const groupId = groups[change.addLabel] ?? "";

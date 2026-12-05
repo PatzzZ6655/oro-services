@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { creationSkipReason, planCreationContacts } from "@/lib/platform/contacts/creation-save";
+import { creationSkipReason, creationWriteRequest, planCreationContacts } from "@/lib/platform/contacts/creation-save";
 import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, historyFromRecords, isExcludedContact, isNamedTestContact, membershipBody, peopleFromHistory, planContactCleanup, type CleanupContact, type CleanupPerson } from "@/lib/platform/contacts/cleanup";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 import type { DirectoryPerson } from "@/lib/platform/contacts/upsert";
@@ -53,23 +53,17 @@ test("placeholders and an empty phone are skipped, and a real phone matches befo
   assert.equal(tenant?.addLabel, "ORO Tenants");
   assert.equal(planned.changes.some((row) => row.resourceName === "people/other"), false);
   const pm = planned.changes.find((row) => row.role === "pm");
-  assert.equal(pm?.givenName, "Alex PM");
-  assert.equal(pm?.familyName, "Test Agency");
-  assert.equal(pm?.organization, "Property Manager");
+  assert.equal(pm?.givenName, "Alex");
+  assert.equal(pm?.familyName, "PM");
+  assert.equal(pm?.organization, "Test Agency");
+  assert.equal(pm?.jobTitle, "Property Manager");
   assert.equal(pm?.addLabel, "ORO PMs");
+  const pmBody = creationWriteRequest(pm!).body.organizations as { name: string; title: string }[];
+  assert.equal(pmBody[0]?.name, "Test Agency");
+  assert.equal(pmBody[0]?.title, "Property Manager");
 });
 
-test("cleanup excludes personal contacts, and apply stays off without the confirm text", () => {
-  const jane: CleanupContact = {
-    resourceName: "people/jane",
-    displayName: "Jane Gao (干妈)",
-    givenName: "Jane",
-    familyName: "Gao",
-    organization: "",
-    phones: ["+61400111222"],
-    emails: [],
-    labels: [],
-  };
+test("cleanup keeps one write per contact, and apply stays off without the confirm text", () => {
   const old: CleanupContact = {
     resourceName: "people/old",
     displayName: "",
@@ -120,10 +114,8 @@ test("cleanup excludes personal contacts, and apply stays off without the confir
     { role: "tenant", name: "Osama Izzeldin", phone: "0400111000", email: "osama@example.com", address: "10 Loraine Av, Melbourne", description: "Leak", createdAt: "2026-10-01" },
     { role: "tenant", name: "Michael Dhason", phone: "0400222333", email: "", address: "8 Test St, Melbourne", description: "New tap", createdAt: "2026-11-24" },
   ];
-  const report = planContactCleanup({ directory: [jane, old, duplicate, duplicateBare, friend, ...tests], people });
-  assert.equal(isExcludedContact(jane), true);
-  assert.equal(report.excluded.some((name) => name.includes("干妈")), true);
-  assert.equal(report.actions.some((action) => action.resourceName === "people/jane"), false);
+  const report = planContactCleanup({ directory: [old, duplicate, duplicateBare, friend, ...tests], people });
+  assert.equal(isExcludedContact(friend), false);
   assert.equal(report.untouched, 1);
   assert.equal(report.actions.some((action) => action.action === "reformat" && action.displayName.includes("Elizabeth")), true);
   assert.equal(report.actions.some((action) => action.action === "merge" && action.detail.includes("people/osama-2")), true);
@@ -132,16 +124,15 @@ test("cleanup excludes personal contacts, and apply stays off without the confir
   assert.equal(report.actions.some((action) => action.action === "delete" && action.displayName === "A Friend"), false);
   const writes = cleanupWrites(report);
   assert.equal(writes.filter((write) => write.method === "DELETE").length, 3);
-  assert.equal(writes.some((write) => write.url.includes("people/jane")), false);
+  assert.equal(report.actions.filter((action) => action.resourceName === "people/old").length, 1);
+  assert.equal(report.actions.filter((action) => action.resourceName === "people/osama-2").length, 1);
   assert.equal(cleanupMayApply({}), false);
   assert.equal(cleanupMayApply({ apply: 1, confirm: "no" }), false);
   assert.equal(cleanupMayApply({ apply: 1, confirm: "apply-contacts-cleanup" }), true);
-  const label = report.actions.find((action) => action.action === "label");
-  assert.equal(label?.detail, "ORO Tenants");
-  assert.ok(label?.request?.body && Array.isArray((label.request.body as { memberships?: unknown[] }).memberships));
-  assert.equal(((label?.request?.body as { memberships?: unknown[] }).memberships ?? []).length > 0, true);
-  assert.equal(label?.before.labels.includes("ORO Tenants"), false);
-  assert.equal(label?.after.labels.includes("ORO Tenants"), true);
+  const elizabeth = report.actions.find((action) => action.action === "reformat" && action.displayName.includes("Elizabeth"));
+  const memberships = (elizabeth?.request?.body as { memberships?: unknown[] } | undefined)?.memberships ?? [];
+  assert.equal(memberships.length > 0, true);
+  assert.equal(elizabeth?.after.labels.includes("ORO Tenants"), true);
 });
 
 test("labels, split test names, old addresses, and history are planned without writing", () => {
@@ -218,16 +209,6 @@ test("labels, split test names, old addresses, and history are planned without w
     emails: [],
     labels: [],
   };
-  const jane: CleanupContact = {
-    resourceName: "people/jane",
-    displayName: "Jane Gao (干妈)",
-    givenName: "Jane",
-    familyName: "Gao (干妈)",
-    organization: "",
-    phones: ["0430016655"],
-    emails: [],
-    labels: [],
-  };
   const people: CleanupPerson[] = [
     { role: "tenant", name: "Shannon (Tenant)", phone: "0400222333", email: "", address: "12 Vermont South Rd, Vermont South VIC 3133", description: "Leak", createdAt: "2020-01-02" },
     { role: "tenant", name: "Brent", phone: "0400333444", email: "", address: "29 Tracey St, Doncaster East VIC 3109", description: "Tap", createdAt: "2024-05-01" },
@@ -239,10 +220,8 @@ test("labels, split test names, old addresses, and history are planned without w
   assert.equal(oldJobs.some((person) => person.name === "Elizabeth Lowther" && person.createdAt === "2020-04-01"), true);
   assert.equal(oldJobs.some((person) => person.role === "pm" && person.agency === "Test Agency"), true);
   assert.equal(peopleFromHistory(Array.from({ length: 300 }, (_, index) => ({ address: `${index} St`, tenants: [{ name: `Person ${index}`, phone: `0400${String(index).padStart(6, "0")}`, email: "" }] }))).length, 300);
-  const report = planContactCleanup({ directory: [labelled, shannon, brent, stray, guard, george, phoneOnly, jane], people: [...people, ...oldJobs], groups });
+  const report = planContactCleanup({ directory: [labelled, shannon, brent, stray, guard, george, phoneOnly], people: [...people, ...oldJobs], groups });
   assert.equal(report.actions.some((action) => action.resourceName === "people/labelled" && action.action === "label"), false);
-  assert.equal(report.actions.some((action) => action.resourceName === "people/jane"), false);
-  assert.equal(report.excluded.some((name) => name.includes("干妈")), true);
   const shannonFix = report.actions.find((action) => action.resourceName === "people/shannon" && action.action === "reformat");
   assert.equal(shannonFix?.after.givenName, "Shannon");
   assert.equal(shannonFix?.after.familyName, "12 Vermont South Rd, Vermont South");
@@ -283,4 +262,68 @@ test("labels, split test names, old addresses, and history are planned without w
   assert.equal(linked[0]?.tenants.length, 2);
   assert.equal(linked[0]?.address, "34 Darwin Rd, Boronia");
   assert.equal(linked[0]?.pm?.name, "Harbour");
+});
+
+test("named people, test markers, blank rows, and the address list stay within their rules", () => {
+  const blank: CleanupContact = { resourceName: "people/blank", displayName: "", givenName: "", familyName: "", organization: "", phones: [], emails: [], labels: [] };
+  const emailName: CleanupContact = { resourceName: "people/email-name", displayName: "jgao@barryplant.com.au", givenName: "jgao@barryplant.com.au", familyName: "", organization: "", phones: [], emails: ["jgao@barryplant.com.au"], labels: [] };
+  const janeOther: CleanupContact = { resourceName: "people/jane-gao", displayName: "Jane Gao (干妈)", givenName: "Jane", familyName: "Gao (干妈)", organization: "", phones: ["0419476590"], emails: [], labels: [] };
+  const helen: CleanupContact = { resourceName: "people/helen", displayName: "Helen (干妈客户)", givenName: "Helen (干妈客户)", familyName: "12 King St", organization: "", phones: ["0400111222"], emails: ["helen@example.com"], labels: [] };
+  const stewart: CleanupContact = { resourceName: "people/stewart", displayName: "Stewart (Window Door)", givenName: "Stewart (Window Door)", familyName: "", organization: "", phones: ["0400001002"], emails: [], labels: [] };
+  const danka: CleanupContact = { resourceName: "people/danka", displayName: "", givenName: "102/6 Thiele St, Doncaster", familyName: "Danka Simic", organization: "", phones: ["0400444555"], emails: [], labels: [] };
+  const fake: CleanupContact = { resourceName: "people/fake", displayName: "1 Fake Avenue, Faketown", givenName: "1 Fake Avenue", familyName: "Faketown", organization: "", phones: [], emails: [], labels: [] };
+  const contest: CleanupContact = { resourceName: "people/contest", displayName: "Contest Smith", givenName: "Contest", familyName: "Smith", organization: "", phones: ["0400666777"], emails: [], labels: [] };
+  const matchedTest: CleanupContact = { resourceName: "people/matched-test", displayName: "TEST Tenant", givenName: "TEST Tenant", familyName: "9 Real St", organization: "", phones: ["0400888999"], emails: [], labels: [] };
+  const aryan: CleanupContact = { resourceName: "people/aryan", displayName: "Aryan Mehan Aryan Mehan", givenName: "Aryan Mehan Aryan Mehan", familyName: "5 Hill St", organization: "", phones: ["0400123123"], emails: [], labels: [] };
+  const sharon: CleanupContact = { resourceName: "people/sharon", displayName: "Sharon White", givenName: "Sharon", familyName: "White", organization: "", phones: ["0411111330"], emails: [], labels: [] };
+  const listedStreet: CleanupContact = { resourceName: "people/listed", displayName: "", givenName: "12 Burgundy Dr, Doncaster", familyName: "Morgana Interlandi", organization: "", phones: ["0411111148"], emails: [], labels: [] };
+  const sameEnding: CleanupContact = { resourceName: "people/sam", displayName: "Sam Other", givenName: "Sam", familyName: "Other", organization: "", phones: ["0422222330"], emails: [], labels: [] };
+  const people: CleanupPerson[] = [
+    { role: "tenant", name: "Stewart (Window Door)", phone: "0400001002", email: "", address: "4 Trade St, Melbourne", description: "Window", createdAt: "2026-01-01" },
+    { role: "tenant", name: "Danka Simic", phone: "0400444555", email: "", address: "102/6 Thiele St, Doncaster VIC 3108", description: "Owner visit", createdAt: "2026-01-01" },
+    { role: "tenant", name: "TEST Tenant", phone: "0400888999", email: "", address: "9 Real St, Melbourne", description: "Real", createdAt: "2026-01-01" },
+    { role: "tenant", name: "Aryan Mehan Aryan Mehan", phone: "0400123123", email: "", address: "5 Hill St, Melbourne", description: "Tap", createdAt: "2026-01-01" },
+    { role: "pm", name: "Stonecore - Robert", phone: "", email: "", address: "1 Agency St", agency: "Stonecore - Robert", description: "", createdAt: "2026-11-24" },
+    { role: "pm", name: "Harbour", phone: "0400777000", email: "", address: "2 Agency St", agency: "Harbour", description: "", createdAt: "2026-11-24" },
+    { role: "pm", name: "Casey Agent", phone: "0400777111", email: "casey@agency.com", address: "3 Agency St", agency: "Harbour Property", description: "", createdAt: "2026-11-24" },
+    { role: "tenant", name: "Sharon White", phone: "0411111330", email: "", address: "12 Burgundy Drive, Doncaster", description: "", createdAt: "2026-11-24" },
+  ];
+  const report = planContactCleanup({ directory: [blank, emailName, janeOther, helen, stewart, danka, fake, contest, matchedTest, aryan, sharon, listedStreet, sameEnding], people });
+  assert.equal(report.skipped.some((row) => row.reason === "blank"), true);
+  assert.equal(report.actions.some((action) => action.resourceName === "people/blank"), false);
+  const jane = report.actions.find((action) => action.resourceName === "people/email-name");
+  assert.equal(jane?.action, "merge");
+  assert.equal(jane?.after.givenName, "Jane");
+  assert.equal(jane?.after.familyName, "Gao");
+  assert.equal(jane?.after.labels.includes("ORO PMs"), true);
+  const janeBody = jane?.request?.body as { organizations?: { name: string; title: string }[]; phoneNumbers?: { value: string }[]; emailAddresses?: { value: string }[] };
+  assert.equal(janeBody.organizations?.[0]?.name, "Barry Plant Eastern Group");
+  assert.equal(janeBody.organizations?.[0]?.title, "Property Manager");
+  assert.equal(janeBody.phoneNumbers?.some((row) => row.value === "+61419476590"), true);
+  assert.equal(janeBody.emailAddresses?.some((row) => row.value === "jgao@barryplant.com.au"), true);
+  assert.equal(report.actions.filter((action) => action.resourceName === "people/email-name" || action.resourceName === "people/jane-gao").length, 1);
+  const helenFix = report.actions.find((action) => action.resourceName === "people/helen");
+  assert.equal(helenFix?.after.givenName, "Helen");
+  assert.equal(helenFix?.after.familyName, "12 King St");
+  assert.equal(helenFix?.after.labels.includes("ORO Owners"), true);
+  assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName === "Helen"), false);
+  assert.equal(report.actions.find((action) => action.resourceName === "people/stewart")?.after.labels.includes("ORO Trades & Suppliers"), true);
+  assert.equal(report.actions.find((action) => action.resourceName === "people/stewart")?.after.labels.includes("ORO Tenants"), false);
+  assert.equal(report.actions.find((action) => action.resourceName === "people/danka")?.after.labels.includes("ORO Owners"), true);
+  assert.equal(report.actions.some((action) => action.action === "delete" && action.resourceName === "people/fake"), true);
+  assert.equal(report.actions.some((action) => action.resourceName === "people/contest"), false);
+  assert.equal(report.actions.some((action) => action.action === "delete" && action.resourceName === "people/matched-test"), false);
+  assert.equal(report.actions.find((action) => action.resourceName === "people/aryan")?.after.givenName, "Aryan Mehan");
+  assert.equal(report.skipped.some((row) => row.name === "Stonecore - Robert"), true);
+  assert.equal(report.skipped.some((row) => row.name === "Harbour" && row.reason === "agency name"), true);
+  assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName === "Stonecore - Robert"), false);
+  assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName === "Harbour"), false);
+  const casey = report.actions.find((action) => action.action === "backfill" && action.after.givenName === "Casey");
+  assert.equal(casey?.after.familyName, "Agent");
+  assert.equal((casey?.request?.body as { organizations?: { title?: string }[] }).organizations?.[0]?.title, "Property Manager");
+  assert.equal(report.excludedByAddress >= 2, true);
+  assert.equal(report.actions.some((action) => action.resourceName === "people/sharon" || action.resourceName === "people/listed"), false);
+  assert.equal(JSON.stringify(report.excluded).includes("Burgundy"), false);
+  assert.equal(report.actions.some((action) => action.resourceName === "people/sam"), false);
+  assert.equal(report.untouched >= 1, true);
 });
