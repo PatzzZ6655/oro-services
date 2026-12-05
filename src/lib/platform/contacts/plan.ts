@@ -35,9 +35,14 @@ export function contactFamilyName(address: string): string {
   return normalisePropertyAddress(address);
 }
 
-/** One line, short enough for the company field. */
+/** One line, short enough for the company field. Screenshot boilerplate is not a company. */
 export function contactOrganization(description: string): string {
-  const line = description.replace(/[\u0000-\u001F]+/g, " ").replace(/\s+/g, " ").trim();
+  const line = description
+    .replace(/[\u0000-\u001F]+/g, " ")
+    .replace(/created by oro jobs from a screenshot\.?/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!line) return "";
   if (line.length <= 80) return line;
   const cut = line.slice(0, 80);
   const space = cut.lastIndexOf(" ");
