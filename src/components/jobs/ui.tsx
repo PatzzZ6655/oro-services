@@ -92,3 +92,6 @@ export function Spinner({ label }: { label: string }) {
 
 export const fieldClass =
   "min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black";
+
+/** Date and time fields. Safari gives them a wide intrinsic size, so they stay inside the card. */
+export const dateTimeFieldClass = `${fieldClass} block min-w-0 max-w-full box-border appearance-none text-left [-webkit-appearance:none]`;

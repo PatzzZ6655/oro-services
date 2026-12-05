@@ -1,6 +1,6 @@
 "use client";
 
-import { fieldClass } from "@/components/jobs/ui";
+import { dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { noteReminderId, noteReminderLimit, type NoteReminder } from "@/lib/jobs-app/note-reminders";
 
 export function NoteReminderFields({
@@ -31,7 +31,7 @@ export function NoteReminderFields({
               type="date"
               value={reminder.date}
               onChange={(event) => onChange(reminders.map((item) => (item.id === reminder.id ? { ...item, date: event.target.value } : item)))}
-              className={fieldClass}
+              className={dateTimeFieldClass}
             />
           </label>
           <label className="flex flex-col gap-1 text-sm">
@@ -40,7 +40,7 @@ export function NoteReminderFields({
               type="time"
               value={reminder.time}
               onChange={(event) => onChange(reminders.map((item) => (item.id === reminder.id ? { ...item, time: event.target.value } : item)))}
-              className={fieldClass}
+              className={dateTimeFieldClass}
             />
           </label>
           <button type="button" className="min-h-11 text-left text-sm underline" onClick={() => onChange(reminders.filter((item) => item.id !== reminder.id))}>

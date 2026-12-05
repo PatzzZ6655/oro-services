@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { downloadText } from "@/components/jobs/download";
-import { JobsButton } from "@/components/jobs/ui";
+import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
 import { StatusSmsChooser } from "@/components/sms/status-sms-chooser";
@@ -218,7 +218,7 @@ export function SmsPicker({
       {arrival ? (
         <label className="flex flex-col gap-2 text-base">
           Arrival time
-          <input type="time" value={arrival.time} onChange={(event) => arrival.onTime(event.target.value)} className="min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black" />
+          <input type="time" value={arrival.time} onChange={(event) => arrival.onTime(event.target.value)} className={dateTimeFieldClass} />
         </label>
       ) : null}
       {arrival && !scheduled ? (
@@ -243,11 +243,11 @@ export function SmsPicker({
         <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-2 text-base">
             Next visit date
-            <input type="date" value={nextVisit.date} onChange={(event) => nextVisit.onDate(event.target.value)} className="min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black" />
+            <input type="date" value={nextVisit.date} onChange={(event) => nextVisit.onDate(event.target.value)} className={dateTimeFieldClass} />
           </label>
           <label className="flex flex-col gap-2 text-base">
             Next visit time
-            <input type="time" value={nextVisit.time} onChange={(event) => nextVisit.onTime(event.target.value)} className="min-h-14 w-full rounded-2xl border border-black bg-white px-4 text-lg text-black" />
+            <input type="time" value={nextVisit.time} onChange={(event) => nextVisit.onTime(event.target.value)} className={dateTimeFieldClass} />
           </label>
         </div>
       ) : null}
