@@ -375,13 +375,27 @@ export async function runChaseNag(input: {
   return { sent, reason: "done" };
 }
 
+/** Forum topic for chase and key reminders. Unset or non-numeric leaves the message in the chat root. */
+export function jobsThreadId(raw = process.env.TELEGRAM_JOBS_THREAD_ID): number | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  return Number(trimmed);
+}
+
+/** Adds the Jobs topic to sendMessage only. Other methods, including callback answers, stay unchanged. */
+export function withJobsThread(method: string, body: unknown, threadId = jobsThreadId()): unknown {
+  if (method !== "sendMessage" || threadId === undefined) return body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  return { ...(body as Record<string, unknown>), message_thread_id: threadId };
+}
+
 export async function postTelegram(token: string, method: string, body: unknown, fetchImpl: typeof fetch): Promise<boolean> {
   if (!token.trim()) return false;
   try {
     const response = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withJobsThread(method, body)),
       signal: AbortSignal.timeout(15_000),
     });
     return response.ok;
