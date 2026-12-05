@@ -37,6 +37,7 @@ function asContacts(value: unknown): CleanupContact[] {
       emails: Array.isArray(row.emails) ? row.emails.filter((email) => typeof email === "string") : [],
       labels: Array.isArray(row.labels) ? row.labels.filter((label) => typeof label === "string") : [],
       groupIds: Array.isArray(row.groupIds) ? row.groupIds.filter((id) => typeof id === "string") : [],
+      note: typeof row.note === "string" ? row.note : "",
     }];
   });
 }
@@ -127,7 +128,7 @@ async function loadGoogleDirectory(): Promise<{ ok: true; directory: CleanupCont
     const connections: unknown[] = [];
     let page = "";
     do {
-      const url = `https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,memberships&pageSize=1000&sources=READ_SOURCE_TYPE_CONTACT${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`;
+      const url = `https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,biographies,memberships&pageSize=1000&sources=READ_SOURCE_TYPE_CONTACT${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`;
       const response = await fetch(url, { method: "GET", headers, cache: "no-store", signal: AbortSignal.timeout(20_000) });
       if (!response.ok) return { ok: false, message: "Google Contacts could not be read. Nothing was written." };
       const payload = (await response.json()) as { connections?: unknown[]; nextPageToken?: unknown };

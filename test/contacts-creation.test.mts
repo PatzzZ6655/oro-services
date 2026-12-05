@@ -309,7 +309,7 @@ test("named people, test markers, blank rows, and the address list stay within t
   assert.equal(helenFix?.after.labels.includes("ORO Owners"), true);
   assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName === "Helen"), false);
   assert.equal(report.actions.find((action) => action.resourceName === "people/stewart")?.after.labels.includes("ORO Trades & Suppliers"), true);
-  assert.equal(report.actions.find((action) => action.resourceName === "people/stewart")?.after.labels.includes("ORO Tenants"), false);
+  assert.equal(report.actions.find((action) => action.resourceName === "people/stewart")?.after.labels.includes("ORO Tenants"), true);
   assert.equal(report.actions.find((action) => action.resourceName === "people/danka")?.after.labels.includes("ORO Owners"), true);
   assert.equal(report.actions.some((action) => action.action === "delete" && action.resourceName === "people/fake"), true);
   assert.equal(report.actions.some((action) => action.resourceName === "people/contest"), false);
@@ -334,6 +334,9 @@ test("suffixes, agency names, label writes, boilerplate, and text phones stay co
   assert.deepEqual(pmIdentity("Optima - Faney"), { givenName: "Faney", familyName: "", organization: "Optima" });
   assert.equal(contactOrganization("Created by ORO Jobs from a screenshot. Leaking tap"), "Leaking tap");
   assert.equal(contactOrganization("Created by ORO Jobs from a screenshot"), "");
+  assert.equal(contactOrganization("Leaking tap - please verify"), "Leaking tap");
+  assert.equal(contactOrganization("Door seal - please check"), "Door seal");
+  assert.equal(contactOrganization("Hot water - please confirm."), "Hot water");
   const helen: CleanupContact = {
     resourceName: "people/helen-full",
     displayName: "Helen（干妈客户）",
@@ -379,7 +382,7 @@ test("suffixes, agency names, label writes, boilerplate, and text phones stay co
   assert.equal(report.actions.filter((action) => action.resourceName === "people/belinda").length, 1);
   assert.equal(belindaFix?.after.givenName, "Belinda");
   assert.equal(belindaFix?.after.familyName, "9 Whitehorse Rd, Box Hill");
-  assert.match(belindaFix?.request?.url ?? "", /updatePersonFields=names,organizations,phoneNumbers,emailAddresses,memberships/);
+  assert.match(belindaFix?.request?.url ?? "", /updatePersonFields=names,organizations,phoneNumbers,memberships/);
   const belindaBody = belindaFix?.request?.body as { names?: { givenName: string; familyName: string }[]; organizations?: { name: string }[]; phoneNumbers?: { value: string }[]; memberships?: unknown[] };
   assert.equal(belindaBody.names?.[0]?.familyName, "9 Whitehorse Rd, Box Hill");
   assert.equal(belindaBody.organizations?.[0]?.name, "Door");
@@ -401,4 +404,49 @@ test("suffixes, agency names, label writes, boilerplate, and text phones stay co
   const bodies = JSON.stringify(report.actions.map((action) => action.request?.body));
   assert.equal(bodies.includes("your own number"), false);
   assert.equal(bodies.includes("你的手机号"), false);
+});
+
+test("Stewart keeps the tenant format and both labels, and please-verify tails leave the company", () => {
+  const stewart: CleanupContact = {
+    resourceName: "people/stewart-jesmond",
+    displayName: "Stewart (Window Door)",
+    givenName: "Stewart (Window Door)",
+    familyName: "",
+    organization: "Replace seals - please verify",
+    phones: ["0400001002"],
+    emails: [],
+    labels: ["ORO Tenants"],
+    note: "Has a dog.",
+  };
+  const residue: CleanupContact = {
+    resourceName: "people/residue",
+    displayName: "Pat Tenant",
+    givenName: "Pat Tenant",
+    familyName: "8 Hill St, Melbourne",
+    organization: "Leaking tap - please verify",
+    phones: ["0400555222"],
+    emails: [],
+    labels: ["ORO Tenants"],
+  };
+  const people: CleanupPerson[] = [
+    { role: "tenant", name: "Stewart (Window Door)", phone: "0400001002", email: "", address: "63 Jesmond Rd, Croydon VIC 3136", description: "Replace seals - please verify", createdAt: "2026-01-01" },
+    { role: "tenant", name: "Pat Tenant", phone: "0400555222", email: "", address: "8 Hill St, Melbourne VIC 3000", description: "Leaking tap - please verify", createdAt: "2026-01-01" },
+  ];
+  const report = planContactCleanup({ directory: [stewart, residue], people });
+  const stewartFix = report.actions.find((action) => action.resourceName === "people/stewart-jesmond");
+  assert.equal(report.actions.filter((action) => action.resourceName === "people/stewart-jesmond").length, 1);
+  assert.equal(stewartFix?.after.givenName, "Stewart");
+  assert.equal(stewartFix?.after.familyName, "63 Jesmond Rd, Croydon");
+  assert.equal(stewartFix?.after.labels.includes("ORO Tenants"), true);
+  assert.equal(stewartFix?.after.labels.includes("ORO Trades & Suppliers"), true);
+  const body = stewartFix?.request?.body as { names?: { givenName: string; familyName: string }[]; organizations?: { name: string }[]; biographies?: { value: string }[]; memberships?: { contactGroupMembership: { contactGroupResourceName: string } }[] };
+  assert.equal(body.names?.[0]?.givenName, "Stewart");
+  assert.equal(body.names?.[0]?.familyName, "63 Jesmond Rd, Croydon");
+  assert.equal(body.organizations?.[0]?.name, "Replace seals");
+  assert.equal(body.biographies?.[0]?.value, "Has a dog.\nWindow & door repairs");
+  assert.equal(body.memberships?.some((row) => row.contactGroupMembership.contactGroupResourceName.includes("ORO%20Tenants")), true);
+  assert.equal(body.memberships?.some((row) => row.contactGroupMembership.contactGroupResourceName.includes("ORO%20Trades")), true);
+  const residueFix = report.actions.find((action) => action.resourceName === "people/residue");
+  assert.equal((residueFix?.request?.body as { organizations?: { name: string }[] }).organizations?.[0]?.name, "Leaking tap");
+  assert.equal(JSON.stringify(residueFix?.request?.body).includes("please verify"), false);
 });
