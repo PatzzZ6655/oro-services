@@ -1,5 +1,7 @@
 import { Suspense } from "react";
 import { requireUser } from "@/lib/auth/current";
+import { staffRole } from "@/lib/auth/session";
+import { statusEditEnabled } from "@/lib/job-status/edit";
 import { melbourneToday } from "@/lib/appointments";
 import { PlatformJobsBoard } from "@/components/internal/platform-jobs-board";
 import { loadCachedBoard } from "@/lib/platform-jobs/live";
@@ -63,6 +65,7 @@ async function Board() {
       note={load.status === "ready" ? boardNote(load) : ""}
       problem={boardProblem(load)}
       storageNote={stored.note}
+      statusEdit={statusEditEnabled() && staffRole(user.email) === "owner"}
     />
   );
 }

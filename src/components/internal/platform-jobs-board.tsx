@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Key, X } from "lucide-react";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { JobShadowEdit } from "@/components/platform/job-edit";
+import { StatusEditor } from "@/components/platform/status-edit";
 import { followUpStatus } from "@/lib/platform-jobs/follow-up";
 import { hiddenName, hiddenPhone, savedPanelFields, type JobFields } from "@/lib/platform/jobs/edit";
 import {
@@ -59,6 +60,7 @@ export function PlatformJobsBoard({
   note = "",
   problem = "",
   storageNote = "",
+  statusEdit = false,
 }: {
   email: string;
   name: string;
@@ -67,14 +69,17 @@ export function PlatformJobsBoard({
   note?: string;
   problem?: string;
   storageNote?: string;
+  statusEdit?: boolean;
 }) {
   const [chips, setChips] = useState<JobChip[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [savedPanels, setSavedPanels] = useState<Record<string, ReturnType<typeof savedPanelFields>>>({});
+  const [statuses, setStatuses] = useState<Record<string, string>>({});
   const closeRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
-  const visible = filterJobs(jobs, chips, today);
-  const selectedBase = jobs.find((job) => job.id === selectedId) ?? null;
+  const listed = jobs.map((job) => (statuses[job.id] ? { ...job, notionStatus: statuses[job.id] } : job));
+  const visible = filterJobs(listed, chips, today);
+  const selectedBase = listed.find((job) => job.id === selectedId) ?? null;
   const selected = selectedBase && savedPanels[selectedBase.id] ? { ...selectedBase, ...savedPanels[selectedBase.id] } : selectedBase;
 
   useEffect(() => {
@@ -126,7 +131,7 @@ export function PlatformJobsBoard({
       </header>
 
       <div className="shrink-0 border-b border-amber-300 bg-amber-100 px-4 py-2 text-sm text-amber-950">
-        <strong>平台底账。</strong> Edits are saved on the test database. Notion is only imported, and it is not written. {storageNote}
+        <strong>平台底账。</strong> {statusEdit ? "Status changes are written to Notion, then saved on the test database." : "Edits are saved on the test database. Notion is only imported, and it is not written."} {storageNote}
       </div>
 
       <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-4">
@@ -223,14 +228,14 @@ export function PlatformJobsBoard({
               </thead>
               <tbody>
                 {visible.map((job) => (
-                  <JobRow key={job.id} job={job} today={today} open={job.id === selectedId} onOpen={() => openJob(job.id)} />
+                  <JobRow key={job.id} job={job} today={today} open={job.id === selectedId} statusEdit={statusEdit} onOpen={() => openJob(job.id)} />
                 ))}
               </tbody>
             </table>
             <ul className="grid gap-3 sm:hidden">
               {visible.map((job) => (
                 <li key={job.id}>
-                  <JobCard job={job} today={today} open={job.id === selectedId} onOpen={() => openJob(job.id)} />
+                  <JobCard job={job} today={today} open={job.id === selectedId} statusEdit={statusEdit} onOpen={() => openJob(job.id)} />
                 </li>
               ))}
             </ul>
@@ -252,6 +257,8 @@ export function PlatformJobsBoard({
               today={today}
               titleId={titleId}
               closeRef={closeRef}
+              statusEdit={statusEdit}
+              onStatus={(label) => setStatuses((current) => ({ ...current, [selected.id]: label }))}
               onClose={closeJob}
               onSaved={(fields) => {
                 if (!selected.id) return;
@@ -271,7 +278,7 @@ function rowSurface(job: SampleJob, open: boolean): string {
   return "bg-white group-hover:bg-slate-50";
 }
 
-function JobRow({ job, today, open, onOpen }: { job: SampleJob; today: string; open: boolean; onOpen: () => void }) {
+function JobRow({ job, today, open, statusEdit, onOpen }: { job: SampleJob; today: string; open: boolean; statusEdit: boolean; onOpen: () => void }) {
   const surface = rowSurface(job, open);
   const cell = `border-b border-slate-200 px-3 py-3 align-top ${surface}`;
   return (
@@ -317,6 +324,7 @@ function JobRow({ job, today, open, onOpen }: { job: SampleJob; today: string; o
             {job.needsFollowUp ? <FollowBadge /> : null}
           </span>
           <span className="mt-1 block text-[11px] leading-4 text-slate-500">{job.notionStatus}</span>
+          {statusEdit ? <span className="mt-1 block text-[11px] font-semibold text-brand-navy underline">Change status</span> : null}
         </button>
       </td>
       <td className={`${cell} text-sm`}>
@@ -335,7 +343,7 @@ function JobRow({ job, today, open, onOpen }: { job: SampleJob; today: string; o
   );
 }
 
-function JobCard({ job, today, open, onOpen }: { job: SampleJob; today: string; open: boolean; onOpen: () => void }) {
+function JobCard({ job, today, open, statusEdit, onOpen }: { job: SampleJob; today: string; open: boolean; statusEdit: boolean; onOpen: () => void }) {
   const overdue = job.scan === "overdue";
   return (
     <article className={`relative overflow-hidden rounded-2xl border shadow-sm ${overdue ? "border-rose-200 bg-rose-50" : "border-slate-200 bg-white"} ${open ? "ring-2 ring-brand-navy" : ""}`}>
@@ -379,7 +387,7 @@ function JobCard({ job, today, open, onOpen }: { job: SampleJob; today: string; 
             </dd>
           </div>
         </dl>
-        <p className="text-xs text-slate-500">{job.notionStatus}</p>
+        <p className="text-xs text-slate-500">{job.notionStatus}{statusEdit ? " · Change status" : ""}</p>
         <button
           type="button"
           id={`details-card-${job.id}`}
@@ -493,6 +501,8 @@ function JobPanel({
   today,
   titleId,
   closeRef,
+  statusEdit,
+  onStatus,
   onClose,
   onSaved,
 }: {
@@ -500,6 +510,8 @@ function JobPanel({
   today: string;
   titleId: string;
   closeRef: RefObject<HTMLButtonElement | null>;
+  statusEdit: boolean;
+  onStatus: (label: string) => void;
   onSaved: (fields: JobFields) => void;
   onClose: () => void;
 }) {
@@ -548,6 +560,16 @@ function JobPanel({
         <Section title="Job">
           {job.needsFollowUp ? <FollowBadge /> : null}
           <Field label="Status in the workflow" value={job.notionStatus} />
+          {statusEdit ? (
+            <StatusEditor
+              key={`${job.id}:${job.notionStatus}`}
+              jobId={job.id}
+              business={job.business}
+              status={job.notionStatus}
+              phone={job.tenantPhone}
+              onSaved={onStatus}
+            />
+          ) : null}
           <Field label="Shown as" value={scanLabels[job.scan]} />
           <Field label="Priority" value={job.priority || "—"} />
           <Field label="Rework" value={job.rework ? "Yes" : "No"} />
