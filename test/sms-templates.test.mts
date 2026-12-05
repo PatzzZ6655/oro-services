@@ -45,7 +45,7 @@ test("the ten templates keep Pat's English and drop empty brackets", () => {
   );
   assert.equal(
     text("follow-up"),
-    "Hi Test Tenant, Pat from Emoro Building again. Just following up on the repair at 12 Test Street. Sorry if I've called a few times. When's a good time to come by? Thanks!",
+    "Hi Test Tenant, Pat from Emoro Building again. Just following up on the repair at 12 Test Street. When's a good time to come by? Thanks!",
   );
   assert.equal(
     text("confirm"),

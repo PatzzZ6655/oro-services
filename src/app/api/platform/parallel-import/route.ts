@@ -9,6 +9,8 @@ import { importUneditedJobs, loadEditedJobs } from "@/lib/platform/jobs/shadow-r
 import { applyPlatformMigrations } from "@/lib/platform/parallel/migrate";
 import { importWindow, melbourneHour, parallelSummary, scheduleCopyCheck } from "@/lib/platform/parallel/report";
 import { recentInvoiceNote } from "@/lib/platform/invoices/recent-live";
+import { postTelegram } from "@/lib/job-status/chase";
+import { runReminderCheck } from "@/lib/job-status/reminders";
 import { nagFollowAlerts } from "@/lib/platform/feedback/telegram-live";
 
 export const maxDuration = 60;
@@ -45,6 +47,15 @@ export async function GET(request: Request): Promise<Response> {
       await nagFollowAlerts(query, branch);
     } catch {
       console.info("Telegram nag did not finish.");
+    }
+    try {
+      await runReminderCheck({
+        env: process.env,
+        query,
+        send: (method, body) => postTelegram(process.env.TELEGRAM_BOT_TOKEN ?? "", method, body, fetch),
+      });
+    } catch {
+      // A chase reminder must not fail the import.
     }
     if (report) {
       const edited = await loadEditedJobs(query);

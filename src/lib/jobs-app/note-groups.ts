@@ -1,3 +1,4 @@
+import { contactingTenantStatusOrder } from "@/lib/job-status/map";
 import type { Business } from "@/lib/jobs-app/types";
 
 /** The four choices on the note page. They follow the Slack job channels. */
@@ -16,14 +17,7 @@ export type NoteJob = {
   customer: string;
 };
 
-/** Approved order for Contacting Tenant. Any other Contacting* status follows these. */
-export const contactingTenantStatusOrder = [
-  "Contacting Tenant 0",
-  "Contacting Tenant 1",
-  "Contacting Tenant 2",
-  "Contacting Tenant 3 Cc PM",
-  "Contacting Tenant (Waiting)",
-] as const;
+export { contactingTenantStatusOrder };
 
 /** Digest groups for the active-job list, in the approved order. */
 export const activeJobGroupSpecs = [

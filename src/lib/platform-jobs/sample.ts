@@ -92,10 +92,18 @@ export type SampleJob = {
   tenantPhone: string;
   tenantEmail: string;
   notionStatus: string;
+  /** Separate from status. A finished job can still carry this flag. */
+  needsFollowUp?: boolean;
   scan: ScanStatus;
   scheduledOn: string;
   scheduledStart?: string;
   scheduledEnd?: string;
+  keyCollectDate?: string;
+  keyCollectTime?: string;
+  keyReturnDate?: string;
+  keyReturnTime?: string;
+  waitingDate?: string;
+  waitingTime?: string;
   calendarEventId?: string;
   emailThreadId?: string;
   propertyId?: string;
@@ -112,7 +120,6 @@ export type SampleJob = {
   keyPickupOn: string;
   keysReturned: boolean;
   keysReturnedOn: string;
-  needsFollowUp?: boolean;
   keyEmailStatus: string;
   neighbourName: string;
   neighbourContacted: string;

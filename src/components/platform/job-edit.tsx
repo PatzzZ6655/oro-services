@@ -14,6 +14,12 @@ function fieldsOf(job: SampleJob): JobFields {
     tenantPhone: job.tenantPhone,
     tenantEmail: job.tenantEmail,
     amount,
+    keyCollectDate: job.keyCollectDate || "",
+    keyCollectTime: job.keyCollectTime || "",
+    keyReturnDate: job.keyReturnDate || "",
+    keyReturnTime: job.keyReturnTime || "",
+    waitingDate: job.waitingDate || "",
+    waitingTime: job.waitingTime || "",
   });
 }
 
@@ -38,6 +44,12 @@ export function JobShadowEdit({ job }: { job: SampleJob }) {
     tenantPhone: job.tenantPhone,
     tenantEmail: job.tenantEmail,
     amount: original.amount,
+    keyCollectDate: job.keyCollectDate || "",
+    keyCollectTime: job.keyCollectTime || "",
+    keyReturnDate: job.keyReturnDate || "",
+    keyReturnTime: job.keyReturnTime || "",
+    waitingDate: job.waitingDate || "",
+    waitingTime: job.waitingTime || "",
   }, fields);
   const shownLabel: Record<string, string> = {
     status: "状态 Status",
@@ -47,6 +59,12 @@ export function JobShadowEdit({ job }: { job: SampleJob }) {
     tenantPhone: "电话 Phone",
     tenantEmail: "邮箱 Email",
     amount: "金额 Amount ex GST",
+    keyCollectDate: "收钥匙日期 Key collect date",
+    keyCollectTime: "收钥匙时间 Key collect time",
+    keyReturnDate: "还钥匙日期 Key return date",
+    keyReturnTime: "还钥匙时间 Key return time",
+    waitingDate: "等待跟进日期 Waiting date",
+    waitingTime: "等待跟进时间 Waiting time",
   };
   const diff = compareNotion
     ? changes.map((change) => {
@@ -102,6 +120,18 @@ export function JobShadowEdit({ job }: { job: SampleJob }) {
       <input id="job-status" value={fields.status} onChange={(event) => set("status", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-booked">预约时间 Booked time</label>
       <input id="job-booked" value={fields.booked} onChange={(event) => set("booked", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-collect-date">收钥匙日期 Key collect date</label>
+      <input id="job-collect-date" type="date" value={fields.keyCollectDate} onChange={(event) => set("keyCollectDate", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-collect-time">收钥匙时间 Key collect time</label>
+      <input id="job-collect-time" type="time" value={fields.keyCollectTime} onChange={(event) => set("keyCollectTime", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-return-date">还钥匙日期 Key return date</label>
+      <input id="job-return-date" type="date" value={fields.keyReturnDate} onChange={(event) => set("keyReturnDate", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-return-time">还钥匙时间 Key return time</label>
+      <input id="job-return-time" type="time" value={fields.keyReturnTime} onChange={(event) => set("keyReturnTime", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-wait-date">等待跟进日期 Waiting date</label>
+      <input id="job-wait-date" type="date" value={fields.waitingDate} onChange={(event) => set("waitingDate", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-wait-time">等待跟进时间 Waiting time</label>
+      <input id="job-wait-time" type="time" value={fields.waitingTime} onChange={(event) => set("waitingTime", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-description">说明 Description</label>
       <textarea id="job-description" value={fields.description} onChange={(event) => set("description", event.target.value)} className="mt-1 min-h-24 w-full rounded-md border border-slate-300 px-3 py-2" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-tenant">租客 Tenant</label>

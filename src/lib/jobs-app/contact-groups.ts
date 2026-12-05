@@ -1,3 +1,4 @@
+import { contactingTenantStatusOrder } from "@/lib/job-status/map";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 
 /** Live Contacts Select options. An empty Select is a tenant. */
@@ -72,9 +73,9 @@ export function guidedNext(status: string, vacant: boolean): { text: string; nex
     return { text: "This property is vacant. Arrange the key pickup, then the neighbours. Do not text a tenant or owner.", nextStatus: "" };
   }
   const next: Record<string, { text: string; nextStatus: string }> = {
-    "Contacting Tenant 0": { text: "Text the tenants to arrange access.", nextStatus: "Contacting Tenant 1" },
-    "Contacting Tenant 1": { text: "Follow up with the tenants if they have not replied.", nextStatus: "Contacting Tenant 2" },
-    "Contacting Tenant 2": { text: "One more try, then the property manager is copied by email.", nextStatus: "Contacting Tenant 3 Cc PM" },
+    [contactingTenantStatusOrder[0]]: { text: "Text the tenants to arrange access.", nextStatus: contactingTenantStatusOrder[1] },
+    [contactingTenantStatusOrder[1]]: { text: "Follow up with the tenants if they have not replied.", nextStatus: contactingTenantStatusOrder[2] },
+    [contactingTenantStatusOrder[2]]: { text: "One more try, then the property manager is copied by email.", nextStatus: contactingTenantStatusOrder[3] },
   };
   return next[status] ?? { text: "Use the group that matches this visit. Neighbours stay in their own thread.", nextStatus: "" };
 }

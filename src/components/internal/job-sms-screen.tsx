@@ -93,7 +93,7 @@ export function JobSmsScreen({ initialJob = null, initialNote = "" }: { initialJ
           </p>
           {picked.vacant ? <p className="mt-1 text-sm font-semibold text-slate-800">Vacant, collect keys</p> : null}
           <div className="mt-4">
-            <StatusSmsChooser key={picked.id} job={smsPickToChooser(picked)} />
+            <StatusSmsChooser key={picked.id} job={{ ...smsPickToChooser(picked), jobId: picked.id }} />
           </div>
         </section>
       ) : null}

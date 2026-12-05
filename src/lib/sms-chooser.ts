@@ -1,4 +1,5 @@
 export type SmsChooserFields = {
+  jobId?: string;
   status: string;
   vacant: boolean;
   name: string;

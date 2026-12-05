@@ -15,6 +15,9 @@ const files = [
   "014_platform_parallel_reports.sql",
   "015_platform_feedback.sql",
   "016_platform_follow_up.sql",
+  "017_platform_job_status.sql",
+  "018_platform_key_flow.sql",
+  "019_platform_job_times.sql",
 ];
 
 /** Additive platform migrations. Refuses any branch except the test branch. */

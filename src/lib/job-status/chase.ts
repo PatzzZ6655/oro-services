@@ -1,0 +1,386 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Query } from "@/lib/jobs/queries";
+import { tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
+import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
+
+/** How long a chase waits with no status change before the reminder. */
+export const chaseWaitMs = 24 * 60 * 60 * 1000;
+
+export const testChasePhone = "0430016655";
+
+export const alertSkippedLog = "Telegram alert skipped: bot token or chat id is not set.";
+
+/** A Telegram link stays valid for two hours. */
+export const chasePageTtlMs = 2 * 60 * 60 * 1000;
+
+export type ChaseStep = 1 | 2 | 3;
+
+/** Chase and key reminders. Feedback alerts stay on TELEGRAM_ALERTS_ENABLED and do not turn this on. */
+export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string } = {}): boolean {
+  return (env as { CHASE_REMINDERS_ENABLED?: string }).CHASE_REMINDERS_ENABLED === "1";
+}
+
+export function chaseNextStatus(step: ChaseStep): string {
+  if (step === 1) return contactingTenantStatusOrder[1];
+  if (step === 2) return contactingTenantStatusOrder[2];
+  return contactingTenantStatusOrder[3];
+}
+
+export function chaseSmsKind(templateId: string): ChaseStep | null {
+  if (templateId === "first-visit") return 1;
+  if (templateId === "follow-up") return 2;
+  return null;
+}
+
+export function melbourneHour(now = new Date()): number {
+  return Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hourCycle: "h23" }).format(now));
+}
+
+/** Reminders only run from 08:00 through 20:59 Melbourne. */
+export function chaseWindow(now = new Date()): boolean {
+  const hour = melbourneHour(now);
+  return hour >= 8 && hour < 21;
+}
+
+export function chaseDue(recordedAt: string, statusNow: string, snapshot: string, now = new Date()): boolean {
+  if (statusNow.trim() !== snapshot.trim()) return false;
+  const then = Date.parse(recordedAt);
+  if (!Number.isFinite(then)) return false;
+  return now.getTime() - then >= chaseWaitMs && chaseWindow(now);
+}
+
+export function chase2Sms(input: { name: string; brand: string; address: string }): string {
+  return tenantChaseSms(2, input);
+}
+
+export function chase3Draft(input: { name: string; brand: string; address: string; subject: string; threadId: string; pmEmail: string }): {
+  subject: string;
+  inReplyTo: string;
+  references: string;
+  cc: string;
+  body: string;
+  sends: false;
+} {
+  const draft = tenantChaseEmail(input);
+  return { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, body: draft.body, sends: false };
+}
+
+export function shadowCalendar(input: { address: string; start: string }): { title: string; start: string; created: false } {
+  return { title: `${input.address.trim()}_Schedule Created`, start: input.start, created: false };
+}
+
+export function newChaseId(): string {
+  return randomBytes(8).toString("hex");
+}
+
+function sign(id: string, secret: string): string {
+  return createHmac("sha256", secret).update(id).digest("hex").slice(0, 16);
+}
+
+export function signedCallback(prefix: string, id: string, secret: string): string {
+  return `${prefix}.${id}${sign(id, secret)}`;
+}
+
+export function readSignedCallback(value: string, secret: string, prefixes: readonly string[]): { prefix: string; id: string } | null {
+  const match = /^([a-z]{2})\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
+  if (!match || secret.trim().length < 16 || !prefixes.includes(match[1]!)) return null;
+  const id = match[2]!;
+  const given = Buffer.from(match[3]!);
+  const expected = Buffer.from(sign(id, secret));
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  return { prefix: match[1]!, id };
+}
+
+export function chaseCallback(kind: "book" | "next", id: string, secret: string): string {
+  return signedCallback(kind === "book" ? "cb" : "cn", id, secret);
+}
+
+export function readChaseCallback(value: string, secret: string): { kind: "book" | "next"; id: string } | null {
+  const match = /^(cb|cn)\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
+  if (!match || secret.trim().length < 16) return null;
+  const id = match[2]!;
+  const given = Buffer.from(match[3]!);
+  const expected = Buffer.from(sign(id, secret));
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  return { kind: match[1] === "cb" ? "book" : "next", id };
+}
+
+export function bookToken(jobId: string, secret: string, expiresAt: number): string {
+  const body = Buffer.from(JSON.stringify({ j: jobId, e: expiresAt }), "utf8").toString("base64url");
+  const sig = createHmac("sha256", secret).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+export function readBookToken(token: string, secret: string, now = Date.now()): { jobId: string } | null {
+  const [body, sig] = token.split(".");
+  if (!body || !sig || secret.trim().length < 16) return null;
+  const expected = createHmac("sha256", secret).update(body).digest("base64url");
+  const left = Buffer.from(sig);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { j?: unknown; e?: unknown };
+    if (typeof parsed.j !== "string" || typeof parsed.e !== "number" || parsed.e < now) return null;
+    return { jobId: parsed.j };
+  } catch {
+    return null;
+  }
+}
+
+export type ChasePageKind = "book" | "next" | "landlord" | "when" | "draft" | "wait";
+
+export type ChasePage = { jobId: string; chaseId: string; kind: ChasePageKind; step: ChaseStep; reschedule?: boolean };
+
+export function chasePageToken(page: ChasePage, secret: string, expiresAt: number): string {
+  const body = Buffer.from(JSON.stringify({ j: page.jobId, c: page.chaseId, k: page.kind, s: page.step, e: expiresAt, r: page.reschedule ? 1 : 0 }), "utf8").toString("base64url");
+  const sig = createHmac("sha256", secret).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+export function readChasePageToken(token: string, secret: string, now = Date.now()): ChasePage | null {
+  const [body, sig] = token.split(".");
+  if (!body || !sig || secret.trim().length < 16) return null;
+  const expected = createHmac("sha256", secret).update(body).digest("base64url");
+  const left = Buffer.from(sig);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { j?: unknown; c?: unknown; k?: unknown; s?: unknown; e?: unknown; r?: unknown };
+    const step = parsed.s === 1 || parsed.s === 2 || parsed.s === 3 ? parsed.s : 0;
+    const kind = parsed.k === "book" || parsed.k === "next" || parsed.k === "landlord" || parsed.k === "when" || parsed.k === "draft" || parsed.k === "wait" ? parsed.k : "";
+    if (typeof parsed.j !== "string" || typeof parsed.c !== "string" || !kind || !step || typeof parsed.e !== "number" || parsed.e < now) return null;
+    return { jobId: parsed.j, chaseId: parsed.c, kind, step, reschedule: parsed.r === 1 };
+  } catch {
+    return null;
+  }
+}
+
+export function webhookAuthorized(header: string | null, secret: string): boolean {
+  const expected = secret.trim();
+  const given = (header ?? "").trim();
+  if (expected.length < 16 || given.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+
+export function chaseReminderText(input: { step: number; address: string; tenantName: string; phone: string }): string {
+  return [
+    `联系租客 · 第 ${input.step} 次还没回`,
+    input.address.trim() || "（没有地址）",
+    `租客：${input.tenantName.trim() || "（没有名字）"}`,
+    `电话：${input.phone.trim() || "（没有电话）"}`,
+  ].join("\n");
+}
+
+export function chaseKeyboard(id: string, secret: string): { inline_keyboard: { text: string; callback_data: string }[][] } {
+  return {
+    inline_keyboard: [[
+      { text: "已回复，约时间", callback_data: chaseCallback("book", id, secret) },
+      { text: "还没回", callback_data: chaseCallback("next", id, secret) },
+    ], [
+      { text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) },
+    ]],
+  };
+}
+
+export type ChaseContact = {
+  jobId: string;
+  step: number;
+  statusSnapshot: string;
+  phone: string;
+  tenantName: string;
+  address: string;
+  brand: string;
+  pmEmail: string;
+  threadId: string;
+  subject: string;
+};
+
+export function confirmBooking(input: { address: string; start: string }): {
+  status: string;
+  calendar: { title: string; start: string; created: false };
+  stopped: true;
+  writesNotion: false;
+  sends: false;
+} {
+  return {
+    status: bookedStatus,
+    calendar: shadowCalendar(input),
+    stopped: true,
+    writesNotion: false,
+    sends: false,
+  };
+}
+
+export function nextStepView(input: ChaseContact): 
+  | { kind: "sms"; step: 2; text: string; nextStatus: string; sends: false }
+  | { kind: "email"; step: 3; nextStatus: string; draft: ReturnType<typeof chase3Draft> } {
+  if (input.step <= 1) {
+    return { kind: "sms", step: 2, text: chase2Sms({ name: input.tenantName, brand: input.brand, address: input.address }), nextStatus: chaseNextStatus(2), sends: false };
+  }
+  return {
+    kind: "email",
+    step: 3,
+    nextStatus: chaseNextStatus(3),
+    draft: chase3Draft({ name: input.tenantName, brand: input.brand, address: input.address, subject: input.subject, threadId: input.threadId, pmEmail: input.pmEmail }),
+  };
+}
+
+export function insertChase(input: {
+  id?: string;
+  jobId: string;
+  step: 1 | 2;
+  status: string;
+  phone: string;
+  tenantName: string;
+  address: string;
+  brand: string;
+  pmEmail?: string;
+  threadId?: string;
+  subject?: string;
+}): { text: string; params: unknown[]; id: string; nextStatus: string; sends: false } {
+  const id = input.id ?? newChaseId();
+  const nextStatus = chaseNextStatus(input.step);
+  return {
+    id,
+    nextStatus,
+    sends: false,
+    text: `INSERT INTO platform.tenant_chases
+      (id, job_id, step, status_snapshot, next_status, phone, tenant_name, address, brand, pm_email, thread_id, subject, intended_status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $5)`,
+    params: [
+      id,
+      input.jobId,
+      input.step,
+      input.status,
+      nextStatus,
+      input.phone,
+      input.tenantName,
+      input.address,
+      input.brand,
+      input.pmEmail ?? "",
+      input.threadId ?? "",
+      input.subject ?? "",
+    ],
+  };
+}
+
+type CallbackQuery = {
+  id?: unknown;
+  data?: unknown;
+  message?: { message_id?: unknown; text?: unknown; chat?: { id?: unknown } };
+};
+
+export async function applyChaseCallback(input: {
+  update: unknown;
+  secret: string;
+  expectedChatId: string;
+  origin: string;
+  now?: number;
+  lookup: (id: string) => Promise<ChaseContact | null>;
+  send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+}): Promise<"ignored" | "chat" | "unknown" | "book" | "next"> {
+  const query = input.update && typeof input.update === "object" ? (input.update as { callback_query?: CallbackQuery }).callback_query : undefined;
+  const data = query && typeof query.data === "string" ? query.data : "";
+  const parsed = readChaseCallback(data, input.secret);
+  if (!parsed || !query || typeof query.id !== "string") return "ignored";
+  const chat = query.message?.chat?.id;
+  const chatId = typeof chat === "number" || typeof chat === "string" ? String(chat) : "";
+  if (!input.expectedChatId || chatId !== input.expectedChatId) {
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "未授权" });
+    return "chat";
+  }
+  const chase = await input.lookup(parsed.id);
+  if (!chase) {
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "找不到这条跟进" });
+    return "unknown";
+  }
+  const page = chasePageToken(
+    { jobId: chase.jobId, chaseId: parsed.id, kind: parsed.kind, step: chase.step === 2 ? 2 : chase.step === 3 ? 3 : 1 },
+    input.secret,
+    (input.now ?? Date.now()) + chasePageTtlMs,
+  );
+  const path = parsed.kind === "book" ? "book" : "next";
+  const url = `${input.origin.replace(/\/$/, "")}/chase/${path}/${page}`;
+  await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
+  await input.send("sendMessage", {
+    chat_id: input.expectedChatId,
+    text: url,
+    reply_markup: { inline_keyboard: [[{ text: parsed.kind === "book" ? "已回复，约时间" : "还没回", url }]] },
+  });
+  return parsed.kind;
+}
+
+function asIso(value: string | Date | null | undefined): string {
+  if (!value) return "";
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}
+
+export async function runChaseNag(input: {
+  env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
+  now?: Date;
+  origin?: string;
+  query: Query;
+  send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+}): Promise<{ sent: number; reason: string }> {
+  const env = input.env as { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
+  if (!chaseEnabled(env)) return { sent: 0, reason: "disabled" };
+  const now = input.now ?? new Date();
+  if (!chaseWindow(now)) return { sent: 0, reason: "quiet" };
+  const token = env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+  const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+  const secret = env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
+  if (!token || !chatId) {
+    console.info(alertSkippedLog);
+    return { sent: 0, reason: "unconfigured" };
+  }
+  if (secret.length < 16) return { sent: 0, reason: "secret" };
+  const rows = await input.query<{
+    id: string;
+    step: number;
+    status_snapshot: string;
+    recorded_at: string | Date;
+    phone: string | null;
+    tenant_name: string | null;
+    address: string | null;
+    reminded_at: string | Date | null;
+    status_now: string | null;
+    reminder_paused_at: string | Date | null;
+  }>(
+    `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at,
+            j.status_raw AS status_now, j.reminder_paused_at
+     FROM platform.tenant_chases c
+     LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
+     WHERE c.stopped_at IS NULL AND j.reminder_paused_at IS NULL`,
+  );
+  let sent = 0;
+  for (const row of rows) {
+    if (row.reminder_paused_at) continue;
+    const statusNow = (row.status_now ?? "").trim();
+    const recordedAt = asIso(row.recorded_at);
+    const remindedAt = asIso(row.reminded_at);
+    if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now)) continue;
+    if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now)) continue;
+    const text = chaseReminderText({ step: row.step, address: row.address ?? "", tenantName: row.tenant_name ?? "", phone: row.phone ?? "" });
+    const delivered = await input.send("sendMessage", { chat_id: chatId, text, reply_markup: chaseKeyboard(row.id, secret) });
+    if (!delivered) continue;
+    await input.query(`UPDATE platform.tenant_chases SET reminded_at = now() WHERE id = $1`, [row.id]);
+    sent += 1;
+  }
+  return { sent, reason: "done" };
+}
+
+export async function postTelegram(token: string, method: string, body: unknown, fetchImpl: typeof fetch): Promise<boolean> {
+  if (!token.trim()) return false;
+  try {
+    const response = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}

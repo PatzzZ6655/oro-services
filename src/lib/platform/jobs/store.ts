@@ -54,7 +54,36 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     if (!imported.ok) return { jobs: [...jobs], note: imported.reason };
     const stored = await loadEditedJobs(opened.query);
     const flags = await loadFollowFlags(opened.query);
-    return { jobs: applyFollowFlags(applyStoredJobs(jobs, stored), flags), note: `The test database is connected. ${imported.reason}` };
+    const times = await opened.query<{
+      id: string;
+      key_collect_date: string | null;
+      key_collect_time: string | null;
+      key_return_date: string | null;
+      key_return_time: string | null;
+      waiting_follow_date: string | null;
+      waiting_follow_time: string | null;
+    }>(
+      `SELECT notion_id AS id, key_collect_date, key_collect_time, key_return_date, key_return_time, waiting_follow_date, waiting_follow_time
+       FROM platform.jobs`,
+    ).catch(() => []);
+    const clocks = new Map(times.map((row) => [row.id, row]));
+    return {
+      jobs: applyFollowFlags(applyStoredJobs(jobs, stored), flags).map((job) => {
+        const clock = clocks.get(job.id);
+        return clock
+          ? {
+            ...job,
+            keyCollectDate: clock.key_collect_date ?? "",
+            keyCollectTime: clock.key_collect_time ?? "",
+            keyReturnDate: clock.key_return_date ?? "",
+            keyReturnTime: clock.key_return_time ?? "",
+            waitingDate: clock.waiting_follow_date ?? "",
+            waitingTime: clock.waiting_follow_time ?? "",
+          }
+          : job;
+      }),
+      note: `The test database is connected. ${imported.reason}`,
+    };
   } catch {
     return { jobs: [...jobs], note: "The test database did not save this import. This is a preview only." };
   }
