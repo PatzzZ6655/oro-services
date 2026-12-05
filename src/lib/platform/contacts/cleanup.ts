@@ -36,6 +36,7 @@ export type CleanupContact = {
   labels: string[];
   /** Existing contact-group resource names, including ones already on the person. */
   groupIds?: string[];
+  note?: string;
 };
 
 export type CleanupPerson = {
@@ -168,10 +169,24 @@ export function canDeleteTest(person: Pick<CleanupContact, "displayName" | "give
   return isNamedTestContact(person) || hasTestMarker(person);
 }
 
+const windowDoorNote = "Window & door repairs";
+
 function isStewartTrade(name: string, phones: readonly string[]): boolean {
   const blob = name;
   if (!/stewart/i.test(blob)) return false;
   return /window\s*door/i.test(blob) || phones.some((phone) => phoneKey(phone).endsWith("002"));
+}
+
+function tenantGivenName(name: string): string {
+  const withoutTrade = name.replace(/\uFF08/g, "(").replace(/\uFF09/g, ")").replace(/\(\s*window\s*door\s*\)/gi, " ");
+  return collapseRepeatedName(stripTenantSuffix(withoutTrade));
+}
+
+function appendNote(existing: string, line: string): string {
+  const current = existing.trim();
+  if (!line) return current;
+  if (current.toLowerCase().includes(line.toLowerCase())) return current;
+  return current ? `${current}\n${line}` : line;
 }
 
 function isDankaOwner(name: string, address: string): boolean {
@@ -225,19 +240,32 @@ function labelFor(role: CleanupPerson["role"]): string {
   return contactLabel.tenant;
 }
 
+function labelsFor(role: CleanupPerson["role"], name: string, address: string, phones: readonly string[]): string[] {
+  if (isDankaOwner(name, address)) return [contactLabel.owner];
+  const labels = [labelFor(role)];
+  if (isStewartTrade(name, phones)) {
+    if (!labels.includes(contactLabel.tenant)) labels.unshift(contactLabel.tenant);
+    if (!labels.includes(contactLabel.trade)) labels.push(contactLabel.trade);
+  }
+  return labels;
+}
+
 function hasLabel(person: Pick<CleanupContact, "labels" | "groupIds">, label: string, groups: Record<string, string>): boolean {
   if (person.labels.some((item) => item.trim().toLowerCase() === label.toLowerCase())) return true;
   const id = groups[label] ?? "";
   return Boolean(id) && (person.groupIds ?? []).includes(id);
 }
 
-export function membershipBody(existingIds: readonly string[], label: string, groups: Record<string, string>): { contactGroupMembership: { contactGroupResourceName: string } }[] {
+export function membershipBody(existingIds: readonly string[], label: string | readonly string[], groups: Record<string, string>): { contactGroupMembership: { contactGroupResourceName: string } }[] {
+  const wanted = typeof label === "string" ? [label] : label;
   const ids = [...existingIds.filter(Boolean)];
-  const id = groups[label] ?? "";
-  if (id) {
-    if (!ids.includes(id)) ids.push(id);
-  } else if (!ids.some((item) => item.includes(encodeURIComponent(label)))) {
-    ids.push(`contactGroups/pending/${encodeURIComponent(label)}`);
+  for (const name of wanted) {
+    const id = groups[name] ?? "";
+    if (id) {
+      if (!ids.includes(id)) ids.push(id);
+    } else if (!ids.some((item) => item.includes(encodeURIComponent(name)))) {
+      ids.push(`contactGroups/pending/${encodeURIComponent(name)}`);
+    }
   }
   return ids.map((resourceName) => ({ contactGroupMembership: { contactGroupResourceName: resourceName } }));
 }
@@ -258,7 +286,15 @@ function shape(person: Pick<CleanupContact, "givenName" | "familyName" | "labels
 }
 
 function withLabel(labels: readonly string[], label: string): string[] {
-  return labels.some((item) => item.toLowerCase() === label.toLowerCase()) ? [...labels] : [...labels, label];
+  return withLabels(labels, [label]);
+}
+
+function withLabels(labels: readonly string[], add: readonly string[]): string[] {
+  const next = [...labels];
+  for (const label of add) {
+    if (!next.some((item) => item.toLowerCase() === label.toLowerCase())) next.push(label);
+  }
+  return next;
 }
 
 export type HistoryRecords = {
@@ -469,32 +505,42 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const keeper = list.find((item) => item.emails.some((email) => emailKey(email))) ?? list[0]!;
     const phonesForRole = [...keeper.phones, ...list.flatMap((item) => item.phones), known.phone];
     const roleName = `${known.name} ${keeper.givenName} ${keeper.familyName} ${keeper.displayName}`;
-    const label = isStewartTrade(roleName, phonesForRole) ? contactLabel.trade : isDankaOwner(`${known.name} ${roleName}`, `${known.address} ${roleName}`) ? contactLabel.owner : labelFor(known.role);
-    const pm = known.role === "pm" && label === contactLabel.pm;
-    const collapsed = collapseRepeatedName(stripTenantSuffix(known.name));
+    const labels = labelsFor(known.role, `${known.name} ${roleName}`, `${known.address} ${roleName}`, phonesForRole);
+    const pm = known.role === "pm" && labels.includes(contactLabel.pm) && !labels.includes(contactLabel.trade);
+    const collapsed = tenantGivenName(known.name);
     const identity = pm ? pmIdentity(collapsed, known.agency ?? "") : null;
     const givenName = identity ? identity.givenName : collapsed;
     const familyName = identity ? identity.familyName : contactFamilyName(known.address);
     const organization = identity ? identity.organization : contactOrganization(known.description ?? "");
     const title = pm ? pmJobTitle : "";
     const currentOrg = tidy(keeper.organization);
-    const orgChanged = currentOrg !== organization && (organization !== "" || /created by oro jobs from a screenshot/i.test(currentOrg));
+    const orgChanged = currentOrg !== organization && (organization !== "" || contactOrganization(currentOrg) !== currentOrg);
     const nameChanged = tidy(stripParenNotes(keeper.givenName)).toLowerCase() !== givenName.toLowerCase() || tidy(stripParenNotes(keeper.familyName)).toLowerCase() !== familyName.toLowerCase() || orgChanged;
-    const needsLabel = !hasLabel(keeper, label, groups);
+    const needsLabel = labels.some((label) => !hasLabel(keeper, label, groups));
+    const stewart = labels.includes(contactLabel.trade) && /stewart/i.test(roleName);
+    const note = stewart ? appendNote(keeper.note ?? "", windowDoorNote) : (keeper.note ?? "");
+    const noteChanged = stewart && note !== tidy(keeper.note ?? "");
     const extras = list.filter((item) => item.resourceName !== keeper.resourceName);
-    if (!nameChanged && !needsLabel && extras.length === 0) continue;
+    if (!nameChanged && !needsLabel && !noteChanged && extras.length === 0) continue;
     const phones = writtenPhones(phonesForRole);
     const emails = [...new Set([...keeper.emails, ...list.flatMap((item) => item.emails), known.email].map((email) => emailKey(email)).filter(Boolean))];
-    const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
+    const memberships = membershipBody(keeper.groupIds ?? [], labels, groups);
     const writeNames = nameChanged || extras.length > 0;
     const after = {
       givenName: writeNames ? givenName : keeper.givenName,
       familyName: writeNames ? familyName : keeper.familyName,
-      labels: withLabel(keeper.labels, label),
+      labels: withLabels(keeper.labels, labels),
     };
     const resource = keeper.resourceName.replace(/^\/+/, "");
     const action = extras.length > 0 ? "merge" : nameChanged ? "reformat" : "label";
-    const fields = writeNames ? "names,organizations,phoneNumbers,emailAddresses,memberships" : "memberships";
+    const fields = [
+      writeNames ? "names" : "",
+      writeNames ? "organizations" : "",
+      writeNames && phones.length ? "phoneNumbers" : "",
+      writeNames && emails.length ? "emailAddresses" : "",
+      "memberships",
+      noteChanged ? "biographies" : "",
+    ].filter(Boolean).join(",");
     const body: Record<string, unknown> = { memberships };
     if (writeNames) {
       body.names = [{ givenName, familyName }];
@@ -502,11 +548,12 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       if (phones.length > 0) body.phoneNumbers = phones.map((value) => ({ value }));
       if (emails.length > 0) body.emailAddresses = emails.map((value) => ({ value }));
     }
+    if (noteChanged) body.biographies = [{ value: note, contentType: "TEXT_PLAIN" }];
     actions.push({
       action,
       resourceName: keeper.resourceName,
       displayName: extras[0] ? displayOf(extras[0]) : displayOf(keeper),
-      detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : action === "label" ? label : `${givenName} / ${familyName} / ${organization}`,
+      detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : action === "label" ? labels.join(", ") : `${givenName} / ${familyName} / ${organization}`,
       phones,
       before: shape(extras[0] ?? keeper),
       after,
@@ -530,16 +577,17 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     }
     const already = input.directory.some((item) => !isBlankContact(item) && !isAddressListed(item, input.people) && matchPeople(item, [person]));
     if (already) continue;
-    const collapsed = collapseRepeatedName(stripTenantSuffix(person.name));
-    const pm = person.role === "pm";
+    const collapsed = tenantGivenName(person.name);
+    const labels = labelsFor(person.role, person.name, person.address, [person.phone]);
+    const pm = person.role === "pm" && labels.includes(contactLabel.pm) && !labels.includes(contactLabel.trade);
     const identity = pm ? pmIdentity(collapsed, person.agency ?? "") : null;
     const givenName = identity ? identity.givenName : collapsed;
     const familyName = identity ? identity.familyName : contactFamilyName(person.address);
     const organization = identity ? identity.organization : contactOrganization(person.description ?? "");
     const phone = phoneKey(person.phone);
     const email = emailKey(person.email);
-    const label = isStewartTrade(person.name, [person.phone]) ? contactLabel.trade : isDankaOwner(person.name, person.address) ? contactLabel.owner : labelFor(person.role);
-    const memberships = membershipBody([], label, groups);
+    const memberships = membershipBody([], labels, groups);
+    const note = labels.includes(contactLabel.trade) && /stewart/i.test(person.name) ? windowDoorNote : "";
     actions.push({
       action: "backfill",
       resourceName: "",
@@ -547,7 +595,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       detail: `${person.role} since ${person.createdAt} at ${familyName || person.address}`,
       phones: phone ? [phone] : [],
       before: { givenName: "", familyName: "", labels: [] },
-      after: { givenName, familyName, labels: [label] },
+      after: { givenName, familyName, labels },
       request: {
         method: "POST",
         url: "https://people.googleapis.com/v1/people:createContact",
@@ -555,6 +603,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
           names: [{ givenName, familyName }],
           organizations: orgField(organization, pm ? pmJobTitle : ""),
           memberships,
+          ...(note ? { biographies: [{ value: note, contentType: "TEXT_PLAIN" }] } : {}),
           ...(phone ? { phoneNumbers: [{ value: phone }] } : {}),
           ...(email ? { emailAddresses: [{ value: email }] } : {}),
         },
@@ -591,6 +640,7 @@ export function contactsFromPayload(payload: { connections?: unknown[] }, groupN
       return name && name !== "myContacts" ? [name] : [];
     });
     const org = Array.isArray(person.organizations) ? person.organizations[0] as { name?: unknown } | undefined : undefined;
+    const bio = Array.isArray(person.biographies) ? person.biographies[0] as { value?: unknown } | undefined : undefined;
     return [{
       resourceName,
       displayName: text(names?.displayName),
@@ -601,6 +651,7 @@ export function contactsFromPayload(payload: { connections?: unknown[] }, groupN
       emails,
       labels,
       groupIds,
+      note: text(bio?.value),
     }];
   });
 }
