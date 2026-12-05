@@ -1,11 +1,13 @@
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { staffRole } from "@/lib/auth/session";
-import { cleanupMayApply, cleanupWrites, planContactCleanup, type CleanupContact, type CleanupPerson, type CleanupReport, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
+import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, groupNamesFromPayload, groupsByName, mergePeople, planContactCleanup, type CleanupContact, type CleanupPerson, type CleanupReport, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
+import { oroLabelNames, ensureContactGroups } from "@/lib/platform/contacts/group-write";
+import { loadHistoryPeople } from "@/lib/platform/contacts/history";
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken } from "@/lib/platform/contacts/connection";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -34,6 +36,7 @@ function asContacts(value: unknown): CleanupContact[] {
       phones: Array.isArray(row.phones) ? row.phones.filter((phone) => typeof phone === "string") : [],
       emails: Array.isArray(row.emails) ? row.emails.filter((email) => typeof email === "string") : [],
       labels: Array.isArray(row.labels) ? row.labels.filter((label) => typeof label === "string") : [],
+      groupIds: Array.isArray(row.groupIds) ? row.groupIds.filter((id) => typeof id === "string") : [],
     }];
   });
 }
@@ -62,21 +65,38 @@ function asPeople(value: unknown): CleanupPerson[] {
 export async function POST(request: Request): Promise<Response> {
   await connection();
   if (!(await allowed(request))) return json({ ok: false, message: "Not allowed." }, 401);
-  const body = (await request.json().catch(() => null)) as { apply?: unknown; confirm?: unknown; directory?: unknown; people?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { apply?: unknown; confirm?: unknown; directory?: unknown; people?: unknown; history?: unknown; groups?: unknown } | null;
   const apply = cleanupMayApply({ apply: body?.apply, confirm: body?.confirm });
   const supplied = Array.isArray(body?.directory);
-  const people = asPeople(body?.people);
-  const loaded = supplied ? { ok: true as const, directory: asContacts(body?.directory) } : await loadGoogleDirectory();
+  let people = asPeople(body?.people);
+  let historyNote = "";
+  if (body?.history === 1 || body?.history === true) {
+    const history = await loadHistoryPeople().catch(() => ({ people: [] as CleanupPerson[], note: "History could not be read. Nothing was written." }));
+    people = mergePeople(history.people, people);
+    historyNote = history.note;
+  }
+  const suppliedGroups = asGroups(body?.groups);
+  const loaded = supplied ? { ok: true as const, directory: asContacts(body?.directory), groups: suppliedGroups } : await loadGoogleDirectory();
   if (!loaded.ok) return json({ ok: false, dryRun: true, written: false, message: loaded.message }, 503);
-  const directory = loaded.directory;
-  const report: CleanupReport = planContactCleanup({ directory, people });
+  const report: CleanupReport = planContactCleanup({ directory: loaded.directory, people, groups: loaded.groups });
   const writes = cleanupWrites(report);
-  if (!apply) return json({ ok: true, dryRun: true, written: false, writes: writes.length, report });
+  if (!apply) return json({ ok: true, dryRun: true, written: false, writes: writes.length, people: people.length, history: historyNote, report });
   const applied = await applyWrites(writes);
-  return json({ ok: applied.failed === 0, dryRun: false, written: applied.written > 0, writes: writes.length, failed: applied.failed, message: applied.reason, report });
+  return json({ ok: applied.failed === 0, dryRun: false, written: applied.written > 0, writes: writes.length, failed: applied.failed, message: applied.reason, history: historyNote, report });
 }
 
-async function loadGoogleDirectory(): Promise<{ ok: true; directory: CleanupContact[] } | { ok: false; message: string }> {
+function asGroups(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item !== "string" || !item.trim()) continue;
+    if (key.startsWith("contactGroups/")) out[item.trim()] = key;
+    else out[key] = item.trim();
+  }
+  return out;
+}
+
+async function loadGoogleDirectory(): Promise<{ ok: true; directory: CleanupContact[]; groups: Record<string, string> } | { ok: false; message: string }> {
   try {
     const refresh = await loadContactsRefreshToken();
     if (!refresh) return { ok: false, message: "Google Contacts is not connected. Nothing was written." };
@@ -90,40 +110,31 @@ async function loadGoogleDirectory(): Promise<{ ok: true; directory: CleanupCont
     const tokenJson = (await tokenResponse.json().catch(() => null)) as { access_token?: unknown } | null;
     const token = typeof tokenJson?.access_token === "string" ? tokenJson.access_token : "";
     if (!token) return { ok: false, message: "Google Contacts could not be read. Nothing was written." };
-    const response = await fetch("https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,memberships&pageSize=200&sources=READ_SOURCE_TYPE_CONTACT", {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) return { ok: false, message: "Google Contacts could not be read. Nothing was written." };
-    const payload = (await response.json()) as { connections?: Record<string, unknown>[] };
-    const directory = (payload.connections ?? []).flatMap((person) => {
-      const names = Array.isArray(person.names) ? person.names[0] as Record<string, unknown> | undefined : undefined;
-      const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
-      const resourceName = text(person.resourceName);
-      if (!resourceName) return [];
-      const phones = Array.isArray(person.phoneNumbers) ? person.phoneNumbers.flatMap((phone) => {
-        if (!phone || typeof phone !== "object") return [];
-        const row = phone as { canonicalForm?: unknown; value?: unknown };
-        return [text(row.canonicalForm), text(row.value)].filter(Boolean);
-      }) : [];
-      const emails = Array.isArray(person.emailAddresses) ? person.emailAddresses.flatMap((email) => {
-        if (!email || typeof email !== "object") return [];
-        return [text((email as { value?: unknown }).value)].filter(Boolean);
-      }) : [];
-      return [{
-        resourceName,
-        displayName: text(names?.displayName),
-        givenName: text(names?.givenName),
-        familyName: text(names?.familyName),
-        organization: "",
-        phones,
-        emails,
-        labels: [],
-      }];
-    });
-    return { ok: true, directory };
+    const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+    const groupPayloads: { contactGroups?: unknown[] }[] = [];
+    let groupPage = "";
+    do {
+      const url = groupPage
+        ? `https://people.googleapis.com/v1/contactGroups?pageSize=200&pageToken=${encodeURIComponent(groupPage)}`
+        : "https://people.googleapis.com/v1/contactGroups?pageSize=200";
+      const response = await fetch(url, { method: "GET", headers, cache: "no-store", signal: AbortSignal.timeout(20_000) });
+      if (!response.ok) break;
+      const payload = (await response.json()) as { contactGroups?: unknown[]; nextPageToken?: unknown };
+      groupPayloads.push(payload);
+      groupPage = typeof payload.nextPageToken === "string" ? payload.nextPageToken : "";
+    } while (groupPage);
+    const resourceToName = groupNamesFromPayload({ contactGroups: groupPayloads.flatMap((page) => page.contactGroups ?? []) });
+    const connections: unknown[] = [];
+    let page = "";
+    do {
+      const url = `https://people.googleapis.com/v1/people/me/connections?personFields=names,phoneNumbers,emailAddresses,organizations,memberships&pageSize=1000&sources=READ_SOURCE_TYPE_CONTACT${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`;
+      const response = await fetch(url, { method: "GET", headers, cache: "no-store", signal: AbortSignal.timeout(20_000) });
+      if (!response.ok) return { ok: false, message: "Google Contacts could not be read. Nothing was written." };
+      const payload = (await response.json()) as { connections?: unknown[]; nextPageToken?: unknown };
+      connections.push(...(payload.connections ?? []));
+      page = typeof payload.nextPageToken === "string" ? payload.nextPageToken : "";
+    } while (page);
+    return { ok: true, directory: contactsFromPayload({ connections }, resourceToName), groups: groupsByName(resourceToName) };
   } catch {
     return { ok: false, message: "Google Contacts could not be read. Nothing was written." };
   }
@@ -143,6 +154,7 @@ async function applyWrites(writes: CleanupWrite[]): Promise<{ written: number; f
   const tokenJson = (await tokenResponse.json().catch(() => null)) as { access_token?: unknown } | null;
   const token = typeof tokenJson?.access_token === "string" ? tokenJson.access_token : "";
   if (!token) return { written: 0, failed: 0, reason: "Google Contacts could not be opened. Nothing was written." };
+  const groups = await ensureContactGroups(token, oroLabelNames, fetch).catch(() => ({} as Record<string, string>));
   let written = 0;
   let failed = 0;
   for (const write of writes) {
@@ -150,10 +162,11 @@ async function applyWrites(writes: CleanupWrite[]): Promise<{ written: number; f
       failed += 1;
       continue;
     }
+    const body = assignPendingGroups(write.body, groups);
     const response = await fetch(write.url, {
       method: write.method,
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(write.body ? { "Content-Type": "application/json" } : {}) },
-      body: write.body ? JSON.stringify(write.body) : undefined,
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });

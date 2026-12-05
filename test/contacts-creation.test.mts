@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { creationSkipReason, planCreationContacts } from "@/lib/platform/contacts/creation-save";
-import { cleanupMayApply, cleanupWrites, isExcludedContact, planContactCleanup, type CleanupContact, type CleanupPerson } from "@/lib/platform/contacts/cleanup";
+import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, historyFromRecords, isExcludedContact, isNamedTestContact, membershipBody, peopleFromHistory, planContactCleanup, type CleanupContact, type CleanupPerson } from "@/lib/platform/contacts/cleanup";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 import type { DirectoryPerson } from "@/lib/platform/contacts/upsert";
 
@@ -136,4 +136,151 @@ test("cleanup excludes personal contacts, and apply stays off without the confir
   assert.equal(cleanupMayApply({}), false);
   assert.equal(cleanupMayApply({ apply: 1, confirm: "no" }), false);
   assert.equal(cleanupMayApply({ apply: 1, confirm: "apply-contacts-cleanup" }), true);
+  const label = report.actions.find((action) => action.action === "label");
+  assert.equal(label?.detail, "ORO Tenants");
+  assert.ok(label?.request?.body && Array.isArray((label.request.body as { memberships?: unknown[] }).memberships));
+  assert.equal(((label?.request?.body as { memberships?: unknown[] }).memberships ?? []).length > 0, true);
+  assert.equal(label?.before.labels.includes("ORO Tenants"), false);
+  assert.equal(label?.after.labels.includes("ORO Tenants"), true);
+});
+
+test("labels, split test names, old addresses, and history are planned without writing", () => {
+  const groups = { "ORO Tenants": "contactGroups/tenants" };
+  const labelled: CleanupContact = {
+    resourceName: "people/labelled",
+    displayName: "Elizabeth Lowther",
+    givenName: "Elizabeth Lowther",
+    familyName: "14 Burnt St, Nunawading",
+    organization: "",
+    phones: ["+61400111222"],
+    emails: ["elizabeth@example.com"],
+    labels: ["ORO Tenants"],
+    groupIds: ["contactGroups/tenants"],
+  };
+  const shannon: CleanupContact = {
+    resourceName: "people/shannon",
+    displayName: "Vermont South Shannon (Tenant)",
+    givenName: "Vermont South",
+    familyName: "Shannon (Tenant)",
+    organization: "",
+    phones: ["0400 222 333"],
+    emails: [],
+    labels: [],
+    groupIds: [],
+  };
+  const brent: CleanupContact = {
+    resourceName: "people/brent",
+    displayName: "29 Tracey St",
+    givenName: "29 Tracey St, Doncaster East",
+    familyName: "Brent",
+    organization: "",
+    phones: ["+61400333444"],
+    emails: [],
+    labels: [],
+  };
+  const stray: CleanupContact = {
+    resourceName: "people/stray",
+    displayName: "8 Nowhere St",
+    givenName: "8 Nowhere St, Richmond",
+    familyName: "Someone",
+    organization: "",
+    phones: ["+61400999000"],
+    emails: [],
+    labels: [],
+  };
+  const guard: CleanupContact = {
+    resourceName: "people/guard-split",
+    displayName: "99 TEST Wo-Guard St, Testville VIC 3000 TEST Tenant (shortcut test)",
+    givenName: "99 TEST Wo-Guard St, Testville VIC 3000",
+    familyName: "TEST Tenant (shortcut test)",
+    organization: "",
+    phones: ["0491 570 156"],
+    emails: [],
+    labels: [],
+  };
+  const george: CleanupContact = {
+    resourceName: "people/george-split",
+    displayName: "Tenants at George",
+    givenName: "1/31 George St, Bentleigh East",
+    familyName: "Tenants",
+    organization: "",
+    phones: ["0430016655"],
+    emails: [],
+    labels: [],
+  };
+  const phoneOnly: CleanupContact = {
+    resourceName: "people/phone-only",
+    displayName: "A real tenant",
+    givenName: "A real",
+    familyName: "Tenant",
+    organization: "",
+    phones: ["0430016655"],
+    emails: [],
+    labels: [],
+  };
+  const jane: CleanupContact = {
+    resourceName: "people/jane",
+    displayName: "Jane Gao (干妈)",
+    givenName: "Jane",
+    familyName: "Gao (干妈)",
+    organization: "",
+    phones: ["0430016655"],
+    emails: [],
+    labels: [],
+  };
+  const people: CleanupPerson[] = [
+    { role: "tenant", name: "Shannon (Tenant)", phone: "0400222333", email: "", address: "12 Vermont South Rd, Vermont South VIC 3133", description: "Leak", createdAt: "2020-01-02" },
+    { role: "tenant", name: "Brent", phone: "0400333444", email: "", address: "29 Tracey St, Doncaster East VIC 3109", description: "Tap", createdAt: "2024-05-01" },
+  ];
+  const oldJobs = peopleFromHistory([
+    { address: "14 Burnt St, Nunawading VIC 3131", description: "Tap", createdAt: "2020-04-01", tenants: [{ name: "Elizabeth Lowther", phone: "0400111222", email: "elizabeth@example.com" }] },
+    { address: "1 Agency St", createdAt: "2019-01-01", pm: { name: "Alex PM", phone: "0400111000", email: "alex@agency.com", agency: "Test Agency" }, tenants: [] },
+  ]);
+  assert.equal(oldJobs.some((person) => person.name === "Elizabeth Lowther" && person.createdAt === "2020-04-01"), true);
+  assert.equal(oldJobs.some((person) => person.role === "pm" && person.agency === "Test Agency"), true);
+  assert.equal(peopleFromHistory(Array.from({ length: 300 }, (_, index) => ({ address: `${index} St`, tenants: [{ name: `Person ${index}`, phone: `0400${String(index).padStart(6, "0")}`, email: "" }] }))).length, 300);
+  const report = planContactCleanup({ directory: [labelled, shannon, brent, stray, guard, george, phoneOnly, jane], people: [...people, ...oldJobs], groups });
+  assert.equal(report.actions.some((action) => action.resourceName === "people/labelled" && action.action === "label"), false);
+  assert.equal(report.actions.some((action) => action.resourceName === "people/jane"), false);
+  assert.equal(report.excluded.some((name) => name.includes("干妈")), true);
+  const shannonFix = report.actions.find((action) => action.resourceName === "people/shannon" && action.action === "reformat");
+  assert.equal(shannonFix?.after.givenName, "Shannon");
+  assert.equal(shannonFix?.after.familyName, "12 Vermont South Rd, Vermont South");
+  assert.equal(shannonFix?.before.familyName, "Shannon (Tenant)");
+  assert.match(JSON.stringify(shannonFix?.request?.body), /contactGroups\/tenants/);
+  const brentFix = report.actions.find((action) => action.resourceName === "people/brent" && action.action === "reformat");
+  assert.equal(brentFix?.after.givenName, "Brent");
+  assert.equal(brentFix?.after.familyName, "29 Tracey St, Doncaster East");
+  assert.equal(report.unmatched.some((row) => row.resourceName === "people/stray" && row.note === "unmatched, left as is"), true);
+  assert.equal(report.actions.some((action) => action.resourceName === "people/stray"), false);
+  assert.equal(isNamedTestContact(guard), true);
+  assert.equal(isNamedTestContact(george), true);
+  assert.equal(isNamedTestContact(phoneOnly), false);
+  assert.equal(report.actions.filter((action) => action.action === "delete").map((action) => action.resourceName).sort().join(","), "people/george-split,people/guard-split");
+  const parsed = contactsFromPayload({
+    connections: [{
+      resourceName: "people/labelled",
+      names: [{ givenName: "Elizabeth", familyName: "Lowther" }],
+      phoneNumbers: [{ value: "+61400111222" }],
+      memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/tenants" } }, { contactGroupMembership: { contactGroupResourceName: "contactGroups/myContacts" } }],
+    }],
+  }, { "contactGroups/tenants": "ORO Tenants", "contactGroups/myContacts": "myContacts" });
+  assert.deepEqual(parsed[0]?.labels, ["ORO Tenants"]);
+  assert.equal(parsed[0]?.groupIds?.includes("contactGroups/myContacts"), true);
+  const pending = membershipBody([], "ORO PMs", {});
+  assert.match(pending[0]?.contactGroupMembership.contactGroupResourceName ?? "", /ORO%20PMs/);
+  const filled = assignPendingGroups({ memberships: pending }, { "ORO PMs": "contactGroups/pms" });
+  assert.match(JSON.stringify(filled), /contactGroups\/pms/);
+  const linked = historyFromRecords({
+    jobs: [{ notionId: "job-1", description: "Roof", address: "", propertyId: "prop-1", customerId: "cust-1", createdAt: "2021-02-02", contactIds: ["c1"] }],
+    contacts: [
+      { notionId: "c1", name: "Elizabeth Lowther", phone: "0400111222", email: "", role: "tenant", jobIds: ["job-1"] },
+      { notionId: "c2", name: "Second Tenant", phone: "0400555666", email: "", role: "tenant", jobIds: ["job-1"] },
+    ],
+    customers: [{ notionId: "cust-1", name: "Harbour", phone: "0400777888", email: "pm@harbour.com" }],
+    properties: [{ notionId: "prop-1", address: "34 Darwin Rd, Boronia" }],
+  });
+  assert.equal(linked[0]?.tenants.length, 2);
+  assert.equal(linked[0]?.address, "34 Darwin Rd, Boronia");
+  assert.equal(linked[0]?.pm?.name, "Harbour");
 });
