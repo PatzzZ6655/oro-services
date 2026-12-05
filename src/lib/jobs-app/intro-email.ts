@@ -1,3 +1,4 @@
+import { jobDetailsBlock, type JobDetails } from "@/lib/jobs-app/job-details";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 
 export type IntroTenant = { name: string; email: string };
@@ -105,7 +106,7 @@ function introSignOff(business: Business, brand: string): string[] {
   return ["Kind regards,", brand, "", company, "P  0430 016 655", `E  ${email}`, "W  www.orosvc.com", abn];
 }
 
-export function introBookedBody(preview: IntroPreview, name: string, when: string): string {
+export function introBookedBody(preview: IntroPreview, name: string, when: string, bookedParagraph = "", details?: Partial<JobDetails> | null): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);
   const agency = introAgencyBit(preview.pmAgency);
@@ -116,8 +117,9 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     `We hope you're having a great week. We're ${brand}, and your property manager${agency} has kindly asked us to look after a repair at ${preview.address}:`,
     "",
     preview.desc,
+    ...introDetailLines(details),
     "",
-    `As discussed, we've booked the repair in for ${slot}.`,
+    bookedParagraph.trim() || `As discussed, we've booked the repair in for ${slot}.`,
     "",
     "To help everything go smoothly, we'd be grateful for your help with a few things:",
     "",
@@ -133,14 +135,19 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
   ].join("\n");
 }
 
-export function introTemplateText(template: IntroTemplate, preview: IntroPreview, name: string, scheduled = ""): { subject: string; body: string } {
+export function introTemplateText(template: IntroTemplate, preview: IntroPreview, name: string, scheduled = "", details?: Partial<JobDetails> | null): { subject: string; body: string } {
   if (template === "booked") {
     return {
       subject: introBookedSubject(preview.address, preview.brand || businessLabel(preview.business)),
-      body: introBookedBody(preview, name, introBookedWhen(scheduled)),
+      body: introBookedBody(preview, name, introBookedWhen(scheduled), "", details),
     };
   }
-  return { subject: introSubject(preview.address, preview.brand || businessLabel(preview.business)), body: introBody(preview, name) };
+  return { subject: introSubject(preview.address, preview.brand || businessLabel(preview.business)), body: introBody(preview, name, details) };
+}
+
+function introDetailLines(details?: Partial<JobDetails> | null): string[] {
+  const block = jobDetailsBlock(details);
+  return block ? ["", block] : [];
 }
 
 const introNoteLabel = /^(Timing|Access|Pets and children|Missed appointments|Safety first|Photos):\s*([\s\S]*)$/;
@@ -242,7 +249,7 @@ export function introBodyToHtml(plainBody: string, brand: string): string {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1f2937">${parts.join("")}</div>`;
 }
 
-export function introBody(preview: IntroPreview, name: string): string {
+export function introBody(preview: IntroPreview, name: string, details?: Partial<JobDetails> | null): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);
   const agency = introAgencyBit(preview.pmAgency);
@@ -255,6 +262,7 @@ export function introBody(preview: IntroPreview, name: string): string {
     `We hope you're having a great week. We're ${brand}, and your property manager${agency} has kindly asked us to look after a repair at ${preview.address}:`,
     "",
     preview.desc,
+    ...introDetailLines(details),
     "",
     "Our tradie will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:",
     "",

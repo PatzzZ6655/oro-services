@@ -2,8 +2,10 @@
 
 import { useEffect, useRef } from "react";
 import { FieldReason, Marked } from "@/components/jobs/field-error";
+import { JobDetailChips } from "@/components/jobs/job-detail-chips";
 import { JobsButton } from "@/components/jobs/ui";
 import { introBodyToHtml, introTenantLine, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import type { Business } from "@/lib/jobs-app/types";
 
 const field =
@@ -30,6 +32,8 @@ export function IntroEmailForm({
   onSend,
   onSkip,
   template,
+  details = emptyJobDetails,
+  onDetails,
   onTemplate,
   replaceAsk,
   onReplace,
@@ -55,6 +59,8 @@ export function IntroEmailForm({
   onSend: () => void;
   onSkip: () => void;
   template: IntroTemplate;
+  details?: JobDetails;
+  onDetails?: (details: JobDetails) => void;
   onTemplate: (template: IntroTemplate) => void;
   replaceAsk: boolean;
   onReplace: () => void;
@@ -138,6 +144,7 @@ export function IntroEmailForm({
         </fieldset>
         <FieldReason message={issue?.field === "recipients" || issue?.field === "extra" ? issue.message : ""} />
       </Marked>
+      <JobDetailChips value={details} onChange={(next) => onDetails?.(next)} />
       <Marked active={issue?.field === "body"}>
         <label className="flex flex-col gap-2 text-base" htmlFor="intro-body">
           Email

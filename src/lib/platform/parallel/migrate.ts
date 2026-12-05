@@ -18,6 +18,7 @@ const files = [
   "017_platform_job_status.sql",
   "018_platform_key_flow.sql",
   "019_platform_job_times.sql",
+  "020_platform_job_visits.sql",
 ];
 
 /** Additive platform migrations. Refuses any branch except the test branch. */

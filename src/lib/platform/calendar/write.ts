@@ -5,7 +5,7 @@ export const calendarEventsScope = "https://www.googleapis.com/auth/calendar.eve
 const tokenUrl = "https://oauth2.googleapis.com/token";
 
 export type CalendarWrite = {
-  action: "insert" | "patch" | "skipped" | "failed";
+  action: "insert" | "patch" | "delete" | "skipped" | "failed";
   created: boolean;
   eventId: string;
   reason: string;
@@ -96,6 +96,20 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
   try {
     const token = await accessToken(creds, fetchImpl);
     const calendar = encodeURIComponent(payload.calendar);
+    if (payload.action === "delete") {
+      if (!eventId) return { action: "skipped", created: false, eventId: "", reason: "No event to delete." };
+      const response = await fetchImpl(`https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(eventId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok && response.status !== 404) {
+        console.info("Calendar sync did not write.", response.status);
+        return { action: "failed", created: false, eventId, reason: "Calendar did not write." };
+      }
+      return { action: "delete", created: false, eventId: "", reason: "deleted" };
+    }
     const patching = Boolean(eventId);
     const url = patching
       ? `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(eventId)}`

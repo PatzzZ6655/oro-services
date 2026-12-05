@@ -4,9 +4,29 @@ import { currentUser } from "@/lib/auth/current";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import { productionBranchId } from "@/lib/platform/automations/types";
 import type { JobFields } from "@/lib/platform/jobs/edit";
+import { cleanJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
+import { cleanVisitPlace, type JobVisit } from "@/lib/platform/jobs/visits";
 import { recordJobEdit } from "@/lib/platform/jobs/shadow-record";
 import type { Query } from "@/lib/jobs/queries";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
+
+function cleanVisits(value: unknown): JobVisit[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { id?: unknown; date?: unknown; time?: unknown; place?: unknown; eventId?: unknown };
+    const date = typeof row.date === "string" ? row.date.trim() : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const time = typeof row.time === "string" && /^\d{2}:\d{2}$/.test(row.time.trim()) ? row.time.trim() : "";
+    return [{
+      id: typeof row.id === "string" && row.id.trim() ? row.id.trim().slice(0, 40) : "",
+      date,
+      time,
+      place: cleanVisitPlace(typeof row.place === "string" ? row.place : ""),
+      eventId: typeof row.eventId === "string" ? row.eventId.trim().slice(0, 120) : "",
+    }];
+  });
+}
 
 type Body = {
   jobId?: string;
@@ -25,6 +45,10 @@ type Body = {
   before?: string;
   after?: string;
   fields?: JobFields;
+  visits?: unknown;
+  notify?: boolean;
+  ccPm?: boolean;
+  details?: Partial<JobDetails> | null;
 };
 
 export async function POST(request: Request) {
@@ -55,6 +79,10 @@ export async function POST(request: Request) {
     emailThreadId: body.emailThreadId || "",
     pmEmail: body.pmEmail || "",
     propertyId: "",
+    visits: cleanVisits(body.visits),
+    notify: body.notify === true,
+    ccPm: body.ccPm === true,
+    details: body.details ? cleanJobDetails(body.details) : undefined,
   };
   if (!url) return Response.json(await recordJobEdit(row, null, ""));
   if (url.includes(productionBranchId)) return Response.json(await recordJobEdit(row, async () => [], productionBranchId));

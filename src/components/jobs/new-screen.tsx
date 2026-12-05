@@ -41,6 +41,7 @@ import {
 } from "@/lib/jobs-app/new-job-text";
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
 import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
@@ -231,6 +232,7 @@ export function NewJobScreen() {
   const [introIssue, setIntroIssue] = useState<IntroDraftIssue | null>(null);
   const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
+  const [jobDetails, setJobDetails] = useState<JobDetails>(emptyJobDetails);
   const router = useRouter();
   const draftCache = useRef<string | null>(null);
   const stored = useSyncExternalStore(
@@ -527,6 +529,7 @@ export function NewJobScreen() {
       { business, brand: businessLabel(business), address: result.address, pmAgency: result.pmAgency, desc: result.desc, tenants: people },
       named,
       introScheduled,
+      jobDetails,
     );
     const defaults = {
       key: `${result.jobId}|${result.address}|${people.length}`,
@@ -700,7 +703,7 @@ export function NewJobScreen() {
     const pmInbox = result.pmEmail.trim();
     const canCcPm = pmInbox.includes("@") && !/\s/.test(pmInbox);
     const introKey = `${result.jobId}|${result.address}|${people.length}`;
-    const generated = introTemplateText(introTemplate, preview, named, introScheduled);
+    const generated = introTemplateText(introTemplate, preview, named, introScheduled, jobDetails);
     const defaults = {
       key: introKey,
       subject: generated.subject,
@@ -785,6 +788,13 @@ export function NewJobScreen() {
           onSend={() => finishIntro("send")}
           onSkip={() => finishIntro("skip")}
           template={introTemplate}
+          details={jobDetails}
+          onDetails={(next) => {
+            const previous = introTemplateText(introTemplate, preview, named, introScheduled, jobDetails).body;
+            const upcoming = introTemplateText(introTemplate, preview, named, introScheduled, next).body;
+            setJobDetails(next);
+            setIntroEdit((current) => current && current.body === previous ? { ...current, body: upcoming } : current);
+          }}
           replaceAsk={introSwitch !== null}
           onTemplate={(next) => {
             if (next === introTemplate) return;
