@@ -74,6 +74,8 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
     assert.equal(payload.action, "send");
     assert.equal(payload.subject, "TEST intro");
     assert.equal(payload.body, edited);
+    assert.match(String(payload.html), /Dear Test Tenant,/);
+    assert.equal(String(payload.html).includes("<script"), false);
     assert.deepEqual(payload.tenants, [{ name: "Test Tenant", email: "test.tenant@example.com" }]);
     assert.equal(String(payload.body).includes("0430016655"), true);
     await sendIntroEmail({
@@ -89,6 +91,7 @@ test("the default intro wording is unchanged and an edit is what gets sent", asy
     assert.equal(skipped.action, "skip");
     assert.equal("subject" in skipped, false);
     assert.equal("body" in skipped, false);
+    assert.equal("html" in skipped, false);
   } finally {
     globalThis.fetch = original;
   }

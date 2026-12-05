@@ -1,4 +1,4 @@
-import { introCcPayload } from "@/lib/jobs-app/intro-email";
+import { introBodyToHtml, introCcPayload } from "@/lib/jobs-app/intro-email";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { jobPropertyAddress } from "@/lib/jobs-app/property-address";
 import {
@@ -643,7 +643,8 @@ export async function sendIntroEmail(
         ccPm: cc.ccPm,
         pmEmail: cc.pmEmail,
         ...(input.action === "send" && subject ? { subject } : {}),
-        ...(input.action === "send" && mailBody ? { body: mailBody } : {}),
+        // html is extra. Make keeps sending the plain body and ignores this field.
+        ...(input.action === "send" && mailBody ? { body: mailBody, html: introBodyToHtml(mailBody, input.business) } : {}),
       },
       call,
       JSON_TIMEOUT_MS,
