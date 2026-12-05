@@ -105,7 +105,7 @@ function introSignOff(business: Business, brand: string): string[] {
   return ["Kind regards,", brand, "", company, "P  0430 016 655", `E  ${email}`, "W  www.orosvc.com", abn];
 }
 
-export function introBookedBody(preview: IntroPreview, name: string, when: string): string {
+export function introBookedBody(preview: IntroPreview, name: string, when: string, bookedParagraph = ""): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);
   const agency = introAgencyBit(preview.pmAgency);
@@ -117,7 +117,7 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     "",
     preview.desc,
     "",
-    `As discussed, we've booked the repair in for ${slot}.`,
+    bookedParagraph.trim() || `As discussed, we've booked the repair in for ${slot}.`,
     "",
     "To help everything go smoothly, we'd be grateful for your help with a few things:",
     "",

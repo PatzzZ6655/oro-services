@@ -1,5 +1,6 @@
 import { mapStatus } from "@/lib/job-status/map";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
+import { planVisitMail, planVisitSteps, cleanVisitPlace, type JobVisit, type VisitMail } from "@/lib/platform/jobs/visits";
 import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
@@ -30,6 +31,9 @@ type SaveJob = JobAudit & {
   emailThreadId: string;
   pmEmail: string;
   propertyId: string;
+  visits?: JobVisit[];
+  notify?: boolean;
+  ccPm?: boolean;
 };
 
 const ensureSql = [
@@ -234,7 +238,7 @@ export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly Sto
 }
 
 /** Saves the platform job and an audit row. Notion is not written. A changed time also plans a shadow calendar event and a draft. */
-export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string; drafts?: TimeSync[] }> {
+export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string; drafts?: TimeSync[]; mail?: VisitMail | null }> {
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return { recorded: false, reason: guarded.reason };
   const previous = await readStoredTimes(guarded.query, row.jobId);
@@ -278,6 +282,7 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
     );
   }
   const drafts = await writeJobTimes(guarded.query, row, previous);
+  const mail = row.visits ? await saveJobVisits(guarded.query, row, previous, drafts) : null;
   await guarded.query(
     `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
      VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)`,
@@ -285,7 +290,69 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
   );
   const prepared = drafts.filter((item) => item.effect !== "keep");
   const extra = prepared.length ? " A time change prepared a draft. Nothing was sent." : "";
-  return { recorded: true, reason: `Saved on the test branch only. Notion was not changed.${extra}`, drafts: prepared };
+  return { recorded: true, reason: `Saved on the test branch only. Notion was not changed.${extra}`, drafts: prepared, ...(row.visits ? { mail } : {}) };
+}
+
+async function saveJobVisits(query: Query, row: SaveJob, previous: StoredTimes | undefined, drafts: TimeSync[]): Promise<VisitMail | null> {
+  const business = row.business === "emporo" ? "emporo" : "emoro";
+  const next = (row.visits ?? []).map((visit) => ({ ...visit, place: cleanVisitPlace(visit.place), date: visit.date.trim(), time: visit.time.trim() }));
+  const stored = await query<{ id: string; position: number | string; visit_date: string | null; visit_time: string | null; place: string | null; event_id: string | null }>(
+    `SELECT id, position, visit_date, visit_time, place, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
+    [row.jobId],
+  ).catch(() => []);
+  const beforeExtras: JobVisit[] = stored.filter((item) => Number(item.position) > 1).map((item) => ({
+    id: item.id,
+    date: item.visit_date ?? "",
+    time: item.visit_time ?? "",
+    place: cleanVisitPlace(item.place ?? ""),
+    eventId: item.event_id ?? "",
+  }));
+  const steps = planVisitSteps({
+    before: beforeExtras,
+    next: next.slice(1),
+    business,
+    address: row.address,
+    jobId: row.jobId,
+    phone: row.fields.tenantPhone,
+  });
+  const eventIds = new Map(beforeExtras.map((visit) => [visit.id, visit.eventId]));
+  for (const step of steps) {
+    if (step.change === "keep" || !step.payload) continue;
+    const written = await applyCalendarPlan(step.payload);
+    if (step.change === "delete") {
+      eventIds.set(step.id, "");
+      continue;
+    }
+    if (written.eventId && written.action !== "skipped" && written.action !== "failed") eventIds.set(step.id, written.eventId);
+  }
+  await query(`DELETE FROM platform.job_visits WHERE job_id = $1`, [row.jobId]).catch(() => []);
+  const work = drafts.find((item) => item.kind === "work");
+  const visit1Event = work && work.effect !== "keep" && work.eventId ? work.eventId : previous?.google_calendar_event_id || row.calendarEventId;
+  for (let index = 0; index < next.length; index += 1) {
+    const visit = next[index];
+    if (!visit || !visit.date) continue;
+    const eventId = index === 0 ? visit1Event : eventIds.get(visit.id) || visit.eventId;
+    await query(
+      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [visit.id || `visit-${index + 1}`, row.jobId, index + 1, visit.date, visit.time, visit.place, eventId],
+    ).catch(() => []);
+  }
+  const beforeFirst: JobVisit[] = previous?.scheduled_at?.trim()
+    ? [{ id: "visit-1", date: previous.scheduled_at.slice(0, 10), time: previous.scheduled_at.includes("T") ? previous.scheduled_at.slice(11, 16) : "", place: "", eventId: previous.google_calendar_event_id ?? "" }]
+    : [];
+  const firstName = row.fields.tenantName.trim().split(/\s+/)[0] || "there";
+  return planVisitMail({
+    before: [...beforeFirst, ...beforeExtras],
+    next,
+    business,
+    address: row.address,
+    greeting: firstName,
+    tenantEmail: row.fields.tenantEmail,
+    pmEmail: row.pmEmail,
+    description: row.fields.description,
+    ccPm: row.ccPm === true,
+    notify: row.notify === true,
+  });
 }
 
 type StoredTimes = {

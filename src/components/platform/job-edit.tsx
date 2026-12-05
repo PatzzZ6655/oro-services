@@ -4,6 +4,17 @@ import { useState } from "react";
 import { jobChanges, shownFields, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 
+function visitPayload(
+  booked: string,
+  place: "" | "outdoor" | "roof",
+  eventId: string,
+  extras: { id: string; date: string; time: string; place: "" | "outdoor" | "roof" }[],
+) {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(booked.trim());
+  const first = match ? [{ id: "visit-1", date: match[1], time: match[2] ?? "", place, eventId }] : [];
+  return [...first, ...extras.filter((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date)).map((visit) => ({ ...visit, eventId: "" }))];
+}
+
 function fieldsOf(job: SampleJob): JobFields {
   const amount = job.invoice?.amountExGst ? job.invoice.amountExGst.toFixed(2) : job.quote?.amountExGst ? job.quote.amountExGst.toFixed(2) : "";
   return shownFields({
@@ -30,11 +41,19 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [compareNotion, setCompareNotion] = useState(false);
+  const [place, setPlace] = useState<"" | "outdoor" | "roof">("");
+  const [extras, setExtras] = useState<{ id: string; date: string; time: string; place: "" | "outdoor" | "roof" }[]>([]);
+  const [notify, setNotify] = useState(false);
+  const [ccPm, setCcPm] = useState(false);
   if (job.id !== jobId) {
     setJobId(job.id);
     setFields(original);
     setReason("");
     setNote("");
+    setPlace("");
+    setExtras([]);
+    setNotify(false);
+    setCcPm(false);
   }
   const changes = jobChanges({
     status: job.notionStatus === "No status" ? "" : job.notionStatus,
@@ -82,7 +101,7 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
       setNote("填写原因 Enter a reason.");
       return;
     }
-    if (changes.length === 0) {
+    if (changes.length === 0 && extras.length === 0 && !place) {
       setNote("没有改动 Nothing changed.");
       return;
     }
@@ -106,10 +125,14 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
         reason: reason.trim(),
         before: JSON.stringify(Object.fromEntries(changes.map((change) => [change.field, change.before]))),
         after: JSON.stringify(Object.fromEntries(changes.map((change) => [change.field, change.after]))),
+        notify,
+        ccPm,
+        visits: visitPayload(fields.booked, place, job.calendarEventId || "", extras),
       }),
     });
-    const body = (await response.json().catch(() => null)) as { recorded?: boolean; reason?: string } | null;
-    setNote(body?.reason || "The edit could not be saved.");
+    const body = (await response.json().catch(() => null)) as { recorded?: boolean; reason?: string; mail?: { body?: string; cc?: string; sends?: boolean } | null } | null;
+    const draft = body?.mail?.body ? `\n\n${body.mail.cc ? `CC ${body.mail.cc}\n` : ""}${body.mail.body}` : "";
+    setNote(`${body?.reason || "The edit could not be saved."}${draft}`);
     if (body?.recorded) onSaved?.(fields);
   }
 
@@ -121,6 +144,35 @@ export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fie
       <input id="job-status" value={fields.status} onChange={(event) => set("status", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-booked">预约时间 Booked time</label>
       <input id="job-booked" value={fields.booked} onChange={(event) => set("booked", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
+      <label className="mt-3 block text-sm font-semibold" htmlFor="job-place">Visit 1 place</label>
+      <select id="job-place" value={place} onChange={(event) => setPlace(event.target.value as "" | "outdoor" | "roof")} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3">
+        <option value="">At the property</option>
+        <option value="outdoor">Outdoor</option>
+        <option value="roof">On the roof</option>
+      </select>
+      {extras.map((visit, index) => (
+        <div key={visit.id} className="mt-3 grid gap-2 rounded-md border border-slate-200 p-3">
+          <p className="text-sm font-semibold">Visit {index + 2}</p>
+          <input type="date" value={visit.date} onChange={(event) => setExtras((current) => current.map((item) => item.id === visit.id ? { ...item, date: event.target.value } : item))} className="h-11 rounded-md border border-slate-300 px-3" />
+          <input type="time" value={visit.time} onChange={(event) => setExtras((current) => current.map((item) => item.id === visit.id ? { ...item, time: event.target.value } : item))} className="h-11 rounded-md border border-slate-300 px-3" />
+          <select value={visit.place} onChange={(event) => setExtras((current) => current.map((item) => item.id === visit.id ? { ...item, place: event.target.value as "" | "outdoor" | "roof" } : item))} className="h-11 rounded-md border border-slate-300 px-3">
+            <option value="">At the property</option>
+            <option value="outdoor">Outdoor</option>
+            <option value="roof">On the roof</option>
+          </select>
+          <button type="button" onClick={() => setExtras((current) => current.filter((item) => item.id !== visit.id))} className="h-11 text-sm font-semibold text-slate-700">Remove visit</button>
+        </div>
+      ))}
+      <button type="button" onClick={() => setExtras((current) => [...current, { id: `visit-${current.length + 2}-${Date.now()}`, date: "", time: "", place: "" }])} className="mt-3 h-11 rounded-md border border-slate-300 px-3 text-sm font-semibold">Add visit</button>
+      <label className="mt-3 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={notify} onChange={(event) => setNotify(event.target.checked)} />
+        Notify tenant
+      </label>
+      <p className="text-xs text-slate-500">Off by default. Calendar only, no email. On sends one Schedule Updated email to the tenant, not the property manager.</p>
+      <label className="mt-3 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={ccPm} onChange={(event) => setCcPm(event.target.checked)} />
+        CC property manager on the first booking email
+      </label>
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-collect-date">收钥匙日期 Key collect date</label>
       <input id="job-collect-date" type="date" value={fields.keyCollectDate} onChange={(event) => set("keyCollectDate", event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3" />
       <label className="mt-3 block text-sm font-semibold" htmlFor="job-collect-time">收钥匙时间 Key collect time</label>
