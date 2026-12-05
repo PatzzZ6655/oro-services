@@ -12,6 +12,8 @@ export type DirectoryPerson = {
   phones: string[];
   emails: string[];
   note: string;
+  /** Existing contact-group resource names. Missing means none were read. */
+  memberships?: string[];
 };
 
 export type UpsertChange = {

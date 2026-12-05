@@ -24,6 +24,10 @@ export type ContactJobInput = {
   description: string;
   status: string;
   tenants: TenantInput[];
+  pmName?: string;
+  pmAgency?: string;
+  pmPhone?: string;
+  pmEmail?: string;
 };
 
 /** iPhone searches the name, not the address field. The street is the family name. */
