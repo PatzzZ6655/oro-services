@@ -6,7 +6,7 @@ import { Key, X } from "lucide-react";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { JobShadowEdit } from "@/components/platform/job-edit";
 import { followUpStatus } from "@/lib/platform-jobs/follow-up";
-import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+import { hiddenName, hiddenPhone, savedPanelFields, type JobFields } from "@/lib/platform/jobs/edit";
 import {
   businessLabel,
   chipCount,
@@ -70,10 +70,12 @@ export function PlatformJobsBoard({
 }) {
   const [chips, setChips] = useState<JobChip[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [savedPanels, setSavedPanels] = useState<Record<string, ReturnType<typeof savedPanelFields>>>({});
   const closeRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const visible = filterJobs(jobs, chips, today);
-  const selected = jobs.find((job) => job.id === selectedId) ?? null;
+  const selectedBase = jobs.find((job) => job.id === selectedId) ?? null;
+  const selected = selectedBase && savedPanels[selectedBase.id] ? { ...selectedBase, ...savedPanels[selectedBase.id] } : selectedBase;
 
   useEffect(() => {
     if (!selected) return;
@@ -245,7 +247,17 @@ export function PlatformJobsBoard({
             aria-labelledby={titleId}
             className="absolute inset-y-0 right-0 flex w-full max-w-lg flex-col bg-white shadow-2xl"
           >
-            <JobPanel job={selected} today={today} titleId={titleId} closeRef={closeRef} onClose={closeJob} />
+            <JobPanel
+              job={selected}
+              today={today}
+              titleId={titleId}
+              closeRef={closeRef}
+              onClose={closeJob}
+              onSaved={(fields) => {
+                if (!selected.id) return;
+                setSavedPanels((current) => ({ ...current, [selected.id]: savedPanelFields(fields) }));
+              }}
+            />
           </aside>
         </div>
       ) : null}
@@ -482,11 +494,13 @@ function JobPanel({
   titleId,
   closeRef,
   onClose,
+  onSaved,
 }: {
   job: SampleJob;
   today: string;
   titleId: string;
   closeRef: RefObject<HTMLButtonElement | null>;
+  onSaved: (fields: JobFields) => void;
   onClose: () => void;
 }) {
   return (
@@ -606,7 +620,7 @@ function JobPanel({
             <p className="col-span-2 text-sm text-slate-500">No warranty on this job.</p>
           )}
         </Section>
-        <JobShadowEdit job={job} />
+        <JobShadowEdit job={job} onSaved={onSaved} />
         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
           Closing this panel does not change the job in Notion.
         </p>

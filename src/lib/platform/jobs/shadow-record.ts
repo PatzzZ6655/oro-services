@@ -237,6 +237,7 @@ export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly Sto
 export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string; drafts?: TimeSync[] }> {
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return { recorded: false, reason: guarded.reason };
+  const previous = await readStoredTimes(guarded.query, row.jobId);
   await guarded.query(
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, priority, contact_state,
@@ -276,7 +277,7 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
       [row.jobId, row.business, row.fields.tenantName, row.fields.tenantPhone, row.fields.tenantEmail],
     );
   }
-  const drafts = await writeJobTimes(guarded.query, row);
+  const drafts = await writeJobTimes(guarded.query, row, previous);
   await guarded.query(
     `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
      VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)`,
@@ -287,28 +288,33 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
   return { recorded: true, reason: `Saved on the test branch only. Notion was not changed.${extra}`, drafts: prepared };
 }
 
-async function writeJobTimes(query: Query, row: SaveJob): Promise<TimeSync[]> {
-  const found = await query<{
-    scheduled_at: string | null;
-    google_calendar_event_id: string | null;
-    key_collect_date: string | null;
-    key_collect_time: string | null;
-    key_collect_event_id: string | null;
-    key_return_date: string | null;
-    key_return_time: string | null;
-    key_return_event_id: string | null;
-    waiting_follow_date: string | null;
-    waiting_follow_time: string | null;
-    waiting_event_id: string | null;
-    email_thread_id: string | null;
-  }>(
+type StoredTimes = {
+  scheduled_at: string | null;
+  google_calendar_event_id: string | null;
+  key_collect_date: string | null;
+  key_collect_time: string | null;
+  key_collect_event_id: string | null;
+  key_return_date: string | null;
+  key_return_time: string | null;
+  key_return_event_id: string | null;
+  waiting_follow_date: string | null;
+  waiting_follow_time: string | null;
+  waiting_event_id: string | null;
+  email_thread_id: string | null;
+};
+
+async function readStoredTimes(query: Query, jobId: string): Promise<StoredTimes | undefined> {
+  const found = await query<StoredTimes>(
     `SELECT scheduled_at, google_calendar_event_id, key_collect_date, key_collect_time, key_collect_event_id,
             key_return_date, key_return_time, key_return_event_id, waiting_follow_date, waiting_follow_time,
             waiting_event_id, email_thread_id
      FROM platform.jobs WHERE notion_id = $1`,
-    [row.jobId],
+    [jobId],
   ).catch(() => []);
-  const current = found[0];
+  return found[0];
+}
+
+async function writeJobTimes(query: Query, row: SaveJob, current: StoredTimes | undefined): Promise<TimeSync[]> {
   const before: JobClock = {
     work: current?.scheduled_at ?? "",
     collectDate: current?.key_collect_date ?? "",

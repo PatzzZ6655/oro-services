@@ -23,7 +23,7 @@ function fieldsOf(job: SampleJob): JobFields {
   });
 }
 
-export function JobShadowEdit({ job }: { job: SampleJob }) {
+export function JobShadowEdit({ job, onSaved }: { job: SampleJob; onSaved?: (fields: JobFields) => void }) {
   const original = fieldsOf(job);
   const [fields, setFields] = useState<JobFields>(original);
   const [jobId, setJobId] = useState(job.id);
@@ -108,8 +108,9 @@ export function JobShadowEdit({ job }: { job: SampleJob }) {
         after: JSON.stringify(Object.fromEntries(changes.map((change) => [change.field, change.after]))),
       }),
     });
-    const body = (await response.json().catch(() => null)) as { reason?: string } | null;
+    const body = (await response.json().catch(() => null)) as { recorded?: boolean; reason?: string } | null;
     setNote(body?.reason || "The edit could not be saved.");
+    if (body?.recorded) onSaved?.(fields);
   }
 
   return (

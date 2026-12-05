@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { hiddenPhone, jobChanges, parallelNotionDiff, shownFields } from "@/lib/platform/jobs/edit";
+import { hiddenPhone, jobChanges, parallelNotionDiff, savedPanelFields, shownFields } from "@/lib/platform/jobs/edit";
 import { applyStoredJobs, importUneditedJobs, recordJobEdit } from "@/lib/platform/jobs/shadow-record";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 import type { Query } from "@/lib/jobs/queries";
@@ -70,6 +70,11 @@ test("placeholders stay hidden, and the Notion compare can be switched off", () 
   assert.match(lines.join("\n"), /on the Job, not the Property/);
   assert.equal(parallelNotionDiff(changes, false).length, 0);
   assert.equal(jobChanges(raw, shownFields(raw)).length, 0);
+  const panel = savedPanelFields({ ...shownFields(raw), booked: "2026-12-08 10:00", tenantPhone: "0430016655" });
+  assert.equal(panel.scheduledOn, "2026-12-08");
+  assert.equal(panel.scheduledStart, "2026-12-08 10:00");
+  assert.equal(panel.tenantPhone, "0430016655");
+  assert.equal(savedPanelFields({ ...shownFields(raw), booked: "" }).scheduledOn, "");
 });
 
 test("an edited platform job wins, and the production database is refused", async () => {

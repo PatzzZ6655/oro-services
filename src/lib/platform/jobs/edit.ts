@@ -54,6 +54,17 @@ export function hiddenEmail(value: string): boolean {
   return value.trim().toLowerCase() === "unknown@gmail.com";
 }
 
+/** Side-panel values after a platform save. The date is the first ten characters of the booked time. */
+export function savedPanelFields(fields: JobFields): { tenantPhone: string; scheduledStart: string; scheduledOn: string } {
+  const booked = fields.booked.trim();
+  const day = booked.slice(0, 10);
+  return {
+    tenantPhone: fields.tenantPhone,
+    scheduledStart: booked,
+    scheduledOn: /^\d{4}-\d{2}-\d{2}/.test(day) ? day : "",
+  };
+}
+
 /** Placeholders are blank on the form. They are not deleted in Notion. */
 export function shownFields(input: JobFields): JobFields {
   return {
