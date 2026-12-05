@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobsForm } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
@@ -12,6 +12,7 @@ import { compressFiles } from "@/components/jobs/resize-image";
 import { SmsPicker } from "@/components/jobs/sms-picker";
 import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
+import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { OPTIONAL_ITEMS, REQUIRED_ITEMS, checklistText } from "@/lib/jobs-app/checklist";
 import { invoiceDraftKey } from "@/lib/jobs-app/invoice";
@@ -26,14 +27,19 @@ import {
 import { clearLeaveNext, parseLeaveNext, readLeaveNext, writeLeaveNext } from "@/lib/jobs-app/next-visit";
 import { keptCount, LEAVE_MAX_EDGE, LEAVE_MAX_PHOTOS, LEAVE_QUALITIES } from "@/lib/jobs-app/photos";
 import type { LeaveResult } from "@/lib/jobs-app/types";
-import { clearVisit, loadVisit, type ActiveVisit } from "@/lib/jobs-app/visit";
+import { clearVisit, leaveVisitState, loadVisit, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
 
 type Step = "checklist" | "outcome" | "details";
 
 export function LeaveScreen() {
   const router = useRouter();
+  const requestedJob = useSearchParams().get("job") ?? "";
   const ready = useClientReady();
-  const visit = ready ? loadVisit() : null;
+  const [gone, setGone] = useState(false);
+  const [continuedStale, setContinuedStale] = useState(false);
+  const loaded = ready && !gone ? loadVisit() : null;
+  const visit = loaded;
+  const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
   const [checked, setChecked] = useState<string[]>([]);
   const [warn, setWarn] = useState(false);
   const [step, setStep] = useState<Step>("checklist");
@@ -78,7 +84,7 @@ export function LeaveScreen() {
   );
   if (ready && !hydrated && stored !== "") {
     setHydrated(true);
-    if (stored !== "\0" && visit) {
+    if (stored !== "\0" && visit && visitState !== "mismatch") {
       const draft = parseLeaveDraft(stored);
       if (draft && draft.jobId === visit.jobId) {
         setChecked(draft.checked);
@@ -115,12 +121,12 @@ export function LeaveScreen() {
   }, [visit?.jobId, step, checked, outcome, notes, issues, photoCount, includeVoucher]);
 
   useEffect(() => {
-    if (!ready || !hydrated || result || !visit) return;
+    if (!ready || !hydrated || result || !visit || visitState === "mismatch") return;
     writeStoredLeaveDraft(currentDraft());
-  }, [ready, hydrated, result, visit, currentDraft]);
+  }, [ready, hydrated, result, visit, visitState, currentDraft]);
 
   useEffect(() => {
-    if (!ready || !hydrated || result || !visit) return;
+    if (!ready || !hydrated || result || !visit || visitState === "mismatch") return;
     if (!leaveDraftDirty(currentDraft())) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -128,7 +134,15 @@ export function LeaveScreen() {
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [ready, hydrated, result, visit, currentDraft]);
+  }, [ready, hydrated, result, visit, visitState, currentDraft]);
+
+  function clearDeparture() {
+    clearVisit();
+    clearStoredLeaveDraft();
+    setGone(true);
+    router.push("/jobs");
+    router.refresh();
+  }
 
   function leaveDone() {
     try {
@@ -241,22 +255,41 @@ export function LeaveScreen() {
           <span className="whitespace-nowrap">Depart</span> first.
         </Alert>
         {blocked ? (
-          <JobsButton
-            type="button"
-            onClick={() => {
-              clearVisit();
-              router.push("/jobs");
-              router.refresh();
-            }}
-          >
-            Clear this departure
-          </JobsButton>
+          <VisitSwitch onClear={clearDeparture} />
         ) : (
           <Link href="/jobs/depart" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
             Go to Depart
           </Link>
         )}
       </Screen>
+      </KeepPage>
+    );
+  }
+
+  if (visitState === "mismatch") {
+    return (
+      <KeepPage>
+        <Screen title="Leave" back={<BackLink href="/jobs" />}>
+          <Alert>This page was opened for a different job. The open visit is still {visit.title}.</Alert>
+          <p className="text-base">{visit.address}</p>
+          <VisitSwitch onClear={clearDeparture} />
+        </Screen>
+      </KeepPage>
+    );
+  }
+
+  if (visitState === "stale") {
+    return (
+      <KeepPage>
+        <Screen title="Leave" back={<BackLink href="/jobs" />}>
+          <p className="text-lg">
+            You still have an open visit from {visitDepartedLabel(visit.departedAt)}: {visit.title}. Continue or switch?
+          </p>
+          <JobsButton type="button" onClick={() => setContinuedStale(true)}>
+            Continue
+          </JobsButton>
+          <VisitSwitch onClear={clearDeparture} />
+        </Screen>
       </KeepPage>
     );
   }
@@ -358,6 +391,7 @@ export function LeaveScreen() {
     >
       <p className="text-lg font-semibold">{visit.title}</p>
       <p className="text-base">{visit.address}</p>
+      <VisitSwitch onClear={clearDeparture} />
       {summary ? <ErrorBanner message={summary} /> : null}
       {busy ? <Spinner label={busy} /> : null}
 

@@ -38,6 +38,61 @@ export function clearVisit(): void {
   window.localStorage.removeItem(KEY);
 }
 
+/** Notion ids are compared with the dashes removed, the same way Depart and Photos do. */
+export function plainJobId(id: string): string {
+  return id.replace(/-/g, "");
+}
+
+export function sameJobId(left: string, right: string): boolean {
+  const a = plainJobId(left);
+  const b = plainJobId(right);
+  return a.length > 0 && a === b;
+}
+
+function melbourneDateKey(value: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Australia/Melbourne",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(value);
+}
+
+/** True when the departure falls on today's calendar day in Melbourne. A blank or unreadable time is not today. */
+export function visitDepartedToday(departedAt: string, now = new Date()): boolean {
+  const date = new Date(departedAt);
+  if (!departedAt.trim() || Number.isNaN(date.getTime())) return false;
+  return melbourneDateKey(date) === melbourneDateKey(now);
+}
+
+/** A Melbourne calendar date, for example 5 Dec 2026. */
+export function visitDepartedLabel(departedAt: string): string {
+  const date = new Date(departedAt);
+  if (!departedAt.trim() || Number.isNaN(date.getTime())) return "an earlier day";
+  return new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+export type LeaveVisitState = "none" | "mismatch" | "stale" | "checklist";
+
+/** Which Leave screen to show. A query job that is not the stored visit never falls through to the checklist. */
+export function leaveVisitState(input: {
+  visit: { jobId: string; departedAt: string } | null;
+  requestedJob: string;
+  continuedStale: boolean;
+  now?: Date;
+}): LeaveVisitState {
+  if (!input.visit) return "none";
+  const requested = plainJobId(input.requestedJob);
+  if (requested && plainJobId(input.visit.jobId) !== requested) return "mismatch";
+  if (!input.continuedStale && !visitDepartedToday(input.visit.departedAt, input.now ?? new Date())) return "stale";
+  return "checklist";
+}
+
 export function formatMelbourne(value: string): string {
   if (!value) return "";
   const date = new Date(value);

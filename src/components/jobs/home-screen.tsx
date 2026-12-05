@@ -2,14 +2,24 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useState } from "react";
 import { useClientReady } from "@/components/jobs/client-ready";
+import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { Screen } from "@/components/jobs/ui";
+import { clearStoredLeaveDraft } from "@/lib/jobs-app/leave-draft";
 import { businessLabel } from "@/lib/jobs-app/types";
-import { formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
+import { clearVisit, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
 
 export function HomeScreen() {
   const ready = useClientReady();
-  const visit = ready ? loadVisit() : null;
+  const [gone, setGone] = useState(false);
+  const visit = ready && !gone ? loadVisit() : null;
+
+  function clearDeparture() {
+    clearVisit();
+    clearStoredLeaveDraft();
+    setGone(true);
+  }
 
   return (
     <Screen
@@ -35,6 +45,9 @@ export function HomeScreen() {
             {businessLabel(visit.business)}
             {visit.departedAt ? ` · ${formatMelbourne(visit.departedAt)}` : ""}
           </p>
+          <div className="mt-3">
+            <VisitSwitch onClear={clearDeparture} />
+          </div>
         </section>
       ) : null}
       <div className="mt-2 flex flex-col gap-3">
