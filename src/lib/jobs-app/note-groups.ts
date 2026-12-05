@@ -62,7 +62,6 @@ export function isOpenClawTestJob(job: Pick<NoteJob, "title" | "customer">): boo
 /**
  * A Notion scheduled date that falls on this Melbourne day.
  * Date-only values count as 09:00. Timed values are converted to Melbourne.
- * The jobs app has no Google Calendar, so this is the whole In Progress list.
  */
 export function scheduledOnToday(scheduled: string, today: string): boolean {
   const raw = scheduled.trim();
@@ -101,20 +100,6 @@ function brandName(job: NoteJob): string {
   return job.business === "emoro" ? "Emoro" : "Emporo";
 }
 
-function progressKey(scheduled: string): string {
-  const raw = scheduled.trim();
-  if (raw.length === 10) return `${raw}T09:00`;
-  const parsed = new Date(raw.replace("Z", "+00:00"));
-  if (Number.isNaN(parsed.getTime())) return raw;
-  const clock = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Australia/Melbourne",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(parsed);
-  return `${melbourneYmd(parsed)}T${clock}`;
-}
-
 function byBrandAddress(left: NoteJob, right: NoteJob): number {
   const brand = brandName(left).localeCompare(brandName(right));
   if (brand !== 0) return brand;
@@ -129,10 +114,10 @@ export function noteJobSections(jobs: NoteJob[], group: NoteGroup, today: string
   const open = jobs.filter((job) => !isOpenClawTestJob(job));
   if (group === "chore") return [];
   if (group === "progress") {
-    const todayJobs = open
-      .filter((job) => !job.status.startsWith("Invoicing") && scheduledOnToday(job.scheduled, today))
-      .sort((left, right) => progressKey(left.scheduled).localeCompare(progressKey(right.scheduled)) || byBrandAddress(left, right));
-    return todayJobs.length > 0 ? [{ label: "", jobs: todayJobs }] : [];
+    const rows = open
+      .filter((job) => !isClosedJobStatus(job.status) && matchActiveJobGroup(job.status) === "In Progress")
+      .sort((left, right) => (left.status || "").localeCompare(right.status || "") || byBrandAddress(left, right));
+    return rows.length > 0 ? [{ label: "", jobs: rows }] : [];
   }
   if (group === "contacting") {
     const rows = open.filter((job) => isContactingTenantStatus(job.status));
