@@ -6,7 +6,7 @@ import { placeholderContactPhone } from "@/lib/platform/automations/flows";
 export const cleanupConfirm = "apply-contacts-cleanup";
 
 /** Kept so older callers still import it. Personal-name exclusions are no longer applied. */
-export const personalExclusions = [] as const;
+export const personalExclusions: readonly { displayName: string }[] = [];
 
 const janeEmail = "jgao@barryplant.com.au";
 const janePhone = "+61419476590";
