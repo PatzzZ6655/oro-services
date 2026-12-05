@@ -10,7 +10,7 @@ import { smsMessageBody } from "@/lib/sms-link";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner } from "@/components/jobs/field-error";
-import { BackLink, JobsButton, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 
 const sections: { role: ContactRole; title: string }[] = [
   { role: "tenant", title: "Tenants" },
@@ -78,7 +78,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
       </label>
       <label className="flex flex-col gap-2 text-base">Summary<input value={summary} onChange={(event) => setSummary(event.target.value)} className={fieldClass} /></label>
       <label className="flex flex-col gap-2 text-base">Duration<input value={duration} onChange={(event) => setDuration(event.target.value)} placeholder="half a day" className={fieldClass} /></label>
-      <label className="flex flex-col gap-2 text-base">Date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className={fieldClass} /></label>
+      <label className="flex flex-col gap-2 text-base">Date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className={dateTimeFieldClass} /></label>
       <label className="flex flex-col gap-2 text-base">Time<input value={time} onChange={(event) => setTime(event.target.value)} placeholder="9am" className={fieldClass} /></label>
       <label className="flex flex-col gap-2 text-base">
         Impact line

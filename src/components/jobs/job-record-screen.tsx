@@ -8,7 +8,7 @@ import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type Contac
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
-import { BackLink, JobsButton, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 
 const groups: { role: ContactRole; title: string }[] = [
   { role: "tenant", title: "Tenants" },
@@ -143,7 +143,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         </label>
         {job.vacant ? (
           <>
-            <input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className={fieldClass} />
+            <input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className={dateTimeFieldClass} />
             <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { address: job.address, brand: businessLabel(business), pmFirstName: job.customer.split(" ")[0] ?? "", pickupDate: pickup }, "Sending")}>
               Send key pickup email
             </JobsButton>

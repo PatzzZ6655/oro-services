@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { NoteReminderFields } from "@/components/jobs/note-reminders";
-import { JobsButton, Spinner, fieldClass } from "@/components/jobs/ui";
+import { JobsButton, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import type { ParsedNote } from "@/lib/jobs-app/job-notes";
 import { noteGroupLabel, noteGroups, noteJobLabel, noteJobSections, type NoteGroup, type NoteJob } from "@/lib/jobs-app/note-groups";
 import { reminderFallbackTitle, remindersHaveDates, type NoteReminder } from "@/lib/jobs-app/note-reminders";
@@ -361,7 +361,7 @@ export function NoteScreen() {
           </div>
           <label className="flex flex-col gap-2 text-base">
             Or a date
-            <input type="date" value={remindDate} onChange={(event) => setRemindDate(event.target.value)} className={fieldClass} />
+            <input type="date" value={remindDate} onChange={(event) => setRemindDate(event.target.value)} className={dateTimeFieldClass} />
           </label>
           {chosen ? (
             <a href={opportunityPhotosHref(chosen.jobId)} className="inline-flex min-h-11 items-center text-base font-semibold underline">
