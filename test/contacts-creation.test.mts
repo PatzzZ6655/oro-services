@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { creationSkipReason, creationWriteRequest, planCreationContacts } from "@/lib/platform/contacts/creation-save";
+import { creationSkipReason, creationWriteRequest, planCreationContacts, pmIdentity } from "@/lib/platform/contacts/creation-save";
+import { contactOrganization } from "@/lib/platform/contacts/plan";
 import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, historyFromRecords, isExcludedContact, isNamedTestContact, membershipBody, peopleFromHistory, planContactCleanup, type CleanupContact, type CleanupPerson } from "@/lib/platform/contacts/cleanup";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 import type { DirectoryPerson } from "@/lib/platform/contacts/upsert";
@@ -326,4 +327,78 @@ test("named people, test markers, blank rows, and the address list stay within t
   assert.equal(JSON.stringify(report.excluded).includes("Burgundy"), false);
   assert.equal(report.actions.some((action) => action.resourceName === "people/sam"), false);
   assert.equal(report.untouched >= 1, true);
+});
+
+test("suffixes, agency names, label writes, boilerplate, and text phones stay consistent", () => {
+  assert.deepEqual(pmIdentity("Barry Plant - Darren Wang", "Other"), { givenName: "Darren", familyName: "Wang", organization: "Barry Plant" });
+  assert.deepEqual(pmIdentity("Optima - Faney"), { givenName: "Faney", familyName: "", organization: "Optima" });
+  assert.equal(contactOrganization("Created by ORO Jobs from a screenshot. Leaking tap"), "Leaking tap");
+  assert.equal(contactOrganization("Created by ORO Jobs from a screenshot"), "");
+  const helen: CleanupContact = {
+    resourceName: "people/helen-full",
+    displayName: "Helen（干妈客户）",
+    givenName: "Helen (干妈客户)",
+    familyName: "Helen（干妈客户）",
+    organization: "",
+    phones: ["0400111333"],
+    emails: [],
+    labels: [],
+  };
+  const belinda: CleanupContact = {
+    resourceName: "people/belinda",
+    displayName: "Belinda",
+    givenName: "Belinda",
+    familyName: "",
+    organization: "Created by ORO Jobs from a screenshot",
+    phones: ["your own number", "你的手机号", "0400555111"],
+    emails: [],
+    labels: [],
+  };
+  const ready: CleanupContact = {
+    resourceName: "people/ready",
+    displayName: "Ready Person",
+    givenName: "Ready Person",
+    familyName: "6 Ready St, Melbourne",
+    organization: "Tap",
+    phones: ["0400555000"],
+    emails: [],
+    labels: [],
+  };
+  const people: CleanupPerson[] = [
+    { role: "tenant", name: "Belinda", phone: "0400555111", email: "", address: "9 Whitehorse Rd, Box Hill VIC 3128", description: "Created by ORO Jobs from a screenshot. Door", createdAt: "2026-01-01" },
+    { role: "tenant", name: "Ready Person", phone: "0400555000", email: "", address: "6 Ready St, Melbourne VIC 3000", description: "Tap", createdAt: "2026-01-01" },
+    { role: "pm", name: "Barry Plant - Darren Wang", phone: "0400666001", email: "darren@barry.test", address: "1 Office St", agency: "Barry Plant", description: "", createdAt: "2026-11-24" },
+    { role: "pm", name: "Optima - Faney", phone: "0400666002", email: "", address: "2 Office St", agency: "Optima", description: "", createdAt: "2026-11-24" },
+  ];
+  const report = planContactCleanup({ directory: [helen, belinda, ready], people });
+  const helenFix = report.actions.find((action) => action.resourceName === "people/helen-full");
+  assert.equal(helenFix?.after.givenName, "Helen");
+  assert.equal(helenFix?.after.familyName, "");
+  assert.equal(JSON.stringify(helenFix?.request?.body).includes("干妈客户"), false);
+  const belindaFix = report.actions.find((action) => action.resourceName === "people/belinda");
+  assert.equal(report.actions.filter((action) => action.resourceName === "people/belinda").length, 1);
+  assert.equal(belindaFix?.after.givenName, "Belinda");
+  assert.equal(belindaFix?.after.familyName, "9 Whitehorse Rd, Box Hill");
+  assert.match(belindaFix?.request?.url ?? "", /updatePersonFields=names,organizations,phoneNumbers,emailAddresses,memberships/);
+  const belindaBody = belindaFix?.request?.body as { names?: { givenName: string; familyName: string }[]; organizations?: { name: string }[]; phoneNumbers?: { value: string }[]; memberships?: unknown[] };
+  assert.equal(belindaBody.names?.[0]?.familyName, "9 Whitehorse Rd, Box Hill");
+  assert.equal(belindaBody.organizations?.[0]?.name, "Door");
+  assert.equal(belindaBody.memberships && belindaBody.memberships.length > 0, true);
+  assert.deepEqual(belindaBody.phoneNumbers?.map((row) => row.value), ["+61400555111"]);
+  const readyFix = report.actions.find((action) => action.resourceName === "people/ready");
+  assert.equal(readyFix?.action, "label");
+  assert.equal(readyFix?.after.givenName, "Ready Person");
+  assert.equal(readyFix?.after.familyName, "6 Ready St, Melbourne");
+  assert.match(readyFix?.request?.url ?? "", /updatePersonFields=memberships$/);
+  assert.equal("names" in (readyFix?.request?.body ?? {}), false);
+  const darren = report.actions.find((action) => action.action === "backfill" && action.after.givenName === "Darren");
+  assert.equal(darren?.after.familyName, "Wang");
+  assert.equal((darren?.request?.body as { organizations?: { name: string; title: string }[] }).organizations?.[0]?.name, "Barry Plant");
+  assert.equal((darren?.request?.body as { organizations?: { title: string }[] }).organizations?.[0]?.title, "Property Manager");
+  const faney = report.actions.find((action) => action.action === "backfill" && action.after.givenName === "Faney");
+  assert.equal(faney?.after.familyName, "");
+  assert.equal((faney?.request?.body as { organizations?: { name: string }[] }).organizations?.[0]?.name, "Optima");
+  const bodies = JSON.stringify(report.actions.map((action) => action.request?.body));
+  assert.equal(bodies.includes("your own number"), false);
+  assert.equal(bodies.includes("你的手机号"), false);
 });

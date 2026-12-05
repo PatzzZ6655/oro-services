@@ -41,7 +41,7 @@ export type CreationSkip = { name: string; reason: string };
 
 function phoneKey(phone: string): string {
   const trimmed = phone.trim();
-  if (!trimmed || placeholderContactPhone(trimmed)) return "";
+  if (!trimmed || /[A-Za-z\u3400-\u9fff]/.test(trimmed) || placeholderContactPhone(trimmed)) return "";
   const dial = normalizePhone(trimmed);
   return dial ?? "";
 }
@@ -100,6 +100,26 @@ function peopleOf(job: ContactJobInput): SavePerson[] {
   return rows;
 }
 
+/** Halfwidth and fullwidth parenthetical notes, such as (干妈客户) or （Tenant）. */
+export function stripParenNotes(value: string): string {
+  const normalized = value.replace(/\uFF08/g, "(").replace(/\uFF09/g, ")");
+  return normalized.replace(/\(\s*(?:干妈客户|tenant)\s*\)/gi, " ").replace(/\s+/g, " ").trim();
+}
+
+/** "Barry Plant - Darren Wang" is the person Darren Wang at Barry Plant. "Optima - Faney" is Faney at Optima. */
+export function pmIdentity(name: string, agency = ""): { givenName: string; familyName: string; organization: string } {
+  const cleaned = collapseRepeatedName(stripParenNotes(name));
+  const pieces = cleaned.split(/\s+[-–—]\s+/).map((part) => part.trim()).filter(Boolean);
+  let person = cleaned;
+  let organization = agency.trim();
+  if (pieces.length >= 2) {
+    organization = pieces[0] ?? organization;
+    person = pieces.slice(1).join(" - ");
+  }
+  const parts = personNameParts(person);
+  return { givenName: parts.givenName, familyName: parts.familyName, organization };
+}
+
 /** "Aryan Mehan Aryan Mehan" becomes "Aryan Mehan". A name that is not repeated stays as written. */
 export function collapseRepeatedName(name: string): string {
   const parts = name.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
@@ -114,9 +134,11 @@ export function collapseRepeatedName(name: string): string {
 
 /** First word is the given name. The rest is the family name. */
 export function personNameParts(name: string): { givenName: string; familyName: string } {
-  const bits = collapseRepeatedName(name).split(" ").filter(Boolean);
-  if (bits.length <= 1) return { givenName: bits[0] ?? "", familyName: "" };
-  return { givenName: bits[0] ?? "", familyName: bits.slice(1).join(" ") };
+  const bits = collapseRepeatedName(stripParenNotes(name)).split(" ").filter(Boolean);
+  const givenName = bits[0] ?? "";
+  let familyName = bits.slice(1).join(" ");
+  if (familyName.toLowerCase() === givenName.toLowerCase()) familyName = "";
+  return { givenName, familyName };
 }
 
 export function samePartyName(left: string, right: string): boolean {
@@ -150,10 +172,10 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
       skipped.push({ name: person.name.trim(), reason: "agency name" });
       continue;
     }
-    const parts = personNameParts(person.name);
-    const givenName = pm ? parts.givenName : collapseRepeatedName(person.name.trim());
-    const familyName = pm ? parts.familyName : family;
-    const company = pm ? (job.pmAgency ?? "").trim() : organization;
+    const identity = pm ? pmIdentity(person.name, job.pmAgency ?? "") : null;
+    const givenName = identity ? identity.givenName : collapseRepeatedName(stripParenNotes(person.name));
+    const familyName = identity ? identity.familyName : family;
+    const company = identity ? identity.organization : organization;
     if (!givenName || (!familyName && !pm)) {
       skipped.push({ name: givenName || person.name.trim(), reason: "no street address" });
       continue;
@@ -180,7 +202,7 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
 export function creationWriteRequest(change: CreationChange, groups: Record<string, string> = {}): { method: "POST" | "PATCH"; url: string; body: Record<string, unknown> } {
   const names = [{ givenName: change.givenName, familyName: change.familyName }];
   const organizations = [{ name: change.organization, ...(change.jobTitle ? { title: change.jobTitle } : {}) }];
-  const phoneNumbers = change.phones.map((value) => ({ value }));
+  const phoneNumbers = change.phones.filter((value) => phoneKey(value)).map((value) => ({ value: phoneKey(value) }));
   const emailAddresses = change.emails.map((value) => ({ value }));
   const groupId = groups[change.addLabel] ?? "";
   const memberships = [

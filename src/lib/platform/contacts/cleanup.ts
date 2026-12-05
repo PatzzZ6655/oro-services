@@ -1,5 +1,5 @@
 import { contactFamilyName, contactOrganization } from "@/lib/platform/contacts/plan";
-import { collapseRepeatedName, contactLabel, creationSkipReason, personNameParts, pmJobTitle, samePartyName, type SavePerson } from "@/lib/platform/contacts/creation-save";
+import { collapseRepeatedName, contactLabel, creationSkipReason, pmIdentity, pmJobTitle, samePartyName, stripParenNotes, type SavePerson } from "@/lib/platform/contacts/creation-save";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
 
@@ -100,7 +100,7 @@ function tidy(value: string): string {
 }
 
 export function stripTenantSuffix(name: string): string {
-  return tidy(name.replace(/\(\s*tenant\s*\)/gi, " "));
+  return stripParenNotes(name);
 }
 
 function displayOf(person: Pick<CleanupContact, "displayName" | "givenName" | "familyName">): string {
@@ -139,13 +139,14 @@ function isHelenLandlord(person: CleanupContact): boolean {
 }
 
 function helenNames(person: CleanupContact): { givenName: string; familyName: string } {
-  const strip = (value: string) => tidy(value.replace(/\(\s*干妈客户\s*\)/g, " "));
-  const given = strip(person.givenName);
-  const family = strip(person.familyName);
-  const display = strip(person.displayName);
-  let familyName = family;
+  const given = stripParenNotes(person.givenName);
+  const family = stripParenNotes(person.familyName);
+  const display = stripParenNotes(person.displayName);
+  let familyName = /^helen$/i.test(family) ? "" : family;
   if (!familyName && given && !/^helen$/i.test(given)) familyName = tidy(given.replace(/^helen\s+/i, ""));
   if (!familyName && display && !/^helen$/i.test(display)) familyName = tidy(display.replace(/^helen\s+/i, ""));
+  familyName = stripParenNotes(familyName);
+  if (familyName.toLowerCase() === "helen") familyName = "";
   return { givenName: "Helen", familyName };
 }
 
@@ -179,8 +180,12 @@ function isDankaOwner(name: string, address: string): boolean {
 
 function phoneKey(phone: string): string {
   const trimmed = phone.trim();
-  if (!trimmed || placeholderContactPhone(trimmed)) return "";
+  if (!trimmed || /[A-Za-z\u3400-\u9fff]/.test(trimmed) || placeholderContactPhone(trimmed)) return "";
   return normalizePhone(trimmed) ?? "";
+}
+
+function writtenPhones(values: readonly string[]): string[] {
+  return [...new Set(values.map((phone) => phoneKey(phone)).filter(Boolean))];
 }
 
 function emailKey(email: string): string {
@@ -411,7 +416,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const keeper = janes.find((item) => item.emails.some((email) => email.trim().toLowerCase() === janeEmail))
       ?? janes.find((item) => contactBlob(item).toLowerCase().includes(janeEmail))
       ?? janes[0]!;
-    const phones = [...new Set([...janes.flatMap((item) => item.phones), janePhone].map((phone) => phoneKey(phone)).filter(Boolean))];
+    const phones = writtenPhones([...janes.flatMap((item) => item.phones), janePhone]);
     const emails = [...new Set([...janes.flatMap((item) => item.emails), janeEmail].map((email) => emailKey(email)).filter(Boolean))];
     const label = contactLabel.pm;
     const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
@@ -467,25 +472,31 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const label = isStewartTrade(roleName, phonesForRole) ? contactLabel.trade : isDankaOwner(`${known.name} ${roleName}`, `${known.address} ${roleName}`) ? contactLabel.owner : labelFor(known.role);
     const pm = known.role === "pm" && label === contactLabel.pm;
     const collapsed = collapseRepeatedName(stripTenantSuffix(known.name));
-    const parts = personNameParts(collapsed);
-    const givenName = pm ? parts.givenName : collapsed;
-    const familyName = pm ? parts.familyName : contactFamilyName(known.address);
-    const organization = pm ? (known.agency ?? "").trim() : contactOrganization(known.description ?? "");
+    const identity = pm ? pmIdentity(collapsed, known.agency ?? "") : null;
+    const givenName = identity ? identity.givenName : collapsed;
+    const familyName = identity ? identity.familyName : contactFamilyName(known.address);
+    const organization = identity ? identity.organization : contactOrganization(known.description ?? "");
     const title = pm ? pmJobTitle : "";
-    const needsCollapse = tidy(keeper.givenName).toLowerCase() !== collapseRepeatedName(keeper.givenName).toLowerCase();
-    const needsReformat = needsCollapse || (isAddressFirst(keeper) && tidy(keeper.givenName).toLowerCase() !== givenName.toLowerCase()) || (pm && (tidy(keeper.givenName).toLowerCase() !== givenName.toLowerCase() || tidy(keeper.familyName).toLowerCase() !== familyName.toLowerCase() || keeper.organization !== organization));
+    const currentOrg = tidy(keeper.organization);
+    const orgChanged = currentOrg !== organization && (organization !== "" || /created by oro jobs from a screenshot/i.test(currentOrg));
+    const nameChanged = tidy(stripParenNotes(keeper.givenName)).toLowerCase() !== givenName.toLowerCase() || tidy(stripParenNotes(keeper.familyName)).toLowerCase() !== familyName.toLowerCase() || orgChanged;
     const needsLabel = !hasLabel(keeper, label, groups);
     const extras = list.filter((item) => item.resourceName !== keeper.resourceName);
-    if (!needsReformat && !needsLabel && extras.length === 0) continue;
-    const phones = [...new Set(phonesForRole.map((phone) => phoneKey(phone)).filter(Boolean))];
+    if (!nameChanged && !needsLabel && extras.length === 0) continue;
+    const phones = writtenPhones(phonesForRole);
     const emails = [...new Set([...keeper.emails, ...list.flatMap((item) => item.emails), known.email].map((email) => emailKey(email)).filter(Boolean))];
     const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
-    const after = { givenName, familyName, labels: withLabel(keeper.labels, label) };
+    const writeNames = nameChanged || extras.length > 0;
+    const after = {
+      givenName: writeNames ? givenName : keeper.givenName,
+      familyName: writeNames ? familyName : keeper.familyName,
+      labels: withLabel(keeper.labels, label),
+    };
     const resource = keeper.resourceName.replace(/^\/+/, "");
-    const action = needsReformat ? "reformat" : extras.length > 0 ? "merge" : "label";
-    const fields = action === "label" ? "memberships" : "names,organizations,phoneNumbers,emailAddresses,memberships";
+    const action = extras.length > 0 ? "merge" : nameChanged ? "reformat" : "label";
+    const fields = writeNames ? "names,organizations,phoneNumbers,emailAddresses,memberships" : "memberships";
     const body: Record<string, unknown> = { memberships };
-    if (action !== "label") {
+    if (writeNames) {
       body.names = [{ givenName, familyName }];
       body.organizations = orgField(organization, title);
       if (phones.length > 0) body.phoneNumbers = phones.map((value) => ({ value }));
@@ -496,7 +507,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       resourceName: keeper.resourceName,
       displayName: extras[0] ? displayOf(extras[0]) : displayOf(keeper),
       detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : action === "label" ? label : `${givenName} / ${familyName} / ${organization}`,
-      phones: keeper.phones,
+      phones,
       before: shape(extras[0] ?? keeper),
       after,
       request: { method: "PATCH", url: `https://people.googleapis.com/v1/${resource}:updateContact?updatePersonFields=${fields}`, body },
@@ -520,11 +531,11 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const already = input.directory.some((item) => !isBlankContact(item) && !isAddressListed(item, input.people) && matchPeople(item, [person]));
     if (already) continue;
     const collapsed = collapseRepeatedName(stripTenantSuffix(person.name));
-    const parts = personNameParts(collapsed);
     const pm = person.role === "pm";
-    const givenName = pm ? parts.givenName : collapsed;
-    const familyName = pm ? parts.familyName : contactFamilyName(person.address);
-    const organization = pm ? (person.agency ?? "").trim() : contactOrganization(person.description ?? "");
+    const identity = pm ? pmIdentity(collapsed, person.agency ?? "") : null;
+    const givenName = identity ? identity.givenName : collapsed;
+    const familyName = identity ? identity.familyName : contactFamilyName(person.address);
+    const organization = identity ? identity.organization : contactOrganization(person.description ?? "");
     const phone = phoneKey(person.phone);
     const email = emailKey(person.email);
     const label = isStewartTrade(person.name, [person.phone]) ? contactLabel.trade : isDankaOwner(person.name, person.address) ? contactLabel.owner : labelFor(person.role);
