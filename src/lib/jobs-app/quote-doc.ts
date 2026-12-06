@@ -1,6 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
-import { moneyCents, quoteMoneyFields, quotePriceLine, sameMoney } from "@/lib/platform/billing/money";
+import { quoteMoneyFields, quotePriceLine } from "@/lib/platform/billing/money";
 
 const notionVersion = "2025-09-03";
 const quoteSources: Record<Business, string> = {
@@ -196,114 +196,7 @@ export function quoteAmountRequests(docText: string, amountEx: string): QuoteTex
 /** The duration line stays for Pat to edit. Clearing {{}} inside it breaks the sentence. */
 const durationLine = "{{}}} to {{}} Hours (Est.)";
 
-type MoneyRun = { content: string; start: number };
-type MoneyBlock = { text: string; runs: MoneyRun[] };
-
-function moneyBlocks(doc: unknown): MoneyBlock[] {
-  const blocks: MoneyBlock[] = [];
-  const add = (elements: unknown): void => {
-    if (!Array.isArray(elements)) return;
-    const runs: MoneyRun[] = [];
-    for (const element of elements) {
-      if (!element || typeof element !== "object") continue;
-      const row = element as { startIndex?: unknown; textRun?: { content?: unknown } };
-      if (typeof row.startIndex === "number" && typeof row.textRun?.content === "string") runs.push({ content: row.textRun.content, start: row.startIndex });
-    }
-    if (runs.length > 0) blocks.push({ text: runs.map((run) => run.content).join(""), runs });
-  };
-  const walk = (elements: unknown): void => {
-    if (!Array.isArray(elements)) return;
-    for (const element of elements) {
-      if (!element || typeof element !== "object") continue;
-      const row = element as { paragraph?: { elements?: unknown }; table?: { tableRows?: { tableCells?: { content?: unknown }[] }[] } };
-      if (row.paragraph) add(row.paragraph.elements);
-      for (const tableRow of row.table?.tableRows ?? []) {
-        for (const cell of tableRow.tableCells ?? []) walk(cell.content);
-      }
-    }
-  };
-  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown } }).body : undefined;
-  walk(body?.content);
-  return blocks;
-}
-
-function moneySpan(block: MoneyBlock, expected: string): { start: number; end: number; text: string } | null {
-  const pattern = /\$\s*[\d,]+(?:\.\d+)?/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(block.text))) {
-    if (!sameMoney(match[0], expected)) continue;
-    const from = match.index;
-    const to = match.index + match[0].length;
-    let seen = 0;
-    let start = -1;
-    let end = -1;
-    for (const run of block.runs) {
-      const runEnd = seen + run.content.length;
-      if (start < 0 && from < runEnd) start = run.start + (from - seen);
-      if (to <= runEnd) {
-        end = run.start + (to - seen);
-        break;
-      }
-      seen = runEnd;
-    }
-    if (start >= 0 && end > start) return { start, end, text: match[0] };
-  }
-  return null;
-}
-
-function paintMoney(sample: string, amount: string): string {
-  const cents = moneyCents(amount);
-  if (cents === null) return sample;
-  const prefix = sample.match(/^\$\s*/)?.[0] ?? "$";
-  const whole = Math.floor(cents / 100);
-  const frac = cents % 100;
-  const showCents = frac !== 0 || /\.\d/.test(sample);
-  const number = showCents ? `${whole.toLocaleString("en-AU")}.${String(frac).padStart(2, "0")}` : whole.toLocaleString("en-AU");
-  return `${prefix}${number}`;
-}
-
-function shownBlock(text: string): string {
-  return text.replace(/\n+$/g, "").trim();
-}
-
-/** Deposit and final payment amounts only. Other cells, including another copy of the same figure, stay. */
-export function quoteDepositFinalRequests(doc: unknown, input: { depositFrom: string; finalFrom: string; depositTo: string; finalTo: string }): QuoteRepairRequest[] {
-  const blocks = moneyBlocks(doc);
-  const edits: { start: number; end: number; text: string; to: string }[] = [];
-  const take = (label: RegExp, from: string, to: string) => {
-    if (!from || !to || sameMoney(from, to)) return;
-    const index = blocks.findIndex((block) => {
-      const shown = shownBlock(block.text);
-      return shown.length > 0 && shown.length <= 120 && label.test(shown) && !/estimated total/i.test(shown);
-    });
-    if (index < 0) return;
-    const here = moneySpan(blocks[index]!, from);
-    const next = blocks[index + 1];
-    const span = here ?? (next && /^\$\s*[\d,]+(?:\.\d+)?$/.test(shownBlock(next.text)) ? moneySpan(next, from) : null);
-    if (!span || edits.some((edit) => edit.start === span.start)) return;
-    edits.push({ ...span, to });
-  };
-  take(/\bdeposit\b/i, input.depositFrom, input.depositTo);
-  take(/final payment/i, input.finalFrom, input.finalTo);
-  return edits.sort((left, right) => right.start - left.start).flatMap((edit) => [
-    { deleteContentRange: { range: { startIndex: edit.start, endIndex: edit.end } } },
-    { insertText: { location: { index: edit.start }, text: paintMoney(edit.text, edit.to) } },
-  ]);
-}
-
-/** Writes one Docs batch. An empty list does nothing. */
-export async function applyQuoteDocRequests(docId: string, token: string, requests: readonly unknown[], fetchImpl: typeof fetch): Promise<void> {
-  if (requests.length === 0) return;
-  const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ requests }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) throw new Error("The deposit and final payment were not written.");
-}
-
-/** Amounts and scope read back from a generated quote. Missing figures stay blank. */
+/** Amounts and scope read back from a generated quote. Missing figures stay blank. Update does not write them back. */
 export function quoteFiguresFromText(text: string): { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; quoteId: string } {
   const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
   const figure = (label: RegExp, from = 0) => {
