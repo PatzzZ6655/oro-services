@@ -201,6 +201,22 @@ export function quoteAmountRequests(docText: string, amountEx: string): QuoteTex
   return requests;
 }
 
+const hoursEstimate = "{{}}} to {{}} Hours (Est.)";
+
+/** Clears tokens a real one-price quote does not leave behind, including the hours line. */
+export function quoteLeftoverPlaceholderRequests(docText: string): QuoteTextRequest[] {
+  const requests: QuoteTextRequest[] = [];
+  const seen = new Set<string>();
+  const add = (text: string) => {
+    if (!text || seen.has(text) || !docText.includes(text)) return;
+    seen.add(text);
+    requests.push({ replaceAllText: { containsText: { text, matchCase: true }, replaceText: "" } });
+  };
+  add(hoursEstimate);
+  for (const match of docText.matchAll(/\{\{[^{}]*\}\}/g)) add(match[0]);
+  return requests;
+}
+
 type DocRange = { startIndex: number; endIndex: number };
 
 type EmptyBullet = { startIndex: number; endIndex: number; keepTrailingNewline: boolean };
@@ -435,8 +451,9 @@ export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exist
   return { action: "create" };
 }
 
-/** A Draft whose Doc still has {{...}} wording is filled in place. A filled Doc is left alone. */
-export function planQuoteCreate(pages: readonly StoredQuote[], draftPlaceholdersOpen: boolean): { action: "fill" | "exists" | "reuse"; page: StoredQuote } | { action: "create" } {
+/** A Draft whose Doc still has {{...}} wording is filled in place. A filled Doc is left alone. A TEST job always starts a new quote. */
+export function planQuoteCreate(pages: readonly StoredQuote[], draftPlaceholdersOpen: boolean, testJob = false): { action: "fill" | "exists" | "reuse"; page: StoredQuote } | { action: "create" } {
+  if (testJob) return { action: "create" };
   const draftWithDoc = pages.find((page) => page.status === "Draft" && page.docId);
   if (draftWithDoc && draftPlaceholdersOpen) return { action: "fill", page: draftWithDoc };
   const withDoc = pages.find((page) => page.docId);
@@ -705,6 +722,7 @@ export async function fillQuotePlaceholders(
       address: options.address ?? "",
     }),
     ...quoteAmountRequests(docText, options.amountEx ?? ""),
+    ...quoteLeftoverPlaceholderRequests(docText),
   ], fetchImpl, "quote docs batchUpdate");
   const filled = await quoteDocJson(docId, token, fetchImpl);
   await quoteDocBatch(docId, token, emptyBulletRequests(filled), fetchImpl, "quote docs bullet cleanup");
