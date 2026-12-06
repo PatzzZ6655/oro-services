@@ -50,7 +50,7 @@ export async function saveEmailQuote(input: {
   return { saved: saved.recorded, reason: saved.reason };
 }
 
-export async function acceptQuote(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ accepted: boolean; reason: string }> {
+export async function acceptQuote(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; detail?: Record<string, string> }): Promise<{ accepted: boolean; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { accepted: false, reason: "off" };
   if (!input.query) return { accepted: false, reason: "The test database is not connected. This is a preview only." };
   try {
@@ -66,12 +66,90 @@ export async function acceptQuote(input: { env: object; job: BillingJob; jobId: 
     );
     if (existing[0]?.id) return { accepted: true, reason: "already accepted" };
     await input.query(
-      `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'accepted', '{}'::jsonb)`,
-      [id],
+      `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'accepted', $2::jsonb)`,
+      [id, JSON.stringify(input.detail ?? {})],
     );
     return { accepted: true, reason: "accepted" };
   } catch {
     return { accepted: false, reason: "billing tables not installed" };
+  }
+}
+
+/** Marks the latest quote from a Bricks + Agent acceptance email. Undo removes only that event. */
+export async function acceptFromBricks(input: { env: object; job: BillingJob; jobId: string; emailId: string; at: string; query: Query | null; branchId: string }): Promise<{ accepted: boolean; reason: string }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { accepted: false, reason: "off" };
+  if (!input.query) return { accepted: false, reason: "The test database is not connected. This is a preview only." };
+  const emailId = input.emailId.slice(0, 200);
+  try {
+    const undone = await input.query<{ id: string }>(
+      `SELECT id::text AS id FROM platform.billing_events WHERE action = 'bricks-undo' AND detail->>'emailId' = $1 LIMIT 1`,
+      [emailId],
+    );
+    if (undone[0]?.id) return { accepted: false, reason: "undone" };
+  } catch {
+    return { accepted: false, reason: "billing tables not installed" };
+  }
+  return acceptQuote({
+    ...input,
+    detail: { source: "bricks-agent", emailId, at: input.at },
+  });
+}
+
+export async function undoBricksAcceptance(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ undone: boolean; reason: string }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { undone: false, reason: "off" };
+  if (!input.query) return { undone: false, reason: "The test database is not connected. This is a preview only." };
+  try {
+    const found = await input.query<{ id: string }>(
+      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
+      [input.jobId],
+    );
+    const id = found[0]?.id;
+    if (!id) return { undone: false, reason: "no quote" };
+    const marked = await input.query<{ email_id: string | null }>(
+      `SELECT detail->>'emailId' AS email_id FROM platform.billing_events WHERE doc_id = $1::uuid AND action = 'accepted' AND detail->>'source' = 'bricks-agent' LIMIT 1`,
+      [id],
+    );
+    await input.query(
+      `DELETE FROM platform.billing_events WHERE doc_id = $1::uuid AND action = 'accepted' AND detail->>'source' = 'bricks-agent'`,
+      [id],
+    );
+    await input.query(
+      `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'bricks-undo', $2::jsonb)`,
+      [id, JSON.stringify({ emailId: marked[0]?.email_id ?? "", at: new Date().toISOString() })],
+    );
+    return { undone: true, reason: "undone" };
+  } catch {
+    return { undone: false, reason: "billing tables not installed" };
+  }
+}
+
+export async function saveBricksJob(input: {
+  env: object;
+  job: BillingJob;
+  jobId: string;
+  jobNumber: string;
+  reference: string;
+  tradeUrl: string;
+  threadId: string;
+  query: Query | null;
+  branchId: string;
+}): Promise<{ saved: boolean }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok || !input.query) return { saved: false };
+  try {
+    await input.query(
+      `INSERT INTO platform.billing_agency_jobs (job_id, agency_job_number, reference_number, trade_url, thread_id)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (job_id) DO UPDATE SET
+         agency_job_number = CASE WHEN EXCLUDED.agency_job_number <> '' THEN EXCLUDED.agency_job_number ELSE platform.billing_agency_jobs.agency_job_number END,
+         reference_number = CASE WHEN EXCLUDED.reference_number <> '' THEN EXCLUDED.reference_number ELSE platform.billing_agency_jobs.reference_number END,
+         trade_url = CASE WHEN EXCLUDED.trade_url <> '' THEN EXCLUDED.trade_url ELSE platform.billing_agency_jobs.trade_url END,
+         thread_id = CASE WHEN EXCLUDED.thread_id <> '' THEN EXCLUDED.thread_id ELSE platform.billing_agency_jobs.thread_id END,
+         updated_at = now()`,
+      [input.jobId, input.jobNumber, input.reference, input.tradeUrl, input.threadId],
+    );
+    return { saved: true };
+  } catch {
+    return { saved: false };
   }
 }
 

@@ -30,11 +30,12 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
-import { approvalPrompt, quoteReply, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
+import { bricksAcceptanceMatches, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
+import { approvalPrompt, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
 import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptQuote, openBillingQuery, quoteAcceptance, saveEmailQuote } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -176,6 +177,45 @@ export async function POST(request: Request) {
     const pmEmail = (typeof input.pmEmail === "string" ? input.pmEmail : stored[0]?.pm_email ?? "").trim();
     const messages = mailNotes(input.messages, typeof input.description === "string" ? input.description : "");
     const work = searchWork({ description: typeof input.description === "string" ? input.description : "", pmEmail, messages });
+    const bricksMail = parseBricksAgent({
+      from: typeof input.from === "string" ? input.from : pmEmail,
+      subject: typeof input.subject === "string" ? input.subject : stored[0]?.subject ?? "",
+      body: typeof input.description === "string" ? input.description : "",
+    });
+    if (bricksMail && input.mode === "quoteApproval" && bricksMail.kind === "accepted" && isBricksAgentAddress(typeof input.from === "string" ? input.from : "")) {
+      const remembered = opened
+        ? await opened.query<{ agency_job_number: string | null; reference_number: string | null }>(
+            `SELECT agency_job_number, reference_number FROM platform.billing_agency_jobs WHERE job_id = $1`,
+            [jobId],
+          ).catch(() => [])
+        : [];
+      const storedJob = { jobNumber: remembered[0]?.agency_job_number || bricksMail.jobNumber, reference: remembered[0]?.reference_number || bricksMail.reference };
+      if (bricksAcceptanceMatches({ from: String(input.from), subject: String(input.subject ?? ""), body: String(input.description ?? "") }, storedJob)) {
+        const marked = await acceptFromBricks({
+          env: process.env,
+          job: shadowJob,
+          jobId,
+          emailId: typeof input.emailId === "string" ? input.emailId : bricksMail.jobNumber,
+          at: new Date().toISOString(),
+          query: opened?.query ?? null,
+          branchId: opened?.branch ?? "",
+        });
+        return jobsJson({ ok: true, mode: input.mode, work, threadId: stored[0]?.thread_id ?? "", subject: stored[0]?.subject ?? "", pmEmail, show: false, excerpt: "", autoAccepted: marked.reason === "accepted" || marked.reason === "already accepted", note: "Accepted automatically from B+A email", sent: false });
+      }
+    }
+    if (bricksMail && bricksMail.kind !== "accepted") {
+      await saveBricksJob({
+        env: process.env,
+        job: shadowJob,
+        jobId,
+        jobNumber: bricksMail.jobNumber,
+        reference: bricksMail.reference,
+        tradeUrl: bricksMail.tradeUrl,
+        threadId: stored[0]?.thread_id ?? "",
+        query: opened?.query ?? null,
+        branchId: opened?.branch ?? "",
+      });
+    }
     const approval = approvalPrompt(messages, pmEmail);
     return jobsJson({
       ok: true,
@@ -190,17 +230,47 @@ export async function POST(request: Request) {
     });
   }
 
+  if (input.mode === "quoteUndoBa") {
+    const opened = await openBillingQuery();
+    const result = await undoBricksAcceptance({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+    return jobsJson({ ok: result.undone, mode: "quoteUndoBa", ...result, sent: false });
+  }
+
   if (input.mode === "quotePreview") {
+    const subject = typeof input.subject === "string" ? input.subject : `Quote for ${address}`;
+    const scope = typeof input.scope === "string" ? input.scope : "";
+    const amount = typeof input.amount === "string" ? input.amount : "";
+    const bricks = parseBricksAgent({
+      from: typeof input.from === "string" ? input.from : "",
+      subject,
+      body: typeof input.description === "string" ? input.description : "",
+    });
+    if (bricks && bricks.kind !== "accepted") {
+      const body = bricksQuoteBody({ company: business, amountEx: amount, comments: scope });
+      return jobsJson({
+        ok: true,
+        mode: "quotePreview",
+        bricks: true,
+        subject: replySubject(subject),
+        text: body.text,
+        amountLabel: body.amountLine.replace(/^Quote Amount:\s*/, ""),
+        comment: scope,
+        tradeUrl: bricks.tradeUrl,
+        intendedTo: bricksIntendedRecipient(),
+        sendsTo: quoteTestRecipient,
+        sent: false,
+      });
+    }
     const mail = quoteReply({
       company: business,
       kind: input.kind === "formal" ? "formal" : "email",
       address,
-      subject: typeof input.subject === "string" ? input.subject : `Quote for ${address}`,
-      scope: typeof input.scope === "string" ? input.scope : "",
+      subject,
+      scope,
       lines: quoteLines(input.lines),
-      amount: typeof input.amount === "string" ? input.amount : "",
+      amount,
     });
-    return jobsJson({ ok: true, mode: "quotePreview", ...mail, sent: false });
+    return jobsJson({ ok: true, mode: "quotePreview", bricks: false, ...mail, sent: false });
   }
 
   if (input.mode === "quoteSend") {
@@ -223,6 +293,11 @@ export async function POST(request: Request) {
         scope: typeof input.scope === "string" ? input.scope : "",
         lines: quoteLines(input.lines),
         amount: typeof input.amount === "string" ? input.amount : "",
+        bricks: input.bricks === true || Boolean(parseBricksAgent({
+          from: typeof input.from === "string" ? input.from : "",
+          subject: typeof input.subject === "string" ? input.subject : "",
+          body: typeof input.description === "string" ? input.description : "",
+        })?.jobNumber),
         pdf,
         send: (message) => sendGmailMessage(message),
       });
