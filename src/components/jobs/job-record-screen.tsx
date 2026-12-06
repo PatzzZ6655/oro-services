@@ -30,17 +30,31 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
   const [acceptPrompt, setAcceptPrompt] = useState(false);
+  const [pmApproval, setPmApproval] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
 
-  async function load() {
+  async function load(): Promise<JobRecord | null> {
     const data = await postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id });
     setJob(data.job);
     setPickup(data.job.keyPickupDate.slice(0, 10));
+    return data.job;
   }
 
   useEffect(() => {
-    load().catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
+    load()
+      .then((loaded) => {
+        if (!loaded) return;
+        return postJobs<{ show: boolean; excerpt: string }>("/jobs/api/quote", {
+          mode: "quoteApproval",
+          business,
+          jobId: id,
+          title: loaded.title,
+          address: loaded.address,
+          description: loaded.description,
+        }).then((result) => { if (result.show) setPmApproval(result.excerpt); });
+      })
+      .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
   }, [business, id]);
 
   async function run(action: string, extra: Record<string, unknown>, label: string): Promise<boolean> {
@@ -107,6 +121,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           setImportQuote(null);
         }}
       />
+      {pmApproval ? (
+        <section className="rounded-2xl border border-black p-4">
+          <p className="text-base">The property manager replied: {pmApproval}</p>
+          <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
+            Accepted
+          </JobsButton>
+        </section>
+      ) : null}
       {acceptPrompt ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">This job is in progress and the quote is not marked accepted.</p>

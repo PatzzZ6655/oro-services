@@ -28,8 +28,12 @@ import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
-import { isBillingTestJob } from "@/lib/platform/billing/gate";
-import { beforePhotoNotes, blindQuoteBrief, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat } from "@/lib/platform/billing/quote-flow";
+import { sendGmailMessage } from "@/lib/gmail";
+import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
+import { approvalPrompt, quoteReply, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
+import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
+import { beforePhotoNotes, blindQuoteBrief, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
 import { acceptQuote, openBillingQuery, quoteAcceptance, saveEmailQuote } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
@@ -106,6 +110,27 @@ function rememberQuote(input: {
   }));
 }
 
+function quoteLines(value: unknown): QuoteLine[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const row = item && typeof item === "object" ? (item as { label?: unknown; amount?: unknown }) : {};
+    return typeof row.label === "string" ? [{ label: row.label, amount: typeof row.amount === "string" ? row.amount : "" }] : [];
+  });
+}
+
+function mailNotes(value: unknown, description: string): MailNote[] {
+  const notes = Array.isArray(value)
+    ? value.flatMap((item) => {
+        const row = item && typeof item === "object" ? (item as { from?: unknown; body?: unknown }) : {};
+        if (typeof row.from !== "string" || typeof row.body !== "string") return [];
+        return [{ from: row.from, body: row.body }];
+      })
+    : [];
+  const from = /^from:\s*(.+)$/im.exec(description)?.[1]?.trim() ?? "";
+  if (from) notes.push({ from, body: description });
+  return notes;
+}
+
 function quoteLinks(page: { pageId: string; quoteId: string; docId: string }) {
   return {
     pageId: page.pageId,
@@ -136,6 +161,77 @@ export async function POST(request: Request) {
   const customer = typeof input.customer === "string" ? input.customer : "";
   const spoken = typeof input.brief === "string" ? input.brief : "";
   const shadowJob = { title, address, phone: typeof input.phone === "string" ? input.phone : "" };
+
+  if (input.mode === "quotePmSearch" || input.mode === "quoteApproval") {
+    if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
+      return jobsJson({ ok: true, mode: input.mode, work: "", threadId: "", subject: "", pmEmail: "", show: false, excerpt: "", sent: false });
+    }
+    const opened = await openBillingQuery();
+    const stored = opened
+      ? await opened.query<{ pm_email: string | null; thread_id: string | null; subject: string | null }>(
+          `SELECT pm_email, thread_id, subject FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`,
+          [jobId],
+        ).catch(() => [])
+      : [];
+    const pmEmail = (typeof input.pmEmail === "string" ? input.pmEmail : stored[0]?.pm_email ?? "").trim();
+    const messages = mailNotes(input.messages, typeof input.description === "string" ? input.description : "");
+    const work = searchWork({ description: typeof input.description === "string" ? input.description : "", pmEmail, messages });
+    const approval = approvalPrompt(messages, pmEmail);
+    return jobsJson({
+      ok: true,
+      mode: input.mode,
+      work,
+      threadId: stored[0]?.thread_id ?? "",
+      subject: stored[0]?.subject ?? "",
+      pmEmail,
+      show: approval.show,
+      excerpt: approval.excerpt,
+      sent: false,
+    });
+  }
+
+  if (input.mode === "quotePreview") {
+    const mail = quoteReply({
+      company: business,
+      kind: input.kind === "formal" ? "formal" : "email",
+      address,
+      subject: typeof input.subject === "string" ? input.subject : `Quote for ${address}`,
+      scope: typeof input.scope === "string" ? input.scope : "",
+      lines: quoteLines(input.lines),
+      amount: typeof input.amount === "string" ? input.amount : "",
+    });
+    return jobsJson({ ok: true, mode: "quotePreview", ...mail, sent: false });
+  }
+
+  if (input.mode === "quoteSend") {
+    try {
+      let pdf: Uint8Array | undefined;
+      if (input.kind === "formal") {
+        const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+        if (!docId) return jobsJson({ ok: false, mode: "quoteSend", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
+        const token = await quoteDriveToken(fetch);
+        pdf = await exportQuotePdf(docId, fetch, token);
+      }
+      const result = await deliverQuoteReply({
+        env: process.env,
+        job: shadowJob,
+        company: business,
+        kind: input.kind === "formal" ? "formal" : "email",
+        address,
+        subject: typeof input.subject === "string" ? input.subject : "",
+        threadId: typeof input.threadId === "string" ? input.threadId : "",
+        scope: typeof input.scope === "string" ? input.scope : "",
+        lines: quoteLines(input.lines),
+        amount: typeof input.amount === "string" ? input.amount : "",
+        pdf,
+        send: (message) => sendGmailMessage(message),
+      });
+      return jobsJson({ ok: result.sent, mode: "quoteSend", ...result });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The email was not sent.";
+      return jobsJson({ ok: false, mode: "quoteSend", sent: false, message }, 502);
+    }
+  }
 
   if (input.mode === "quoteEmails") {
     const sent = Array.isArray(input.sent)
