@@ -5,6 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { applyQuotePdfUpdate } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
@@ -158,8 +159,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
-              {quote.pdfUrl ? <a href={quote.pdfUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfUrl?: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => { setNote(result.message); if (result.pdfUrl) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, pdfUrl: result.pdfUrl } : item)); }).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
+              {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => applyQuotePdfUpdate(current, { pageId: quote.pageId, quoteId: quote.quoteId }, result)); }).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
                   {quote.status === "accepted" ? (
