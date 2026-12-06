@@ -5,9 +5,9 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { visitLabel } from "@/lib/platform/jobs/visits";
 import { mapStatus } from "@/lib/job-status/map";
-import { postTelegram } from "@/lib/job-status/chase";
+import { patAlertSeedId, postTelegram } from "@/lib/job-status/chase";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
-import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
+import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
 
 /** Not added to vercel.json. OpenClaw curls this every 15 minutes. */
 export const proposedPreVisitCron = {
@@ -21,6 +21,23 @@ export const proposedPreVisitCron = {
 
 const leadMinMs = 45 * 60 * 1000;
 const leadMaxMs = 75 * 60 * 1000;
+const dayMs = 24 * 60 * 60 * 1000;
+
+export type VisitAlertWhen = { when: "now" | "24h"; reason: string };
+
+/** A real visit whose start had already passed when real-job alerts were first turned on. */
+export function visitBacklog(startMs: number, phones: readonly string[], seededAt: Date | null): boolean {
+  if (!seededAt || phones.some((phone) => isTestJob(phone))) return false;
+  return startMs < seededAt.getTime();
+}
+
+export function visitAlertWhen(startMs: number, nowMs: number, alerted: boolean, phones: readonly string[], seededAt: Date | null): VisitAlertWhen | null {
+  if (alerted || visitBacklog(startMs, phones, seededAt)) return null;
+  if (preVisitDue(startMs, nowMs)) return { when: "now", reason: "visit window open" };
+  const opens = startMs - leadMaxMs;
+  if (opens > nowMs && opens <= nowMs + dayMs) return { when: "24h", reason: "visit window opens within 24 hours" };
+  return null;
+}
 
 export type VisitTenant = { name: string; phone: string };
 
@@ -125,7 +142,7 @@ type AlertRow = {
   alerted_start: string | null;
 };
 
-const visitSql = `SELECT v.id AS visit_key, v.job_id, v.visit_date, v.visit_time, '' AS scheduled_at,
+export const visitAlertSql = `SELECT v.id AS visit_key, v.job_id, v.visit_date, v.visit_time, '' AS scheduled_at,
         j.business, j.address, COALESCE(NULLIF(j.status_raw, ''), NULLIF(j.status, ''), '') AS status, j.contact_state,
         COALESCE((SELECT string_agg(btrim(t.name) || chr(9) || COALESCE(t.phone, ''), E'\\n') FROM platform.job_tenants t WHERE t.job_id = v.job_id), '') AS tenants,
         COALESCE(a.alerted_start, '') AS alerted_start
@@ -173,7 +190,8 @@ export async function runPreVisitAlerts(input: {
   const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
   if (!token || !chatId) return { sent: 0, reason: "unconfigured" };
   const now = input.now ?? new Date();
-  const rows = await input.query<AlertRow>(visitSql);
+  const seededAt = await readVisitSeed(input.query, input.env);
+  const rows = await input.query<AlertRow>(visitAlertSql);
   let sent = 0;
   for (const row of rows) {
     const business: Business | "" = row.business === "emporo" ? "emporo" : row.business === "emoro" ? "emoro" : "";
@@ -183,7 +201,8 @@ export async function runPreVisitAlerts(input: {
     if ((row.alerted_start ?? "") === stamp) continue;
     const tenants = parseTenants(row.tenants ?? "");
     const phones = tenants.map((tenant) => tenant.phone).filter(Boolean);
-    if (!passesTestJobGate(phones, input.env)) {
+    if (visitBacklog(start.ms, phones, seededAt)) continue;
+    if (!patTelegramAllowed(phones, input.env)) {
       logSkippedNotTest();
       continue;
     }
@@ -202,6 +221,15 @@ export async function runPreVisitAlerts(input: {
     sent += 1;
   }
   return { sent, reason: "done" };
+}
+
+async function readVisitSeed(query: Query, env: object): Promise<Date | null> {
+  if (!patAlertsRealJobs(env)) return null;
+  const rows = await query<{ seeded_at: string | Date | null }>(`SELECT seeded_at FROM platform.pat_alert_seed WHERE id = $1`, [patAlertSeedId]);
+  const value = rows[0]?.seeded_at;
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
 }
 
 export function sendPreVisit(token: string, method: string, body: unknown, fetchImpl: typeof fetch): Promise<boolean> {
