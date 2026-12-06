@@ -3,6 +3,7 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { billingShadowEnabled } from "@/lib/platform/billing/gate";
+import { winRate } from "@/lib/platform/billing/quote-flow";
 import type { BillingDocRow } from "@/lib/platform/billing/types";
 
 export function melbourneStamp(value: string): string {
@@ -44,13 +45,18 @@ async function openRead(): Promise<Query | null> {
 }
 
 /** Reads shadow rows. It does not write. */
-export async function listBillingShadow(env: object = process.env): Promise<{ docs: BillingDocRow[]; flagOn: boolean; note: string }> {
+export async function listBillingShadow(env: object = process.env): Promise<{ docs: BillingDocRow[]; flagOn: boolean; note: string; win: { quotes: number; accepted: number; rate: string } }> {
   const flagOn = billingShadowEnabled(env);
   try {
     const query = await openRead();
-    if (!query) return { docs: [], flagOn, note: "The test database is not connected." };
+    const emptyWin = winRate({ quotes: 0, accepted: 0 });
+    if (!query) return { docs: [], flagOn, note: "The test database is not connected.", win: emptyWin };
     const ready = await query<{ exists: boolean }>(`SELECT to_regclass('platform.billing_docs') IS NOT NULL AS exists`);
-    if (!ready[0]?.exists) return { docs: [], flagOn, note: "" };
+    if (!ready[0]?.exists) return { docs: [], flagOn, note: "", win: emptyWin };
+    const counted = await query<{ quotes: number | string; accepted: number | string }>(
+      `SELECT count(*)::int AS quotes, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted'))::int AS accepted
+       FROM platform.billing_docs d WHERE d.kind = 'quote'`,
+    ).catch(() => [{ quotes: 0, accepted: 0 }]);
     const rows = await query<StoredDoc>(
       `SELECT id::text, kind, business, job_id, is_test, shadow, number, revision, status, sections, created_at
        FROM platform.billing_docs
@@ -60,6 +66,7 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
     return {
       flagOn,
       note: "",
+      win: winRate({ quotes: Number(counted[0]?.quotes ?? 0), accepted: Number(counted[0]?.accepted ?? 0) }),
       docs: rows.flatMap((row) => {
         if (row.kind !== "quote" && row.kind !== "invoice") return [];
         if (row.business !== "emoro" && row.business !== "emporo") return [];
@@ -79,6 +86,6 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
       }),
     };
   } catch {
-    return { docs: [], flagOn, note: "The test database is not connected." };
+    return { docs: [], flagOn, note: "The test database is not connected.", win: winRate({ quotes: 0, accepted: 0 }) };
   }
 }

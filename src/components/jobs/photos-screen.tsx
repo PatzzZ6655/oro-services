@@ -85,6 +85,7 @@ export function PhotosScreen() {
   const [collageUrl, setCollageUrl] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [quoteOffer, setQuoteOffer] = useState("");
   const [openSection, setOpenSection] = useState<AreaSection>("");
   const [cameraReturn, setCameraReturn] = useState<Step>("after");
   const [pending, setPending] = useState<ShownPhoto[]>([]);
@@ -213,6 +214,10 @@ export function PhotosScreen() {
       }
       const issue = result.book?.issues.find((item) => item.id === meta.issueId);
       if (replaced && issue && collageReady(issue)) await makeCollage(issue);
+      if (meta.side === "before" && job) {
+        const params = new URLSearchParams({ business: job.business, title: job.title, address: job.address, from: "before" });
+        setQuoteOffer(`/jobs/job/${job.jobId}/quote?${params.toString()}`);
+      }
       return true;
     } catch (reason) {
       fail(reason);
@@ -556,6 +561,7 @@ export function PhotosScreen() {
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
       {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
       <ErrorBanner message={error} />
+      {quoteOffer ? <p className="rounded-2xl border border-black p-3 text-base">Make a quote now? <a className="font-semibold underline" href={quoteOffer}>Open the quote</a></p> : null}
       {busy ? <p className="text-base">{busy}</p> : null}
       {step === "mode" ? (
         <div className="flex flex-col gap-3">

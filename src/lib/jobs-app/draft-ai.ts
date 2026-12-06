@@ -1,5 +1,6 @@
 import { SMS_GEMINI_MODEL, geminiSmsUrl } from "@/lib/sms-reply";
 import { parseDraftJson, parseQuoteJson, type DraftSections, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { parseEmailQuoteJson, withoutInspectionCaveat, type EmailQuote, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 
 const rules = [
   "Write formal Australian English for a tax invoice. Australian spelling. The invoice itself must be English, even when the notes are Chinese or mixed.",
@@ -65,6 +66,66 @@ export async function draftQuoteSections(input: { kind: string; brief: string; l
   if (!parsed) throw new Error("The quote could not be written.");
   return parsed;
 }
+
+const emailRules = [
+  "Write a short quote email in formal Australian English. Australian spelling.",
+  "Include a scope, line items, and one total amount ex GST.",
+  "Do not add a line that the quote is subject to a site inspection.",
+  "Do not say the email was sent.",
+  "Return JSON only.",
+].join(" ");
+
+/** Same flash-lite model as the quote draft. The text is for Pat to copy. It is not sent. */
+export async function draftEmailQuote(input: { kind: string; pricing: string; brief: string }, fetchImpl: typeof fetch = fetch): Promise<EmailQuote> {
+  const prompt = [
+    input.kind === "inspection" ? "This follows a site inspection. The work is still proposed." : "This is a rough quote. The work is still proposed.",
+    input.pricing === "two" ? "Give two options in the lines." : "Give one price.",
+    "Future tense. Do not write that the price is subject to a site inspection.",
+    `Facts:\n${input.brief}`,
+    'Return {"scope","lines":[{"label","amount"}],"amount"}. Amounts are ex GST numbers.',
+  ].join("\n\n");
+  const parsed = parseEmailQuoteJson(await ask(prompt, fetchImpl, emailRules));
+  if (!parsed) throw new Error("The email quote could not be written.");
+  return parsed;
+}
+
+/** Read-only split of a sent email. Nothing is sent and no Word file is made. */
+export async function splitQuoteEmail(text: string, fetchImpl: typeof fetch = fetch): Promise<EmailQuote> {
+  const prompt = [
+    "Split this sent quote email into a scope, line items, and a total. Use only figures that are in the email.",
+    "Do not add a site inspection line.",
+    text,
+    'Return {"scope","lines":[{"label","amount"}],"amount"}.',
+  ].join("\n\n");
+  const parsed = parseEmailQuoteJson(await ask(prompt, fetchImpl, emailRules));
+  if (!parsed) throw new Error("The email could not be split.");
+  return parsed;
+}
+
+/** Copies an accepted quote into an invoice draft. Word templates are not changed. */
+export async function draftInvoiceFromQuote(input: { quote: EmailQuote; afterNotes: string }, fetchImpl: typeof fetch = fetch): Promise<DraftSections> {
+  const prompt = [
+    "Write the tax invoice body from the accepted quote and the after-photo notes.",
+    "Keep the quote scope and amounts. Do not invent work.",
+    `Quote:\n${input.quote.text}`,
+    `After photos:\n${input.afterNotes || "none"}`,
+    'Return {"primaryObjective","tasks":[{"label","text"}],"recommendation","notesText"}. Put each line amount in the task text.',
+  ].join("\n\n");
+  const parsed = parseDraftJson(await ask(prompt, fetchImpl));
+  if (!parsed) throw new Error("The invoice could not be written from the quote.");
+  return {
+    ...parsed,
+    primaryObjective: withoutInspectionCaveat(parsed.primaryObjective),
+    tasks: parsed.tasks.map((task) => ({ label: withoutInspectionCaveat(task.label), text: withoutInspectionCaveat(task.text) })),
+    notesText: withoutInspectionCaveat(parsed.notesText),
+  };
+}
+
+export function invoiceTextFromDraft(draft: DraftSections): string {
+  return [draft.primaryObjective, ...draft.tasks.map((task) => `${task.label} ${task.text}`), draft.notesText].join("\n");
+}
+
+export type { QuoteLine };
 
 export async function reviseQuoteSections(current: QuoteSections, instruction: string, fetchImpl: typeof fetch = fetch): Promise<QuoteSections> {
   const prompt = [

@@ -8,6 +8,9 @@ import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
+import { isBillingTestJob, billingShadowEnabled } from "@/lib/platform/billing/gate";
+import { afterPhotoNotes, parseEmailQuoteJson, quoteInvoiceDiff } from "@/lib/platform/billing/quote-flow";
+import { draftInvoiceFromQuote, invoiceTextFromDraft } from "@/lib/jobs-app/draft-ai";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 
 export const maxDuration = 60;
@@ -59,6 +62,18 @@ export async function POST(request: Request) {
   }
   if (mode === "invoiceDraft") {
     const spoken = typeof input.dictation === "string" ? input.dictation : "";
+    const accepted = parseEmailQuoteJson(JSON.stringify(input.acceptedQuote ?? {}));
+    const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
+    if (accepted && billingShadowEnabled() && isBillingTestJob(shadowJob)) {
+      try {
+        const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
+        const drafted = await draftInvoiceFromQuote({ quote: accepted, afterNotes: afterPhotoNotes(facts) || spoken });
+        return jobsJson({ ok: true, mode: "invoiceDraft", draft: { ...drafted, suggestedClauses: [], qaBox: "keep", amountLayoutSuggestion: "combined", scopeArea: "", depositObjective: "", conditions: [], missing: [], questions: [] }, differences: quoteInvoiceDiff(accepted.lines, invoiceTextFromDraft(drafted)), suggestions: [] });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The invoice could not be written from the quote.";
+        return jobsJson({ ok: false, error: "upstream", message }, 502);
+      }
+    }
     const title = typeof input.title === "string" ? input.title : "";
     const facts = await loadJobPhotoFacts(business, photoJobId(jobId), title);
     const dictation = englishInvoiceDictation(spoken);

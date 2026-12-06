@@ -5,6 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { quotingStatus, shouldConfirmAcceptance, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
@@ -28,6 +29,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [pickup, setPickup] = useState("");
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
+  const [acceptPrompt, setAcceptPrompt] = useState(false);
+  const [emails, setEmails] = useState<StoredEmail[]>([]);
+  const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
 
   async function load() {
     const data = await postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id });
@@ -49,6 +53,10 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       if (result.skipped || result.sync === "skipped") setNote("Saved here. The Make connection is not switched on yet.");
       else if (action === "add") setNote("Contact saved.");
       await load();
+      if (action === "status" && typeof extra.status === "string") {
+        const state = await postJobs<{ quoteCount: number; accepted: boolean }>("/jobs/api/quote", { mode: "quoteCheck", business, jobId: id, title: job?.title ?? "", address: job?.address ?? "" }).catch(() => null);
+        if (state && shouldConfirmAcceptance({ nextStatus: extra.status, quoteCount: state.quoteCount, accepted: state.accepted })) setAcceptPrompt(true);
+      }
       return true;
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
@@ -73,9 +81,40 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
-      <JobsButton type="button" variant="outline" onClick={() => { window.location.href = `/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}`; }}>
-        Create Quote draft
-      </JobsButton>
+      <QuoteEntry
+        prominent={quotingStatus(job.status)}
+        href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}
+        busy={Boolean(busy)}
+        emails={emails}
+        imported={importQuote}
+        onImport={async () => {
+          try {
+            const listed = await postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business, jobId: id, title: job.title, address: job.address, description: job.description });
+            setEmails(listed.emails);
+            if (listed.emails.length === 0) setNote("No stored email on this job.");
+          } catch (reason) {
+            setError(reason instanceof JobsClientError ? reason.message : "The email could not be read.");
+          }
+        }}
+        onPick={async (email) => {
+          const split = await postJobs<{ quote: { text: string; lines: { label: string; amount: string }[] } }>("/jobs/api/quote", { mode: "quoteImport", business, jobId: id, title: job.title, address: job.address, email: email.body });
+          setImportQuote({ text: split.quote.text, lines: split.quote.lines });
+        }}
+        onConfirm={async () => {
+          if (!importQuote) return;
+          await postJobs("/jobs/api/quote", { mode: "quoteImportSave", business, jobId: id, title: job.title, address: job.address, email: importQuote.text });
+          setNote("Quote saved from the email. Nothing was sent.");
+          setImportQuote(null);
+        }}
+      />
+      {acceptPrompt ? (
+        <section className="rounded-2xl border border-black p-4">
+          <p className="text-base">This job is in progress and the quote is not marked accepted.</p>
+          <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setAcceptPrompt(false); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
+            Accepted
+          </JobsButton>
+        </section>
+      ) : null}
       {guide ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">{guide.text}</p>
@@ -163,6 +202,45 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       {busy ? <p className="text-base">{busy}</p> : null}
     </Screen>
   );
+}
+
+function QuoteEntry({
+  prominent,
+  href,
+  busy,
+  emails,
+  imported,
+  onImport,
+  onPick,
+  onConfirm,
+}: {
+  prominent: boolean;
+  href: string;
+  busy: boolean;
+  emails: StoredEmail[];
+  imported: { text: string; lines: { label: string; amount: string }[] } | null;
+  onImport: () => Promise<void>;
+  onPick: (email: StoredEmail) => Promise<void>;
+  onConfirm: () => Promise<void>;
+}) {
+  const button = <a href={href} className="flex min-h-14 items-center justify-center rounded-2xl bg-black px-4 text-lg font-semibold text-white">Create Quote</a>;
+  const extra = (
+    <div className="flex flex-col gap-2">
+      {prominent ? null : <a href={href} className="text-base font-semibold underline">Create Quote</a>}
+      <JobsButton type="button" variant="outline" disabled={busy} onClick={() => void onImport()}>Import quote from email</JobsButton>
+      {emails.length === 0 ? null : emails.map((email) => (
+        <button key={email.id} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => void onPick(email)}>{email.subject || email.id}</button>
+      ))}
+      {imported ? (
+        <div className="rounded-2xl border border-black p-3 text-sm">
+          <p className="whitespace-pre-wrap">{imported.text}</p>
+          <JobsButton type="button" className="mt-3" onClick={() => void onConfirm()}>Confirm and save</JobsButton>
+        </div>
+      ) : null}
+    </div>
+  );
+  if (prominent) return <div className="flex flex-col gap-3">{button}{extra}</div>;
+  return <details className="rounded-2xl border border-black p-4"><summary className="cursor-pointer text-base font-semibold">More</summary><div className="mt-3">{extra}</div></details>;
 }
 
 function contactRoleValue(value: string): ContactRole {

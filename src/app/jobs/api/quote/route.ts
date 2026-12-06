@@ -28,7 +28,11 @@ import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
+import { isBillingTestJob } from "@/lib/platform/billing/gate";
+import { beforePhotoNotes, blindQuoteBrief, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat } from "@/lib/platform/billing/quote-flow";
+import { acceptQuote, openBillingQuery, quoteAcceptance, saveEmailQuote } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
+import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
 export const maxDuration = 120;
 
@@ -131,6 +135,56 @@ export async function POST(request: Request) {
   const address = typeof input.address === "string" ? input.address : "";
   const customer = typeof input.customer === "string" ? input.customer : "";
   const spoken = typeof input.brief === "string" ? input.brief : "";
+  const shadowJob = { title, address, phone: typeof input.phone === "string" ? input.phone : "" };
+
+  if (input.mode === "quoteEmails") {
+    const sent = Array.isArray(input.sent)
+      ? input.sent.flatMap((item) => {
+          const row = item && typeof item === "object" ? (item as { id?: unknown; subject?: unknown; body?: unknown }) : {};
+          if (typeof row.id !== "string" || typeof row.body !== "string") return [];
+          return [{ id: row.id, subject: typeof row.subject === "string" ? row.subject : "", body: row.body }];
+        })
+      : [];
+    return jobsJson({ ok: true, mode: "quoteEmails", emails: storedEmails({ description: typeof input.description === "string" ? input.description : "", sent }) });
+  }
+
+  if (input.mode === "quoteEmail" || input.mode === "quoteImport" || input.mode === "quoteImportSave" || input.mode === "quoteAccept" || input.mode === "quoteCheck") {
+    if (!isBillingTestJob(shadowJob)) return jobsJson({ ok: false, error: "test_only", message: "Email quote is only for a TEST job. Nothing was sent.", sent: false }, 403);
+    try {
+      if (input.mode === "quoteCheck") {
+        const opened = await openBillingQuery();
+        if (!opened) return jobsJson({ ok: true, mode: "quoteCheck", quoteCount: 0, accepted: false, quote: null, sent: false });
+        const state = await quoteAcceptance(opened.query, jobId);
+        return jobsJson({ ok: true, mode: "quoteCheck", ...state, sent: false });
+      }
+      if (input.mode === "quoteAccept") {
+        const opened = await openBillingQuery();
+        const result = await acceptQuote({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+        return jobsJson({ ok: result.accepted, mode: "quoteAccept", ...result, sent: false });
+      }
+      const emailBody = typeof input.email === "string" ? input.email : "";
+      const quote = input.mode === "quoteImport" || input.mode === "quoteImportSave"
+        ? await splitQuoteEmail(emailBody).catch(() => parseEmailQuoteJson(emailBody) ?? { scope: "", lines: linesFromEmail(emailBody), amount: "", text: emailBody })
+        : await draftEmailQuote({ kind, pricing, brief: spoken });
+      if (input.mode === "quoteImport") return jobsJson({ ok: true, mode: "quoteImport", quote, sent: false });
+      const opened = await openBillingQuery();
+      const saved = await saveEmailQuote({
+        env: process.env,
+        job: shadowJob,
+        business,
+        jobId,
+        quote,
+        address,
+        customer,
+        query: opened?.query ?? null,
+        branchId: opened?.branch ?? "",
+      });
+      return jobsJson({ ok: true, mode: input.mode, quote, saved: saved.saved, sent: false });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The quote could not be written.";
+      return jobsJson({ ok: false, error: "upstream", message, sent: false }, 502);
+    }
+  }
 
   if (input.mode === "quoteDraft" || input.mode === "quoteRevise") {
     try {
@@ -142,19 +196,20 @@ export async function POST(request: Request) {
         readJobQuoteContext(business, jobId, fetch),
         loadJobPhotoFacts(business, photoJobId(jobId), title),
       ]);
-      const photo = photoFactsText(facts);
-      const context = [job?.description ?? "", spoken, title, photo].filter(Boolean).join("\n");
+      const photo = input.photos === "before" ? beforePhotoNotes(facts) : photoFactsText(facts);
+      const context = blindQuoteBrief({ description: job?.description ?? "", note: spoken, photoNotes: photo, pmText: typeof input.pmText === "string" ? input.pmText : "" });
       const fills = suggestionFills({ agency: job?.customerName, tenant: customer, address: job?.address || address });
       if (input.mode === "quoteRevise") {
         const message = typeof input.message === "string" ? input.message.trim() : "";
         if (!message) return jobsJson({ ok: false, error: "bad_request", message: "Say what to change." }, 400);
         const next = await reviseQuoteSections(sections(input.sections), message);
-        return jobsJson({ ok: true, mode: "quoteRevise", sections: next, suggestions: suggestAdditions(quotePlain(next), clauses, context, { minScore: 1, fills }) });
+        return jobsJson({ ok: true, mode: "quoteRevise", sections: next, suggestions: suggestAdditions(quotePlain(next), clauses, context, { minScore: 1, fills }).filter((item) => !/subject to (a )?site inspection/i.test(item)) });
       }
-      const brief = [job?.description ?? "", spoken, photo && !spoken.includes(facts[0]?.label ?? "\u0000") ? photo : ""].filter(Boolean).join("\n\n");
+      const brief = blindQuoteBrief({ description: job?.description ?? "", note: spoken, photoNotes: photo && !spoken.includes(facts[0]?.label ?? "\u0000") ? photo : "", pmText: typeof input.pmText === "string" ? input.pmText : "" });
       if (!brief) return jobsJson({ ok: false, error: "bad_request", message: "Add the work order notes or the site notes." }, 400);
       const drafted = await draftQuoteSections({ kind, brief, library: libraryPrompt(examples, clauses) });
-      return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: suggestAdditions(quotePlain(drafted), clauses, context, { minScore: 1, fills }) });
+      drafted.notes = drafted.notes.map((note) => withoutInspectionCaveat(note));
+      return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: suggestAdditions(quotePlain(drafted), clauses, context, { minScore: 1, fills }).filter((item) => !/subject to (a )?site inspection/i.test(item)) });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be written.";
       return jobsJson({ ok: false, error: "upstream", message }, 502);
