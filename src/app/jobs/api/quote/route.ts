@@ -562,7 +562,13 @@ export async function POST(request: Request) {
       if (realQuote) {
         return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "A real quote was left unchanged. The PDF was not replaced." }, 403);
       }
-      const split = depositFinalDecision({ docDeposit: figures.depositInc, docFinal: figures.finalInc, previousAmounts: saved?.previousAmounts ?? [], nextInc: figures.amountInc });
+      const split = depositFinalDecision({
+        docDeposit: figures.depositInc,
+        docFinal: figures.finalInc,
+        previousAmounts: saved?.previousAmounts ?? [],
+        nextInc: figures.amountInc,
+        labeledHalf: figures.depositLabeledHalf && figures.finalLabeledHalf,
+      });
       if (split.rewrite) {
         try {
           const requests = quoteDepositFinalRequests(document.doc, {

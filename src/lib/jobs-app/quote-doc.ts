@@ -266,25 +266,35 @@ function shownBlock(text: string): string {
   return text.replace(/\n+$/g, "").trim();
 }
 
-/** Deposit and final payment amounts only. Other cells, including another copy of the same figure, stay. */
+function nearbyMoney(blocks: MoneyBlock[], index: number, expected: string, stop: RegExp): { start: number; end: number; text: string } | null {
+  for (let step = 0; step <= 3 && index + step < blocks.length; step += 1) {
+    const block = blocks[index + step]!;
+    const shown = shownBlock(block.text);
+    if (step > 0 && stop.test(shown)) return null;
+    const span = moneySpan(block, expected);
+    if (span) return span;
+    if (/\$\s*[\d,]+/.test(shown)) return null;
+  }
+  return null;
+}
+
+/** Deposit and final payment amounts only. A 50% column between the label and the amount is skipped. Other cells stay. */
 export function quoteDepositFinalRequests(doc: unknown, input: { depositFrom: string; finalFrom: string; depositTo: string; finalTo: string }): QuoteRepairRequest[] {
   const blocks = moneyBlocks(doc);
   const edits: { start: number; end: number; text: string; to: string }[] = [];
-  const take = (label: RegExp, from: string, to: string) => {
+  const take = (label: RegExp, from: string, to: string, stop: RegExp) => {
     if (!from || !to || sameMoney(from, to)) return;
-    const index = blocks.findIndex((block) => {
-      const shown = shownBlock(block.text);
-      return shown.length > 0 && shown.length <= 120 && label.test(shown) && !/estimated total/i.test(shown);
-    });
-    if (index < 0) return;
-    const here = moneySpan(blocks[index]!, from);
-    const next = blocks[index + 1];
-    const span = here ?? (next && /^\$\s*[\d,]+(?:\.\d+)?$/.test(shownBlock(next.text)) ? moneySpan(next, from) : null);
-    if (!span || edits.some((edit) => edit.start === span.start)) return;
-    edits.push({ ...span, to });
+    for (let index = 0; index < blocks.length; index += 1) {
+      const shown = shownBlock(blocks[index]!.text);
+      if (shown.length === 0 || shown.length > 120 || !label.test(shown) || /estimated total/i.test(shown)) continue;
+      const span = nearbyMoney(blocks, index, from, stop);
+      if (!span || edits.some((edit) => edit.start === span.start)) continue;
+      edits.push({ ...span, to });
+      return;
+    }
   };
-  take(/\bdeposit\b/i, input.depositFrom, input.depositTo);
-  take(/final payment/i, input.finalFrom, input.finalTo);
+  take(/\bdeposit\b/i, input.depositFrom, input.depositTo, /final payment|estimated total|^total:/i);
+  take(/final payment/i, input.finalFrom, input.finalTo, /\bdeposit\b|estimated total|^total:/i);
   return edits.sort((left, right) => right.start - left.start).flatMap((edit) => [
     { deleteContentRange: { range: { startIndex: edit.start, endIndex: edit.end } } },
     { insertText: { location: { index: edit.start }, text: paintMoney(edit.text, edit.to) } },
@@ -303,17 +313,44 @@ export async function applyQuoteDocRequests(docId: string, token: string, reques
   if (!response.ok) throw new Error("The deposit and final payment were not written.");
 }
 
+const amountWindowStop = /estimated total|^total:|service overview|scope of works|inclusions|pricing/i;
+
+function amountAfterLabel(lines: readonly string[], index: number, ownLabel: RegExp): { amount: string; half: boolean } {
+  const window: string[] = [];
+  for (let cursor = index; cursor < Math.min(lines.length, index + 4); cursor += 1) {
+    const line = lines[cursor] ?? "";
+    if (cursor > index && (amountWindowStop.test(line) || (/final payment|\bdeposit\b/i.test(line) && !ownLabel.test(line)))) break;
+    window.push(line);
+  }
+  const half = window.some((line) => /50\s*%/.test(line));
+  for (const line of window) {
+    const found = line.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+    if (found?.[1]) return { amount: found[1].replace(/,/g, ""), half };
+  }
+  return { amount: "", half };
+}
+
 /** Amounts and scope read back from a generated quote. Missing figures stay blank. */
-export function quoteFiguresFromText(text: string): { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; quoteId: string } {
+export function quoteFiguresFromText(text: string): { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; quoteId: string; depositLabeledHalf: boolean; finalLabeledHalf: boolean } {
   const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
   const figure = (label: RegExp, from = 0) => {
     const index = lines.findIndex((line, lineIndex) => lineIndex >= from && label.test(line));
     if (index < 0) return "";
     const onLine = lines[index]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
-    if (onLine) return onLine[1].replace(/,/g, "");
+    if (onLine?.[1]) return onLine[1].replace(/,/g, "");
     const next = lines[index + 1]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
-    return next ? next[1].replace(/,/g, "") : "";
+    return next?.[1] ? next[1].replace(/,/g, "") : "";
   };
+  const labeled = (label: RegExp) => {
+    for (let index = 0; index < lines.length; index += 1) {
+      if (!label.test(lines[index] ?? "")) continue;
+      const found = amountAfterLabel(lines, index, label);
+      if (found.amount) return found;
+    }
+    return { amount: "", half: false };
+  };
+  const deposit = labeled(/\bdeposit\b/i);
+  const finalPayment = labeled(/final payment/i);
   const overview = lines.findIndex((line) => /service overview/i.test(line));
   const stop = lines.findIndex((line, index) => index > overview && /scope of works|inclusions|pricing|estimated total/i.test(line));
   const scope = overview >= 0 ? lines.slice(overview + 1, stop > overview ? stop : overview + 2).join(" ") : "";
@@ -323,8 +360,10 @@ export function quoteFiguresFromText(text: string): { scope: string; amountEx: s
     scope,
     amountEx: figure(/estimated total \(excl/i),
     amountInc: figure(/estimated total \(incl/i),
-    depositInc: figure(/\bdeposit\b/i),
-    finalInc: figure(/final payment/i),
+    depositInc: deposit.amount,
+    finalInc: finalPayment.amount,
+    depositLabeledHalf: deposit.half,
+    finalLabeledHalf: finalPayment.half,
     quoteId,
   };
 }

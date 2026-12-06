@@ -63,16 +63,18 @@ export function inclHalf(amountInc: string): { depositInc: string; finalInc: str
  * Rewrite deposit and final only when the Doc still has an automatic 50% split
  * from a saved total. A hand-edited pair does not match that split and is kept.
  */
-export function depositFinalDecision(input: { docDeposit: string; docFinal: string; previousAmounts: readonly string[]; nextInc: string }): { depositInc: string; finalInc: string; rewrite: boolean } {
+export function depositFinalDecision(input: { docDeposit: string; docFinal: string; previousAmounts: readonly string[]; nextInc: string; labeledHalf?: boolean }): { depositInc: string; finalInc: string; rewrite: boolean } {
   const next = inclHalf(input.nextInc);
   const kept = { depositInc: input.docDeposit, finalInc: input.docFinal, rewrite: false };
   if (!next) return kept;
+  const matchesNext = sameMoney(input.docDeposit, next.depositInc) && sameMoney(input.docFinal, next.finalInc);
+  if (matchesNext) return { ...next, rewrite: false };
   const previous = input.previousAmounts
     .map((amount) => inclHalf(amount))
     .find((split) => split && sameMoney(input.docDeposit, split.depositInc) && sameMoney(input.docFinal, split.finalInc));
-  if (!previous) return kept;
-  const rewrite = !sameMoney(previous.depositInc, next.depositInc) || !sameMoney(previous.finalInc, next.finalInc);
-  return rewrite ? { depositInc: next.depositInc, finalInc: next.finalInc, rewrite: true } : { ...next, rewrite: false };
+  const staleHalfLabel = input.labeledHalf === true && sameMoney(input.docDeposit, input.docFinal) && moneyCents(input.docDeposit) !== null;
+  if (!previous && !staleHalfLabel) return kept;
+  return { depositInc: next.depositInc, finalInc: next.finalInc, rewrite: true };
 }
 
 const derivedTotal = /Total:\s*\$[\d,]+(?:\.\d+)?\s*including GST\.?/g;
