@@ -251,14 +251,14 @@ export function LeaveScreen() {
       <KeepPage>
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
         <Alert>
-          {blocked ? "No open visit for this job. Tap " : "Tap "}
-          <span className="whitespace-nowrap">Depart</span> first.
+          {blocked ? "No open visit for this job. Record the departure on " : "Record the departure on "}
+          <span className="whitespace-nowrap">SMS reply</span> first.
         </Alert>
         {blocked ? (
           <VisitSwitch onClear={clearDeparture} />
         ) : (
-          <Link href="/jobs/depart" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
-            Go to Depart
+          <Link href="/internal/sms-reply" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
+            Go to SMS reply
           </Link>
         )}
       </Screen>

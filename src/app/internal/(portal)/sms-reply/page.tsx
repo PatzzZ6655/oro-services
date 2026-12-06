@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { requireUser } from "@/lib/auth/current";
 import { SmsReplyForm } from "@/components/internal/sms-reply-form";
+import type { SmsReplyBrand } from "@/lib/sms-reply-client";
 import { PortalFallback, PortalFrame } from "@/components/internal/portal-frame";
 
 export const metadata: Metadata = {
@@ -23,16 +25,20 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Page() {
+export default function Page({ searchParams }: { searchParams: Promise<{ job?: string; business?: string; depart?: string }> }) {
   return (
     <Suspense fallback={<PortalFallback />}>
-      <SmsReplyPage />
+      <SmsReplyPage searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function SmsReplyPage() {
+async function SmsReplyPage({ searchParams }: { searchParams: Promise<{ job?: string; business?: string; depart?: string }> }) {
+  await connection();
   const user = await requireUser();
+  const query = await searchParams;
+  const job = (query.job ?? "").trim().slice(0, 80);
+  const business: "" | SmsReplyBrand = query.business === "emoro" || query.business === "emporo" ? query.business : "";
   return (
     <PortalFrame email={user.email} name={user.name} showLogo={false}>
       <h1 className="text-2xl font-semibold text-brand-navy">SMS reply</h1>
@@ -40,7 +46,7 @@ async function SmsReplyPage() {
         Paste the customer&apos;s text or a screenshot, dictate what you want to say in Chinese, then send the English yourself.
       </p>
       <div className="mt-4">
-        <SmsReplyForm />
+        <SmsReplyForm initialJobId={job} initialBusiness={business} departReady={query.depart === "1" || Boolean(job)} />
       </div>
     </PortalFrame>
   );

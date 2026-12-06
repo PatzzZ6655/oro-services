@@ -67,7 +67,8 @@ async function Hub() {
 
 const fieldJobTiles = [
   { href: "https://www.orosvc.com/jobs/new", title: "New Job", summary: "Create a job" },
-  { href: "https://www.orosvc.com/jobs/depart", title: "Depart", summary: "Record departure for today's job" },
+  { href: "https://www.orosvc.com/jobs/schedule", title: "Schedule", summary: "Book or change a visit" },
+  { href: "https://www.orosvc.com/internal/sms-reply", title: "SMS reply", summary: "Reply, or record a departure" },
   { href: "https://www.orosvc.com/jobs/leave", title: "Leave", summary: "Record leaving the site" },
 ] as const;
 

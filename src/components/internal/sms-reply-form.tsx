@@ -7,6 +7,8 @@ import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsHref } from "@/lib/jobs-app/sms";
+import { saveVisit } from "@/lib/jobs-app/visit";
+import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-jobs";
 import {
@@ -22,6 +24,7 @@ import {
   smsTemplateById,
   smsTemplateGroups,
   smsTemplates,
+  smsDraftNeeds,
   smsTimeChips,
   suggestTemplates,
   templateEnglish,
@@ -94,7 +97,28 @@ function NewMessageButton({ onClick, wide = false }: { onClick: () => void; wide
   );
 }
 
-export function SmsReplyForm() {
+type Departed = {
+  brand: string;
+  visit: string;
+  address: string;
+  tenant: string;
+  phone: string;
+  sms: string;
+  jobId: string;
+  business: SmsReplyBrand;
+  title: string;
+  departedAt: string;
+};
+
+export function SmsReplyForm({
+  initialJobId = "",
+  initialBusiness = "",
+  departReady = false,
+}: {
+  initialJobId?: string;
+  initialBusiness?: "" | SmsReplyBrand;
+  departReady?: boolean;
+}) {
   const [customerMessage, setCustomerMessage] = useState("");
   const [shot, setShot] = useState<Shot | null>(null);
   const [intent, setIntent] = useState("");
@@ -110,6 +134,10 @@ export function SmsReplyForm() {
     if (!error) return;
     errorRef.current?.scrollIntoView({ block: "center" });
   }, [error]);
+  useEffect(() => {
+    if (!initialJobId) return;
+    void loadJobs();
+  }, [initialJobId]);
   const [pasteNote, setPasteNote] = useState("");
   const [phoneNote, setPhoneNote] = useState("");
   const [pending, setPending] = useState<"write" | "rewrite" | "">("");
@@ -139,6 +167,15 @@ export function SmsReplyForm() {
   const [saveNote, setSaveNote] = useState("");
   const [shotPhone, setShotPhone] = useState("");
   const [draftEdited, setDraftEdited] = useState(false);
+  const [departing, setDeparting] = useState(false);
+  const [departed, setDeparted] = useState<Departed | null>(null);
+  const [departChoice, setDepartChoice] = useState<"company" | "1" | "2" | "3" | "4" | "5">("company");
+  const [wayChoices, setWayChoices] = useState<number[]>([]);
+  const [departTime, setDepartTime] = useState("");
+  const [departMins, setDepartMins] = useState("15");
+  const [linkedJob, setLinkedJob] = useState<{ business: SmsReplyBrand | ""; jobId: string } | null>(
+    initialJobId ? { business: initialBusiness === "emoro" || initialBusiness === "emporo" ? initialBusiness : "", jobId: initialJobId } : null,
+  );
   const jobKeyRef = useRef("");
   const shotPhoneRef = useRef("");
   const fields = useRef({
@@ -212,6 +249,73 @@ export function SmsReplyForm() {
     } catch {
       setJobs([]);
       setJobsNote("Active jobs could not be loaded.");
+    }
+  }
+
+  useEffect(() => {
+    if (!initialJobId || !jobs || jobKeyRef.current) return;
+    const wanted = initialJobId.replace(/-/g, "").toLowerCase();
+    const found = jobs.find((job) => job.jobId.replace(/-/g, "").toLowerCase() === wanted);
+    if (found) void chooseJob(found);
+  }, [jobs, initialJobId]);
+
+  async function recordDeparture(job: { business: SmsReplyBrand | ""; jobId: string; title: string; address: string }) {
+    setDeparting(true);
+    setJobsNote("");
+    setError("");
+    try {
+      const response = await fetch("/internal/api/sms-reply/depart", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ business: job.business, jobId: job.jobId }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        business?: string;
+        brand?: string;
+        visit?: string;
+        address?: string;
+        tenant?: string;
+        sms?: string;
+        departedAt?: string;
+        contacts?: Array<{ name?: string; phone?: string }>;
+      } | null;
+      if (!response.ok || !body?.ok) {
+        setJobsNote(body?.message || "The departure was not recorded.");
+        return;
+      }
+      const company: SmsReplyBrand = body.business === "emporo" || job.business === "emporo" ? "emporo" : "emoro";
+      const contact = body.contacts?.find((item) => item.phone) ?? body.contacts?.[0];
+      const name = contact?.name || body.tenant || "";
+      const number = contact?.phone || "";
+      if (name) setCustomerName(name);
+      if (number) setMobile(number);
+      saveVisit({
+        business: company,
+        jobId: job.jobId,
+        title: job.title || body.address || "Job",
+        address: body.address || job.address,
+        departedAt: body.departedAt || new Date().toISOString(),
+      });
+      setDepartChoice("company");
+      setWayChoices([]);
+      setDeparted({
+        brand: body.brand || smsReplyBrands[company],
+        visit: body.visit || "",
+        address: body.address || job.address,
+        tenant: name,
+        phone: number,
+        sms: body.sms || "",
+        jobId: job.jobId,
+        business: company,
+        title: job.title,
+        departedAt: body.departedAt || "",
+      });
+    } catch {
+      setJobsNote("The departure was not recorded.");
+    } finally {
+      setDeparting(false);
     }
   }
 
@@ -625,6 +729,26 @@ export function SmsReplyForm() {
   }
 
   const selectedJob = jobs?.find((job) => `${job.business}:${job.jobId}` === jobKey) ?? null;
+  const departTarget = selectedJob ?? (linkedJob && (departReady || initialJobId) ? { business: linkedJob.business, jobId: linkedJob.jobId, title: "", address: "" } : null);
+  const waySource = departed && departChoice !== "company" ? resolveOnTheWay(departChoice, wayChoices) : "";
+  const wayNeeds = smsDraftNeeds(waySource);
+  const departText = !departed
+    ? ""
+    : departChoice === "company"
+      ? departed.sms
+      : fillSmsTemplate(waySource, {
+          name: departed.tenant,
+          pmName: "",
+          brand: departed.brand,
+          agency: "",
+          address: departed.address,
+          day: "",
+          time: departTime,
+          mins: wayNeeds.mins ? departMins : "",
+          reason: "",
+          issue: "",
+        });
+  const departHref = departed?.phone && departText ? smsHref([departed.phone], departText)?.href ?? "" : "";
   const jobText = jobQuery.trim().toLowerCase();
   const visibleJobs = (jobs ?? []).filter((job) => {
     if (!jobText) return true;
@@ -709,6 +833,94 @@ export function SmsReplyForm() {
               {jobs && visibleJobs.length === 0 ? <p className="px-2 py-2 text-sm text-slate-600">No matching job.</p> : null}
             </div>
           </div>
+        ) : null}
+        {departTarget ? (
+          <button
+            type="button"
+            disabled={departing}
+            onClick={() => void recordDeparture(departTarget)}
+            className="mt-3 flex min-h-16 w-full items-center justify-center rounded-xl bg-black px-4 text-xl font-semibold text-white disabled:opacity-60"
+          >
+            {departing ? "Recording departure" : "出发 Depart"}
+          </button>
+        ) : null}
+        {departed ? (
+          <section className="mt-3 flex flex-col gap-3 rounded-xl border border-black bg-white p-3">
+            <p className="text-lg font-semibold text-slate-900">{departed.tenant || "Tenant"}</p>
+            <p className="text-base text-slate-800">{departed.address || "No address"}</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Departure message">
+              <button type="button" aria-pressed={departChoice === "company"} onClick={() => setDepartChoice("company")} className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${departChoice === "company" ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>
+                Depart text
+              </button>
+              {onTheWayVariants.map((variant) => (
+                <button
+                  key={variant.id}
+                  type="button"
+                  aria-pressed={departChoice === variant.id}
+                  onClick={() => {
+                    setDepartChoice(variant.id);
+                    setWayChoices([]);
+                  }}
+                  className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${departChoice === variant.id ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}
+                >
+                  {variant.label}
+                </button>
+              ))}
+            </div>
+            {departChoice !== "company"
+              ? onTheWayChoices(departChoice).map((options, group) => (
+                  <div key={`${departChoice}:${group}`} className="flex flex-wrap gap-2">
+                    {options.map((option, optionIndex) => {
+                      const on = (wayChoices[group] ?? 0) === optionIndex;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() =>
+                            setWayChoices((current) => {
+                              const next = [...current];
+                              next[group] = optionIndex;
+                              return next;
+                            })
+                          }
+                          className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${on ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}
+                        >
+                          {option.replace(/\[[^\]]+\]/g, "").replace(/\s+/g, " ").trim()}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
+              : null}
+            {departChoice !== "company" && wayNeeds.time ? (
+              <div className="flex flex-wrap gap-2">
+                {smsTimeChips.map((chip) => (
+                  <button key={chip} type="button" aria-pressed={departTime === chip} onClick={() => setDepartTime(chip)} className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${departTime === chip ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {departChoice !== "company" && wayNeeds.mins ? (
+              <div className="flex flex-wrap gap-2">
+                {onTheWayMinuteChips.map((chip) => (
+                  <button key={chip.value} type="button" aria-pressed={departMins === chip.value} onClick={() => setDepartMins(chip.value)} className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${departMins === chip.value ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {departText ? <p className="whitespace-pre-wrap rounded-xl bg-slate-100 px-3 py-3 text-base text-slate-900">{departText}</p> : null}
+            {departHref ? (
+              <a href={departHref} className="flex min-h-14 items-center justify-center rounded-xl bg-brand-navy px-4 text-lg font-semibold text-white">
+                Open in Messages
+              </a>
+            ) : (
+              <p className="text-sm text-slate-600">Add the tenant mobile, then open Messages.</p>
+            )}
+            <p className="text-sm text-slate-600">Nothing is sent from here. Check the name and address, then confirm it in Messages.</p>
+          </section>
         ) : null}
         {selectedJob ? (
           <div className="mt-3 flex flex-col gap-2">

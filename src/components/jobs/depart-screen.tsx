@@ -114,6 +114,9 @@ export function DepartScreen() {
           }}
         />
         {done.result.sms ? null : <Alert>The server did not return a message. Navigation still works.</Alert>}
+        <JobsLink href={`/sms?job=${encodeURIComponent(done.job.jobId)}`} variant="outline">
+          SMS for this job
+        </JobsLink>
         {address ? (
           <JobsLink href={mapsHref(address)} variant="outline">
             Google Maps
