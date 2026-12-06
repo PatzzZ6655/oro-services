@@ -562,7 +562,7 @@ function JobPanel({
           <Field label="Status in the workflow" value={job.notionStatus} />
           {statusEdit ? (
             <StatusEditor
-              key={`${job.id}:${job.notionStatus}`}
+              key={job.id}
               jobId={job.id}
               business={job.business}
               status={job.notionStatus}

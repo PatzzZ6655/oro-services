@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { exactStatus, mainChoices, subChoices } from "@/lib/job-status/edit";
 import { mapStatus, type BusinessId, type MainStatus } from "@/lib/job-status/map";
 
@@ -26,6 +26,13 @@ export function StatusEditor({
   const [pending, setPending] = useState(false);
   const subs = main ? subChoices(business, main) : [];
   const chosen = exactStatus(business, sub);
+
+  useEffect(() => {
+    const next = mapStatus(status);
+    setMain(next?.main ?? "");
+    setSub(exactStatus(business, status) ?? "");
+    setConfirming(false);
+  }, [status, business]);
 
   function chooseMain(next: string) {
     const value = mains.find((item) => item.main === next)?.main ?? "";
