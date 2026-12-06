@@ -4,7 +4,7 @@ export const bookingDayNotice =
 export const bookingSoonNotice =
   "If anything changes, just give us a call or reply to this email and we'll sort it out.";
 
-const dayMs = 24 * 60 * 60 * 1000;
+const noticeMs = 36 * 60 * 60 * 1000;
 
 export type NoticeVisit = { date: string; time?: string };
 
@@ -47,11 +47,11 @@ export function noticeInstant(visit: NoticeVisit | string): number | null {
   return melbourneWallTime(Number(naive[1]), Number(naive[2]), Number(naive[3]), hour, minute);
 }
 
-/** Short notice when the soonest upcoming visit is under 24 hours away. Otherwise the existing sentence. */
+/** Short notice when the soonest upcoming visit is under 36 hours away. Exactly 36 hours keeps the existing sentence. */
 export function bookingChangeLine(visits: readonly (NoticeVisit | string)[], now = new Date()): string {
   const upcoming = visits
     .map(noticeInstant)
     .filter((instant): instant is number => instant !== null && instant >= now.getTime());
   if (upcoming.length === 0) return bookingDayNotice;
-  return Math.min(...upcoming) - now.getTime() < dayMs ? bookingSoonNotice : bookingDayNotice;
+  return Math.min(...upcoming) - now.getTime() < noticeMs ? bookingSoonNotice : bookingDayNotice;
 }

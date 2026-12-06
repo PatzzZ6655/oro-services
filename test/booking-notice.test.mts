@@ -7,15 +7,18 @@ import { bookingChangeLine, bookingDayNotice, bookingSoonNotice, melbourneWallTi
 const morning = new Date(melbourneWallTime(2026, 12, 6, 8, 0));
 const laterMorning = new Date(melbourneWallTime(2026, 12, 6, 9, 0));
 
-test("a visit 24 hours away or more keeps the existing sentence", () => {
-  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "08:00" }], morning), bookingDayNotice);
+test("a visit more than 36 hours away keeps the existing sentence, and exactly 36 hours does too", () => {
   assert.equal(bookingChangeLine([{ date: "2026-12-08", time: "08:00" }], morning), bookingDayNotice);
-  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "" }], morning), bookingDayNotice);
+  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "20:00" }], morning), bookingDayNotice);
+  assert.equal(bookingChangeLine([{ date: "2026-12-08", time: "" }], new Date(melbourneWallTime(2026, 12, 6, 20, 0))), bookingDayNotice);
   assert.equal(bookingChangeLine([{ date: "2026-12-10", time: "" }, { date: "2026-12-12", time: "09:00" }], laterMorning), bookingDayNotice);
 });
 
-test("a sooner visit, including a date-only 8:00am, uses the short sentence", () => {
-  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "07:00" }], morning), bookingSoonNotice);
+test("a visit under 36 hours away, including a date-only 8:00am, uses the short sentence", () => {
+  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "08:00" }], morning), bookingSoonNotice);
+  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "19:00" }], morning), bookingSoonNotice);
+  assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "" }], morning), bookingSoonNotice);
+  assert.equal(bookingChangeLine([{ date: "2026-12-08", time: "" }], new Date(melbourneWallTime(2026, 12, 6, 20, 1))), bookingSoonNotice);
   assert.equal(bookingChangeLine([{ date: "2026-12-07", time: "" }], laterMorning), bookingSoonNotice);
   assert.equal(bookingChangeLine([
     { date: "2026-12-06", time: "18:00" },
