@@ -167,6 +167,16 @@ export function winRate(input: { quotes: number; accepted: number }): { quotes: 
   return { quotes: input.quotes, accepted, rate: `${Math.round((accepted / input.quotes) * 100)}%` };
 }
 
+/** A tax-invoice draft from an accepted quote. The Word template is not changed. */
+export function invoicePrefillFromQuote(quote: EmailQuote, additions: string): { primaryObjective: string; tasks: { label: string; text: string }[]; recommendation: string; notesText: string } {
+  const scope = quote.scope.replace(/\s+/g, " ").trim();
+  const amount = quote.amount.replace(/\s+/g, " ").trim();
+  const extra = additions.replace(/\s+/g, " ").trim();
+  const tasks = [{ label: "Price as quoted", text: [scope, amount ? `${amount} ex GST.` : ""].filter(Boolean).join(" ") }];
+  if (extra) tasks.push({ label: "Additional work", text: extra });
+  return { primaryObjective: scope, tasks, recommendation: "", notesText: "" };
+}
+
 export function quoteInvoiceDiff(quote: readonly QuoteLine[], invoiceText: string): { label: string; quote: string; invoice: string }[] {
   const haystack = invoiceText.toLowerCase();
   return quote.flatMap((line) => {

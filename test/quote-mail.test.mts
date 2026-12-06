@@ -10,7 +10,9 @@ import {
   quoteReply,
   quoteTestRecipient,
   searchWork,
+  simpleQuoteEmail,
 } from "@/lib/platform/billing/quote-mail";
+import { invoicePrefillFromQuote } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
 
 const pm = "pm@example.com";
@@ -201,6 +203,19 @@ test("a job with a PM thread previews as a reply, and a job without one is a new
   assert.equal(linked.subject, "Repair Request At 9 Hill Court");
   const fresh = quotePreviewThread({ fallbackSubject: "Quote for TEST 1 Test Street" });
   assert.equal(fresh.reply, "New email");
+  const simple = simpleQuoteEmail({ company: "emoro", address: "TEST 1 Test Street", description: "Supply and install a kitchen mixer tap.", amountEx: "300" });
+  assert.equal(simple?.amountEx, "300");
+  assert.equal(simple?.amountInc, "330");
+  assert.match(simple?.text ?? "", /Supply and install a kitchen mixer tap\./);
+  assert.match(simple?.text ?? "", /Total: \$330\.00 including GST\./);
+  assert.equal((simple?.text ?? "").includes("Bathroom Vanity"), false);
+  assert.equal(simpleQuoteEmail({ company: "emoro", address: "TEST 1 Test Street", description: "", amountEx: "300" }), null);
+  const prefill = invoicePrefillFromQuote({ scope: "Supply and install a kitchen mixer tap.", lines: [], amount: "300", text: "Supply and install a kitchen mixer tap." }, "Replace the laundry tap too.");
+  assert.equal(prefill.tasks[0]?.label, "Price as quoted");
+  assert.match(prefill.tasks[0]?.text ?? "", /kitchen mixer tap/);
+  assert.match(prefill.tasks[0]?.text ?? "", /300 ex GST/);
+  assert.equal(prefill.tasks[1]?.label, "Additional work");
+  assert.match(prefill.tasks[1]?.text ?? "", /laundry tap/);
   assert.equal(fresh.threadId, "");
   assert.equal(fresh.subject, "Quote for TEST 1 Test Street");
 });

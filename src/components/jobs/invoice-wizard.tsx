@@ -256,6 +256,11 @@ export function InvoiceWizard({
 
   async function draft() {
     if (pending.current) return;
+    const started = form.primaryObjective.trim() || form.tasks.some((task) => task.label.trim() || task.text.trim());
+    if (started) {
+      setError("This draft is already started. It was not replaced.");
+      return;
+    }
     pending.current = true;
     setBusy("Drafting the invoice");
     setError("");

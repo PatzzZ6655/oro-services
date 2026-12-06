@@ -31,6 +31,7 @@ type StoredDoc = {
   is_test: boolean;
   shadow: boolean;
   number: string | null;
+  property_address: string | null;
   note: string | null;
   revision: number | string;
   status: string;
@@ -45,6 +46,12 @@ function flag(value: unknown): boolean {
 }
 
 /** The status column only allows draft, superseded, issued, and void. Sent and accepted are events. */
+export function filterBillingDocs<T extends { number: string; jobId: string; address?: string; sections?: unknown }>(docs: readonly T[], query: string): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...docs];
+  return docs.filter((doc) => [doc.number, doc.jobId, doc.address ?? "", typeof doc.sections === "object" && doc.sections ? JSON.stringify(doc.sections) : ""].join("\n").toLowerCase().includes(needle));
+}
+
 export function shadowDisplay(row: { number: string; note: string; status: string; accepted: boolean; sent: boolean }): { number: string; status: string } {
   const note = row.note.trim();
   const number = row.number.trim() || (/^TEST_Q_S\d+$/.test(note) ? note : "");
@@ -73,7 +80,7 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
        FROM platform.billing_docs d WHERE d.kind = 'quote'`,
     ).catch(() => [{ quotes: 0, accepted: 0 }]);
     const rows = await query<StoredDoc>(
-      `SELECT d.id::text, d.kind, d.business, d.job_id, d.is_test, d.shadow, d.number, d.note, d.revision, d.status, d.sections, d.created_at,
+      `SELECT d.id::text, d.kind, d.business, d.job_id, d.is_test, d.shadow, d.number, d.note, d.property_address, d.revision, d.status, d.sections, d.created_at,
         EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted,
         EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
        FROM platform.billing_docs d
@@ -102,6 +109,7 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
           isTest: row.is_test === true,
           shadow: row.shadow === true,
           number: shown.number,
+          address: row.property_address ?? "",
           revision: Number(row.revision),
           status: shown.status,
           sections: row.sections,

@@ -18,17 +18,18 @@ const groups: { role: ContactRole; title: string }[] = [
   { role: "other", title: "Other" },
 ];
 
-function openQuotePdf(base64: string, name: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  window.open(url, "_blank", "noopener");
-}
+type ListedQuote = {
+  pageId: string;
+  quoteId: string;
+  docId: string;
+  docUrl: string;
+  status: string;
+  source?: string;
+  description?: string;
+  amountEx?: string;
+  amountInc?: string;
+  emailText?: string;
+};
 
 export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
   const [job, setJob] = useState<JobRecord | null>(null);
@@ -45,8 +46,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [pmApproval, setPmApproval] = useState("");
   const [bricksNote, setBricksNote] = useState(false);
   const [quoteCount, setQuoteCount] = useState(0);
-  const [quoteAccepted, setQuoteAccepted] = useState(false);
-  const [quotes, setQuotes] = useState<{ pageId: string; quoteId: string; docId: string; docUrl: string; status: string }[]>([]);
+  const [quotes, setQuotes] = useState<ListedQuote[]>([]);
+  const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
 
@@ -80,11 +81,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             title: loaded.title,
             address: loaded.address,
           }).catch(() => null);
-          if (state) {
-            setQuoteCount(state.quoteCount);
-            setQuoteAccepted(state.accepted);
-          }
-          const listed = await postJobs<{ quotes: { pageId: string; quoteId: string; docId: string; docUrl: string; status: string }[] }>("/jobs/api/quote", {
+          if (state) setQuoteCount(state.quoteCount);
+          const listed = await postJobs<{ quotes: ListedQuote[] }>("/jobs/api/quote", {
             mode: "quoteList",
             business,
             jobId: id,
@@ -138,23 +136,38 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       {quotes.length > 0 ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Quotes</h2>
-          {quotes.map((quote) => (
+          <label className="flex flex-col gap-1 text-base">
+            Search quotes
+            <input value={quoteQuery} onChange={(event) => setQuoteQuery(event.target.value)} placeholder="Quote number or description" className={fieldClass} />
+          </label>
+          {quotes.filter((quote) => {
+            const needle = quoteQuery.trim().toLowerCase();
+            if (!needle) return true;
+            return [quote.quoteId, quote.description, quote.emailText, job.address].join("\n").toLowerCase().includes(needle);
+          }).map((quote) => (
             <div key={quote.pageId} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-              <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "Draft"}</p>
-              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Open doc</a> : null}
-              {quote.docId && showsQuotePdfCheck(job.title, job.address) ? (
-                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfBase64?: string }>("/jobs/api/quote", { mode: "quotePdfCheck", business, jobId: id, title: job.title, address: job.address, docId: quote.docId }).then((result) => { setNote(result.message); if (result.pdfBase64) openQuotePdf(result.pdfBase64, `${quote.quoteId || "quote"}.pdf`); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The PDF could not be checked."))}>
-                  Check the PDF
-                </JobsButton>
-              ) : null}
+              <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "draft"}</p>
+              {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
+              {quote.description ? <p className="text-base">{quote.description}</p> : null}
+              {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
+              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
+              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => setNote(result.message)).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
-                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setQuoteAccepted(true); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
-                    Mark accepted
-                  </JobsButton>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address }).then((result) => setNote(result.message)).catch(() => setError("The shadow quote was not updated."))}>
-                    Mark sent
-                  </JobsButton>
+                  {quote.status === "accepted" ? (
+                    <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then(() => { setNote("Acceptance removed."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The acceptance was not removed."))}>
+                      Undo acceptance
+                    </JobsButton>
+                  ) : (
+                    <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then(() => { setNote("Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch(() => setError("The quote was not marked accepted."))}>
+                      Mark accepted
+                    </JobsButton>
+                  )}
+                  {quote.status === "draft" ? (
+                    <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The shadow quote was not updated."))}>
+                      Mark sent
+                    </JobsButton>
+                  ) : null}
                 </>
               ) : null}
             </div>
@@ -201,20 +214,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
             Accepted
           </JobsButton>
-        </section>
-      ) : null}
-      {(quoteCount > 0 || quotes.some((quote) => quote.quoteId)) && !bricksNote && showsQuotePdfCheck(job.title, job.address) ? (
-        <section className="rounded-2xl border border-black p-4">
-          <p className="text-base">{quoteAccepted ? "Quote marked accepted." : "Mark this quote accepted when the property manager says OK by phone or text."}</p>
-          {quoteAccepted ? (
-            <JobsButton type="button" variant="outline" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId: id, title: job.title, address: job.address }).then(() => { setQuoteAccepted(false); setNote("Acceptance removed."); }).catch(() => setError("The acceptance was not removed."))}>
-              Undo
-            </JobsButton>
-          ) : (
-            <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setQuoteAccepted(true); setAcceptPrompt(false); setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
-              Mark accepted
-            </JobsButton>
-          )}
         </section>
       ) : null}
       {acceptPrompt ? (

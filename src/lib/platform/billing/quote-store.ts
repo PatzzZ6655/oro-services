@@ -3,7 +3,9 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
+import { quoteMoneyFields } from "@/lib/platform/billing/money";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
+import { shadowDisplay } from "@/lib/platform/billing/list";
 import type { BillingBusiness, BillingJob } from "@/lib/platform/billing/types";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
@@ -50,13 +52,14 @@ export async function saveEmailQuote(input: {
   return { saved: saved.recorded, reason: saved.reason };
 }
 
-export async function acceptQuote(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; detail?: Record<string, string> }): Promise<{ accepted: boolean; reason: string }> {
+export async function acceptQuote(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; detail?: Record<string, string>; number?: string }): Promise<{ accepted: boolean; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { accepted: false, reason: "off" };
   if (!input.query) return { accepted: false, reason: "The test database is not connected. This is a preview only." };
   try {
+    const wanted = (input.number ?? "").trim();
     const found = await input.query<{ id: string }>(
-      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
-      [input.jobId],
+      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+      [input.jobId, wanted],
     );
     const id = found[0]?.id;
     if (!id) return { accepted: false, reason: "no quote" };
@@ -116,14 +119,133 @@ export async function allocateShadowNumber(query: Query, kind: "quote" | "invoic
   }
 }
 
-/** Marks the latest shadow quote sent and fills a blank TEST_Q_S number. Notion and the real counter are not touched. */
-export async function markShadowQuoteSent(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ updated: boolean; number: string; reason: string }> {
+export type SimpleQuoteRow = {
+  id: string;
+  number: string;
+  status: string;
+  description: string;
+  amountEx: string;
+  amountInc: string;
+  emailText: string;
+  createdAt: string;
+};
+
+/** Saves Pat's email quote on the test branch. Notion and the real counter are not touched. */
+export async function saveSimpleQuote(input: {
+  env: object;
+  job: BillingJob;
+  business: "emoro" | "emporo";
+  jobId: string;
+  address: string;
+  customer: string;
+  description: string;
+  amountEx: string;
+  amountInc: string;
+  emailText: string;
+  issueDate: string;
+  query: Query | null;
+  branchId: string;
+}): Promise<{ saved: boolean; number: string; reason: string }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { saved: false, number: "", reason: "off" };
+  if (!input.query) return { saved: false, number: "", reason: "The test database is not connected. This is a preview only." };
+  const number = await allocateShadowNumber(input.query, "quote");
+  if (!number) return { saved: false, number: "", reason: "no sequence" };
+  const money = quoteMoneyFields(input.amountEx);
+  const saved = await recordBillingShadow({
+    kind: "quote",
+    business: input.business,
+    jobId: input.jobId,
+    job: input.job,
+    env: input.env,
+    pricingType: "one",
+    customerName: input.customer,
+    propertyAddress: input.address,
+    sections: {
+      source: "simple",
+      description: input.description,
+      amountEx: money?.ex ?? input.amountEx,
+      amountInc: money?.inc ?? input.amountInc,
+      emailText: input.emailText,
+    },
+    issueDate: input.issueDate,
+    makeHookUsed: false,
+    note: number,
+    number,
+    createdBy: "simple-quote",
+  }, input.query, input.branchId);
+  return { saved: saved.recorded, number, reason: saved.reason };
+}
+
+function simpleText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** Writes amounts and scope read from the Google Doc onto the saved quote. It does not allocate a number. */
+export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string } }): Promise<{ updated: boolean; number: string }> {
+  const wanted = input.quoteId.trim();
+  const found = await input.query<{ id: string; number: string | null; note: string | null }>(
+    `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+    [input.jobId, wanted],
+  );
+  const row = found[0];
+  if (!row?.id) return { updated: false, number: wanted };
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [row.id, JSON.stringify({
+      scope: input.figures.scope,
+      description: input.figures.scope,
+      amountEx: input.figures.amountEx,
+      amountInc: input.figures.amountInc,
+      depositInc: input.figures.depositInc,
+      finalInc: input.figures.finalInc,
+    })],
+  );
+  return { updated: true, number: (row.number ?? row.note ?? wanted).trim() };
+}
+
+/** Email quotes saved on this job. Formal Notion quotes are not included. */
+export async function listSimpleQuotes(query: Query, jobId: string): Promise<SimpleQuoteRow[]> {
+  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; created_at: string | Date; status: string; accepted: boolean | string | null; sent: boolean | string | null }>(
+    `SELECT d.id::text AS id, d.number, d.note, d.sections, d.created_at, d.status,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+     FROM platform.billing_docs d
+     WHERE d.job_id = $1 AND d.kind = 'quote'
+     ORDER BY d.created_at DESC`,
+    [jobId],
+  );
+  return rows.flatMap((row) => {
+    const sections = row.sections && typeof row.sections === "object" ? row.sections as { source?: unknown; description?: unknown; amountEx?: unknown; amountInc?: unknown; emailText?: unknown } : {};
+    if (sections.source !== "simple") return [];
+    const shown = shadowDisplay({
+      number: row.number ?? "",
+      note: row.note ?? "",
+      status: row.status,
+      accepted: row.accepted === true || row.accepted === "t" || row.accepted === "true",
+      sent: row.sent === true || row.sent === "t" || row.sent === "true",
+    });
+    return [{
+      id: row.id,
+      number: shown.number,
+      status: shown.status,
+      description: simpleText(sections.description),
+      amountEx: simpleText(sections.amountEx),
+      amountInc: simpleText(sections.amountInc),
+      emailText: simpleText(sections.emailText),
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    }];
+  });
+}
+
+/** Marks one shadow quote sent and fills a blank TEST_Q_S number. Notion and the real counter are not touched. */
+export async function markShadowQuoteSent(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; number?: string }): Promise<{ updated: boolean; number: string; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { updated: false, number: "", reason: "off" };
   if (!input.query) return { updated: false, number: "", reason: "The test database is not connected. This is a preview only." };
   try {
+    const wanted = (input.number ?? "").trim();
     const found = await input.query<{ id: string; number: string | null; note: string | null }>(
-      `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
-      [input.jobId],
+      `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+      [input.jobId, wanted],
     );
     const row = found[0];
     if (!row?.id) return { updated: false, number: "", reason: "no quote" };
@@ -149,13 +271,14 @@ export async function markShadowQuoteSent(input: { env: object; job: BillingJob;
 }
 
 /** Removes a phone or text acceptance. A Bricks + Agent acceptance is left for its own Undo. */
-export async function undoManualAcceptance(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ undone: boolean; reason: string }> {
+export async function undoManualAcceptance(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; number?: string }): Promise<{ undone: boolean; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { undone: false, reason: "off" };
   if (!input.query) return { undone: false, reason: "The test database is not connected. This is a preview only." };
   try {
+    const wanted = (input.number ?? "").trim();
     const found = await input.query<{ id: string }>(
-      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
-      [input.jobId],
+      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+      [input.jobId, wanted],
     );
     const id = found[0]?.id;
     if (!id) return { undone: false, reason: "no quote" };
@@ -253,9 +376,10 @@ function quoteFromSections(value: unknown): EmailQuote | null {
           return typeof task.title === "string" && task.title ? [{ label: task.title, amount: "" }] : [];
         })
       : [];
-  const scope = typeof row.scope === "string" ? row.scope : typeof row.serviceOverview === "string" ? row.serviceOverview : "";
-  if (!scope && lines.length === 0) return null;
-  return { scope, lines, amount: typeof row.amount === "string" ? row.amount : "", text: typeof row.emailText === "string" ? row.emailText : scope };
+  const scope = typeof row.scope === "string" ? row.scope : typeof row.serviceOverview === "string" ? row.serviceOverview : typeof (row as { description?: unknown }).description === "string" ? (row as { description: string }).description : "";
+  const amount = typeof row.amount === "string" ? row.amount : typeof (row as { amountEx?: unknown }).amountEx === "string" ? (row as { amountEx: string }).amountEx : "";
+  if (!scope && lines.length === 0 && !amount) return null;
+  return { scope, lines, amount, text: typeof row.emailText === "string" ? row.emailText : scope };
 }
 
 function lineOf(item: unknown): { label: string; amount: string }[] {

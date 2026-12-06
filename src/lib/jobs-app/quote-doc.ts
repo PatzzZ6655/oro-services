@@ -175,12 +175,7 @@ export function quoteHeaderRequests(input: { docText: string; quoteId?: string; 
   });
 }
 
-const pricingEssays = [
-  "Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions.",
-  "Because this quotation is prepared without a full onsite assessment, pricing is transparently structured as a time-and-materials rate. This ensures you only pay for the exact time required to deliver the highest quality standard on-site.",
-];
-
-/** A filled one-price quote shows the two totals, not both pricing essays. */
+/** Fills the amount tokens. Pricing essays and optional tables stay for Pat to edit. */
 export function quoteAmountRequests(docText: string, amountEx: string): QuoteTextRequest[] {
   const money = quoteMoneyFields(amountEx);
   if (!money) return [];
@@ -195,26 +190,47 @@ export function quoteAmountRequests(docText: string, amountEx: string): QuoteTex
   ));
   const price = quotePriceLine(amountEx);
   if (price) requests.push({ replaceAllText: { containsText: { text: "Total: including GST.", matchCase: true }, replaceText: price } });
-  if (pricingEssays.every((essay) => docText.includes(essay))) {
-    for (const essay of pricingEssays) {
-      requests.push({ replaceAllText: { containsText: { text: essay, matchCase: true }, replaceText: "" } });
-    }
-  }
   return requests;
 }
 
-const hoursEstimate = "{{}}} to {{}} Hours (Est.)";
+/** The duration line stays for Pat to edit. Clearing {{}} inside it breaks the sentence. */
+const durationLine = "{{}}} to {{}} Hours (Est.)";
 
-/** Clears tokens a real one-price quote does not leave behind, including the hours line. */
+/** Amounts and scope read back from a generated quote. Missing figures stay blank. */
+export function quoteFiguresFromText(text: string): { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; quoteId: string } {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const figure = (label: RegExp, from = 0) => {
+    const index = lines.findIndex((line, lineIndex) => lineIndex >= from && label.test(line));
+    if (index < 0) return "";
+    const onLine = lines[index]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+    if (onLine) return onLine[1].replace(/,/g, "");
+    const next = lines[index + 1]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+    return next ? next[1].replace(/,/g, "") : "";
+  };
+  const overview = lines.findIndex((line) => /service overview/i.test(line));
+  const stop = lines.findIndex((line, index) => index > overview && /scope of works|inclusions|pricing|estimated total/i.test(line));
+  const scope = overview >= 0 ? lines.slice(overview + 1, stop > overview ? stop : overview + 2).join(" ") : "";
+  const quoteLine = lines.find((line) => /TEST_Q_S\d+|EMB_Q_\d+|EMP_Q_\d+/.test(line)) ?? "";
+  const quoteId = quoteLine.match(/TEST_Q_S\d+|EMB_Q_\d+|EMP_Q_\d+/)?.[0] ?? "";
+  return {
+    scope,
+    amountEx: figure(/estimated total \(excl/i),
+    amountInc: figure(/estimated total \(incl/i),
+    depositInc: figure(/\bdeposit\b/i),
+    finalInc: figure(/final payment/i),
+    quoteId,
+  };
+}
+
+/** Clears unfilled {{tokens}}. Pricing essays, tables, and the duration line stay. */
 export function quoteLeftoverPlaceholderRequests(docText: string): QuoteTextRequest[] {
   const requests: QuoteTextRequest[] = [];
   const seen = new Set<string>();
   const add = (text: string) => {
-    if (!text || seen.has(text) || !docText.includes(text)) return;
+    if (!text || seen.has(text) || !docText.includes(text) || durationLine.includes(text)) return;
     seen.add(text);
     requests.push({ replaceAllText: { containsText: { text, matchCase: true }, replaceText: "" } });
   };
-  add(hoursEstimate);
   for (const match of docText.matchAll(/\{\{[^{}]*\}\}/g)) add(match[0]);
   return requests;
 }
@@ -824,11 +840,6 @@ export async function fillQuotePlaceholders(
     ...quoteAmountRequests(docText, options.amountEx ?? ""),
     ...quoteLeftoverPlaceholderRequests(docText),
   ], fetchImpl, "quote docs batchUpdate");
-  let filled = await quoteDocJson(docId, token, fetchImpl);
-  const bullets = emptyBulletRequests(filled);
-  await quoteDocBatch(docId, token, bullets, fetchImpl, "quote docs bullet cleanup");
-  if (bullets.length > 0) filled = await quoteDocJson(docId, token, fetchImpl);
-  await quoteDocBatch(docId, token, quoteLayoutRepairRequests(filled, options.amountEx ?? ""), fetchImpl, "quote docs amount repair");
 }
 
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {

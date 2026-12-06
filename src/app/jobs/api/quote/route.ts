@@ -32,11 +32,12 @@ import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
-import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
-import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady } from "@/lib/platform/billing/quote-pdf";
+import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, simpleQuoteEmail, type MailNote } from "@/lib/platform/billing/quote-mail";
+import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady, readQuoteDocText } from "@/lib/platform/billing/quote-pdf";
+import { quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, allocateShadowNumber, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, allocateShadowNumber, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, refreshQuoteRecord, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -71,7 +72,7 @@ function kept(message: string, page: { pageId: string; quoteId?: string; docId?:
     {
       ok: false,
       error: "upstream",
-      message: `${message} Open the Notion quote page and press Create again. This same page is kept.`,
+      message: `${message} This quote page is kept. Open it in Google Docs. Creating again uses another TEST quote number.`,
       notionUrl: notionPageUrl(page.pageId),
       quoteId: page.quoteId ?? "",
       docId,
@@ -92,6 +93,7 @@ function rememberQuote(input: {
   issueDate: string;
   validUntil: string;
   quoteId: string;
+  amountEx?: string;
 }) {
   scheduleBillingTee(() => runBillingTee({
     env: process.env,
@@ -103,7 +105,7 @@ function rememberQuote(input: {
       pricingType: input.pricing,
       customerName: input.customer,
       propertyAddress: input.address,
-      sections: { ...input.quoteSections, pricingType: input.pricing, keepBothPricingParagraphs: true },
+      sections: { ...input.quoteSections, pricingType: input.pricing, keepBothPricingParagraphs: true, scope: input.quoteSections.serviceOverview, description: input.quoteSections.serviceOverview, amountEx: input.amountEx ?? "" },
       issueDate: input.issueDate,
       validUntil: input.validUntil,
       makeHookUsed: true,
@@ -407,17 +409,39 @@ export async function POST(request: Request) {
   if (input.mode === "quoteList") {
     try {
       const pages = await findJobQuotes(business, jobId, fetch);
+      const opened = await openBillingQuery();
+      const simple = opened ? await listSimpleQuotes(opened.query, jobId).catch(() => []) : [];
       return jobsJson({
         ok: true,
         mode: "quoteList",
-        quotes: pages.map((page) => ({
-          pageId: page.pageId,
-          quoteId: page.quoteId,
-          docId: page.docId,
-          docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
-          status: page.status || "Draft",
-          notionUrl: notionPageUrl(page.pageId),
-        })),
+        quotes: [
+          ...simple.map((quote) => ({
+            pageId: quote.id,
+            quoteId: quote.number,
+            docId: "",
+            docUrl: "",
+            status: quote.status,
+            source: "simple",
+            description: quote.description,
+            amountEx: quote.amountEx,
+            amountInc: quote.amountInc,
+            emailText: quote.emailText,
+            notionUrl: "",
+          })),
+          ...pages.map((page) => ({
+            pageId: page.pageId,
+            quoteId: page.quoteId,
+            docId: page.docId,
+            docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
+            status: page.status || "Draft",
+            source: "formal",
+            description: "",
+            amountEx: "",
+            amountInc: "",
+            emailText: "",
+            notionUrl: notionPageUrl(page.pageId),
+          })),
+        ],
         sent: false,
       });
     } catch {
@@ -428,14 +452,14 @@ export async function POST(request: Request) {
   if (input.mode === "quoteMarkSent") {
     if (!isBillingTestJob(shadowJob)) return jobsJson({ ok: false, mode: "quoteMarkSent", sent: false, message: "Only a TEST job can mark a shadow quote sent. Nothing was emailed." }, 403);
     const opened = await openBillingQuery();
-    const marked = await markShadowQuoteSent({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+    const marked = await markShadowQuoteSent({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "", number: typeof input.number === "string" ? input.number : "" });
     return jobsJson({ ok: marked.updated, mode: "quoteMarkSent", ...marked, sent: false, message: marked.updated ? `Shadow quote marked sent. ${marked.number}` : "The shadow quote was not updated. Nothing was emailed." });
   }
 
   if (input.mode === "quoteUndo") {
     if (!isBillingTestJob(shadowJob)) return jobsJson({ ok: false, error: "test_only", message: "Only a TEST job can change a quote. Nothing was sent.", sent: false }, 403);
     const opened = await openBillingQuery();
-    const result = await undoManualAcceptance({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+    const result = await undoManualAcceptance({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "", number: typeof input.number === "string" ? input.number : "" });
     return jobsJson({ ok: result.undone, mode: "quoteUndo", ...result, sent: false });
   }
 
@@ -450,7 +474,7 @@ export async function POST(request: Request) {
       }
       if (input.mode === "quoteAccept") {
         const opened = await openBillingQuery();
-        const result = await acceptQuote({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "", detail: { source: "manual" } });
+        const result = await acceptQuote({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "", detail: { source: "manual" }, number: typeof input.number === "string" ? input.number : "" });
         return jobsJson({ ok: result.accepted, mode: "quoteAccept", ...result, sent: false });
       }
       const emailBody = typeof input.email === "string" ? input.email : "";
@@ -509,6 +533,80 @@ export async function POST(request: Request) {
     }
   }
 
+  if (input.mode === "quoteRefresh") {
+    if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
+      return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Updating a quote record is only for a TEST job. The PDF was not changed." }, 403);
+    }
+    const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+    if (!docId) return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Open the Google Doc first. The PDF was not changed." }, 400);
+    try {
+      const token = await quoteDriveToken(fetch);
+      const text = await readQuoteDocText(docId, fetch, token);
+      const figures = quoteFiguresFromText(text);
+      const opened = await openBillingQuery();
+      const quoteId = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
+      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId, figures }) : { updated: false, number: quoteId };
+      const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
+      return jobsJson({
+        ok: refreshed.updated,
+        mode: "quoteRefresh",
+        sent: false,
+        quoteId: refreshed.number,
+        scope: figures.scope,
+        amountEx: figures.amountEx,
+        amountInc: figures.amountInc,
+        depositInc: figures.depositInc,
+        finalInc: figures.finalInc,
+        message: refreshed.updated
+          ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. The PDF in Recently was not replaced. Make uploads a second file and leaves the old one.`
+          : "The doc was read, but there is no saved quote record to update. The PDF was not changed.",
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The quote document could not be read.";
+      return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: `${message} The PDF was not changed.` }, 502);
+    }
+  }
+
+  if (input.mode === "quoteSimple") {
+    if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
+      return jobsJson({ ok: false, mode: "quoteSimple", sent: false, message: "An email quote record is only saved for a TEST job. Nothing was sent." }, 403);
+    }
+    const written = simpleQuoteEmail({
+      company: business,
+      address,
+      description: typeof input.description === "string" ? input.description : "",
+      amountEx: typeof input.amount === "string" ? input.amount : "",
+    });
+    if (!written) return jobsJson({ ok: false, mode: "quoteSimple", sent: false, message: "Enter the description and the amount. Nothing was sent." }, 400);
+    const opened = await openBillingQuery();
+    const saved = await saveSimpleQuote({
+      env: process.env,
+      job: shadowJob,
+      business,
+      jobId,
+      address,
+      customer,
+      description: typeof input.description === "string" ? input.description : "",
+      amountEx: written.amountEx,
+      amountInc: written.amountInc,
+      emailText: written.text,
+      issueDate: melbourneDate(new Date()),
+      query: opened?.query ?? null,
+      branchId: opened?.branch ?? "",
+    });
+    return jobsJson({
+      ok: saved.saved,
+      mode: "quoteSimple",
+      sent: false,
+      quoteId: saved.number,
+      subject: written.subject,
+      text: written.text,
+      amountEx: written.amountEx,
+      amountInc: written.amountInc,
+      message: saved.saved ? `Saved ${saved.number}. Copy the email and send it yourself. Nothing was sent.` : "The quote text is ready, but it was not saved on the test branch. Nothing was sent.",
+    });
+  }
+
   if (input.mode === "quoteCreate") {
     if (!quoteCreateEnabled()) {
       return jobsJson({ ok: false, error: "disabled", message: "Create is switched off. The quote draft stays on this screen." }, 503);
@@ -520,6 +618,13 @@ export async function POST(request: Request) {
     let pageId = "";
     let quoteId = "";
     let docId = "";
+    let pendingRecord: Parameters<typeof rememberQuote>[0] | null = null;
+    let recorded = false;
+    const recordOnce = () => {
+      if (recorded || !pendingRecord) return;
+      recorded = true;
+      rememberQuote(pendingRecord);
+    };
     try {
       const job = await readJobQuoteContext(business, jobId, fetch);
       if (!job) return jobsJson({ ok: false, error: "upstream", message: "The job could not be read, so the quote page was not created." }, 502);
@@ -567,6 +672,19 @@ export async function POST(request: Request) {
         realNext,
         shadowNumber,
       });
+      pendingRecord = {
+        business,
+        jobId,
+        title,
+        address: quoteAddress,
+        customer: addressee,
+        pricing,
+        quoteSections: sections(input.sections),
+        issueDate,
+        validUntil: quoteValidUntil(issueDate),
+        quoteId,
+        amountEx: typeof input.amount === "string" ? input.amount : "",
+      };
       const quotedAmount = typeof input.amount === "string" && input.amount.trim() ? Number(input.amount.replace(/[$,]/g, "")) : null;
       const optionA = pricing === "two" ? quotedAmount : null;
       const optionBAmount = pricing === "two" && typeof input.optionB === "string" && input.optionB.trim() ? Number(input.optionB.replace(/[$,]/g, "")) : null;
@@ -606,18 +724,7 @@ export async function POST(request: Request) {
           address: quoteAddress,
           amountEx,
         });
-        rememberQuote({
-          business,
-          jobId,
-          title,
-          address: quoteAddress,
-          customer: addressee,
-          pricing,
-          quoteSections: sections(input.sections),
-          issueDate,
-          validUntil: quoteValidUntil(issueDate),
-          quoteId,
-        });
+        recordOnce();
         return jobsJson({
           ok: true,
           mode: "quoteCreate",
@@ -653,18 +760,7 @@ export async function POST(request: Request) {
         address: quoteAddress,
         amountEx,
       });
-      rememberQuote({
-        business,
-        jobId,
-        title,
-        address: quoteAddress,
-        customer: addressee,
-        pricing,
-        quoteSections: sections(input.sections),
-        issueDate,
-        validUntil: quoteValidUntil(issueDate),
-        quoteId,
-      });
+      recordOnce();
       return jobsJson({
         ok: true,
         mode: "quoteCreate",
@@ -673,6 +769,7 @@ export async function POST(request: Request) {
         message: "Quote draft is ready.",
       });
     } catch (error) {
+      recordOnce();
       const message = error instanceof Error ? error.message : "The quote could not be created.";
       if (pageId) return kept(message, { pageId, quoteId, docId });
       return jobsJson({ ok: false, error: "upstream", message }, 502);
