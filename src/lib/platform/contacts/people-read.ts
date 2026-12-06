@@ -8,8 +8,19 @@ type FetchLike = typeof fetch;
 
 function assertPeopleRead(url: string, method: string): void {
   if (method !== "GET") throw new Error("Google Contacts writes are not allowed.");
-  const allowed = url.startsWith("https://people.googleapis.com/v1/people/me/connections?") || url.startsWith("https://people.googleapis.com/v1/people:searchContacts?");
-  if (!allowed) throw new Error("Google Contacts writes are not allowed.");
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Google Contacts writes are not allowed.");
+  }
+  if (parsed.origin !== "https://people.googleapis.com") throw new Error("Google Contacts writes are not allowed.");
+  const path = parsed.pathname;
+  const connections = path === "/v1/people/me/connections";
+  const search = path === "/v1/people:searchContacts";
+  const groupList = path === "/v1/contactGroups";
+  const groupGet = /^\/v1\/contactGroups\/[^/]+$/.test(path);
+  if (!connections && !search && !groupList && !groupGet) throw new Error("Google Contacts writes are not allowed.");
 }
 
 async function accessToken(refreshToken: string, fetchImpl: FetchLike): Promise<string> {
@@ -103,4 +114,72 @@ export async function findGoogleContactByPhone(refreshToken: string, phone: stri
     else names.push("Unnamed contact");
   }
   return { ready: true, matches: names.length, names };
+}
+
+export type UserContactGroup = {
+  resourceName: string;
+  name: string;
+  formattedName: string;
+  memberCount: number;
+};
+
+const groupFields = "name,formattedName,groupType,memberCount";
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Keep user-created labels. System groups such as myContacts are left out. */
+export function userContactGroups(rows: readonly unknown[]): UserContactGroup[] {
+  const groups: UserContactGroup[] = [];
+  for (const item of rows) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { resourceName?: unknown; name?: unknown; formattedName?: unknown; groupType?: unknown; memberCount?: unknown };
+    if (row.groupType !== "USER_CONTACT_GROUP") continue;
+    const resourceName = textOf(row.resourceName);
+    const name = textOf(row.name);
+    if (!resourceName || !name) continue;
+    const formattedName = textOf(row.formattedName) || name;
+    const memberCount = typeof row.memberCount === "number" && Number.isFinite(row.memberCount) ? row.memberCount : 0;
+    groups.push({ resourceName, name, formattedName, memberCount });
+  }
+  return groups;
+}
+
+/** Read-only contactGroups.list. Nothing is created or changed. */
+export async function listUserContactGroups(refreshToken: string, fetchImpl: FetchLike = fetch): Promise<UserContactGroup[]> {
+  const token = await accessToken(refreshToken, fetchImpl);
+  const groups: UserContactGroup[] = [];
+  let page = "";
+  do {
+    const url = new URL("https://people.googleapis.com/v1/contactGroups");
+    url.searchParams.set("pageSize", "200");
+    url.searchParams.set("groupFields", groupFields);
+    if (page) url.searchParams.set("pageToken", page);
+    const response = await peopleGet(url.toString(), token, fetchImpl);
+    if (!response.ok) {
+      console.error("contact groups list failed", response.status);
+      throw new Error("Google Contacts could not be read.");
+    }
+    const json = (await response.json()) as { contactGroups?: unknown[]; nextPageToken?: unknown };
+    groups.push(...userContactGroups(json.contactGroups ?? []));
+    page = textOf(json.nextPageToken);
+  } while (page);
+  return groups;
+}
+
+/** Read-only contactGroups.get. System groups are not returned. */
+export async function readUserContactGroup(refreshToken: string, resourceName: string, fetchImpl: FetchLike = fetch): Promise<UserContactGroup | null> {
+  const id = resourceName.trim().replace(/^contactGroups\//, "");
+  if (!id || id.includes("/") || id.includes(":") || id.includes("?")) throw new Error("Google Contacts writes are not allowed.");
+  const token = await accessToken(refreshToken, fetchImpl);
+  const url = `https://people.googleapis.com/v1/contactGroups/${encodeURIComponent(id)}?groupFields=${groupFields}`;
+  const response = await peopleGet(url, token, fetchImpl);
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    console.error("contact group read failed", response.status);
+    throw new Error("Google Contacts could not be read.");
+  }
+  const json = (await response.json()) as unknown;
+  return userContactGroups([json])[0] ?? null;
 }

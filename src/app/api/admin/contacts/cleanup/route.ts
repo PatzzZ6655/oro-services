@@ -7,6 +7,7 @@ import { oroLabelNames, ensureContactGroups } from "@/lib/platform/contacts/grou
 import { loadHistoryPeople } from "@/lib/platform/contacts/history";
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken } from "@/lib/platform/contacts/connection";
+import { listUserContactGroups } from "@/lib/platform/contacts/people-read";
 
 export const maxDuration = 60;
 
@@ -67,8 +68,12 @@ function asPeople(value: unknown): CleanupPerson[] {
 export async function POST(request: Request): Promise<Response> {
   await connection();
   if (!(await allowed(request))) return json({ ok: false, message: "Not allowed." }, 401);
-  const body = (await request.json().catch(() => null)) as { apply?: unknown; confirm?: unknown; directory?: unknown; people?: unknown; history?: unknown; groups?: unknown; limit?: unknown; offset?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { apply?: unknown; confirm?: unknown; directory?: unknown; people?: unknown; history?: unknown; groups?: unknown; limit?: unknown; offset?: unknown; listGroups?: unknown } | null;
   const apply = cleanupMayApply({ apply: body?.apply, confirm: body?.confirm });
+  if (body?.listGroups === 1 || body?.listGroups === true) {
+    if (apply) return json({ ok: false, dryRun: true, written: false, message: "listGroups only works with apply off. Nothing was written." }, 400);
+    return listContactGroups();
+  }
   const supplied = Array.isArray(body?.directory);
   let people = asPeople(body?.people);
   let historyNote = "";
@@ -110,6 +115,17 @@ function asGroups(value: unknown): Record<string, string> {
     else out[key] = item.trim();
   }
   return out;
+}
+
+async function listContactGroups(): Promise<Response> {
+  try {
+    const refresh = await loadContactsRefreshToken();
+    if (!refresh) return json({ ok: false, dryRun: true, written: false, message: "Google Contacts is not connected. Nothing was written." }, 503);
+    const groups = await listUserContactGroups(refresh);
+    return json({ ok: true, dryRun: true, written: false, groups });
+  } catch {
+    return json({ ok: false, dryRun: true, written: false, message: "Google Contacts could not be read. Nothing was written." }, 503);
+  }
 }
 
 async function loadGoogleDirectory(): Promise<{ ok: true; directory: CleanupContact[]; groups: Record<string, string> } | { ok: false; message: string }> {

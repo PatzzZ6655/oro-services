@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { peopleApiScope } from "@/lib/platform/contacts/plan";
 import { contactsAuthUrl, exchangeContactsCode, openContactsState } from "@/lib/platform/contacts/google-auth";
-import { countGoogleContacts, findGoogleContactByPhone } from "@/lib/platform/contacts/people-read";
+import { countGoogleContacts, findGoogleContactByPhone, listUserContactGroups, readUserContactGroup } from "@/lib/platform/contacts/people-read";
 import { decryptRefreshToken, encryptRefreshToken, readContactsGrant, saveContactsGrant } from "@/lib/platform/contacts/token-store";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -99,6 +99,54 @@ test("a connected account can be counted and found by phone, and writes are refu
   assert.deepEqual(found.names, ["Frances Quittner"]);
   assert.equal(calls.every((call) => call.url.includes("oauth2.googleapis.com") || call.method === "GET"), true);
   assert.equal(calls.some((call) => call.url.includes("createContact") || call.url.includes("updateContact")), false);
+});
+
+test("contact group inventory lists user labels and skips system groups", async () => {
+  process.env.CONTACTS_GOOGLE_CLIENT_ID = "contacts-client";
+  process.env.CONTACTS_GOOGLE_CLIENT_SECRET = "contacts-secret";
+  const calls: { url: string; method: string }[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push({ url, method });
+    if (url.includes("oauth2.googleapis.com/token")) return jsonResponse({ access_token: "access-token" });
+    if (url.includes("/contactGroups?") && !url.includes("pageToken=")) {
+      return jsonResponse({
+        nextPageToken: "page-2",
+        contactGroups: [
+          { resourceName: "contactGroups/myContacts", name: "myContacts", formattedName: "My Contacts", groupType: "SYSTEM_CONTACT_GROUP", memberCount: 400 },
+          { resourceName: "contactGroups/tenants", name: "ORO Tenants", formattedName: "ORO Tenants", groupType: "USER_CONTACT_GROUP", memberCount: 12 },
+          { resourceName: "contactGroups/blank", name: "", groupType: "USER_CONTACT_GROUP", memberCount: 1 },
+        ],
+      });
+    }
+    if (url.includes("pageToken=page-2")) {
+      return jsonResponse({
+        contactGroups: [
+          { resourceName: "contactGroups/emoro", name: "Emoro Building", groupType: "USER_CONTACT_GROUP", memberCount: 3 },
+        ],
+      });
+    }
+    if (url.endsWith("/contactGroups/tenants?groupFields=name,formattedName,groupType,memberCount") || url.includes("/contactGroups/tenants?")) {
+      return jsonResponse({ resourceName: "contactGroups/tenants", name: "ORO Tenants", formattedName: "ORO Tenants", groupType: "USER_CONTACT_GROUP", memberCount: 12 });
+    }
+    if (url.includes("/contactGroups/starred?")) {
+      return jsonResponse({ resourceName: "contactGroups/starred", name: "starred", formattedName: "Starred", groupType: "SYSTEM_CONTACT_GROUP", memberCount: 2 });
+    }
+    return jsonResponse({}, 404);
+  };
+  const groups = await listUserContactGroups("refresh-token-value", fetchImpl);
+  assert.deepEqual(groups, [
+    { resourceName: "contactGroups/tenants", name: "ORO Tenants", formattedName: "ORO Tenants", memberCount: 12 },
+    { resourceName: "contactGroups/emoro", name: "Emoro Building", formattedName: "Emoro Building", memberCount: 3 },
+  ]);
+  assert.equal(calls.filter((call) => call.url.includes("/contactGroups")).every((call) => call.method === "GET"), true);
+  assert.equal(calls.some((call) => call.url.includes("members:modify") || call.method === "POST" && call.url.includes("contactGroups")), false);
+  const one = await readUserContactGroup("refresh-token-value", "contactGroups/tenants", fetchImpl);
+  assert.deepEqual(one, { resourceName: "contactGroups/tenants", name: "ORO Tenants", formattedName: "ORO Tenants", memberCount: 12 });
+  const system = await readUserContactGroup("refresh-token-value", "contactGroups/starred", fetchImpl);
+  assert.equal(system, null);
+  await assert.rejects(() => readUserContactGroup("refresh-token-value", "contactGroups/tenants/members:modify", fetchImpl));
 });
 
 test("the contacts page keeps the list and search visible and closes the dry-run notes", () => {
