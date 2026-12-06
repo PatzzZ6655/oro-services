@@ -27,6 +27,8 @@ import {
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
+import { runBillingTee } from "@/lib/platform/billing/tee";
 
 export const maxDuration = 120;
 
@@ -67,6 +69,37 @@ function kept(message: string, page: { pageId: string; quoteId?: string; docId?:
     },
     502,
   );
+}
+
+function rememberQuote(input: {
+  business: "emoro" | "emporo";
+  jobId: string;
+  title: string;
+  address: string;
+  customer: string;
+  pricing: "one" | "two";
+  quoteSections: QuoteSections;
+  issueDate: string;
+  validUntil: string;
+  quoteId: string;
+}) {
+  scheduleBillingTee(() => runBillingTee({
+    env: process.env,
+    job: { title: input.title, address: input.address },
+    doc: {
+      kind: "quote",
+      business: input.business,
+      jobId: input.jobId,
+      pricingType: input.pricing,
+      customerName: input.customer,
+      propertyAddress: input.address,
+      sections: { ...input.quoteSections, pricingType: input.pricing, keepBothPricingParagraphs: true },
+      issueDate: input.issueDate,
+      validUntil: input.validUntil,
+      makeHookUsed: true,
+      note: input.quoteId,
+    },
+  }));
 }
 
 function quoteLinks(page: { pageId: string; quoteId: string; docId: string }) {
@@ -200,6 +233,18 @@ export async function POST(request: Request) {
           quoteId,
           address: quoteAddress,
         });
+        rememberQuote({
+          business,
+          jobId,
+          title,
+          address: quoteAddress,
+          customer: addressee,
+          pricing,
+          quoteSections: sections(input.sections),
+          issueDate,
+          validUntil: quoteValidUntil(issueDate),
+          quoteId,
+        });
         return jobsJson({
           ok: true,
           mode: "quoteCreate",
@@ -230,6 +275,18 @@ export async function POST(request: Request) {
         addressee,
         quoteId,
         address: quoteAddress,
+      });
+      rememberQuote({
+        business,
+        jobId,
+        title,
+        address: quoteAddress,
+        customer: addressee,
+        pricing,
+        quoteSections: sections(input.sections),
+        issueDate,
+        validUntil: quoteValidUntil(issueDate),
+        quoteId,
       });
       return jobsJson({
         ok: true,
