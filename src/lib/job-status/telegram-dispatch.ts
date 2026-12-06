@@ -3,7 +3,8 @@ import { collectedStatus, resumeKeyboard, resumeWorkStatus, waitingStatus, type 
 import { signedCallback } from "@/lib/job-status/chase";
 import { finishStatus } from "@/lib/job-status/map";
 
-export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | "opportunity" | "unknown" {
+export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | "opportunity" | "handled" | "unknown" {
+  if (data.startsWith("hd.")) return "handled";
   if (data.startsWith("ok.")) return "ok";
   if (data.startsWith("cb.") || data.startsWith("cn.") || data.startsWith("cr.")) return "chase";
   if (data.startsWith("kc.") || data.startsWith("kl.") || data.startsWith("ky.") || data.startsWith("kn.") || data.startsWith("kt.")) return "key";
@@ -12,16 +13,113 @@ export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | 
   return "unknown";
 }
 
+export function melbourneHandledStamp(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => {
+    const value = parts.find((part) => part.type === type)?.value ?? "00";
+    return value === "24" ? "00" : value;
+  };
+  return `${pick("hour")}:${pick("minute")}`;
+}
+
+export function handledLine(now = new Date()): string {
+  return `✅ 已处理 ${melbourneHandledStamp(now)}`;
+}
+
+/** Appends the done line once. A second tap keeps the first time. */
+export function textWithHandled(text: string, now = new Date()): string {
+  if (text.includes("✅ 已处理")) return text;
+  const trimmed = text.replace(/\s+$/, "");
+  return trimmed ? `${trimmed}\n${handledLine(now)}` : handledLine(now);
+}
+
+export function handledEditBody(input: {
+  chatId: string;
+  messageId: number;
+  text: string;
+  entities?: unknown;
+  now?: Date;
+}): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    chat_id: input.chatId,
+    message_id: input.messageId,
+    text: textWithHandled(input.text, input.now),
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: [] },
+  };
+  if (Array.isArray(input.entities) && input.entities.length > 0) body.entities = input.entities;
+  return body;
+}
+
 type CallbackQuery = {
   id?: unknown;
   data?: unknown;
-  message?: { message_id?: unknown; text?: unknown; chat?: { id?: unknown } };
+  message?: { message_id?: unknown; text?: unknown; entities?: unknown; chat?: { id?: unknown } };
 };
 
 function callbackQuery(update: unknown): CallbackQuery | null {
   if (!update || typeof update !== "object") return null;
   const query = (update as { callback_query?: CallbackQuery }).callback_query;
   return query && typeof query === "object" ? query : null;
+}
+
+function messageIdOf(query: CallbackQuery): number | null {
+  return typeof query.message?.message_id === "number" ? query.message.message_id : null;
+}
+
+/** hd.kind.ref needs no database row. External senders on this bot can attach it. */
+export async function applyHandledCallback(input: {
+  update: unknown;
+  expectedChatId: string;
+  now?: Date;
+  send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+}): Promise<"ignored" | "chat" | "handled"> {
+  const query = callbackQuery(input.update);
+  const data = query && typeof query.data === "string" ? query.data : "";
+  if (!data.startsWith("hd.") || !query || typeof query.id !== "string") return "ignored";
+  if (!input.expectedChatId || chatOf(query) !== input.expectedChatId) {
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "未授权" });
+    return "chat";
+  }
+  await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "已处理" });
+  const messageId = messageIdOf(query);
+  if (messageId !== null) {
+    await input.send("editMessageText", handledEditBody({
+      chatId: input.expectedChatId,
+      messageId,
+      text: typeof query.message?.text === "string" ? query.message.text : "",
+      entities: query.message?.entities,
+      now: input.now,
+    }));
+  }
+  return "handled";
+}
+
+/** After a Pat button, mark the original message once. Opportunity already edits its own message. */
+export async function stampHandledMessage(input: {
+  update: unknown;
+  expectedChatId: string;
+  now?: Date;
+  send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+}): Promise<void> {
+  const query = callbackQuery(input.update);
+  if (!query || chatOf(query) !== input.expectedChatId) return;
+  const messageId = messageIdOf(query);
+  if (messageId === null) return;
+  const text = typeof query.message?.text === "string" ? query.message.text : "";
+  if (text.includes("✅ 已处理")) return;
+  await input.send("editMessageText", handledEditBody({
+    chatId: input.expectedChatId,
+    messageId,
+    text,
+    entities: query.message?.entities,
+    now: input.now,
+  }));
 }
 
 function chatOf(query: CallbackQuery): string {

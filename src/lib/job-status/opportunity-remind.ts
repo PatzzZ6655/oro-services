@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { chaseEnabled, chaseWindow, readSignedCallback, signedCallback } from "@/lib/job-status/chase";
+import { handledEditBody } from "@/lib/job-status/telegram-dispatch";
 import { melbourneYmd } from "@/lib/jobs-app/note-groups";
 import { listJobNotes, patchJobNoteItems, type ReadNote } from "@/lib/jobs-app/job-notes-store";
 import {
@@ -166,13 +167,14 @@ export async function applyOpportunityCallback(input: {
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: label });
   const messageId = typeof query.message?.message_id === "number" ? query.message.message_id : null;
   const text = typeof query.message?.text === "string" ? query.message.text : "";
-  if (messageId !== null) {
-    await input.send("editMessageText", {
-      chat_id: input.expectedChatId,
-      message_id: messageId,
-      text: `${text.trim()}\n\n${label}`,
-      reply_markup: { inline_keyboard: [] },
-    });
+  if (messageId !== null && !text.includes("✅ 已处理")) {
+    await input.send("editMessageText", handledEditBody({
+      chatId: input.expectedChatId,
+      messageId,
+      text,
+      entities: (query.message as { entities?: unknown } | undefined)?.entities,
+      now: input.now,
+    }));
   }
   return parsed.prefix === "od" ? "done" : "snoozed";
 }
