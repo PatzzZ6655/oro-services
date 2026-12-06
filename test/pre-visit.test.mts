@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
+import { departRedirectTarget } from "@/lib/jobs-app/depart-redirect";
 import { suggestTemplates } from "@/lib/sms-templates";
 import { skippedNotTest, testJobPhone } from "@/lib/platform/test-job";
 import {
@@ -147,7 +148,16 @@ test("depart on the SMS reply page uses the same Make call and refuses a real jo
   assert.match(form, /Depart text/);
   assert.match(form, /Dictate in Chinese/);
   assert.match(form, /\/internal\/api\/sms-reply\/depart/);
-  assert.match(page, /redirect\(`\/internal\/sms-reply/);
+  assert.match(page, /departRedirectTarget/);
+});
+
+test("the old Depart address keeps every query value and sets depart", () => {
+  assert.equal(
+    departRedirectTarget({ job: "job-1", business: "emporo", note: "keep me" }),
+    "/internal/sms-reply?job=job-1&business=emporo&note=keep+me&depart=1",
+  );
+  assert.equal(departRedirectTarget({ job: "job-1", depart: "0" }), "/internal/sms-reply?job=job-1&depart=1");
+  assert.equal(departRedirectTarget({ business: ["emoro", "emporo"] }), "/internal/sms-reply?business=emoro&business=emporo&depart=1");
 });
 
 test("the visit alert route is cron-safe and is not a Vercel cron", () => {
