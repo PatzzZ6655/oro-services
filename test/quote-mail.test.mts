@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { exportQuotePdf, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, quoteDocsPdfUrl, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
 import {
   approvalPrompt,
   looksLikeApproval,
+  quotePreviewThread,
   quoteRecipient,
   quoteReply,
   quoteTestRecipient,
@@ -128,4 +129,45 @@ test("a formal quote PDF is a read-only export", async () => {
   assert.equal(followed[0], 37);
   assert.match(redirected[0] ?? "", /auth=true/);
   assert.match(redirected[1] ?? "", /auth=false/);
+});
+
+test("a Drive 403 falls back to the Docs PDF export without sending the token to the download host", async () => {
+  const seen: string[] = [];
+  const bytes = await exportQuotePdf("1XoW2c-doc", (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const auth = Boolean(new Headers(init?.headers).get("authorization"));
+    seen.push(`${url} auth=${auth}`);
+    if (url.includes("googleapis.com")) {
+      return new Response(JSON.stringify({ error: { code: 403, message: "The user has not granted the app read access to the file." } }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.startsWith("https://docs.google.com/")) {
+      return new Response(null, { status: 307, headers: { location: "https://download.example/quote.pdf" } });
+    }
+    return new Response(new Uint8Array([37, 80, 68, 70, 45]), { headers: { "content-type": "application/pdf" } });
+  }) as typeof fetch, "token");
+  assert.equal(bytes[0], 37);
+  assert.match(seen[0] ?? "", /googleapis.com/);
+  assert.equal(seen[1], `${quoteDocsPdfUrl("1XoW2c-doc")} auth=true`);
+  assert.match(seen[2] ?? "", /download.example/);
+  assert.match(seen[2] ?? "", /auth=false/);
+  assert.equal(seen.some((line) => /\/(upload|trash|permissions)/.test(line)), false);
+});
+
+test("a job with a PM thread previews as a reply, and a job without one is a new email", () => {
+  const linked = quotePreviewThread({
+    clientSubject: "Quote for 9 Hill Court",
+    storedThread: "thread-9",
+    storedSubject: "Repair Request At 9 Hill Court",
+    fallbackSubject: "Quote for 9 Hill Court",
+  });
+  assert.equal(linked.reply, "Reply in the existing thread");
+  assert.equal(linked.threadId, "thread-9");
+  assert.equal(linked.subject, "Repair Request At 9 Hill Court");
+  const fresh = quotePreviewThread({ fallbackSubject: "Quote for TEST 1 Test Street" });
+  assert.equal(fresh.reply, "New email");
+  assert.equal(fresh.threadId, "");
+  assert.equal(fresh.subject, "Quote for TEST 1 Test Street");
 });

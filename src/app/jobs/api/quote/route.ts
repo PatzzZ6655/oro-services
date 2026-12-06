@@ -31,7 +31,7 @@ import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
-import { approvalPrompt, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
+import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
 import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
@@ -140,6 +140,21 @@ function mailNotes(value: unknown, description: string): MailNote[] {
   return notes;
 }
 
+async function storedQuoteThread(jobId: string): Promise<{ threadId: string; subject: string }> {
+  const opened = await openBillingQuery();
+  if (!opened) return { threadId: "", subject: "" };
+  const chase = await opened.query<{ thread_id: string | null; subject: string | null }>(
+    `SELECT thread_id, subject FROM platform.tenant_chases WHERE job_id = $1 AND coalesce(thread_id, '') <> '' ORDER BY recorded_at DESC LIMIT 1`,
+    [jobId],
+  ).catch(() => []);
+  if (chase[0]?.thread_id?.trim()) return { threadId: chase[0].thread_id.trim(), subject: chase[0].subject?.trim() ?? "" };
+  const job = await opened.query<{ email_thread_id: string | null }>(
+    `SELECT email_thread_id FROM platform.jobs WHERE notion_id = $1 AND coalesce(email_thread_id, '') <> '' LIMIT 1`,
+    [jobId],
+  ).catch(() => []);
+  return { threadId: job[0]?.email_thread_id?.trim() ?? "", subject: "" };
+}
+
 function quoteLinks(page: { pageId: string; quoteId: string; docId: string }) {
   return {
     pageId: page.pageId,
@@ -244,8 +259,32 @@ export async function POST(request: Request) {
     return jobsJson({ ok: result.undone, mode: "quoteUndoBa", ...result, sent: false });
   }
 
+  if (input.mode === "quotePdfCheck") {
+    if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
+      return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message: "PDF check is only for a TEST job. Nothing was sent." }, 403);
+    }
+    const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+    if (!docId) return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
+    try {
+      const token = await quoteDriveToken(fetch);
+      const pdf = await exportQuotePdf(docId, fetch, token);
+      return jobsJson({ ok: true, mode: "quotePdfCheck", sent: false, bytes: pdf.byteLength, message: `PDF export ok. ${pdf.byteLength} bytes. Nothing was sent.` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The quote PDF could not be exported.";
+      return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message }, 502);
+    }
+  }
+
   if (input.mode === "quotePreview") {
-    const subject = typeof input.subject === "string" ? input.subject : `Quote for ${address}`;
+    const storedThread = await storedQuoteThread(jobId);
+    const thread = quotePreviewThread({
+      clientThread: typeof input.threadId === "string" ? input.threadId : "",
+      storedThread: storedThread.threadId,
+      clientSubject: typeof input.subject === "string" ? input.subject : "",
+      storedSubject: storedThread.subject,
+      fallbackSubject: `Quote for ${address}`,
+    });
+    const subject = thread.subject;
     const scope = typeof input.scope === "string" ? input.scope : "";
     const amount = typeof input.amount === "string" ? input.amount : "";
     const optionB = typeof input.optionB === "string" ? input.optionB : "";
@@ -271,7 +310,8 @@ export async function POST(request: Request) {
         sendsTo: quoteTestRecipient,
         sent: false,
         to: isBillingTestJob(shadowJob) ? quoteTestRecipient : bricksIntendedRecipient(),
-        reply: typeof input.threadId === "string" && input.threadId.trim() ? "Reply in the existing thread" : "New email",
+        reply: thread.reply,
+        threadId: thread.threadId,
         attachment: input.kind === "formal" ? "quote.pdf" : "",
       });
     }
@@ -292,7 +332,8 @@ export async function POST(request: Request) {
       ...mail,
       sent: false,
       to: isBillingTestJob(shadowJob) ? quoteTestRecipient : (typeof input.pmEmail === "string" && input.pmEmail.includes("@") ? input.pmEmail : "property manager"),
-      reply: typeof input.threadId === "string" && input.threadId.trim() ? "Reply in the existing thread" : "New email",
+      reply: thread.reply,
+      threadId: thread.threadId,
       attachment: input.kind === "formal" ? "quote.pdf" : "",
     });
   }
