@@ -20,6 +20,7 @@ const files = [
   "019_platform_job_times.sql",
   "020_platform_job_visits.sql",
   "022_job_contact_party.sql",
+  "023_visit_alerts.sql",
 ];
 
 /** Additive platform migrations. Refuses any branch except the test branch. */
