@@ -44,6 +44,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [scope, setScope] = useState("");
   const [lines, setLines] = useState<QuoteLine[]>([]);
   const [amount, setAmount] = useState("");
+  const [bricks, setBricks] = useState(false);
+  const [tradeUrl, setTradeUrl] = useState("");
+  const [amountLabel, setAmountLabel] = useState("");
+  const [comment, setComment] = useState("");
   const [docUrl, setDocUrl] = useState("");
   const [docId, setDocId] = useState("");
   const [quoteId, setQuoteId] = useState("");
@@ -163,7 +167,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         pricing,
         brief,
       });
-      const preview = await postJobs<{ text: string; subject: string; sent: boolean }>("/jobs/api/quote", {
+      const preview = await postJobs<{ text: string; subject: string; sent: boolean; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string }>("/jobs/api/quote", {
         mode: "quotePreview",
         business,
         jobId,
@@ -171,6 +175,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         address,
         kind: "email",
         subject: subject || `Quote for ${address}`,
+        description: brief,
         scope: result.quote.scope,
         lines: result.quote.lines,
         amount: result.quote.amount,
@@ -180,6 +185,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       setAmount(result.quote.amount);
       setSubject(preview.subject);
       setEmailText(preview.text);
+      setBricks(preview.bricks === true);
+      setTradeUrl(preview.tradeUrl ?? "");
+      setAmountLabel(preview.amountLabel ?? "");
+      setComment(preview.comment ?? result.quote.scope);
       setOffer("email");
       setMessage("Nothing is sent until you press Send.");
       setStep("review");
@@ -204,7 +213,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         pricing,
         sections,
       });
-      const preview = await postJobs<{ text: string; subject: string }>("/jobs/api/quote", {
+      const preview = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string }>("/jobs/api/quote", {
         mode: "quotePreview",
         business,
         jobId,
@@ -212,12 +221,19 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         address,
         kind: "formal",
         subject: subject || `Quote for ${address}`,
+        description: brief,
+        scope: sections.serviceOverview,
+        amount,
       });
       setQuoteId(result.quoteId ?? "");
       setDocUrl(result.docUrl);
       setDocId(result.docId ?? "");
       setSubject(preview.subject);
       setEmailText(preview.text);
+      setBricks(preview.bricks === true);
+      setTradeUrl(preview.tradeUrl ?? "");
+      setAmountLabel(preview.amountLabel ?? "");
+      setComment(preview.comment ?? sections.serviceOverview);
       setOffer("formal");
       setMessage("Nothing is sent until you press Send.");
       setStep("review");
@@ -245,6 +261,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         lines,
         amount,
         docId,
+        description: brief,
+        bricks,
       });
       setMessage(result.message);
       setStep("ready");
@@ -356,8 +374,15 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       ) : null}
       {step === "review" && !busy ? (
         <div className="flex flex-col gap-3">
-          <p className="text-base">Read it first. Send goes only to the test inbox, not the property manager.</p>
+          <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Send goes only to the test inbox, not the property manager."}</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
+          {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
+          {bricks ? (
+            <div className="flex flex-col gap-2">
+              <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(amountLabel)}>Copy amount</JobsButton>
+              <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(comment)}>Copy comment</JobsButton>
+            </div>
+          ) : null}
           <JobsButton type="button" onClick={() => void sendReview()}>Send</JobsButton>
         </div>
       ) : null}

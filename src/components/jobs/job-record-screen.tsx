@@ -31,6 +31,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [failed, setFailed] = useState("");
   const [acceptPrompt, setAcceptPrompt] = useState(false);
   const [pmApproval, setPmApproval] = useState("");
+  const [bricksNote, setBricksNote] = useState(false);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
 
@@ -45,14 +46,19 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     load()
       .then((loaded) => {
         if (!loaded) return;
-        return postJobs<{ show: boolean; excerpt: string }>("/jobs/api/quote", {
+        return postJobs<{ show: boolean; excerpt: string; autoAccepted?: boolean }>("/jobs/api/quote", {
           mode: "quoteApproval",
           business,
           jobId: id,
           title: loaded.title,
           address: loaded.address,
           description: loaded.description,
-        }).then((result) => { if (result.show) setPmApproval(result.excerpt); });
+          from: loaded.description,
+          subject: loaded.description,
+        }).then((result) => {
+          if (result.autoAccepted) setBricksNote(true);
+          else if (result.show) setPmApproval(result.excerpt);
+        });
       })
       .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
   }, [business, id]);
@@ -121,6 +127,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           setImportQuote(null);
         }}
       />
+      {bricksNote ? (
+        <section className="rounded-2xl border border-black p-4">
+          <p className="text-base">Accepted automatically from B+A email</p>
+          <JobsButton type="button" variant="outline" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndoBa", business, jobId: id, title: job.title, address: job.address }).then(() => { setBricksNote(false); setNote("Automatic acceptance removed."); }).catch(() => setError("The acceptance was not removed."))}>
+            Undo
+          </JobsButton>
+        </section>
+      ) : null}
       {pmApproval ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">The property manager replied: {pmApproval}</p>
