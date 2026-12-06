@@ -7,6 +7,7 @@ import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
+import { quotePdfHref } from "@/lib/platform/billing/quote-link";
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 
@@ -216,7 +217,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Reading the doc");
     setError("");
     try {
-      const result = await postJobs<{ message: string; pdfUrl?: string }>("/jobs/api/quote", {
+      const result = await postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", {
         mode: "quoteRefresh",
         business,
         jobId,
@@ -226,7 +227,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         number: quoteId,
       });
       setMessage(result.message);
-      if (result.pdfUrl) setPdfUrl(result.pdfUrl);
+      const href = quotePdfHref(result);
+      if (href) setPdfUrl(href);
     } catch (reason) {
       fail(reason);
     } finally {
@@ -607,7 +609,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}
-          {pdfUrl ? <JobsLink href={pdfUrl} variant="outline">PDF</JobsLink> : null}
+          {pdfUrl ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
           {docUrl ? <JobsButton type="button" variant="outline" onClick={() => void updateFromDoc()}>Update</JobsButton> : null}
           {offer === "email" && quoteId ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton> : null}
           {showsQuotePdfCheck(title, address) ? (

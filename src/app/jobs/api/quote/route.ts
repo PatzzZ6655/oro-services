@@ -39,6 +39,7 @@ import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, rep
 import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady, readQuoteDocText } from "@/lib/platform/billing/quote-pdf";
 import { quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
 import { acceptFromBricks, acceptQuote, allocateShadowNumber, listQuoteShadowLinks, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, readQuoteAmounts, refreshQuoteRecord, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
@@ -573,7 +574,7 @@ export async function POST(request: Request) {
           else {
             const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, fetchImpl: fetch });
             pdfId = replaced.fileId;
-            pdfUrl = replaced.webViewLink;
+            pdfUrl = quoteFileLink(replaced.fileId, replaced.webViewLink);
             pdfNote = replaced.trashed === 0
               ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
@@ -595,7 +596,8 @@ export async function POST(request: Request) {
         amountInc: figures.amountInc,
         depositInc: figures.depositInc,
         finalInc: figures.finalInc,
-        pdfUrl: refreshed.pdfUrl || pdfUrl,
+        pdfId,
+        pdfUrl: quoteFileLink(pdfId, refreshed.pdfUrl || pdfUrl),
         pdfReplaced: Boolean(pdfId),
         message: refreshed.updated
           ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
