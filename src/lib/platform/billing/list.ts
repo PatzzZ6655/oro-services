@@ -31,11 +31,26 @@ type StoredDoc = {
   is_test: boolean;
   shadow: boolean;
   number: string | null;
+  note: string | null;
   revision: number | string;
   status: string;
+  accepted: boolean | string | null;
+  sent: boolean | string | null;
   sections: unknown;
   created_at: string | Date;
 };
+
+function flag(value: unknown): boolean {
+  return value === true || value === "t" || value === "true";
+}
+
+/** The status column only allows draft, superseded, issued, and void. Sent and accepted are events. */
+export function shadowDisplay(row: { number: string; note: string; status: string; accepted: boolean; sent: boolean }): { number: string; status: string } {
+  const note = row.note.trim();
+  const number = row.number.trim() || (/^TEST_Q_S\d+$/.test(note) ? note : "");
+  const status = row.accepted ? "accepted" : row.sent ? "sent" : row.status;
+  return { number, status };
+}
 
 async function openRead(): Promise<Query | null> {
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
@@ -58,9 +73,11 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
        FROM platform.billing_docs d WHERE d.kind = 'quote'`,
     ).catch(() => [{ quotes: 0, accepted: 0 }]);
     const rows = await query<StoredDoc>(
-      `SELECT id::text, kind, business, job_id, is_test, shadow, number, revision, status, sections, created_at
-       FROM platform.billing_docs
-       ORDER BY created_at DESC
+      `SELECT d.id::text, d.kind, d.business, d.job_id, d.is_test, d.shadow, d.number, d.note, d.revision, d.status, d.sections, d.created_at,
+        EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted,
+        EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+       FROM platform.billing_docs d
+       ORDER BY d.created_at DESC
        LIMIT 100`,
     );
     return {
@@ -70,6 +87,13 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
       docs: rows.flatMap((row) => {
         if (row.kind !== "quote" && row.kind !== "invoice") return [];
         if (row.business !== "emoro" && row.business !== "emporo") return [];
+        const shown = shadowDisplay({
+          number: row.number ?? "",
+          note: row.note ?? "",
+          status: row.status,
+          accepted: flag(row.accepted),
+          sent: flag(row.sent),
+        });
         return [{
           id: row.id,
           kind: row.kind,
@@ -77,9 +101,9 @@ export async function listBillingShadow(env: object = process.env): Promise<{ do
           jobId: row.job_id,
           isTest: row.is_test === true,
           shadow: row.shadow === true,
-          number: row.number ?? "",
+          number: shown.number,
           revision: Number(row.revision),
-          status: row.status,
+          status: shown.status,
           sections: row.sections,
           createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
         }];

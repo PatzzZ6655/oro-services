@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { classifyJobType } from "@/lib/platform/billing/classify";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
-import { melbourneStamp } from "@/lib/platform/billing/list";
+import { melbourneStamp, shadowDisplay } from "@/lib/platform/billing/list";
 import { depositSplit, fromEx } from "@/lib/platform/billing/money";
 import { recordBillingShadow, type BillingShadowInput } from "@/lib/platform/billing/record";
 import { proposedJobTypes } from "@/lib/platform/billing/taxonomy";
@@ -108,6 +108,27 @@ test("a second submit adds a revision and the shadow counters stay separate", as
   assert.equal(db.docs.length, 3);
   assert.equal(db.docs[0]?.sections.includes("First wording"), true);
   assert.equal(db.seq.inv, 3);
+});
+
+test("a shadow row shows the TEST quote number and the sent or accepted event", () => {
+  assert.deepEqual(shadowDisplay({ number: "", note: "TEST_Q_S002", status: "draft", accepted: true, sent: false }), { number: "TEST_Q_S002", status: "accepted" });
+  assert.deepEqual(shadowDisplay({ number: "", note: "TEST_Q_S001", status: "draft", accepted: false, sent: true }), { number: "TEST_Q_S001", status: "sent" });
+  assert.deepEqual(shadowDisplay({ number: "TEST_Q_S003", note: "email", status: "draft", accepted: false, sent: false }), { number: "TEST_Q_S003", status: "draft" });
+});
+
+test("a known TEST quote number is written on insert and does not use a later update", async () => {
+  const calls: { text: string; params: unknown[] }[] = [];
+  const query = (async (text: string, params: unknown[] = []) => {
+    calls.push({ text, params });
+    if (text.includes("to_regclass")) return [{ exists: true }] as never[];
+    return [{ id: "doc-1" }] as never[];
+  }) as Query;
+  const saved = await recordBillingShadow(shadowDoc({ kind: "quote", invoiceType: null, pricingType: "one", number: "TEST_Q_S002", note: "TEST_Q_S002" }), query, testBranchId);
+  assert.equal(saved.recorded, true);
+  const insert = calls.find((call) => call.text.includes("INSERT INTO platform.billing_docs"));
+  assert.equal(insert?.params.at(-1), "TEST_Q_S002");
+  assert.equal(insert?.text.includes("WHEN $18 <> '' THEN $18"), true);
+  assert.equal(insert?.text.includes("SET number ="), false);
 });
 
 test("a missing billing table records nothing", async () => {

@@ -1,6 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
-import { quoteMoneyFields } from "@/lib/platform/billing/money";
+import { quoteMoneyFields, quotePriceLine } from "@/lib/platform/billing/money";
 
 const notionVersion = "2025-09-03";
 const quoteSources: Record<Business, string> = {
@@ -193,6 +193,8 @@ export function quoteAmountRequests(docText: string, amountEx: string): QuoteTex
   const requests: QuoteTextRequest[] = pairs.flatMap(([token, value]) => (
     docText.includes(token) ? [{ replaceAllText: { containsText: { text: token, matchCase: true }, replaceText: value } }] : []
   ));
+  const price = quotePriceLine(amountEx);
+  if (price) requests.push({ replaceAllText: { containsText: { text: "Total: including GST.", matchCase: true }, replaceText: price } });
   if (pricingEssays.every((essay) => docText.includes(essay))) {
     for (const essay of pricingEssays) {
       requests.push({ replaceAllText: { containsText: { text: essay, matchCase: true }, replaceText: "" } });
@@ -269,6 +271,94 @@ function requestStart(request: QuoteBulletRequest): number {
  * Empty list items stay after a placeholder is cleared. Delete the paragraph.
  * A table cell has to keep its final newline, so the last bullet loses its marker and its text instead.
  */
+export type QuoteRepairRequest =
+  | QuoteTextRequest
+  | QuoteBulletRequest
+  | { deleteTableRow: { tableCellLocation: { tableStartLocation: { index: number }; rowIndex: number; columnIndex: number } } }
+  | { insertText: { location: { index: number }; text: string } };
+
+type CellSpan = { text: string; start: number; end: number };
+
+function cellSpan(cell: { content?: unknown[] }): CellSpan | null {
+  const content = cell.content;
+  if (!Array.isArray(content) || content.length === 0) return null;
+  const first = content[0] as { startIndex?: unknown; paragraph?: { elements?: { textRun?: { content?: unknown } }[] } };
+  const last = content[content.length - 1] as { endIndex?: unknown };
+  if (typeof first.startIndex !== "number" || typeof last.endIndex !== "number" || last.endIndex <= first.startIndex) return null;
+  const text = content.map((element) => {
+    const paragraph = element && typeof element === "object" ? (element as { paragraph?: { elements?: { textRun?: { content?: unknown } }[] } }).paragraph : undefined;
+    return paragraph ? paragraphText(paragraph) : "";
+  }).join("");
+  return { text, start: first.startIndex, end: last.endIndex };
+}
+
+function shownCell(text: string): string {
+  return text.replace(/\n+$/g, "").trim();
+}
+
+/**
+ * Real one-price quotes (EMB_Q_0063, EMB_Q_0056) print the incl-GST figure and do not leave an Estimated Duration label.
+ * Make clears Amount_estimate when the inc-GST formula is empty, so the cell can already be a bare $.
+ */
+export function quoteLayoutRepairRequests(doc: unknown, amountEx: string): QuoteRepairRequest[] {
+  const money = quoteMoneyFields(amountEx);
+  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
+  const elements = body?.content;
+  const requests: QuoteRepairRequest[] = [];
+  if (!Array.isArray(elements)) return requests;
+  for (const element of elements) {
+    if (!element || typeof element !== "object") continue;
+    const table = element as { startIndex?: unknown; table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] } };
+    const tableStart = table.startIndex;
+    if (!table.table?.tableRows || typeof tableStart !== "number") continue;
+    table.table.tableRows.forEach((row, rowIndex) => {
+      const cells = (row.tableCells ?? []).flatMap((cell) => {
+        const span = cellSpan(cell);
+        return span ? [span] : [];
+      });
+      const visible = cells.map((cell) => shownCell(cell.text));
+      if (visible.some((text) => /estimated duration/i.test(text))) {
+        const value = visible.find((text) => !/estimated duration/i.test(text)) ?? "";
+        const cleaned = value.replace("{{}}} to {{}} Hours (Est.)", "").replace(/\{\{[^{}]*\}\}/g, "").trim();
+        if (!cleaned) {
+          requests.push({
+            deleteTableRow: {
+              tableCellLocation: {
+                tableStartLocation: { index: tableStart },
+                rowIndex,
+                columnIndex: 0,
+              },
+            },
+          });
+        }
+      }
+      if (!money) return;
+      const label = visible.some((text) => /estimated total \(incl\. gst\)/i.test(text));
+      const amountCell = [...cells].reverse().find((cell, index) => {
+        const shown = shownCell(cell.text);
+        const at = cells.length - 1 - index;
+        return !/estimated total \(incl\. gst\)/i.test(visible[at] ?? "") && (shown === "" || /^\$/.test(shown) || /amount_estimate/i.test(shown));
+      });
+      if (!label || !amountCell || shownCell(amountCell.text).includes(money.inc)) return;
+      if (amountCell.end - amountCell.start > 1) {
+        requests.push({ deleteContentRange: { range: { startIndex: amountCell.start, endIndex: amountCell.end - 1 } } });
+      }
+      requests.push({ insertText: { location: { index: amountCell.start }, text: `$ ${money.inc}` } });
+    });
+  }
+  const price = quotePriceLine(amountEx);
+  if (price) {
+    const seen = new Set<string>();
+    for (const match of googleDocPlainText(doc).matchAll(/Total:\s+including GST\./g)) {
+      const text = match[0];
+      if (!text || text === price || seen.has(text)) continue;
+      seen.add(text);
+      requests.push({ replaceAllText: { containsText: { text, matchCase: true }, replaceText: price } });
+    }
+  }
+  return requests;
+}
+
 export function emptyBulletRequests(doc: unknown): QuoteBulletRequest[] {
   const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
   const hits: EmptyBullet[] = [];
@@ -309,6 +399,16 @@ function notionNumber(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** Make copies Amount_estimate from this formula. A null clears the incl-GST cell down to a bare $. */
+function hookIncGst(quotedAmount: number | null | undefined): number | null {
+  const ex = notionNumber(quotedAmount);
+  if (ex === null) return null;
+  const money = quoteMoneyFields(String(ex));
+  if (!money) return null;
+  const inc = Number(money.inc.replace(/,/g, ""));
+  return Number.isFinite(inc) ? inc : null;
+}
+
 export function quoteHookBody(input: { pageId: string; quoteId: string; customer: string; address: string; issueDate: string; validUntil: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null }): Record<string, unknown> {
   return {
     data: {
@@ -322,7 +422,7 @@ export function quoteHookBody(input: { pageId: string; quoteId: string; customer
         "Issue Date": { type: "date", date: { start: input.issueDate, end: null, time_zone: null } },
         "Due Date": { type: "formula", formula: { type: "date", date: { start: input.validUntil, end: null, time_zone: null } } },
         "Quoted Amount": { type: "number", number: notionNumber(input.quotedAmount) },
-        "Quoted Amount (inc GST)": { type: "formula", formula: { type: "number", number: null } },
+        "Quoted Amount (inc GST)": { type: "formula", formula: { type: "number", number: hookIncGst(input.quotedAmount) } },
         "Standard Increase Allowance (Number)": { type: "formula", formula: { type: "string", string: null, number: null } },
         "Option A Min": { type: "number", number: notionNumber(input.optionA) },
         "Option A Max": { type: "number", number: notionNumber(input.optionA) },
@@ -724,8 +824,11 @@ export async function fillQuotePlaceholders(
     ...quoteAmountRequests(docText, options.amountEx ?? ""),
     ...quoteLeftoverPlaceholderRequests(docText),
   ], fetchImpl, "quote docs batchUpdate");
-  const filled = await quoteDocJson(docId, token, fetchImpl);
-  await quoteDocBatch(docId, token, emptyBulletRequests(filled), fetchImpl, "quote docs bullet cleanup");
+  let filled = await quoteDocJson(docId, token, fetchImpl);
+  const bullets = emptyBulletRequests(filled);
+  await quoteDocBatch(docId, token, bullets, fetchImpl, "quote docs bullet cleanup");
+  if (bullets.length > 0) filled = await quoteDocJson(docId, token, fetchImpl);
+  await quoteDocBatch(docId, token, quoteLayoutRepairRequests(filled, options.amountEx ?? ""), fetchImpl, "quote docs amount repair");
 }
 
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {

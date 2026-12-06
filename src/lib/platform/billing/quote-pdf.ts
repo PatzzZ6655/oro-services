@@ -174,17 +174,29 @@ export async function renderQuotePdf(lines: readonly string[]): Promise<Uint8Arr
  * A 403 on Make's file falls back to the Docs document, which the documents scope can read,
  * and the PDF is rendered here. Make's file, folder, and template are not changed.
  */
-/** Problems when a TEST quote PDF still has a placeholder or is missing the totals. */
+function hasMoneyFigure(text: string): boolean {
+  return /\$\s*\d/.test(text);
+}
+
+/** Problems when a TEST quote PDF still has a placeholder or is missing the incl-GST total. */
 export function quotePdfTextReady(text: string, amountEx: string): string[] {
   const problems: string[] = [];
   if (text.includes("{{")) problems.push("A placeholder is still in the quote.");
+  const lines = text.split("\n");
+  const inclAt = lines.findIndex((line) => /estimated total \(incl\. gst\)/i.test(line));
+  const inclWindow = inclAt >= 0 ? `${lines[inclAt] ?? ""} ${lines[inclAt + 1] ?? ""}` : "";
+  const inclBody = inclWindow.replace(/estimated total \(incl\. gst\):?/i, "");
+  const footer = lines.find((line) => /^total:/i.test(line.trim()));
+  const inclBare = inclAt >= 0 && !hasMoneyFigure(inclBody);
+  const footerBare = Boolean(footer && !hasMoneyFigure(footer));
   const money = quoteMoneyFields(amountEx);
-  if (!money) problems.push("The total is missing.");
-  else {
-    if (!text.includes(money.ex)) problems.push("The ex-GST total is missing.");
-    if (!text.includes(money.inc)) problems.push("The GST-inclusive total is missing.");
-  }
-  return problems;
+  if (inclBare || footerBare) problems.push("The GST-inclusive total is missing.");
+  else if (money && inclAt >= 0 && !inclWindow.includes(money.inc)) problems.push("The GST-inclusive total is missing.");
+  else if (money && inclAt < 0 && !text.includes(money.inc)) problems.push("The GST-inclusive total is missing.");
+  if (money && footer && !footerBare && !footer.includes(money.inc)) problems.push("The GST-inclusive total is missing.");
+  if (money && !text.includes(money.ex)) problems.push("The ex-GST total is missing.");
+  else if (!money && inclAt < 0 && !footer) problems.push("The total is missing.");
+  return [...new Set(problems)];
 }
 
 export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string, amountEx = "", optionB = ""): Promise<Uint8Array> {

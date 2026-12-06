@@ -128,6 +128,9 @@ test("quote placeholders stay the hand-filled tokens and amounts stay blank", ()
   assert.equal(requests.some((request) => request.replaceAllText.containsText.text === "{{main_materials}}"), false);
   assert.equal(requests[0]?.replaceAllText.replaceText.includes("$"), false);
   assert.equal(requests[0]?.replaceAllText.replaceText.includes("240"), false);
+  const priced = quoteReplaceRequests({ job_specific_note_1: "Total: $330.00 including GST.", service_overview: "Replace the tap. $240" });
+  const note = priced.find((request) => request.replaceAllText.containsText.text === "{{job_specific_note_1}}");
+  assert.equal(note?.replaceAllText.replaceText, "Total: $330.00 including GST.");
   const hook = quoteHookBody({ pageId: "page-1", quoteId: "EMB_Q_0063", customer: "Ada", address: "1 Test St", issueDate: "2026-11-29", validUntil: "2026-12-13" });
   const data = hook.data as { id: string; properties: { "Quoted Amount": { number: null }; "Due Date": { formula: { date: { start: string } } } } };
   assert.equal(data.id, "page-1");
