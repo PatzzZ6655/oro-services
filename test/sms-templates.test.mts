@@ -82,14 +82,14 @@ test("a job stage suggests a few templates, and the Chinese note can pick one", 
   assert.deepEqual(suggestTemplates("New Work Order").map((item) => item.id), ["first-visit", "follow-up"]);
   assert.deepEqual(suggestTemplates("Contacting Tenant 3 Cc PM").map((item) => item.id), ["cant-reach", "follow-up"]);
   assert.deepEqual(suggestTemplates("Time Confirming").map((item) => item.id), ["follow-up", "confirm"]);
-  assert.deepEqual(suggestTemplates("Scheduled").map((item) => `${item.id}:${item.variant}`), ["confirm:", "arrival:today", "arrival:enroute", "reschedule:"]);
+  assert.deepEqual(suggestTemplates("Scheduled").map((item) => `${item.id}:${item.variant}`), ["confirm:", "arrival:today", "arrival:enroute", "reschedule:", "on-the-way:6", "on-the-way:7", "on-the-way:9", "on-the-way:8"]);
   assert.deepEqual(
     suggestTemplates("In Progress (Scheduled)").map((item) => `${item.id}:${item.variant}`),
-    ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "confirm:", "reschedule:"],
+    ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "on-the-way:6", "on-the-way:7", "on-the-way:9", "on-the-way:8", "confirm:", "reschedule:"],
   );
   assert.deepEqual(
     suggestTemplates("In Progress").map((item) => `${item.id}:${item.variant}`),
-    ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "confirm:", "reschedule:"],
+    ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "on-the-way:6", "on-the-way:7", "on-the-way:9", "on-the-way:8", "confirm:", "reschedule:"],
   );
   assert.equal(suggestTemplates("In Progress (Collect Key)")[0]?.variant, "collect");
   assert.equal(suggestTemplates("In Progress (Return Key)")[0]?.variant, "return");

@@ -49,9 +49,22 @@ const onTheWay = [
   { id: "on-the-way", variant: "3" },
   { id: "on-the-way", variant: "4" },
   { id: "on-the-way", variant: "5" },
+  { id: "on-the-way", variant: "6" },
+  { id: "on-the-way", variant: "7" },
+  { id: "on-the-way", variant: "9" },
+  { id: "on-the-way", variant: "8" },
   { id: "confirm", variant: "" },
   { id: "reschedule", variant: "" },
 ] as const;
+
+/** At the door, no answer, and can't make it today. */
+const visitExtras = [
+  { id: "on-the-way", variant: "6" },
+  { id: "on-the-way", variant: "7" },
+  { id: "on-the-way", variant: "9" },
+] as const;
+
+const quoteInspection = { id: "on-the-way", variant: "8" } as const;
 
 const firstVisit = [
   { id: "first-visit", variant: "" },
@@ -64,12 +77,13 @@ const confirmingTime = [
   { id: "confirm", variant: "" },
 ] as const;
 
-/** A time is locked. Reminder first, then the existing on-the-way sentence. */
+/** A time is locked. Reminder first, then the door and reschedule texts. */
 const scheduledReminder = [
   { id: "confirm", variant: "" },
   { id: "arrival", variant: "today" },
   { id: "arrival", variant: "enroute" },
   { id: "reschedule", variant: "" },
+  ...visitExtras,
 ] as const;
 
 const keysCollect = [{ id: "keys", variant: "collect" }] as const;
@@ -113,7 +127,7 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
     { id: "confirm", variant: "" },
   ],
   "Quoting (Collect Key)": [...keysCollect],
-  "Quoting (Contacting Tenant)": [...firstVisit],
+  "Quoting (Contacting Tenant)": [quoteInspection, ...firstVisit],
   Quoting: [...firstVisit],
   "Quote (Approved)": [
     { id: "confirm", variant: "" },
@@ -121,9 +135,9 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
     { id: "reschedule", variant: "" },
   ],
   "Time Confirming": [...confirmingTime],
-  Scheduled: [...scheduledReminder],
-  "Quoting (Time Confirming)": [...confirmingTime],
-  "Quoting (Scheduled)": [...scheduledReminder],
+  Scheduled: [...scheduledReminder, quoteInspection],
+  "Quoting (Time Confirming)": [quoteInspection, ...confirmingTime],
+  "Quoting (Scheduled)": [quoteInspection, ...scheduledReminder],
   "In Progress (Contacting Tenant)": [...firstVisit],
   "In Progress (Time Confirming)": [...confirmingTime],
   "In Progress (Scheduled)": [...onTheWay],

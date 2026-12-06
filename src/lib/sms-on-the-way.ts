@@ -1,13 +1,14 @@
 /**
- * Pat's five In Progress / Depart messages.
+ * Pat's In Progress / Depart messages.
  * A " / " in the approved sentence is a choice. The UI shows those as chips.
  * The stored parts join back to the approved sentence, including the slashes.
+ * Variants 1–5 are unchanged. 6–9 were added later.
  */
 
 export type SmsBit = { kind: "text"; text: string } | { kind: "choice"; options: readonly [string, string] };
 
 export type OnTheWayVariant = {
-  id: "1" | "2" | "3" | "4" | "5";
+  id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
   label: string;
   parts: readonly SmsBit[];
 };
@@ -72,6 +73,44 @@ export const onTheWayVariants: readonly OnTheWayVariant[] = [
       text(
         "Hi [Name], Pat from [Brand]. We're running ahead of schedule and can be at [Address] around [Time] if that suits. Just reply if you'd prefer the original time. Thanks!",
       ),
+    ],
+  },
+  {
+    id: "6",
+    label: "At the door",
+    parts: [
+      text("Hi [Name], it's Pat from [Brand]. I'm here at [Address], out the front. Could you "),
+      choice("open up", "come out"),
+      text(" when you get a sec? Thanks!"),
+    ],
+  },
+  {
+    id: "7",
+    label: "No answer",
+    parts: [
+      text(
+        "Hi [Name], it's Pat from [Brand]. I'm here at [Address] and I've knocked, but there's no answer. Please give me a call or text back when you can. Thanks!",
+      ),
+    ],
+  },
+  {
+    id: "8",
+    label: "Quote inspection",
+    parts: [
+      text("Hi [Name], it's Pat from [Brand]. Heading over to [Address] to have a look and measure up for the quote, "),
+      choice("about [xx] mins away", "there around [Time]"),
+      text(". See you soon!"),
+    ],
+  },
+  {
+    id: "9",
+    label: "Can't make it today",
+    parts: [
+      text("Hi [Name], Pat from [Brand]. Sorry, "),
+      choice("I've got a flat tyre", "I've been called out to an urgent gas leak"),
+      text(", so I can't make it to [Address] today. Would "),
+      choice("tomorrow", "another day"),
+      text(" suit? Sorry again, and thanks for understanding."),
     ],
   },
 ];

@@ -7,7 +7,7 @@ import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
 import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
-import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
+import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { fillSmsTemplate, smsDraftNeeds, smsTimeChips } from "@/lib/sms-templates";
 import { browserSmsMemory, rememberSelection, tickedFromMemory } from "@/lib/jobs-app/sms-memory";
 import type { Contact } from "@/lib/jobs-app/types";
@@ -57,7 +57,7 @@ export function SmsPicker({
   const [manual, setManual] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [manualError, setManualError] = useState("");
-  const [departChoice, setDepartChoice] = useState<"company" | "1" | "2" | "3" | "4" | "5">("company");
+  const [departChoice, setDepartChoice] = useState<"company" | OnTheWayVariant["id"]>("company");
   const [wayChoices, setWayChoices] = useState<number[]>([]);
   const [timeChip, setTimeChip] = useState("");
   const [minsChip, setMinsChip] = useState("15");

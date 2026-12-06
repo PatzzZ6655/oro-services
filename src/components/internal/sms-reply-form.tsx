@@ -8,7 +8,7 @@ import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
-import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
+import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-jobs";
 import {
@@ -169,7 +169,7 @@ export function SmsReplyForm({
   const [draftEdited, setDraftEdited] = useState(false);
   const [departing, setDeparting] = useState(false);
   const [departed, setDeparted] = useState<Departed | null>(null);
-  const [departChoice, setDepartChoice] = useState<"company" | "1" | "2" | "3" | "4" | "5">("company");
+  const [departChoice, setDepartChoice] = useState<"company" | OnTheWayVariant["id"]>("company");
   const [wayChoices, setWayChoices] = useState<number[]>([]);
   const [departTime, setDepartTime] = useState("");
   const [departMins, setDepartMins] = useState("15");
