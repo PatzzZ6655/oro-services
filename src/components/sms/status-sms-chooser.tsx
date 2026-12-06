@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
 import { chaseSmsKind } from "@/lib/job-status/chase";
+import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { smsComposeHref } from "@/lib/sms-link";
 import type { SmsChooserFields } from "@/lib/sms-chooser";
 import {
@@ -230,6 +231,11 @@ export function StatusSmsChooser({
           className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}
         >
           Open Messages
+        </a>
+      ) : null}
+      {job.jobId ? (
+        <a href={scheduleHref(job.jobId)} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+          Schedule
         </a>
       ) : null}
       <p className="text-center text-sm text-slate-600">This opens Messages so you can review it. Nothing is sent from this page.</p>

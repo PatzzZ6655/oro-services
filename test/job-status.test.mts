@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { bookingStatusTransitions } from "@/lib/job-status/booking-plan";
+import { exactStatus } from "@/lib/job-status/edit";
 import {
   boardGroup,
   mainStatusLabels,
@@ -64,6 +66,19 @@ test("every Notion status option maps, and the label is the full option", () => 
   assert.equal(smsJobStatuses.emporo.includes("Contacting Tenant (Waiting)"), false);
   assert.equal(smsJobStatuses.emporo.includes("Quoting (Collect Key)"), false);
   assert.deepEqual(smsStatuses("emoro"), smsJobStatuses.emoro);
+});
+
+test("booking transitions use an existing status for each company", () => {
+  const rows = bookingStatusTransitions();
+  assert.equal(rows.length > 0, true);
+  for (const row of rows) {
+    for (const business of ["emoro", "emporo"] as const) {
+      const label = row[business];
+      assert.equal(exactStatus(business, label), label, `${row.action} ${business}`);
+      assert.equal(mapStatus(label)?.sub, label);
+      assert.equal(notionStatusOptions[business].includes(label as never), true);
+    }
+  }
 });
 
 test("board colours stay the same for every mapped option", () => {
@@ -273,7 +288,7 @@ test("a chase reminder stays inside the allow-list and never sends from the test
     },
   });
   assert.equal(book, "book");
-  assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/chase\/book\//);
+  assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/jobs\/schedule\?job=job-1&t=/);
   const blocked = await applyChaseCallback({
     update: { callback_query: { id: "q2", data: chaseCallback("next", id, secret), message: { chat: { id: 5 } } } },
     secret,

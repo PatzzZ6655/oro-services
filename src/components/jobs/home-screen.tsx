@@ -51,14 +51,17 @@ export function HomeScreen() {
         </section>
       ) : null}
       <div className="mt-2 flex flex-col gap-3">
+        <Link href="/jobs/new" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+          New job
+        </Link>
+        <Link href="/jobs/schedule" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+          Schedule
+        </Link>
         <Link href="/jobs/depart" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Depart
         </Link>
         <Link href="/jobs/leave" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Leave
-        </Link>
-        <Link href="/jobs/new" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          New job
         </Link>
         <Link href="/jobs/photos" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Photos

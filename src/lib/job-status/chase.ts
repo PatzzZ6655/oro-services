@@ -300,8 +300,10 @@ export async function applyChaseCallback(input: {
     input.secret,
     (input.now ?? Date.now()) + chasePageTtlMs,
   );
-  const path = parsed.kind === "book" ? "book" : "next";
-  const url = `${input.origin.replace(/\/$/, "")}/chase/${path}/${page}`;
+  const origin = input.origin.replace(/\/$/, "");
+  const url = parsed.kind === "book"
+    ? `${origin}/jobs/schedule?job=${encodeURIComponent(chase.jobId)}&t=${encodeURIComponent(page)}`
+    : `${origin}/chase/next/${page}`;
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
   await input.send("sendMessage", {
     chat_id: input.expectedChatId,

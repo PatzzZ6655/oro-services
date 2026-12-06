@@ -1,0 +1,191 @@
+import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
+import { bookingMail, bookingTargetStatus, chaseRestartStatus, chaseRestartStep, type BookingAction } from "@/lib/job-status/booking-plan";
+import { shadowVisitPlan } from "@/lib/job-status/keys";
+import { mapStatus } from "@/lib/job-status/map";
+import { applyCalendarPlan } from "@/lib/platform/calendar/write";
+import type { Query } from "@/lib/jobs/queries";
+import type { JobVisit } from "@/lib/platform/jobs/visits";
+
+export type BookingWrite = {
+  query: Query;
+  jobId: string;
+  business: "emoro" | "emporo";
+  action: BookingAction;
+  date: string;
+  time: string;
+  visitId?: string;
+  notify: boolean;
+  phone: string;
+  address: string;
+  tenantName: string;
+  tenantEmail: string;
+  pmEmail: string;
+  actor: string;
+  threadId?: string;
+  sendMail?: (mail: { to: string; cc: string; subject: string; text: string; threadId: string }) => Promise<boolean>;
+};
+
+type StoredVisit = { id: string; date: string; time: string; eventId: string };
+
+function clock(time: string): string {
+  return /^\d{2}:\d{2}$/.test(time) ? time : "";
+}
+
+function stamp(date: string, time: string): string {
+  const hour = clock(time);
+  return hour ? `${date}T${hour}` : date;
+}
+
+async function rows<T>(query: Query, text: string, params: unknown[]): Promise<T[]> {
+  try {
+    return await query<T>(text, params);
+  } catch {
+    return [];
+  }
+}
+
+export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
+  const jobId = input.jobId.trim();
+  const dated = /^\d{4}-\d{2}-\d{2}$/.test(input.date);
+  if (!jobId || (!dated && input.action !== "cancel")) return { ok: false, message: "Choose a date.", mailed: false, stamp: "", status: "" };
+  const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
+  const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
+  const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
+  const gate = bookingConfirmAllowed(phone);
+  if (!gate.allowed) return { ok: false, message: gate.note, mailed: false, stamp: "", status: "" };
+
+  const existing = await rows<{ scheduled_at: string | null; google_calendar_event_id: string | null; address: string | null; status: string | null }>(
+    input.query,
+    `SELECT scheduled_at, google_calendar_event_id, address, status FROM platform.jobs WHERE notion_id = $1`,
+    [jobId],
+  );
+  const visitRows = await rows<{ id: string; visit_date: string | null; visit_time: string | null; event_id: string | null; position: number | string }>(
+    input.query,
+    `SELECT id, position, visit_date, visit_time, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
+    [jobId],
+  );
+  let visits: StoredVisit[] = visitRows.map((row) => ({
+    id: row.id,
+    date: row.visit_date ?? "",
+    time: row.visit_time ?? "",
+    eventId: row.event_id ?? "",
+  })).filter((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
+  if (visits.length === 0 && existing[0]?.scheduled_at) {
+    const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(existing[0].scheduled_at);
+    if (match) visits = [{ id: "visit-1", date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "" }];
+  }
+  const introduced = (await rows<{ action: string }>(
+    input.query,
+    `SELECT action FROM platform.job_edits WHERE job_id = $1 AND action IN ('book', 'change', 'add-visit', 'cancel') LIMIT 1`,
+    [jobId],
+  )).length > 0;
+
+  const target = input.visitId ? visits.find((visit) => visit.id === input.visitId) ?? visits[0] : visits[0];
+  let next: StoredVisit[] = visits;
+  if (input.action === "book" || input.action === "change") {
+    const current = target ?? { id: "visit-1", date: "", time: "", eventId: existing[0]?.google_calendar_event_id ?? "" };
+    const updated = { ...current, id: current.id || "visit-1", date: input.date, time: input.time || "" };
+    next = visits.length === 0 ? [updated] : visits.map((visit) => visit.id === updated.id ? updated : visit);
+    if (!next.some((visit) => visit.id === updated.id)) next = [updated, ...visits];
+  } else if (input.action === "add") {
+    next = [...visits, { id: `visit-${visits.length + 1}-${crypto.randomUUID().slice(0, 8)}`, date: input.date, time: input.time || "", eventId: "" }];
+  } else {
+    const remove = target ?? visits[0];
+    next = remove ? visits.filter((visit) => visit.id !== remove.id) : [];
+  }
+
+  const address = existing[0]?.address || input.address;
+  const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
+  if (changed && input.action !== "cancel") {
+    const plan = shadowVisitPlan({
+      id: jobId,
+      business: input.business,
+      address,
+      date: changed.date,
+      time: clock(changed.time),
+      eventId: changed.eventId,
+    });
+    const written = await applyCalendarPlan({ ...plan.payload, phone, ...(changed.eventId ? { event: changed.eventId, action: "update" } : { action: "create" }) });
+    if (written.eventId) changed.eventId = written.eventId;
+  }
+  if (input.action === "cancel" && target?.eventId) {
+    const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: target.date, time: clock(target.time), eventId: target.eventId });
+    await applyCalendarPlan({ ...plan.payload, action: "delete", event: target.eventId, phone });
+  }
+
+  const first = next[0];
+  const status = bookingTargetStatus(input.business, input.action, next.length);
+  if (!status) return { ok: false, message: "That status is not a Notion option for this company. Nothing was saved.", mailed: false, stamp: "", status: "" };
+  const scheduled = first ? stamp(first.date, first.time) : "";
+  const title = address || "Untitled job";
+  await rows(input.query, `
+    INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address)
+    VALUES ($1, $2, $3, $4, 'has_contact', $5, $6)
+    ON CONFLICT (notion_id) DO UPDATE SET
+      status = EXCLUDED.status,
+      scheduled_at = EXCLUDED.scheduled_at,
+      address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END,
+      edited_at = now()`, [jobId, input.business, title, status, scheduled, address]);
+  const mapped = mapStatus(status);
+  if (mapped) {
+    await rows(input.query, `UPDATE platform.jobs SET status_raw = $2, status_main = $3, status_sub = $4 WHERE notion_id = $1`, [jobId, status, mapped.main, mapped.sub]);
+  }
+  await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
+  for (let index = 0; index < next.length; index += 1) {
+    const visit = next[index]!;
+    await rows(
+      input.query,
+      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, $3, $4, $5, '', $6)`,
+      [visit.id || `visit-${index + 1}`, jobId, index + 1, visit.date, visit.time, visit.eventId],
+    );
+  }
+  if (next.length === 0) {
+    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '' WHERE notion_id = $1`, [jobId]);
+  } else if (first?.eventId) {
+    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, first.eventId]);
+  }
+
+  if (input.action === "cancel" && next.length === 0) {
+    await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
+    await rows(
+      input.query,
+      `INSERT INTO platform.tenant_chases (id, job_id, step, status_snapshot, next_status, phone, tenant_name, address, brand, intended_status)
+       VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $4)`,
+      [crypto.randomUUID().slice(0, 16), jobId, chaseRestartStep, chaseRestartStatus, phone, input.tenantName, address, input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building"],
+    );
+  } else if (input.action !== "cancel") {
+    await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), booked_start = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, scheduled]);
+  }
+
+  const actionName = input.action === "add" ? "add-visit" : input.action;
+  await rows(
+    input.query,
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [crypto.randomUUID(), jobId, input.business, input.actor.slice(0, 200), actionName, "Booking panel", visits.map((visit) => `${visit.date} ${visit.time}`).join("; "), next.map((visit) => `${visit.date} ${visit.time}`).join("; ")],
+  );
+
+  const asVisit = (visit: StoredVisit): JobVisit => ({ id: visit.id, date: visit.date, time: clock(visit.time), place: "", eventId: visit.eventId });
+  const slot = { date: (input.action === "cancel" ? target?.date : input.date) || "", time: (input.action === "cancel" ? target?.time : input.time) || "" };
+  const mail = bookingMail({
+    action: input.action,
+    introduced,
+    notify: input.notify,
+    slot,
+    address,
+    greeting: input.tenantName.trim().split(/\s+/)[0] || "there",
+    tenantEmail: input.tenantEmail,
+    pmEmail: input.pmEmail,
+    business: input.business,
+    brand: input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
+    before: visits.map(asVisit),
+    next: next.map(asVisit),
+  });
+  let mailed = false;
+  if (mail?.send && input.sendMail) {
+    mailed = await input.sendMail({ to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.body, threadId: input.threadId ?? "" });
+  }
+  const saved = input.action === "cancel" ? "The booking was cancelled." : "The time was saved.";
+  const emailNote = input.notify ? (mailed ? " The tenant email was sent." : " No email was sent.") : " No email was sent.";
+  return { ok: true, message: `${saved} Status: ${status}.${emailNote}`, mailed, stamp: scheduled, status };
+}

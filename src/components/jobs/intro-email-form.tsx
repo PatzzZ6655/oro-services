@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { BookingPanel } from "@/components/jobs/booking-panel";
 import { FieldReason, Marked } from "@/components/jobs/field-error";
 import { JobDetailChips } from "@/components/jobs/job-detail-chips";
 import { JobsButton } from "@/components/jobs/ui";
@@ -38,6 +39,11 @@ export function IntroEmailForm({
   replaceAsk,
   onReplace,
   onKeep,
+  jobId = "",
+  phone = "",
+  tenantName = "",
+  jobAddress = "",
+  onScheduled,
 }: {
   subject: string;
   body: string;
@@ -65,6 +71,11 @@ export function IntroEmailForm({
   replaceAsk: boolean;
   onReplace: () => void;
   onKeep: () => void;
+  jobId?: string;
+  phone?: string;
+  tenantName?: string;
+  jobAddress?: string;
+  onScheduled?: (stamp: string) => void;
 }) {
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -87,6 +98,17 @@ export function IntroEmailForm({
           Already booked
         </button>
       </div>
+      {template === "booked" && jobId ? (
+        <BookingPanel
+          jobId={jobId}
+          business={business}
+          address={jobAddress}
+          tenantName={tenantName}
+          phone={phone}
+          pmEmail={pmInbox}
+          onConfirmed={onScheduled}
+        />
+      ) : null}
       {replaceAsk ? (
         <div className="rounded-2xl border border-black p-4">
           <p className="text-base">Switching will replace what you&apos;ve written.</p>

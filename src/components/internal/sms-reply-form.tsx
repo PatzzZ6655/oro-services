@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { smsJobSearchAfter } from "@/lib/sms-job-statuses";
+import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsHref } from "@/lib/jobs-app/sms";
@@ -684,6 +685,11 @@ export function SmsReplyForm() {
               {jobs && visibleJobs.length === 0 ? <p className="px-2 py-2 text-sm text-slate-600">No matching job.</p> : null}
             </div>
           </div>
+        ) : null}
+        {selectedJob ? (
+          <a href={scheduleHref(selectedJob.jobId, selectedJob.business)} className="mt-3 flex min-h-14 items-center justify-center rounded-xl bg-brand-navy px-4 text-lg font-semibold text-white">
+            Schedule
+          </a>
         ) : null}
         {matchNote ? <p className="mt-1 text-sm text-slate-700">{matchNote}</p> : null}
         {jobsNote ? <p className="mt-1 text-sm text-slate-600">{jobsNote}</p> : null}
