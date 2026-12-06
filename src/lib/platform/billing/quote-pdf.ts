@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
+import { quoteMoneyFields } from "@/lib/platform/billing/money";
 
 export async function quoteDriveToken(fetchImpl: typeof fetch = fetch): Promise<string> {
   const body = new URLSearchParams({
@@ -173,7 +174,7 @@ export async function renderQuotePdf(lines: readonly string[]): Promise<Uint8Arr
  * A 403 on Make's file falls back to the Docs document, which the documents scope can read,
  * and the PDF is rendered here. Make's file, folder, and template are not changed.
  */
-export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<Uint8Array> {
+export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string, amountEx = "", optionB = ""): Promise<Uint8Array> {
   const drive = await exportFromDrive(fetchImpl, quotePdfUrl(docId), token);
   if (drive.pdf) return drive.bytes;
   const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
@@ -189,6 +190,15 @@ export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, tok
     throw new Error("The quote PDF could not be exported.");
   }
   const lines = quoteDocumentLines(doc);
+  const text = lines.join("\n");
+  for (const amount of [amountEx, optionB]) {
+    const money = quoteMoneyFields(amount);
+    if (!money || text.includes(money.inc)) continue;
+    lines.push(`Estimated Total (excl. GST) $${money.ex}`);
+    lines.push(`ESTIMATED TOTAL (incl. GST) $${money.inc}`);
+    lines.push(`Deposit 50% $${money.depositInc}`);
+    lines.push(`Final payment 50% $${money.finalInc}`);
+  }
   const pdf = await renderQuotePdf(lines);
   console.error("quote pdf render", read.status, lines.length, pdf.byteLength);
   return pdf;

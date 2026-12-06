@@ -9,6 +9,8 @@ import {
   isIssuedQuoteId,
   melbourneDate,
   nextQuoteId,
+  quoteAmountRequests,
+  quoteHookBody,
   quoteIdForCreate,
   planQuoteCreate,
   quoteCreateEnabled,
@@ -40,6 +42,16 @@ test("quote numbers follow EMB_Q and EMP_Q, and valid until is 14 days after the
   assert.equal(invoiceNumberForJob({ testJob: true, requested: "EMB_INV_0170", shadowNumber: "TEST_INV_S001" }), "TEST_INV_S001");
   assert.equal(invoiceNumberForJob({ testJob: true, requested: "TEST_CN_S002", shadowNumber: "TEST_CN_S009" }), "TEST_CN_S002");
   assert.equal(invoiceNumberForJob({ testJob: false, requested: "EMB_INV_0170", shadowNumber: "TEST_INV_S001" }), "EMB_INV_0170");
+  const amounts = quoteAmountRequests("$ stimated_total\n$ Amount_estimate\n$ {{deposit_amount_inc_gst}}\n$ {{final_payment_inc_gst}}\nBecause this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions. Because this quotation is prepared without a full onsite assessment, pricing is transparently structured as a time-and-materials rate. This ensures you only pay for the exact time required to deliver the highest quality standard on-site.", "300");
+  const replaced = Object.fromEntries(amounts.map((request) => [request.replaceAllText.containsText.text, request.replaceAllText.replaceText]));
+  assert.equal(replaced.stimated_total, "300");
+  assert.equal(replaced.Amount_estimate, "330");
+  assert.equal(replaced["{{deposit_amount_inc_gst}}"], "165");
+  assert.equal(replaced["{{final_payment_inc_gst}}"], "165");
+  assert.equal(replaced["Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions."], "");
+  const hook = quoteHookBody({ pageId: "page-1", quoteId: "TEST_Q_S001", customer: "Ada", address: "TEST 1 Test Street", issueDate: "2026-12-07", validUntil: "2026-12-21", quotedAmount: 300 });
+  const quoted = (hook.data as { properties: { "Quoted Amount": { number: number | null } } }).properties["Quoted Amount"].number;
+  assert.equal(quoted, 300);
   assert.equal(isIssuedQuoteId("EMB_Q_0062", "emoro"), true);
   assert.equal(isIssuedQuoteId("EMB_QW_0004", "emoro"), false);
   assert.equal(isIssuedQuoteId("Kitchen leak", "emoro"), false);

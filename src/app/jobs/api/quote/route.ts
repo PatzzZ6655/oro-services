@@ -268,8 +268,8 @@ export async function POST(request: Request) {
     if (!docId) return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
     try {
       const token = await quoteDriveToken(fetch);
-      const pdf = await exportQuotePdf(docId, fetch, token);
-      return jobsJson({ ok: true, mode: "quotePdfCheck", sent: false, bytes: pdf.byteLength, message: `PDF export ok. ${pdf.byteLength} bytes. Nothing was sent.` });
+      const pdf = await exportQuotePdf(docId, fetch, token, typeof input.amount === "string" ? input.amount : "", typeof input.optionB === "string" ? input.optionB : "");
+      return jobsJson({ ok: true, mode: "quotePdfCheck", sent: false, bytes: pdf.byteLength, pdfBase64: Buffer.from(pdf).toString("base64"), message: `PDF export ok. ${pdf.byteLength} bytes. Nothing was sent.` });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote PDF could not be exported.";
       return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message }, 502);
@@ -352,7 +352,7 @@ export async function POST(request: Request) {
         const docId = typeof input.docId === "string" ? input.docId.trim() : "";
         if (!docId) return jobsJson({ ok: false, mode: "quoteSend", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
         const token = await quoteDriveToken(fetch);
-        pdf = await exportQuotePdf(docId, fetch, token);
+        pdf = await exportQuotePdf(docId, fetch, token, amount, optionB);
       }
       const work = typeof input.scope === "string" ? input.scope : "";
       const bricks = input.bricks === true || Boolean(parseBricksAgent({
@@ -417,6 +417,13 @@ export async function POST(request: Request) {
     } catch {
       return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false });
     }
+  }
+
+  if (input.mode === "quoteMarkSent") {
+    if (!isBillingTestJob(shadowJob)) return jobsJson({ ok: false, mode: "quoteMarkSent", sent: false, message: "Only a TEST job can mark a shadow quote sent. Nothing was emailed." }, 403);
+    const opened = await openBillingQuery();
+    const marked = await markShadowQuoteSent({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+    return jobsJson({ ok: marked.updated, mode: "quoteMarkSent", ...marked, sent: false, message: marked.updated ? `Shadow quote marked sent. ${marked.number}` : "The shadow quote was not updated. Nothing was emailed." });
   }
 
   if (input.mode === "quoteUndo") {
@@ -554,6 +561,10 @@ export async function POST(request: Request) {
         realNext,
         shadowNumber,
       });
+      const quotedAmount = typeof input.amount === "string" && input.amount.trim() ? Number(input.amount.replace(/[$,]/g, "")) : null;
+      const optionA = pricing === "two" ? quotedAmount : null;
+      const optionBAmount = pricing === "two" && typeof input.optionB === "string" && input.optionB.trim() ? Number(input.optionB.replace(/[$,]/g, "")) : null;
+      const amountEx = typeof input.amount === "string" ? input.amount : "";
       const fields = {
         business,
         jobPageId: jobId,
@@ -562,6 +573,9 @@ export async function POST(request: Request) {
         issueDate,
         customerId: job.customerId,
         propertyId: job.propertyId,
+        quotedAmount: pricing === "two" ? optionA : quotedAmount,
+        optionA,
+        optionB: optionBAmount,
       } satisfies {
         business: typeof business;
         jobPageId: string;
@@ -570,6 +584,9 @@ export async function POST(request: Request) {
         issueDate: string;
         customerId: string;
         propertyId: string;
+        quotedAmount: number | null;
+        optionA: number | null;
+        optionB: number | null;
       };
       if (choice.action === "fill" || choice.action === "reuse") await updateQuotePage({ ...fields, pageId }, fetch);
       else pageId = await createQuotePage(fields, fetch);
@@ -581,6 +598,7 @@ export async function POST(request: Request) {
           addressee,
           quoteId,
           address: quoteAddress,
+          amountEx,
         });
         rememberQuote({
           business,
@@ -599,7 +617,7 @@ export async function POST(request: Request) {
           mode: "quoteCreate",
           status: "filled",
           ...quoteLinks({ pageId, quoteId, docId }),
-          message: "Quote wording was written on the existing document. Amounts are still blank.",
+          message: "Quote wording was written on the existing document.",
         });
       }
       const posted = await fetch(hook, {
@@ -612,6 +630,9 @@ export async function POST(request: Request) {
           address: quoteAddress,
           issueDate,
           validUntil: quoteValidUntil(issueDate),
+          quotedAmount: pricing === "two" ? optionA : quotedAmount,
+          optionA,
+          optionB: optionBAmount,
         })),
         signal: AbortSignal.timeout(25_000),
       });
@@ -624,6 +645,7 @@ export async function POST(request: Request) {
         addressee,
         quoteId,
         address: quoteAddress,
+        amountEx,
       });
       rememberQuote({
         business,
@@ -642,7 +664,7 @@ export async function POST(request: Request) {
         mode: "quoteCreate",
         status: "created",
         ...quoteLinks({ pageId, quoteId, docId }),
-        message: "Quote draft is ready. Amounts are still blank.",
+        message: "Quote draft is ready.",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be created.";
