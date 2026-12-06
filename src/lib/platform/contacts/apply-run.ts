@@ -1,4 +1,5 @@
-import { assignPendingGroups, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
+import { normalizePhone } from "@/lib/jobs-app/phones";
+import { assignPendingGroups, isAddressListed, type CleanupPerson, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
 
 export const applyLimitDefault = 12;
 export const applyLimitMax = 20;
@@ -75,13 +76,30 @@ export function updateUrlWithoutMemberships(url: string): string {
 
 export function etagOf(person: unknown): string {
   if (!person || typeof person !== "object") return "";
-  const row = person as { etag?: unknown; metadata?: { sources?: { etag?: unknown }[] } };
-  if (typeof row.etag === "string" && row.etag.trim()) return row.etag.trim();
+  const row = person as { etag?: unknown; metadata?: { sources?: { type?: unknown; etag?: unknown }[] } };
   const sources = row.metadata?.sources ?? [];
   for (const item of sources) {
-    if (typeof item?.etag === "string" && item.etag.trim()) return item.etag.trim();
+    if (item?.type === "CONTACT" && typeof item.etag === "string" && item.etag.trim()) return item.etag.trim();
   }
-  return "";
+  return typeof row.etag === "string" ? row.etag.trim() : "";
+}
+
+export function primaryOrg(person: unknown): { name: string; title: string } {
+  if (!person || typeof person !== "object" || !Array.isArray((person as { organizations?: unknown }).organizations)) return { name: "", title: "" };
+  const orgs = ((person as { organizations: unknown[] }).organizations).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { name?: unknown; title?: unknown; metadata?: { primary?: unknown } };
+    return [{ name: typeof row.name === "string" ? row.name.trim() : "", title: typeof row.title === "string" ? row.title.trim() : "", primary: row.metadata?.primary === true }];
+  });
+  const chosen = orgs.find((item) => item.primary && (item.name || item.title)) ?? orgs.find((item) => item.name || item.title);
+  return { name: chosen?.name ?? "", title: chosen?.title ?? "" };
+}
+
+export function orgMatches(person: unknown, expected: { name?: string; title?: string }): boolean {
+  const got = primaryOrg(person);
+  if ((expected.name ?? "") && got.name.toLowerCase() !== expected.name?.trim().toLowerCase()) return false;
+  if ((expected.title ?? "") && got.title.toLowerCase() !== expected.title?.trim().toLowerCase()) return false;
+  return true;
 }
 
 export function membershipIds(person: unknown): string[] {
@@ -107,9 +125,24 @@ export function wantedGroups(body: Record<string, unknown> | null): string[] {
 export function updateBodyWithEtag(body: Record<string, unknown> | null, etag: string, resourceName: string): Record<string, unknown> {
   const next = { ...(body ?? {}) };
   delete next.memberships;
+  if (Array.isArray(next.organizations)) {
+    next.organizations = next.organizations.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const row = item as { metadata?: Record<string, unknown> };
+      return { ...row, metadata: { ...row.metadata, primary: true } };
+    });
+  }
   next.etag = etag;
   next.resourceName = resourceName;
   return next;
+}
+
+function expectedOrg(body: Record<string, unknown> | null): { name: string; title: string } | null {
+  if (!body || !Array.isArray(body.organizations) || !body.organizations[0] || typeof body.organizations[0] !== "object") return null;
+  const row = body.organizations[0] as { name?: unknown; title?: unknown };
+  const name = typeof row.name === "string" ? row.name.trim() : "";
+  const title = typeof row.title === "string" ? row.title.trim() : "";
+  return name || title ? { name, title } : null;
 }
 
 export async function runContactWrites(input: {
@@ -118,6 +151,7 @@ export async function runContactWrites(input: {
   limit?: unknown;
   groups?: Record<string, string>;
   gapMs?: number;
+  people?: readonly CleanupPerson[];
   token: string;
   fetchImpl: FetchLike;
   sleep?: (ms: number) => Promise<void>;
@@ -130,7 +164,7 @@ export async function runContactWrites(input: {
   for (let index = 0; index < batch.length; index += 1) {
     if (index > 0 && gap > 0) await sleep(gap);
     const write = batch[index]!;
-    results.push(await runOne(write, window.start + index, input.groups ?? {}, input.token, input.fetchImpl, sleep));
+    results.push(await runOne(write, window.start + index, input.groups ?? {}, input.people ?? [], input.token, input.fetchImpl, sleep));
   }
   const written = results.filter((row) => row.ok).length;
   return {
@@ -143,14 +177,17 @@ export async function runContactWrites(input: {
   };
 }
 
-async function runOne(write: CleanupWrite, index: number, groups: Record<string, string>, token: string, fetchImpl: FetchLike, sleep: (ms: number) => Promise<void>): Promise<WriteResult> {
+async function runOne(write: CleanupWrite, index: number, groups: Record<string, string>, people: readonly CleanupPerson[], token: string, fetchImpl: FetchLike, sleep: (ms: number) => Promise<void>): Promise<WriteResult> {
   const base = { index, method: write.method, action: write.action, displayName: write.displayName };
   if (!write.url.startsWith("https://people.googleapis.com/v1/")) {
     return { ...base, ok: false, status: 0, message: "That address is not a Google Contacts request.", attempts: 0 };
   }
   const prepared = assignPendingGroups(write.body, groups);
   if (write.method === "PATCH" && write.url.includes(":updateContact")) {
-    return { ...base, ...(await updateWithEtag(write.url, prepared, token, fetchImpl, sleep)) };
+    const updated = await updateWithEtag(write.url, prepared, token, fetchImpl, sleep);
+    if (!updated.ok) return { ...base, ...updated };
+    const removed = await deleteMergedExtra(write, people, token, fetchImpl, sleep);
+    return { ...base, ok: removed.ok, status: removed.status || updated.status, message: removed.message, attempts: updated.attempts + removed.attempts };
   }
   const sent = await send(write.url, write.method, prepared, token, fetchImpl, sleep);
   return { ...base, ...sent };
@@ -177,6 +214,13 @@ async function updateWithEtag(url: string, body: Record<string, unknown> | null,
       attempts += patch.attempts;
     }
     if (!patch.ok) return { ok: false, status: patch.status, message: patch.message, attempts };
+    const expected = expectedOrg(body);
+    if (expected) {
+      const check = await readPerson(resource, token, fetchImpl, sleep);
+      attempts += check.attempts;
+      if (!check.ok) return { ok: false, status: check.status, message: check.message, attempts };
+      if (!orgMatches(check.person, expected)) return { ok: false, status: 200, message: "The organization did not stick.", attempts };
+    }
   }
   const already = new Set(membershipIds(loaded.person));
   for (const group of wantedGroups(body)) {
@@ -191,8 +235,125 @@ async function updateWithEtag(url: string, body: Record<string, unknown> | null,
 type Attempt = { ok: boolean; status: number; message: string; attempts: number; person?: unknown; etag?: string };
 
 async function readPerson(resource: string, token: string, fetchImpl: FetchLike, sleep: (ms: number) => Promise<void>): Promise<Attempt> {
-  const sent = await send(`https://people.googleapis.com/v1/${resource}?personFields=${personFields}`, "GET", null, token, fetchImpl, sleep);
+  const sent = await send(`https://people.googleapis.com/v1/${resource}?personFields=${personFields}&sources=READ_SOURCE_TYPE_CONTACT`, "GET", null, token, fetchImpl, sleep);
   return { ...sent, etag: etagOf(sent.person) };
+}
+
+function dialsOf(values: readonly string[]): string[] {
+  return [...new Set(values.flatMap((value) => {
+    const dial = normalizePhone(value);
+    return dial ? [dial] : [];
+  }))];
+}
+
+function textList(person: unknown, key: "phoneNumbers" | "emailAddresses"): string[] {
+  if (!person || typeof person !== "object") return [];
+  const list = (person as Record<string, unknown>)[key];
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const value = (item as { value?: unknown }).value;
+    return typeof value === "string" && value.trim() ? [value.trim()] : [];
+  });
+}
+
+function noteOf(person: unknown): string {
+  if (!person || typeof person !== "object" || !Array.isArray((person as { biographies?: unknown }).biographies)) return "";
+  const bio = (person as { biographies: { value?: unknown }[] }).biographies[0];
+  return typeof bio?.value === "string" ? bio.value.trim() : "";
+}
+
+function copyMissingBody(extra: unknown, keeper: unknown, etag: string, resourceName: string): Record<string, unknown> | null {
+  const body: Record<string, unknown> = { etag, resourceName };
+  const missingPhones = dialsOf(textList(extra, "phoneNumbers")).filter((phone) => !dialsOf(textList(keeper, "phoneNumbers")).includes(phone));
+  if (missingPhones.length > 0) body.phoneNumbers = [...new Set([...dialsOf(textList(keeper, "phoneNumbers")), ...missingPhones])].map((value) => ({ value }));
+  const missingEmails = textList(extra, "emailAddresses").map((email) => email.toLowerCase()).filter((email) => !textList(keeper, "emailAddresses").map((item) => item.toLowerCase()).includes(email));
+  if (missingEmails.length > 0) body.emailAddresses = [...new Set([...textList(keeper, "emailAddresses").map((email) => email.toLowerCase()), ...missingEmails])].map((value) => ({ value }));
+  const extraOrg = primaryOrg(extra);
+  const keptOrg = primaryOrg(keeper);
+  if ((extraOrg.name && keptOrg.name.toLowerCase() !== extraOrg.name.toLowerCase()) || (extraOrg.title && keptOrg.title.toLowerCase() !== extraOrg.title.toLowerCase())) {
+    body.organizations = [{ name: extraOrg.name || keptOrg.name, ...((extraOrg.title || keptOrg.title) ? { title: extraOrg.title || keptOrg.title } : {}), metadata: { primary: true } }];
+  }
+  const extraNote = noteOf(extra);
+  const keptNote = noteOf(keeper);
+  if (extraNote && !keptNote.toLowerCase().includes(extraNote.toLowerCase())) body.biographies = [{ value: keptNote ? `${keptNote}\n${extraNote}` : extraNote, contentType: "TEXT_PLAIN" }];
+  return Object.keys(body).length > 2 ? body : null;
+}
+
+export function extraIsCovered(extra: unknown, keeper: unknown): boolean {
+  const extraPhones = dialsOf(textList(extra, "phoneNumbers"));
+  const keptPhones = new Set(dialsOf(textList(keeper, "phoneNumbers")));
+  if (extraPhones.some((phone) => !keptPhones.has(phone))) return false;
+  const extraEmails = textList(extra, "emailAddresses").map((email) => email.toLowerCase());
+  const keptEmails = new Set(textList(keeper, "emailAddresses").map((email) => email.toLowerCase()));
+  if (extraEmails.some((email) => !keptEmails.has(email))) return false;
+  const extraOrg = primaryOrg(extra);
+  if (extraOrg.name || extraOrg.title) {
+    const kept = primaryOrg(keeper);
+    if (extraOrg.name && kept.name.toLowerCase() !== extraOrg.name.toLowerCase()) return false;
+    if (extraOrg.title && kept.title.toLowerCase() !== extraOrg.title.toLowerCase()) return false;
+  }
+  const extraNote = noteOf(extra);
+  if (extraNote && !noteOf(keeper).toLowerCase().includes(extraNote.toLowerCase())) return false;
+  const keptGroups = new Set(membershipIds(keeper));
+  if (membershipIds(extra).some((group) => !keptGroups.has(group))) return false;
+  return true;
+}
+
+async function deleteMergedExtra(write: CleanupWrite, people: readonly CleanupPerson[], token: string, fetchImpl: FetchLike, sleep: (ms: number) => Promise<void>): Promise<Attempt> {
+  const extras = write.extraResourceNames ?? [];
+  if (write.action !== "merge" || extras.length === 0) return { ok: true, status: 0, message: "", attempts: 0 };
+  if (extras.length !== 1 || !write.deleteResourceName) {
+    const message = extras.length > 1 ? "Not deleted: more than one duplicate." : "Not deleted: address exclusion list.";
+    return { ok: true, status: 200, message, attempts: 0 };
+  }
+  const keeper = personResourceFromUpdate(write.url);
+  const extraName = write.deleteResourceName.replace(/^\/+/, "");
+  const kept = await readPerson(keeper, token, fetchImpl, sleep);
+  const extra = await readPerson(extraName, token, fetchImpl, sleep);
+  let attempts = kept.attempts + extra.attempts;
+  if (!kept.ok || !extra.ok) return { ok: false, status: kept.status || extra.status, message: kept.message || extra.message || "The duplicate could not be read. Not deleted.", attempts };
+  const extraContact = {
+    resourceName: extraName,
+    displayName: "",
+    givenName: "",
+    familyName: "",
+    organization: primaryOrg(extra.person).name,
+    phones: textList(extra.person, "phoneNumbers"),
+    emails: [],
+    labels: [],
+  };
+  const names = extra.person && typeof extra.person === "object" ? (extra.person as { names?: { givenName?: unknown; familyName?: unknown; displayName?: unknown }[] }).names?.[0] : undefined;
+  extraContact.givenName = typeof names?.givenName === "string" ? names.givenName : "";
+  extraContact.familyName = typeof names?.familyName === "string" ? names.familyName : "";
+  extraContact.displayName = typeof names?.displayName === "string" ? names.displayName : "";
+  if (isAddressListed(extraContact, people)) return { ok: true, status: 200, message: "Not deleted: address exclusion list.", attempts };
+  let keeperPerson = kept.person;
+  let keeperEtag = kept.etag ?? "";
+  if (!extraIsCovered(extra.person, keeperPerson)) {
+    const copied = copyMissingBody(extra.person, keeperPerson, keeperEtag, keeper);
+    if (copied) {
+      const fields = Object.keys(copied).filter((key) => key !== "etag" && key !== "resourceName");
+      const wrote = await send(`https://people.googleapis.com/v1/${keeper}:updateContact?updatePersonFields=${fields.join(",")}`, "PATCH", copied, token, fetchImpl, sleep);
+      attempts += wrote.attempts;
+      if (!wrote.ok) return { ok: false, status: wrote.status, message: wrote.message, attempts };
+    }
+    for (const group of membershipIds(extra.person)) {
+      if (membershipIds(keeperPerson).includes(group)) continue;
+      const added = await send(`https://people.googleapis.com/v1/${group}/members:modify`, "POST", { resourceNamesToAdd: [keeper] }, token, fetchImpl, sleep);
+      attempts += added.attempts;
+      if (!added.ok) return { ok: false, status: added.status, message: added.message, attempts };
+    }
+    const reread = await readPerson(keeper, token, fetchImpl, sleep);
+    attempts += reread.attempts;
+    if (!reread.ok || !extraIsCovered(extra.person, reread.person)) return { ok: false, status: 200, message: "Duplicate data is not on the kept contact. Not deleted.", attempts };
+    keeperPerson = reread.person;
+    keeperEtag = reread.etag ?? keeperEtag;
+  }
+  void keeperEtag;
+  void keeperPerson;
+  const removed = await send(`https://people.googleapis.com/v1/${extraName}:deleteContact`, "DELETE", null, token, fetchImpl, sleep);
+  return { ok: removed.ok, status: removed.status, message: removed.ok ? `Deleted ${extraName}.` : removed.message, attempts: attempts + removed.attempts };
 }
 
 async function send(url: string, method: string, body: Record<string, unknown> | null, token: string, fetchImpl: FetchLike, sleep: (ms: number) => Promise<void>): Promise<Attempt> {

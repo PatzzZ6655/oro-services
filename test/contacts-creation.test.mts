@@ -119,7 +119,10 @@ test("cleanup keeps one write per contact, and apply stays off without the confi
   assert.equal(isExcludedContact(friend), false);
   assert.equal(report.untouched, 1);
   assert.equal(report.actions.some((action) => action.action === "reformat" && action.displayName.includes("Elizabeth")), true);
-  assert.equal(report.actions.some((action) => action.action === "merge" && action.detail.includes("people/osama-2")), true);
+  const osama = report.actions.find((action) => action.action === "merge" && action.detail.includes("people/osama-2"));
+  assert.equal(osama?.extraResourceNames?.includes("people/osama-1"), true);
+  assert.equal(osama?.deleteResourceName, "people/osama-1");
+  assert.match(osama?.detail ?? "", /Would delete people\/osama-1/);
   assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName === "Michael Dhason"), true);
   assert.equal(report.actions.filter((action) => action.action === "delete").length, 3);
   assert.equal(report.actions.some((action) => action.action === "delete" && action.displayName === "A Friend"), false);
