@@ -1,5 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
+import { quoteMoneyFields } from "@/lib/platform/billing/money";
 
 const notionVersion = "2025-09-03";
 const quoteSources: Record<Business, string> = {
@@ -174,6 +175,32 @@ export function quoteHeaderRequests(input: { docText: string; quoteId?: string; 
   });
 }
 
+const pricingEssays = [
+  "Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions.",
+  "Because this quotation is prepared without a full onsite assessment, pricing is transparently structured as a time-and-materials rate. This ensures you only pay for the exact time required to deliver the highest quality standard on-site.",
+];
+
+/** A filled one-price quote shows the two totals, not both pricing essays. */
+export function quoteAmountRequests(docText: string, amountEx: string): QuoteTextRequest[] {
+  const money = quoteMoneyFields(amountEx);
+  if (!money) return [];
+  const pairs: [string, string][] = [
+    ["stimated_total", money.ex],
+    ["Amount_estimate", money.inc],
+    ["{{deposit_amount_inc_gst}}", money.depositInc],
+    ["{{final_payment_inc_gst}}", money.finalInc],
+  ];
+  const requests: QuoteTextRequest[] = pairs.flatMap(([token, value]) => (
+    docText.includes(token) ? [{ replaceAllText: { containsText: { text: token, matchCase: true }, replaceText: value } }] : []
+  ));
+  if (pricingEssays.every((essay) => docText.includes(essay))) {
+    for (const essay of pricingEssays) {
+      requests.push({ replaceAllText: { containsText: { text: essay, matchCase: true }, replaceText: "" } });
+    }
+  }
+  return requests;
+}
+
 type DocRange = { startIndex: number; endIndex: number };
 
 type EmptyBullet = { startIndex: number; endIndex: number; keepTrailingNewline: boolean };
@@ -262,7 +289,11 @@ export function quoteCopyFixRequests(input: { docText: string; previousIssueDate
   return requests;
 }
 
-export function quoteHookBody(input: { pageId: string; quoteId: string; customer: string; address: string; issueDate: string; validUntil: string }): Record<string, unknown> {
+function notionNumber(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function quoteHookBody(input: { pageId: string; quoteId: string; customer: string; address: string; issueDate: string; validUntil: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null }): Record<string, unknown> {
   return {
     data: {
       object: "page",
@@ -274,13 +305,13 @@ export function quoteHookBody(input: { pageId: string; quoteId: string; customer
         "Property Address (rollup)": rollupValue(input.address),
         "Issue Date": { type: "date", date: { start: input.issueDate, end: null, time_zone: null } },
         "Due Date": { type: "formula", formula: { type: "date", date: { start: input.validUntil, end: null, time_zone: null } } },
-        "Quoted Amount": { type: "number", number: null },
+        "Quoted Amount": { type: "number", number: notionNumber(input.quotedAmount) },
         "Quoted Amount (inc GST)": { type: "formula", formula: { type: "number", number: null } },
         "Standard Increase Allowance (Number)": { type: "formula", formula: { type: "string", string: null, number: null } },
-        "Option A Min": { type: "number", number: null },
-        "Option A Max": { type: "number", number: null },
-        "Option B Min": { type: "number", number: null },
-        "Option B Max": { type: "number", number: null },
+        "Option A Min": { type: "number", number: notionNumber(input.optionA) },
+        "Option A Max": { type: "number", number: notionNumber(input.optionA) },
+        "Option B Min": { type: "number", number: notionNumber(input.optionB) },
+        "Option B Max": { type: "number", number: notionNumber(input.optionB) },
       },
     },
   };
@@ -526,13 +557,18 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
   return found;
 }
 
-function quotePageProperties(input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string }): Record<string, unknown> {
+function quotePageProperties(input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null }): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     "Quote ID": { title: [{ text: { content: input.quoteId } }] },
     "Issue Date": { date: { start: input.issueDate } },
     "Pricing Type": { select: { name: input.pricing === "one" ? "One price" : "Two options" } },
     Status: { select: { name: "Draft" } },
     Job: { relation: [{ id: input.jobPageId }] },
+    "Quoted Amount": { number: notionNumber(input.quotedAmount) },
+    "Option A Min": { number: notionNumber(input.optionA) },
+    "Option A Max": { number: notionNumber(input.optionA) },
+    "Option B Min": { number: notionNumber(input.optionB) },
+    "Option B Max": { number: notionNumber(input.optionB) },
   };
   if (input.customerId) properties.Customer = { relation: [{ id: input.customerId }] };
   if (input.propertyId) properties[quotePropertyKey(input.business)] = { relation: [{ id: input.propertyId }] };
@@ -540,7 +576,7 @@ function quotePageProperties(input: { business: Business; jobPageId: string; quo
 }
 
 export async function createQuotePage(
-  input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string },
+  input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<string> {
   const token = notionToken();
@@ -562,7 +598,7 @@ export async function createQuotePage(
 }
 
 export async function updateQuotePage(
-  input: { business: Business; pageId: string; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string },
+  input: { business: Business; pageId: string; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<void> {
   const token = notionToken();
@@ -647,7 +683,7 @@ export async function fillQuotePlaceholders(
   docId: string,
   sections: QuoteSections,
   fetchImpl: typeof fetch,
-  options: { previousIssueDate?: string; today?: string; validUntil?: string; addressee?: string; quoteId?: string; address?: string } = {},
+  options: { previousIssueDate?: string; today?: string; validUntil?: string; addressee?: string; quoteId?: string; address?: string; amountEx?: string } = {},
 ): Promise<void> {
   const token = await googleToken(fetchImpl);
   const current = await quoteDocJson(docId, token, fetchImpl);
@@ -668,6 +704,7 @@ export async function fillQuotePlaceholders(
       validUntil: options.validUntil || quoteValidUntil(today),
       address: options.address ?? "",
     }),
+    ...quoteAmountRequests(docText, options.amountEx ?? ""),
   ], fetchImpl, "quote docs batchUpdate");
   const filled = await quoteDocJson(docId, token, fetchImpl);
   await quoteDocBatch(docId, token, emptyBulletRequests(filled), fetchImpl, "quote docs bullet cleanup");

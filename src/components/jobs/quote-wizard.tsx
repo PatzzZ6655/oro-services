@@ -29,6 +29,18 @@ const empty = (): QuoteSections => ({
   notes: ["", "", ""],
 });
 
+function openQuotePdf(base64: string, name: string) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.open(url, "_blank", "noopener");
+}
+
 export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", createEnabled = false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; createEnabled?: boolean }) {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("rough");
@@ -230,6 +242,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         address,
         customer,
         pricing,
+        amount: chosen,
+        optionB: pricing === "two" ? optionB : "",
         sections: { ...sections, notes: notesWithPrice(sections.notes, priceLine) },
       });
       const preview = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string; threadId?: string }>("/jobs/api/quote", {
@@ -274,15 +288,18 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Checking the PDF");
     setError("");
     try {
-      const result = await postJobs<{ message: string; sent: boolean }>("/jobs/api/quote", {
+      const result = await postJobs<{ message: string; sent: boolean; pdfBase64?: string }>("/jobs/api/quote", {
         mode: "quotePdfCheck",
         business,
         jobId,
         title,
         address,
         docId,
+        amount,
+        optionB: pricing === "two" ? optionB : "",
       });
       setMessage(result.message);
+      if (result.pdfBase64) openQuotePdf(result.pdfBase64, `${quoteId || "quote"}.pdf`);
     } catch (reason) {
       fail(reason);
     } finally {

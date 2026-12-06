@@ -25,6 +25,19 @@ export function fromEx(amountEx: number): { ex: string; gst: string; inc: string
   return { ex: formatCents(split.ex), gst: formatCents(split.gst), inc: formatCents(split.inc) };
 }
 
+function quoteFigure(value: string): string {
+  const [whole, frac] = value.split(".");
+  const grouped = Number(whole).toLocaleString("en-AU");
+  return frac === "00" ? grouped : `${grouped}.${frac}`;
+}
+
+/** The figures a one-price quote prints: ex GST, inc GST, and the 50% deposit split. */
+export function quoteMoneyFields(amountEx: string): { ex: string; inc: string; depositInc: string; finalInc: string } | null {
+  const money = deriveMoney(amountEx.replace(/[$,]/g, "").trim());
+  if (!money) return null;
+  return { ex: quoteFigure(money.ex), inc: quoteFigure(money.inc), depositInc: quoteFigure(money.halfInc), finalInc: quoteFigure(money.halfInc) };
+}
+
 /** The 50% deposit split already used by the tax invoice tokens. */
 export function depositSplit(amountEx: string): { halfEx: string; halfGst: string; halfInc: string } | null {
   const money = deriveMoney(amountEx);

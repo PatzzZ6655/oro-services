@@ -18,6 +18,18 @@ const groups: { role: ContactRole; title: string }[] = [
   { role: "other", title: "Other" },
 ];
 
+function openQuotePdf(base64: string, name: string) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.open(url, "_blank", "noopener");
+}
+
 export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
   const [job, setJob] = useState<JobRecord | null>(null);
   const [error, setError] = useState("");
@@ -131,9 +143,19 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "Draft"}</p>
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Open doc</a> : null}
               {quote.docId && showsQuotePdfCheck(job.title, job.address) ? (
-                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quotePdfCheck", business, jobId: id, title: job.title, address: job.address, docId: quote.docId }).then((result) => setNote(result.message)).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The PDF could not be checked."))}>
+                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfBase64?: string }>("/jobs/api/quote", { mode: "quotePdfCheck", business, jobId: id, title: job.title, address: job.address, docId: quote.docId }).then((result) => { setNote(result.message); if (result.pdfBase64) openQuotePdf(result.pdfBase64, `${quote.quoteId || "quote"}.pdf`); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The PDF could not be checked."))}>
                   Check the PDF
                 </JobsButton>
+              ) : null}
+              {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
+                <>
+                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setQuoteAccepted(true); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
+                    Mark accepted
+                  </JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address }).then((result) => setNote(result.message)).catch(() => setError("The shadow quote was not updated."))}>
+                    Mark sent
+                  </JobsButton>
+                </>
               ) : null}
             </div>
           ))}
@@ -181,7 +203,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           </JobsButton>
         </section>
       ) : null}
-      {quoteCount > 0 && !bricksNote ? (
+      {(quoteCount > 0 || quotes.some((quote) => quote.quoteId)) && !bricksNote && showsQuotePdfCheck(job.title, job.address) ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">{quoteAccepted ? "Quote marked accepted." : "Mark this quote accepted when the property manager says OK by phone or text."}</p>
           {quoteAccepted ? (
