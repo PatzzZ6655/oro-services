@@ -74,6 +74,10 @@ export type CleanupAction = {
   before: ContactShape;
   after: ContactShape;
   request: CleanupRequest | null;
+  /** Other Google contacts folded into this one. */
+  extraResourceNames?: string[];
+  /** The one duplicate a confirmed apply may delete. Empty when it must stay. */
+  deleteResourceName?: string;
 };
 
 export type UnmatchedContact = ContactShape & {
@@ -394,8 +398,17 @@ function deleteAction(person: CleanupContact, detail: string): CleanupAction {
   };
 }
 
-function orgField(name: string, title = ""): { name: string; title?: string }[] {
-  return [{ name, ...(title ? { title } : {}) }];
+function orgField(name: string, title = ""): { name: string; title?: string; metadata: { primary: true } }[] {
+  return [{ name, ...(title ? { title } : {}), metadata: { primary: true } }];
+}
+
+function mergePlan(extras: readonly CleanupContact[], keeper: string, people: readonly CleanupPerson[]): { extraResourceNames: string[]; deleteResourceName: string; detail: string } {
+  const extraResourceNames = extras.map((item) => item.resourceName);
+  const copied = `Copy fields onto ${keeper}.`;
+  if (extraResourceNames.length > 1) return { extraResourceNames, deleteResourceName: "", detail: `${copied} Not deleted: more than one duplicate.` };
+  if (extraResourceNames.length === 1 && isAddressListed(extras[0]!, people)) return { extraResourceNames, deleteResourceName: "", detail: `${copied} Not deleted: address exclusion list.` };
+  if (extraResourceNames.length === 1) return { extraResourceNames, deleteResourceName: extraResourceNames[0]!, detail: `${copied} Would delete ${extraResourceNames[0]}.` };
+  return { extraResourceNames, deleteResourceName: "", detail: copied };
 }
 
 /** Only people matched by phone or email are changed. Nothing is written here. */
@@ -456,12 +469,15 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const emails = [...new Set([...janes.flatMap((item) => item.emails), janeEmail].map((email) => emailKey(email)).filter(Boolean))];
     const label = contactLabel.pm;
     const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
-    const extras = janes.filter((item) => item.resourceName !== keeper.resourceName).map((item) => item.resourceName);
+    const extras = janes.filter((item) => item.resourceName !== keeper.resourceName);
+    const merged = mergePlan(extras, keeper.resourceName, input.people);
     actions.push({
       action: extras.length > 0 ? "merge" : "reformat",
       resourceName: keeper.resourceName,
       displayName: displayOf(keeper),
-      detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : `${label}`,
+      detail: extras.length > 0 ? merged.detail : `${label}`,
+      extraResourceNames: merged.extraResourceNames,
+      deleteResourceName: merged.deleteResourceName,
       phones: keeper.phones,
       before: shape(keeper),
       after: { givenName: "Jane", familyName: "Gao", labels: withLabel(keeper.labels, label) },
@@ -553,7 +569,9 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       action,
       resourceName: keeper.resourceName,
       displayName: extras[0] ? displayOf(extras[0]) : displayOf(keeper),
-      detail: extras.length > 0 ? `Copy fields onto ${keeper.resourceName}. Not deleted.` : action === "label" ? labels.join(", ") : `${givenName} / ${familyName} / ${organization}`,
+      detail: extras.length > 0 ? mergePlan(extras, keeper.resourceName, input.people).detail : action === "label" ? labels.join(", ") : `${givenName} / ${familyName} / ${organization}`,
+      extraResourceNames: extras.map((item) => item.resourceName),
+      deleteResourceName: mergePlan(extras, keeper.resourceName, input.people).deleteResourceName,
       phones,
       before: shape(extras[0] ?? keeper),
       after,
@@ -696,7 +714,12 @@ export function assignPendingGroups(body: Record<string, unknown> | null, groups
   return { ...body, memberships };
 }
 
-export type CleanupWrite = CleanupRequest & { action: CleanupAction["action"]; displayName: string };
+export type CleanupWrite = CleanupRequest & {
+  action: CleanupAction["action"];
+  displayName: string;
+  extraResourceNames?: string[];
+  deleteResourceName?: string;
+};
 
 /** The writes an apply would make. Deletes are only named test contacts and unmatched test markers. */
 export function cleanupWrites(report: CleanupReport): CleanupWrite[] {
@@ -708,6 +731,6 @@ export function cleanupWrites(report: CleanupReport): CleanupWrite[] {
       familyName: action.before.familyName,
       phones: action.phones,
     })) return [];
-    return [{ ...action.request, action: action.action, displayName: action.displayName }];
+    return [{ ...action.request, action: action.action, displayName: action.displayName, extraResourceNames: action.extraResourceNames ?? [], deleteResourceName: action.deleteResourceName ?? "" }];
   });
 }

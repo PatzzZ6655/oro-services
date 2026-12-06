@@ -24,7 +24,7 @@ test("an update reads the contact, sends that etag, and adds the label separatel
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input);
     calls.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" });
-    if (url.includes("personFields=")) return json(200, { resourceName: "people/elizabeth", etag: "etag-1", memberships: [] });
+    if (url.includes("personFields=")) return json(200, { resourceName: "people/elizabeth", etag: "etag-1", memberships: [], organizations: [{ name: "Tap", metadata: { primary: true } }], metadata: { sources: [{ type: "CONTACT", etag: "etag-1" }] } });
     if (url.includes(":updateContact")) return json(200, { etag: "etag-2" });
     if (url.includes("members:modify")) return json(200, {});
     return json(404, { error: { message: "missing" } });
@@ -38,8 +38,10 @@ test("an update reads the contact, sends that etag, and adds the label separatel
   });
   assert.equal(result.written, 1);
   assert.equal(result.failed, 0);
-  assert.match(calls[0]?.url ?? "", /people\/elizabeth\?personFields=names,organizations,phoneNumbers,emailAddresses,biographies,memberships,metadata/);
+  assert.match(calls[0]?.url ?? "", /sources=READ_SOURCE_TYPE_CONTACT/);
   const patch = calls.find((call) => call.url.includes(":updateContact"));
+  assert.match(patch?.body ?? "", /"primary":true/);
+  assert.match(calls[0]?.url ?? "", /personFields=names,organizations,phoneNumbers,emailAddresses,biographies,memberships,metadata/);
   assert.equal(updateUrlWithoutMemberships(update.url).includes("memberships"), false);
   assert.equal(patch?.url.includes("memberships"), false);
   assert.match(patch?.body ?? "", /"etag":"etag-1"/);
@@ -56,7 +58,7 @@ test("an etag mismatch is fetched once more and not treated as a validation retr
     const url = String(input);
     if (url.includes("personFields=")) {
       reads += 1;
-      return json(200, { etag: reads === 1 ? "old" : "new", memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/tenants" } }] });
+      return json(200, { etag: reads === 1 ? "old" : "new", organizations: [{ name: "", metadata: { primary: false } }, { name: "Tap", title: "Owner", metadata: { primary: true } }], memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/tenants" } }], metadata: { sources: [{ type: "CONTACT", etag: reads === 1 ? "old" : "new" }] } });
     }
     const body = JSON.parse(String(init?.body)) as { etag: string };
     etags.push(body.etag);
@@ -65,7 +67,7 @@ test("an etag mismatch is fetched once more and not treated as a validation retr
   };
   const result = await runContactWrites({ writes: [update], groups: { "ORO Tenants": "contactGroups/tenants" }, gapMs: 0, token: "token", fetchImpl });
   assert.equal(result.results[0]?.ok, true);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   assert.deepEqual(etags, ["old", "new"]);
   assert.equal(result.results[0]?.attempts && result.results[0].attempts >= 2, true);
   assert.equal(isEtagMismatch(400, "Request person.etag is different than the current person.etag."), true);
@@ -117,6 +119,69 @@ test("rate limits are retried and validation errors are not", async () => {
   assert.equal(shouldRetry(503, 2), true);
   assert.equal(shouldRetry(503, 3), false);
   assert.equal(shouldRetry(400, 1), false);
+});
+
+test("one duplicate is deleted only after its data is on the kept contact", async () => {
+  const calls: string[] = [];
+  const merge: CleanupWrite = {
+    ...update,
+    action: "merge",
+    extraResourceNames: ["people/osama-1"],
+    deleteResourceName: "people/osama-1",
+    url: "https://people.googleapis.com/v1/people/osama-2:updateContact?updatePersonFields=names,organizations",
+    body: { names: [{ givenName: "Osama", familyName: "Izzeldin" }], organizations: [{ name: "Leak" }] },
+  };
+  const person = (resource: string, phone: string) => ({
+    resourceName: resource,
+    etag: "e",
+    organizations: [{ name: "Leak", metadata: { primary: true } }],
+    phoneNumbers: [{ value: phone }],
+    emailAddresses: [{ value: "osama@example.com" }],
+    biographies: [{ value: "Note" }],
+    memberships: [],
+    metadata: { sources: [{ type: "CONTACT", etag: "e" }] },
+  });
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.includes("people/osama-1?")) return json(200, person("people/osama-1", "+61400111000"));
+    if (url.includes("personFields=")) return json(200, person("people/osama-2", "+61400111000"));
+    if (url.includes(":updateContact")) return json(200, {});
+    if (url.includes(":deleteContact")) return json(200, {});
+    return json(404, { error: { message: "missing" } });
+  };
+  const result = await runContactWrites({ writes: [merge], gapMs: 0, token: "token", fetchImpl });
+  assert.equal(result.results[0]?.ok, true);
+  assert.match(result.results[0]?.message ?? "", /Deleted people\/osama-1/);
+  assert.equal(calls.some((call) => call.startsWith("DELETE ") && call.includes("people/osama-1:deleteContact")), true);
+  const many: CleanupWrite = { ...merge, extraResourceNames: ["people/a", "people/b"], deleteResourceName: "" };
+  const skipped = await runContactWrites({
+    writes: [many],
+    gapMs: 0,
+    token: "token",
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes(":deleteContact")) throw new Error("must not delete");
+      if (url.includes("personFields=")) return json(200, person("people/osama-2", "+61400111000"));
+      return json(200, {});
+    },
+  });
+  assert.equal(skipped.results[0]?.ok, true);
+  assert.match(skipped.results[0]?.message ?? "", /more than one duplicate/);
+});
+
+test("a saved organization is checked against the primary name and title", async () => {
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("personFields=")) {
+      return json(200, { etag: "e", organizations: [{ name: "Old", metadata: { primary: true } }], metadata: { sources: [{ type: "CONTACT", etag: "e" }] } });
+    }
+    return json(200, {});
+  };
+  const result = await runContactWrites({ writes: [update], groups: { "ORO Tenants": "contactGroups/tenants" }, gapMs: 0, token: "token", fetchImpl });
+  assert.equal(result.results[0]?.ok, false);
+  assert.equal(result.results[0]?.status, 200);
+  assert.equal(result.results[0]?.message, "The organization did not stick.");
 });
 
 test("a call writes one page and reports how many remain", () => {
