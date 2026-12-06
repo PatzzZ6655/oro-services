@@ -253,7 +253,11 @@ test("billing code does not call make, notion, drive, or quickbooks", () => {
     const text = readFileSync(new URL(name, dir), "utf8");
     assert.equal(text.includes("PLATFORM_AUTOMATION_LIVE"), false, name);
     assert.equal(text.includes("invoice_sequences"), false, name);
-    assert.equal(/googleapis|api\.notion\.com|make\.com|quickbooks/i.test(text), false, name);
+    assert.equal(/api\.notion\.com|make\.com|quickbooks/i.test(text), false, name);
+    if (/googleapis/i.test(text)) {
+      assert.match(text, /\/export\?mimeType=/);
+      assert.equal(/\/upload|\/trash|\/permissions/.test(text), false, name);
+    }
     assert.equal(text.includes("@/lib/jobs-app/webhooks"), false, name);
   }
   const record = readFileSync(new URL("../src/lib/platform/billing/record.ts", import.meta.url), "utf8");

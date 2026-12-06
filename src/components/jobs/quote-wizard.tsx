@@ -6,7 +6,13 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import type { QuoteLine } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
+
+type Heard = {
+  start: () => void;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+};
 
 type Kind = "rough" | "inspection";
 type Pricing = "one" | "two";
@@ -28,12 +34,18 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [pricing, setPricing] = useState<Pricing>("one");
   const [brief, setBrief] = useState(initialNotes);
   const [sections, setSections] = useState<QuoteSections>(empty);
-  const [step, setStep] = useState<"ask" | "edit" | "ready">("ask");
+  const [step, setStep] = useState<"ask" | "edit" | "choose" | "review" | "ready">("ask");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [rounds, setRounds] = useState(0);
-  const [channel, setChannel] = useState<"word" | "email">("word");
   const [emailText, setEmailText] = useState("");
+  const [offer, setOffer] = useState<"email" | "formal" | "">("");
+  const [threadId, setThreadId] = useState("");
+  const [subject, setSubject] = useState("");
+  const [scope, setScope] = useState("");
+  const [lines, setLines] = useState<QuoteLine[]>([]);
+  const [amount, setAmount] = useState("");
   const [docUrl, setDocUrl] = useState("");
+  const [docId, setDocId] = useState("");
   const [quoteId, setQuoteId] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
@@ -101,11 +113,46 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }
   }
 
-  async function emailQuote() {
+  function dictate() {
+    const recognition = (window as unknown as { webkitSpeechRecognition?: new () => Heard }).webkitSpeechRecognition;
+    if (!recognition) return;
+    const session = new recognition();
+    session.onresult = (event) => {
+      const said = event.results[0]?.[0]?.transcript ?? "";
+      if (said) setBrief((current) => `${current}${current ? " " : ""}${said}`);
+    };
+    session.start();
+  }
+
+  async function searchPm() {
+    setBusy("Searching the PM email");
+    setError("");
+    try {
+      const result = await postJobs<{ work: string; threadId: string; subject: string }>("/jobs/api/quote", {
+        mode: "quotePmSearch",
+        business,
+        jobId,
+        title,
+        address,
+        description: brief,
+        pmEmail: pmText.includes("@") ? pmText : "",
+      });
+      if (result.threadId) setThreadId(result.threadId);
+      if (result.subject) setSubject(result.subject);
+      if (result.work && !brief.includes(result.work)) setBrief((current) => `${current}${current ? "\n\n" : ""}${result.work}`);
+      if (!result.work) setError("No PM email is stored for this job.");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function prepareEmail() {
     setBusy("Writing the email quote");
     setError("");
     try {
-      const result = await postJobs<{ quote: { text: string }; saved: boolean; sent: boolean }>("/jobs/api/quote", {
+      const result = await postJobs<{ quote: { scope: string; lines: QuoteLine[]; amount: string; text: string }; sent: boolean }>("/jobs/api/quote", {
         mode: "quoteEmail",
         business,
         jobId,
@@ -115,11 +162,27 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         kind,
         pricing,
         brief,
-        phone: "",
       });
-      setEmailText(result.quote.text);
-      setMessage(result.saved ? "Saved on the shadow quote. Nothing was sent." : "Nothing was sent. Copy the text if you want to send it yourself.");
-      setStep("ready");
+      const preview = await postJobs<{ text: string; subject: string; sent: boolean }>("/jobs/api/quote", {
+        mode: "quotePreview",
+        business,
+        jobId,
+        title,
+        address,
+        kind: "email",
+        subject: subject || `Quote for ${address}`,
+        scope: result.quote.scope,
+        lines: result.quote.lines,
+        amount: result.quote.amount,
+      });
+      setScope(result.quote.scope);
+      setLines(result.quote.lines);
+      setAmount(result.quote.amount);
+      setSubject(preview.subject);
+      setEmailText(preview.text);
+      setOffer("email");
+      setMessage("Nothing is sent until you press Send.");
+      setStep("review");
     } catch (reason) {
       fail(reason);
     } finally {
@@ -127,14 +190,11 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }
   }
 
-  async function create() {
+  async function prepareFormal() {
     setBusy("Creating the quote");
     setError("");
-    setErrorLink("");
-    setQuoteId("");
-    setDocUrl("");
     try {
-      const result = await postJobs<{ status: string; quoteId?: string; docUrl: string; message: string }>("/jobs/api/quote", {
+      const result = await postJobs<{ status: string; quoteId?: string; docId?: string; docUrl: string; message: string }>("/jobs/api/quote", {
         mode: "quoteCreate",
         business,
         jobId,
@@ -144,8 +204,48 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         pricing,
         sections,
       });
+      const preview = await postJobs<{ text: string; subject: string }>("/jobs/api/quote", {
+        mode: "quotePreview",
+        business,
+        jobId,
+        title,
+        address,
+        kind: "formal",
+        subject: subject || `Quote for ${address}`,
+      });
       setQuoteId(result.quoteId ?? "");
       setDocUrl(result.docUrl);
+      setDocId(result.docId ?? "");
+      setSubject(preview.subject);
+      setEmailText(preview.text);
+      setOffer("formal");
+      setMessage("Nothing is sent until you press Send.");
+      setStep("review");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function sendReview() {
+    setBusy("Sending");
+    setError("");
+    try {
+      const result = await postJobs<{ sent: boolean; message: string; to: string }>("/jobs/api/quote", {
+        mode: "quoteSend",
+        business,
+        jobId,
+        title,
+        address,
+        kind: offer,
+        subject,
+        threadId,
+        scope,
+        lines,
+        amount,
+        docId,
+      });
       setMessage(result.message);
       setStep("ready");
     } catch (reason) {
@@ -190,13 +290,13 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <JobsButton type="button" variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
           <JobsButton type="button" variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
           <JobsButton type="button" variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
-          <JobsButton type="button" variant={channel === "word" ? "solid" : "outline"} onClick={() => setChannel("word")}>Word quote</JobsButton>
-          <JobsButton type="button" variant={channel === "email" ? "solid" : "outline"} onClick={() => setChannel("email")}>Email quote</JobsButton>
           <label className="flex flex-col gap-2 text-base">
             Notes
-            <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, or what you saw on site" />
+            <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, photos, or what you saw. Chinese or English is fine." />
           </label>
-          <JobsButton type="button" onClick={() => void (channel === "email" ? emailQuote() : draft())}>{channel === "email" ? "Write email quote" : "Draft with AI"}</JobsButton>
+          <JobsButton type="button" variant="outline" onClick={dictate}>Dictate</JobsButton>
+          <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
+          <JobsButton type="button" onClick={() => void draft()}>Draft with AI</JobsButton>
         </div>
       ) : null}
       {step === "edit" && !busy ? (
@@ -243,7 +343,22 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-sm">Amounts, rates, and hours stay blank.</p>
           <ReviseBox busy={false} rounds={rounds} onRevise={(note) => void revise(note)} />
           {createEnabled ? null : <p className="text-base">Create is switched off. The quote draft stays on this screen.</p>}
-          <JobsButton type="button" disabled={!createEnabled} onClick={() => void create()}>Create</JobsButton>
+          <JobsButton type="button" onClick={() => setStep("choose")}>Generate</JobsButton>
+        </div>
+      ) : null}
+      {step === "choose" && !busy ? (
+        <div className="flex flex-col gap-3">
+          <p className="text-base">Send this as an email quote, or as a formal quote with a PDF.</p>
+          <JobsButton type="button" onClick={() => void prepareEmail()}>Email quote</JobsButton>
+          <JobsButton type="button" variant="outline" disabled={!createEnabled} onClick={() => void prepareFormal()}>Formal quote</JobsButton>
+          {createEnabled ? null : <p className="text-base">The Word quote is switched off. The email quote can still be prepared.</p>}
+        </div>
+      ) : null}
+      {step === "review" && !busy ? (
+        <div className="flex flex-col gap-3">
+          <p className="text-base">Read it first. Send goes only to the test inbox, not the property manager.</p>
+          <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
+          <JobsButton type="button" onClick={() => void sendReview()}>Send</JobsButton>
         </div>
       ) : null}
       {step === "ready" && !busy ? (
