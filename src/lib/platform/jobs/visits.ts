@@ -1,5 +1,6 @@
 import { introBookedBody, introBookedWhen } from "@/lib/jobs-app/intro-email";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
+import { bookingChangeLine } from "@/lib/platform/schedule/notice";
 
 export type VisitPlace = "" | "outdoor" | "roof";
 
@@ -160,9 +161,7 @@ function brand(business: "emoro" | "emporo"): string {
   return business === "emporo" ? "Emporo Plumbing" : "Emoro Building";
 }
 
-const changeLine = "If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time.";
-
-export function scheduleUpdatedBody(input: { greeting: string; address: string; business: "emoro" | "emporo"; visits: readonly JobVisit[] }): string {
+export function scheduleUpdatedBody(input: { greeting: string; address: string; business: "emoro" | "emporo"; visits: readonly JobVisit[]; now?: Date }): string {
   const rows = datedVisits(input.visits);
   const list = rows.map(visitLine);
   const schedule = list.length > 1
@@ -176,7 +175,7 @@ export function scheduleUpdatedBody(input: { greeting: string; address: string; 
     lead ? "" : schedule,
     lead ? schedule : "",
     "",
-    changeLine,
+    bookingChangeLine(rows, input.now),
     "",
     "Kind regards,",
     brand(input.business),
@@ -199,6 +198,7 @@ export function planVisitMail(input: {
   description?: string;
   ccPm: boolean;
   notify: boolean;
+  now?: Date;
 }): VisitMail | null {
   const next = datedVisits(input.next);
   if (next.length === 0) return null;
@@ -225,6 +225,8 @@ export function planVisitMail(input: {
         input.greeting,
         visitStamp(next[0]!),
         bookedVisitsParagraph(when, next),
+        undefined,
+        { visits: next, now: input.now },
       ),
       sends: false,
     };
@@ -233,7 +235,7 @@ export function planVisitMail(input: {
     to: input.tenantEmail.trim(),
     cc: "",
     subject: `Schedule Updated – ${input.address}`,
-    body: scheduleUpdatedBody({ greeting: input.greeting, address: input.address, business: input.business, visits: next }),
+    body: scheduleUpdatedBody({ greeting: input.greeting, address: input.address, business: input.business, visits: next, now: input.now }),
     sends: false,
   };
 }

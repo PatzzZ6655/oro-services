@@ -1,9 +1,8 @@
 import type { BoardLoad } from "@/lib/platform-jobs/read";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
+import { bookingChangeLine } from "@/lib/platform/schedule/notice";
 
 export type ScheduleBusiness = "emoro" | "emporo";
-
-const changeLine = "If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time.";
 
 export type SchedulePreview = {
   id: string;
@@ -65,7 +64,7 @@ export function scheduleWhen(start: string, end: string): string {
   return `${begin} to ${clock(end)}`;
 }
 
-function letter(kind: "booking" | "update", business: ScheduleBusiness, greeting: string, address: string, when: string): string {
+function letter(kind: "booking" | "update", business: ScheduleBusiness, greeting: string, address: string, when: string, changeLine: string): string {
   const visit = kind === "update"
     ? `Just a quick update: we have changed our visit to ${address} to ${when}. Sorry for any inconvenience. ${changeLine}`
     : `We have scheduled our visit to ${address} for ${when}.\n\nPlease make sure we can reach the work area. ${changeLine}`;
@@ -82,18 +81,20 @@ export function schedulePreview(input: {
   calendarEventId: string;
   emailThreadId: string;
   example?: boolean;
+  now?: Date;
 }): SchedulePreview {
   const address = input.address.trim() || "No address";
   const when = scheduleWhen(input.start, input.end);
   const greeting = scheduleGreeting(input.names);
   const updating = Boolean(input.calendarEventId.trim());
+  const changeLine = bookingChangeLine([input.start], input.now);
   return {
     id: input.id,
     business: input.business,
     address,
     when,
-    booking: letter("booking", input.business, greeting, address, when),
-    update: letter("update", input.business, greeting, address, when),
+    booking: letter("booking", input.business, greeting, address, when, changeLine),
+    update: letter("update", input.business, greeting, address, when, changeLine),
     calendarTitle: `${address}_${updating ? "Schedule Updated" : "Schedule Created"}`,
     calendarTime: when,
     calendarAddress: address,
