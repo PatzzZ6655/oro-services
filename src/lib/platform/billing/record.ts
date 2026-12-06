@@ -19,6 +19,8 @@ export type BillingShadowInput = {
   validUntil?: string | null;
   makeHookUsed: boolean;
   note?: string;
+  /** A TEST_Q_S, TEST_INV_S, or TEST_CN_S number already allocated. Stored as-is, without taking another number. */
+  number?: string;
   createdBy?: string;
 };
 
@@ -31,9 +33,18 @@ rev AS (
   WHERE job_id = $2 AND kind = $3 AND coalesce(invoice_type, '') = $4
 ),
 seed AS (
-  INSERT INTO platform.billing_sequences_shadow (key, next) VALUES ($5, 1)
+  INSERT INTO platform.billing_sequences_shadow (key, next)
+  SELECT $5, 1
+  WHERE $18 = ''
   ON CONFLICT (key) DO UPDATE SET next = platform.billing_sequences_shadow.next
   RETURNING key
+),
+seq AS (
+  UPDATE platform.billing_sequences_shadow AS s
+  SET next = s.next + 1
+  FROM seed
+  WHERE s.key = seed.key
+  RETURNING s.next - 1 AS allocated
 ),
 ins AS (
   INSERT INTO platform.billing_docs (
@@ -41,31 +52,28 @@ ins AS (
     invoice_type, pricing_type, customer_name, property_address, sections,
     issue_date, due_date, valid_until, make_hook_used, qbo_ref, created_by, note
   )
-  SELECT $3, $6, $2, true, true, '', '', rev.revision, 'draft',
+  SELECT $3, $6, $2, true, true,
+    CASE WHEN $18 <> '' THEN $18 ELSE $7 || lpad(picked.allocated::text, 3, '0') END,
+    '', picked.revision, 'draft',
     NULLIF($4, ''), $17, $8, $9, $10::jsonb,
     $11::date, $12::date, $13::date, $14, NULL, $15, $16
-  FROM rev
+  FROM (
+    SELECT rev.revision, seq.allocated
+    FROM rev
+    LEFT JOIN seq ON true
+  ) AS picked
   ON CONFLICT (job_id, kind, (coalesce(invoice_type, '')), revision) DO NOTHING
   RETURNING id, revision
-),
-seq AS (
-  UPDATE platform.billing_sequences_shadow AS s
-  SET next = s.next + 1
-  FROM seed
-  WHERE s.key = seed.key AND EXISTS (SELECT 1 FROM ins)
-  RETURNING s.next - 1 AS allocated
-),
-numbered AS (
-  UPDATE platform.billing_docs AS d
-  SET number = $7 || lpad(seq.allocated::text, 3, '0')
-  FROM ins, seq
-  WHERE d.id = ins.id
-  RETURNING d.id, d.revision
 )
 INSERT INTO platform.billing_events (doc_id, actor, action, detail)
-SELECT numbered.id, $15, 'shadow-recorded', jsonb_build_object('revision', numbered.revision)
-FROM numbered
+SELECT ins.id, $15, 'shadow-recorded', jsonb_build_object('revision', ins.revision)
+FROM ins
 RETURNING doc_id::text AS id`;
+
+function explicitShadowNumber(value: string | undefined): string {
+  const text = (value ?? "").trim();
+  return /^TEST_(?:Q|INV|CN)_S\d+$/.test(text) ? text : "";
+}
 
 function day(value: string | null | undefined): string | null {
   const text = (value ?? "").slice(0, 10);
@@ -100,6 +108,7 @@ export async function recordBillingShadow(doc: BillingShadowInput, query: Query 
       doc.createdBy?.trim() || "billing-shadow",
       (doc.note ?? "").slice(0, 200),
       doc.pricingType ?? null,
+      explicitShadowNumber(doc.number),
     ]);
     if (!rows[0]?.id) return { recorded: false, reason: "already recorded" };
     return { recorded: true, reason: "Saved on the test branch only. Nothing was sent." };

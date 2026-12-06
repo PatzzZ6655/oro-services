@@ -121,22 +121,23 @@ export async function markShadowQuoteSent(input: { env: object; job: BillingJob;
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { updated: false, number: "", reason: "off" };
   if (!input.query) return { updated: false, number: "", reason: "The test database is not connected. This is a preview only." };
   try {
-    const found = await input.query<{ id: string; number: string | null }>(
-      `SELECT id::text AS id, number FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
+    const found = await input.query<{ id: string; number: string | null; note: string | null }>(
+      `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
       [input.jobId],
     );
     const row = found[0];
     if (!row?.id) return { updated: false, number: "", reason: "no quote" };
     let number = (row.number ?? "").trim();
+    const noted = (row.note ?? "").trim();
+    if (!number && /^TEST_Q_S\d+$/.test(noted)) number = noted;
     if (!number) {
       const allocated = await allocateShadowNumber(input.query, "quote");
       if (!allocated) return { updated: false, number: "", reason: "no sequence" };
       number = allocated;
     }
-    await input.query(
-      `UPDATE platform.billing_docs SET status = 'sent', number = $2 WHERE id = $1::uuid`,
-      [row.id, number],
-    );
+    if (number !== (row.number ?? "").trim()) {
+      await input.query(`UPDATE platform.billing_docs SET number = $2 WHERE id = $1::uuid`, [row.id, number]);
+    }
     await input.query(
       `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
       [row.id, JSON.stringify({ number })],

@@ -284,9 +284,22 @@ function quoteTextRequest(text: string, replaceText: string): QuoteTextRequest {
   return { replaceAllText: { containsText: { text, matchCase: true }, replaceText } };
 }
 
+/** Scope wording loses invented prices. A Total or Option line keeps the figure Pat typed. */
+export function quotePlaceholderText(raw: string): string {
+  const prices: string[] = [];
+  const rest: string[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (/^(Total:|Option [AB]:)/i.test(trimmed) && /\$\s*\d/.test(trimmed)) prices.push(trimmed);
+    else rest.push(line);
+  }
+  const cleaned = cleanQuoteProse(stripAmounts(rest.join("\n")));
+  return [cleaned, ...prices].filter(Boolean).join("\n");
+}
+
 export function quoteReplaceRequests(values: Partial<Record<(typeof quotePlaceholderKeys)[number], string>>): QuoteTextRequest[] {
   return quotePlaceholderKeys.flatMap((key) => {
-    const value = cleanQuoteProse(stripAmounts(values[key] ?? ""));
+    const value = quotePlaceholderText(values[key] ?? "");
     if (key === "main_materials" && !value) {
       return [
         quoteTextRequest("Supply of {{main_materials}} as required.", ""),

@@ -180,6 +180,12 @@ test("a TEST quote PDF is refused while a placeholder remains or the totals are 
   assert.equal(quotePdfTextReady(broken, "300").some((problem) => problem.includes("placeholder")), true);
   const ready = "Kitchen mixer tap\nEstimated Total (excl. GST) $300\nESTIMATED TOTAL (incl. GST) $330";
   assert.deepEqual(quotePdfTextReady(ready, "300"), []);
+  const bare = "Estimated Total (excl. GST):\n$ 300\nESTIMATED TOTAL (incl. GST):\n$\nDeposit\n$ 165\nTotal: including GST.";
+  assert.equal(quotePdfTextReady(bare, "300").includes("The GST-inclusive total is missing."), true);
+  assert.equal(quotePdfTextReady(bare, "").includes("The GST-inclusive total is missing."), true);
+  const fixed = "Estimated Total (excl. GST):\n$ 300\nESTIMATED TOTAL (incl. GST):\n$ 330\nTotal: $330.00 including GST.";
+  assert.deepEqual(quotePdfTextReady(fixed, "300"), []);
+  assert.deepEqual(quotePdfTextReady(fixed, ""), []);
   assert.equal(ready.includes("{{"), false);
 });
 

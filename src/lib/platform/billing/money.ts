@@ -31,6 +31,14 @@ function quoteFigure(value: string): string {
   return frac === "00" ? grouped : `${grouped}.${frac}`;
 }
 
+/** The note under the totals, for example Total: $330.00 including GST. */
+export function quotePriceLine(amountEx: string): string {
+  const money = deriveMoney(amountEx.replace(/[$,]/g, "").trim());
+  if (!money) return "";
+  const [whole, frac] = money.inc.split(".");
+  return `Total: $${Number(whole).toLocaleString("en-AU")}.${frac} including GST.`;
+}
+
 /** The figures a one-price quote prints: ex GST, inc GST, and the 50% deposit split. */
 export function quoteMoneyFields(amountEx: string): { ex: string; inc: string; depositInc: string; finalInc: string } | null {
   const money = deriveMoney(amountEx.replace(/[$,]/g, "").trim());

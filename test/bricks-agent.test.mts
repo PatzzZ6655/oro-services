@@ -206,6 +206,25 @@ test("a QUOTE ACCEPTED email accepts the latest quote and Undo removes only that
   assert.equal(sent.updated, true);
   assert.equal(sent.number, "TEST_Q_S004");
   assert.equal(sent.number.startsWith("EMB_Q_"), false);
+  const noted: string[] = [];
+  const kept = await markShadowQuoteSent({
+    env: { PLATFORM_BILLING_SHADOW: "1" },
+    job: { address: "TEST 1 Test Street" },
+    jobId: "job-1",
+    query: (async (text: string, params: unknown[] = []) => {
+      noted.push(text);
+      if (text.includes("SELECT id::text AS id, number")) return [{ id: "doc-1", number: "", note: "TEST_Q_S002" }] as never[];
+      if (text.includes("SET number")) {
+        assert.equal(params[1], "TEST_Q_S002");
+        return [] as never[];
+      }
+      return [] as never[];
+    }) as Query,
+    branchId: testBranchId,
+  });
+  assert.equal(kept.number, "TEST_Q_S002");
+  assert.equal(noted.some((text) => text.includes("status = 'sent'")), false);
+  assert.equal(noted.some((text) => text.includes("RETURNING next - 1")), false);
   const migrate = readFileSync(new URL("../src/lib/platform/parallel/migrate.ts", import.meta.url), "utf8");
   assert.equal(migrate.includes("026_platform_billing_agency"), false);
 });

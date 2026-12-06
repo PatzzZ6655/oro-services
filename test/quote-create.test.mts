@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { invoiceNumberForJob, isRealDocumentNumber } from "@/lib/jobs-app/invoice";
-import { emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests } from "@/lib/jobs-app/quote-doc";
+import { emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests, quoteLayoutRepairRequests } from "@/lib/jobs-app/quote-doc";
 import {
   chooseQuotePage,
   docTextHasQuotePlaceholders,
@@ -49,10 +49,12 @@ test("quote numbers follow EMB_Q and EMP_Q, and valid until is 14 days after the
   assert.equal(replaced.Amount_estimate, "330");
   assert.equal(replaced["{{deposit_amount_inc_gst}}"], "165");
   assert.equal(replaced["{{final_payment_inc_gst}}"], "165");
+  assert.equal(replaced["Total: including GST."], "Total: $330.00 including GST.");
   assert.equal(replaced["Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions."], "");
   const hook = quoteHookBody({ pageId: "page-1", quoteId: "TEST_Q_S001", customer: "Ada", address: "TEST 1 Test Street", issueDate: "2026-12-07", validUntil: "2026-12-21", quotedAmount: 300 });
-  const quoted = (hook.data as { properties: { "Quoted Amount": { number: number | null } } }).properties["Quoted Amount"].number;
-  assert.equal(quoted, 300);
+  const quoted = (hook.data as { properties: { "Quoted Amount": { number: number | null }; "Quoted Amount (inc GST)": { formula: { number: number | null } } } }).properties;
+  assert.equal(quoted["Quoted Amount"].number, 300);
+  assert.equal(quoted["Quoted Amount (inc GST)"].formula.number, 330);
   assert.equal(isIssuedQuoteId("EMB_Q_0062", "emoro"), true);
   assert.equal(isIssuedQuoteId("EMB_QW_0004", "emoro"), false);
   assert.equal(isIssuedQuoteId("Kitchen leak", "emoro"), false);
@@ -325,6 +327,62 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
     if (previous.refresh === undefined) delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
     else process.env.GOOGLE_DRIVE_REFRESH_TOKEN = previous.refresh;
   }
+});
+
+test("a bare incl-GST cell is filled and a blank Estimated Duration row is removed", () => {
+  const doc = {
+    body: {
+      content: [
+        {
+          startIndex: 10,
+          endIndex: 80,
+          table: {
+            tableRows: [
+              {
+                tableCells: [
+                  { content: [{ startIndex: 12, endIndex: 44, paragraph: { elements: [{ textRun: { content: "ESTIMATED TOTAL (incl. GST):\n" } }] } }] },
+                  { content: [{ startIndex: 45, endIndex: 48, paragraph: { elements: [{ textRun: { content: "$ \n" } }] } }] },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          startIndex: 80,
+          endIndex: 160,
+          table: {
+            tableRows: [
+              {
+                tableCells: [
+                  { content: [{ startIndex: 82, endIndex: 100, paragraph: { elements: [{ textRun: { content: "First Hour Rate\n" } }] } }] },
+                  { content: [{ startIndex: 101, endIndex: 109, paragraph: { elements: [{ textRun: { content: "$150.00\n" } }] } }] },
+                ],
+              },
+              {
+                tableCells: [
+                  { content: [{ startIndex: 110, endIndex: 160, paragraph: { elements: [{ textRun: { content: "Estimated Duration (Approximate time required for full scope completion)\n" } }] } }] },
+                  { content: [{ startIndex: 161, endIndex: 162, paragraph: { elements: [{ textRun: { content: "\n" } }] } }] },
+                ],
+              },
+            ],
+          },
+        },
+        { startIndex: 170, endIndex: 194, paragraph: { elements: [{ textRun: { content: "Total: including GST.\n" } }] } },
+      ],
+    },
+  };
+  const requests = quoteLayoutRepairRequests(doc, "300");
+  const row = requests.find((request) => "deleteTableRow" in request);
+  assert.equal(row && "deleteTableRow" in row ? row.deleteTableRow.tableCellLocation.tableStartLocation.index : 0, 80);
+  assert.equal(row && "deleteTableRow" in row ? row.deleteTableRow.tableCellLocation.rowIndex : -1, 1);
+  const removed = requests.find((request) => "deleteContentRange" in request);
+  assert.deepEqual(removed && "deleteContentRange" in removed ? removed.deleteContentRange.range : null, { startIndex: 45, endIndex: 47 });
+  const inserted = requests.find((request) => "insertText" in request);
+  assert.equal(inserted && "insertText" in inserted ? inserted.insertText.text : "", "$ 330");
+  const footer = requests.find((request) => "replaceAllText" in request);
+  assert.equal(footer && "replaceAllText" in footer ? footer.replaceAllText.replaceText : "", "Total: $330.00 including GST.");
+  const kept = quoteLayoutRepairRequests(doc, "300").some((request) => "deleteTableRow" in request && request.deleteTableRow.tableCellLocation.rowIndex === 0);
+  assert.equal(kept, false);
 });
 
 test("Create stays off unless QUOTE_CREATE_ENABLED is exactly 1, and the doc poll waits about 60 seconds", () => {
