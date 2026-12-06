@@ -17,7 +17,7 @@ function callbackData(update: unknown): string {
 
 /**
  * One webhook. ok. is the 1–2 star follow-up button from the feedback work.
- * cb./cn. are the tenant chase. kc./kl./ky./kn./kt. are keys. kw./kr. wait and resume.
+ * cn. is no reply, cr. is replied with no time, cb. opens Schedule. kc./kl./ky./kn./kt. are keys. kw./kr. wait and resume.
  */
 export async function POST(request: Request): Promise<Response> {
   await connection();
@@ -123,7 +123,7 @@ export async function POST(request: Request): Promise<Response> {
       origin: siteUrl,
       lookup: (id) => loadChase(query, id),
       send,
-      onBook: async (chase) => {
+      onReplied: async (chase) => {
         const found = await query<{ status: string | null; business: string | null }>(
           `SELECT status, business FROM platform.jobs WHERE notion_id = $1`,
           [chase.jobId],
@@ -140,6 +140,9 @@ export async function POST(request: Request): Promise<Response> {
           body: JSON.stringify(notionStatusBody(planned.label)),
           cache: "no-store",
         }).catch(() => null);
+      },
+      onBook: async (chase) => {
+        await query(`UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [chase.jobId]);
       },
     });
     return Response.json({ ok: reason !== "chat", reason });

@@ -93,7 +93,7 @@ test("every progress reminder can pause, and Waiting opens a date page", async (
   const id = "ab".repeat(8);
   const chaseKeys = chaseKeyboard(id, secret).inline_keyboard.flat().map((button) => button.text);
   const keyKeys = keyCheckKeyboard(id, secret, signedCallback, false).inline_keyboard.flat().map((button) => button.text);
-  assert.equal(chaseKeys.includes("PM 让等 / Waiting"), true);
+  assert.deepEqual(chaseKeys, ["还没回", "已回复，时间待确定", "约好了"]);
   assert.equal(keyKeys.includes("PM 让等 / Waiting"), true);
   const paused: string[] = [];
   const sent: string[] = [];

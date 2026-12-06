@@ -184,6 +184,7 @@ test("a chase waits 24 hours inside the day, and the third step is only an email
   assert.equal(readChaseCallback(data, secret)?.kind, "book");
   assert.equal(readChaseCallback(data, "other-secret-value"), null);
   assert.equal(readChaseCallback(chaseCallback("next", id, secret), secret)?.kind, "next");
+  assert.equal(readChaseCallback(chaseCallback("replied", id, secret), secret)?.kind, "replied");
   const token = bookToken("job-1", secret, Date.now() + 60_000);
   assert.equal(readBookToken(token, secret)?.jobId, "job-1");
   assert.equal(readBookToken(bookToken("job-1", secret, Date.now() - 1000), secret), null);
@@ -300,9 +301,11 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   assert.match(String(sent[0]?.text), /Lumi/);
   assert.match(String(sent[0]?.text), new RegExp(testChasePhone));
   assert.equal(JSON.stringify(sent).includes("api.telegram.org"), false);
-  const keys = chaseKeyboard(id, secret).inline_keyboard[0] ?? [];
-  assert.equal(readChaseCallback(keys[0]?.callback_data ?? "", secret)?.kind, "book");
-  assert.equal(readChaseCallback(keys[1]?.callback_data ?? "", secret)?.kind, "next");
+  const keys = chaseKeyboard(id, secret).inline_keyboard.flat();
+  assert.deepEqual(keys.map((button) => button.text), ["还没回", "已回复，时间待确定", "约好了"]);
+  assert.equal(readChaseCallback(keys[0]?.callback_data ?? "", secret)?.kind, "next");
+  assert.equal(readChaseCallback(keys[1]?.callback_data ?? "", secret)?.kind, "replied");
+  assert.equal(readChaseCallback(keys[2]?.callback_data ?? "", secret)?.kind, "book");
   assert.match(chaseReminderText({ step: 1, address: "TEST 1 Test Street", tenantName: "Lumi", phone: testChasePhone }), /还没回/);
   const opened: string[] = [];
   const book = await applyChaseCallback({
@@ -329,6 +332,36 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   });
   assert.equal(book, "book");
   assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/jobs\/schedule\?job=job-1&t=/);
+  const repliedUrls: string[] = [];
+  let replied = false;
+  const marked = await applyChaseCallback({
+    update: { callback_query: { id: "q3", data: chaseCallback("replied", id, secret), message: { chat: { id: 99 } } } },
+    secret,
+    expectedChatId: "99",
+    origin: "https://www.orosvc.com",
+    lookup: async () => ({
+      jobId: "job-1",
+      step: 1,
+      statusSnapshot: "Contacting Tenant 0",
+      phone: testChasePhone,
+      tenantName: "Lumi",
+      address: "TEST 1 Test Street",
+      brand: "Emoro Building",
+      pmEmail: "",
+      threadId: "",
+      subject: "",
+    }),
+    onReplied: async () => {
+      replied = true;
+    },
+    send: async (method, body) => {
+      if (method === "sendMessage") repliedUrls.push(String(body.text));
+      return true;
+    },
+  });
+  assert.equal(marked, "replied");
+  assert.equal(replied, true);
+  assert.deepEqual(repliedUrls, []);
   const blocked = await applyChaseCallback({
     update: { callback_query: { id: "q2", data: chaseCallback("next", id, secret), message: { chat: { id: 5 } } } },
     secret,

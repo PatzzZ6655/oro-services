@@ -99,18 +99,20 @@ export function readSignedCallback(value: string, secret: string, prefixes: read
   return { prefix: match[1]!, id };
 }
 
-export function chaseCallback(kind: "book" | "next", id: string, secret: string): string {
-  return signedCallback(kind === "book" ? "cb" : "cn", id, secret);
+export function chaseCallback(kind: "next" | "replied" | "book", id: string, secret: string): string {
+  const prefix = kind === "book" ? "cb" : kind === "replied" ? "cr" : "cn";
+  return signedCallback(prefix, id, secret);
 }
 
-export function readChaseCallback(value: string, secret: string): { kind: "book" | "next"; id: string } | null {
-  const match = /^(cb|cn)\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
+export function readChaseCallback(value: string, secret: string): { kind: "next" | "replied" | "book"; id: string } | null {
+  const match = /^(cn|cr|cb)\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
   if (!match || secret.trim().length < 16) return null;
   const id = match[2]!;
   const given = Buffer.from(match[3]!);
   const expected = Buffer.from(sign(id, secret));
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  return { kind: match[1] === "cb" ? "book" : "next", id };
+  const kind = match[1] === "cb" ? "book" : match[1] === "cr" ? "replied" : "next";
+  return { kind, id };
 }
 
 export function bookToken(jobId: string, secret: string, expiresAt: number): string {
@@ -179,14 +181,14 @@ export function chaseReminderText(input: { step: number; address: string; tenant
   ].join("\n");
 }
 
+/** The reminder asks Pat, because the app cannot read his iPhone messages. */
 export function chaseKeyboard(id: string, secret: string): { inline_keyboard: { text: string; callback_data: string }[][] } {
   return {
-    inline_keyboard: [[
-      { text: "已回复，约时间", callback_data: chaseCallback("book", id, secret) },
-      { text: "还没回", callback_data: chaseCallback("next", id, secret) },
-    ], [
-      { text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) },
-    ]],
+    inline_keyboard: [
+      [{ text: "还没回", callback_data: chaseCallback("next", id, secret) }],
+      [{ text: "已回复，时间待确定", callback_data: chaseCallback("replied", id, secret) }],
+      [{ text: "约好了", callback_data: chaseCallback("book", id, secret) }],
+    ],
   };
 }
 
@@ -293,8 +295,9 @@ export async function applyChaseCallback(input: {
   now?: number;
   lookup: (id: string) => Promise<ChaseContact | null>;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+  onReplied?: (chase: ChaseContact) => Promise<void>;
   onBook?: (chase: ChaseContact) => Promise<void>;
-}): Promise<"ignored" | "chat" | "unknown" | "book" | "next"> {
+}): Promise<"ignored" | "chat" | "unknown" | "book" | "next" | "replied"> {
   const query = input.update && typeof input.update === "object" ? (input.update as { callback_query?: CallbackQuery }).callback_query : undefined;
   const data = query && typeof query.data === "string" ? query.data : "";
   const parsed = readChaseCallback(data, input.secret);
@@ -310,6 +313,11 @@ export async function applyChaseCallback(input: {
     await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "找不到这条跟进" });
     return "unknown";
   }
+  if (parsed.kind === "replied") {
+    if (input.onReplied) await input.onReplied(chase);
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "已标为时间待确定" });
+    return "replied";
+  }
   const page = chasePageToken(
     { jobId: chase.jobId, chaseId: parsed.id, kind: parsed.kind, step: chase.step === 2 ? 2 : chase.step === 3 ? 3 : 1 },
     input.secret,
@@ -320,11 +328,12 @@ export async function applyChaseCallback(input: {
   const url = parsed.kind === "book"
     ? `${origin}/jobs/schedule?job=${encodeURIComponent(chase.jobId)}&t=${encodeURIComponent(page)}`
     : `${origin}/chase/next/${page}`;
+  const label = parsed.kind === "book" ? "约好了" : "还没回";
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
   await input.send("sendMessage", {
     chat_id: input.expectedChatId,
     text: url,
-    reply_markup: { inline_keyboard: [[{ text: parsed.kind === "book" ? "已回复，约时间" : "还没回", url }]] },
+    reply_markup: { inline_keyboard: [[{ text: label, url }]] },
   });
   return parsed.kind;
 }
