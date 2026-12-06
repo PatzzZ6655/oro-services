@@ -116,5 +116,16 @@ test("a formal quote PDF is a read-only export", async () => {
   assert.match(seen[0]?.url ?? "", /export/);
   assert.match(seen[0]?.url ?? "", /application%2Fpdf/);
   assert.equal(bytes[0], 37);
+  assert.match(seen[0]?.url ?? "", /supportsAllDrives=true/);
   assert.equal(/\/files\/.*\/(move|permissions|trash)/.test(seen[0]?.url ?? ""), false);
+  const redirected: string[] = [];
+  const followed = await exportQuotePdf("doc-2", (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    redirected.push(`${init?.method ?? "GET"} ${url} auth=${Boolean(new Headers(init?.headers).get("authorization"))}`);
+    if (url.includes("/export")) return new Response(null, { status: 302, headers: { location: "https://download.example/quote.pdf" } });
+    return new Response(new Uint8Array([37, 80, 68, 70]));
+  }) as typeof fetch, "token");
+  assert.equal(followed[0], 37);
+  assert.match(redirected[0] ?? "", /auth=true/);
+  assert.match(redirected[1] ?? "", /auth=false/);
 });

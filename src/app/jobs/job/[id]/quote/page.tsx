@@ -4,7 +4,7 @@ import { Authed } from "@/app/jobs/authed";
 import { QuoteWizard } from "@/components/jobs/quote-wizard";
 import { Screen, Spinner } from "@/components/jobs/ui";
 import { loadJobPhotoFacts, photoNotesText } from "@/lib/jobs-app/photo-facts";
-import { beforePhotoNotes, blindQuoteBrief } from "@/lib/platform/billing/quote-flow";
+import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief } from "@/lib/platform/billing/quote-flow";
 import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import { quoteCreateEnabled } from "@/lib/jobs-app/quote-doc";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -44,7 +44,7 @@ async function QuotePage({
         title={query.title ?? ""}
         address={query.address ?? ""}
         customer={query.customer ?? ""}
-        initialNotes={blindQuoteBrief({ description: query.description ?? "", photoNotes, pmText: query.pm ?? "" })}
+        initialNotes={blindQuoteBrief({ photoNotes: customerFacingBrief(photoNotes), pmText: customerFacingBrief(query.pm ?? "") })}
         photos={query.from === "before" ? "before" : ""}
         pmText={query.pm ?? ""}
         createEnabled={quoteCreateEnabled()}

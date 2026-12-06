@@ -26,6 +26,7 @@ export async function deliverQuoteReply(input: {
   scope?: string;
   lines?: readonly QuoteLine[];
   amount?: string;
+  priceLine?: string;
   bricks?: boolean;
   pdf?: Uint8Array;
   send: (message: QuoteDelivery) => Promise<boolean>;
@@ -45,6 +46,7 @@ export async function deliverQuoteReply(input: {
       scope: input.scope,
       lines: input.lines,
       amount: input.amount,
+      priceLine: input.priceLine,
     });
   const sent = await input.send({
     to: who.to,

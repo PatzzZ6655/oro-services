@@ -33,12 +33,45 @@ export function afterPhotoNotes(facts: readonly PhotoFact[]): string {
 }
 
 function cleanPhotoNote(fact: PhotoFact): string {
+  const raw = fact.note?.trim();
+  if (raw) return `${fact.label}: ${raw}`;
   const note = fact.text
     .replace(/\s*Before photo (?:on file|not on file)\.\s*/g, " ")
     .replace(/\s*After photo (?:on file|not on file)\.\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   return note ? `${fact.label}: ${note}` : "";
+}
+
+const internalNote = /do not contact|lumi ai|test job for/i;
+
+/** Drops staff-only lines. A photo note's commas stay commas. */
+export function customerFacingBrief(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !internalNote.test(line))
+    .join("\n");
+}
+
+export function filledAmount(value: string): boolean {
+  return /^\d+(\.\d{1,2})?$/.test(value.replace(/[$,]/g, "").trim());
+}
+
+export function amountsReady(pricing: "one" | "two", totals: { one: string; a: string; b: string }): boolean {
+  if (pricing === "two") return filledAmount(totals.a) && filledAmount(totals.b);
+  return filledAmount(totals.one);
+}
+
+/** Puts the price Pat typed into the first empty note, so the formal PDF is not blank. */
+export function notesWithPrice(notes: readonly string[], priceLine: string): string[] {
+  const line = priceLine.trim();
+  const next = notes.length > 0 ? [...notes] : [""];
+  if (!line) return next;
+  const empty = next.findIndex((note) => !note.trim());
+  if (empty >= 0) next[empty] = line;
+  else next[next.length - 1] = `${next[next.length - 1]}\n${line}`.trim();
+  return next;
 }
 
 /** Notes for a quote that may have no photos. Never adds a site-inspection caveat. */

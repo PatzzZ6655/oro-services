@@ -30,10 +30,10 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
-import { bricksAcceptanceMatches, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
+import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
 import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
-import { beforePhotoNotes, blindQuoteBrief, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
 import { acceptFromBricks, acceptQuote, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
@@ -109,6 +109,14 @@ function rememberQuote(input: {
       note: input.quoteId,
     },
   }));
+}
+
+function inclusivePriceLine(amount: string, optionB: string): string {
+  if (filledAmount(amount) && filledAmount(optionB)) {
+    return `Option A: ${bricksInclusiveAmount(amount)} including GST.\nOption B: ${bricksInclusiveAmount(optionB)} including GST.`;
+  }
+  if (!filledAmount(amount)) return "";
+  return `Total: ${bricksInclusiveAmount(amount)} including GST.`;
 }
 
 function quoteLines(value: unknown): QuoteLine[] {
@@ -240,13 +248,16 @@ export async function POST(request: Request) {
     const subject = typeof input.subject === "string" ? input.subject : `Quote for ${address}`;
     const scope = typeof input.scope === "string" ? input.scope : "";
     const amount = typeof input.amount === "string" ? input.amount : "";
+    const optionB = typeof input.optionB === "string" ? input.optionB : "";
+    const priceLine = inclusivePriceLine(amount, optionB);
     const bricks = parseBricksAgent({
       from: typeof input.from === "string" ? input.from : "",
       subject,
       body: typeof input.description === "string" ? input.description : "",
     });
     if (bricks && bricks.kind !== "accepted") {
-      const body = bricksQuoteBody({ company: business, amountEx: amount, comments: scope });
+      const extra = filledAmount(optionB) ? `Option B: ${bricksInclusiveAmount(optionB)} including GST.` : "";
+      const body = bricksQuoteBody({ company: business, amountEx: amount, comments: [scope, extra].filter(Boolean).join("\n") });
       return jobsJson({
         ok: true,
         mode: "quotePreview",
@@ -259,6 +270,9 @@ export async function POST(request: Request) {
         intendedTo: bricksIntendedRecipient(),
         sendsTo: quoteTestRecipient,
         sent: false,
+        to: isBillingTestJob(shadowJob) ? quoteTestRecipient : bricksIntendedRecipient(),
+        reply: typeof input.threadId === "string" && input.threadId.trim() ? "Reply in the existing thread" : "New email",
+        attachment: input.kind === "formal" ? "quote.pdf" : "",
       });
     }
     const mail = quoteReply({
@@ -269,19 +283,41 @@ export async function POST(request: Request) {
       scope,
       lines: quoteLines(input.lines),
       amount,
+      priceLine,
     });
-    return jobsJson({ ok: true, mode: "quotePreview", bricks: false, ...mail, sent: false });
+    return jobsJson({
+      ok: true,
+      mode: "quotePreview",
+      bricks: false,
+      ...mail,
+      sent: false,
+      to: isBillingTestJob(shadowJob) ? quoteTestRecipient : (typeof input.pmEmail === "string" && input.pmEmail.includes("@") ? input.pmEmail : "property manager"),
+      reply: typeof input.threadId === "string" && input.threadId.trim() ? "Reply in the existing thread" : "New email",
+      attachment: input.kind === "formal" ? "quote.pdf" : "",
+    });
   }
 
   if (input.mode === "quoteSend") {
     try {
       let pdf: Uint8Array | undefined;
+      const amount = typeof input.amount === "string" ? input.amount : "";
+      const optionB = typeof input.optionB === "string" ? input.optionB : "";
+      const priceLine = inclusivePriceLine(amount, optionB);
+      if (!filledAmount(amount) || (optionB.trim() && !filledAmount(optionB))) {
+        return jobsJson({ ok: false, mode: "quoteSend", sent: false, message: "Enter the amount before sending." }, 400);
+      }
       if (input.kind === "formal") {
         const docId = typeof input.docId === "string" ? input.docId.trim() : "";
         if (!docId) return jobsJson({ ok: false, mode: "quoteSend", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
         const token = await quoteDriveToken(fetch);
         pdf = await exportQuotePdf(docId, fetch, token);
       }
+      const work = typeof input.scope === "string" ? input.scope : "";
+      const bricks = input.bricks === true || Boolean(parseBricksAgent({
+        from: typeof input.from === "string" ? input.from : "",
+        subject: typeof input.subject === "string" ? input.subject : "",
+        body: typeof input.description === "string" ? input.description : "",
+      })?.jobNumber);
       const result = await deliverQuoteReply({
         env: process.env,
         job: shadowJob,
@@ -290,14 +326,11 @@ export async function POST(request: Request) {
         address,
         subject: typeof input.subject === "string" ? input.subject : "",
         threadId: typeof input.threadId === "string" ? input.threadId : "",
-        scope: typeof input.scope === "string" ? input.scope : "",
+        scope: bricks && filledAmount(optionB) ? [work, `Option B: ${bricksInclusiveAmount(optionB)} including GST.`].filter(Boolean).join("\n") : work,
         lines: quoteLines(input.lines),
-        amount: typeof input.amount === "string" ? input.amount : "",
-        bricks: input.bricks === true || Boolean(parseBricksAgent({
-          from: typeof input.from === "string" ? input.from : "",
-          subject: typeof input.subject === "string" ? input.subject : "",
-          body: typeof input.description === "string" ? input.description : "",
-        })?.jobNumber),
+        amount,
+        priceLine,
+        bricks,
         pdf,
         send: (message) => sendGmailMessage(message),
       });
@@ -367,8 +400,8 @@ export async function POST(request: Request) {
         readJobQuoteContext(business, jobId, fetch),
         loadJobPhotoFacts(business, photoJobId(jobId), title),
       ]);
-      const photo = input.photos === "before" ? beforePhotoNotes(facts) : photoFactsText(facts);
-      const context = blindQuoteBrief({ description: job?.description ?? "", note: spoken, photoNotes: photo, pmText: typeof input.pmText === "string" ? input.pmText : "" });
+      const photo = customerFacingBrief(input.photos === "before" ? beforePhotoNotes(facts) : photoFactsText(facts));
+      const context = blindQuoteBrief({ note: customerFacingBrief(spoken), photoNotes: photo, pmText: customerFacingBrief(typeof input.pmText === "string" ? input.pmText : "") });
       const fills = suggestionFills({ agency: job?.customerName, tenant: customer, address: job?.address || address });
       if (input.mode === "quoteRevise") {
         const message = typeof input.message === "string" ? input.message.trim() : "";
@@ -376,10 +409,12 @@ export async function POST(request: Request) {
         const next = await reviseQuoteSections(sections(input.sections), message);
         return jobsJson({ ok: true, mode: "quoteRevise", sections: next, suggestions: suggestAdditions(quotePlain(next), clauses, context, { minScore: 1, fills }).filter((item) => !/subject to (a )?site inspection/i.test(item)) });
       }
-      const brief = blindQuoteBrief({ description: job?.description ?? "", note: spoken, photoNotes: photo && !spoken.includes(facts[0]?.label ?? "\u0000") ? photo : "", pmText: typeof input.pmText === "string" ? input.pmText : "" });
+      const brief = blindQuoteBrief({ note: customerFacingBrief(spoken), photoNotes: photo && !customerFacingBrief(spoken).includes(photo) ? photo : "", pmText: customerFacingBrief(typeof input.pmText === "string" ? input.pmText : "") });
       if (!brief) return jobsJson({ ok: false, error: "bad_request", message: "Add the work order notes or the site notes." }, 400);
-      const drafted = await draftQuoteSections({ kind, brief, library: libraryPrompt(examples, clauses) });
-      drafted.notes = drafted.notes.map((note) => withoutInspectionCaveat(note));
+      const drafted = await draftQuoteSections({ kind, brief, library: libraryPrompt(examples, clauses), title });
+      drafted.serviceOverview = customerFacingBrief(withoutInspectionCaveat(drafted.serviceOverview));
+      drafted.workItems = drafted.workItems.map((item) => ({ title: customerFacingBrief(item.title), desc: customerFacingBrief(withoutInspectionCaveat(item.desc)) }));
+      drafted.notes = drafted.notes.map((note) => customerFacingBrief(withoutInspectionCaveat(note)));
       return jobsJson({ ok: true, mode: "quoteDraft", sections: drafted, suggestions: suggestAdditions(quotePlain(drafted), clauses, context, { minScore: 1, fills }).filter((item) => !/subject to (a )?site inspection/i.test(item)) });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote could not be written.";

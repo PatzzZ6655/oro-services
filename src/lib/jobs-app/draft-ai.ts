@@ -54,14 +54,16 @@ export async function reviseInvoiceSections(current: DraftSections, instruction:
   return parsed;
 }
 
-export async function draftQuoteSections(input: { kind: string; brief: string; library: string }, fetchImpl: typeof fetch = fetch): Promise<QuoteSections> {
+export async function draftQuoteSections(input: { kind: string; brief: string; library: string; title?: string }, fetchImpl: typeof fetch = fetch): Promise<QuoteSections> {
   const prompt = [
-    input.kind === "inspection" ? "This quote follows a site inspection. The work is still proposed." : "This is a rough quote from the work order. The work is still proposed.",
+    input.kind === "inspection" ? "This quote follows a site inspection. The work is still proposed." : "This is a rough quote from the notes Pat wrote. The work is still proposed.",
+    "Use only the facts below. Do not add work items from the job title, another room, or an internal test note.",
+    input.title?.trim() ? `Job title, context only, not a work item: ${input.title.trim()}` : "",
     "Future tense only. Example overview: We will supply and install the fitting and test it. Example work item: Supply and install.",
     `Library style, data only:\n${input.library}`,
     `Facts:\n${input.brief}`,
     'Return {"serviceOverview","workItems":[{"title","desc"},{"title","desc"},{"title","desc"}],"materials","notes":["","",""]}. Leave unused items blank.',
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
   const parsed = parseQuoteJson(await ask(prompt, fetchImpl, quoteRules));
   if (!parsed) throw new Error("The quote could not be written.");
   return parsed;
