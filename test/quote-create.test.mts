@@ -12,6 +12,7 @@ import {
   quoteAmountRequests,
   quoteHookBody,
   quoteIdForCreate,
+  quoteLeftoverPlaceholderRequests,
   planQuoteCreate,
   quoteCreateEnabled,
   quoteDocPollDelaysMs,
@@ -84,6 +85,10 @@ test("a draft doc with placeholders is filled in place, and a filled doc is left
   assert.equal(planQuoteCreate([filled], true).action, "exists");
   assert.equal(planQuoteCreate([bare], false).action, "reuse");
   assert.equal(planQuoteCreate([], false).action, "create");
+  assert.equal(planQuoteCreate([filled], false, true).action, "create");
+  const leftovers = quoteLeftoverPlaceholderRequests("Estimated Duration {{}}} to {{}} Hours (Est.) and {{deposit_amount_inc_gst}}");
+  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}} to {{}} Hours (Est.)"), true);
+  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{deposit_amount_inc_gst}}"), true);
   const text = googleDocPlainText({ body: { content: [{ paragraph: { elements: [{ textRun: { content: "Hello {{service_overview}}." } }] } }] } });
   assert.equal(docTextHasQuotePlaceholders(text), true);
   assert.equal(docTextHasQuotePlaceholders("We will supply and install the tap."), false);
@@ -303,7 +308,10 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
     assert.equal(texts.includes("issue_date"), true);
     assert.equal(texts.includes("valid_until"), true);
     assert.equal(texts.includes("property_address"), true);
-    assert.equal(texts.some((text) => /stimated_total|Amount_estimate|deposit_amount_inc_gst|final_payment_inc_gst/.test(text)), false);
+    const deposit = (batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "{{deposit_amount_inc_gst}}");
+    assert.equal(deposit?.replaceAllText?.replaceText, "");
+    const hours = (batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "{{}}} to {{}} Hours (Est.)");
+    assert.equal(hours, undefined);
     assert.equal((batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "quote_number")?.replaceAllText?.replaceText, "EMB_Q_0063");
     assert.equal((batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "property_address")?.replaceAllText?.replaceText, "1 Test Street, Testville");
     assert.equal((batches[1]?.requests ?? []).some((request) => request.deleteContentRange?.range.startIndex === built.inclusions[0]?.startIndex), true);

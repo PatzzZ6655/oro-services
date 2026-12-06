@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { exportQuotePdf, quoteDocumentLines, quoteDocumentUrl, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, quoteDocumentLines, quoteDocumentUrl, quotePdfTextReady, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
 import {
   approvalPrompt,
   looksLikeApproval,
@@ -173,6 +173,14 @@ test("quote text keeps paragraph order and table cells", () => {
     },
   });
   assert.deepEqual(lines, ["Kitchen mixer tap.", "Total: $165.00 including GST."]);
+});
+
+test("a TEST quote PDF is refused while a placeholder remains or the totals are missing", () => {
+  const broken = "Bathroom vanity tap\nEstimated Total (excl. GST) $\n{{deposit_amount_inc_gst}}\n{{}}} to {{}} Hours (Est.)";
+  assert.equal(quotePdfTextReady(broken, "300").some((problem) => problem.includes("placeholder")), true);
+  const ready = "Kitchen mixer tap\nEstimated Total (excl. GST) $300\nESTIMATED TOTAL (incl. GST) $330";
+  assert.deepEqual(quotePdfTextReady(ready, "300"), []);
+  assert.equal(ready.includes("{{"), false);
 });
 
 test("a job with a PM thread previews as a reply, and a job without one is a new email", () => {

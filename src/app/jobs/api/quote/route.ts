@@ -33,7 +33,7 @@ import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
-import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
 import { acceptFromBricks, acceptQuote, allocateShadowNumber, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
@@ -268,8 +268,13 @@ export async function POST(request: Request) {
     if (!docId) return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
     try {
       const token = await quoteDriveToken(fetch);
-      const pdf = await exportQuotePdf(docId, fetch, token, typeof input.amount === "string" ? input.amount : "", typeof input.optionB === "string" ? input.optionB : "");
-      return jobsJson({ ok: true, mode: "quotePdfCheck", sent: false, bytes: pdf.byteLength, pdfBase64: Buffer.from(pdf).toString("base64"), message: `PDF export ok. ${pdf.byteLength} bytes. Nothing was sent.` });
+      const amountEx = typeof input.amount === "string" ? input.amount : "";
+      const reviewed = await inspectQuotePdf(docId, fetch, token);
+      const problems = quotePdfTextReady(reviewed.text, amountEx);
+      const message = problems.length > 0
+        ? `${problems.join(" ")} Nothing was sent.`
+        : `PDF export ok. ${reviewed.bytes.byteLength} bytes. The totals are in the file and no placeholder is left. Nothing was sent.`;
+      return jobsJson({ ok: true, mode: "quotePdfCheck", sent: false, ready: problems.length === 0, bytes: reviewed.bytes.byteLength, pdfBase64: Buffer.from(reviewed.bytes).toString("base64"), message });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote PDF could not be exported.";
       return jobsJson({ ok: false, mode: "quotePdfCheck", sent: false, message }, 502);
@@ -519,12 +524,14 @@ export async function POST(request: Request) {
       if (!job) return jobsJson({ ok: false, error: "upstream", message: "The job could not be read, so the quote page was not created." }, 502);
       const pages = await findJobQuotes(business, jobId, fetch);
       const draftWithDoc = pages.find((page) => page.status === "Draft" && page.docId);
-      if (draftWithDoc) {
+      const quoteAddress = job.address || address;
+      const testJob = isBillingTestJob({ title, address: quoteAddress });
+      if (draftWithDoc && !testJob) {
         pageId = draftWithDoc.pageId;
         quoteId = draftWithDoc.quoteId;
         docId = draftWithDoc.docId;
       }
-      const choice = planQuoteCreate(pages, draftWithDoc ? await quoteDocHasPlaceholders(draftWithDoc.docId, fetch) : false);
+      const choice = planQuoteCreate(pages, !testJob && draftWithDoc ? await quoteDocHasPlaceholders(draftWithDoc.docId, fetch) : false, testJob);
       if (choice.action === "exists") {
         return jobsJson({
           ok: true,
@@ -535,10 +542,8 @@ export async function POST(request: Request) {
         });
       }
       const issueDate = melbourneDate(new Date());
-      const quoteAddress = job.address || address;
       const addressee = quoteAddressee({ agency: job.customerName, tenant: customer, address: quoteAddress });
       const previousIssueDate = choice.action === "fill" ? choice.page.issueDate : "";
-      const testJob = isBillingTestJob({ title, address: quoteAddress });
       const existingQuoteId = choice.action === "create" ? "" : choice.page.quoteId;
       const needsNewNumber = choice.action === "create" || (choice.action === "reuse" && !isIssuedQuoteId(existingQuoteId, business) && !/^TEST_Q_S\d+$/.test(existingQuoteId.trim()));
       let realNext = "";
