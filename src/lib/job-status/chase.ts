@@ -22,7 +22,11 @@ export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?
   return (env as { CHASE_REMINDERS_ENABLED?: string }).CHASE_REMINDERS_ENABLED === "1";
 }
 
-export function chaseNextStatus(step: ChaseStep): string {
+const inProgressChase = "In Progress (Contacting Tenant)";
+
+/** Numbered chase inside 联系租客. An In Progress chase stays on its own contacting option. */
+export function chaseNextStatus(step: ChaseStep, current = ""): string {
+  if (current.trim() === inProgressChase) return inProgressChase;
   if (step === 1) return contactingTenantStatusOrder[1];
   if (step === 2) return contactingTenantStatusOrder[2];
   return contactingTenantStatusOrder[3];
@@ -219,12 +223,12 @@ export function nextStepView(input: ChaseContact):
   | { kind: "sms"; step: 2; text: string; nextStatus: string; sends: false }
   | { kind: "email"; step: 3; nextStatus: string; draft: ReturnType<typeof chase3Draft> } {
   if (input.step <= 1) {
-    return { kind: "sms", step: 2, text: chase2Sms({ name: input.tenantName, brand: input.brand, address: input.address }), nextStatus: chaseNextStatus(2), sends: false };
+    return { kind: "sms", step: 2, text: chase2Sms({ name: input.tenantName, brand: input.brand, address: input.address }), nextStatus: chaseNextStatus(2, input.statusSnapshot), sends: false };
   }
   return {
     kind: "email",
     step: 3,
-    nextStatus: chaseNextStatus(3),
+    nextStatus: chaseNextStatus(3, input.statusSnapshot),
     draft: chase3Draft({ name: input.tenantName, brand: input.brand, address: input.address, subject: input.subject, threadId: input.threadId, pmEmail: input.pmEmail }),
   };
 }
@@ -243,7 +247,7 @@ export function insertChase(input: {
   subject?: string;
 }): { text: string; params: unknown[]; id: string; nextStatus: string; sends: false } {
   const id = input.id ?? newChaseId();
-  const nextStatus = chaseNextStatus(input.step);
+  const nextStatus = chaseNextStatus(input.step, input.status);
   return {
     id,
     nextStatus,

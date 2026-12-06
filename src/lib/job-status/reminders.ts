@@ -2,6 +2,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { chaseEnabled, chaseWindow, newChaseId, runChaseNag, signedCallback } from "@/lib/job-status/chase";
 import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldResume, vacantAskDue, vacantKeyboard, visitWhenLabel, returnPromptDue, waitingFollowUpDue, type KeyFlow } from "@/lib/job-status/keys";
 import { sendOpportunityReminders } from "@/lib/job-status/opportunity-remind";
+import { advanceApprovedQuotes } from "@/lib/job-status/quote-approved";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
 function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
@@ -24,11 +25,17 @@ export async function runReminderCheck(input: {
   now?: Date;
   query: Query;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
-}): Promise<{ sent: number; reason: string; chase: number; keys: number; opportunities?: number }> {
+}): Promise<{ sent: number; reason: string; chase: number; keys: number; opportunities?: number; quoteApproved: number }> {
   const now = input.now ?? new Date();
+  const envRecord = input.env as { NOTION_TOKEN?: string };
+  const approved = await advanceApprovedQuotes({
+    query: input.query,
+    env: input.env,
+    token: envRecord.NOTION_TOKEN,
+  }).catch(() => ({ advanced: [], repeated: 0, skipped: 0, notion: 0 }));
   const nag = await runChaseNag({ env: input.env, now, query: input.query, send: input.send });
-  if (nag.reason !== "done") return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0 };
-  if (!chaseEnabled(input.env) || !chaseWindow(now)) return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0 };
+  if (nag.reason !== "done") return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length };
+  if (!chaseEnabled(input.env) || !chaseWindow(now)) return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length };
   const env = input.env as { TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
   const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
   const secret = env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
@@ -159,5 +166,5 @@ export async function runReminderCheck(input: {
   } catch {
     opportunities = 0;
   }
-  return { sent: nag.sent + keys + opportunities, reason: "done", chase: nag.sent, keys, opportunities };
+  return { sent: nag.sent + keys + opportunities, reason: "done", chase: nag.sent, keys, opportunities, quoteApproved: approved.advanced.length };
 }
