@@ -1,0 +1,84 @@
+import { neon } from "@neondatabase/serverless";
+import { databaseConnectionString } from "@/lib/jobs/connection";
+import type { Query } from "@/lib/jobs/queries";
+import { platformDatabaseDecision } from "@/lib/platform/automations/types";
+import { billingShadowEnabled } from "@/lib/platform/billing/gate";
+import type { BillingDocRow } from "@/lib/platform/billing/types";
+
+export function melbourneStamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const parts = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${pick("weekday")} ${pick("day")} ${pick("month")} ${pick("year")}, ${pick("hour")}:${pick("minute")} ${pick("dayPeriod").toLowerCase()}`;
+}
+
+type StoredDoc = {
+  id: string;
+  kind: "quote" | "invoice";
+  business: "emoro" | "emporo";
+  job_id: string;
+  is_test: boolean;
+  shadow: boolean;
+  number: string | null;
+  revision: number | string;
+  status: string;
+  sections: unknown;
+  created_at: string | Date;
+};
+
+async function openRead(): Promise<Query | null> {
+  const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
+  if (platformDatabaseDecision(url) !== "check") return null;
+  const sql = neon(databaseConnectionString(url));
+  return async (text, params = []) => (await sql.query(text, params)) as never[];
+}
+
+/** Reads shadow rows. It does not write. */
+export async function listBillingShadow(env: object = process.env): Promise<{ docs: BillingDocRow[]; flagOn: boolean; note: string }> {
+  const flagOn = billingShadowEnabled(env);
+  try {
+    const query = await openRead();
+    if (!query) return { docs: [], flagOn, note: "The test database is not connected." };
+    const ready = await query<{ exists: boolean }>(`SELECT to_regclass('platform.billing_docs') IS NOT NULL AS exists`);
+    if (!ready[0]?.exists) return { docs: [], flagOn, note: "" };
+    const rows = await query<StoredDoc>(
+      `SELECT id::text, kind, business, job_id, is_test, shadow, number, revision, status, sections, created_at
+       FROM platform.billing_docs
+       ORDER BY created_at DESC
+       LIMIT 100`,
+    );
+    return {
+      flagOn,
+      note: "",
+      docs: rows.flatMap((row) => {
+        if (row.kind !== "quote" && row.kind !== "invoice") return [];
+        if (row.business !== "emoro" && row.business !== "emporo") return [];
+        return [{
+          id: row.id,
+          kind: row.kind,
+          business: row.business,
+          jobId: row.job_id,
+          isTest: row.is_test === true,
+          shadow: row.shadow === true,
+          number: row.number ?? "",
+          revision: Number(row.revision),
+          status: row.status,
+          sections: row.sections,
+          createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+        }];
+      }),
+    };
+  } catch {
+    return { docs: [], flagOn, note: "The test database is not connected." };
+  }
+}

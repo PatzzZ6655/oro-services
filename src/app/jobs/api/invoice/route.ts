@@ -7,6 +7,8 @@ import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
+import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
+import { runBillingTee } from "@/lib/platform/billing/tee";
 
 export const maxDuration = 60;
 
@@ -111,6 +113,41 @@ export async function POST(request: Request) {
       depositObjective: typeof input.depositObjective === "string" ? input.depositObjective : "",
       conditions: strings(input.conditions),
     });
+    if (result.body.ok && (result.body.status === "created" || result.body.status === "exists")) {
+      const created = result.body;
+      scheduleBillingTee(() => runBillingTee({
+        env: process.env,
+        job: {
+          title: typeof input.title === "string" ? input.title : "",
+          address: typeof input.address === "string" ? input.address : "",
+          phone: typeof input.phone === "string" ? input.phone : "",
+          isTest: created.isTest,
+        },
+        doc: {
+          kind: "invoice",
+          business,
+          jobId,
+          invoiceType: type,
+          sections: {
+            primaryObjective: typeof input.primaryObjective === "string" ? input.primaryObjective : "",
+            tasks: tasks(input.tasks),
+            recommendation: typeof input.recommendation === "string" ? input.recommendation : "",
+            notesMode: isNotesMode(input.notesMode) ? input.notesMode : "remove",
+            notesText: typeof input.notesText === "string" ? input.notesText : "",
+            qaBox: isQaChoice(input.qaBox) ? input.qaBox : "keep",
+            amountLayout: isAmountLayout(input.amountLayout) ? input.amountLayout : "combined",
+            labourLabel: typeof input.labourLabel === "string" ? input.labourLabel : "",
+            keepCallout: typeof input.keepCallout === "boolean" ? input.keepCallout : undefined,
+            variationDesc: typeof input.variationDesc === "string" ? input.variationDesc : "",
+            scopeArea: typeof input.scopeArea === "string" ? input.scopeArea : "",
+            depositObjective: typeof input.depositObjective === "string" ? input.depositObjective : "",
+            conditions: strings(input.conditions),
+          },
+          makeHookUsed: true,
+          note: created.invoiceNumber,
+        },
+      }));
+    }
     return jobsJson(result.body, result.status);
   }
   return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
