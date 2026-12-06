@@ -1,13 +1,14 @@
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { staffRole } from "@/lib/auth/session";
-import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, groupNamesFromPayload, groupsByName, mergePeople, planContactCleanup, type CleanupContact, type CleanupPerson, type CleanupReport, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
+import { cleanupMayApply, cleanupWrites, contactsFromPayload, groupNamesFromPayload, groupsByName, mergePeople, planContactCleanup, type CleanupContact, type CleanupPerson, type CleanupReport, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
+import { applySlice, runContactWrites } from "@/lib/platform/contacts/apply-run";
 import { oroLabelNames, ensureContactGroups } from "@/lib/platform/contacts/group-write";
 import { loadHistoryPeople } from "@/lib/platform/contacts/history";
 import { contactsClientId, contactsClientSecret } from "@/lib/platform/contacts/google-auth";
 import { loadContactsRefreshToken } from "@/lib/platform/contacts/connection";
 
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -66,7 +67,7 @@ function asPeople(value: unknown): CleanupPerson[] {
 export async function POST(request: Request): Promise<Response> {
   await connection();
   if (!(await allowed(request))) return json({ ok: false, message: "Not allowed." }, 401);
-  const body = (await request.json().catch(() => null)) as { apply?: unknown; confirm?: unknown; directory?: unknown; people?: unknown; history?: unknown; groups?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { apply?: unknown; confirm?: unknown; directory?: unknown; people?: unknown; history?: unknown; groups?: unknown; limit?: unknown; offset?: unknown } | null;
   const apply = cleanupMayApply({ apply: body?.apply, confirm: body?.confirm });
   const supplied = Array.isArray(body?.directory);
   let people = asPeople(body?.people);
@@ -81,9 +82,23 @@ export async function POST(request: Request): Promise<Response> {
   if (!loaded.ok) return json({ ok: false, dryRun: true, written: false, message: loaded.message }, 503);
   const report: CleanupReport = planContactCleanup({ directory: loaded.directory, people, groups: loaded.groups });
   const writes = cleanupWrites(report);
+  const window = applySlice(writes.length, body?.offset, body?.limit);
   if (!apply) return json({ ok: true, dryRun: true, written: false, writes: writes.length, people: people.length, history: historyNote, report });
-  const applied = await applyWrites(writes);
-  return json({ ok: applied.failed === 0, dryRun: false, written: applied.written > 0, writes: writes.length, failed: applied.failed, message: applied.reason, history: historyNote, report });
+  const applied = await applyWrites(writes, body?.offset, body?.limit);
+  return json({
+    ok: applied.failed === 0,
+    dryRun: false,
+    written: applied.written > 0,
+    writes: writes.length,
+    attempted: applied.attempted,
+    failed: applied.failed,
+    remaining: applied.remaining,
+    nextOffset: window.remaining > 0 ? 0 : applied.nextOffset,
+    message: applied.remaining > 0 ? `${applied.reason} ${applied.remaining} still planned. Call again without offset.` : applied.reason,
+    history: historyNote,
+    results: applied.results,
+    report,
+  });
 }
 
 function asGroups(value: unknown): Record<string, string> {
@@ -141,10 +156,10 @@ async function loadGoogleDirectory(): Promise<{ ok: true; directory: CleanupCont
   }
 }
 
-async function applyWrites(writes: CleanupWrite[]): Promise<{ written: number; failed: number; reason: string }> {
-  if (writes.length === 0) return { written: 0, failed: 0, reason: "Nothing to write." };
+async function applyWrites(writes: CleanupWrite[], offset: unknown, limit: unknown) {
+  if (writes.length === 0) return { written: 0, failed: 0, attempted: 0, remaining: 0, nextOffset: 0, results: [], reason: "Nothing to write." };
   const refresh = await loadContactsRefreshToken().catch(() => null);
-  if (!refresh) return { written: 0, failed: 0, reason: "Google Contacts is not connected. Nothing was written." };
+  if (!refresh) return { written: 0, failed: 0, attempted: 0, remaining: writes.length, nextOffset: 0, results: [], reason: "Google Contacts is not connected. Nothing was written." };
   const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -154,25 +169,9 @@ async function applyWrites(writes: CleanupWrite[]): Promise<{ written: number; f
   });
   const tokenJson = (await tokenResponse.json().catch(() => null)) as { access_token?: unknown } | null;
   const token = typeof tokenJson?.access_token === "string" ? tokenJson.access_token : "";
-  if (!token) return { written: 0, failed: 0, reason: "Google Contacts could not be opened. Nothing was written." };
+  if (!token) return { written: 0, failed: 0, attempted: 0, remaining: writes.length, nextOffset: 0, results: [], reason: "Google Contacts could not be opened. Nothing was written." };
   const groups = await ensureContactGroups(token, oroLabelNames, fetch).catch(() => ({} as Record<string, string>));
-  let written = 0;
-  let failed = 0;
-  for (const write of writes) {
-    if (!write.url.startsWith("https://people.googleapis.com/v1/")) {
-      failed += 1;
-      continue;
-    }
-    const body = assignPendingGroups(write.body, groups);
-    const response = await fetch(write.url, {
-      method: write.method,
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.ok) written += 1;
-    else failed += 1;
-  }
-  return { written, failed, reason: failed > 0 ? "Some Google writes were rejected." : "The confirmed cleanup was written." };
+  const applied = await runContactWrites({ writes, offset, limit, groups, token, fetchImpl: fetch });
+  const reason = applied.failed > 0 ? "Some Google writes were rejected." : "The confirmed cleanup was written.";
+  return { ...applied, reason };
 }
