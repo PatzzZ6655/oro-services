@@ -124,7 +124,7 @@ export async function runTenantUpsert(job: ContactJobInput, actor: string, fetch
   const directory = await listDirectory(token, fetchImpl);
   const plannedLive = planCreationContacts(prepared, directory);
   const changes = plannedLive.changes;
-  const groups = await ensureContactGroups(token, changes.map((change) => change.addLabel), fetchImpl);
+  const groups = await ensureContactGroups(token, changes.flatMap((change) => change.addLabels), fetchImpl);
   const counts = { create: 0, update: 0 };
   let failed = 0;
   for (const change of changes) {

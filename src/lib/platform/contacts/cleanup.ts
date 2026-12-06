@@ -1,5 +1,5 @@
 import { contactFamilyName, contactOrganization } from "@/lib/platform/contacts/plan";
-import { collapseRepeatedName, contactLabel, creationSkipReason, pmIdentity, pmJobTitle, samePartyName, stripParenNotes, testContactSkip, type SavePerson } from "@/lib/platform/contacts/creation-save";
+import { collapseRepeatedName, companyLabel, contactLabel, creationSkipReason, pmIdentity, pmJobTitle, samePartyName, stripParenNotes, testContactSkip, type SavePerson } from "@/lib/platform/contacts/creation-save";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
 
@@ -50,6 +50,8 @@ export type CleanupPerson = {
   agency?: string;
   description?: string;
   createdAt?: string;
+  /** Companies whose jobs this person is linked to. A person on both gets both. */
+  companies?: ("emoro" | "emporo")[];
 };
 
 export type HistoryJob = {
@@ -57,6 +59,8 @@ export type HistoryJob = {
   description?: string;
   createdAt?: string;
   agency?: string;
+  business?: "emoro" | "emporo";
+  companies?: ("emoro" | "emporo")[];
   tenants: { name: string; phone: string; email: string; role?: "tenant" | "owner" }[];
   pm?: { name: string; phone: string; email: string; agency?: string };
 };
@@ -96,6 +100,8 @@ export type CleanupReport = {
   unmatched: UnmatchedContact[];
   actions: CleanupAction[];
   skipped: { name: string; reason: string }[];
+  /** Contacts that will gain each company label. Existing labels are not removed. */
+  companyLabelCounts: { "Emoro Building": number; "Emporo Plumbing": number };
 };
 
 export function cleanupMayApply(input: { apply?: unknown; confirm?: unknown }): boolean {
@@ -276,6 +282,28 @@ export function membershipBody(existingIds: readonly string[], label: string | r
   return ids.map((resourceName) => ({ contactGroupMembership: { contactGroupResourceName: resourceName } }));
 }
 
+function companyLabelsForContact(contact: CleanupContact, people: readonly CleanupPerson[]): string[] {
+  const labels: string[] = [];
+  for (const person of people) {
+    if (!matchPeople(contact, [person])) continue;
+    for (const label of companyLabelsFor(person)) {
+      if (!labels.includes(label)) labels.push(label);
+    }
+  }
+  return labels;
+}
+
+function countCompanyLabels(actions: readonly CleanupAction[]): { "Emoro Building": number; "Emporo Plumbing": number } {
+  const counts = { "Emoro Building": 0, "Emporo Plumbing": 0 };
+  for (const action of actions) {
+    if (action.action === "delete") continue;
+    for (const name of [companyLabel.emoro, companyLabel.emporo] as const) {
+      if (action.after.labels.includes(name) && !action.before.labels.includes(name)) counts[name] += 1;
+    }
+  }
+  return counts;
+}
+
 function matchPeople(person: CleanupContact, known: readonly CleanupPerson[]): CleanupPerson | undefined {
   const dials = person.phones.map(phoneKey).filter(Boolean);
   if (dials.length > 0) {
@@ -304,7 +332,7 @@ function withLabels(labels: readonly string[], add: readonly string[]): string[]
 }
 
 export type HistoryRecords = {
-  jobs: readonly { notionId: string; description: string; address: string; propertyId: string; customerId: string; createdAt: string; contactIds: string[] }[];
+  jobs: readonly { notionId: string; description: string; address: string; propertyId: string; customerId: string; createdAt: string; contactIds: string[]; business?: string }[];
   contacts: readonly { notionId: string; name: string; phone: string; email: string; role: string; jobIds: string[] }[];
   customers: readonly { notionId: string; name: string; phone: string; email: string }[];
   properties: readonly { notionId: string; address: string }[];
@@ -326,10 +354,12 @@ export function historyFromRecords(input: HistoryRecords): HistoryJob[] {
       return [{ name: contact.name, phone: contact.phone, email: contact.email, role: contact.role as "tenant" | "owner" }];
     });
     const customer = customers.get(job.customerId);
+    const business = job.business === "emoro" || job.business === "emporo" ? job.business : undefined;
     return {
       address: job.address || properties.get(job.propertyId) || "",
       description: job.description,
       createdAt: job.createdAt,
+      business,
       tenants,
       pm: customer ? { name: customer.name, phone: customer.phone, email: customer.email, agency: customer.name } : undefined,
     };
@@ -337,16 +367,46 @@ export function historyFromRecords(input: HistoryRecords): HistoryJob[] {
 }
 
 /** Turn every past job into tenants, owners, and property managers. No date cutoff and no length cap. */
+function jobCompanies(job: HistoryJob): ("emoro" | "emporo")[] {
+  const names = [...(job.companies ?? [])];
+  if ((job.business === "emoro" || job.business === "emporo") && !names.includes(job.business)) names.push(job.business);
+  return names;
+}
+
+function unionCompanies(current: readonly ("emoro" | "emporo")[] | undefined, extra: readonly ("emoro" | "emporo")[] | undefined): ("emoro" | "emporo")[] {
+  const names = [...(current ?? [])];
+  for (const company of extra ?? []) {
+    if (!names.includes(company)) names.push(company);
+  }
+  return names;
+}
+
+export function companyLabelsFor(person: Pick<CleanupPerson, "companies">): string[] {
+  const labels: string[] = [];
+  for (const company of person.companies ?? []) {
+    const label = company === "emporo" ? companyLabel.emporo : company === "emoro" ? companyLabel.emoro : "";
+    if (label && !labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
+
 export function peopleFromHistory(jobs: readonly HistoryJob[]): CleanupPerson[] {
   const people: CleanupPerson[] = [];
-  const seen = new Set<string>();
+  const byKey = new Map<string, CleanupPerson>();
   function add(person: CleanupPerson) {
     const key = phoneKey(person.phone) || emailKey(person.email) || `${person.role}:${stripTenantSuffix(person.name).toLowerCase()}:${person.address.toLowerCase()}`;
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    people.push({ ...person, name: stripTenantSuffix(person.name) });
+    if (!key) return;
+    const found = byKey.get(key);
+    if (found) {
+      found.companies = unionCompanies(found.companies, person.companies);
+      return;
+    }
+    const saved = { ...person, name: stripTenantSuffix(person.name), companies: unionCompanies(person.companies, []) };
+    byKey.set(key, saved);
+    people.push(saved);
   }
   for (const job of jobs) {
+    const companies = jobCompanies(job);
     for (const tenant of job.tenants) {
       const role = tenant.role === "owner" ? "owner" : "tenant";
       add({
@@ -357,6 +417,7 @@ export function peopleFromHistory(jobs: readonly HistoryJob[]): CleanupPerson[] 
         address: job.address,
         description: job.description ?? "",
         createdAt: job.createdAt ?? "",
+        companies,
       });
     }
     if (job.pm && (job.pm.name.trim() || job.pm.phone.trim() || job.pm.email.trim())) {
@@ -369,6 +430,7 @@ export function peopleFromHistory(jobs: readonly HistoryJob[]): CleanupPerson[] 
         agency: job.pm.agency || job.agency || "",
         description: job.description ?? "",
         createdAt: job.createdAt ?? "",
+        companies,
       });
     }
   }
@@ -381,6 +443,7 @@ export function mergePeople(...lists: readonly (readonly CleanupPerson[])[]): Cl
     description: person.description,
     createdAt: person.createdAt,
     agency: person.agency,
+    companies: person.companies,
     tenants: person.role === "pm" ? [] : [{ name: person.name, phone: person.phone, email: person.email, role: person.role }],
     pm: person.role === "pm" ? { name: person.name, phone: person.phone, email: person.email, agency: person.agency } : undefined,
   })));
@@ -482,24 +545,45 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const phones = writtenPhones([...janes.flatMap((item) => item.phones), janePhone]);
     const emails = [...new Set([...janes.flatMap((item) => item.emails), janeEmail].map((email) => emailKey(email)).filter(Boolean))];
     const label = contactLabel.pm;
-    const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
+    const companyWanted = companyLabelsForContact(keeper, input.people);
+    const labels = [label, ...companyWanted];
+    const memberships = membershipBody(keeper.groupIds ?? [], labels, groups);
     const extras = janes.filter((item) => item.resourceName !== keeper.resourceName);
     const merged = mergePlan(extras, keeper.resourceName, input.people);
     const nameReady = tidy(stripParenNotes(keeper.givenName)).toLowerCase() === "jane" && tidy(stripParenNotes(keeper.familyName)).toLowerCase() === "gao";
     const orgReady = tidy(keeper.organization) === janeAgency && tidy(keeper.organizationTitle ?? "") === pmJobTitle;
     const phoneReady = writtenPhones(keeper.phones).includes(janePhone);
     const emailReady = !janeEmail || keeper.emails.some((email) => emailKey(email) === janeEmail);
-    if (!(extras.length === 0 && nameReady && hasLabel(keeper, label, groups) && orgReady && phoneReady && emailReady)) {
+    const missingCompany = companyWanted.filter((name) => !hasLabel(keeper, name, groups));
+    const roleReady = extras.length === 0 && nameReady && hasLabel(keeper, label, groups) && orgReady && phoneReady && emailReady;
+    if (roleReady && missingCompany.length === 0) {
+      // Jane is already saved. A missing company label is added below; nothing else is rewritten.
+    } else if (roleReady) {
+      actions.push({
+        action: "label",
+        resourceName: keeper.resourceName,
+        displayName: displayOf(keeper),
+        detail: missingCompany.join(", "),
+        phones: keeper.phones,
+        before: shape(keeper),
+        after: { givenName: keeper.givenName, familyName: keeper.familyName, labels: withLabels(keeper.labels, missingCompany) },
+        request: {
+          method: "PATCH",
+          url: `https://people.googleapis.com/v1/${keeper.resourceName.replace(/^\/+/, "")}:updateContact?updatePersonFields=memberships`,
+          body: { memberships: membershipBody(keeper.groupIds ?? [], missingCompany, groups) },
+        },
+      });
+    } else {
     actions.push({
       action: extras.length > 0 ? "merge" : "reformat",
       resourceName: keeper.resourceName,
       displayName: displayOf(keeper),
-      detail: extras.length > 0 ? merged.detail : `${label}`,
+      detail: extras.length > 0 ? merged.detail : [label, ...missingCompany].join(", "),
       extraResourceNames: merged.extraResourceNames,
       deleteResourceName: merged.deleteResourceName,
       phones: keeper.phones,
       before: shape(keeper),
-      after: { givenName: "Jane", familyName: "Gao", labels: withLabel(keeper.labels, label) },
+      after: { givenName: "Jane", familyName: "Gao", labels: withLabels(keeper.labels, labels) },
       request: {
         method: "PATCH",
         url: `https://people.googleapis.com/v1/${keeper.resourceName.replace(/^\/+/, "")}:updateContact?updatePersonFields=names,organizations,phoneNumbers,emailAddresses,memberships`,
@@ -541,7 +625,8 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const keeper = list.find((item) => item.emails.some((email) => emailKey(email))) ?? list[0]!;
     const phonesForRole = [...keeper.phones, ...list.flatMap((item) => item.phones), known.phone];
     const roleName = `${known.name} ${keeper.givenName} ${keeper.familyName} ${keeper.displayName}`;
-    const labels = labelsFor(known.role, `${known.name} ${roleName}`, `${known.address} ${roleName}`, phonesForRole);
+    const skipCompany = testContactSkip({ name: `${known.name} ${keeper.givenName} ${keeper.familyName}`, address: `${known.address} ${keeper.familyName}`, organization: known.description, phone: known.phone || keeper.phones[0] });
+    const labels = [...labelsFor(known.role, `${known.name} ${roleName}`, `${known.address} ${roleName}`, phonesForRole), ...(skipCompany ? [] : companyLabelsFor(known))];
     const pm = known.role === "pm" && labels.includes(contactLabel.pm) && !labels.includes(contactLabel.trade);
     const collapsed = tenantGivenName(known.name);
     const identity = pm ? pmIdentity(collapsed, known.agency ?? "") : null;
@@ -568,6 +653,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       labels: withLabels(keeper.labels, labels),
     };
     const resource = keeper.resourceName.replace(/^\/+/, "");
+    const addedLabels = labels.filter((label) => !hasLabel(keeper, label, groups));
     const action = extras.length > 0 ? "merge" : nameChanged ? "reformat" : "label";
     const fields = [
       writeNames ? "names" : "",
@@ -589,7 +675,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       action,
       resourceName: keeper.resourceName,
       displayName: extras[0] ? displayOf(extras[0]) : displayOf(keeper),
-      detail: extras.length > 0 ? mergePlan(extras, keeper.resourceName, input.people).detail : action === "label" ? labels.join(", ") : `${givenName} / ${familyName} / ${organization}`,
+      detail: extras.length > 0 ? mergePlan(extras, keeper.resourceName, input.people).detail : action === "label" ? addedLabels.join(", ") : `${givenName} / ${familyName} / ${organization}${addedLabels.some((label) => label === companyLabel.emoro || label === companyLabel.emporo) ? ` ${addedLabels.filter((label) => label === companyLabel.emoro || label === companyLabel.emporo).join(", ")}` : ""}`,
       extraResourceNames: extras.map((item) => item.resourceName),
       deleteResourceName: mergePlan(extras, keeper.resourceName, input.people).deleteResourceName,
       phones,
@@ -621,7 +707,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const already = input.directory.some((item) => !isBlankContact(item) && !isAddressListed(item, input.people) && matchPeople(item, [person]));
     if (already) continue;
     const collapsed = tenantGivenName(person.name);
-    const labels = labelsFor(person.role, person.name, person.address, [person.phone]);
+    const labels = [...labelsFor(person.role, person.name, person.address, [person.phone]), ...companyLabelsFor(person)];
     const pm = person.role === "pm" && labels.includes(contactLabel.pm) && !labels.includes(contactLabel.trade);
     const identity = pm ? pmIdentity(collapsed, person.agency ?? "") : null;
     const givenName = identity ? identity.givenName : collapsed;
@@ -653,7 +739,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
       },
     });
   }
-  return { excluded, excludedByAddress, untouched, unmatched, actions, skipped };
+  return { excluded, excludedByAddress, untouched, unmatched, actions, skipped, companyLabelCounts: countCompanyLabels(actions) };
 }
 
 export function contactsFromPayload(payload: { connections?: unknown[] }, groupNames: Record<string, string> = {}): CleanupContact[] {

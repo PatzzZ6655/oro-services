@@ -47,7 +47,8 @@ async function loadPlatform(): Promise<CleanupPerson[]> {
             COALESCE(c.role, '') AS contact_role,
             COALESCE(cust.name, '') AS pm_name,
             COALESCE(cust.phone, '') AS pm_phone,
-            COALESCE(cust.email, '') AS pm_email
+            COALESCE(cust.email, '') AS pm_email,
+            COALESCE(j.business, '') AS business
      FROM platform.jobs j
      LEFT JOIN platform.properties p ON p.notion_id = j.property_id
      LEFT JOIN platform.job_contacts jc ON jc.job_id = j.notion_id
@@ -64,14 +65,17 @@ async function loadPlatform(): Promise<CleanupPerson[]> {
     pm_name: string;
     pm_phone: string;
     pm_email: string;
+    business: string;
   }[];
   const jobs = new Map<string, HistoryJob>();
   for (const row of rows) {
-    const key = `${row.address}|${row.created_at}|${row.pm_email}|${row.description}`;
+    const business = row.business === "emoro" || row.business === "emporo" ? row.business : undefined;
+    const key = `${business ?? ""}|${row.address}|${row.created_at}|${row.pm_email}|${row.description}`;
     const job = jobs.get(key) ?? {
       address: row.address,
       description: row.description,
       createdAt: row.created_at,
+      business,
       tenants: [],
       pm: row.pm_name || row.pm_phone || row.pm_email ? { name: row.pm_name, phone: row.pm_phone, email: row.pm_email, agency: row.pm_name } : undefined,
     };

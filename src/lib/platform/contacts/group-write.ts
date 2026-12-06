@@ -1,6 +1,6 @@
 import "server-only";
 
-import { contactLabel } from "@/lib/platform/contacts/creation-save";
+import { companyLabel, contactLabel } from "@/lib/platform/contacts/creation-save";
 
 const groupList = "https://people.googleapis.com/v1/contactGroups?pageSize=200";
 const groupCreate = "https://people.googleapis.com/v1/contactGroups";
@@ -52,4 +52,4 @@ export async function ensureContactGroups(token: string, names: readonly string[
   return found;
 }
 
-export const oroLabelNames = [contactLabel.tenant, contactLabel.pm, contactLabel.owner, contactLabel.trade];
+export const oroLabelNames = [contactLabel.tenant, contactLabel.pm, contactLabel.owner, contactLabel.trade, companyLabel.emoro, companyLabel.emporo];
