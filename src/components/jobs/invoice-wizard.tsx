@@ -233,7 +233,7 @@ export function InvoiceWizard({
     setBusy("Opening the job");
     setError("");
     try {
-      const context = await postJobs<ContextBody>("/jobs/api/invoice", { mode: "invoiceContext", business, type: form.invoiceType, jobId });
+      const context = await postJobs<ContextBody>("/jobs/api/invoice", { mode: "invoiceContext", business, type: form.invoiceType, jobId, title: clientName, address });
       const existing = context.existingInvoice?.number
         ? `An invoice is already on this job: ${context.existingInvoice.number}${context.existingInvoice.status ? ` (${context.existingInvoice.status})` : ""}.${context.reuseExistingPage ? " Generating again reuses that page." : ""}`
         : "";
@@ -304,6 +304,8 @@ export function InvoiceWizard({
       business,
       type: form.invoiceType,
       jobId,
+      title: clientName,
+      address,
       invoiceNumber: form.invoiceNumber,
       primaryObjective: form.primaryObjective,
       tasks: form.tasks,

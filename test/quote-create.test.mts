@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { invoiceNumberForJob, isRealDocumentNumber } from "@/lib/jobs-app/invoice";
 import { emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests } from "@/lib/jobs-app/quote-doc";
 import {
   chooseQuotePage,
@@ -8,6 +9,7 @@ import {
   isIssuedQuoteId,
   melbourneDate,
   nextQuoteId,
+  quoteIdForCreate,
   planQuoteCreate,
   quoteCreateEnabled,
   quoteDocPollDelaysMs,
@@ -25,6 +27,19 @@ test("quote numbers follow EMB_Q and EMP_Q, and valid until is 14 days after the
   assert.equal(nextQuoteId(["EMB_Q_0062", "EMB_QW_0004", "Jane_34 Darwin Rd"], "emoro"), "EMB_Q_0063");
   assert.equal(nextQuoteId(["EMP_Q_0053"], "emporo"), "EMP_Q_0054");
   assert.equal(nextQuoteId([], "emporo"), "EMP_Q_0001");
+  assert.equal(quoteIdForCreate({ testJob: true, action: "create", existingQuoteId: "", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S001" }), "TEST_Q_S001");
+  assert.equal(quoteIdForCreate({ testJob: true, action: "reuse", existingQuoteId: "EMB_Q_0064", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S002" }), "EMB_Q_0064");
+  assert.equal(quoteIdForCreate({ testJob: true, action: "reuse", existingQuoteId: "Kitchen tap", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S003" }), "TEST_Q_S003");
+  assert.equal(quoteIdForCreate({ testJob: false, action: "create", existingQuoteId: "", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S001" }), "EMB_Q_0065");
+  assert.equal(/^(EMB_Q_|EMP_Q_)\d+$/.test("TEST_Q_S001"), false);
+  assert.equal(isRealDocumentNumber("EMB_INV_0170"), true);
+  assert.equal(isRealDocumentNumber("EMP_CN_0001"), true);
+  assert.equal(isRealDocumentNumber("EMB_I_0004"), true);
+  assert.equal(isRealDocumentNumber("TEST_INV_S001"), false);
+  assert.equal(isRealDocumentNumber("TEST_CN_S001"), false);
+  assert.equal(invoiceNumberForJob({ testJob: true, requested: "EMB_INV_0170", shadowNumber: "TEST_INV_S001" }), "TEST_INV_S001");
+  assert.equal(invoiceNumberForJob({ testJob: true, requested: "TEST_CN_S002", shadowNumber: "TEST_CN_S009" }), "TEST_CN_S002");
+  assert.equal(invoiceNumberForJob({ testJob: false, requested: "EMB_INV_0170", shadowNumber: "TEST_INV_S001" }), "EMB_INV_0170");
   assert.equal(isIssuedQuoteId("EMB_Q_0062", "emoro"), true);
   assert.equal(isIssuedQuoteId("EMB_QW_0004", "emoro"), false);
   assert.equal(isIssuedQuoteId("Kitchen leak", "emoro"), false);

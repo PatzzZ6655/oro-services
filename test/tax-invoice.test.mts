@@ -121,6 +121,20 @@ test("compare reads the doc, treats an empty amount as missing, and keeps data e
   assert.equal(compareTaxInvoice({ ...source, invoiceId: "EMB_INV_0159", kind: "stage2", issueDate: "2026-11-15", amountExGst: "", customerName: "", address: "" }, stage, { due: "historical" }).match, true);
 });
 
+test("a TEST job does not move the real invoice or credit counter", () => {
+  const issued = issueInvoice(emptyLedger(), { business: "emoro", jobId: "test-job", amount: "10.00", ...who, why: "Test", testJob: true });
+  assert.equal(issued.ok, true);
+  if (!issued.ok) return;
+  assert.equal(issued.number, "TEST_INV_S001");
+  assert.equal(issued.ledger.next.emoro.invoice, 170);
+  assert.equal(issued.ledger.next.emoro.credit, 1);
+  const credited = creditPaid(issued.ledger, { number: issued.number, jobId: "test-job", business: "emoro", replacementAmount: "9.00", reason: "Wrong", who: "Pat", when: "2026-11-30T02:00:00.000Z", basReported: true, testJob: true });
+  assert.equal(credited?.credit, "TEST_CN_S001");
+  assert.equal(credited?.replacement, "TEST_INV_S002");
+  assert.equal(credited?.ledger.next.emoro.invoice, 170);
+  assert.equal(credited?.ledger.next.emoro.credit, 1);
+});
+
 test("each company has its own counter, a job keeps one base, and a used number is refused", () => {
   assert.deepEqual(sequenceSeeds, { emoro: 170, emporo: 138 });
   assert.match(creditNumberPending, /EMB_CN_0001/);

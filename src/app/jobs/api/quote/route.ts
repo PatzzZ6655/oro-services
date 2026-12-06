@@ -11,6 +11,7 @@ import {
   listQuoteIds,
   melbourneDate,
   nextQuoteId,
+  quoteIdForCreate,
   notionPageUrl,
   planQuoteCreate,
   quoteCreateEnabled,
@@ -35,7 +36,7 @@ import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, rep
 import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, allocateShadowNumber, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -530,15 +531,29 @@ export async function POST(request: Request) {
       const quoteAddress = job.address || address;
       const addressee = quoteAddressee({ agency: job.customerName, tenant: customer, address: quoteAddress });
       const previousIssueDate = choice.action === "fill" ? choice.page.issueDate : "";
+      const testJob = isBillingTestJob({ title, address: quoteAddress });
+      const existingQuoteId = choice.action === "create" ? "" : choice.page.quoteId;
+      const needsNewNumber = choice.action === "create" || (choice.action === "reuse" && !isIssuedQuoteId(existingQuoteId, business) && !/^TEST_Q_S\d+$/.test(existingQuoteId.trim()));
+      let realNext = "";
+      let shadowNumber = "";
+      if (needsNewNumber && testJob) {
+        const opened = await openBillingQuery();
+        shadowNumber = (opened ? await allocateShadowNumber(opened.query, "quote") : null) ?? "TEST quote";
+      } else if (needsNewNumber) {
+        realNext = nextQuoteId(await listQuoteIds(business, fetch), business);
+      }
       if (choice.action === "fill" || choice.action === "reuse") {
         pageId = choice.page.pageId;
-        quoteId = choice.action === "reuse" && !isIssuedQuoteId(choice.page.quoteId, business)
-          ? nextQuoteId(await listQuoteIds(business, fetch), business)
-          : choice.page.quoteId;
         docId = choice.page.docId;
-      } else {
-        quoteId = nextQuoteId(await listQuoteIds(business, fetch), business);
       }
+      quoteId = quoteIdForCreate({
+        testJob,
+        action: choice.action,
+        existingQuoteId,
+        business,
+        realNext,
+        shadowNumber,
+      });
       const fields = {
         business,
         jobPageId: jobId,

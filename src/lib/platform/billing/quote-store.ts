@@ -95,6 +95,27 @@ export async function acceptFromBricks(input: { env: object; job: BillingJob; jo
   });
 }
 
+/** The next shadow number. This does not read EMB_Q_, EMP_Q_, EMB_INV_, or EMP_INV_. */
+export async function allocateShadowNumber(query: Query, kind: "quote" | "invoice" | "credit"): Promise<string | null> {
+  const key = kind === "quote" ? "quote" : kind === "credit" ? "credit" : "inv";
+  const prefix = kind === "quote" ? "TEST_Q_S" : kind === "credit" ? "TEST_CN_S" : "TEST_INV_S";
+  try {
+    await query(
+      `INSERT INTO platform.billing_sequences_shadow (key, next) VALUES ($1, 1) ON CONFLICT (key) DO UPDATE SET next = platform.billing_sequences_shadow.next`,
+      [key],
+    );
+    const allocated = await query<{ allocated: number | string }>(
+      `UPDATE platform.billing_sequences_shadow SET next = next + 1 WHERE key = $1 RETURNING next - 1 AS allocated`,
+      [key],
+    );
+    const value = Number(allocated[0]?.allocated);
+    if (!Number.isFinite(value)) return null;
+    return `${prefix}${String(value).padStart(3, "0")}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Marks the latest shadow quote sent and fills a blank TEST_Q_S number. Notion and the real counter are not touched. */
 export async function markShadowQuoteSent(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ updated: boolean; number: string; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { updated: false, number: "", reason: "off" };
@@ -108,15 +129,9 @@ export async function markShadowQuoteSent(input: { env: object; job: BillingJob;
     if (!row?.id) return { updated: false, number: "", reason: "no quote" };
     let number = (row.number ?? "").trim();
     if (!number) {
-      await input.query(
-        `INSERT INTO platform.billing_sequences_shadow (key, next) VALUES ('quote', 1) ON CONFLICT (key) DO UPDATE SET next = platform.billing_sequences_shadow.next`,
-      );
-      const allocated = await input.query<{ allocated: number | string }>(
-        `UPDATE platform.billing_sequences_shadow SET next = next + 1 WHERE key = 'quote' RETURNING next - 1 AS allocated`,
-      );
-      const value = Number(allocated[0]?.allocated);
-      if (!Number.isFinite(value)) return { updated: false, number: "", reason: "no sequence" };
-      number = `TEST_Q_S${String(value).padStart(3, "0")}`;
+      const allocated = await allocateShadowNumber(input.query, "quote");
+      if (!allocated) return { updated: false, number: "", reason: "no sequence" };
+      number = allocated;
     }
     await input.query(
       `UPDATE platform.billing_docs SET status = 'sent', number = $2 WHERE id = $1::uuid`,

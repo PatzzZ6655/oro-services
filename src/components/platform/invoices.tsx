@@ -111,6 +111,7 @@ export function InvoiceShadowScreen({ jobs, compare, databaseNote, reviews = [] 
       reminderSent: false,
       basReported: bas,
       issueDate: draft.issueDate,
+      testJob: /^TEST\b/i.test(place.trim()) || /^TEST_/i.test(draft.number),
     });
     setLedger(edited.ledger);
     const nextNumber = edited.plan.replacementNumber || draft.number;
