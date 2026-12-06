@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { creationSkipReason, creationWriteRequest, planCreationContacts, pmIdentity, testContactSkip } from "@/lib/platform/contacts/creation-save";
-import { contactOrganization } from "@/lib/platform/contacts/plan";
+import { contactFamilyName, contactOrganization } from "@/lib/platform/contacts/plan";
 import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, historyFromRecords, isExcludedContact, isNamedTestContact, membershipBody, peopleFromHistory, planContactCleanup, type CleanupContact, type CleanupPerson } from "@/lib/platform/contacts/cleanup";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
 import type { DirectoryPerson } from "@/lib/platform/contacts/upsert";
@@ -513,4 +513,106 @@ test("Jane is left alone once her card already matches, and the primary organisa
   });
   assert.equal(parsed[0]?.organization, "Barry Plant Eastern Group");
   assert.equal(parsed[0]?.organizationTitle, "Property Manager");
+});
+
+test("company labels are added for Emoro, Emporo, and both, and a TEST contact is skipped", () => {
+  const address = "8 Hill St, Melbourne";
+  const family = contactFamilyName(address);
+  const card = (resourceName: string, phone: string): CleanupContact => ({
+    resourceName,
+    displayName: "Sam",
+    givenName: "Sam",
+    familyName: family,
+    organization: "New tap",
+    phones: [phone],
+    emails: [],
+    labels: ["ORO Tenants"],
+  });
+  const emoro = planContactCleanup({
+    directory: [card("people/emoro", "+61400333444")],
+    people: peopleFromHistory([{ address, business: "emoro", description: "New tap", tenants: [{ name: "Sam", phone: "0400333444", email: "", role: "tenant" }] }]),
+  });
+  const emoroLabel = emoro.actions.find((action) => action.resourceName === "people/emoro");
+  assert.equal(emoroLabel?.action, "label");
+  assert.equal(emoroLabel?.detail.includes("Emoro Building"), true);
+  assert.equal(emoroLabel?.detail.includes("Emporo Plumbing"), false);
+  assert.equal(emoro.actions.some((action) => action.action === "delete" || action.action === "merge"), false);
+  assert.deepEqual(emoro.companyLabelCounts, { "Emoro Building": 1, "Emporo Plumbing": 0 });
+
+  const emporo = planContactCleanup({
+    directory: [card("people/emporo", "+61400444555")],
+    people: peopleFromHistory([{ address, business: "emporo", description: "New tap", tenants: [{ name: "Sam", phone: "0400444555", email: "", role: "tenant" }] }]),
+  });
+  const emporoLabel = emporo.actions.find((action) => action.resourceName === "people/emporo");
+  assert.equal(emporoLabel?.action, "label");
+  assert.equal(emporoLabel?.detail, "Emporo Plumbing");
+  assert.deepEqual(emporo.companyLabelCounts, { "Emoro Building": 0, "Emporo Plumbing": 1 });
+
+  const bothPeople = peopleFromHistory([
+    { address, business: "emoro", description: "New tap", tenants: [{ name: "Sam", phone: "0400555666", email: "", role: "tenant" }] },
+    { address: "9 Other St, Richmond", business: "emporo", description: "Blocked drain", tenants: [{ name: "Sam", phone: "0400555666", email: "", role: "tenant" }] },
+  ]);
+  assert.deepEqual(bothPeople[0]?.companies, ["emoro", "emporo"]);
+  const both = planContactCleanup({
+    directory: [card("people/both", "+61400555666")],
+    people: bothPeople,
+    groups: { "Emoro Building": "contactGroups/emoro", "Emporo Plumbing": "contactGroups/emporo" },
+  });
+  const bothLabel = both.actions.find((action) => action.resourceName === "people/both");
+  assert.equal(bothLabel?.action, "label");
+  assert.equal(bothLabel?.detail.includes("Emoro Building"), true);
+  assert.equal(bothLabel?.detail.includes("Emporo Plumbing"), true);
+  assert.equal(both.actions.some((action) => action.action === "merge" || action.action === "delete"), false);
+  assert.deepEqual(both.companyLabelCounts, { "Emoro Building": 1, "Emporo Plumbing": 1 });
+  const bothIds = ((bothLabel?.request?.body as { memberships?: { contactGroupMembership: { contactGroupResourceName: string } }[] }).memberships ?? []).map((row) => row.contactGroupMembership.contactGroupResourceName);
+  assert.equal(bothIds.includes("contactGroups/emoro"), true);
+  assert.equal(bothIds.includes("contactGroups/emporo"), true);
+
+  const testPeople = peopleFromHistory([{
+    address: "TEST 1 Test Street, Testville",
+    business: "emoro",
+    description: "TEST ONLY. do not save",
+    createdAt: "2026-11-24",
+    tenants: [{ name: "TEST Lumi Contact", phone: "0430016655", email: "", role: "tenant" }],
+  }]);
+  const testCard: CleanupContact = {
+    resourceName: "people/lumi-test",
+    displayName: "TEST Lumi Contact",
+    givenName: "TEST Lumi Contact",
+    familyName: "TEST 1 Test Street, Testville",
+    organization: "TEST ONLY. do not save",
+    phones: ["+61430016655"],
+    emails: [],
+    labels: ["ORO Tenants"],
+  };
+  const skipped = planContactCleanup({ directory: [testCard], people: testPeople });
+  assert.equal(skipped.companyLabelCounts["Emoro Building"], 0);
+  assert.equal(skipped.companyLabelCounts["Emporo Plumbing"], 0);
+  assert.equal(skipped.actions.some((action) => action.detail.includes("Emoro Building") || action.detail.includes("Emporo Plumbing")), false);
+});
+
+test("autosave adds the company label and keeps labels the contact already has", () => {
+  const emporoJob = { ...job, business: "emporo" as const, pmName: "", pmPhone: "", pmEmail: "" };
+  const created = planCreationContacts(emporoJob, []);
+  assert.deepEqual(created.changes.find((row) => row.role === "tenant")?.addLabels, ["ORO Tenants", "Emporo Plumbing"]);
+  const existing = person({
+    resourceName: "people/elizabeth",
+    givenName: "Elizabeth Lowther",
+    familyName: "14 Burnt St, Nunawading",
+    organization: "Dripping kitchen tap",
+    phones: ["+61400111222"],
+    emails: ["elizabeth@example.com"],
+    memberships: ["contactGroups/emporo", "contactGroups/old"],
+  });
+  const updated = planCreationContacts({ ...job, pmName: "", pmPhone: "", pmEmail: "" }, [existing]);
+  const change = updated.changes.find((row) => row.resourceName === "people/elizabeth");
+  assert.deepEqual(change?.addLabels, ["ORO Tenants", "Emoro Building"]);
+  assert.deepEqual(change?.existingGroupIds, ["contactGroups/emporo", "contactGroups/old"]);
+  const written = creationWriteRequest(change!, {
+    "ORO Tenants": "contactGroups/tenants",
+    "Emoro Building": "contactGroups/emoro",
+    "Emporo Plumbing": "contactGroups/emporo",
+  });
+  const ids = ((written.body.memberships as { contactGroupMembership: { contactGroupResourceName: string } }[]) ?? []).map((row) => row.contactGroupMembership.contactGroupResourceName);
+  assert.deepEqual(ids, ["contactGroups/emporo", "contactGroups/old", "contactGroups/tenants", "contactGroups/emoro"]);
 });

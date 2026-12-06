@@ -10,6 +10,15 @@ export const contactLabel = {
   trade: "ORO Trades & Suppliers",
 } as const;
 
+export const companyLabel = {
+  emoro: "Emoro Building",
+  emporo: "Emporo Plumbing",
+} as const;
+
+export function companyLabelFor(business: string): string {
+  return business === "emporo" ? companyLabel.emporo : companyLabel.emoro;
+}
+
 const testDial = "+61430016655";
 
 export type SavePerson = {
@@ -33,6 +42,8 @@ export type CreationChange = {
   phones: string[];
   emails: string[];
   addLabel: string;
+  /** Role label plus the company label. Existing contact groups are kept. */
+  addLabels: string[];
   existingGroupIds: string[];
   jobId: string;
 };
@@ -210,6 +221,7 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
       phones: merged(existing?.phones ?? [], person.phone, phoneKey),
       emails: merged(existing?.emails ?? [], person.email, emailKey),
       addLabel: labelFor(person.role),
+      addLabels: [labelFor(person.role), companyLabelFor(job.business)],
       existingGroupIds: existing?.memberships ?? [],
       jobId: job.id,
     });
@@ -222,11 +234,13 @@ export function creationWriteRequest(change: CreationChange, groups: Record<stri
   const organizations = [{ name: change.organization, ...(change.jobTitle ? { title: change.jobTitle } : {}) }];
   const phoneNumbers = change.phones.filter((value) => phoneKey(value)).map((value) => ({ value: phoneKey(value) }));
   const emailAddresses = change.emails.map((value) => ({ value }));
-  const groupId = groups[change.addLabel] ?? "";
-  const memberships = [
-    ...change.existingGroupIds.map((id) => ({ contactGroupMembership: { contactGroupResourceName: id } })),
-    ...(groupId ? [{ contactGroupMembership: { contactGroupResourceName: groupId } }] : []),
-  ];
+  const wanted = change.addLabels.length > 0 ? change.addLabels : [change.addLabel];
+  const ids = [...change.existingGroupIds];
+  for (const name of wanted) {
+    const id = groups[name] ?? "";
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  const memberships = ids.map((id) => ({ contactGroupMembership: { contactGroupResourceName: id } }));
   const body: Record<string, unknown> = { names, organizations };
   if (phoneNumbers.length > 0) body.phoneNumbers = phoneNumbers;
   if (emailAddresses.length > 0) body.emailAddresses = emailAddresses;
