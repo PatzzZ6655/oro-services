@@ -199,8 +199,8 @@ export function quotePdfTextReady(text: string, amountEx: string): string[] {
   return [...new Set(problems)];
 }
 
-/** Reads the quote document text. It does not export or render a PDF. */
-export async function readQuoteDocText(docId: string, fetchImpl: typeof fetch, token: string): Promise<string> {
+/** Reads the quote document text and title. It does not export or render a PDF. */
+export async function readQuoteDocText(docId: string, fetchImpl: typeof fetch, token: string): Promise<{ title: string; text: string }> {
   const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
   if (!read.bytes.length || read.status !== 200) {
     logExport("docs", read);
@@ -213,7 +213,8 @@ export async function readQuoteDocText(docId: string, fetchImpl: typeof fetch, t
     logExport("docs", read);
     throw new Error("The quote document could not be read.");
   }
-  return quoteDocumentLines(doc).join("\n");
+  const title = doc && typeof doc === "object" && typeof (doc as { title?: unknown }).title === "string" ? (doc as { title: string }).title : "";
+  return { title, text: quoteDocumentLines(doc).join("\n") };
 }
 
 export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string, amountEx = "", optionB = ""): Promise<Uint8Array> {

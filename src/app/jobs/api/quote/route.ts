@@ -31,6 +31,9 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
+import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
+import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { testOnlyJobs } from "@/lib/platform/test-job";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, simpleQuoteEmail, type MailNote } from "@/lib/platform/billing/quote-mail";
 import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady, readQuoteDocText } from "@/lib/platform/billing/quote-pdf";
@@ -443,9 +446,10 @@ export async function POST(request: Request) {
           })),
         ],
         sent: false,
+        driveConnected: await driveIsConnected().catch(() => false),
       });
     } catch {
-      return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false });
+      return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false, driveConnected: await driveIsConnected().catch(() => false) });
     }
   }
 
@@ -541,11 +545,32 @@ export async function POST(request: Request) {
     if (!docId) return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Open the Google Doc first. The PDF was not changed." }, 400);
     try {
       const token = await quoteDriveToken(fetch);
-      const text = await readQuoteDocText(docId, fetch, token);
-      const figures = quoteFiguresFromText(text);
+      const document = await readQuoteDocText(docId, fetch, token);
+      const figures = quoteFiguresFromText(document.text);
+      let pdfId = "";
+      let pdfUrl = "";
+      let pdfNote = "The PDF was not replaced. Drive is not connected.";
+      const action = quotePdfAction({ testOnly: testOnlyJobs(), connected: await driveIsConnected() });
+      if (action === "test-guard") pdfNote = "The PDF was not replaced. TEST-only jobs are required.";
+      else if (action === "replace") {
+        try {
+          const full = await driveFullAccessToken(fetch);
+          if (!full) pdfNote = "The PDF was not replaced. Drive is not connected.";
+          else {
+            const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, fetchImpl: fetch });
+            pdfId = replaced.fileId;
+            pdfUrl = replaced.webViewLink;
+            pdfNote = replaced.trashed === 0
+              ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
+              : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
+          }
+        } catch {
+          pdfNote = "The amounts were read. The PDF was not replaced.";
+        }
+      }
       const opened = await openBillingQuery();
       const quoteId = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
-      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId, figures }) : { updated: false, number: quoteId };
+      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId, figures: { ...figures, pdfId, pdfUrl } }) : { updated: false, number: quoteId };
       const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
       return jobsJson({
         ok: refreshed.updated,
@@ -557,9 +582,10 @@ export async function POST(request: Request) {
         amountInc: figures.amountInc,
         depositInc: figures.depositInc,
         finalInc: figures.finalInc,
+        pdfReplaced: Boolean(pdfId),
         message: refreshed.updated
-          ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. The PDF in Recently was not replaced. Make uploads a second file and leaves the old one.`
-          : "The doc was read, but there is no saved quote record to update. The PDF was not changed.",
+          ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+          : `The doc was read, but there is no saved quote record to update. ${pdfNote}`,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote document could not be read.";

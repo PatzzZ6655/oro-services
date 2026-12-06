@@ -74,9 +74,14 @@ Drive filing uses an OAuth refresh token for `pat.z@orosvc.com` with the `drive.
 | `INTERNAL_SESSION_SECRET` | Yes | At least 16 characters. Signs the staff session cookie. |
 | `INTERNAL_ALLOWED_EMAILS` | No | Comma-separated staff emails. A blank value starts as `pat.z@orosvc.com`. Any other value replaces that list, so keep `pat.z@orosvc.com` in it. |
 | `GOOGLE_DRIVE_REFRESH_TOKEN` | Yes, to file reports | Offline token with scope `https://www.googleapis.com/auth/drive.file`. |
+| `DRIVE_FULL_CLIENT_ID` | Only for quote PDF replace | New Web OAuth client. Not the staff or jobs client. |
+| `DRIVE_FULL_CLIENT_SECRET` | Only for quote PDF replace | Secret for that client. |
+| `GOOGLE_DRIVE_FULL_REFRESH_TOKEN` | No | Optional env copy of the quote Drive refresh token. Otherwise the connect page stores it encrypted. |
 | `REPORT_NOTIFY_EMAIL` | No | Office copy. Defaults to `pat.z@orosvc.com`. |
 | `GMAIL_USER` / `GMAIL_APP_PASSWORD` | No | Same mail path as the enquiry form. Reports still file when mail is unset. |
 | `DATABASE_URL` | No | Postgres connection string for jobs. When it is unset, forms still file to Drive and the Jobs screen says the database is not connected. |
+
+Quote PDF replacement uses a separate OAuth client. Do not add `https://www.googleapis.com/auth/drive` to the staff login client, the jobs client, or `GOOGLE_DRIVE_REFRESH_TOKEN`. In Google Cloud Console, create a new Web application client named ORO quote PDF. Authorised redirect URI: `https://www.orosvc.com/internal/platform/drive-connect/callback`. Leave the consent screen in Testing and add `pat.z@orosvc.com` as a test user. Do not create a service account key. Put the new client id in `DRIVE_FULL_CLIENT_ID` and the secret in `DRIVE_FULL_CLIENT_SECRET`. Sign in at `/internal/platform/drive-connect` as the owner. The refresh token is stored encrypted in `platform.drive_grant` on the platform test database, or set once as `GOOGLE_DRIVE_FULL_REFRESH_TOKEN`. It is never printed.
 
 Redirect URI for staff sign-in: `https://www.orosvc.com/internal/auth/google/callback`. Local: `http://localhost:3000/internal/auth/google/callback`.
 

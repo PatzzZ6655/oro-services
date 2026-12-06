@@ -47,6 +47,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [bricksNote, setBricksNote] = useState(false);
   const [quoteCount, setQuoteCount] = useState(0);
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
+  const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
@@ -82,14 +83,17 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             address: loaded.address,
           }).catch(() => null);
           if (state) setQuoteCount(state.quoteCount);
-          const listed = await postJobs<{ quotes: ListedQuote[] }>("/jobs/api/quote", {
+          const listed = await postJobs<{ quotes: ListedQuote[]; driveConnected?: boolean }>("/jobs/api/quote", {
             mode: "quoteList",
             business,
             jobId: id,
             title: loaded.title,
             address: loaded.address,
           }).catch(() => null);
-          if (listed) setQuotes(listed.quotes);
+          if (listed) {
+            setQuotes(listed.quotes);
+            setDriveConnected(listed.driveConnected === true);
+          }
         });
       })
       .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
@@ -133,6 +137,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
+      {driveConnected === false ? <p className="text-sm">Drive is not connected. Update reads the Doc and does not replace the PDF. <a className="font-semibold underline" href="/internal/platform/drive-connect">Connect Drive</a></p> : null}
+      {driveConnected === true ? <p className="text-sm">Drive is connected. Update replaces the PDF with the same name in Recently.</p> : null}
       {quotes.length > 0 ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Quotes</h2>
