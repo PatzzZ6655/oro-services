@@ -53,6 +53,19 @@ export function tenantChaseSms(step: 1 | 2, input: { name: string; brand: string
   });
 }
 
+/** Shown to Pat on the third emergency step. Never sent from the app. */
+export function emergencyHelpDraft(input: { brand: string; address: string; pmEmail: string; subject: string; threadId: string }): ThreadDraft {
+  return {
+    to: input.pmEmail.trim(),
+    subject: input.subject.trim() || `Help needed at ${input.address.trim()}`,
+    inReplyTo: input.threadId.trim(),
+    references: input.threadId.trim(),
+    cc: "",
+    body: `Hi,\n\nWe've been trying to reach someone by phone about the emergency at ${input.address.trim()} and haven't got through. Could you help us make contact?\n\nThanks, Pat - ${input.brand.trim()}`,
+    sends: false,
+  };
+}
+
 export function tenantChaseEmail(input: { name: string; brand: string; address: string; subject: string; threadId: string; pmEmail: string }): ThreadDraft {
   const name = input.name.trim() || "there";
   return thread({

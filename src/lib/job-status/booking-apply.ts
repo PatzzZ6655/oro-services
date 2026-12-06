@@ -1,5 +1,6 @@
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction } from "@/lib/job-status/booking-plan";
+import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { mapStatus } from "@/lib/job-status/map";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
@@ -66,6 +67,97 @@ export async function applyReply(input: { query: Query; jobId: string; business:
   );
   await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, next]);
   return { ok: true, message: `Status: ${next}.`, status: next };
+}
+
+async function chasePhone(query: Query, jobId: string, fallback: string): Promise<string> {
+  const storedPhone = await rows<{ phone: string | null }>(query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
+  const chasePhoneRows = await rows<{ phone: string | null }>(query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
+  return [...storedPhone, ...chasePhoneRows].map((row) => row.phone ?? "").find((value) => value.trim()) || fallback;
+}
+
+/** No reply records the next chase step for this stage. It does not send a message or open Schedule. */
+export async function advanceChase(input: { query: Query; jobId: string; business: "emoro" | "emporo"; phone: string; currentStatus?: string }): Promise<{ ok: boolean; message: string; status: string }> {
+  const jobId = input.jobId.trim();
+  if (!jobId) return { ok: false, message: "Choose a job.", status: "" };
+  const phone = await chasePhone(input.query, jobId, input.phone);
+  const gate = bookingConfirmAllowed(phone);
+  if (!gate.allowed) return { ok: false, message: gate.note, status: "" };
+  const open = await rows<{
+    id: string;
+    step: number | null;
+    status_snapshot: string | null;
+    phone: string | null;
+    tenant_name: string | null;
+    address: string | null;
+    brand: string | null;
+    pm_email: string | null;
+    thread_id: string | null;
+    subject: string | null;
+    flow: string | null;
+  }>(
+    input.query,
+    `SELECT id, step, status_snapshot, phone, tenant_name, address, brand, pm_email, thread_id, subject, flow
+     FROM platform.tenant_chases WHERE job_id = $1 AND stopped_at IS NULL ORDER BY recorded_at DESC LIMIT 1`,
+    [jobId],
+  );
+  const row = open[0];
+  if (!row) {
+    const existing = await rows<{ status: string | null }>(input.query, `SELECT status FROM platform.jobs WHERE notion_id = $1`, [jobId]);
+    const current = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
+    const target = replyTargetStatus(input.business, current);
+    if (!target || target === current) return { ok: false, message: "This status does not have a chase step.", status: "" };
+    const inserted = insertChase({ jobId, step: 1, status: current, phone, tenantName: "", address: "", brand: "" });
+    await rows(input.query, inserted.text, inserted.params);
+    return { ok: true, message: `Next chase step: ${inserted.nextStatus}. Nothing was sent.`, status: inserted.nextStatus };
+  }
+  const chase: ChaseContact = {
+    jobId,
+    step: row.step === 2 ? 2 : row.step === 3 ? 3 : 1,
+    statusSnapshot: row.status_snapshot ?? "",
+    phone: row.phone ?? phone,
+    tenantName: row.tenant_name ?? "",
+    address: row.address ?? "",
+    brand: row.brand ?? "",
+    pmEmail: row.pm_email ?? "",
+    threadId: row.thread_id ?? "",
+    subject: row.subject ?? "",
+    emergency: row.flow === "emergency",
+  };
+  const view = nextStepView(chase);
+  if (view.kind === "sms") {
+    const inserted = insertChase({
+      jobId,
+      step: 2,
+      status: chase.statusSnapshot,
+      phone: chase.phone,
+      tenantName: chase.tenantName,
+      address: chase.address,
+      brand: chase.brand,
+      pmEmail: chase.pmEmail,
+      threadId: chase.threadId,
+      subject: chase.subject,
+    });
+    await rows(input.query, inserted.text, inserted.params);
+    await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE id = $1`, [row.id]);
+  } else {
+    await rows(
+      input.query,
+      `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2, step = 3, next_status = $2 WHERE id = $1`,
+      [row.id, view.nextStatus],
+    );
+  }
+  return { ok: true, message: `Next chase step: ${view.nextStatus}. Nothing was sent.`, status: view.nextStatus };
+}
+
+/** A time is agreed. Stop the chase and leave the status until the visit is saved. */
+export async function stopChase(input: { query: Query; jobId: string; phone: string }): Promise<{ ok: boolean; message: string }> {
+  const jobId = input.jobId.trim();
+  if (!jobId) return { ok: false, message: "Choose a job." };
+  const phone = await chasePhone(input.query, jobId, input.phone);
+  const gate = bookingConfirmAllowed(phone);
+  if (!gate.allowed) return { ok: false, message: gate.note };
+  await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
+  return { ok: true, message: "Chase stopped. Enter the time on Schedule." };
 }
 
 export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
@@ -182,6 +274,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     [crypto.randomUUID(), jobId, input.business, input.actor.slice(0, 200), actionName, "Booking panel", visits.map((visit) => `${visit.date} ${visit.time}`).join("; "), next.map((visit) => `${visit.date} ${visit.time}`).join("; ")],
   );
 
+  const emergencyRow = await rows<{ emergency: boolean | null }>(input.query, `SELECT emergency FROM platform.jobs WHERE notion_id = $1`, [jobId]);
   const asVisit = (visit: StoredVisit): JobVisit => ({ id: visit.id, date: visit.date, time: clock(visit.time), place: "", eventId: visit.eventId });
   const slot = { date: (input.action === "cancel" ? target?.date : input.date) || "", time: (input.action === "cancel" ? target?.time : input.time) || "" };
   const mail = bookingMail({
@@ -193,6 +286,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     greeting: input.tenantName.trim().split(/\s+/)[0] || "there",
     tenantEmail: input.tenantEmail,
     pmEmail: input.pmEmail,
+    emergency: emergencyRow[0]?.emergency === true,
     business: input.business,
     brand: input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
     before: visits.map(asVisit),

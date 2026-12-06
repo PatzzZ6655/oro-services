@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { BookingPanel } from "@/components/jobs/booking-panel";
 import { FieldReason, Marked } from "@/components/jobs/field-error";
 import { JobDetailChips } from "@/components/jobs/job-detail-chips";
 import { JobsButton } from "@/components/jobs/ui";
@@ -90,25 +89,6 @@ export function IntroEmailForm({
 
   return (
     <>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Email template">
-        <button type="button" aria-pressed={template === "default"} className={chip(template === "default")} onClick={() => onTemplate("default")}>
-          Default
-        </button>
-        <button type="button" aria-pressed={template === "booked"} className={chip(template === "booked")} onClick={() => onTemplate("booked")}>
-          Already booked
-        </button>
-      </div>
-      {template === "booked" && jobId ? (
-        <BookingPanel
-          jobId={jobId}
-          business={business}
-          address={jobAddress}
-          tenantName={tenantName}
-          phone={phone}
-          pmEmail={pmInbox}
-          onConfirmed={onScheduled}
-        />
-      ) : null}
       {replaceAsk ? (
         <div className="rounded-2xl border border-black p-4">
           <p className="text-base">Switching will replace what you&apos;ve written.</p>

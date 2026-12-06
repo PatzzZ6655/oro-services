@@ -1,12 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
-import { tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
+import { emergencyHelpDraft, tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
 import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
 /** How long a chase waits with no status change before the reminder. */
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
+export const emergencyChaseWaitMs = 2 * 60 * 60 * 1000;
 
 export const testChasePhone = "0430016655";
 
@@ -22,11 +23,11 @@ export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?
   return (env as { CHASE_REMINDERS_ENABLED?: string }).CHASE_REMINDERS_ENABLED === "1";
 }
 
-const inProgressChase = "In Progress (Contacting Tenant)";
+const stageChaseStatuses = ["Quoting (Contacting Tenant)", "In Progress (Contacting Tenant)", "Aftercare (Contacting Tenant)"];
 
-/** Numbered chase inside 联系租客. An In Progress chase stays on its own contacting option. */
+/** Numbered chase inside 联系租客. Quoting, In Progress, and Aftercare stay on their own contacting option. */
 export function chaseNextStatus(step: ChaseStep, current = ""): string {
-  if (current.trim() === inProgressChase) return inProgressChase;
+  if (stageChaseStatuses.includes(current.trim())) return current.trim();
   if (step === 1) return contactingTenantStatusOrder[1];
   if (step === 2) return contactingTenantStatusOrder[2];
   return contactingTenantStatusOrder[3];
@@ -48,11 +49,11 @@ export function chaseWindow(now = new Date()): boolean {
   return hour >= 8 && hour < 21;
 }
 
-export function chaseDue(recordedAt: string, statusNow: string, snapshot: string, now = new Date()): boolean {
+export function chaseDue(recordedAt: string, statusNow: string, snapshot: string, now = new Date(), waitMs = chaseWaitMs): boolean {
   if (statusNow.trim() !== snapshot.trim()) return false;
   const then = Date.parse(recordedAt);
   if (!Number.isFinite(then)) return false;
-  return now.getTime() - then >= chaseWaitMs && chaseWindow(now);
+  return now.getTime() - then >= waitMs && chaseWindow(now);
 }
 
 export function chase2Sms(input: { name: string; brand: string; address: string }): string {
@@ -64,11 +65,12 @@ export function chase3Draft(input: { name: string; brand: string; address: strin
   inReplyTo: string;
   references: string;
   cc: string;
+  to: string;
   body: string;
   sends: false;
 } {
   const draft = tenantChaseEmail(input);
-  return { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, body: draft.body, sends: false };
+  return { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, to: "", body: draft.body, sends: false };
 }
 
 export function shadowCalendar(input: { address: string; start: string }): { title: string; start: string; created: false } {
@@ -97,18 +99,20 @@ export function readSignedCallback(value: string, secret: string, prefixes: read
   return { prefix: match[1]!, id };
 }
 
-export function chaseCallback(kind: "book" | "next", id: string, secret: string): string {
-  return signedCallback(kind === "book" ? "cb" : "cn", id, secret);
+export function chaseCallback(kind: "next" | "replied" | "book", id: string, secret: string): string {
+  const prefix = kind === "book" ? "cb" : kind === "replied" ? "cr" : "cn";
+  return signedCallback(prefix, id, secret);
 }
 
-export function readChaseCallback(value: string, secret: string): { kind: "book" | "next"; id: string } | null {
-  const match = /^(cb|cn)\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
+export function readChaseCallback(value: string, secret: string): { kind: "next" | "replied" | "book"; id: string } | null {
+  const match = /^(cn|cr|cb)\.([0-9a-f]{16})([0-9a-f]{16})$/.exec(value.trim());
   if (!match || secret.trim().length < 16) return null;
   const id = match[2]!;
   const given = Buffer.from(match[3]!);
   const expected = Buffer.from(sign(id, secret));
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  return { kind: match[1] === "cb" ? "book" : "next", id };
+  const kind = match[1] === "cb" ? "book" : match[1] === "cr" ? "replied" : "next";
+  return { kind, id };
 }
 
 export function bookToken(jobId: string, secret: string, expiresAt: number): string {
@@ -177,14 +181,14 @@ export function chaseReminderText(input: { step: number; address: string; tenant
   ].join("\n");
 }
 
+/** The reminder asks Pat, because the app cannot read his iPhone messages. */
 export function chaseKeyboard(id: string, secret: string): { inline_keyboard: { text: string; callback_data: string }[][] } {
   return {
-    inline_keyboard: [[
-      { text: "已回复，约时间", callback_data: chaseCallback("book", id, secret) },
-      { text: "还没回", callback_data: chaseCallback("next", id, secret) },
-    ], [
-      { text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) },
-    ]],
+    inline_keyboard: [
+      [{ text: "还没回", callback_data: chaseCallback("next", id, secret) }],
+      [{ text: "已回复，时间待确定", callback_data: chaseCallback("replied", id, secret) }],
+      [{ text: "约好了", callback_data: chaseCallback("book", id, secret) }],
+    ],
   };
 }
 
@@ -199,6 +203,7 @@ export type ChaseContact = {
   pmEmail: string;
   threadId: string;
   subject: string;
+  emergency?: boolean;
 };
 
 export function confirmBooking(input: { address: string; start: string; status?: string; business?: "emoro" | "emporo" }): {
@@ -224,6 +229,10 @@ export function nextStepView(input: ChaseContact):
   | { kind: "email"; step: 3; nextStatus: string; draft: ReturnType<typeof chase3Draft> } {
   if (input.step <= 1) {
     return { kind: "sms", step: 2, text: chase2Sms({ name: input.tenantName, brand: input.brand, address: input.address }), nextStatus: chaseNextStatus(2, input.statusSnapshot), sends: false };
+  }
+  if (input.emergency) {
+    const draft = emergencyHelpDraft({ brand: input.brand, address: input.address, pmEmail: input.pmEmail, subject: input.subject, threadId: input.threadId });
+    return { kind: "email", step: 3, nextStatus: chaseNextStatus(3, input.statusSnapshot), draft: { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, to: draft.to, body: draft.body, sends: false } };
   }
   return {
     kind: "email",
@@ -286,8 +295,9 @@ export async function applyChaseCallback(input: {
   now?: number;
   lookup: (id: string) => Promise<ChaseContact | null>;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+  onReplied?: (chase: ChaseContact) => Promise<void>;
   onBook?: (chase: ChaseContact) => Promise<void>;
-}): Promise<"ignored" | "chat" | "unknown" | "book" | "next"> {
+}): Promise<"ignored" | "chat" | "unknown" | "book" | "next" | "replied"> {
   const query = input.update && typeof input.update === "object" ? (input.update as { callback_query?: CallbackQuery }).callback_query : undefined;
   const data = query && typeof query.data === "string" ? query.data : "";
   const parsed = readChaseCallback(data, input.secret);
@@ -303,6 +313,11 @@ export async function applyChaseCallback(input: {
     await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "找不到这条跟进" });
     return "unknown";
   }
+  if (parsed.kind === "replied") {
+    if (input.onReplied) await input.onReplied(chase);
+    await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "已标为时间待确定" });
+    return "replied";
+  }
   const page = chasePageToken(
     { jobId: chase.jobId, chaseId: parsed.id, kind: parsed.kind, step: chase.step === 2 ? 2 : chase.step === 3 ? 3 : 1 },
     input.secret,
@@ -313,11 +328,12 @@ export async function applyChaseCallback(input: {
   const url = parsed.kind === "book"
     ? `${origin}/jobs/schedule?job=${encodeURIComponent(chase.jobId)}&t=${encodeURIComponent(page)}`
     : `${origin}/chase/next/${page}`;
+  const label = parsed.kind === "book" ? "约好了" : "还没回";
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
   await input.send("sendMessage", {
     chat_id: input.expectedChatId,
     text: url,
-    reply_markup: { inline_keyboard: [[{ text: parsed.kind === "book" ? "已回复，约时间" : "还没回", url }]] },
+    reply_markup: { inline_keyboard: [[{ text: label, url }]] },
   });
   return parsed.kind;
 }
@@ -358,8 +374,9 @@ export async function runChaseNag(input: {
     reminded_at: string | Date | null;
     status_now: string | null;
     reminder_paused_at: string | Date | null;
+    flow: string | null;
   }>(
-    `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at,
+    `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at, c.flow,
             j.status_raw AS status_now, j.reminder_paused_at
      FROM platform.tenant_chases c
      LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
@@ -371,8 +388,9 @@ export async function runChaseNag(input: {
     const statusNow = (row.status_now ?? "").trim();
     const recordedAt = asIso(row.recorded_at);
     const remindedAt = asIso(row.reminded_at);
-    if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now)) continue;
-    if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now)) continue;
+    const wait = row.flow === "emergency" ? emergencyChaseWaitMs : chaseWaitMs;
+    if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now, wait)) continue;
+    if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now, wait)) continue;
     if (!passesTestJobGate(row.phone ?? "", env)) {
       logSkippedNotTest();
       continue;

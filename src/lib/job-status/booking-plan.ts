@@ -167,6 +167,7 @@ export function bookingMail(input: {
   greeting: string;
   tenantEmail: string;
   pmEmail: string;
+  emergency?: boolean;
   business: "emoro" | "emporo";
   before: readonly JobVisit[];
   next: readonly JobVisit[];
@@ -177,6 +178,25 @@ export function bookingMail(input: {
     return { to: input.tenantEmail.trim(), cc: "", subject: `Visit cancelled – ${input.address}`, body, send: input.notify && input.tenantEmail.includes("@") };
   }
   const update = input.action !== "book" || input.introduced;
+  if (input.emergency) {
+    const tenant = input.tenantEmail.trim();
+    const pm = input.pmEmail.trim();
+    const to = tenant.includes("@") ? tenant : pm;
+    const cc = tenant.includes("@") && pm.includes("@") ? pm : "";
+    const mail = planVisitMail({
+      before: update ? (input.before.length > 0 ? input.before : [{ id: "visit-1", date: input.slot.date, time: "", place: "", eventId: "kept" }]) : [],
+      next: input.next.length > 0 ? input.next : [{ id: "visit-1", date: input.slot.date, time: clockTime(input.slot.time), place: "", eventId: "" }],
+      business: input.business,
+      address: input.address,
+      greeting: input.greeting,
+      tenantEmail: to,
+      pmEmail: cc,
+      ccPm: cc.includes("@"),
+      notify: true,
+    });
+    if (!mail) return null;
+    return { to: mail.to, cc: mail.cc, subject: mail.subject, body: mail.body, send: input.notify && mail.to.includes("@") };
+  }
   const mail = planVisitMail({
     before: update ? (input.before.length > 0 ? input.before : [{ id: "visit-1", date: input.slot.date, time: "", place: "", eventId: "kept" }]) : [],
     next: input.next.length > 0 ? input.next : [{ id: "visit-1", date: input.slot.date, time: clockTime(input.slot.time), place: "", eventId: "" }],

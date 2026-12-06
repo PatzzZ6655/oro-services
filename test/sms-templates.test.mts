@@ -82,8 +82,11 @@ test("a job stage suggests a few templates, and the Chinese note can pick one", 
   assert.deepEqual(suggestTemplates("New Work Order").map((item) => item.id), ["first-visit", "follow-up"]);
   assert.deepEqual(suggestTemplates("Contacting Tenant 3 Cc PM").map((item) => item.id), ["cant-reach", "follow-up"]);
   assert.deepEqual(suggestTemplates("Time Confirming").map((item) => item.id), ["follow-up", "confirm"]);
-  assert.deepEqual(suggestTemplates("Scheduled").map((item) => item.id), ["confirm", "arrival", "reschedule"]);
-  assert.deepEqual(suggestTemplates("In Progress (Scheduled)").map((item) => item.id), ["confirm", "arrival", "reschedule"]);
+  assert.deepEqual(suggestTemplates("Scheduled").map((item) => `${item.id}:${item.variant}`), ["confirm:", "arrival:today", "arrival:enroute", "reschedule:"]);
+  assert.deepEqual(
+    suggestTemplates("In Progress (Scheduled)").map((item) => `${item.id}:${item.variant}`),
+    ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "confirm:", "reschedule:"],
+  );
   assert.deepEqual(
     suggestTemplates("In Progress").map((item) => `${item.id}:${item.variant}`),
     ["on-the-way:1", "on-the-way:2", "on-the-way:3", "on-the-way:4", "on-the-way:5", "confirm:", "reschedule:"],
@@ -105,6 +108,10 @@ test("a job stage suggests a few templates, and the Chinese note can pick one", 
   assert.equal(scheduleConflict("上午9点", { dateKey: "today", time: "9am" }), "");
   assert.equal(highlightSchedule("See you on Wed 25/11 around 9am.").some((part) => part.mark && part.text === "Wed 25/11"), true);
   const form = readFileSync(new URL("../src/components/internal/sms-reply-form.tsx", import.meta.url), "utf8");
+  assert.match(form, /还没回/);
+  assert.match(form, /已回复，时间待确定/);
+  assert.match(form, /约好了/);
+  assert.equal(form.includes(">Replied<"), false);
   assert.match(form, /optgroup/);
   assert.match(form, /smsTemplateGroups/);
   assert.match(form, /Suggested for this job/);

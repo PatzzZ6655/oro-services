@@ -227,26 +227,27 @@ export function SmsReplyForm() {
     setJobOpen(false);
   }
 
-  async function markReplied(job: SmsOpenJob) {
+  async function chaseAction(job: SmsOpenJob, action: "next" | "reply" | "agreed") {
     setJobsNote("");
     try {
       const response = await fetch("/jobs/api/schedule", {
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/json" },
-        body: JSON.stringify({ jobId: job.jobId, business: job.business, action: "reply", phone: mobile, currentStatus: job.status }),
+        body: JSON.stringify({ jobId: job.jobId, business: job.business, action, phone: mobile, currentStatus: job.status }),
       });
-      const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string; status?: string } | null;
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string; status?: string; href?: string } | null;
       if (!response.ok || !body?.ok) {
-        setJobsNote(body?.message || "The status was not changed.");
+        setJobsNote(body?.message || "The chase was not changed.");
         return;
       }
-      if (body.status) {
+      if (action === "reply" && body.status) {
         setJobStatus(body.status);
         setJobs((current) => current?.map((row) => row.jobId === job.jobId && row.business === job.business ? { ...row, status: body.status ?? row.status } : row) ?? current);
       }
-      setJobsNote(body.message || "Marked as replied.");
+      setJobsNote(body.message || "Saved.");
+      if (action === "agreed") window.location.assign(body.href || scheduleHref(job.jobId, job.business));
     } catch {
-      setJobsNote("The status was not changed.");
+      setJobsNote("The chase was not changed.");
     }
   }
 
@@ -710,17 +711,16 @@ export function SmsReplyForm() {
           </div>
         ) : null}
         {selectedJob ? (
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              className="flex min-h-14 items-center justify-center rounded-xl border border-black px-4 text-lg font-semibold"
-              onClick={() => void markReplied(selectedJob)}
-            >
-              Replied
+          <div className="mt-3 flex flex-col gap-2">
+            <button type="button" className="flex min-h-14 items-center justify-center rounded-xl border border-black px-4 text-lg font-semibold" onClick={() => void chaseAction(selectedJob, "next")}>
+              还没回
             </button>
-            <a href={scheduleHref(selectedJob.jobId, selectedJob.business)} className="flex min-h-14 items-center justify-center rounded-xl bg-brand-navy px-4 text-lg font-semibold text-white">
-              Schedule
-            </a>
+            <button type="button" className="flex min-h-14 items-center justify-center rounded-xl border border-black px-4 text-lg font-semibold" onClick={() => void chaseAction(selectedJob, "reply")}>
+              已回复，时间待确定
+            </button>
+            <button type="button" className="flex min-h-14 items-center justify-center rounded-xl bg-brand-navy px-4 text-lg font-semibold text-white" onClick={() => void chaseAction(selectedJob, "agreed")}>
+              约好了
+            </button>
           </div>
         ) : null}
         {matchNote ? <p className="mt-1 text-sm text-slate-700">{matchNote}</p> : null}

@@ -1,4 +1,6 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { parseSituation, situationPlan } from "@/lib/jobs-app/situation";
+import { applyNewJobSituation } from "@/lib/jobs-app/situation-apply";
 import { createJob } from "@/lib/jobs-app/webhooks";
 import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
 
@@ -39,6 +41,19 @@ export async function POST(request: Request) {
         ...named.filter((row) => !seen.has(`${row.name}|${row.phone}|${row.email}`)),
       ],
     }, "new-job");
+    const situation = parseSituation(form.get("situation"));
+    const emergency = form.get("emergency") === "1";
+    const hasEmail = [...returned, ...named].some((row) => row.email.includes("@"));
+    const phone = body.phone1 || returned.find((row) => row.phone)?.phone || "";
+    await applyNewJobSituation({
+      jobId: body.jobId,
+      business,
+      phone,
+      address: body.address,
+      name: body.tenant1 || returned.find((row) => row.name)?.name || "",
+      pmEmail: body.pmEmail,
+      plan: situationPlan(situation, emergency, hasEmail),
+    });
   }
   return jobsJson(result.body, result.status);
 }

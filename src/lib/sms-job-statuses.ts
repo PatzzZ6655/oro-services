@@ -58,6 +58,20 @@ const firstVisit = [
   { id: "follow-up", variant: "" },
 ] as const;
 
+/** Reached, but the time is not locked yet. */
+const confirmingTime = [
+  { id: "follow-up", variant: "" },
+  { id: "confirm", variant: "" },
+] as const;
+
+/** A time is locked. Reminder first, then the existing on-the-way sentence. */
+const scheduledReminder = [
+  { id: "confirm", variant: "" },
+  { id: "arrival", variant: "today" },
+  { id: "arrival", variant: "enroute" },
+  { id: "reschedule", variant: "" },
+] as const;
+
 const keysCollect = [{ id: "keys", variant: "collect" }] as const;
 
 /** Statuses with no SMS button. "Invoicing…" is matched separately. */
@@ -106,34 +120,13 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
     { id: "arrival", variant: "today" },
     { id: "reschedule", variant: "" },
   ],
-  "Time Confirming": [
-    { id: "follow-up", variant: "" },
-    { id: "confirm", variant: "" },
-  ],
-  Scheduled: [
-    { id: "confirm", variant: "" },
-    { id: "arrival", variant: "today" },
-    { id: "reschedule", variant: "" },
-  ],
-  "Quoting (Time Confirming)": [
-    { id: "follow-up", variant: "" },
-    { id: "confirm", variant: "" },
-  ],
-  "Quoting (Scheduled)": [
-    { id: "confirm", variant: "" },
-    { id: "arrival", variant: "today" },
-    { id: "reschedule", variant: "" },
-  ],
+  "Time Confirming": [...confirmingTime],
+  Scheduled: [...scheduledReminder],
+  "Quoting (Time Confirming)": [...confirmingTime],
+  "Quoting (Scheduled)": [...scheduledReminder],
   "In Progress (Contacting Tenant)": [...firstVisit],
-  "In Progress (Time Confirming)": [
-    { id: "follow-up", variant: "" },
-    { id: "confirm", variant: "" },
-  ],
-  "In Progress (Scheduled)": [
-    { id: "confirm", variant: "" },
-    { id: "arrival", variant: "today" },
-    { id: "reschedule", variant: "" },
-  ],
+  "In Progress (Time Confirming)": [...confirmingTime],
+  "In Progress (Scheduled)": [...onTheWay],
   "Job Key Appointing": [...keysCollect],
   "In Progress (Collect Key)": [...keysCollect],
   "In Progress": [...onTheWay],
@@ -167,15 +160,8 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
   ],
   Aftercare: [{ id: "aftercare", variant: "" }],
   "Aftercare (Contacting Tenant)": [...firstVisit],
-  "Aftercare (Time Confirming)": [
-    { id: "follow-up", variant: "" },
-    { id: "confirm", variant: "" },
-  ],
-  "Aftercare (Scheduled)": [
-    { id: "confirm", variant: "" },
-    { id: "arrival", variant: "today" },
-    { id: "reschedule", variant: "" },
-  ],
+  "Aftercare (Time Confirming)": [...confirmingTime],
+  "Aftercare (Scheduled)": [...scheduledReminder],
 };
 
 /** A test job title or address starts with TEST, in any case, after trimming. */

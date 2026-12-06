@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { advanceChase, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingTargetStatus, replyTargetStatus } from "@/lib/job-status/booking-plan";
 import { exactStatus } from "@/lib/job-status/edit";
 import {
@@ -154,13 +155,45 @@ test("the OpenClaw copy matches the map and is not a deploy", () => {
   assert.equal(file.includes("\"Collect Key\""), false);
 });
 
-test("a chase waits 24 hours inside the day, and the third step is only an email draft", () => {
+test("a chase waits 24 hours inside the day, and the third step is only an email draft", async () => {
   assert.equal(chaseEnabled({}), false);
   assert.equal(chaseEnabled({ TELEGRAM_ALERTS_ENABLED: "1" }), false);
   assert.equal(chaseEnabled({ CHASE_REMINDERS_ENABLED: "1", TELEGRAM_ALERTS_ENABLED: "1" }), true);
   assert.equal(chaseNextStatus(1), "Contacting Tenant 1");
   assert.equal(chaseNextStatus(2), "Contacting Tenant 2");
   assert.equal(chaseNextStatus(3), "Contacting Tenant 3 Cc PM");
+  assert.equal(chaseNextStatus(2, "Quoting (Contacting Tenant)"), "Quoting (Contacting Tenant)");
+  assert.equal(chaseNextStatus(3, "In Progress (Contacting Tenant)"), "In Progress (Contacting Tenant)");
+  assert.equal(chaseNextStatus(2, "Aftercare (Contacting Tenant)"), "Aftercare (Contacting Tenant)");
+  assert.equal(chaseNextStatus(1, "Contacting Tenant 0"), "Contacting Tenant 1");
+  const calls: string[] = [];
+  const query: Query = async (text) => {
+    calls.push(text.replace(/\s+/g, " ").trim());
+    if (text.includes("platform.job_tenants")) return [{ phone: "0430016655" }] as never[];
+    if (text.includes("stopped_at IS NULL") && text.trim().startsWith("SELECT")) {
+      return [{
+        id: "chase-1",
+        step: 1,
+        status_snapshot: "Aftercare (Contacting Tenant)",
+        phone: "0430016655",
+        tenant_name: "Lumi",
+        address: "1 Test Street",
+        brand: "Emoro Building",
+        pm_email: "",
+        thread_id: "",
+        subject: "",
+        flow: "emergency",
+      }] as never[];
+    }
+    return [] as never[];
+  };
+  const advanced = await advanceChase({ query, jobId: "job-1", business: "emoro", phone: "0430016655", currentStatus: "Aftercare (Contacting Tenant)" });
+  assert.equal(advanced.status, "Aftercare (Contacting Tenant)");
+  assert.equal(calls.some((sql) => sql.includes("UPDATE platform.jobs")), false);
+  const stopped = await stopChase({ query, jobId: "job-1", phone: "0430016655" });
+  assert.equal(stopped.ok, true);
+  assert.match(calls.at(-1) ?? "", /SET stopped_at = now\(\)/);
+  assert.equal(calls.some((sql) => sql.includes("UPDATE platform.jobs")), false);
   const now = new Date("2026-12-01T07:00:00.000Z");
   const dayAgo = new Date(now.getTime() - chaseWaitMs).toISOString();
   const recent = new Date(now.getTime() - chaseWaitMs + 60_000).toISOString();
@@ -184,6 +217,7 @@ test("a chase waits 24 hours inside the day, and the third step is only an email
   assert.equal(readChaseCallback(data, secret)?.kind, "book");
   assert.equal(readChaseCallback(data, "other-secret-value"), null);
   assert.equal(readChaseCallback(chaseCallback("next", id, secret), secret)?.kind, "next");
+  assert.equal(readChaseCallback(chaseCallback("replied", id, secret), secret)?.kind, "replied");
   const token = bookToken("job-1", secret, Date.now() + 60_000);
   assert.equal(readBookToken(token, secret)?.jobId, "job-1");
   assert.equal(readBookToken(bookToken("job-1", secret, Date.now() - 1000), secret), null);
@@ -300,9 +334,11 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   assert.match(String(sent[0]?.text), /Lumi/);
   assert.match(String(sent[0]?.text), new RegExp(testChasePhone));
   assert.equal(JSON.stringify(sent).includes("api.telegram.org"), false);
-  const keys = chaseKeyboard(id, secret).inline_keyboard[0] ?? [];
-  assert.equal(readChaseCallback(keys[0]?.callback_data ?? "", secret)?.kind, "book");
-  assert.equal(readChaseCallback(keys[1]?.callback_data ?? "", secret)?.kind, "next");
+  const keys = chaseKeyboard(id, secret).inline_keyboard.flat();
+  assert.deepEqual(keys.map((button) => button.text), ["还没回", "已回复，时间待确定", "约好了"]);
+  assert.equal(readChaseCallback(keys[0]?.callback_data ?? "", secret)?.kind, "next");
+  assert.equal(readChaseCallback(keys[1]?.callback_data ?? "", secret)?.kind, "replied");
+  assert.equal(readChaseCallback(keys[2]?.callback_data ?? "", secret)?.kind, "book");
   assert.match(chaseReminderText({ step: 1, address: "TEST 1 Test Street", tenantName: "Lumi", phone: testChasePhone }), /还没回/);
   const opened: string[] = [];
   const book = await applyChaseCallback({
@@ -329,6 +365,36 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   });
   assert.equal(book, "book");
   assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/jobs\/schedule\?job=job-1&t=/);
+  const repliedUrls: string[] = [];
+  let replied = false;
+  const marked = await applyChaseCallback({
+    update: { callback_query: { id: "q3", data: chaseCallback("replied", id, secret), message: { chat: { id: 99 } } } },
+    secret,
+    expectedChatId: "99",
+    origin: "https://www.orosvc.com",
+    lookup: async () => ({
+      jobId: "job-1",
+      step: 1,
+      statusSnapshot: "Contacting Tenant 0",
+      phone: testChasePhone,
+      tenantName: "Lumi",
+      address: "TEST 1 Test Street",
+      brand: "Emoro Building",
+      pmEmail: "",
+      threadId: "",
+      subject: "",
+    }),
+    onReplied: async () => {
+      replied = true;
+    },
+    send: async (method, body) => {
+      if (method === "sendMessage") repliedUrls.push(String(body.text));
+      return true;
+    },
+  });
+  assert.equal(marked, "replied");
+  assert.equal(replied, true);
+  assert.deepEqual(repliedUrls, []);
   const blocked = await applyChaseCallback({
     update: { callback_query: { id: "q2", data: chaseCallback("next", id, secret), message: { chat: { id: 5 } } } },
     secret,

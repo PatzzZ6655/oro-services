@@ -5,7 +5,7 @@ import { finishStatus } from "@/lib/job-status/map";
 
 export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | "opportunity" | "unknown" {
   if (data.startsWith("ok.")) return "ok";
-  if (data.startsWith("cb.") || data.startsWith("cn.")) return "chase";
+  if (data.startsWith("cb.") || data.startsWith("cn.") || data.startsWith("cr.")) return "chase";
   if (data.startsWith("kc.") || data.startsWith("kl.") || data.startsWith("ky.") || data.startsWith("kn.") || data.startsWith("kt.")) return "key";
   if (data.startsWith("kw.") || data.startsWith("kr.")) return "wait";
   if (data.startsWith("od.") || data.startsWith("os.")) return "opportunity";
