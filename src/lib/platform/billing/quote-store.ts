@@ -181,7 +181,7 @@ function simpleText(value: unknown): string {
 }
 
 /** Writes amounts and scope read from the Google Doc onto the saved quote. It does not allocate a number. */
-export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string } }): Promise<{ updated: boolean; number: string }> {
+export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string } }): Promise<{ updated: boolean; number: string }> {
   const wanted = input.quoteId.trim();
   const found = await input.query<{ id: string; number: string | null; note: string | null }>(
     `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
@@ -198,6 +198,7 @@ export async function refreshQuoteRecord(input: { query: Query; jobId: string; q
       amountInc: input.figures.amountInc,
       depositInc: input.figures.depositInc,
       finalInc: input.figures.finalInc,
+      ...(input.figures.pdfId ? { pdfId: input.figures.pdfId, pdfUrl: input.figures.pdfUrl ?? "" } : {}),
     })],
   );
   return { updated: true, number: (row.number ?? row.note ?? wanted).trim() };

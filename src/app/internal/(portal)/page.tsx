@@ -60,6 +60,9 @@ async function Hub() {
           <Link href="/internal/platform/contacts" className="text-sm font-semibold text-brand-navy underline">
             Contacts
           </Link>
+          <Link href="/internal/platform/drive-connect" className="text-sm font-semibold text-brand-navy underline">
+            Quote Drive
+          </Link>
         </div>
       </div>
       {showFieldJobs(user.email) ? <FieldJobTiles /> : null}
