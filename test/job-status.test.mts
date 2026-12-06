@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bookingStatusTransitions, bookingTargetStatus } from "@/lib/job-status/booking-plan";
+import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { exactStatus } from "@/lib/job-status/edit";
 import {
   boardGroup,
@@ -68,23 +68,49 @@ test("every Notion status option maps, and the label is the full option", () => 
   assert.deepEqual(smsStatuses("emoro"), smsJobStatuses.emoro);
 });
 
-test("booking transitions use an existing status for each company", () => {
-  const rows = bookingStatusTransitions();
-  assert.equal(rows.length > 0, true);
-  for (const row of rows) {
-    for (const business of ["emoro", "emporo"] as const) {
-      const label = row[business];
-      assert.equal(exactStatus(business, label), label, `${row.action} ${business}`);
-      assert.equal(mapStatus(label)?.sub, label);
-      assert.equal(notionStatusOptions[business].includes(label as never), true);
+test("booking transitions stay inside the current stage and use an existing status", () => {
+  const actions = [
+    ["book", 1],
+    ["change", 1],
+    ["add", 2],
+    ["cancel", 1],
+    ["cancel", 0],
+  ] as const;
+  for (const business of ["emoro", "emporo"] as const) {
+    for (const option of statusOptions) {
+      for (const [action, visitsLeft] of actions) {
+        const next = bookingTargetStatus(business, action, visitsLeft, option.label);
+        if (!option[business]) {
+          assert.equal(next, null, `${business} ${option.label}`);
+          continue;
+        }
+        assert.equal(exactStatus(business, next ?? ""), next);
+        assert.equal(mapStatus(next ?? "")?.main, option.main, `${business} ${action} ${option.label}`);
+        assert.equal(notionStatusOptions[business].includes(next as never), true);
+      }
     }
   }
-  assert.equal(bookingTargetStatus("emoro", "change", 1, "In Progress (Collect Key)"), "In Progress (Collect Key)");
-  assert.equal(bookingTargetStatus("emoro", "change", 1, "In Progress (Return Key)"), "In Progress (Return Key)");
-  assert.equal(bookingTargetStatus("emporo", "change", 1, "In Progress (Collect Key)"), null);
-  assert.equal(bookingTargetStatus("emoro", "change", 1, "Contacting Tenant 2"), "Time Confirming");
-  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Time Confirming"), "Contacting Tenant 0");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Contacting Tenant 1"), "Time Confirming");
+  assert.equal(bookingTargetStatus("emporo", "change", 1, "Contacting Tenant 2"), "Time Confirming");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Time Confirming"), "Contacting Tenant 0");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Job Key Appointing"), "Contacting Tenant 0");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Quoting"), "Quoting");
+  assert.equal(bookingTargetStatus("emporo", "change", 1, "Awaiting Approval"), "Awaiting Approval");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Quoting (Collect Key)"), "Quoting (Contacting Tenant)");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Quote (Approved)"), "Quoting (Contacting Tenant)");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "New Work Order"), "New Work Order");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Draft"), "Draft");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "In Progress (Purchase Material)"), "In Progress (Purchase Material)");
+  assert.equal(bookingTargetStatus("emoro", "add", 2, "In Progress (Collect Key)"), "In Progress (Collect Key)");
+  assert.equal(bookingTargetStatus("emporo", "book", 1, "In Progress"), "In Progress");
   assert.equal(bookingTargetStatus("emoro", "cancel", 0, "In Progress"), "In Progress");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Return Visit"), "Return Visit");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "Mark as Job Finish"), "Mark as Job Finish");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Invoicing (final)"), "Invoicing (final)");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Aftercare"), "Aftercare");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Cancelled"), "Cancelled");
+  assert.equal(bookingTargetStatus("emporo", "change", 1, "In Progress (Collect Key)"), null);
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Combined"), null);
 });
 
 test("board colours stay the same for every mapped option", () => {

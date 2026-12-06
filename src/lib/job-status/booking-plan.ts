@@ -63,43 +63,30 @@ export const chaseRestartStatus = "Contacting Tenant 0";
 export const chaseRestartStep = 0;
 export const bookedVisitStatus = bookedStatus;
 
-export type BookingTransition = {
-  action: "Book a time" | "Change time" | "Add visit" | "Cancel booking";
-  when: string;
-  emoro: string;
-  emporo: string;
+/** A booked time inside 联系租客 Contacting Tenant. There is no equivalent in the other stages. */
+const timeBookedInStage: Partial<Record<MainStatus, string>> = {
+  contacting: bookedVisitStatus,
 };
 
-const laterMains = new Set<MainStatus>(["in_progress", "finished", "invoicing", "complete", "closed"]);
-
-/** In Progress and everything after it. A time change must not rewind these. */
-export function statusStaysPut(status: string): boolean {
-  const mapped = mapStatus(status);
-  return Boolean(mapped && laterMains.has(mapped.main));
-}
-
-/** Exact Notion Status strings. Both companies already have these options. */
-export function bookingStatusTransitions(): BookingTransition[] {
-  return [
-    { action: "Book a time", when: "No visit yet", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Change time", when: "Before work has started", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Add visit", when: "Before work has started", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Cancel booking", when: "Another visit remains, before work has started", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Cancel booking", when: "The last visit is removed, before work has started", emoro: chaseRestartStatus, emporo: chaseRestartStatus },
-    { action: "Change time", when: "Already In Progress", emoro: "In Progress", emporo: "In Progress" },
-    { action: "Add visit", when: "Already Mark as Job Finish", emoro: "Mark as Job Finish", emporo: "Mark as Job Finish" },
-    { action: "Cancel booking", when: "Last visit removed while In Progress", emoro: "In Progress", emporo: "In Progress" },
-  ];
-}
+/** Where to go when the last visit is cancelled, without leaving the stage. */
+const needsContactInStage: Partial<Record<MainStatus, string>> = {
+  contacting: chaseRestartStatus,
+  quoting: "Quoting (Contacting Tenant)",
+};
 
 /**
- * The Status option this action writes.
- * In Progress and later stay as they are. Null when that company does not have the option.
+ * The Status option this action writes, or null when the current option is not valid for this company.
+ * The main stage never changes. A stage with no matching sub-status keeps the current option.
  */
 export function bookingTargetStatus(business: BusinessId, action: BookingAction, visitsLeft: number, currentStatus = ""): string | null {
-  if (action !== "book" && statusStaysPut(currentStatus)) return exactStatus(business, currentStatus);
-  const label = action === "cancel" && visitsLeft === 0 ? chaseRestartStatus : bookedVisitStatus;
-  return exactStatus(business, label);
+  const current = mapStatus(currentStatus);
+  const exactCurrent = current ? exactStatus(business, current.label) : null;
+  if (!current || !exactCurrent) return null;
+  const cancelLast = action === "cancel" && visitsLeft === 0;
+  const wanted = cancelLast ? needsContactInStage[current.main] : timeBookedInStage[current.main];
+  const exactWanted = wanted ? exactStatus(business, wanted) : null;
+  if (exactWanted && mapStatus(exactWanted)?.main === current.main) return exactWanted;
+  return exactCurrent;
 }
 
 export function cancelVisitEmail(input: { name: string; when: string; brand: string }): string {

@@ -97,7 +97,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
 
   const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
   const status = bookingTargetStatus(input.business, input.action, next.length, currentStatus);
-  if (!status) return { ok: false, message: "That status is not a Notion option for this company. Nothing was saved.", mailed: false, stamp: "", status: "" };
+  const stored = status || existing[0]?.status?.trim() || "";
   const address = existing[0]?.address || input.address;
   const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
   if (changed && input.action !== "cancel") {
@@ -124,12 +124,12 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address)
     VALUES ($1, $2, $3, $4, 'has_contact', $5, $6)
     ON CONFLICT (notion_id) DO UPDATE SET
-      status = EXCLUDED.status,
+      status = CASE WHEN $4 <> '' THEN EXCLUDED.status ELSE platform.jobs.status END,
       scheduled_at = EXCLUDED.scheduled_at,
       address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END,
-      edited_at = now()`, [jobId, input.business, title, status, scheduled, address]);
-  const mapped = mapStatus(status);
-  if (mapped) {
+      edited_at = now()`, [jobId, input.business, title, stored, scheduled, address]);
+  const mapped = status ? mapStatus(status) : null;
+  if (status && mapped) {
     await rows(input.query, `UPDATE platform.jobs SET status_raw = $2, status_main = $3, status_sub = $4 WHERE notion_id = $1`, [jobId, status, mapped.main, mapped.sub]);
   }
   await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
@@ -147,13 +147,14 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, first.eventId]);
   }
 
-  if (input.action === "cancel" && next.length === 0 && status === chaseRestartStatus) {
+  if (input.action === "cancel" && next.length === 0) {
+    const snapshot = status || currentStatus || stored || chaseRestartStatus;
     await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
     await rows(
       input.query,
       `INSERT INTO platform.tenant_chases (id, job_id, step, status_snapshot, next_status, phone, tenant_name, address, brand, intended_status)
        VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $4)`,
-      [crypto.randomUUID().slice(0, 16), jobId, chaseRestartStep, chaseRestartStatus, phone, input.tenantName, address, input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building"],
+      [crypto.randomUUID().slice(0, 16), jobId, chaseRestartStep, snapshot, phone, input.tenantName, address, input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building"],
     );
   } else if (input.action !== "cancel") {
     await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), booked_start = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, scheduled]);
@@ -189,5 +190,6 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   }
   const saved = input.action === "cancel" ? "The booking was cancelled." : "The time was saved.";
   const emailNote = input.notify ? (mailed ? " The tenant email was sent." : " No email was sent.") : " No email was sent.";
-  return { ok: true, message: `${saved} Status: ${status}.${emailNote}`, mailed, stamp: scheduled, status };
+  const shown = status || currentStatus || "unchanged";
+  return { ok: true, message: `${saved} Status: ${shown}.${emailNote}`, mailed, stamp: scheduled, status: status || "" };
 }
