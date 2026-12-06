@@ -1,5 +1,5 @@
 import { contactFamilyName, contactOrganization } from "@/lib/platform/contacts/plan";
-import { collapseRepeatedName, contactLabel, creationSkipReason, pmIdentity, pmJobTitle, samePartyName, stripParenNotes, type SavePerson } from "@/lib/platform/contacts/creation-save";
+import { collapseRepeatedName, contactLabel, creationSkipReason, pmIdentity, pmJobTitle, samePartyName, stripParenNotes, testContactSkip, type SavePerson } from "@/lib/platform/contacts/creation-save";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderContactPhone } from "@/lib/platform/automations/flows";
 
@@ -570,6 +570,11 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     }
     const save: SavePerson = { role: person.role, name: person.name, phone: person.phone, email: person.email };
     const job = { title: person.address, address: person.address, description: person.description ?? "" };
+    const testContact = testContactSkip({ name: person.name, address: person.address, organization: person.description, phone: person.phone });
+    if (testContact) {
+      skipped.push({ name: person.name, reason: testContact });
+      continue;
+    }
     const reason = creationSkipReason(save, job);
     if (reason) {
       skipped.push({ name: person.name, reason });
