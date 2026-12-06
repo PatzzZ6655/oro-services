@@ -33,6 +33,11 @@ export function patAlertsRealJobs(env: object = process.env): boolean {
   return (env as { PAT_ALERTS_REAL_JOBS?: string }).PAT_ALERTS_REAL_JOBS === "1";
 }
 
+/** Off unless the env is exactly 1. Calendar writes may include real jobs. Customer messages stay on the test gate. */
+export function calendarSyncRealJobs(env: object = process.env): boolean {
+  return (env as { CALENDAR_SYNC_REAL_JOBS?: string }).CALENDAR_SYNC_REAL_JOBS === "1";
+}
+
 /** A Telegram alert to Pat. Real jobs are included only when PAT_ALERTS_REAL_JOBS=1. */
 export function patTelegramAllowed(phone: string | readonly string[] | null | undefined, env: object = process.env): boolean {
   if (passesTestJobGate(phone, env)) return true;

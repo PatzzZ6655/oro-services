@@ -3,7 +3,8 @@ import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction
 import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { mapStatus } from "@/lib/job-status/map";
-import { applyCalendarPlan } from "@/lib/platform/calendar/write";
+import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
+import { calendarSyncRealJobs } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
 
@@ -149,6 +150,52 @@ export async function advanceChase(input: { query: Query; jobId: string; busines
   return { ok: true, message: `Next chase step: ${view.nextStatus}. Nothing was sent.`, status: view.nextStatus };
 }
 
+/** Writes the work calendar for a real job and saves the event id. Status, chase, and email stay unchanged. */
+async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
+  const jobId = input.jobId.trim();
+  const quiet = { mailed: false, stamp: "", status: "" };
+  const existing = await rows<{ google_calendar_event_id: string | null; address: string | null }>(
+    input.query,
+    `SELECT google_calendar_event_id, address FROM platform.jobs WHERE notion_id = $1`,
+    [jobId],
+  );
+  const visitRows = await rows<{ id: string; event_id: string | null; position: number | string }>(
+    input.query,
+    `SELECT id, position, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
+    [jobId],
+  );
+  const stored = input.visitId ? visitRows.find((row) => row.id === input.visitId) : input.action === "add" ? undefined : visitRows[0];
+  const visitEvent = realCalendarEventId(stored?.event_id ?? "");
+  const jobEvent = realCalendarEventId(existing[0]?.google_calendar_event_id ?? "");
+  const usesJobEvent = stored ? stored.id === visitRows[0]?.id : visitRows.length === 0;
+  const eventId = visitEvent || (usesJobEvent ? jobEvent : "");
+  const address = existing[0]?.address || input.address;
+  const plan = shadowVisitPlan({
+    id: jobId,
+    business: input.business,
+    address,
+    date: input.date,
+    time: clock(input.time),
+    eventId,
+  });
+  const written = await applyCalendarPlan({
+    ...plan.payload,
+    phone,
+    ...(eventId ? { event: eventId, action: "update" } : { action: "create" }),
+  });
+  if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
+    return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
+  }
+  if (stored?.id) {
+    await rows(input.query, `UPDATE platform.job_visits SET event_id = $2 WHERE id = $1`, [stored.id, written.eventId]);
+  }
+  const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
+  if (first) {
+    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, written.eventId]);
+  }
+  return { ok: true, ...quiet, message: "Calendar updated. Nothing was sent." };
+}
+
 /** A time is agreed. Stop the chase and leave the status until the visit is saved. */
 export async function stopChase(input: { query: Query; jobId: string; phone: string }): Promise<{ ok: boolean; message: string }> {
   const jobId = input.jobId.trim();
@@ -168,7 +215,12 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
   const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
   const gate = bookingConfirmAllowed(phone);
-  if (!gate.allowed) return { ok: false, message: gate.note, mailed: false, stamp: "", status: "" };
+  if (!gate.allowed) {
+    if (input.action === "cancel" || !calendarSyncRealJobs() || !calendarSyncEnabled()) {
+      return { ok: false, message: gate.note, mailed: false, stamp: "", status: "" };
+    }
+    return syncRealJobCalendar(input, phone);
+  }
 
   const existing = await rows<{ scheduled_at: string | null; google_calendar_event_id: string | null; address: string | null; status: string | null }>(
     input.query,
