@@ -174,6 +174,19 @@ export async function renderQuotePdf(lines: readonly string[]): Promise<Uint8Arr
  * A 403 on Make's file falls back to the Docs document, which the documents scope can read,
  * and the PDF is rendered here. Make's file, folder, and template are not changed.
  */
+/** Problems when a TEST quote PDF still has a placeholder or is missing the totals. */
+export function quotePdfTextReady(text: string, amountEx: string): string[] {
+  const problems: string[] = [];
+  if (text.includes("{{")) problems.push("A placeholder is still in the quote.");
+  const money = quoteMoneyFields(amountEx);
+  if (!money) problems.push("The total is missing.");
+  else {
+    if (!text.includes(money.ex)) problems.push("The ex-GST total is missing.");
+    if (!text.includes(money.inc)) problems.push("The GST-inclusive total is missing.");
+  }
+  return problems;
+}
+
 export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string, amountEx = "", optionB = ""): Promise<Uint8Array> {
   const drive = await exportFromDrive(fetchImpl, quotePdfUrl(docId), token);
   if (drive.pdf) return drive.bytes;
@@ -202,4 +215,23 @@ export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, tok
   const pdf = await renderQuotePdf(lines);
   console.error("quote pdf render", read.status, lines.length, pdf.byteLength);
   return pdf;
+}
+
+/** Reads the quote document and renders it, returning the text the PDF is built from. */
+export async function inspectQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<{ bytes: Uint8Array; text: string }> {
+  const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
+  if (!read.bytes.length || read.status !== 200) {
+    logExport("docs", read);
+    throw new Error("The quote PDF could not be exported.");
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(new TextDecoder().decode(read.bytes));
+  } catch {
+    logExport("docs", read);
+    throw new Error("The quote PDF could not be exported.");
+  }
+  const lines = quoteDocumentLines(doc);
+  const text = lines.join("\n");
+  return { bytes: await renderQuotePdf(lines), text };
 }
