@@ -52,6 +52,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [rounds, setRounds] = useState(0);
   const [emailText, setEmailText] = useState("");
+  const [pdfUrl, setPdfUrl] = useState("");
   const [offer, setOffer] = useState<"email" | "formal" | "">("");
   const [threadId, setThreadId] = useState("");
   const [subject, setSubject] = useState("");
@@ -215,7 +216,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Reading the doc");
     setError("");
     try {
-      const result = await postJobs<{ message: string }>("/jobs/api/quote", {
+      const result = await postJobs<{ message: string; pdfUrl?: string; priceLine?: string }>("/jobs/api/quote", {
         mode: "quoteRefresh",
         business,
         jobId,
@@ -225,6 +226,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         number: quoteId,
       });
       setMessage(result.message);
+      if (result.pdfUrl) setPdfUrl(result.pdfUrl);
+      if (result.priceLine) setEmailText((current) => current.replace(/Total:\s*\$[\d,]+(?:\.\d+)?\s*including GST\.?/g, result.priceLine ?? ""));
     } catch (reason) {
       fail(reason);
     } finally {
@@ -605,6 +608,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}
+          {pdfUrl ? <JobsLink href={pdfUrl} variant="outline">PDF</JobsLink> : null}
           {docUrl ? <JobsButton type="button" variant="outline" onClick={() => void updateFromDoc()}>Update</JobsButton> : null}
           {offer === "email" && quoteId ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton> : null}
           {showsQuotePdfCheck(title, address) ? (
