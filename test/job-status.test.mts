@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { advanceChase, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingTargetStatus, replyTargetStatus } from "@/lib/job-status/booking-plan";
 import { exactStatus } from "@/lib/job-status/edit";
 import {
@@ -154,13 +155,45 @@ test("the OpenClaw copy matches the map and is not a deploy", () => {
   assert.equal(file.includes("\"Collect Key\""), false);
 });
 
-test("a chase waits 24 hours inside the day, and the third step is only an email draft", () => {
+test("a chase waits 24 hours inside the day, and the third step is only an email draft", async () => {
   assert.equal(chaseEnabled({}), false);
   assert.equal(chaseEnabled({ TELEGRAM_ALERTS_ENABLED: "1" }), false);
   assert.equal(chaseEnabled({ CHASE_REMINDERS_ENABLED: "1", TELEGRAM_ALERTS_ENABLED: "1" }), true);
   assert.equal(chaseNextStatus(1), "Contacting Tenant 1");
   assert.equal(chaseNextStatus(2), "Contacting Tenant 2");
   assert.equal(chaseNextStatus(3), "Contacting Tenant 3 Cc PM");
+  assert.equal(chaseNextStatus(2, "Quoting (Contacting Tenant)"), "Quoting (Contacting Tenant)");
+  assert.equal(chaseNextStatus(3, "In Progress (Contacting Tenant)"), "In Progress (Contacting Tenant)");
+  assert.equal(chaseNextStatus(2, "Aftercare (Contacting Tenant)"), "Aftercare (Contacting Tenant)");
+  assert.equal(chaseNextStatus(1, "Contacting Tenant 0"), "Contacting Tenant 1");
+  const calls: string[] = [];
+  const query: Query = async (text) => {
+    calls.push(text.replace(/\s+/g, " ").trim());
+    if (text.includes("platform.job_tenants")) return [{ phone: "0430016655" }] as never[];
+    if (text.includes("stopped_at IS NULL") && text.trim().startsWith("SELECT")) {
+      return [{
+        id: "chase-1",
+        step: 1,
+        status_snapshot: "Aftercare (Contacting Tenant)",
+        phone: "0430016655",
+        tenant_name: "Lumi",
+        address: "1 Test Street",
+        brand: "Emoro Building",
+        pm_email: "",
+        thread_id: "",
+        subject: "",
+        flow: "emergency",
+      }] as never[];
+    }
+    return [] as never[];
+  };
+  const advanced = await advanceChase({ query, jobId: "job-1", business: "emoro", phone: "0430016655", currentStatus: "Aftercare (Contacting Tenant)" });
+  assert.equal(advanced.status, "Aftercare (Contacting Tenant)");
+  assert.equal(calls.some((sql) => sql.includes("UPDATE platform.jobs")), false);
+  const stopped = await stopChase({ query, jobId: "job-1", phone: "0430016655" });
+  assert.equal(stopped.ok, true);
+  assert.match(calls.at(-1) ?? "", /SET stopped_at = now\(\)/);
+  assert.equal(calls.some((sql) => sql.includes("UPDATE platform.jobs")), false);
   const now = new Date("2026-12-01T07:00:00.000Z");
   const dayAgo = new Date(now.getTime() - chaseWaitMs).toISOString();
   const recent = new Date(now.getTime() - chaseWaitMs + 60_000).toISOString();

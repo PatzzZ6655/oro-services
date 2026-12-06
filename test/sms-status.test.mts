@@ -77,8 +77,31 @@ test("status mapping follows the approved list and stays quiet when there is no 
   assert.deepEqual(suggestTemplates("Variation 1").map((item) => item.id), ["variation", "variation-tenant"]);
   assert.deepEqual(suggestTemplates("Variation 2").map((item) => item.id), ["variation", "variation-tenant"]);
   assert.equal(suggestTemplates("Aftercare")[0]?.id, "aftercare");
-  for (const status of ["Draft", "Mark as Job Finish", "Invoicing", "Invoicing (Final)", "Complete", "Refund", "Overdued", "Cancelled", "Combined"]) {
+  for (const status of ["Draft", "Mark as Job Finish", "Invoicing", "Invoicing (Final)", "Complete", "Refund", "Overdued", "Cancelled", "Combined", "Bad Debt"]) {
     assert.deepEqual(suggestTemplates(status), [], status);
+  }
+  const defaults: Record<string, string> = {
+    "Contacting Tenant 0": "first-visit",
+    "Quoting (Contacting Tenant)": "first-visit",
+    "In Progress (Contacting Tenant)": "first-visit",
+    "Aftercare (Contacting Tenant)": "first-visit",
+    "Time Confirming": "follow-up",
+    "Quoting (Time Confirming)": "follow-up",
+    "In Progress (Time Confirming)": "follow-up",
+    "Aftercare (Time Confirming)": "follow-up",
+    Scheduled: "confirm",
+    "Quoting (Scheduled)": "confirm",
+    "Aftercare (Scheduled)": "confirm",
+    "In Progress (Scheduled)": "on-the-way",
+    "Contacting Tenant (Waiting)": "follow-up",
+    "Quoting (Collect Key)": "keys",
+    "In Progress (Collect Key)": "keys",
+    "In Progress (Waiting)": "follow-up",
+    "In Progress (Customer Service)": "follow-up",
+    "In Progress (Return Key)": "keys",
+  };
+  for (const [status, id] of Object.entries(defaults)) {
+    assert.equal(suggestTemplates(status)[0]?.id, id, status);
   }
   assert.equal(
     fillSmsTemplate(suggestTemplates("Awaiting Approval").length ? "Hi [PM Name], just a reminder that we're waiting on approval for the work at [Address] before we can book it in. Happy to start as soon as you give us the go-ahead. Thanks, Pat – [Brand]" : "", fields),

@@ -23,11 +23,11 @@ export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?
   return (env as { CHASE_REMINDERS_ENABLED?: string }).CHASE_REMINDERS_ENABLED === "1";
 }
 
-const inProgressChase = "In Progress (Contacting Tenant)";
+const stageChaseStatuses = ["Quoting (Contacting Tenant)", "In Progress (Contacting Tenant)", "Aftercare (Contacting Tenant)"];
 
-/** Numbered chase inside 联系租客. An In Progress chase stays on its own contacting option. */
+/** Numbered chase inside 联系租客. Quoting, In Progress, and Aftercare stay on their own contacting option. */
 export function chaseNextStatus(step: ChaseStep, current = ""): string {
-  if (current.trim() === inProgressChase) return inProgressChase;
+  if (stageChaseStatuses.includes(current.trim())) return current.trim();
   if (step === 1) return contactingTenantStatusOrder[1];
   if (step === 2) return contactingTenantStatusOrder[2];
   return contactingTenantStatusOrder[3];

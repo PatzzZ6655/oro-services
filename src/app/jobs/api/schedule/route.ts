@@ -7,10 +7,10 @@ import { loadJob } from "@/lib/jobs-app/job-record";
 import { listNoteJobs } from "@/lib/jobs-app/job-notes-store";
 import { JOBS_COOKIE, readJobsSession } from "@/lib/jobs-app/session";
 import { isBusiness } from "@/lib/jobs-app/types";
-import { applyBooking, applyReply } from "@/lib/job-status/booking-apply";
+import { advanceChase, applyBooking, applyReply, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
-import { orderScheduleJobs, type BookingAction, type ScheduleJob } from "@/lib/job-status/booking-plan";
+import { orderScheduleJobs, scheduleHref, type BookingAction, type ScheduleJob } from "@/lib/job-status/booking-plan";
 import { readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
 import type { Query } from "@/lib/jobs/queries";
@@ -54,10 +54,20 @@ export async function POST(request: Request): Promise<Response> {
   if (!(await allowed(jobId, token))) return jobsJson({ ok: false, message: "Sign in again." }, 401);
   const business = body?.business;
   const action = body?.action;
-  if (!isBusiness(business) || !jobId || (action !== "book" && action !== "change" && action !== "add" && action !== "cancel" && action !== "reply")) {
+  if (!isBusiness(business) || !jobId || (action !== "book" && action !== "change" && action !== "add" && action !== "cancel" && action !== "reply" && action !== "next" && action !== "agreed")) {
     return jobsJson({ ok: false, message: "Choose a job." }, 400);
   }
   const text = (value: unknown) => typeof value === "string" ? value : "";
+  if (action === "next" || action === "agreed") {
+    const opened = await openChaseQuery();
+    if ("note" in opened) return jobsJson({ ok: false, message: opened.note }, 503);
+    if (action === "agreed") {
+      const saved = await stopChase({ query: opened.query, jobId, phone: text(body?.phone) });
+      return jobsJson({ ok: saved.ok, message: saved.message, href: saved.ok ? scheduleHref(jobId, business) : "", mailed: false, stamp: "" }, saved.ok ? 200 : 400);
+    }
+    const saved = await advanceChase({ query: opened.query, jobId, business, phone: text(body?.phone), currentStatus: text(body?.currentStatus) });
+    return jobsJson({ ok: saved.ok, message: saved.message, status: saved.status, mailed: false, stamp: "" }, saved.ok ? 200 : 400);
+  }
   if (action === "reply") {
     const opened = await openChaseQuery();
     if ("note" in opened) return jobsJson({ ok: false, message: opened.note }, 503);
