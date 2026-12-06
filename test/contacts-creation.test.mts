@@ -477,3 +477,40 @@ test("cleanup and autosave do not create a TEST contact", () => {
   const kept = planCreationContacts(lumiJob, [person({ resourceName: "people/lumi", givenName: "Lumi", phones: ["+61430016655"] })]);
   assert.equal(kept.changes.some((row) => row.action === "update" && row.resourceName === "people/lumi"), true);
 });
+
+test("Jane is left alone once her card already matches, and the primary organisation is kept", () => {
+  const ready: CleanupContact = {
+    resourceName: "people/jane-ready",
+    displayName: "Jane Gao",
+    givenName: "Jane",
+    familyName: "Gao",
+    organization: "Barry Plant Eastern Group",
+    organizationTitle: "Property Manager",
+    phones: ["+61419476590"],
+    emails: ["jgao@barryplant.com.au"],
+    labels: ["ORO PMs"],
+  };
+  const quiet = planContactCleanup({ directory: [ready], people: [] });
+  assert.equal(quiet.actions.some((action) => action.resourceName === "people/jane-ready"), false);
+  const missingTitle: CleanupContact = { ...ready, resourceName: "people/jane-title", organizationTitle: "" };
+  const titled = planContactCleanup({ directory: [missingTitle], people: [] });
+  assert.equal(titled.actions.some((action) => action.resourceName === "people/jane-title" && action.action === "reformat"), true);
+  const missingOrg: CleanupContact = { ...ready, resourceName: "people/jane-org", organization: "" };
+  const org = planContactCleanup({ directory: [missingOrg], people: [] });
+  assert.equal(org.actions.some((action) => action.resourceName === "people/jane-org"), true);
+  const extra: CleanupContact = { ...ready, resourceName: "people/jane-extra", emails: [], phones: ["0419476590"] };
+  const merged = planContactCleanup({ directory: [ready, extra], people: [] });
+  assert.equal(merged.actions.some((action) => action.action === "merge" && (action.extraResourceNames ?? []).includes("people/jane-extra")), true);
+  const parsed = contactsFromPayload({
+    connections: [{
+      resourceName: "people/jane",
+      names: [{ givenName: "Jane", familyName: "Gao" }],
+      organizations: [
+        { name: "Old agency", title: "Assistant" },
+        { name: "Barry Plant Eastern Group", title: "Property Manager", metadata: { primary: true } },
+      ],
+    }],
+  });
+  assert.equal(parsed[0]?.organization, "Barry Plant Eastern Group");
+  assert.equal(parsed[0]?.organizationTitle, "Property Manager");
+});

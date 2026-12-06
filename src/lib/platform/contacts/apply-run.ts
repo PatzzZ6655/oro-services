@@ -1,5 +1,5 @@
 import { normalizePhone } from "@/lib/jobs-app/phones";
-import { assignPendingGroups, isAddressListed, type CleanupPerson, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
+import { assignPendingGroups, isAddressListed, primaryOrg, type CleanupPerson, type CleanupWrite } from "@/lib/platform/contacts/cleanup";
 
 export const applyLimitDefault = 12;
 export const applyLimitMax = 20;
@@ -83,17 +83,6 @@ export function etagOf(person: unknown): string {
     if (item?.type === "CONTACT" && typeof item.etag === "string" && item.etag.trim()) return item.etag.trim();
   }
   return "";
-}
-
-export function primaryOrg(person: unknown): { name: string; title: string } {
-  if (!person || typeof person !== "object" || !Array.isArray((person as { organizations?: unknown }).organizations)) return { name: "", title: "" };
-  const orgs = ((person as { organizations: unknown[] }).organizations).flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const row = item as { name?: unknown; title?: unknown; metadata?: { primary?: unknown } };
-    return [{ name: typeof row.name === "string" ? row.name.trim() : "", title: typeof row.title === "string" ? row.title.trim() : "", primary: row.metadata?.primary === true }];
-  });
-  const chosen = orgs.find((item) => item.primary && (item.name || item.title)) ?? orgs.find((item) => item.name || item.title);
-  return { name: chosen?.name ?? "", title: chosen?.title ?? "" };
 }
 
 export function orgMatches(person: unknown, expected: { name?: string; title?: string }): boolean {

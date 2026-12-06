@@ -31,6 +31,8 @@ export type CleanupContact = {
   givenName: string;
   familyName: string;
   organization: string;
+  /** Job title on the primary organisation, when the directory read included it. */
+  organizationTitle?: string;
   phones: string[];
   emails: string[];
   labels: string[];
@@ -398,6 +400,18 @@ function deleteAction(person: CleanupContact, detail: string): CleanupAction {
   };
 }
 
+/** Primary organisation, otherwise the first one that has a name or title. */
+export function primaryOrg(person: unknown): { name: string; title: string } {
+  if (!person || typeof person !== "object" || !Array.isArray((person as { organizations?: unknown }).organizations)) return { name: "", title: "" };
+  const orgs = ((person as { organizations: unknown[] }).organizations).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { name?: unknown; title?: unknown; metadata?: { primary?: unknown } };
+    return [{ name: typeof row.name === "string" ? row.name.trim() : "", title: typeof row.title === "string" ? row.title.trim() : "", primary: row.metadata?.primary === true }];
+  });
+  const chosen = orgs.find((item) => item.primary && (item.name || item.title)) ?? orgs.find((item) => item.name || item.title);
+  return { name: chosen?.name ?? "", title: chosen?.title ?? "" };
+}
+
 function orgField(name: string, title = ""): { name: string; title?: string; metadata: { primary: true } }[] {
   return [{ name, ...(title ? { title } : {}), metadata: { primary: true } }];
 }
@@ -471,6 +485,11 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
     const memberships = membershipBody(keeper.groupIds ?? [], label, groups);
     const extras = janes.filter((item) => item.resourceName !== keeper.resourceName);
     const merged = mergePlan(extras, keeper.resourceName, input.people);
+    const nameReady = tidy(stripParenNotes(keeper.givenName)).toLowerCase() === "jane" && tidy(stripParenNotes(keeper.familyName)).toLowerCase() === "gao";
+    const orgReady = tidy(keeper.organization) === janeAgency && tidy(keeper.organizationTitle ?? "") === pmJobTitle;
+    const phoneReady = writtenPhones(keeper.phones).includes(janePhone);
+    const emailReady = !janeEmail || keeper.emails.some((email) => emailKey(email) === janeEmail);
+    if (!(extras.length === 0 && nameReady && hasLabel(keeper, label, groups) && orgReady && phoneReady && emailReady)) {
     actions.push({
       action: extras.length > 0 ? "merge" : "reformat",
       resourceName: keeper.resourceName,
@@ -493,6 +512,7 @@ export function planContactCleanup(input: { directory: readonly CleanupContact[]
         },
       },
     });
+    }
   }
 
   for (const person of helens) {
@@ -662,14 +682,15 @@ export function contactsFromPayload(payload: { connections?: unknown[] }, groupN
       const name = groupNames[id] ?? "";
       return name && name !== "myContacts" ? [name] : [];
     });
-    const org = Array.isArray(person.organizations) ? person.organizations[0] as { name?: unknown } | undefined : undefined;
+    const org = primaryOrg(person);
     const bio = Array.isArray(person.biographies) ? person.biographies[0] as { value?: unknown } | undefined : undefined;
     return [{
       resourceName,
       displayName: text(names?.displayName),
       givenName: text(names?.givenName),
       familyName: text(names?.familyName),
-      organization: text(org?.name),
+      organization: org.name,
+      organizationTitle: org.title,
       phones,
       emails,
       labels,
