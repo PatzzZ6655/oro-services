@@ -40,6 +40,8 @@ export type SmsOpenJob = {
   scheduled: string;
   tenant?: string;
   customer?: string;
+  emergency?: boolean;
+  contactParty?: string;
 };
 
 const notionVersion = "2025-09-03";
@@ -88,6 +90,17 @@ function phoneText(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const phone = (value as { phone_number?: unknown }).phone_number;
   return typeof phone === "string" ? phone : "";
+}
+
+function checkboxText(value: unknown): boolean {
+  return Boolean(value && typeof value === "object" && (value as { checkbox?: unknown }).checkbox === true);
+}
+
+function contactPartyText(value: unknown): string {
+  const name = selectText(value).toLowerCase();
+  if (name === "landlord") return "landlord";
+  if (name === "pm") return "pm";
+  return "tenant";
 }
 
 function selectText(value: unknown): string {
@@ -347,6 +360,8 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       scheduled: dateText(row["Scheduled Date"]),
       tenant: rollupAddress(row["Tenant Name (rollup)"]),
       customer: jobCustomer(title),
+      emergency: checkboxText(row.Emergency),
+      contactParty: contactPartyText(row["Contact Party"]),
     });
   }
   return jobs;

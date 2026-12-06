@@ -32,14 +32,18 @@ test("only the test job can be confirmed while the guard is on", () => {
 
 test("schedule lists jobs that need a time before booked visits", () => {
   const jobs = orderScheduleJobs([
-    { id: "b", business: "emoro", address: "2 Booked St", tenant: "Sam", title: "", status: "Time Confirming", scheduled: "2026-12-10T09:00" },
-    { id: "a", business: "emoro", address: "9 Later St", tenant: "Jo", title: "", status: "Time Confirming", scheduled: "2026-12-08T08:00" },
+    { id: "b", business: "emoro", address: "2 Booked St", tenant: "Sam", title: "", status: "Scheduled", scheduled: "2026-12-10T09:00" },
+    { id: "a", business: "emoro", address: "9 Later St", tenant: "Jo", title: "", status: "Scheduled", scheduled: "2026-12-08T08:00" },
+    { id: "t", business: "emoro", address: "3 Reach St", tenant: "Ned", title: "", status: "Time Confirming", scheduled: "" },
     { id: "c", business: "emporo", address: "1 Need St", tenant: "Pat", title: "", status: "Contacting Tenant 1", scheduled: "" },
     { id: "k", business: "emoro", address: "Key St", tenant: "Lee", title: "", status: "In Progress (Collect Key)", scheduled: "" },
     { id: "z", business: "emoro", address: "Done St", tenant: "Ann", title: "", status: "Complete", scheduled: "" },
   ]);
-  assert.deepEqual(jobs.map((job) => job.id), ["c", "k", "a", "b"]);
+  assert.deepEqual(jobs.map((job) => job.id), ["c", "t", "k", "a", "b"]);
   assert.equal(needsBooking("Contacting Tenant (Waiting)"), true);
+  assert.equal(needsBooking("Time Confirming"), true);
+  assert.equal(needsBooking("Scheduled"), false);
+  assert.deepEqual(orderScheduleJobs([{ id: "hot", business: "emoro", address: "Hot St", tenant: "Bea", title: "", status: "Scheduled", scheduled: "2026-12-20T09:00", emergency: true }, { id: "c", business: "emoro", address: "1 Need St", tenant: "Pat", title: "", status: "Contacting Tenant 0", scheduled: "" }]).map((job) => job.id), ["hot", "c"]);
   assert.deepEqual(orderScheduleJobs(jobs, "sam").map((job) => job.id), ["b"]);
   assert.deepEqual(bookingActions(false), ["book"]);
   assert.deepEqual(bookingActions(true), ["change", "add", "cancel"]);

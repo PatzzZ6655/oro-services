@@ -7,7 +7,7 @@ import { loadJob } from "@/lib/jobs-app/job-record";
 import { listNoteJobs } from "@/lib/jobs-app/job-notes-store";
 import { JOBS_COOKIE, readJobsSession } from "@/lib/jobs-app/session";
 import { isBusiness } from "@/lib/jobs-app/types";
-import { applyBooking } from "@/lib/job-status/booking-apply";
+import { applyBooking, applyReply } from "@/lib/job-status/booking-apply";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
 import { orderScheduleJobs, type BookingAction, type ScheduleJob } from "@/lib/job-status/booking-plan";
@@ -41,7 +41,7 @@ export async function GET(request: Request): Promise<Response> {
   if (listed.jobs.length === 0 && listed.message) return jobsJson({ ok: false, message: listed.message }, listed.status || 503);
   const jobs: ScheduleJob[] = listed.jobs.flatMap((job) => {
     if (job.business !== "emoro" && job.business !== "emporo") return [];
-    return [{ id: job.jobId, business: job.business, address: job.address, tenant: job.tenant, title: job.title, status: job.status, scheduled: job.scheduled }];
+    return [{ id: job.jobId, business: job.business, address: job.address, tenant: job.tenant, title: job.title, status: job.status, scheduled: job.scheduled, emergency: job.emergency === true, contactParty: job.contactParty || "tenant" }];
   });
   return jobsJson({ ok: true, jobs: orderScheduleJobs(jobs, url.searchParams.get("q") ?? "") });
 }
@@ -54,10 +54,24 @@ export async function POST(request: Request): Promise<Response> {
   if (!(await allowed(jobId, token))) return jobsJson({ ok: false, message: "Sign in again." }, 401);
   const business = body?.business;
   const action = body?.action;
-  if (!isBusiness(business) || !jobId || (action !== "book" && action !== "change" && action !== "add" && action !== "cancel")) {
+  if (!isBusiness(business) || !jobId || (action !== "book" && action !== "change" && action !== "add" && action !== "cancel" && action !== "reply")) {
     return jobsJson({ ok: false, message: "Choose a job." }, 400);
   }
   const text = (value: unknown) => typeof value === "string" ? value : "";
+  if (action === "reply") {
+    const opened = await openChaseQuery();
+    if ("note" in opened) return jobsJson({ ok: false, message: opened.note }, 503);
+    const saved = await applyReply({ query: opened.query, jobId, business, phone: text(body?.phone), currentStatus: text(body?.currentStatus) });
+    let message = saved.message;
+    if (saved.ok && saved.status) {
+      const planned = planStatusEdit({ business, jobId, from: "", to: saved.status, phone: text(body?.phone) });
+      if (planned.ok) {
+        const notion = await writeNotionStatus(planned.pageId, notionStatusBody(planned.label));
+        message = notion.ok ? `${message} Notion status: ${planned.label}.` : `${message} Notion was not changed.`;
+      }
+    }
+    return jobsJson({ ok: saved.ok, message, status: saved.status, mailed: false, stamp: "" }, saved.ok ? 200 : 400);
+  }
   const opened = await openChaseQuery();
   if ("note" in opened) return jobsJson({ ok: false, message: opened.note }, 503);
   const user = await currentUser().catch(() => null);

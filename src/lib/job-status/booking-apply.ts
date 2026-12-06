@@ -1,5 +1,5 @@
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
-import { bookingMail, bookingTargetStatus, chaseRestartStatus, chaseRestartStep, type BookingAction } from "@/lib/job-status/booking-plan";
+import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction } from "@/lib/job-status/booking-plan";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { mapStatus } from "@/lib/job-status/map";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
@@ -43,6 +43,29 @@ async function rows<T>(query: Query, text: string, params: unknown[]): Promise<T
   } catch {
     return [];
   }
+}
+
+/** A reply writes Time Confirming for this stage. It does not book a visit or send a message. */
+export async function applyReply(input: { query: Query; jobId: string; business: "emoro" | "emporo"; phone: string; currentStatus?: string }): Promise<{ ok: boolean; message: string; status: string }> {
+  const jobId = input.jobId.trim();
+  if (!jobId) return { ok: false, message: "Choose a job.", status: "" };
+  const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
+  const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
+  const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
+  const gate = bookingConfirmAllowed(phone);
+  if (!gate.allowed) return { ok: false, message: gate.note, status: "" };
+  const existing = await rows<{ status: string | null }>(input.query, `SELECT status FROM platform.jobs WHERE notion_id = $1`, [jobId]);
+  const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
+  const next = replyTargetStatus(input.business, currentStatus);
+  if (!next || next === currentStatus) return { ok: true, message: `Status: ${currentStatus || "unchanged"}.`, status: next || "" };
+  const mapped = mapStatus(next);
+  await rows(
+    input.query,
+    `UPDATE platform.jobs SET status = $2, status_raw = $2, status_main = $3, status_sub = $2, edited_at = now() WHERE notion_id = $1`,
+    [jobId, next, mapped?.main ?? ""],
+  );
+  await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, next]);
+  return { ok: true, message: `Status: ${next}.`, status: next };
 }
 
 export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
@@ -147,16 +170,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, first.eventId]);
   }
 
-  if (input.action === "cancel" && next.length === 0) {
-    const snapshot = status || currentStatus || stored || chaseRestartStatus;
-    await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
-    await rows(
-      input.query,
-      `INSERT INTO platform.tenant_chases (id, job_id, step, status_snapshot, next_status, phone, tenant_name, address, brand, intended_status)
-       VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $4)`,
-      [crypto.randomUUID().slice(0, 16), jobId, chaseRestartStep, snapshot, phone, input.tenantName, address, input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building"],
-    );
-  } else if (input.action !== "cancel") {
+  if (input.action !== "cancel") {
     await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), booked_start = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, scheduled]);
   }
 

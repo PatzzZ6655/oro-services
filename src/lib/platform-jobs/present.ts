@@ -41,6 +41,7 @@ function blankScanCounts(): Record<ScanStatus, number> {
     invoiced: 0,
     overdue: 0,
     paid: 0,
+    bad_debt: 0,
     other: 0,
   };
 }
@@ -88,6 +89,7 @@ function invoiceMoney(invoice: MappedInvoice, today: string): InvoiceMoney {
 
 function workflowScan(status: string): ScanStatus | null {
   const group = boardGroup(status);
+  if (group === "bad_debt") return "bad_debt";
   if (group === "contacting_tenant" || group === "in_progress" || group === "to_invoice" || group === "scheduled") return group;
   return null;
 }
@@ -104,6 +106,7 @@ function chooseInvoice(invoices: MappedInvoice[], today: string): { invoice: Map
 }
 
 function scanFor(status: string, money: InvoiceMoney | "none"): { scan: ScanStatus; mapped: boolean } {
+  if (status.trim() === "Bad Debt") return { scan: "bad_debt", mapped: true };
   const workflow = workflowScan(status);
   if (money === "overdue") return { scan: "overdue", mapped: true };
   if (workflow === "to_invoice" && money === "open") return { scan: "invoiced", mapped: true };
@@ -240,6 +243,8 @@ export function presentBoard(source: BoardSource, today: string): BoardRead {
       pmEmail: customer?.email || "",
       amountIncGst: amountFor(invoice, quote, job.totalCostIncGst),
       contactState: job.contactState,
+      contactParty: job.contactParty,
+      emergency: job.emergency,
       priority: job.priority,
       rework: job.rework,
       title: job.title,

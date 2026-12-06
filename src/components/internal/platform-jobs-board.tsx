@@ -34,6 +34,7 @@ const tones: Record<ScanStatus, { bar: string; pill: string }> = {
   invoiced: { bar: "bg-teal-700", pill: "bg-teal-100 text-teal-950" },
   overdue: { bar: "bg-rose-600", pill: "bg-rose-200 text-rose-950" },
   paid: { bar: "bg-emerald-700", pill: "bg-emerald-100 text-emerald-950" },
+  bad_debt: { bar: "bg-stone-700", pill: "bg-stone-200 text-stone-900" },
   other: { bar: "bg-slate-400", pill: "bg-slate-200 text-slate-800" },
 };
 
@@ -273,6 +274,7 @@ export function PlatformJobsBoard({
 }
 
 function rowSurface(job: SampleJob, open: boolean): string {
+  if (job.emergency) return open ? "bg-rose-100" : "bg-rose-50 group-hover:bg-rose-100";
   if (open) return "bg-slate-100";
   if (job.scan === "overdue") return "bg-rose-50 group-hover:bg-rose-100";
   return "bg-white group-hover:bg-slate-50";
@@ -294,9 +296,9 @@ function JobRow({ job, today, open, statusEdit, onOpen }: { job: SampleJob; toda
             target="_blank"
             rel="noopener noreferrer"
             onClick={(event) => event.stopPropagation()}
-            className="text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2 hover:decoration-brand-navy"
+            className={`text-sm font-semibold underline decoration-slate-300 underline-offset-2 hover:decoration-current ${job.emergency ? "text-rose-800" : "text-brand-navy"}`}
           >
-            {job.address}
+            {job.emergency ? "Emergency · " : ""}{job.address}
           </a>
           <div className="mt-1.5">
             <CompanyBadge business={job.business} />

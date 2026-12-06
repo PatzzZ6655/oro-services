@@ -15,6 +15,8 @@ export type NoteJob = {
   scheduled: string;
   tenant: string;
   customer: string;
+  emergency?: boolean;
+  contactParty?: string;
 };
 
 export { contactingTenantStatusOrder };
@@ -29,8 +31,10 @@ export const activeJobGroupSpecs = [
   ["Job Key Appointing", "exact", "Job Key Appointing"],
   ["Contacting", "prefix", "Contacting"],
   ["Time Confirming", "exact", "Time Confirming"],
+  ["Scheduled", "exact", "Scheduled"],
   ["Awaiting Approval", "exact", "Awaiting Approval"],
   ["Return Visit", "exact", "Return Visit"],
+  ["Aftercare", "prefix", "Aftercare"],
 ] as const;
 
 export function isNoteGroup(value: unknown): value is NoteGroup {

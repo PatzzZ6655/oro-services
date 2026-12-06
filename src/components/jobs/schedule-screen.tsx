@@ -113,9 +113,9 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
       <ul className="flex flex-col gap-2">
         {jobs.map((job) => (
           <li key={`${job.business}:${job.id}`}>
-            <button type="button" onClick={() => void openJob(job.id, job.business)} className="w-full rounded-2xl border border-black px-4 py-3 text-left">
-              <span className="block text-lg font-semibold">{job.address || job.title}</span>
-              <span className="mt-1 block text-base">{job.tenant || "No tenant"} · {job.status}{job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
+            <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-rose-700 bg-rose-50 text-rose-950" : "border-black"}`}>
+              <span className="block text-lg font-semibold">{job.emergency ? "Emergency · " : ""}{job.address || job.title}</span>
+              <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Landlord"}` : ""} · {job.status}{job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
             </button>
           </li>
         ))}

@@ -1,5 +1,7 @@
 import { connection } from "next/server";
 import { siteUrl } from "@/lib/content";
+import { applyReply } from "@/lib/job-status/booking-apply";
+import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
 import { applyChaseCallback, chaseEnabled, postTelegram } from "@/lib/job-status/chase";
 import { loadChase, openChaseQuery } from "@/lib/job-status/chase-store";
 import { resumeWorkStatus } from "@/lib/job-status/keys";
@@ -121,6 +123,24 @@ export async function POST(request: Request): Promise<Response> {
       origin: siteUrl,
       lookup: (id) => loadChase(query, id),
       send,
+      onBook: async (chase) => {
+        const found = await query<{ status: string | null; business: string | null }>(
+          `SELECT status, business FROM platform.jobs WHERE notion_id = $1`,
+          [chase.jobId],
+        );
+        const company = found[0]?.business === "emporo" ? "emporo" : "emoro";
+        const saved = await applyReply({ query, jobId: chase.jobId, business: company, phone: chase.phone, currentStatus: found[0]?.status ?? chase.statusSnapshot });
+        if (!saved.ok || !saved.status) return;
+        const planned = planStatusEdit({ business: company, jobId: chase.jobId, from: "", to: saved.status, phone: chase.phone });
+        const token = process.env.NOTION_TOKEN?.trim() ?? "";
+        if (!planned.ok || !token) return;
+        await fetch(`https://api.notion.com/v1/pages/${planned.pageId}`, {
+          method: "PATCH",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+          body: JSON.stringify(notionStatusBody(planned.label)),
+          cache: "no-store",
+        }).catch(() => null);
+      },
     });
     return Response.json({ ok: reason !== "chat", reason });
   } catch {

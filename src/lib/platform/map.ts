@@ -72,6 +72,8 @@ export type MappedJob = {
   createdAt: string;
   contactIds: string[];
   address: string;
+  contactParty: "tenant" | "landlord" | "pm";
+  emergency: boolean;
 };
 
 export type MappedQuote = {
@@ -228,7 +230,16 @@ export function mapJob(business: Business, page: NotionPage, people: readonly Pi
     createdAt: createdAt(page),
     contactIds: onJob.filter((person) => person.placeholder === null).map((person) => person.notionId),
     address,
+    contactParty: contactPartyValue(selectName(properties["Contact Party"])),
+    emergency: checked(properties.Emergency),
   };
+}
+
+export function contactPartyValue(name: string): "tenant" | "landlord" | "pm" {
+  const text = name.trim().toLowerCase();
+  if (text === "landlord") return "landlord";
+  if (text === "pm") return "pm";
+  return "tenant";
 }
 
 function documentsFrom(
