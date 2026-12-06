@@ -1,4 +1,4 @@
-import { invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
+import { invoiceNumberForJob, invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
 import { reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
@@ -12,6 +12,7 @@ import { isBillingTestJob, billingShadowEnabled } from "@/lib/platform/billing/g
 import { afterPhotoNotes, parseEmailQuoteJson, quoteInvoiceDiff } from "@/lib/platform/billing/quote-flow";
 import { draftInvoiceFromQuote, invoiceTextFromDraft } from "@/lib/jobs-app/draft-ai";
 import { runBillingTee } from "@/lib/platform/billing/tee";
+import { allocateShadowNumber, openBillingQuery } from "@/lib/platform/billing/quote-store";
 
 export const maxDuration = 60;
 
@@ -55,6 +56,30 @@ export async function POST(request: Request) {
     return jobsJson({ ok: false, error: "bad_request", message: "Choose the company and the invoice type." }, 400);
   }
   if (mode === "invoiceContext") {
+    const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "" };
+    if (isBillingTestJob(shadowJob)) {
+      const opened = await openBillingQuery();
+      const number = (opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice";
+      const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
+      return jobsJson({
+        ok: true,
+        mode: "invoiceContext",
+        brand: business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
+        jobId,
+        jobUrl: "",
+        jobTitle: shadowJob.title,
+        customer: { id: "", name: shadowJob.title },
+        property: { id: "", name: shadowJob.address },
+        suggestedNumber: number,
+        latestNumberSeen: "",
+        numberNote: "TEST job. The real invoice counter was not used.",
+        today: "",
+        invoicesOnJob: "",
+        existingInvoice: { id: "", url: "", number: "", status: "", docIds: [] },
+        reuseExistingPage: false,
+        photoNotes: invoicePhotoDictation(facts),
+      });
+    }
     const result = await invoiceContext({ business, type, jobId });
     if (!result.body.ok) return jobsJson(result.body, result.status);
     const facts = await loadJobPhotoFacts(business, photoJobId(jobId), result.body.jobTitle);
@@ -109,11 +134,22 @@ export async function POST(request: Request) {
     }
   }
   if (mode === "invoiceCreate") {
+    const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
+    let invoiceNumber = typeof input.invoiceNumber === "string" ? input.invoiceNumber : "";
+    if (isBillingTestJob(shadowJob)) {
+      const requested = invoiceNumber.trim();
+      if (!/^TEST_(INV|CN)_S\d+$/.test(requested)) {
+        const kind = /_CN_|credit/i.test(requested) ? "credit" : "invoice";
+        const opened = await openBillingQuery();
+        const shadow = (opened ? await allocateShadowNumber(opened.query, kind) : null) ?? (kind === "credit" ? "TEST credit" : "TEST invoice");
+        invoiceNumber = invoiceNumberForJob({ testJob: true, requested, shadowNumber: shadow });
+      }
+    }
     const result = await invoiceCreate({
       business,
       type,
       jobId,
-      invoiceNumber: typeof input.invoiceNumber === "string" ? input.invoiceNumber : "",
+      invoiceNumber,
       primaryObjective: typeof input.primaryObjective === "string" ? input.primaryObjective : "",
       tasks: tasks(input.tasks),
       recommendation: typeof input.recommendation === "string" ? input.recommendation : "",

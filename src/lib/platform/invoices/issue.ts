@@ -31,6 +31,7 @@ export type InvoiceDraft = {
 
 /** Builds one invoice preview. Drive, Gmail, Make, Notion, and QuickBooks are not called. */
 export function issueDraft(ledger: NumberLedger, input: { job: IssueJob; kind: InvoiceKind; amountEx: string; who: string; when: string; taken?: ReadonlySet<string> }): InvoiceDraft | { ok: false; reason: string; ledger: NumberLedger } {
+  const testJob = /^TEST\b/i.test(input.job.title.trim()) || /^TEST\b/i.test(input.job.address.trim());
   const issued = issueInvoice(ledger, {
     business: input.job.business,
     jobId: input.job.id,
@@ -39,6 +40,7 @@ export function issueDraft(ledger: NumberLedger, input: { job: IssueJob; kind: I
     when: input.when,
     why: "Issue",
     taken: input.taken,
+    testJob,
   });
   if (!issued.ok) return { ok: false, reason: issued.reason, ledger };
   const issueDate = input.when.slice(0, 10);

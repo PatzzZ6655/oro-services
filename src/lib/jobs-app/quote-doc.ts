@@ -67,6 +67,19 @@ export function isIssuedQuoteId(value: string, business: Business): boolean {
   return new RegExp(`^${quoteIdPrefix(business)}\\d{4,}$`).test(value.trim());
 }
 
+/** A TEST job keeps an existing real number and otherwise uses the shadow number. It does not ask for the next real id. */
+export function quoteIdForCreate(input: { testJob: boolean; action: "fill" | "reuse" | "create"; existingQuoteId: string; business: Business; realNext: string; shadowNumber: string }): string {
+  const existing = input.existingQuoteId.trim();
+  if (input.testJob) {
+    if (input.action === "fill") return existing;
+    if (input.action === "reuse" && (isIssuedQuoteId(existing, input.business) || /^TEST_Q_S\d+$/.test(existing))) return existing;
+    return input.shadowNumber;
+  }
+  if (input.action === "fill") return existing;
+  if (input.action === "reuse" && isIssuedQuoteId(existing, input.business)) return existing;
+  return input.realNext;
+}
+
 export function nextQuoteId(ids: readonly string[], business: Business): string {
   const prefix = quoteIdPrefix(business);
   const pattern = new RegExp(`^${prefix}(\\d+)$`);

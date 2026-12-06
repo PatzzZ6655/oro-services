@@ -32,7 +32,8 @@ rev AS (
 ),
 seed AS (
   INSERT INTO platform.billing_sequences_shadow (key, next) VALUES ($5, 1)
-  ON CONFLICT (key) DO NOTHING
+  ON CONFLICT (key) DO UPDATE SET next = platform.billing_sequences_shadow.next
+  RETURNING key
 ),
 ins AS (
   INSERT INTO platform.billing_docs (
@@ -50,7 +51,8 @@ ins AS (
 seq AS (
   UPDATE platform.billing_sequences_shadow AS s
   SET next = s.next + 1
-  WHERE s.key = $5 AND EXISTS (SELECT 1 FROM ins)
+  FROM seed
+  WHERE s.key = seed.key AND EXISTS (SELECT 1 FROM ins)
   RETURNING s.next - 1 AS allocated
 ),
 numbered AS (

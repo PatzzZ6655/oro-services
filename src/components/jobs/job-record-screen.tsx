@@ -5,7 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
-import { quotingStatus, shouldConfirmAcceptance, type StoredEmail } from "@/lib/platform/billing/quote-flow";
+import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
@@ -34,6 +34,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [bricksNote, setBricksNote] = useState(false);
   const [quoteCount, setQuoteCount] = useState(0);
   const [quoteAccepted, setQuoteAccepted] = useState(false);
+  const [quotes, setQuotes] = useState<{ pageId: string; quoteId: string; docId: string; docUrl: string; status: string }[]>([]);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
 
@@ -71,6 +72,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             setQuoteCount(state.quoteCount);
             setQuoteAccepted(state.accepted);
           }
+          const listed = await postJobs<{ quotes: { pageId: string; quoteId: string; docId: string; docUrl: string; status: string }[] }>("/jobs/api/quote", {
+            mode: "quoteList",
+            business,
+            jobId: id,
+            title: loaded.title,
+            address: loaded.address,
+          }).catch(() => null);
+          if (listed) setQuotes(listed.quotes);
         });
       })
       .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
@@ -114,6 +123,22 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
+      {quotes.length > 0 ? (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">Quotes</h2>
+          {quotes.map((quote) => (
+            <div key={quote.pageId} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
+              <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "Draft"}</p>
+              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Open doc</a> : null}
+              {quote.docId && showsQuotePdfCheck(job.title, job.address) ? (
+                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quotePdfCheck", business, jobId: id, title: job.title, address: job.address, docId: quote.docId }).then((result) => setNote(result.message)).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The PDF could not be checked."))}>
+                  Check the PDF
+                </JobsButton>
+              ) : null}
+            </div>
+          ))}
+        </section>
+      ) : null}
       <QuoteEntry
         prominent={quotingStatus(job.status)}
         href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}

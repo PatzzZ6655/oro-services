@@ -367,6 +367,14 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
   return jobs;
 }
 
+/** Business and the last six characters of the page id, so same-address TEST jobs can be told apart. */
+export function smsJobPickerLabel(job: { business: string; jobId: string; address: string; title: string }): string {
+  const place = (job.address || job.title).trim();
+  const brand = job.business === "emporo" ? "Emporo" : "Emoro";
+  const id = job.jobId.replace(/-/g, "").slice(-6);
+  return `${place} · ${brand} · ${id}`;
+}
+
 /** Keep the configured active statuses. Drop a title or address that starts with TEST. */
 export function keepActiveSmsJobs(jobs: SmsOpenJob[], includeTest = smsIncludeTestJobs()): SmsOpenJob[] {
   return jobs.filter((job) => isAllowedSmsStatus(job.status) && (includeTest || !(isSmsTestJob(job.title) || isSmsTestJob(job.address))));

@@ -94,10 +94,26 @@ export type IssueResult = { ok: true; ledger: NumberLedger; number: string; crea
  * Deposit, stage, and final docs add _D, _S1, _S2, or _F to this base. They do not take a new number.
  * allowNew is only for a replacement invoice after a credit note.
  */
-export function issueInvoice(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; amount: string; who: string; when: string; why: string; taken?: ReadonlySet<string>; allowNew?: boolean }): IssueResult {
+function shadowIssued(ledger: NumberLedger, prefix: string): string {
+  const used = ledger.versions.filter((item) => item.number.startsWith(prefix)).length + 1;
+  return `${prefix}${String(used).padStart(3, "0")}`;
+}
+
+export function issueInvoice(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; amount: string; who: string; when: string; why: string; taken?: ReadonlySet<string>; allowNew?: boolean; testJob?: boolean }): IssueResult {
   const key = jobKey(input.business, input.jobId);
   const existing = ledger.jobBases[key];
   if (existing && !input.allowNew) return { ok: true, ledger, number: existing, created: false };
+  if (input.testJob) {
+    const number = shadowIssued(ledger, "TEST_INV_S");
+    const recorded = record(ledger, { number, revision: 1, amount: input.amount, paid: false, reason: input.why, kind: "invoice" }, {
+      who: input.who,
+      what: "issue",
+      why: input.why,
+      when: input.when,
+      number,
+    });
+    return { ok: true, created: true, number, ledger: { ...recorded, jobBases: { ...recorded.jobBases, [key]: number } } };
+  }
   const claimed = claim(ledger, input.business, "invoice", input.taken ?? new Set());
   if (!claimed.ok) return { ok: false, ledger, number: claimed.number, reason: claimed.reason };
   const recorded = record(claimed.ledger, { number: claimed.number, revision: 1, amount: input.amount, paid: false, reason: input.why, kind: "invoice" }, {
@@ -125,9 +141,22 @@ export function reviseUnpaid(ledger: NumberLedger, input: { number: string; amou
 }
 
 /** A paid invoice is not edited. A credit note takes the next credit number, and a replacement invoice takes the next invoice number. */
-export function creditPaid(ledger: NumberLedger, input: { number: string; jobId: string; replacementAmount: string; reason: string; who: string; when: string; business: InvoiceBusiness; taken?: ReadonlySet<string>; basReported?: boolean }): { ledger: NumberLedger; credit: string; replacement: string } | null {
+export function creditPaid(ledger: NumberLedger, input: { number: string; jobId: string; replacementAmount: string; reason: string; who: string; when: string; business: InvoiceBusiness; taken?: ReadonlySet<string>; basReported?: boolean; testJob?: boolean }): { ledger: NumberLedger; credit: string; replacement: string } | null {
   const latest = ledger.versions.filter((item) => item.number === input.number && item.kind === "invoice").at(-1);
   if (!latest || !(latest.paid || input.basReported)) return null;
+  if (input.testJob) {
+    const creditNumber = shadowIssued(ledger, "TEST_CN_S");
+    const credited = record(ledger, { number: creditNumber, revision: 1, amount: latest.amount, paid: true, reason: input.reason, kind: "credit" }, {
+      who: input.who,
+      what: "credit",
+      why: input.reason,
+      when: input.when,
+      number: creditNumber,
+    });
+    const replacement = issueInvoice(credited, { business: input.business, jobId: input.jobId, amount: input.replacementAmount, who: input.who, when: input.when, why: input.reason, taken: input.taken, allowNew: true, testJob: true });
+    if (!replacement.ok) return null;
+    return { ledger: replacement.ledger, credit: creditNumber, replacement: replacement.number };
+  }
   const taken = input.taken ?? new Set();
   const credit = claim(ledger, input.business, "credit", taken);
   if (!credit.ok) return null;
@@ -153,7 +182,7 @@ export type AmountEditPlan = {
 };
 
 /** Shows the records and the updates that would follow. No file is written and QuickBooks is not called. */
-export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; number: string; newAmount: string; reason: string; who: string; when: string; reminderSent: boolean; taken?: ReadonlySet<string>; basReported?: boolean; issueDate?: string }): { ledger: NumberLedger; plan: AmountEditPlan } {
+export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceBusiness; jobId: string; number: string; newAmount: string; reason: string; who: string; when: string; reminderSent: boolean; taken?: ReadonlySet<string>; basReported?: boolean; issueDate?: string; testJob?: boolean }): { ledger: NumberLedger; plan: AmountEditPlan } {
   const latest = ledger.versions.filter((item) => item.number === input.number && item.kind === "invoice").at(-1);
   if (!latest) {
     return {
@@ -178,7 +207,7 @@ export function editAmountPlan(ledger: NumberLedger, input: { business: InvoiceB
       },
     };
   }
-  const credited = creditPaid(ledger, { ...input, replacementAmount: input.newAmount });
+  const credited = creditPaid(ledger, { ...input, replacementAmount: input.newAmount, testJob: input.testJob });
   return {
     ledger: credited?.ledger ?? ledger,
     plan: {

@@ -11,6 +11,7 @@ import {
   jobsQuery,
   listSmsJobs,
   keepActiveSmsJobs,
+  smsJobPickerLabel,
   matchActiveSmsJobs,
   matchJobsByPhone,
   phoneLinksFromNotion,
@@ -153,6 +154,15 @@ test("an address match keeps the active job and drops the finished one at the sa
   assert.equal(emoroNames.includes("Complete") || emporoNames.includes("Cancelled"), false);
   assert.ok(smsJobStage("Job Key Appointing") < smsJobStage("In Progress"));
   assert.ok(smsJobStage("In Progress") < smsJobStage("In Progress (Return Key)"));
+});
+
+test("same-address jobs show the company and a short id", () => {
+  const place = "TEST 1 Test Street, Testville";
+  const left = smsJobPickerLabel({ business: "emoro", jobId: "42691037f9ca81088198eee20eec5c6a", address: place, title: place });
+  const right = smsJobPickerLabel({ business: "emoro", jobId: "11111111-1111-1111-1111-111111111111", address: place, title: place });
+  assert.match(left, /Emoro · ec5c6a/);
+  assert.match(right, /Emoro · 111111/);
+  assert.equal(left === right, false);
 });
 
 test("the job list drops a title or address that starts with TEST", () => {

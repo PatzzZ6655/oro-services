@@ -10,7 +10,7 @@ import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
-import type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-jobs";
+import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
 import {
   dateFromChip,
   defaultVariant,
@@ -798,7 +798,7 @@ export function SmsReplyForm({
             <>
               <span className={`size-2.5 shrink-0 rounded-full ${selectedJob.business === "emoro" ? "bg-brand-orange" : "bg-brand-blue"}`} aria-hidden />
               <span className="sr-only">{smsReplyBrands[selectedJob.business]}</span>
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{selectedJob.address || selectedJob.title}</span>
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{smsJobPickerLabel(selectedJob)}</span>
               <span className="shrink-0 text-xs text-slate-500">{selectedJob.status}</span>
             </>
           ) : (
@@ -835,7 +835,7 @@ export function SmsReplyForm({
                   >
                     <span className={`size-2.5 shrink-0 rounded-full ${job.business === "emoro" ? "bg-brand-orange" : "bg-brand-blue"}`} aria-hidden />
                     <span className="sr-only">{smsReplyBrands[job.business]}</span>
-                    <span className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{job.address || job.title}</span>
+                    <span className="min-w-0 flex-1 text-sm font-semibold text-slate-900">{smsJobPickerLabel(job)}</span>
                     <span className="shrink-0 text-xs text-slate-500">{job.status}</span>
                   </button>
                 );

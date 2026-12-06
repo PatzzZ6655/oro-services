@@ -57,6 +57,20 @@ export function isAmountLayout(value: unknown): value is AmountLayout {
   return amountLayouts.includes(value as AmountLayout);
 }
 
+/** Real quote, invoice, and credit-note counters. A TEST number does not match. */
+export function isRealDocumentNumber(value: string): boolean {
+  const text = value.trim();
+  return /^(EMB_Q_|EMP_Q_)\d+$/i.test(text) || /^(EMB|EMP)_(INV|CN)_/i.test(text) || /^(EMB_I_|EMP_I_)\d/i.test(text);
+}
+
+/** A TEST job keeps a shadow number it already has. Anything else, including a real number, is replaced. */
+export function invoiceNumberForJob(input: { testJob: boolean; requested: string; shadowNumber: string }): string {
+  const requested = input.requested.trim();
+  if (!input.testJob) return requested;
+  if (/^TEST_(INV|CN)_S\d+$/.test(requested)) return requested;
+  return input.shadowNumber;
+}
+
 export function invoiceNumberToShow(existing: string, typed: string, suggested: string): string {
   return existing.trim() || typed.trim() || suggested.trim();
 }
