@@ -17,5 +17,5 @@ export default function Page() {
 async function Screen() {
   await requireUser();
   const loaded = await listBillingShadow();
-  return <BillingShadowScreen docs={loaded.docs} flagOn={loaded.flagOn} note={loaded.note} />;
+  return <BillingShadowScreen docs={loaded.docs} flagOn={loaded.flagOn} note={loaded.note} win={loaded.win} />;
 }

@@ -22,7 +22,7 @@ const empty = (): QuoteSections => ({
   notes: ["", "", ""],
 });
 
-export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", createEnabled = false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; createEnabled?: boolean }) {
+export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", createEnabled = false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; createEnabled?: boolean }) {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("rough");
   const [pricing, setPricing] = useState<Pricing>("one");
@@ -31,6 +31,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [step, setStep] = useState<"ask" | "edit" | "ready">("ask");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [rounds, setRounds] = useState(0);
+  const [channel, setChannel] = useState<"word" | "email">("word");
+  const [emailText, setEmailText] = useState("");
   const [docUrl, setDocUrl] = useState("");
   const [quoteId, setQuoteId] = useState("");
   const [message, setMessage] = useState("");
@@ -62,6 +64,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         kind,
         pricing,
         brief,
+        photos,
+        pmText,
       });
       setSections(result.sections);
       setSuggestions(result.suggestions ?? []);
@@ -90,6 +94,32 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       setSections(result.sections);
       setSuggestions(result.suggestions ?? []);
       setRounds((count) => count + 1);
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function emailQuote() {
+    setBusy("Writing the email quote");
+    setError("");
+    try {
+      const result = await postJobs<{ quote: { text: string }; saved: boolean; sent: boolean }>("/jobs/api/quote", {
+        mode: "quoteEmail",
+        business,
+        jobId,
+        title,
+        address,
+        customer,
+        kind,
+        pricing,
+        brief,
+        phone: "",
+      });
+      setEmailText(result.quote.text);
+      setMessage(result.saved ? "Saved on the shadow quote. Nothing was sent." : "Nothing was sent. Copy the text if you want to send it yourself.");
+      setStep("ready");
     } catch (reason) {
       fail(reason);
     } finally {
@@ -160,11 +190,13 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <JobsButton type="button" variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
           <JobsButton type="button" variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
           <JobsButton type="button" variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
+          <JobsButton type="button" variant={channel === "word" ? "solid" : "outline"} onClick={() => setChannel("word")}>Word quote</JobsButton>
+          <JobsButton type="button" variant={channel === "email" ? "solid" : "outline"} onClick={() => setChannel("email")}>Email quote</JobsButton>
           <label className="flex flex-col gap-2 text-base">
             Notes
             <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, or what you saw on site" />
           </label>
-          <JobsButton type="button" onClick={() => void draft()}>Draft with AI</JobsButton>
+          <JobsButton type="button" onClick={() => void (channel === "email" ? emailQuote() : draft())}>{channel === "email" ? "Write email quote" : "Draft with AI"}</JobsButton>
         </div>
       ) : null}
       {step === "edit" && !busy ? (
@@ -217,6 +249,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       {step === "ready" && !busy ? (
         <div className="flex flex-col gap-4">
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
+          {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Open doc</JobsLink> : null}
         </div>

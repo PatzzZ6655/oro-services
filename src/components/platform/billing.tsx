@@ -6,7 +6,7 @@ function company(value: BillingDocRow["business"]): string {
   return value === "emporo" ? "Emporo" : "Emoro";
 }
 
-export function BillingShadowScreen({ docs, flagOn, note }: { docs: BillingDocRow[]; flagOn: boolean; note: string }) {
+export function BillingShadowScreen({ docs, flagOn, note, win }: { docs: BillingDocRow[]; flagOn: boolean; note: string; win: { quotes: number; accepted: number; rate: string } }) {
   return (
     <div className="mx-auto max-w-3xl px-4 py-6">
       <p className="text-sm">
@@ -16,6 +16,7 @@ export function BillingShadowScreen({ docs, flagOn, note }: { docs: BillingDocRo
       </p>
       <h1 className="mt-2 text-2xl font-semibold text-brand-navy">Billing shadow</h1>
       <p className="mt-2 text-sm text-slate-600">Shadow copies of TEST quotes and tax invoices. Nothing here is sent.</p>
+      <p className="mt-3 text-sm">Quotes {win.quotes} · Accepted {win.accepted} · Win rate {win.rate}</p>
       {note ? <p className="mt-3 text-sm">{note}</p> : null}
       {docs.length === 0 ? <p className="mt-6 text-sm">No shadow quotes or invoices yet.</p> : (
         <table className="mt-6 w-full text-left text-sm">

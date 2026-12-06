@@ -23,6 +23,7 @@ import {
   type QaChoice,
 } from "@/lib/jobs-app/invoice";
 import type { Business } from "@/lib/jobs-app/types";
+import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
 type Step = "type" | "context" | "dictate" | "edit" | "ready";
 
@@ -189,6 +190,8 @@ export function InvoiceWizard({
   const [form, setForm] = useState<Saved>(() => readSaved(jobId, clientName, address));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);
+  const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
   const pending = useRef(false);
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
 
@@ -199,6 +202,12 @@ export function InvoiceWizard({
       // A blocked store must not stop the invoice.
     }
   }, [form]);
+
+  useEffect(() => {
+    postJobs<{ accepted: boolean; quote: EmailQuote | null }>("/jobs/api/quote", { mode: "quoteCheck", business, jobId, title: clientName, address })
+      .then((result) => { if (result.accepted && result.quote) setAcceptedQuote(result.quote); })
+      .catch(() => undefined);
+  }, [address, business, clientName, jobId]);
 
   useEffect(() => {
     if (!form.dictation && !form.primaryObjective && form.step === "type") return;
@@ -251,13 +260,17 @@ export function InvoiceWizard({
     setBusy("Drafting the invoice");
     setError("");
     try {
-      const result = await postJobs<DraftBody>("/jobs/api/invoice", {
+      const result = await postJobs<DraftBody & { differences?: { label: string; quote: string; invoice: string }[] }>("/jobs/api/invoice", {
         mode: "invoiceDraft",
         business,
         type: form.invoiceType,
         jobId,
+        title: clientName,
+        address,
         dictation: form.dictation,
+        ...(acceptedQuote && !form.primaryObjective ? { acceptedQuote } : {}),
       });
+      setDifferences(result.differences ?? []);
       const draftBody = result.draft;
       patch({
         step: "edit",
@@ -457,6 +470,12 @@ export function InvoiceWizard({
       ) : null}
       {form.step === "edit" && !busy ? (
         <div className="flex flex-col gap-4">
+          {differences.length > 0 ? (
+            <section className="rounded-2xl border border-black p-3 text-sm">
+              <p className="font-semibold">Different from the quote</p>
+              {differences.map((row) => <p key={row.label} className="mt-1">{row.label}: quote {row.quote}, invoice {row.invoice}</p>)}
+            </section>
+          ) : null}
           <label className="flex flex-col gap-2 text-base">
             Primary objective
             <textarea value={form.primaryObjective} onChange={(event) => patch({ primaryObjective: event.target.value })} rows={3} className={`${fieldClass} py-3`} />
