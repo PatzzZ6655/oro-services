@@ -33,10 +33,11 @@ import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, simpleQuoteEmail, type MailNote } from "@/lib/platform/billing/quote-mail";
-import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady, readQuoteDocText } from "@/lib/platform/billing/quote-pdf";
+import { quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, allocateShadowNumber, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, allocateShadowNumber, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, refreshQuoteRecord, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -92,6 +93,7 @@ function rememberQuote(input: {
   issueDate: string;
   validUntil: string;
   quoteId: string;
+  amountEx?: string;
 }) {
   scheduleBillingTee(() => runBillingTee({
     env: process.env,
@@ -103,7 +105,7 @@ function rememberQuote(input: {
       pricingType: input.pricing,
       customerName: input.customer,
       propertyAddress: input.address,
-      sections: { ...input.quoteSections, pricingType: input.pricing, keepBothPricingParagraphs: true },
+      sections: { ...input.quoteSections, pricingType: input.pricing, keepBothPricingParagraphs: true, scope: input.quoteSections.serviceOverview, description: input.quoteSections.serviceOverview, amountEx: input.amountEx ?? "" },
       issueDate: input.issueDate,
       validUntil: input.validUntil,
       makeHookUsed: true,
@@ -531,6 +533,40 @@ export async function POST(request: Request) {
     }
   }
 
+  if (input.mode === "quoteRefresh") {
+    if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
+      return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Updating a quote record is only for a TEST job. The PDF was not changed." }, 403);
+    }
+    const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+    if (!docId) return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Open the Google Doc first. The PDF was not changed." }, 400);
+    try {
+      const token = await quoteDriveToken(fetch);
+      const text = await readQuoteDocText(docId, fetch, token);
+      const figures = quoteFiguresFromText(text);
+      const opened = await openBillingQuery();
+      const quoteId = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
+      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId, figures }) : { updated: false, number: quoteId };
+      const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
+      return jobsJson({
+        ok: refreshed.updated,
+        mode: "quoteRefresh",
+        sent: false,
+        quoteId: refreshed.number,
+        scope: figures.scope,
+        amountEx: figures.amountEx,
+        amountInc: figures.amountInc,
+        depositInc: figures.depositInc,
+        finalInc: figures.finalInc,
+        message: refreshed.updated
+          ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. The PDF in Recently was not replaced. Make uploads a second file and leaves the old one.`
+          : "The doc was read, but there is no saved quote record to update. The PDF was not changed.",
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The quote document could not be read.";
+      return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: `${message} The PDF was not changed.` }, 502);
+    }
+  }
+
   if (input.mode === "quoteSimple") {
     if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
       return jobsJson({ ok: false, mode: "quoteSimple", sent: false, message: "An email quote record is only saved for a TEST job. Nothing was sent." }, 403);
@@ -647,6 +683,7 @@ export async function POST(request: Request) {
         issueDate,
         validUntil: quoteValidUntil(issueDate),
         quoteId,
+        amountEx: typeof input.amount === "string" ? input.amount : "",
       };
       const quotedAmount = typeof input.amount === "string" && input.amount.trim() ? Number(input.amount.replace(/[$,]/g, "")) : null;
       const optionA = pricing === "two" ? quotedAmount : null;

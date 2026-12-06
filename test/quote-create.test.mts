@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { invoiceNumberForJob, isRealDocumentNumber } from "@/lib/jobs-app/invoice";
-import { emptyBulletRequests, fillQuotePlaceholders, quoteHeaderRequests, quoteLayoutRepairRequests } from "@/lib/jobs-app/quote-doc";
+import { emptyBulletRequests, fillQuotePlaceholders, quoteFiguresFromText, quoteHeaderRequests, quoteLayoutRepairRequests } from "@/lib/jobs-app/quote-doc";
 import {
   chooseQuotePage,
   docTextHasQuotePlaceholders,
@@ -327,6 +327,31 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
     if (previous.refresh === undefined) delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
     else process.env.GOOGLE_DRIVE_REFRESH_TOKEN = previous.refresh;
   }
+});
+
+test("quote figures are read back from the doc text", () => {
+  const text = [
+    "Quote No: TEST_Q_S004",
+    "SERVICE OVERVIEW",
+    "Supply and install a kitchen mixer tap.",
+    "SCOPE OF WORKS",
+    "Kitchen Mixer Tap Replacement",
+    "Estimated Total (excl. GST):",
+    "$ 300",
+    "ESTIMATED TOTAL (incl. GST):",
+    "$ 330",
+    "Deposit — Due upon acceptance.",
+    "$ 165",
+    "Final Payment — Due on completion.",
+    "$ 165",
+  ].join("\n");
+  const figures = quoteFiguresFromText(text);
+  assert.equal(figures.quoteId, "TEST_Q_S004");
+  assert.equal(figures.scope, "Supply and install a kitchen mixer tap.");
+  assert.equal(figures.amountEx, "300");
+  assert.equal(figures.amountInc, "330");
+  assert.equal(figures.depositInc, "165");
+  assert.equal(figures.finalInc, "165");
 });
 
 test("a bare incl-GST cell is filled and a blank Estimated Duration row is removed", () => {

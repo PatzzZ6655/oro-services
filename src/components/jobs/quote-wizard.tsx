@@ -196,15 +196,40 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }
   }
 
-  function dictate() {
+  function dictate(into: "description" | "notes" = "notes") {
     const recognition = (window as unknown as { webkitSpeechRecognition?: new () => Heard }).webkitSpeechRecognition;
     if (!recognition) return;
     const session = new recognition();
     session.onresult = (event) => {
       const said = event.results[0]?.[0]?.transcript ?? "";
-      if (said) setBrief((current) => `${current}${current ? " " : ""}${said}`);
+      if (!said) return;
+      const append = (current: string) => `${current}${current ? " " : ""}${said}`;
+      if (into === "description") setDescription(append);
+      else setBrief(append);
     };
     session.start();
+  }
+
+  async function updateFromDoc() {
+    if (!docId) return;
+    setBusy("Reading the doc");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string }>("/jobs/api/quote", {
+        mode: "quoteRefresh",
+        business,
+        jobId,
+        title,
+        address,
+        docId,
+        number: quoteId,
+      });
+      setMessage(result.message);
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
   }
 
   async function searchPm() {
@@ -464,6 +489,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="300.00" />
             {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
           </label>
+          <JobsButton type="button" variant="outline" onClick={() => dictate("description")}>Dictate</JobsButton>
           <JobsButton type="button" disabled={!description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void writeSimple()}>Write email quote</JobsButton>
           <JobsButton type="button" variant="outline" disabled={!createEnabled || !description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
           <p className="text-base">You send the email yourself. Nothing is emailed from here.</p>
@@ -475,7 +501,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             Notes
             <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, photos, or what you saw. Chinese or English is fine." />
           </label>
-          <JobsButton type="button" variant="outline" onClick={dictate}>Dictate</JobsButton>
+          <JobsButton type="button" variant="outline" onClick={() => dictate("notes")}>Dictate</JobsButton>
+          <JobsButton type="button" onClick={() => void draft()}>Draft with AI</JobsButton>
           <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
         </div>
       ) : null}
@@ -577,7 +604,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
-          {docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
+          {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}
+          {docUrl ? <JobsButton type="button" variant="outline" onClick={() => void updateFromDoc()}>Update</JobsButton> : null}
           {offer === "email" && quoteId ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton> : null}
           {showsQuotePdfCheck(title, address) ? (
             accepted ? (

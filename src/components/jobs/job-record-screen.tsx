@@ -150,7 +150,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
-              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Open in Google Docs</a> : null}
+              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
+              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => setNote(result.message)).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
                   {quote.status === "accepted" ? (

@@ -196,6 +196,32 @@ export function quoteAmountRequests(docText: string, amountEx: string): QuoteTex
 /** The duration line stays for Pat to edit. Clearing {{}} inside it breaks the sentence. */
 const durationLine = "{{}}} to {{}} Hours (Est.)";
 
+/** Amounts and scope read back from a generated quote. Missing figures stay blank. */
+export function quoteFiguresFromText(text: string): { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; quoteId: string } {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const figure = (label: RegExp, from = 0) => {
+    const index = lines.findIndex((line, lineIndex) => lineIndex >= from && label.test(line));
+    if (index < 0) return "";
+    const onLine = lines[index]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+    if (onLine) return onLine[1].replace(/,/g, "");
+    const next = lines[index + 1]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+    return next ? next[1].replace(/,/g, "") : "";
+  };
+  const overview = lines.findIndex((line) => /service overview/i.test(line));
+  const stop = lines.findIndex((line, index) => index > overview && /scope of works|inclusions|pricing|estimated total/i.test(line));
+  const scope = overview >= 0 ? lines.slice(overview + 1, stop > overview ? stop : overview + 2).join(" ") : "";
+  const quoteLine = lines.find((line) => /TEST_Q_S\d+|EMB_Q_\d+|EMP_Q_\d+/.test(line)) ?? "";
+  const quoteId = quoteLine.match(/TEST_Q_S\d+|EMB_Q_\d+|EMP_Q_\d+/)?.[0] ?? "";
+  return {
+    scope,
+    amountEx: figure(/estimated total \(excl/i),
+    amountInc: figure(/estimated total \(incl/i),
+    depositInc: figure(/\bdeposit\b/i),
+    finalInc: figure(/final payment/i),
+    quoteId,
+  };
+}
+
 /** Clears unfilled {{tokens}}. Pricing essays, tables, and the duration line stay. */
 export function quoteLeftoverPlaceholderRequests(docText: string): QuoteTextRequest[] {
   const requests: QuoteTextRequest[] = [];

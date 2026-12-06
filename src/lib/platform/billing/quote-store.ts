@@ -180,6 +180,29 @@ function simpleText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** Writes amounts and scope read from the Google Doc onto the saved quote. It does not allocate a number. */
+export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string } }): Promise<{ updated: boolean; number: string }> {
+  const wanted = input.quoteId.trim();
+  const found = await input.query<{ id: string; number: string | null; note: string | null }>(
+    `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+    [input.jobId, wanted],
+  );
+  const row = found[0];
+  if (!row?.id) return { updated: false, number: wanted };
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [row.id, JSON.stringify({
+      scope: input.figures.scope,
+      description: input.figures.scope,
+      amountEx: input.figures.amountEx,
+      amountInc: input.figures.amountInc,
+      depositInc: input.figures.depositInc,
+      finalInc: input.figures.finalInc,
+    })],
+  );
+  return { updated: true, number: (row.number ?? row.note ?? wanted).trim() };
+}
+
 /** Email quotes saved on this job. Formal Notion quotes are not included. */
 export async function listSimpleQuotes(query: Query, jobId: string): Promise<SimpleQuoteRow[]> {
   const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; created_at: string | Date; status: string; accepted: boolean | string | null; sent: boolean | string | null }>(
@@ -353,9 +376,10 @@ function quoteFromSections(value: unknown): EmailQuote | null {
           return typeof task.title === "string" && task.title ? [{ label: task.title, amount: "" }] : [];
         })
       : [];
-  const scope = typeof row.scope === "string" ? row.scope : typeof row.serviceOverview === "string" ? row.serviceOverview : "";
-  if (!scope && lines.length === 0) return null;
-  return { scope, lines, amount: typeof row.amount === "string" ? row.amount : "", text: typeof row.emailText === "string" ? row.emailText : scope };
+  const scope = typeof row.scope === "string" ? row.scope : typeof row.serviceOverview === "string" ? row.serviceOverview : typeof (row as { description?: unknown }).description === "string" ? (row as { description: string }).description : "";
+  const amount = typeof row.amount === "string" ? row.amount : typeof (row as { amountEx?: unknown }).amountEx === "string" ? (row as { amountEx: string }).amountEx : "";
+  if (!scope && lines.length === 0 && !amount) return null;
+  return { scope, lines, amount, text: typeof row.emailText === "string" ? row.emailText : scope };
 }
 
 function lineOf(item: unknown): { label: string; amount: string }[] {
