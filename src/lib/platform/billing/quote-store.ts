@@ -3,7 +3,8 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
-import { quoteMoneyFields } from "@/lib/platform/billing/money";
+import { deriveMoney } from "@/lib/platform/invoices/tokens";
+import { quoteMoneyFields, quotePriceLine, replaceDerivedTotals } from "@/lib/platform/billing/money";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
 import { shadowDisplay } from "@/lib/platform/billing/list";
 import type { BillingBusiness, BillingJob } from "@/lib/platform/billing/types";
@@ -127,8 +128,36 @@ export type SimpleQuoteRow = {
   amountEx: string;
   amountInc: string;
   emailText: string;
+  pdfUrl: string;
   createdAt: string;
 };
+
+export type QuoteShadowLink = { number: string; status: string; pdfUrl: string };
+
+/** Status and PDF link for every saved quote on the job. The job page and billing shadow both use this status. */
+export async function listQuoteShadowLinks(query: Query, jobId: string): Promise<QuoteShadowLink[]> {
+  const rows = await query<{ number: string | null; note: string | null; sections: unknown; status: string; accepted: boolean | string | null; sent: boolean | string | null }>(
+    `SELECT d.number, d.note, d.sections, d.status,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+     FROM platform.billing_docs d
+     WHERE d.job_id = $1 AND d.kind = 'quote'
+     ORDER BY d.created_at DESC`,
+    [jobId],
+  );
+  return rows.flatMap((row) => {
+    const sections = row.sections && typeof row.sections === "object" ? row.sections as { pdfUrl?: unknown } : {};
+    const shown = shadowDisplay({
+      number: row.number ?? "",
+      note: row.note ?? "",
+      status: row.status,
+      accepted: row.accepted === true || row.accepted === "t" || row.accepted === "true",
+      sent: row.sent === true || row.sent === "t" || row.sent === "true",
+    });
+    if (!shown.number) return [];
+    return [{ number: shown.number, status: shown.status, pdfUrl: sectionText(sections.pdfUrl) }];
+  });
+}
 
 /** Saves Pat's email quote on the test branch. Notion and the real counter are not touched. */
 export async function saveSimpleQuote(input: {
@@ -180,28 +209,72 @@ function simpleText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+export type QuoteAmountSnapshot = { amountEx: string; amountInc: string; depositInc: string; finalInc: string; previousAmounts: string[]; pdfUrl: string };
+
+function sectionText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function previousAmounts(sections: { amountEx?: unknown; amountInc?: unknown; notes?: unknown; emailText?: unknown }): string[] {
+  const amounts = [sectionText(sections.amountInc)];
+  const derived = deriveMoney(sectionText(sections.amountEx).replace(/[$,]/g, "").trim());
+  if (derived) amounts.push(derived.inc);
+  const notes = Array.isArray(sections.notes) ? sections.notes.filter((item): item is string => typeof item === "string").join("\n") : "";
+  const text = `${notes}\n${sectionText(sections.emailText)}`;
+  for (const match of text.matchAll(/Total:\s*\$([\d,]+(?:\.\d+)?)\s*including GST/gi)) {
+    if (match[1]) amounts.push(match[1]);
+  }
+  return amounts.map((amount) => amount.trim()).filter(Boolean);
+}
+
+/** Amounts saved for one quote. Used to see whether deposit and final are still the old 50% split. */
+export async function readQuoteAmounts(query: Query, jobId: string, quoteId: string): Promise<QuoteAmountSnapshot | null> {
+  const wanted = quoteId.trim();
+  const found = await query<{ sections: unknown }>(
+    `SELECT sections FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+    [jobId, wanted],
+  );
+  const sections = found[0]?.sections;
+  if (!sections || typeof sections !== "object") return null;
+  const row = sections as { amountEx?: unknown; amountInc?: unknown; depositInc?: unknown; finalInc?: unknown; pdfUrl?: unknown; notes?: unknown; emailText?: unknown };
+  return {
+    amountEx: sectionText(row.amountEx),
+    amountInc: sectionText(row.amountInc),
+    depositInc: sectionText(row.depositInc),
+    finalInc: sectionText(row.finalInc),
+    previousAmounts: previousAmounts(row),
+    pdfUrl: sectionText(row.pdfUrl),
+  };
+}
+
 /** Writes amounts and scope read from the Google Doc onto the saved quote. It does not allocate a number. */
-export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string } }): Promise<{ updated: boolean; number: string }> {
+export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string } }): Promise<{ updated: boolean; number: string; pdfUrl: string }> {
   const wanted = input.quoteId.trim();
-  const found = await input.query<{ id: string; number: string | null; note: string | null }>(
-    `SELECT id::text AS id, number, note FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+  const found = await input.query<{ id: string; number: string | null; note: string | null; sections: unknown }>(
+    `SELECT id::text AS id, number, note, sections FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
     [input.jobId, wanted],
   );
   const row = found[0];
-  if (!row?.id) return { updated: false, number: wanted };
+  if (!row?.id) return { updated: false, number: wanted, pdfUrl: "" };
+  const existing = row.sections && typeof row.sections === "object" && !Array.isArray(row.sections) ? row.sections as Record<string, unknown> : {};
+  const priceLine = quotePriceLine(input.figures.amountEx);
+  const walked = priceLine ? replaceDerivedTotals(existing, priceLine) : existing;
+  const base = walked && typeof walked === "object" && !Array.isArray(walked) ? walked as Record<string, unknown> : {};
+  const pdfUrl = input.figures.pdfUrl || sectionText(base.pdfUrl);
   await input.query(
-    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    `UPDATE platform.billing_docs SET sections = $2::jsonb WHERE id = $1::uuid`,
     [row.id, JSON.stringify({
-      scope: input.figures.scope,
-      description: input.figures.scope,
+      ...base,
+      scope: priceLine && typeof input.figures.scope === "string" ? replaceDerivedTotals(input.figures.scope, priceLine) : input.figures.scope,
+      description: priceLine && typeof input.figures.scope === "string" ? replaceDerivedTotals(input.figures.scope, priceLine) : input.figures.scope,
       amountEx: input.figures.amountEx,
       amountInc: input.figures.amountInc,
       depositInc: input.figures.depositInc,
       finalInc: input.figures.finalInc,
-      ...(input.figures.pdfId ? { pdfId: input.figures.pdfId, pdfUrl: input.figures.pdfUrl ?? "" } : {}),
+      ...(input.figures.pdfId ? { pdfId: input.figures.pdfId, pdfUrl } : pdfUrl ? { pdfUrl } : {}),
     })],
   );
-  return { updated: true, number: (row.number ?? row.note ?? wanted).trim() };
+  return { updated: true, number: (row.number ?? row.note ?? wanted).trim(), pdfUrl };
 }
 
 /** Email quotes saved on this job. Formal Notion quotes are not included. */
@@ -216,7 +289,7 @@ export async function listSimpleQuotes(query: Query, jobId: string): Promise<Sim
     [jobId],
   );
   return rows.flatMap((row) => {
-    const sections = row.sections && typeof row.sections === "object" ? row.sections as { source?: unknown; description?: unknown; amountEx?: unknown; amountInc?: unknown; emailText?: unknown } : {};
+    const sections = row.sections && typeof row.sections === "object" ? row.sections as { source?: unknown; description?: unknown; amountEx?: unknown; amountInc?: unknown; emailText?: unknown; pdfUrl?: unknown } : {};
     if (sections.source !== "simple") return [];
     const shown = shadowDisplay({
       number: row.number ?? "",
@@ -233,6 +306,7 @@ export async function listSimpleQuotes(query: Query, jobId: string): Promise<Sim
       amountEx: simpleText(sections.amountEx),
       amountInc: simpleText(sections.amountInc),
       emailText: simpleText(sections.emailText),
+      pdfUrl: simpleText(sections.pdfUrl),
       createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     }];
   });

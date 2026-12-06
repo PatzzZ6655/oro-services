@@ -37,10 +37,11 @@ import { testOnlyJobs } from "@/lib/platform/test-job";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, simpleQuoteEmail, type MailNote } from "@/lib/platform/billing/quote-mail";
 import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady, readQuoteDocText } from "@/lib/platform/billing/quote-pdf";
-import { quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
+import { applyQuoteDocRequests, quoteDepositFinalRequests, quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, allocateShadowNumber, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, refreshQuoteRecord, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { depositFinalDecision, quotePriceLine } from "@/lib/platform/billing/money";
+import { acceptFromBricks, acceptQuote, allocateShadowNumber, listQuoteShadowLinks, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, readQuoteAmounts, refreshQuoteRecord, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -414,6 +415,8 @@ export async function POST(request: Request) {
       const pages = await findJobQuotes(business, jobId, fetch);
       const opened = await openBillingQuery();
       const simple = opened ? await listSimpleQuotes(opened.query, jobId).catch(() => []) : [];
+      const links = opened ? await listQuoteShadowLinks(opened.query, jobId).catch(() => []) : [];
+      const linkFor = (quoteId: string) => links.find((link) => link.number === quoteId.trim());
       return jobsJson({
         ok: true,
         mode: "quoteList",
@@ -423,6 +426,7 @@ export async function POST(request: Request) {
             quoteId: quote.number,
             docId: "",
             docUrl: "",
+            pdfUrl: quote.pdfUrl,
             status: quote.status,
             source: "simple",
             description: quote.description,
@@ -431,19 +435,23 @@ export async function POST(request: Request) {
             emailText: quote.emailText,
             notionUrl: "",
           })),
-          ...pages.map((page) => ({
-            pageId: page.pageId,
-            quoteId: page.quoteId,
-            docId: page.docId,
-            docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
-            status: page.status || "Draft",
-            source: "formal",
-            description: "",
-            amountEx: "",
-            amountInc: "",
-            emailText: "",
-            notionUrl: notionPageUrl(page.pageId),
-          })),
+          ...pages.map((page) => {
+            const link = linkFor(page.quoteId);
+            return {
+              pageId: page.pageId,
+              quoteId: page.quoteId,
+              docId: page.docId,
+              docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
+              pdfUrl: link?.pdfUrl ?? "",
+              status: link?.status || page.status || "Draft",
+              source: "formal",
+              description: "",
+              amountEx: "",
+              amountInc: "",
+              emailText: "",
+              notionUrl: notionPageUrl(page.pageId),
+            };
+          }),
         ],
         sent: false,
         driveConnected: await driveIsConnected().catch(() => false),
@@ -547,8 +555,33 @@ export async function POST(request: Request) {
       const token = await quoteDriveToken(fetch);
       const document = await readQuoteDocText(docId, fetch, token);
       const figures = quoteFiguresFromText(document.text);
+      const openedForAmounts = await openBillingQuery();
+      const quoteNumber = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
+      const saved = openedForAmounts ? await readQuoteAmounts(openedForAmounts.query, jobId, quoteNumber).catch(() => null) : null;
+      const realQuote = /^EMB_Q_|^EMP_Q_/.test(quoteNumber.trim()) || figures.quoteId.trim() === "EMB_Q_0064";
+      if (realQuote) {
+        return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "A real quote was left unchanged. The PDF was not replaced." }, 403);
+      }
+      const split = depositFinalDecision({ docDeposit: figures.depositInc, docFinal: figures.finalInc, previousAmounts: saved?.previousAmounts ?? [], nextInc: figures.amountInc });
+      if (split.rewrite) {
+        try {
+          const requests = quoteDepositFinalRequests(document.doc, {
+            depositFrom: figures.depositInc,
+            finalFrom: figures.finalInc,
+            depositTo: split.depositInc,
+            finalTo: split.finalInc,
+          });
+          if (requests.length > 0) {
+            await applyQuoteDocRequests(docId, token, requests, fetch);
+            figures.depositInc = split.depositInc;
+            figures.finalInc = split.finalInc;
+          }
+        } catch {
+          // The amounts still refresh. Deposit and final stay as written in the Doc.
+        }
+      }
       let pdfId = "";
-      let pdfUrl = "";
+      let pdfUrl = saved?.pdfUrl ?? "";
       let pdfNote = "The PDF was not replaced. Drive is not connected.";
       const action = quotePdfAction({ testOnly: testOnlyJobs(), connected: await driveIsConnected() });
       if (action === "test-guard") pdfNote = "The PDF was not replaced. TEST-only jobs are required.";
@@ -568,10 +601,10 @@ export async function POST(request: Request) {
           pdfNote = "The amounts were read. The PDF was not replaced.";
         }
       }
-      const opened = await openBillingQuery();
-      const quoteId = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
-      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId, figures: { ...figures, pdfId, pdfUrl } }) : { updated: false, number: quoteId };
+      const opened = openedForAmounts ?? await openBillingQuery();
+      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId: quoteNumber, figures: { ...figures, pdfId, pdfUrl } }) : { updated: false, number: quoteNumber, pdfUrl };
       const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
+      const priceLine = quotePriceLine(figures.amountEx);
       return jobsJson({
         ok: refreshed.updated,
         mode: "quoteRefresh",
@@ -582,6 +615,8 @@ export async function POST(request: Request) {
         amountInc: figures.amountInc,
         depositInc: figures.depositInc,
         finalInc: figures.finalInc,
+        pdfUrl: refreshed.pdfUrl || pdfUrl,
+        priceLine,
         pdfReplaced: Boolean(pdfId),
         message: refreshed.updated
           ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`

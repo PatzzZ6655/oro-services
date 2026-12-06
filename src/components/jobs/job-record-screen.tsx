@@ -29,6 +29,7 @@ type ListedQuote = {
   amountEx?: string;
   amountInc?: string;
   emailText?: string;
+  pdfUrl?: string;
 };
 
 export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
@@ -157,7 +158,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
-              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => setNote(result.message)).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
+              {quote.pdfUrl ? <a href={quote.pdfUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfUrl?: string; priceLine?: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, pdfUrl: result.pdfUrl || item.pdfUrl, emailText: result.priceLine ? (item.emailText ?? "").replace(/Total:\s*\$[\d,]+(?:\.\d+)?\s*including GST\.?/g, result.priceLine ?? "") : item.emailText } : item)); }).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
                   {quote.status === "accepted" ? (
