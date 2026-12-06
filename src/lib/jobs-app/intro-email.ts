@@ -1,5 +1,6 @@
 import { jobDetailsBlock, type JobDetails } from "@/lib/jobs-app/job-details";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
+import { bookingChangeLine, bookingDayNotice, type NoticeVisit } from "@/lib/platform/schedule/notice";
 
 export type IntroTenant = { name: string; email: string };
 
@@ -106,7 +107,7 @@ function introSignOff(business: Business, brand: string): string[] {
   return ["Kind regards,", brand, "", company, "P  0430 016 655", `E  ${email}`, "W  www.orosvc.com", abn];
 }
 
-export function introBookedBody(preview: IntroPreview, name: string, when: string, bookedParagraph = "", details?: Partial<JobDetails> | null): string {
+export function introBookedBody(preview: IntroPreview, name: string, when: string, bookedParagraph = "", details?: Partial<JobDetails> | null, notice?: { visits: readonly NoticeVisit[]; now?: Date }): string {
   const greeting = introGreeting(preview.tenants.length > 0 ? preview.tenants : [{ name, email: "" }]);
   const brand = preview.brand || businessLabel(preview.business);
   const agency = introAgencyBit(preview.pmAgency);
@@ -127,7 +128,7 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     "",
     "Our full terms are available at https://orosvc.com/terms.",
     "",
-    "If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time.",
+    notice ? bookingChangeLine(notice.visits, notice.now) : bookingDayNotice,
     "",
     "If you have any other questions, just reply to this email.",
     "",
