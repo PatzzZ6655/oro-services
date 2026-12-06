@@ -3,7 +3,7 @@ import { issuePlace, type PhotoBook, type PhotoIssue } from "@/lib/jobs-app/phot
 import type { Business } from "@/lib/jobs-app/types";
 import type { InvoiceTask } from "@/lib/jobs-app/invoice";
 
-export type PhotoFact = InvoiceTask & { before: boolean; after: boolean };
+export type PhotoFact = InvoiceTask & { before: boolean; after: boolean; note?: string };
 
 function noteParts(note: string): string[] {
   return note
@@ -28,7 +28,7 @@ function photoFact(issue: PhotoIssue): PhotoFact {
   ]
     .filter(Boolean)
     .join(" ");
-  return { label: issuePlace(issue), text, before, after };
+  return { label: issuePlace(issue), text, before, after, note: issue.note.trim() };
 }
 
 export function photoFactsText(facts: readonly PhotoFact[]): string {
@@ -63,6 +63,8 @@ export function englishInvoiceDictation(text: string): string {
 export function photoNotesText(facts: readonly PhotoFact[]): string {
   return facts
     .map((fact) => {
+      const raw = fact.note?.trim();
+      if (raw) return `${fact.label}: ${raw}`;
       const note = fact.text
         .replace(/\s*Before photo (?:on file|not on file)\.\s*/g, " ")
         .replace(/\s*After photo (?:on file|not on file)\.\s*/g, " ")

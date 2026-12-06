@@ -25,13 +25,15 @@ export function quoteReply(input: {
   scope?: string;
   lines?: readonly QuoteLine[];
   amount?: string;
+  priceLine?: string;
 }): { subject: string; text: string } {
   const brand = companySignOff(input.company);
   const place = input.address.trim() || "the property";
   const sign = `Kind regards,\nPat\n${brand}`;
+  const price = input.priceLine?.trim() ? `${input.priceLine.trim()}\n\n` : "";
   const body = input.kind === "formal"
-    ? `Hi,\n\nThanks for the note about ${place}. I've attached the quote as a PDF.\n\nHappy to book it in once you're happy with it.\n\n${sign}`
-    : `Hi,\n\nThanks for the note about ${place}. Here's the quote.\n\n${emailQuoteText({ scope: input.scope ?? "", lines: input.lines ?? [], amount: input.amount ?? "" })}\n\nLet me know if you'd like us to go ahead.\n\n${sign}`;
+    ? `Hi,\n\nThanks for the note about ${place}. I've attached the quote as a PDF.\n\n${price}Happy to book it in once you're happy with it.\n\n${sign}`
+    : `Hi,\n\nThanks for the note about ${place}. Here's the quote.\n\n${emailQuoteText({ scope: input.scope ?? "", lines: input.lines ?? [], amount: input.amount ?? "" })}\n\n${price}Let me know if you'd like us to go ahead.\n\n${sign}`;
   return { subject: replySubject(input.subject), text: withoutInspectionCaveat(body) };
 }
 

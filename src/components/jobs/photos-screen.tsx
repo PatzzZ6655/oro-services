@@ -86,10 +86,10 @@ export function PhotosScreen() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [quoteOffer, setQuoteOffer] = useState("");
+  const [savedNote, setSavedNote] = useState("");
   const [openSection, setOpenSection] = useState<AreaSection>("");
   const [cameraReturn, setCameraReturn] = useState<Step>("after");
   const [pending, setPending] = useState<ShownPhoto[]>([]);
-  const restored = useRef(false);
   const linkedJob = useRef("");
   const flushTail = useRef(Promise.resolve());
 
@@ -206,6 +206,10 @@ export function PhotosScreen() {
     try {
       const photo = await remember(file, meta);
       setIssueId(meta.issueId);
+      if (meta.side === "before" && job) {
+        const params = new URLSearchParams({ business: job.business, title: job.title, address: job.address, from: "before" });
+        setQuoteOffer(`/jobs/job/${job.jobId}/quote?${params.toString()}`);
+      }
       const result = await flush();
       const still = await getPending(photo.key);
       if (still && still.clientId === photo.clientId) {
@@ -254,62 +258,6 @@ export function PhotosScreen() {
       });
     };
   }, []);
-
-  async function resume(next: ListedJob, nextMode: Mode, nextStep: Step, nextLevel: string, nextArea: string, nextIssue: string) {
-    setBusy("Opening");
-    setError("");
-    try {
-      const data = await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
-        action: "load",
-        business: next.business,
-        jobId: next.jobId,
-        title: next.title,
-      });
-      setJob(next);
-      setBook(data.book);
-      setMode(nextMode);
-      setLevel(nextLevel);
-      setArea(nextArea);
-      setIssueId(nextIssue);
-      setStep(landingStep(nextMode, nextStep));
-      setOpenSection(initialAreaSection(nextLevel));
-    } catch (reason) {
-      fail(reason);
-      setJob(next);
-      setMode(nextMode);
-      setLevel(nextLevel);
-      setArea(nextArea);
-      setIssueId(nextIssue);
-      setBook((current) => (current?.jobId === next.jobId && current.business === next.business ? current : emptyPhotoBook(next.business, next.jobId, next.title)));
-      setStep(landingStep(nextMode, nextStep));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  useEffect(() => {
-    if (!jobs || restored.current) return;
-    if (requestedJob) {
-      restored.current = true;
-      return;
-    }
-    restored.current = true;
-    const raw = localStorage.getItem(progressKey);
-    if (!raw) return;
-    try {
-      const saved = JSON.parse(raw) as { mode?: Mode; step?: Step; job?: ListedJob; level?: string; area?: string; issueId?: string };
-      const match = jobs.find((item) => item.jobId === saved.job?.jobId && item.business === saved.job?.business);
-      if (!match || !saved.step || saved.step === "mode" || saved.step === "job") return;
-      const savedStep = saved.step;
-      const savedMode = saved.mode === "after" ? "after" : "before";
-      const savedLevel = saved.level ?? "";
-      const savedArea = saved.area ?? "";
-      const savedIssue = saved.issueId ?? "";
-      queueMicrotask(() => void resume(match, savedMode, savedStep, savedLevel, savedArea, savedIssue));
-    } catch {
-      localStorage.removeItem(progressKey);
-    }
-  }, [jobs, requestedJob]);
 
   async function openJob(next: ListedJob) {
     setBusy("Opening");
@@ -415,6 +363,7 @@ export function PhotosScreen() {
       book: next,
     });
     setBook(data.book);
+    setSavedNote(id);
   }
 
   async function addBefore(file: File, existingAngle = "") {
@@ -662,6 +611,7 @@ export function PhotosScreen() {
           onCollage={(issue) => void makeCollage(issue)}
           onPhoto={(nextIssue, nextAngle, side, file) => void saveShot(nextIssue, nextAngle, side, file)}
           onNote={(id, text) => void saveNote(id, text)}
+          savedNote={savedNote}
           onBack={() => setStep("area")}
         />
       ) : null}
@@ -694,12 +644,6 @@ export function PhotosScreen() {
     </Screen>
     </KeepPage>
   );
-}
-
-function landingStep(nextMode: Mode, nextStep: Step): Step {
-  if (nextMode === "after" && (nextStep === "level" || nextStep === "area" || nextStep === "camera" || nextStep === "collage")) return "places";
-  if (nextStep === "camera" || nextStep === "collage") return "after";
-  return nextStep;
 }
 
 function AreaFold({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: ReactNode }) {
@@ -902,6 +846,7 @@ function AfterStep({
   onCollage,
   onPhoto,
   onNote,
+  savedNote,
   onBack,
 }: {
   issues: PhotoIssue[];
@@ -913,6 +858,7 @@ function AfterStep({
   onCollage: (issue: PhotoIssue) => void;
   onPhoto: (issueId: string, angleId: string, side: "before" | "after", file: File) => void;
   onNote: (issueId: string, note: string) => void;
+  savedNote: string;
   onBack: () => void;
 }) {
   return (
@@ -926,6 +872,7 @@ function AfterStep({
           <label className="text-base">
             Note
             <input defaultValue={issue.note} onBlur={(event) => onNote(issue.id, event.target.value)} className={`${fieldClass} mt-2`} placeholder="Optional note" />
+            {savedNote === issue.id ? <p className="mt-1 text-sm">Saved</p> : null}
           </label>
           <div className="grid grid-cols-2 gap-2">
             {issue.angles.map((angle, index) => {

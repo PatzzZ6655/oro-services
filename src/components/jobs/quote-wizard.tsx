@@ -6,7 +6,8 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
-import type { QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
+import { amountsReady, notesWithPrice, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 
 type Heard = {
@@ -44,6 +45,12 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [scope, setScope] = useState("");
   const [lines, setLines] = useState<QuoteLine[]>([]);
   const [amount, setAmount] = useState("");
+  const [totalEx, setTotalEx] = useState("");
+  const [optionA, setOptionA] = useState("");
+  const [optionB, setOptionB] = useState("");
+  const [previewTo, setPreviewTo] = useState("");
+  const [previewReply, setPreviewReply] = useState("");
+  const [previewFile, setPreviewFile] = useState("");
   const [bricks, setBricks] = useState(false);
   const [tradeUrl, setTradeUrl] = useState("");
   const [amountLabel, setAmountLabel] = useState("");
@@ -167,7 +174,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         pricing,
         brief,
       });
-      const preview = await postJobs<{ text: string; subject: string; sent: boolean; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string }>("/jobs/api/quote", {
+      const chosen = pricing === "two" ? optionA : totalEx;
+      const preview = await postJobs<{ text: string; subject: string; sent: boolean; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string }>("/jobs/api/quote", {
         mode: "quotePreview",
         business,
         jobId,
@@ -176,19 +184,24 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         kind: "email",
         subject: subject || `Quote for ${address}`,
         description: brief,
+        threadId,
         scope: result.quote.scope,
         lines: result.quote.lines,
-        amount: result.quote.amount,
+        amount: chosen,
+        optionB: pricing === "two" ? optionB : "",
       });
+      setAmount(chosen);
       setScope(result.quote.scope);
       setLines(result.quote.lines);
-      setAmount(result.quote.amount);
       setSubject(preview.subject);
       setEmailText(preview.text);
       setBricks(preview.bricks === true);
       setTradeUrl(preview.tradeUrl ?? "");
       setAmountLabel(preview.amountLabel ?? "");
       setComment(preview.comment ?? result.quote.scope);
+      setPreviewTo(preview.to ?? "");
+      setPreviewReply(preview.reply ?? "");
+      setPreviewFile(preview.attachment ?? "");
       setOffer("email");
       setMessage("Nothing is sent until you press Send.");
       setStep("review");
@@ -203,6 +216,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Creating the quote");
     setError("");
     try {
+      const chosen = pricing === "two" ? optionA : totalEx;
+      const priceLine = pricing === "two"
+        ? `Option A: ${bricksInclusiveAmount(optionA)} including GST. Option B: ${bricksInclusiveAmount(optionB)} including GST.`
+        : `Total: ${bricksInclusiveAmount(totalEx)} including GST.`;
       const result = await postJobs<{ status: string; quoteId?: string; docId?: string; docUrl: string; message: string }>("/jobs/api/quote", {
         mode: "quoteCreate",
         business,
@@ -211,9 +228,9 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         address,
         customer,
         pricing,
-        sections,
+        sections: { ...sections, notes: notesWithPrice(sections.notes, priceLine) },
       });
-      const preview = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string }>("/jobs/api/quote", {
+      const preview = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string }>("/jobs/api/quote", {
         mode: "quotePreview",
         business,
         jobId,
@@ -222,9 +239,12 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         kind: "formal",
         subject: subject || `Quote for ${address}`,
         description: brief,
+        threadId,
         scope: sections.serviceOverview,
-        amount,
+        amount: chosen,
+        optionB: pricing === "two" ? optionB : "",
       });
+      setAmount(chosen);
       setQuoteId(result.quoteId ?? "");
       setDocUrl(result.docUrl);
       setDocId(result.docId ?? "");
@@ -234,6 +254,9 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       setTradeUrl(preview.tradeUrl ?? "");
       setAmountLabel(preview.amountLabel ?? "");
       setComment(preview.comment ?? sections.serviceOverview);
+      setPreviewTo(preview.to ?? "");
+      setPreviewReply(preview.reply ?? "");
+      setPreviewFile(preview.attachment ?? "quote.pdf");
       setOffer("formal");
       setMessage("Nothing is sent until you press Send.");
       setStep("review");
@@ -260,6 +283,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         scope,
         lines,
         amount,
+        optionB: pricing === "two" ? optionB : "",
         docId,
         description: brief,
         bricks,
@@ -358,10 +382,29 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
               ))}
             </div>
           ) : null}
-          <p className="text-sm">Amounts, rates, and hours stay blank.</p>
+          {pricing === "one" ? (
+            <label className="flex flex-col gap-2 text-base">
+              Total ex GST
+              <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="150.00" />
+              {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
+            </label>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <label className="flex flex-col gap-2 text-base">
+                Option A ex GST
+                <input value={optionA} onChange={(event) => setOptionA(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="150.00" />
+                {amountsReady("one", { one: optionA, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(optionA)}</span> : null}
+              </label>
+              <label className="flex flex-col gap-2 text-base">
+                Option B ex GST
+                <input value={optionB} onChange={(event) => setOptionB(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="220.00" />
+                {amountsReady("one", { one: optionB, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(optionB)}</span> : null}
+              </label>
+            </div>
+          )}
           <ReviseBox busy={false} rounds={rounds} onRevise={(note) => void revise(note)} />
           {createEnabled ? null : <p className="text-base">Create is switched off. The quote draft stays on this screen.</p>}
-          <JobsButton type="button" onClick={() => setStep("choose")}>Generate</JobsButton>
+          <JobsButton type="button" disabled={!amountsReady(pricing, { one: totalEx, a: optionA, b: optionB })} onClick={() => setStep("choose")}>Generate</JobsButton>
         </div>
       ) : null}
       {step === "choose" && !busy ? (
@@ -374,7 +417,11 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       ) : null}
       {step === "review" && !busy ? (
         <div className="flex flex-col gap-3">
-          <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Send goes only to the test inbox, not the property manager."}</p>
+          <p className="text-base">To: {previewTo || "test inbox"}</p>
+          <p className="text-base">Subject: {subject}</p>
+          <p className="text-base">{previewReply || "New email"}</p>
+          {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
+          <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Nothing is sent until you press Send."}</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
           {bricks ? (
@@ -383,7 +430,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
               <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(comment)}>Copy comment</JobsButton>
             </div>
           ) : null}
-          <JobsButton type="button" onClick={() => void sendReview()}>Send</JobsButton>
+          <JobsButton type="button" disabled={!amountsReady(pricing, { one: totalEx, a: optionA, b: optionB })} onClick={() => void sendReview()}>Send</JobsButton>
         </div>
       ) : null}
       {step === "ready" && !busy ? (

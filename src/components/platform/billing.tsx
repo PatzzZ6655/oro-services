@@ -37,7 +37,7 @@ export function BillingShadowScreen({ docs, flagOn, note, win }: { docs: Billing
                 <td className="py-2 pr-3">{doc.kind}</td>
                 <td className="py-2 pr-3">{company(doc.business)}</td>
                 <td className="py-2 pr-3">{doc.isTest ? "TEST" : ""}</td>
-                <td className="py-2 pr-3">{doc.number}</td>
+                <td className="py-2 pr-3">{doc.number.trim() ? doc.number : "number assigned on send"}</td>
                 <td className="py-2 pr-3">{doc.revision}</td>
                 <td className="py-2 pr-3">{melbourneStamp(doc.createdAt)}</td>
                 <td className="py-2">{doc.status}</td>
