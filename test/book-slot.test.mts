@@ -105,7 +105,7 @@ test("cancel mail is tenant only, and a later booking does not CC the property m
 
 test("the jobs home opens Schedule after New job", () => {
   const home = readFileSync(new URL("../src/components/jobs/home-screen.tsx", import.meta.url), "utf8");
-  const order = ["/jobs/new", "/jobs/schedule", "/jobs/depart", "/jobs/leave"].map((href) => home.indexOf(href));
+  const order = ["/jobs/new", "/jobs/schedule", "/internal/sms-reply", "/jobs/leave"].map((href) => home.indexOf(href));
   assert.equal(order.every((index) => index >= 0), true);
   assert.deepEqual(order, [...order].sort((left, right) => left - right));
 });

@@ -103,11 +103,12 @@ export function preVisitText(input: {
   return lines.join("\n");
 }
 
-/** Opens Depart. The page does not send a message until Pat confirms it on his phone. */
-export function preVisitKeyboard(input: { jobId: string; origin?: string }): { inline_keyboard: { text: string; url: string }[][] } {
+/** Opens SMS reply with Depart ready. The page does not send a message until Pat confirms it on his phone. */
+export function preVisitKeyboard(input: { jobId: string; business?: string; origin?: string }): { inline_keyboard: { text: string; url: string }[][] } {
   const origin = (input.origin ?? siteUrl).replace(/\/$/, "");
-  const job = encodeURIComponent(input.jobId);
-  return { inline_keyboard: [[{ text: "出发 Depart", url: `${origin}/jobs/depart?job=${job}` }]] };
+  const params = new URLSearchParams({ job: input.jobId, depart: "1" });
+  if (input.business === "emoro" || input.business === "emporo") params.set("business", input.business);
+  return { inline_keyboard: [[{ text: "出发 Depart", url: `${origin}/internal/sms-reply?${params.toString()}` }]] };
 }
 
 type AlertRow = {
@@ -190,7 +191,7 @@ export async function runPreVisitAlerts(input: {
       chat_id: chatId,
       text: preVisitText({ date: start.date, time: start.time, address: row.address ?? "", tenants, status: row.status ?? "", business }),
       parse_mode: "HTML",
-      reply_markup: preVisitKeyboard({ jobId: row.job_id, origin: input.origin }),
+      reply_markup: preVisitKeyboard({ jobId: row.job_id, business, origin: input.origin }),
     });
     if (!delivered) continue;
     await input.query(

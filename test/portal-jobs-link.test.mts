@@ -20,11 +20,13 @@ test("the job web app entry is limited to Pat on the server", () => {
   const start = source.indexOf("const fieldJobTiles");
   const tile = source.slice(start, source.indexOf("async function recentReports"));
   assert.match(tile, /href: "https:\/\/www\.orosvc\.com\/jobs\/new"/);
-  assert.match(tile, /href: "https:\/\/www\.orosvc\.com\/jobs\/depart"/);
+  assert.match(tile, /href: "https:\/\/www\.orosvc\.com\/jobs\/schedule"/);
+  assert.match(tile, /href: "https:\/\/www\.orosvc\.com\/internal\/sms-reply"/);
   assert.match(tile, /href: "https:\/\/www\.orosvc\.com\/jobs\/leave"/);
   assert.match(tile, /title: "New Job", summary: "Create a job"/);
-  assert.match(tile, /title: "Depart", summary: "Record departure for today's job"/);
+  assert.match(tile, /title: "SMS reply", summary: "Reply, or record a departure"/);
   assert.match(tile, /title: "Leave", summary: "Record leaving the site"/);
+  assert.equal(tile.includes("Depart"), false);
   assert.equal(tile.includes("ORO Jobs"), false);
   assert.equal(/[\u3400-\u9fff]/.test(tile), false);
   assert.equal(tile.includes("tape.orosvc.com"), false);

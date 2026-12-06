@@ -69,8 +69,9 @@ test("the message names the time, a maps link without the state, and hides a pla
   assert.match(text, /Emoro Building/);
   const keys = preVisitKeyboard({ jobId: "job-1" });
   assert.deepEqual(keys.inline_keyboard.map((row) => row.map((button) => button.text)), [["出发 Depart"]]);
-  assert.match(keys.inline_keyboard[0]?.[0]?.url ?? "", /\/jobs\/depart\?job=job-1$/);
-  assert.equal(JSON.stringify(keys).includes("/sms"), false);
+  assert.match(keys.inline_keyboard[0]?.[0]?.url ?? "", /\/internal\/sms-reply\?/);
+  assert.match(keys.inline_keyboard[0]?.[0]?.url ?? "", /job=job-1/);
+  assert.match(keys.inline_keyboard[0]?.[0]?.url ?? "", /depart=1/);
   assert.equal(suggestTemplates("Job Key Appointing", { vacant: true })[0]?.id, "keys");
   assert.equal(JSON.stringify(keys).includes("sendMessage"), false);
 });
@@ -133,6 +134,20 @@ test("each visit alerts once, a changed time can alert again, and a real phone i
   } finally {
     console.info = original;
   }
+});
+
+test("depart on the SMS reply page uses the same Make call and refuses a real job while testing", () => {
+  const route = readFileSync(new URL("../src/app/internal/api/sms-reply/depart/route.ts", import.meta.url), "utf8");
+  const form = readFileSync(new URL("../src/components/internal/sms-reply-form.tsx", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../src/app/jobs/depart/page.tsx", import.meta.url), "utf8");
+  assert.match(route, /departJob\(business, job\.jobId\)/);
+  assert.match(route, /Only a TEST job can depart/);
+  assert.equal(route.includes("slack"), false);
+  assert.match(form, /出发 Depart/);
+  assert.match(form, /Depart text/);
+  assert.match(form, /Dictate in Chinese/);
+  assert.match(form, /\/internal\/api\/sms-reply\/depart/);
+  assert.match(page, /redirect\(`\/internal\/sms-reply/);
 });
 
 test("the visit alert route is cron-safe and is not a Vercel cron", () => {
