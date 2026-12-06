@@ -50,7 +50,7 @@ test("quote numbers follow EMB_Q and EMP_Q, and valid until is 14 days after the
   assert.equal(replaced["{{deposit_amount_inc_gst}}"], "165");
   assert.equal(replaced["{{final_payment_inc_gst}}"], "165");
   assert.equal(replaced["Total: including GST."], "Total: $330.00 including GST.");
-  assert.equal(replaced["Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions."], "");
+  assert.equal(replaced["Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions."], undefined);
   const hook = quoteHookBody({ pageId: "page-1", quoteId: "TEST_Q_S001", customer: "Ada", address: "TEST 1 Test Street", issueDate: "2026-12-07", validUntil: "2026-12-21", quotedAmount: 300 });
   const quoted = (hook.data as { properties: { "Quoted Amount": { number: number | null }; "Quoted Amount (inc GST)": { formula: { number: number | null } } } }).properties;
   assert.equal(quoted["Quoted Amount"].number, 300);
@@ -89,7 +89,8 @@ test("a draft doc with placeholders is filled in place, and a filled doc is left
   assert.equal(planQuoteCreate([], false).action, "create");
   assert.equal(planQuoteCreate([filled], false, true).action, "create");
   const leftovers = quoteLeftoverPlaceholderRequests("Estimated Duration {{}}} to {{}} Hours (Est.) and {{deposit_amount_inc_gst}}");
-  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}} to {{}} Hours (Est.)"), true);
+  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}} to {{}} Hours (Est.)"), false);
+  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}"), false);
   assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{deposit_amount_inc_gst}}"), true);
   const text = googleDocPlainText({ body: { content: [{ paragraph: { elements: [{ textRun: { content: "Hello {{service_overview}}." } }] } }] } });
   assert.equal(docTextHasQuotePlaceholders(text), true);
@@ -304,7 +305,7 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
       materials: "",
       notes: ["Leave access.", "", ""],
     }, fetchImpl, { today: "2026-11-29", quoteId: "EMB_Q_0063", address: "1 Test Street, Testville", addressee: "Test Agency" });
-    assert.equal(batches.length, 2);
+    assert.equal(batches.length, 1);
     const texts = (batches[0]?.requests ?? []).map((request) => request.replaceAllText?.containsText?.text ?? "");
     assert.equal(texts.includes("quote_number"), true);
     assert.equal(texts.includes("issue_date"), true);
@@ -316,8 +317,7 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
     assert.equal(hours, undefined);
     assert.equal((batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "quote_number")?.replaceAllText?.replaceText, "EMB_Q_0063");
     assert.equal((batches[0]?.requests ?? []).find((request) => request.replaceAllText?.containsText?.text === "property_address")?.replaceAllText?.replaceText, "1 Test Street, Testville");
-    assert.equal((batches[1]?.requests ?? []).some((request) => request.deleteContentRange?.range.startIndex === built.inclusions[0]?.startIndex), true);
-    assert.equal((batches[1]?.requests ?? []).some((request) => request.deleteContentRange?.range.startIndex === built.scope[2]?.startIndex), true);
+    assert.equal((batches[0]?.requests ?? []).some((request) => request.deleteContentRange), false);
   } finally {
     console.error = original;
     if (previous.id === undefined) delete process.env.GOOGLE_CLIENT_ID;

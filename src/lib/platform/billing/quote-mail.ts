@@ -1,5 +1,6 @@
 import type { QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { emailQuoteText, withoutInspectionCaveat } from "@/lib/platform/billing/quote-flow";
+import { quoteMoneyFields, quotePriceLine } from "@/lib/platform/billing/money";
 
 /** Test sends go here and nowhere else. Real property managers are not recipients. */
 export const quoteTestRecipient = "zhuyubskl@gmail.com";
@@ -24,6 +25,17 @@ export function replySubject(subject: string): string {
   const trimmed = subject.replace(/[\r\n]+/g, " ").trim();
   if (!trimmed) return "Quote";
   return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
+}
+
+/** Email text from the description and amount Pat typed. Job notes are not read. Nothing is sent. */
+export function simpleQuoteEmail(input: { company: QuoteCompany; address: string; description: string; amountEx: string }): { subject: string; text: string; amountEx: string; amountInc: string } | null {
+  const description = input.description.replace(/[ \t]+/g, " ").trim();
+  const money = quoteMoneyFields(input.amountEx);
+  const price = quotePriceLine(input.amountEx);
+  if (!description || !money || !price) return null;
+  const place = input.address.replace(/\s+/g, " ").trim() || "the property";
+  const text = `Hi,\n\nThanks for the note about ${place}.\n\n${description}\n\n${price}\n\nLet me know if you'd like us to go ahead.\n\nKind regards,\nPat\n${companySignOff(input.company)}`;
+  return { subject: `Quote for ${place}`, text, amountEx: money.ex, amountInc: money.inc };
 }
 
 /** Covering note for a quote reply. The property manager is the reader. A tenant is not copied. */

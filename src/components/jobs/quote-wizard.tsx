@@ -46,6 +46,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [kind, setKind] = useState<Kind>("rough");
   const [pricing, setPricing] = useState<Pricing>("one");
   const [brief, setBrief] = useState(initialNotes);
+  const [description, setDescription] = useState("");
   const [sections, setSections] = useState<QuoteSections>(empty);
   const [step, setStep] = useState<"ask" | "edit" | "choose" | "review" | "ready">("ask");
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -85,6 +86,64 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setQuoteId(reason instanceof JobsClientError ? reason.quoteId : "");
     setDocUrl(reason instanceof JobsClientError ? reason.docUrl : "");
     setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
+  }
+
+  async function writeSimple() {
+    setBusy("Writing the email");
+    setError("");
+    try {
+      const result = await postJobs<{ quoteId: string; text: string; subject: string; message: string }>("/jobs/api/quote", {
+        mode: "quoteSimple",
+        business,
+        jobId,
+        title,
+        address,
+        customer,
+        description,
+        amount: totalEx,
+      });
+      setQuoteId(result.quoteId);
+      setEmailText(result.text);
+      setSubject(result.subject);
+      setOffer("email");
+      setMessage(result.message);
+      setStep("ready");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function createFormalFromWords() {
+    setBusy("Creating the quote");
+    setError("");
+    try {
+      const priceLine = `Total: ${bricksInclusiveAmount(totalEx)} including GST.`;
+      const next = { ...empty(), serviceOverview: description.trim(), notes: notesWithPrice(["", "", ""], priceLine) };
+      const result = await postJobs<{ quoteId?: string; docId?: string; docUrl: string; message: string }>("/jobs/api/quote", {
+        mode: "quoteCreate",
+        business,
+        jobId,
+        title,
+        address,
+        customer,
+        pricing: "one",
+        amount: totalEx,
+        sections: next,
+      });
+      setSections(next);
+      setQuoteId(result.quoteId ?? "");
+      setDocId(result.docId ?? "");
+      setDocUrl(result.docUrl);
+      setOffer("formal");
+      setMessage("The Google Doc is ready. Edit it there. Nothing was sent.");
+      setStep("ready");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
   }
 
   async function draft() {
@@ -396,6 +455,18 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       {step === "ask" && !busy ? (
         <div className="flex flex-col gap-3">
           <p className="text-base">{title || address}</p>
+          <label className="flex flex-col gap-2 text-base">
+            Description
+            <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="What this quote covers. Type it here. It is not taken from the job." />
+          </label>
+          <label className="flex flex-col gap-2 text-base">
+            Amount ex GST
+            <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="300.00" />
+            {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
+          </label>
+          <JobsButton type="button" disabled={!description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void writeSimple()}>Write email quote</JobsButton>
+          <JobsButton type="button" variant="outline" disabled={!createEnabled || !description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
+          <p className="text-base">You send the email yourself. Nothing is emailed from here.</p>
           <JobsButton type="button" variant={kind === "rough" ? "solid" : "outline"} onClick={() => setKind("rough")}>Rough quote</JobsButton>
           <JobsButton type="button" variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
           <JobsButton type="button" variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
@@ -406,7 +477,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           </label>
           <JobsButton type="button" variant="outline" onClick={dictate}>Dictate</JobsButton>
           <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
-          <JobsButton type="button" onClick={() => void draft()}>Draft with AI</JobsButton>
         </div>
       ) : null}
       {step === "edit" && !busy ? (
@@ -489,8 +559,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">Subject: {subject}</p>
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
-          {offer === "formal" && docId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
-          <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Nothing is sent until you press Send."}</p>
+          {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
+          <p className="text-base">Read it first. You send it yourself. Nothing is emailed from here.</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
           {bricks ? (
@@ -499,7 +569,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
               <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(comment)}>Copy comment</JobsButton>
             </div>
           ) : null}
-          <JobsButton type="button" disabled={!amountsReady(pricing, { one: totalEx, a: optionA, b: optionB })} onClick={() => void sendReview()}>Send</JobsButton>
         </div>
       ) : null}
       {step === "ready" && !busy ? (
@@ -507,8 +576,9 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
           {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
-          {docUrl ? <JobsLink href={docUrl} variant="outline">Open doc</JobsLink> : null}
-          {offer === "formal" && docId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
+          {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
+          {docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
+          {offer === "email" && quoteId ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton> : null}
           {showsQuotePdfCheck(title, address) ? (
             accepted ? (
               <JobsButton type="button" variant="outline" onClick={() => void undoAccepted()}>Undo</JobsButton>

@@ -36,6 +36,7 @@ export type BillingDocRow = {
   isTest: boolean;
   shadow: boolean;
   number: string;
+  address: string;
   revision: number;
   status: string;
   sections: unknown;

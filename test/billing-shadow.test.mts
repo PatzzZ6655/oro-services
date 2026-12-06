@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { classifyJobType } from "@/lib/platform/billing/classify";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
-import { melbourneStamp, shadowDisplay } from "@/lib/platform/billing/list";
+import { filterBillingDocs, melbourneStamp, shadowDisplay } from "@/lib/platform/billing/list";
 import { depositSplit, fromEx } from "@/lib/platform/billing/money";
 import { recordBillingShadow, type BillingShadowInput } from "@/lib/platform/billing/record";
 import { proposedJobTypes } from "@/lib/platform/billing/taxonomy";
@@ -108,6 +108,17 @@ test("a second submit adds a revision and the shadow counters stay separate", as
   assert.equal(db.docs.length, 3);
   assert.equal(db.docs[0]?.sections.includes("First wording"), true);
   assert.equal(db.seq.inv, 3);
+});
+
+test("billing search matches the quote number, job, or address", () => {
+  const docs = [
+    { number: "TEST_Q_S004", jobId: "job-1", address: "TEST 1 Test Street", sections: { description: "Kitchen tap" } },
+    { number: "TEST_Q_S002", jobId: "job-2", address: "9 Hill Court", sections: { description: "Deck" } },
+  ];
+  assert.equal(filterBillingDocs(docs, "s004")[0]?.jobId, "job-1");
+  assert.equal(filterBillingDocs(docs, "hill")[0]?.number, "TEST_Q_S002");
+  assert.equal(filterBillingDocs(docs, "job-1")[0]?.number, "TEST_Q_S004");
+  assert.equal(filterBillingDocs(docs, "").length, 2);
 });
 
 test("a shadow row shows the TEST quote number and the sent or accepted event", () => {

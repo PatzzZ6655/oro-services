@@ -1,5 +1,8 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
-import { melbourneStamp } from "@/lib/platform/billing/list";
+import { filterBillingDocs, melbourneStamp } from "@/lib/platform/billing/list";
 import type { BillingDocRow } from "@/lib/platform/billing/types";
 
 function company(value: BillingDocRow["business"]): string {
@@ -7,6 +10,8 @@ function company(value: BillingDocRow["business"]): string {
 }
 
 export function BillingShadowScreen({ docs, flagOn, note, win }: { docs: BillingDocRow[]; flagOn: boolean; note: string; win: { quotes: number; accepted: number; rate: string } }) {
+  const [query, setQuery] = useState("");
+  const shown = filterBillingDocs(docs, query);
   return (
     <div className="mx-auto max-w-3xl px-4 py-6">
       <p className="text-sm">
@@ -17,8 +22,12 @@ export function BillingShadowScreen({ docs, flagOn, note, win }: { docs: Billing
       <h1 className="mt-2 text-2xl font-semibold text-brand-navy">Billing shadow</h1>
       <p className="mt-2 text-sm text-slate-600">Shadow copies of TEST quotes and tax invoices. Nothing here is sent.</p>
       <p className="mt-3 text-sm">Quotes {win.quotes} · Accepted {win.accepted} · Win rate {win.rate}</p>
+      <label className="mt-4 flex flex-col gap-1 text-sm">
+        Search by job, address, or quote number
+        <input value={query} onChange={(event) => setQuery(event.target.value)} className="rounded-md border border-slate-300 px-3 py-2" />
+      </label>
       {note ? <p className="mt-3 text-sm">{note}</p> : null}
-      {docs.length === 0 ? <p className="mt-6 text-sm">No shadow quotes or invoices yet.</p> : (
+      {shown.length === 0 ? <p className="mt-6 text-sm">No shadow quotes or invoices yet.</p> : (
         <table className="mt-6 w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-slate-600">
@@ -32,7 +41,7 @@ export function BillingShadowScreen({ docs, flagOn, note, win }: { docs: Billing
             </tr>
           </thead>
           <tbody>
-            {docs.map((doc) => (
+            {shown.map((doc) => (
               <tr key={doc.id} className="border-b border-slate-100">
                 <td className="py-2 pr-3">{doc.kind}</td>
                 <td className="py-2 pr-3">{company(doc.business)}</td>
