@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { exportQuotePdf, quoteDocumentLines, quoteDocumentUrl, quotePdfTextReady, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, quoteDocumentLines, quoteDocumentUrl, quotePdfCheckMessage, quotePdfTextReady, quotePdfUrl, quotePlainPdfWarning } from "@/lib/platform/billing/quote-pdf";
 import {
   approvalPrompt,
   looksLikeApproval,
@@ -116,7 +116,8 @@ test("a formal quote PDF is a read-only export", async () => {
   assert.equal(seen[0]?.url, quotePdfUrl("doc-1"));
   assert.match(seen[0]?.url ?? "", /export/);
   assert.match(seen[0]?.url ?? "", /application%2Fpdf/);
-  assert.equal(bytes[0], 37);
+  assert.equal(bytes.formatted, true);
+  assert.equal(bytes.bytes[0], 37);
   assert.match(seen[0]?.url ?? "", /supportsAllDrives=true/);
   assert.equal(/\/files\/.*\/(move|permissions|trash)/.test(seen[0]?.url ?? ""), false);
   const redirected: string[] = [];
@@ -126,7 +127,8 @@ test("a formal quote PDF is a read-only export", async () => {
     if (url.includes("/export")) return new Response(null, { status: 302, headers: { location: "https://download.example/quote.pdf" } });
     return new Response(new Uint8Array([37, 80, 68, 70]));
   }) as typeof fetch, "token");
-  assert.equal(followed[0], 37);
+  assert.equal(followed.formatted, true);
+  assert.equal(followed.bytes[0], 37);
   assert.match(redirected[0] ?? "", /auth=true/);
   assert.match(redirected[1] ?? "", /auth=false/);
 });
@@ -151,10 +153,13 @@ test("a Drive 403 is rendered from the Docs document and Make's file is not chan
       },
     }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch, "token");
-  assert.equal(bytes[0], 0x25);
-  assert.equal(bytes[1], 0x50);
-  assert.equal(bytes[2], 0x44);
-  assert.equal(bytes[3], 0x46);
+  assert.equal(bytes.formatted, false);
+  assert.equal(bytes.bytes[0], 0x25);
+  assert.equal(bytes.bytes[1], 0x50);
+  assert.equal(bytes.bytes[2], 0x44);
+  assert.equal(bytes.bytes[3], 0x46);
+  assert.equal(quotePdfCheckMessage({ problems: [], formatted: false, bytes: 12 }).includes(quotePlainPdfWarning), true);
+  assert.equal(quotePdfCheckMessage({ problems: [], formatted: true, bytes: 12 }).includes(quotePlainPdfWarning), false);
   assert.equal(seen[0], `GET ${quotePdfUrl("1XoW2c-doc")}`);
   assert.equal(seen[1], `GET ${quoteDocumentUrl("1XoW2c-doc")}`);
   assert.equal(seen.some((line) => line.includes("docs.google.com")), false);

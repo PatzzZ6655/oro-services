@@ -388,7 +388,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {docUrl ? (
             <>
               {" "}
-              <a href={docUrl} className="font-semibold underline" target="_blank" rel="noopener noreferrer">Open doc</a>
+              <a href={docUrl} className="font-semibold underline" target="_blank" rel="noopener noreferrer">Open in Google Docs</a>
             </>
           ) : null}
         </Alert>
@@ -489,6 +489,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">Subject: {subject}</p>
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
+          {message ? <p className="text-base">{message}</p> : null}
+          {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
           {offer === "formal" && docId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
           <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Nothing is sent until you press Send."}</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
@@ -507,7 +509,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
           {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
-          {docUrl ? <JobsLink href={docUrl} variant="outline">Open doc</JobsLink> : null}
+          {docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
           {offer === "formal" && docId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
           {showsQuotePdfCheck(title, address) ? (
             accepted ? (

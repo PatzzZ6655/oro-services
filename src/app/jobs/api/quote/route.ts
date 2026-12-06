@@ -33,7 +33,7 @@ import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, type MailNote } from "@/lib/platform/billing/quote-mail";
-import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfCheckMessage, quotePdfTextReady, quotePlainPdfWarning } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
 import { acceptFromBricks, acceptQuote, allocateShadowNumber, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
@@ -272,9 +272,7 @@ export async function POST(request: Request) {
       const amountEx = typeof input.amount === "string" ? input.amount : "";
       const reviewed = await inspectQuotePdf(docId, fetch, token);
       const problems = quotePdfTextReady(reviewed.text, amountEx);
-      const message = problems.length > 0
-        ? `${problems.join(" ")} Nothing was sent.`
-        : `PDF export ok. ${reviewed.bytes.byteLength} bytes. The totals are in the file and no placeholder is left. Nothing was sent.`;
+      const message = quotePdfCheckMessage({ problems, formatted: reviewed.formatted, bytes: reviewed.bytes.byteLength });
       return jobsJson({ ok: true, mode: "quotePdfCheck", sent: false, ready: problems.length === 0, bytes: reviewed.bytes.byteLength, pdfBase64: Buffer.from(reviewed.bytes).toString("base64"), message });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote PDF could not be exported.";
@@ -354,11 +352,14 @@ export async function POST(request: Request) {
       if (!filledAmount(amount) || (optionB.trim() && !filledAmount(optionB))) {
         return jobsJson({ ok: false, mode: "quoteSend", sent: false, message: "Enter the amount before sending." }, 400);
       }
+      let plainPdf = false;
       if (input.kind === "formal") {
         const docId = typeof input.docId === "string" ? input.docId.trim() : "";
         if (!docId) return jobsJson({ ok: false, mode: "quoteSend", sent: false, message: "The quote document is not ready. Nothing was sent." }, 400);
         const token = await quoteDriveToken(fetch);
-        pdf = await exportQuotePdf(docId, fetch, token, amount, optionB);
+        const exported = await exportQuotePdf(docId, fetch, token, amount, optionB);
+        pdf = exported.bytes;
+        plainPdf = !exported.formatted;
       }
       const work = typeof input.scope === "string" ? input.scope : "";
       const bricks = input.bricks === true || Boolean(parseBricksAgent({
@@ -386,7 +387,8 @@ export async function POST(request: Request) {
         const opened = await openBillingQuery();
         await markShadowQuoteSent({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
       }
-      return jobsJson({ ok: result.sent, mode: "quoteSend", ...result });
+      const message = result.sent && plainPdf && isBillingTestJob(shadowJob) ? `${result.message} ${quotePlainPdfWarning}` : result.message;
+      return jobsJson({ ok: result.sent, mode: "quoteSend", ...result, message });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The email was not sent.";
       return jobsJson({ ok: false, mode: "quoteSend", sent: false, message }, 502);

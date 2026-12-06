@@ -175,12 +175,7 @@ export function quoteHeaderRequests(input: { docText: string; quoteId?: string; 
   });
 }
 
-const pricingEssays = [
-  "Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions.",
-  "Because this quotation is prepared without a full onsite assessment, pricing is transparently structured as a time-and-materials rate. This ensures you only pay for the exact time required to deliver the highest quality standard on-site.",
-];
-
-/** A filled one-price quote shows the two totals, not both pricing essays. */
+/** Fills the amount tokens. Pricing essays and optional tables stay for Pat to delete in the doc. */
 export function quoteAmountRequests(docText: string, amountEx: string): QuoteTextRequest[] {
   const money = quoteMoneyFields(amountEx);
   if (!money) return [];
@@ -195,26 +190,21 @@ export function quoteAmountRequests(docText: string, amountEx: string): QuoteTex
   ));
   const price = quotePriceLine(amountEx);
   if (price) requests.push({ replaceAllText: { containsText: { text: "Total: including GST.", matchCase: true }, replaceText: price } });
-  if (pricingEssays.every((essay) => docText.includes(essay))) {
-    for (const essay of pricingEssays) {
-      requests.push({ replaceAllText: { containsText: { text: essay, matchCase: true }, replaceText: "" } });
-    }
-  }
   return requests;
 }
 
-const hoursEstimate = "{{}}} to {{}} Hours (Est.)";
+/** The duration cell. Pat edits or deletes it. Clearing {{}} inside it would leave a broken line. */
+const durationLine = "{{}}} to {{}} Hours (Est.)";
 
-/** Clears tokens a real one-price quote does not leave behind, including the hours line. */
+/** Clears unfilled {{tokens}}. The duration line is left as the template wrote it. */
 export function quoteLeftoverPlaceholderRequests(docText: string): QuoteTextRequest[] {
   const requests: QuoteTextRequest[] = [];
   const seen = new Set<string>();
   const add = (text: string) => {
-    if (!text || seen.has(text) || !docText.includes(text)) return;
+    if (!text || seen.has(text) || !docText.includes(text) || durationLine.includes(text)) return;
     seen.add(text);
     requests.push({ replaceAllText: { containsText: { text, matchCase: true }, replaceText: "" } });
   };
-  add(hoursEstimate);
   for (const match of docText.matchAll(/\{\{[^{}]*\}\}/g)) add(match[0]);
   return requests;
 }
@@ -274,7 +264,6 @@ function requestStart(request: QuoteBulletRequest): number {
 export type QuoteRepairRequest =
   | QuoteTextRequest
   | QuoteBulletRequest
-  | { deleteTableRow: { tableCellLocation: { tableStartLocation: { index: number }; rowIndex: number; columnIndex: number } } }
   | { insertText: { location: { index: number }; text: string } };
 
 type CellSpan = { text: string; start: number; end: number };
@@ -297,54 +286,37 @@ function shownCell(text: string): string {
 }
 
 /**
- * Real one-price quotes (EMB_Q_0063, EMB_Q_0056) print the incl-GST figure and do not leave an Estimated Duration label.
- * Make clears Amount_estimate when the inc-GST formula is empty, so the cell can already be a bare $.
+ * Fills a bare incl-GST cell after Make clears Amount_estimate.
+ * Optional rows, including Estimated Duration, stay in the doc for Pat to edit.
  */
 export function quoteLayoutRepairRequests(doc: unknown, amountEx: string): QuoteRepairRequest[] {
   const money = quoteMoneyFields(amountEx);
   const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
   const elements = body?.content;
   const requests: QuoteRepairRequest[] = [];
-  if (!Array.isArray(elements)) return requests;
+  if (!money || !Array.isArray(elements)) return requests;
   for (const element of elements) {
     if (!element || typeof element !== "object") continue;
-    const table = element as { startIndex?: unknown; table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] } };
-    const tableStart = table.startIndex;
-    if (!table.table?.tableRows || typeof tableStart !== "number") continue;
-    table.table.tableRows.forEach((row, rowIndex) => {
+    const table = element as { table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] } };
+    if (!table.table?.tableRows) continue;
+    for (const row of table.table.tableRows) {
       const cells = (row.tableCells ?? []).flatMap((cell) => {
         const span = cellSpan(cell);
         return span ? [span] : [];
       });
       const visible = cells.map((cell) => shownCell(cell.text));
-      if (visible.some((text) => /estimated duration/i.test(text))) {
-        const value = visible.find((text) => !/estimated duration/i.test(text)) ?? "";
-        const cleaned = value.replace("{{}}} to {{}} Hours (Est.)", "").replace(/\{\{[^{}]*\}\}/g, "").trim();
-        if (!cleaned) {
-          requests.push({
-            deleteTableRow: {
-              tableCellLocation: {
-                tableStartLocation: { index: tableStart },
-                rowIndex,
-                columnIndex: 0,
-              },
-            },
-          });
-        }
-      }
-      if (!money) return;
       const label = visible.some((text) => /estimated total \(incl\. gst\)/i.test(text));
       const amountCell = [...cells].reverse().find((cell, index) => {
         const shown = shownCell(cell.text);
         const at = cells.length - 1 - index;
         return !/estimated total \(incl\. gst\)/i.test(visible[at] ?? "") && (shown === "" || /^\$/.test(shown) || /amount_estimate/i.test(shown));
       });
-      if (!label || !amountCell || shownCell(amountCell.text).includes(money.inc)) return;
+      if (!label || !amountCell || shownCell(amountCell.text).includes(money.inc)) continue;
       if (amountCell.end - amountCell.start > 1) {
         requests.push({ deleteContentRange: { range: { startIndex: amountCell.start, endIndex: amountCell.end - 1 } } });
       }
       requests.push({ insertText: { location: { index: amountCell.start }, text: `$ ${money.inc}` } });
-    });
+    }
   }
   const price = quotePriceLine(amountEx);
   if (price) {

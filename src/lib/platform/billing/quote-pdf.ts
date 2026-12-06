@@ -145,6 +145,16 @@ function wrapLine(text: string, font: PDFFont, size: number, width: number): str
   return lines.length > 0 ? lines : [""];
 }
 
+/** Shown on a TEST job when Drive could not export the formatted Google Doc. */
+export const quotePlainPdfWarning = "This PDF is plain text, not the formatted Google Doc. Open in Google Docs to check the layout. Nothing else was changed.";
+
+export function quotePdfCheckMessage(input: { problems: readonly string[]; formatted: boolean; bytes: number }): string {
+  const notes = [...input.problems];
+  if (!input.formatted) notes.push(quotePlainPdfWarning);
+  if (notes.length === 0) return `PDF export ok. ${input.bytes} bytes. The totals are in the file and no placeholder is left. Nothing was sent.`;
+  return `${notes.join(" ")} Nothing was sent.`;
+}
+
 /** A PDF of the quote text. Nothing is written back to Drive. */
 export async function renderQuotePdf(lines: readonly string[]): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -199,9 +209,9 @@ export function quotePdfTextReady(text: string, amountEx: string): string[] {
   return [...new Set(problems)];
 }
 
-export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string, amountEx = "", optionB = ""): Promise<Uint8Array> {
+export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string, amountEx = "", optionB = ""): Promise<{ bytes: Uint8Array; formatted: boolean }> {
   const drive = await exportFromDrive(fetchImpl, quotePdfUrl(docId), token);
-  if (drive.pdf) return drive.bytes;
+  if (drive.pdf) return { bytes: drive.bytes, formatted: true };
   const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
   if (!read.bytes.length || read.status !== 200) {
     logExport("docs", read);
@@ -226,12 +236,14 @@ export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, tok
   }
   const pdf = await renderQuotePdf(lines);
   console.error("quote pdf render", read.status, lines.length, pdf.byteLength);
-  return pdf;
+  return { bytes: pdf, formatted: false };
 }
 
-/** Reads the quote document and renders it, returning the text the PDF is built from. */
-export async function inspectQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<{ bytes: Uint8Array; text: string }> {
+/** Reads the quote. A Drive PDF is returned when export works. Otherwise the text fallback is marked unformatted. */
+export async function inspectQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<{ bytes: Uint8Array; text: string; formatted: boolean }> {
+  const drive = await exportFromDrive(fetchImpl, quotePdfUrl(docId), token);
   const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
+  if ((!read.bytes.length || read.status !== 200) && drive.pdf) return { bytes: drive.bytes, text: "", formatted: true };
   if (!read.bytes.length || read.status !== 200) {
     logExport("docs", read);
     throw new Error("The quote PDF could not be exported.");
@@ -245,5 +257,6 @@ export async function inspectQuotePdf(docId: string, fetchImpl: typeof fetch, to
   }
   const lines = quoteDocumentLines(doc);
   const text = lines.join("\n");
-  return { bytes: await renderQuotePdf(lines), text };
+  if (drive.pdf) return { bytes: drive.bytes, text, formatted: true };
+  return { bytes: await renderQuotePdf(lines), text, formatted: false };
 }

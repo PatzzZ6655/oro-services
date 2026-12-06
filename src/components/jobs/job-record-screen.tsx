@@ -141,7 +141,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           {quotes.map((quote) => (
             <div key={quote.pageId} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "Draft"}</p>
-              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Open doc</a> : null}
+              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Open in Google Docs</a> : null}
               {quote.docId && showsQuotePdfCheck(job.title, job.address) ? (
                 <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfBase64?: string }>("/jobs/api/quote", { mode: "quotePdfCheck", business, jobId: id, title: job.title, address: job.address, docId: quote.docId }).then((result) => { setNote(result.message); if (result.pdfBase64) openQuotePdf(result.pdfBase64, `${quote.quoteId || "quote"}.pdf`); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The PDF could not be checked."))}>
                   Check the PDF

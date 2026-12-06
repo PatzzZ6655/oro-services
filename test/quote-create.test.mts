@@ -50,7 +50,7 @@ test("quote numbers follow EMB_Q and EMP_Q, and valid until is 14 days after the
   assert.equal(replaced["{{deposit_amount_inc_gst}}"], "165");
   assert.equal(replaced["{{final_payment_inc_gst}}"], "165");
   assert.equal(replaced["Total: including GST."], "Total: $330.00 including GST.");
-  assert.equal(replaced["Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions."], "");
+  assert.equal(replaced["Because this quotation is prepared without a full onsite assessment, pricing is provided as an estimate and may vary based on actual site conditions."], undefined);
   const hook = quoteHookBody({ pageId: "page-1", quoteId: "TEST_Q_S001", customer: "Ada", address: "TEST 1 Test Street", issueDate: "2026-12-07", validUntil: "2026-12-21", quotedAmount: 300 });
   const quoted = (hook.data as { properties: { "Quoted Amount": { number: number | null }; "Quoted Amount (inc GST)": { formula: { number: number | null } } } }).properties;
   assert.equal(quoted["Quoted Amount"].number, 300);
@@ -89,7 +89,8 @@ test("a draft doc with placeholders is filled in place, and a filled doc is left
   assert.equal(planQuoteCreate([], false).action, "create");
   assert.equal(planQuoteCreate([filled], false, true).action, "create");
   const leftovers = quoteLeftoverPlaceholderRequests("Estimated Duration {{}}} to {{}} Hours (Est.) and {{deposit_amount_inc_gst}}");
-  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}} to {{}} Hours (Est.)"), true);
+  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}} to {{}} Hours (Est.)"), false);
+  assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{}}"), false);
   assert.equal(leftovers.some((request) => request.replaceAllText.containsText.text === "{{deposit_amount_inc_gst}}"), true);
   const text = googleDocPlainText({ body: { content: [{ paragraph: { elements: [{ textRun: { content: "Hello {{service_overview}}." } }] } }] } });
   assert.equal(docTextHasQuotePlaceholders(text), true);
@@ -329,7 +330,7 @@ test("filling a quote writes the raw Make fields and then deletes the empty bull
   }
 });
 
-test("a bare incl-GST cell is filled and a blank Estimated Duration row is removed", () => {
+test("a bare incl-GST cell is filled and the Estimated Duration row stays", () => {
   const doc = {
     body: {
       content: [
@@ -372,17 +373,14 @@ test("a bare incl-GST cell is filled and a blank Estimated Duration row is remov
     },
   };
   const requests = quoteLayoutRepairRequests(doc, "300");
-  const row = requests.find((request) => "deleteTableRow" in request);
-  assert.equal(row && "deleteTableRow" in row ? row.deleteTableRow.tableCellLocation.tableStartLocation.index : 0, 80);
-  assert.equal(row && "deleteTableRow" in row ? row.deleteTableRow.tableCellLocation.rowIndex : -1, 1);
+  assert.equal(JSON.stringify(requests).includes("deleteTableRow"), false);
+  assert.equal(JSON.stringify(requests).includes("Estimated Duration"), false);
   const removed = requests.find((request) => "deleteContentRange" in request);
   assert.deepEqual(removed && "deleteContentRange" in removed ? removed.deleteContentRange.range : null, { startIndex: 45, endIndex: 47 });
   const inserted = requests.find((request) => "insertText" in request);
   assert.equal(inserted && "insertText" in inserted ? inserted.insertText.text : "", "$ 330");
   const footer = requests.find((request) => "replaceAllText" in request);
   assert.equal(footer && "replaceAllText" in footer ? footer.replaceAllText.replaceText : "", "Total: $330.00 including GST.");
-  const kept = quoteLayoutRepairRequests(doc, "300").some((request) => "deleteTableRow" in request && request.deleteTableRow.tableCellLocation.rowIndex === 0);
-  assert.equal(kept, false);
 });
 
 test("Create stays off unless QUOTE_CREATE_ENABLED is exactly 1, and the doc poll waits about 60 seconds", () => {
