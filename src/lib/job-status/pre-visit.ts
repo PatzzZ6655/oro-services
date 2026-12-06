@@ -3,7 +3,6 @@ import { siteUrl } from "@/lib/content";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
-import { skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { visitLabel } from "@/lib/platform/jobs/visits";
 import { mapStatus } from "@/lib/job-status/map";
 import { postTelegram } from "@/lib/job-status/chase";
@@ -77,11 +76,6 @@ export function visibleVisitTenants(tenants: readonly VisitTenant[]): VisitTenan
   });
 }
 
-export function visitKeyPickup(status: string, contactState: string): boolean {
-  if (contactState.trim() === "vacant_key_pickup") return true;
-  return skipHidesTenantSms({ status });
-}
-
 function esc(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -109,18 +103,11 @@ export function preVisitText(input: {
   return lines.join("\n");
 }
 
-/** Depart only opens the page. The SMS page opens on-the-way wording, or the key text when the job is vacant. */
-export function preVisitKeyboard(input: { jobId: string; vacant: boolean; origin?: string }): { inline_keyboard: { text: string; url: string }[][] } {
+/** Opens Depart. The page does not send a message until Pat confirms it on his phone. */
+export function preVisitKeyboard(input: { jobId: string; origin?: string }): { inline_keyboard: { text: string; url: string }[][] } {
   const origin = (input.origin ?? siteUrl).replace(/\/$/, "");
   const job = encodeURIComponent(input.jobId);
-  const sms = new URLSearchParams({ job: input.jobId });
-  if (input.vacant) sms.set("vacant", "1");
-  return {
-    inline_keyboard: [[
-      { text: "Depart", url: `${origin}/jobs/depart?job=${job}` },
-      { text: "💬短信", url: `${origin}/sms?${sms.toString()}` },
-    ]],
-  };
+  return { inline_keyboard: [[{ text: "出发 Depart", url: `${origin}/jobs/depart?job=${job}` }]] };
 }
 
 type AlertRow = {
@@ -199,12 +186,11 @@ export async function runPreVisitAlerts(input: {
       logSkippedNotTest();
       continue;
     }
-    const vacant = visitKeyPickup(row.status ?? "", row.contact_state ?? "");
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
       text: preVisitText({ date: start.date, time: start.time, address: row.address ?? "", tenants, status: row.status ?? "", business }),
       parse_mode: "HTML",
-      reply_markup: preVisitKeyboard({ jobId: row.job_id, vacant, origin: input.origin }),
+      reply_markup: preVisitKeyboard({ jobId: row.job_id, origin: input.origin }),
     });
     if (!delivered) continue;
     await input.query(

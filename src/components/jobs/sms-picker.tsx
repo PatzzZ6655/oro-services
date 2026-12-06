@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { downloadText } from "@/components/jobs/download";
 import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
-import { StatusSmsChooser } from "@/components/sms/status-sms-chooser";
 import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
+import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
+import { fillSmsTemplate, smsDraftNeeds, smsTimeChips } from "@/lib/sms-templates";
 import { browserSmsMemory, rememberSelection, tickedFromMemory } from "@/lib/jobs-app/sms-memory";
 import type { Contact } from "@/lib/jobs-app/types";
 import { buildVCard, buildVCardFile } from "@/lib/jobs-app/vcf";
@@ -56,11 +57,11 @@ export function SmsPicker({
   const [manual, setManual] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [manualError, setManualError] = useState("");
-  const [arrivalDraft, setArrivalDraft] = useState("");
+  const [departChoice, setDepartChoice] = useState<"company" | "1" | "2" | "3" | "4" | "5">("company");
+  const [wayChoices, setWayChoices] = useState<number[]>([]);
+  const [timeChip, setTimeChip] = useState("");
+  const [minsChip, setMinsChip] = useState("15");
   const [bookingChoice, setBookingChoice] = useState<{ key: string; mode: "contact" | "booked" } | null>(null);
-  const keepArrivalDraft = useCallback((value: string) => {
-    setArrivalDraft((current) => (current === value ? current : value));
-  }, []);
   const ready = useClientReady();
   const [override, setOverride] = useState<{ key: string; ticked: string[] } | null>(null);
   const recipients = useMemo<SmsContact[]>(() => {
@@ -130,7 +131,23 @@ export function SmsPicker({
 
   const selected = recipients.filter((recipient) => ticked?.includes(recipient.phone));
   const scheduled = !verbatim && nextVisit ? nextVisitBody(nextVisit) : null;
-  const arriving = !verbatim && !scheduled && arrival ? arrivalDraft : null;
+  const waySource = arrival && departChoice !== "company" ? resolveOnTheWay(departChoice, wayChoices) : "";
+  const wayNeeds = smsDraftNeeds(waySource);
+  const wayText = waySource
+    ? fillSmsTemplate(waySource, {
+        name: selected[0]?.name ?? "",
+        pmName: "",
+        brand: arrival?.brand ?? "",
+        agency: "",
+        address: arrival?.address ?? "",
+        day: "",
+        time: timeChip || formatArrivalTime(arrival?.time ?? "") || "",
+        mins: wayNeeds.mins ? minsChip : "",
+        reason: "",
+        issue: "",
+      })
+    : "";
+  const arriving = !verbatim && !scheduled && arrival && departChoice !== "company" ? wayText : null;
   const bookingKey = booking ? `${jobId}\n${booking.scheduled}` : "";
   const bookingMode = booking ? (bookingChoice?.key === bookingKey ? bookingChoice.mode : defaultTenantSmsMode(booking.scheduled)) : "contact";
   const contactBody = !ticked
@@ -222,22 +239,73 @@ export function SmsPicker({
         </label>
       ) : null}
       {arrival && !scheduled ? (
-        <StatusSmsChooser
-          tone="jobs"
-          clock={formatArrivalTime(arrival.time) ?? ""}
-          onDraft={keepArrivalDraft}
-          job={{
-            status: "In Progress",
-            vacant: false,
-            name: selected[0]?.name ?? "",
-            pmName: "",
-            brand: arrival.brand,
-            agency: "",
-            address: arrival.address,
-            tenantPhone: selected[0]?.phone ?? "",
-            pmPhone: "",
-          }}
-        />
+        <div className="flex flex-col gap-3">
+          <p className="text-base font-semibold">Message</p>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Departure message">
+            <button type="button" aria-pressed={departChoice === "company"} className={modeChip(departChoice === "company")} onClick={() => setDepartChoice("company")}>
+              Depart text
+            </button>
+            {onTheWayVariants.map((variant) => (
+              <button
+                key={variant.id}
+                type="button"
+                aria-pressed={departChoice === variant.id}
+                className={modeChip(departChoice === variant.id)}
+                onClick={() => {
+                  setDepartChoice(variant.id);
+                  setWayChoices([]);
+                }}
+              >
+                {variant.label}
+              </button>
+            ))}
+          </div>
+          {departChoice !== "company"
+            ? onTheWayChoices(departChoice).map((options, group) => (
+                <div key={`${departChoice}:${group}`} className="flex flex-wrap gap-2">
+                  {options.map((option, optionIndex) => {
+                    const on = (wayChoices[group] ?? 0) === optionIndex;
+                    const label = option.replace(/\[[^\]]+\]/g, "").replace(/\s+/g, " ").trim();
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        aria-pressed={on}
+                        className={modeChip(on)}
+                        onClick={() =>
+                          setWayChoices((current) => {
+                            const next = [...current];
+                            next[group] = optionIndex;
+                            return next;
+                          })
+                        }
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            : null}
+          {departChoice !== "company" && wayNeeds.time ? (
+            <div className="flex flex-wrap gap-2">
+              {smsTimeChips.map((chip) => (
+                <button key={chip} type="button" aria-pressed={timeChip === chip} className={modeChip(timeChip === chip)} onClick={() => setTimeChip(chip)}>
+                  {chip}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {departChoice !== "company" && wayNeeds.mins ? (
+            <div className="flex flex-wrap gap-2">
+              {onTheWayMinuteChips.map((chip) => (
+                <button key={chip.value} type="button" aria-pressed={minsChip === chip.value} className={modeChip(minsChip === chip.value)} onClick={() => setMinsChip(chip.value)}>
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {nextVisit ? (
         <div className="flex flex-col gap-3">

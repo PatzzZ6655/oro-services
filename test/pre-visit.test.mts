@@ -67,13 +67,10 @@ test("the message names the time, a maps link without the state, and hides a pla
   assert.equal(text.includes("Unknown"), false);
   assert.match(text, /In Progress \(Scheduled\)/);
   assert.match(text, /Emoro Building/);
-  const keys = preVisitKeyboard({ jobId: "job-1", vacant: false });
-  assert.equal(keys.inline_keyboard[0]?.[0]?.text, "Depart");
+  const keys = preVisitKeyboard({ jobId: "job-1" });
+  assert.deepEqual(keys.inline_keyboard.map((row) => row.map((button) => button.text)), [["出发 Depart"]]);
   assert.match(keys.inline_keyboard[0]?.[0]?.url ?? "", /\/jobs\/depart\?job=job-1$/);
-  assert.equal(keys.inline_keyboard[0]?.[1]?.text, "💬短信");
-  assert.match(keys.inline_keyboard[0]?.[1]?.url ?? "", /\/sms\?job=job-1$/);
-  const vacant = preVisitKeyboard({ jobId: "job-1", vacant: true });
-  assert.match(vacant.inline_keyboard[0]?.[1]?.url ?? "", /vacant=1/);
+  assert.equal(JSON.stringify(keys).includes("/sms"), false);
   assert.equal(suggestTemplates("Job Key Appointing", { vacant: true })[0]?.id, "keys");
   assert.equal(JSON.stringify(keys).includes("sendMessage"), false);
 });
