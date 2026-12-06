@@ -35,7 +35,7 @@ import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, rep
 import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, markShadowQuoteSent, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -375,6 +375,10 @@ export async function POST(request: Request) {
         pdf,
         send: (message) => sendGmailMessage(message),
       });
+      if (result.sent) {
+        const opened = await openBillingQuery();
+        await markShadowQuoteSent({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+      }
       return jobsJson({ ok: result.sent, mode: "quoteSend", ...result });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The email was not sent.";
@@ -391,6 +395,27 @@ export async function POST(request: Request) {
         })
       : [];
     return jobsJson({ ok: true, mode: "quoteEmails", emails: storedEmails({ description: typeof input.description === "string" ? input.description : "", sent }) });
+  }
+
+  if (input.mode === "quoteList") {
+    try {
+      const pages = await findJobQuotes(business, jobId, fetch);
+      return jobsJson({
+        ok: true,
+        mode: "quoteList",
+        quotes: pages.map((page) => ({
+          pageId: page.pageId,
+          quoteId: page.quoteId,
+          docId: page.docId,
+          docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
+          status: page.status || "Draft",
+          notionUrl: notionPageUrl(page.pageId),
+        })),
+        sent: false,
+      });
+    } catch {
+      return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false });
+    }
   }
 
   if (input.mode === "quoteUndo") {

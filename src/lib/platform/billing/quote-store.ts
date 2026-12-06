@@ -95,6 +95,43 @@ export async function acceptFromBricks(input: { env: object; job: BillingJob; jo
   });
 }
 
+/** Marks the latest shadow quote sent and fills a blank TEST_Q_S number. Notion and the real counter are not touched. */
+export async function markShadowQuoteSent(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ updated: boolean; number: string; reason: string }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { updated: false, number: "", reason: "off" };
+  if (!input.query) return { updated: false, number: "", reason: "The test database is not connected. This is a preview only." };
+  try {
+    const found = await input.query<{ id: string; number: string | null }>(
+      `SELECT id::text AS id, number FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
+      [input.jobId],
+    );
+    const row = found[0];
+    if (!row?.id) return { updated: false, number: "", reason: "no quote" };
+    let number = (row.number ?? "").trim();
+    if (!number) {
+      await input.query(
+        `INSERT INTO platform.billing_sequences_shadow (key, next) VALUES ('quote', 1) ON CONFLICT (key) DO UPDATE SET next = platform.billing_sequences_shadow.next`,
+      );
+      const allocated = await input.query<{ allocated: number | string }>(
+        `UPDATE platform.billing_sequences_shadow SET next = next + 1 WHERE key = 'quote' RETURNING next - 1 AS allocated`,
+      );
+      const value = Number(allocated[0]?.allocated);
+      if (!Number.isFinite(value)) return { updated: false, number: "", reason: "no sequence" };
+      number = `TEST_Q_S${String(value).padStart(3, "0")}`;
+    }
+    await input.query(
+      `UPDATE platform.billing_docs SET status = 'sent', number = $2 WHERE id = $1::uuid`,
+      [row.id, number],
+    );
+    await input.query(
+      `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
+      [row.id, JSON.stringify({ number })],
+    );
+    return { updated: true, number, reason: "sent" };
+  } catch {
+    return { updated: false, number: "", reason: "billing tables not installed" };
+  }
+}
+
 /** Removes a phone or text acceptance. A Bricks + Agent acceptance is left for its own Undo. */
 export async function undoManualAcceptance(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ undone: boolean; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { undone: false, reason: "off" };

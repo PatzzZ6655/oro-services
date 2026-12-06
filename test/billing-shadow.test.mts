@@ -264,6 +264,7 @@ test("billing code does not call make, notion, drive, or quickbooks", () => {
   const record = readFileSync(new URL("../src/lib/platform/billing/record.ts", import.meta.url), "utf8");
   assert.match(record, /ON CONFLICT/);
   assert.match(record, /billing_sequences_shadow/);
+  assert.match(record, /FROM seed/);
   assert.equal(/SET sections/i.test(record), false);
   assert.equal(/\bDELETE\b/i.test(record), false);
   assert.equal(melbourneStamp("2026-12-06T11:45:00.000Z"), "Sun 6 Dec 2026, 10:45 pm");

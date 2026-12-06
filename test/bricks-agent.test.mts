@@ -4,7 +4,7 @@ import test from "node:test";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksQuoteBody, bricksSendTarget, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { quoteTestRecipient } from "@/lib/platform/billing/quote-mail";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, markShadowQuoteSent, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { testBranchId } from "@/lib/platform/automations/types";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -190,6 +190,22 @@ test("a QUOTE ACCEPTED email accepts the latest quote and Undo removes only that
   assert.equal(removed.undone, true);
   assert.equal(manual.length, 1);
   assert.match(manual[0]?.detail ?? "", /bricks-agent/);
+  const sent = await markShadowQuoteSent({
+    env: { PLATFORM_BILLING_SHADOW: "1" },
+    job: { address: "TEST 1 Test Street" },
+    jobId: "job-1",
+    query: (async (text: string) => {
+      if (text.includes("SELECT id::text AS id, number")) return [{ id: "doc-1", number: "" }] as never[];
+      if (text.includes("RETURNING next - 1")) return [{ allocated: 4 }] as never[];
+      if (text.includes("SET status = 'sent'")) return [] as never[];
+      if (text.includes("'sent'")) return [] as never[];
+      return [] as never[];
+    }) as Query,
+    branchId: testBranchId,
+  });
+  assert.equal(sent.updated, true);
+  assert.equal(sent.number, "TEST_Q_S004");
+  assert.equal(sent.number.startsWith("EMB_Q_"), false);
   const migrate = readFileSync(new URL("../src/lib/platform/parallel/migrate.ts", import.meta.url), "utf8");
   assert.equal(migrate.includes("026_platform_billing_agency"), false);
 });
