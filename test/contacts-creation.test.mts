@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { creationSkipReason, creationWriteRequest, planCreationContacts, pmIdentity } from "@/lib/platform/contacts/creation-save";
+import { creationSkipReason, creationWriteRequest, planCreationContacts, pmIdentity, testContactSkip } from "@/lib/platform/contacts/creation-save";
 import { contactOrganization } from "@/lib/platform/contacts/plan";
 import { assignPendingGroups, cleanupMayApply, cleanupWrites, contactsFromPayload, historyFromRecords, isExcludedContact, isNamedTestContact, membershipBody, peopleFromHistory, planContactCleanup, type CleanupContact, type CleanupPerson } from "@/lib/platform/contacts/cleanup";
 import type { ContactJobInput } from "@/lib/platform/contacts/plan";
@@ -449,4 +449,28 @@ test("Stewart keeps the tenant format and both labels, and please-verify tails l
   const residueFix = report.actions.find((action) => action.resourceName === "people/residue");
   assert.equal((residueFix?.request?.body as { organizations?: { name: string }[] }).organizations?.[0]?.name, "Leaking tap");
   assert.equal(JSON.stringify(residueFix?.request?.body).includes("please verify"), false);
+});
+
+test("cleanup and autosave do not create a TEST contact", () => {
+  assert.equal(testContactSkip({ name: "TEST Lumi Contact", address: "TEST 1 Test Street, Testville", organization: "TEST ONLY. shortcut", phone: "0430016655" }), "test contact");
+  assert.equal(testContactSkip({ name: "TEST_Lumi", phone: "0400111222" }), "test contact");
+  assert.equal(testContactSkip({ organization: "Door TEST ONLY check" }), "test contact");
+  assert.equal(testContactSkip({ phone: "+61430016655" }), "test contact");
+  assert.equal(testContactSkip({ name: "Michael Dhason", address: "8 Test St, Melbourne", organization: "New tap", phone: "0400222333" }), null);
+  const report = planContactCleanup({
+    directory: [],
+    people: [
+      { role: "tenant", name: "TEST Lumi Contact", phone: "0430016655", email: "", address: "TEST 1 Test Street, Testville", description: "TEST ONLY. do not save", createdAt: "2026-11-24" },
+      { role: "tenant", name: "Michael Dhason", phone: "0400222333", email: "", address: "8 Hill St, Melbourne", description: "New tap", createdAt: "2026-11-24" },
+    ],
+  });
+  assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName.includes("TEST")), false);
+  assert.equal(report.skipped.some((row) => row.name === "TEST Lumi Contact" && row.reason === "test contact"), true);
+  assert.equal(report.actions.some((action) => action.action === "backfill" && action.displayName === "Michael Dhason"), true);
+  const lumiJob = { ...job, title: "TEST tap", pmName: "", pmPhone: "", pmEmail: "", tenants: [{ notionId: "lumi", name: "TEST Lumi Contact", phone: "0430016655", email: "", role: "tenant" as const, googleContactId: "" }] };
+  const created = planCreationContacts(lumiJob, []);
+  assert.equal(created.changes.some((row) => row.action === "create"), false);
+  assert.equal(created.skipped.some((row) => row.reason === "test contact"), true);
+  const kept = planCreationContacts(lumiJob, [person({ resourceName: "people/lumi", givenName: "Lumi", phones: ["+61430016655"] })]);
+  assert.equal(kept.changes.some((row) => row.action === "update" && row.resourceName === "people/lumi"), true);
 });

@@ -56,6 +56,17 @@ export function jobIsTest(job: Pick<ContactJobInput, "title" | "address" | "desc
   return /\bTEST\b/.test(`${job.title}\n${job.address}\n${job.description}`);
 }
 
+/** A create must not rebuild a test contact. Starts with TEST or TEST_, or contains TEST ONLY, or uses the test mobile. */
+export function testContactSkip(input: { name?: string; address?: string; organization?: string; phone?: string }): "test contact" | null {
+  if (phoneKey(input.phone ?? "") === testDial) return "test contact";
+  const marked = [input.name, input.address, input.organization].some((value) => {
+    const text = (value ?? "").trim();
+    if (!text) return false;
+    return /TEST ONLY/i.test(text) || /^TEST(?:_|\b)/i.test(text);
+  });
+  return marked ? "test contact" : null;
+}
+
 /** Null when the person can be saved. A skip is silent and never throws. */
 export function creationSkipReason(person: SavePerson, job: Pick<ContactJobInput, "title" | "address" | "description">): string | null {
   const name = person.name.trim();
@@ -161,12 +172,19 @@ export function planCreationContacts(job: ContactJobInput, directory: readonly D
   const changes: CreationChange[] = [];
   const skipped: CreationSkip[] = [];
   for (const person of peopleOf(job)) {
+    const existing = findPerson(directory, person.phone, person.email);
+    if (!existing) {
+      const testContact = testContactSkip({ name: person.name, address: job.address, organization: job.description, phone: person.phone });
+      if (testContact) {
+        skipped.push({ name: person.name.trim() || person.role, reason: testContact });
+        continue;
+      }
+    }
     const reason = creationSkipReason(person, job);
     if (reason) {
       skipped.push({ name: person.name.trim() || person.role, reason });
       continue;
     }
-    const existing = findPerson(directory, person.phone, person.email);
     const pm = person.role === "pm";
     if (pm && samePartyName(person.name, job.pmAgency ?? "")) {
       skipped.push({ name: person.name.trim(), reason: "agency name" });
