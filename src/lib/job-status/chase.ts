@@ -510,16 +510,62 @@ export function withJobsThread(method: string, body: unknown, threadId = jobsThr
   return { ...(body as Record<string, unknown>), message_thread_id: threadId };
 }
 
-export async function postTelegram(token: string, method: string, body: unknown, fetchImpl: typeof fetch): Promise<boolean> {
+export type TelegramSendOptions = {
+  disable_notification?: boolean;
+  reply_markup?: unknown;
+};
+
+export function stripTelegramHtml(text: string): string {
+  return text.replace(/<[^>]*>/g, "");
+}
+
+function telegramRecord(body: unknown, options?: TelegramSendOptions): Record<string, unknown> | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = { ...(body as Record<string, unknown>) };
+  if (options?.disable_notification !== undefined) record.disable_notification = options.disable_notification;
+  if (options?.reply_markup !== undefined) record.reply_markup = options.reply_markup;
+  return record;
+}
+
+function parseError(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const description = (payload as { description?: unknown }).description;
+  return typeof description === "string" && /parse entities|can't parse|unsupported start tag/i.test(description);
+}
+
+function messageIdOf(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const result = (payload as { result?: { message_id?: unknown } }).result;
+  const id = result?.message_id;
+  return typeof id === "number" ? String(id) : "";
+}
+
+export async function postTelegram(token: string, method: string, body: unknown, fetchImpl: typeof fetch, options?: TelegramSendOptions): Promise<boolean> {
   if (!token.trim()) return false;
-  try {
+  const record = telegramRecord(body, options);
+  if (!record) return false;
+  const send = async (payload: Record<string, unknown>) => {
     const response = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(withJobsThread(method, body)),
+      body: JSON.stringify(withJobsThread(method, payload)),
       signal: AbortSignal.timeout(15_000),
     });
-    return response.ok;
+    const json = await response.json().catch(() => null);
+    const messageId = messageIdOf(json);
+    if (messageId) console.info(`telegram ${method} message_id=${messageId}`);
+    return { ok: response.ok, status: response.status, json };
+  };
+  try {
+    const first = await send(record);
+    if (first.ok) return true;
+    if (first.status === 400 && record.parse_mode === "HTML" && parseError(first.json) && typeof record.text === "string") {
+      const plain: Record<string, unknown> = { ...record, text: stripTelegramHtml(record.text) };
+      delete plain.parse_mode;
+      const retry = await send(plain);
+      return retry.ok;
+    }
+    return false;
   } catch {
     return false;
   }

@@ -6,7 +6,7 @@ import { applyChaseCallback, chaseEnabled, postTelegram } from "@/lib/job-status
 import { loadChase, openChaseQuery } from "@/lib/job-status/chase-store";
 import { resumeWorkStatus } from "@/lib/job-status/keys";
 import { applyOpportunityCallback } from "@/lib/job-status/opportunity-remind";
-import { applyKeyCallback, applyWaitCallback, callbackFamily } from "@/lib/job-status/telegram-dispatch";
+import { applyHandledCallback, applyKeyCallback, applyWaitCallback, callbackFamily, stampHandledMessage } from "@/lib/job-status/telegram-dispatch";
 import { receiveTelegramUpdate, webhookHeaderOk } from "@/lib/platform/feedback/telegram-live";
 
 function callbackData(update: unknown): string {
@@ -18,6 +18,7 @@ function callbackData(update: unknown): string {
 /**
  * One webhook. ok. is the 1–2 star follow-up button from the feedback work.
  * cn. is no reply, cr. is replied with no time, cb. opens Schedule. kc./kl./ky./kn./kt. are keys. kw./kr. wait and resume.
+ * hd. marks a message handled. It does not need a database row.
  */
 export async function POST(request: Request): Promise<Response> {
   await connection();
@@ -26,6 +27,13 @@ export async function POST(request: Request): Promise<Response> {
   }
   const update = await request.json().catch(() => null);
   const family = callbackFamily(callbackData(update));
+  if (family === "handled") {
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+    const chatId = process.env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+    const send = (method: string, body: Record<string, unknown>) => postTelegram(token, method, body, fetch);
+    const reason = await applyHandledCallback({ update, expectedChatId: chatId, send });
+    return Response.json({ ok: reason !== "chat", reason });
+  }
   if (family === "ok" || family === "unknown") {
     const result = await receiveTelegramUpdate(update);
     const unavailable = result.reason.includes("database") || result.reason.includes("Refusing") || result.reason.includes("not connected");
@@ -89,6 +97,7 @@ export async function POST(request: Request): Promise<Response> {
         },
         send,
       });
+      if (reason === "paused" || reason === "resumed") await stampHandledMessage({ update, expectedChatId: chatId, send });
       return Response.json({ ok: reason !== "chat", reason });
     }
     if (family === "key") {
@@ -114,6 +123,7 @@ export async function POST(request: Request): Promise<Response> {
         },
         send,
       });
+      if (reason !== "chat" && reason !== "unknown" && reason !== "ignored") await stampHandledMessage({ update, expectedChatId: chatId, send });
       return Response.json({ ok: reason !== "chat", reason });
     }
     const reason = await applyChaseCallback({
@@ -145,6 +155,7 @@ export async function POST(request: Request): Promise<Response> {
         await query(`UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [chase.jobId]);
       },
     });
+    if (reason === "book" || reason === "next" || reason === "replied") await stampHandledMessage({ update, expectedChatId: chatId, send });
     return Response.json({ ok: reason !== "chat", reason });
   } catch {
     return Response.json({ ok: false }, { status: 503 });
