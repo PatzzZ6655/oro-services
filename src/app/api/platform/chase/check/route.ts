@@ -5,6 +5,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { assertShadowBranch, platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { applyPlatformMigrations } from "@/lib/platform/parallel/migrate";
 import { postTelegram } from "@/lib/job-status/chase";
+import { ensurePatAlertSeed, previewPatAlerts } from "@/lib/job-status/pat-alerts";
 import { proposedHourlyChaseCron } from "@/lib/job-status/keys";
 import { runReminderCheck } from "@/lib/job-status/reminders";
 
@@ -14,6 +15,8 @@ import { runReminderCheck } from "@/lib/job-status/reminders";
  * TZ=Australia/Melbourne cron '0 * * * *' with Authorization: Bearer $CRON_SECRET.
  * A night call is safe. Normal chase, keys, and opportunities still wait for 08:00–20:59.
  * An emergency chase can send after its 2 hours, including at night.
+ * ?dryRun=1 lists real jobs and does not send or seed.
+ * PAT_ALERTS_REAL_JOBS=1 lets the Telegram chase include real jobs. Customer messages stay test-only.
  */
 export async function GET(request: Request): Promise<Response> {
   await connection();
@@ -32,12 +35,17 @@ export async function GET(request: Request): Promise<Response> {
     const branch = found[0]?.branch ?? "";
     assertShadowBranch(branch);
     await applyPlatformMigrations(query, branch);
+    if (new URL(request.url).searchParams.get("dryRun") === "1") {
+      const preview = await previewPatAlerts({ env: process.env, query });
+      return Response.json({ ok: true, dryRun: true, ...preview, hourlyNotEnabled: proposedHourlyChaseCron });
+    }
+    const patAlertSeed = await ensurePatAlertSeed({ env: process.env, query });
     const result = await runReminderCheck({
       env: process.env,
       query,
       send: (method, body) => postTelegram(process.env.TELEGRAM_BOT_TOKEN ?? "", method, body, fetch),
     });
-    return Response.json({ ok: true, ...result, hourlyNotEnabled: proposedHourlyChaseCron });
+    return Response.json({ ok: true, ...result, patAlertSeed, hourlyNotEnabled: proposedHourlyChaseCron });
   } catch {
     return Response.json({ ok: false, message: "The reminder check did not finish.", hourlyNotEnabled: proposedHourlyChaseCron }, { status: 500 });
   }

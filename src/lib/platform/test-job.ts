@@ -28,6 +28,17 @@ export function passesTestJobGate(phone: string | readonly string[] | null | und
   return isTestJob(phone);
 }
 
+/** Off unless the env is exactly 1. Telegram reminders to Pat may include real jobs. Customer messages stay on the test gate. */
+export function patAlertsRealJobs(env: object = process.env): boolean {
+  return (env as { PAT_ALERTS_REAL_JOBS?: string }).PAT_ALERTS_REAL_JOBS === "1";
+}
+
+/** A Telegram alert to Pat. Real jobs are included only when PAT_ALERTS_REAL_JOBS=1. */
+export function patTelegramAllowed(phone: string | readonly string[] | null | undefined, env: object = process.env): boolean {
+  if (passesTestJobGate(phone, env)) return true;
+  return patAlertsRealJobs(env);
+}
+
 export function logSkippedNotTest(): void {
   console.info(skippedNotTest);
 }

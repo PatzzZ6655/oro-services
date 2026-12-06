@@ -3,7 +3,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { emergencyHelpDraft, tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
 import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
-import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
+import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
 
 /** How long a chase waits with no status change before the reminder. */
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
@@ -89,6 +89,59 @@ export function chaseShouldRemind(input: {
   if (!Number.isFinite(reminded)) return true;
   return !chaseWindow(new Date(reminded)) && chaseWindow(now);
 }
+
+/** A real chase that was already due when real-job alerts were first turned on. It is not sent. */
+export function chaseBacklog(input: { phone?: string | null; flow?: string | null; recordedAt: string; seededAt: Date | null }): boolean {
+  if (!input.seededAt || isTestJob(input.phone)) return false;
+  const wait = input.flow === "emergency" ? emergencyChaseWaitMs : chaseWaitMs;
+  const recorded = Date.parse(input.recordedAt);
+  return Number.isFinite(recorded) && recorded + wait <= input.seededAt.getTime();
+}
+
+export type ChaseAlertWhen = { when: "now" | "24h"; reason: string };
+
+/** What Pat would be told, after the first-run backlog is left alone. */
+export function chaseAlertWhen(input: {
+  flow?: string | null;
+  recordedAt: string;
+  remindedAt?: string;
+  statusNow: string;
+  snapshot: string;
+  phone?: string | null;
+  now?: Date;
+  seededAt?: Date | null;
+}): ChaseAlertWhen | null {
+  const now = input.now ?? new Date();
+  if (chaseBacklog({ phone: input.phone, flow: input.flow, recordedAt: input.recordedAt, seededAt: input.seededAt ?? null })) return null;
+  const statusNow = input.statusNow.trim();
+  const snapshot = input.snapshot.trim();
+  if (!statusNow || statusNow !== snapshot) return null;
+  const emergency = input.flow === "emergency";
+  const wait = emergency ? emergencyChaseWaitMs : chaseWaitMs;
+  const recorded = Date.parse(input.recordedAt);
+  if (!Number.isFinite(recorded)) return null;
+  if (chaseShouldRemind({ ...input, now })) {
+    const night = input.remindedAt && !chaseWindow(new Date(input.remindedAt));
+    return { when: "now", reason: emergency ? (night ? "emergency morning follow-up" : "emergency chase due") : "chase due" };
+  }
+  const horizon = now.getTime() + 24 * 60 * 60 * 1000;
+  if (recorded + wait > now.getTime() && recorded + wait <= horizon) {
+    return { when: "24h", reason: emergency ? "emergency chase becomes due within 24 hours" : "chase becomes due within 24 hours" };
+  }
+  if (!emergency && now.getTime() - recorded >= wait && !chaseWindow(now)) {
+    return { when: "24h", reason: "chase due, waiting for 08:00–20:59" };
+  }
+  if (emergency && input.remindedAt && !chaseWindow(new Date(input.remindedAt)) && !chaseWindow(now)) {
+    return { when: "24h", reason: "emergency morning follow-up" };
+  }
+  return null;
+}
+
+export const chaseOpenSql = `SELECT c.id, c.job_id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at, c.flow,
+            j.status_raw AS status_now, j.reminder_paused_at
+     FROM platform.tenant_chases c
+     LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
+     WHERE c.stopped_at IS NULL AND j.reminder_paused_at IS NULL`;
 
 export function chase2Sms(input: { name: string; brand: string; address: string }): string {
   return tenantChaseSms(2, input);
@@ -372,6 +425,17 @@ export async function applyChaseCallback(input: {
   return parsed.kind;
 }
 
+export const patAlertSeedId = "pat-alerts-real-jobs";
+
+async function readPatAlertSeed(query: Query, env: object): Promise<Date | null> {
+  if (!patAlertsRealJobs(env)) return null;
+  const rows = await query<{ seeded_at: string | Date | null }>(`SELECT seeded_at FROM platform.pat_alert_seed WHERE id = $1`, [patAlertSeedId]);
+  const value = rows[0]?.seeded_at;
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
 function asIso(value: string | Date | null | undefined): string {
   if (!value) return "";
   if (value instanceof Date) return value.toISOString();
@@ -396,8 +460,10 @@ export async function runChaseNag(input: {
     return { sent: 0, reason: "unconfigured" };
   }
   if (secret.length < 16) return { sent: 0, reason: "secret" };
+  const seededAt = await readPatAlertSeed(input.query, env);
   const rows = await input.query<{
     id: string;
+    job_id?: string;
     step: number;
     status_snapshot: string;
     recorded_at: string | Date;
@@ -408,21 +474,16 @@ export async function runChaseNag(input: {
     status_now: string | null;
     reminder_paused_at: string | Date | null;
     flow: string | null;
-  }>(
-    `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at, c.flow,
-            j.status_raw AS status_now, j.reminder_paused_at
-     FROM platform.tenant_chases c
-     LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
-     WHERE c.stopped_at IS NULL AND j.reminder_paused_at IS NULL`,
-  );
+  }>(chaseOpenSql);
   let sent = 0;
   for (const row of rows) {
     if (row.reminder_paused_at) continue;
     const statusNow = (row.status_now ?? "").trim();
     const recordedAt = asIso(row.recorded_at);
     const remindedAt = asIso(row.reminded_at);
+    if (chaseBacklog({ phone: row.phone, flow: row.flow, recordedAt, seededAt })) continue;
     if (!chaseShouldRemind({ flow: row.flow, recordedAt, remindedAt, statusNow, snapshot: row.status_snapshot, now })) continue;
-    if (!passesTestJobGate(row.phone ?? "", env)) {
+    if (!patTelegramAllowed(row.phone ?? "", env)) {
       logSkippedNotTest();
       continue;
     }
