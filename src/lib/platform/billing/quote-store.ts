@@ -3,8 +3,7 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
-import { deriveMoney } from "@/lib/platform/invoices/tokens";
-import { quoteMoneyFields, quotePriceLine, replaceDerivedTotals } from "@/lib/platform/billing/money";
+import { quoteMoneyFields } from "@/lib/platform/billing/money";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
 import { shadowDisplay } from "@/lib/platform/billing/list";
 import type { BillingBusiness, BillingJob } from "@/lib/platform/billing/types";
@@ -209,26 +208,12 @@ function simpleText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export type QuoteAmountSnapshot = { amountEx: string; amountInc: string; depositInc: string; finalInc: string; previousAmounts: string[]; pdfUrl: string };
-
 function sectionText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function previousAmounts(sections: { amountEx?: unknown; amountInc?: unknown; notes?: unknown; emailText?: unknown }): string[] {
-  const amounts = [sectionText(sections.amountInc)];
-  const derived = deriveMoney(sectionText(sections.amountEx).replace(/[$,]/g, "").trim());
-  if (derived) amounts.push(derived.inc);
-  const notes = Array.isArray(sections.notes) ? sections.notes.filter((item): item is string => typeof item === "string").join("\n") : "";
-  const text = `${notes}\n${sectionText(sections.emailText)}`;
-  for (const match of text.matchAll(/Total:\s*\$([\d,]+(?:\.\d+)?)\s*including GST/gi)) {
-    if (match[1]) amounts.push(match[1]);
-  }
-  return amounts.map((amount) => amount.trim()).filter(Boolean);
-}
-
-/** Amounts saved for one quote. Used to see whether deposit and final are still the old 50% split. */
-export async function readQuoteAmounts(query: Query, jobId: string, quoteId: string): Promise<QuoteAmountSnapshot | null> {
+/** The PDF link already saved on a quote. Amounts are read from the Doc, not from here. */
+export async function readQuoteAmounts(query: Query, jobId: string, quoteId: string): Promise<{ pdfUrl: string } | null> {
   const wanted = quoteId.trim();
   const found = await query<{ sections: unknown }>(
     `SELECT sections FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
@@ -236,19 +221,29 @@ export async function readQuoteAmounts(query: Query, jobId: string, quoteId: str
   );
   const sections = found[0]?.sections;
   if (!sections || typeof sections !== "object") return null;
-  const row = sections as { amountEx?: unknown; amountInc?: unknown; depositInc?: unknown; finalInc?: unknown; pdfUrl?: unknown; notes?: unknown; emailText?: unknown };
+  const row = sections as { pdfUrl?: unknown };
+  return { pdfUrl: sectionText(row.pdfUrl) };
+}
+
+type QuoteFigures = { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string };
+
+/** Copies figures read from the Doc onto the saved record. Notes and other sentences stay as stored. */
+export function quoteRecordSections(existing: Record<string, unknown>, figures: QuoteFigures): Record<string, unknown> {
+  const pdfUrl = figures.pdfUrl || (typeof existing.pdfUrl === "string" ? existing.pdfUrl : "");
   return {
-    amountEx: sectionText(row.amountEx),
-    amountInc: sectionText(row.amountInc),
-    depositInc: sectionText(row.depositInc),
-    finalInc: sectionText(row.finalInc),
-    previousAmounts: previousAmounts(row),
-    pdfUrl: sectionText(row.pdfUrl),
+    ...existing,
+    scope: figures.scope,
+    description: figures.scope,
+    amountEx: figures.amountEx,
+    amountInc: figures.amountInc,
+    depositInc: figures.depositInc,
+    finalInc: figures.finalInc,
+    ...(figures.pdfId ? { pdfId: figures.pdfId, pdfUrl } : pdfUrl ? { pdfUrl } : {}),
   };
 }
 
-/** Writes amounts and scope read from the Google Doc onto the saved quote. It does not allocate a number. */
-export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string } }): Promise<{ updated: boolean; number: string; pdfUrl: string }> {
+/** Writes amounts and scope read from the Google Doc onto the saved quote. It does not allocate a number or edit the Doc. */
+export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: QuoteFigures }): Promise<{ updated: boolean; number: string; pdfUrl: string }> {
   const wanted = input.quoteId.trim();
   const found = await input.query<{ id: string; number: string | null; note: string | null; sections: unknown }>(
     `SELECT id::text AS id, number, note, sections FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
@@ -257,23 +252,9 @@ export async function refreshQuoteRecord(input: { query: Query; jobId: string; q
   const row = found[0];
   if (!row?.id) return { updated: false, number: wanted, pdfUrl: "" };
   const existing = row.sections && typeof row.sections === "object" && !Array.isArray(row.sections) ? row.sections as Record<string, unknown> : {};
-  const priceLine = quotePriceLine(input.figures.amountEx);
-  const walked = priceLine ? replaceDerivedTotals(existing, priceLine) : existing;
-  const base = walked && typeof walked === "object" && !Array.isArray(walked) ? walked as Record<string, unknown> : {};
-  const pdfUrl = input.figures.pdfUrl || sectionText(base.pdfUrl);
-  await input.query(
-    `UPDATE platform.billing_docs SET sections = $2::jsonb WHERE id = $1::uuid`,
-    [row.id, JSON.stringify({
-      ...base,
-      scope: priceLine && typeof input.figures.scope === "string" ? replaceDerivedTotals(input.figures.scope, priceLine) : input.figures.scope,
-      description: priceLine && typeof input.figures.scope === "string" ? replaceDerivedTotals(input.figures.scope, priceLine) : input.figures.scope,
-      amountEx: input.figures.amountEx,
-      amountInc: input.figures.amountInc,
-      depositInc: input.figures.depositInc,
-      finalInc: input.figures.finalInc,
-      ...(input.figures.pdfId ? { pdfId: input.figures.pdfId, pdfUrl } : pdfUrl ? { pdfUrl } : {}),
-    })],
-  );
+  const sections = quoteRecordSections(existing, input.figures);
+  const pdfUrl = typeof sections.pdfUrl === "string" ? sections.pdfUrl : "";
+  await input.query(`UPDATE platform.billing_docs SET sections = $2::jsonb WHERE id = $1::uuid`, [row.id, JSON.stringify(sections)]);
   return { updated: true, number: (row.number ?? row.note ?? wanted).trim(), pdfUrl };
 }
 

@@ -216,7 +216,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Reading the doc");
     setError("");
     try {
-      const result = await postJobs<{ message: string; pdfUrl?: string; priceLine?: string }>("/jobs/api/quote", {
+      const result = await postJobs<{ message: string; pdfUrl?: string }>("/jobs/api/quote", {
         mode: "quoteRefresh",
         business,
         jobId,
@@ -227,7 +227,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       });
       setMessage(result.message);
       if (result.pdfUrl) setPdfUrl(result.pdfUrl);
-      if (result.priceLine) setEmailText((current) => current.replace(/Total:\s*\$[\d,]+(?:\.\d+)?\s*including GST\.?/g, result.priceLine ?? ""));
     } catch (reason) {
       fail(reason);
     } finally {
