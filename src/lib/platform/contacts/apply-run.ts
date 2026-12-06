@@ -77,11 +77,12 @@ export function updateUrlWithoutMemberships(url: string): string {
 export function etagOf(person: unknown): string {
   if (!person || typeof person !== "object") return "";
   const row = person as { etag?: unknown; metadata?: { sources?: { type?: unknown; etag?: unknown }[] } };
+  if (typeof row.etag === "string" && row.etag.trim()) return row.etag.trim();
   const sources = row.metadata?.sources ?? [];
   for (const item of sources) {
     if (item?.type === "CONTACT" && typeof item.etag === "string" && item.etag.trim()) return item.etag.trim();
   }
-  return typeof row.etag === "string" ? row.etag.trim() : "";
+  return "";
 }
 
 export function primaryOrg(person: unknown): { name: string; title: string } {

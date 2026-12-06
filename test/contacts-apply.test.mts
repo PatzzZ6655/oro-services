@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applySlice, googleErrorMessage, isEtagMismatch, runContactWrites, shouldRetry, updateUrlWithoutMemberships } from "@/lib/platform/contacts/apply-run";
+import { applySlice, etagOf, googleErrorMessage, isEtagMismatch, runContactWrites, shouldRetry, updateUrlWithoutMemberships } from "@/lib/platform/contacts/apply-run";
 import type { CleanupWrite } from "@/lib/platform/contacts/cleanup";
 
 const update: CleanupWrite = {
@@ -18,6 +18,24 @@ const update: CleanupWrite = {
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
+
+test("updateContact uses the top-level person etag, not the source etag", async () => {
+  assert.equal(etagOf({ etag: "person-etag", metadata: { sources: [{ type: "CONTACT", etag: "source-etag" }] } }), "person-etag");
+  assert.equal(etagOf({ metadata: { sources: [{ type: "CONTACT", etag: "source-etag" }] } }), "source-etag");
+  const sent: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("personFields=")) {
+      return json(200, { etag: "person-etag", organizations: [{ name: "Tap", metadata: { primary: true } }], metadata: { sources: [{ type: "CONTACT", etag: "source-etag" }] }, memberships: [{ contactGroupMembership: { contactGroupResourceName: "contactGroups/tenants" } }] });
+    }
+    sent.push(typeof init?.body === "string" ? init.body : "");
+    return json(200, {});
+  };
+  const result = await runContactWrites({ writes: [update], groups: { "ORO Tenants": "contactGroups/tenants" }, gapMs: 0, token: "token", fetchImpl });
+  assert.equal(result.results[0]?.ok, true);
+  assert.match(sent[0] ?? "", /"etag":"person-etag"/);
+  assert.equal((sent[0] ?? "").includes("source-etag"), false);
+});
 
 test("an update reads the contact, sends that etag, and adds the label separately", async () => {
   const calls: { url: string; method: string; body: string }[] = [];
