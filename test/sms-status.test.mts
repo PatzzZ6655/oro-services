@@ -41,6 +41,26 @@ test("on-the-way sentences keep the approved slash choices", () => {
     onTheWayApproved("5"),
     "Hi [Name], Pat from [Brand]. We're running ahead of schedule and can be at [Address] around [Time] if that suits. Just reply if you'd prefer the original time. Thanks!",
   );
+  assert.equal(
+    onTheWayApproved("6"),
+    "Hi [Name], it's Pat from [Brand]. I'm here at [Address], out the front. Could you open up / come out when you get a sec? Thanks!",
+  );
+  assert.equal(
+    onTheWayApproved("7"),
+    "Hi [Name], it's Pat from [Brand]. I'm here at [Address] and I've knocked, but there's no answer. Please give me a call or text back when you can. Thanks!",
+  );
+  assert.equal(
+    onTheWayApproved("8"),
+    "Hi [Name], it's Pat from [Brand]. Heading over to [Address] to have a look and measure up for the quote, about [xx] mins away / there around [Time]. See you soon!",
+  );
+  assert.equal(
+    onTheWayApproved("9"),
+    "Hi [Name], Pat from [Brand]. Sorry, the previous job ran over and I can't make it to [Address] today. Would tomorrow / another day suit? Sorry again, and thanks for understanding.",
+  );
+  assert.equal(suggestTemplates("Quoting (Contacting Tenant)")[0]?.variant, "8");
+  assert.equal(suggestTemplates("Quoting (Collect Key)")[0]?.id, "keys");
+  assert.deepEqual(suggestTemplates("Bad Debt"), []);
+  assert.equal(suggestTemplates("In Progress (Collect Key)", { vacant: true })[0]?.id, "keys");
   const materials = fillSmsTemplate(resolveOnTheWay("2", [0, 1]), { ...fields, mins: "30" });
   assert.equal(materials.includes(" / "), false);
   assert.match(materials, /grabbing materials/);
@@ -82,15 +102,15 @@ test("status mapping follows the approved list and stays quiet when there is no 
   }
   const defaults: Record<string, string> = {
     "Contacting Tenant 0": "first-visit",
-    "Quoting (Contacting Tenant)": "first-visit",
+    "Quoting (Contacting Tenant)": "on-the-way",
     "In Progress (Contacting Tenant)": "first-visit",
     "Aftercare (Contacting Tenant)": "first-visit",
     "Time Confirming": "follow-up",
-    "Quoting (Time Confirming)": "follow-up",
+    "Quoting (Time Confirming)": "on-the-way",
     "In Progress (Time Confirming)": "follow-up",
     "Aftercare (Time Confirming)": "follow-up",
     Scheduled: "confirm",
-    "Quoting (Scheduled)": "confirm",
+    "Quoting (Scheduled)": "on-the-way",
     "Aftercare (Scheduled)": "confirm",
     "In Progress (Scheduled)": "on-the-way",
     "Contacting Tenant (Waiting)": "follow-up",
