@@ -43,7 +43,7 @@ export function melbourneHour(now = new Date()): number {
   return Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hourCycle: "h23" }).format(now));
 }
 
-/** Reminders only run from 08:00 through 20:59 Melbourne. */
+/** Normal reminders only run from 08:00 through 20:59 Melbourne. */
 export function chaseWindow(now = new Date()): boolean {
   const hour = melbourneHour(now);
   return hour >= 8 && hour < 21;
@@ -54,6 +54,40 @@ export function chaseDue(recordedAt: string, statusNow: string, snapshot: string
   const then = Date.parse(recordedAt);
   if (!Number.isFinite(then)) return false;
   return now.getTime() - then >= waitMs && chaseWindow(now);
+}
+
+/**
+ * Emergency ignores quiet hours for the first ping.
+ * That step then stays quiet, unless the first ping was outside 08:00–20:59:
+ * the next check inside the window sends one morning reminder, and then stops.
+ * A normal chase still waits for the window and can repeat after another full wait.
+ */
+export function chaseShouldRemind(input: {
+  flow?: string | null;
+  recordedAt: string;
+  remindedAt?: string;
+  statusNow: string;
+  snapshot: string;
+  now?: Date;
+}): boolean {
+  const now = input.now ?? new Date();
+  const statusNow = input.statusNow.trim();
+  const snapshot = input.snapshot.trim();
+  if (!statusNow || statusNow !== snapshot) return false;
+  const emergency = input.flow === "emergency";
+  const wait = emergency ? emergencyChaseWaitMs : chaseWaitMs;
+  if (!emergency) {
+    if (!chaseDue(input.recordedAt, statusNow, snapshot, now, wait)) return false;
+    if (input.remindedAt && !chaseDue(input.remindedAt, statusNow, statusNow, now, wait)) return false;
+    return true;
+  }
+  const recorded = Date.parse(input.recordedAt);
+  if (!Number.isFinite(recorded) || now.getTime() - recorded < wait) return false;
+  const remindedAt = input.remindedAt?.trim() ?? "";
+  if (!remindedAt) return true;
+  const reminded = Date.parse(remindedAt);
+  if (!Number.isFinite(reminded)) return true;
+  return !chaseWindow(new Date(reminded)) && chaseWindow(now);
 }
 
 export function chase2Sms(input: { name: string; brand: string; address: string }): string {
@@ -354,7 +388,6 @@ export async function runChaseNag(input: {
   const env = input.env as { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
   if (!chaseEnabled(env)) return { sent: 0, reason: "disabled" };
   const now = input.now ?? new Date();
-  if (!chaseWindow(now)) return { sent: 0, reason: "quiet" };
   const token = env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
   const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
   const secret = env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
@@ -388,9 +421,7 @@ export async function runChaseNag(input: {
     const statusNow = (row.status_now ?? "").trim();
     const recordedAt = asIso(row.recorded_at);
     const remindedAt = asIso(row.reminded_at);
-    const wait = row.flow === "emergency" ? emergencyChaseWaitMs : chaseWaitMs;
-    if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now, wait)) continue;
-    if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now, wait)) continue;
+    if (!chaseShouldRemind({ flow: row.flow, recordedAt, remindedAt, statusNow, snapshot: row.status_snapshot, now })) continue;
     if (!passesTestJobGate(row.phone ?? "", env)) {
       logSkippedNotTest();
       continue;

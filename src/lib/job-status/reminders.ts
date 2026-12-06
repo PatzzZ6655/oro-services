@@ -18,7 +18,8 @@ async function jobPhones(query: Query, jobId: string): Promise<string[]> {
 
 /**
  * One idempotent check for tenant chases, key pickup, and key return.
- * The daily import calls this. An hourly cron is not wired.
+ * The daily import calls this. OpenClaw can also call it every hour.
+ * Outside 08:00–20:59 only an emergency chase can send. Keys and a normal chase wait.
  */
 export async function runReminderCheck(input: {
   env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };

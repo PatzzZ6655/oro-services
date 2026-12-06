@@ -14,6 +14,7 @@ import {
   smsStatuses,
   statusOptions,
 } from "@/lib/job-status/map";
+import { runReminderCheck } from "@/lib/job-status/reminders";
 import type { Query } from "@/lib/jobs/queries";
 import { overdueActions, overdueEligible } from "@/lib/platform/automations/flows";
 import { smsJobStatuses } from "@/lib/sms-job-statuses";
@@ -25,6 +26,7 @@ import {
   chaseCallback,
   chaseDue,
   chaseEnabled,
+  chaseShouldRemind,
   chaseKeyboard,
   chaseNextStatus,
   chasePageToken,
@@ -290,8 +292,9 @@ test("a chase reminder stays inside the allow-list and never sends from the test
       return true;
     },
   });
-  assert.equal(quiet.reason, "quiet");
-  assert.equal(queries, 0);
+  assert.equal(quiet.reason, "done");
+  assert.equal(quiet.sent, 0);
+  assert.equal(queries, 1);
   assert.equal(sends, 0);
   const off = await runChaseNag({
     env: {},
@@ -454,4 +457,91 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   }, "2026-11-07T12:08:00.000Z");
   assert.equal(actions[0]?.type, "email");
   assert.equal(actions.some((action) => action.payload.field === "Status"), false);
+});
+
+test("an emergency chase pings at night once, then once more at 08:00, and a normal chase stays quiet", async () => {
+  const night = new Date("2026-12-01T10:30:00.000Z");
+  const stillNight = new Date("2026-12-01T11:30:00.000Z");
+  const beforeEight = new Date("2026-12-01T20:00:00.000Z");
+  const morning = new Date("2026-12-01T21:00:00.000Z");
+  const laterMorning = new Date("2026-12-01T22:00:00.000Z");
+  const recorded = "2026-12-01T08:00:00.000Z";
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: recorded, statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: night }), true);
+  assert.equal(chaseShouldRemind({ flow: "tenant", recordedAt: "2026-11-30T06:00:00.000Z", statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: night }), false);
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: recorded, remindedAt: night.toISOString(), statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: stillNight }), false);
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: recorded, remindedAt: night.toISOString(), statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: beforeEight }), false);
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: recorded, remindedAt: night.toISOString(), statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: morning }), true);
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: recorded, remindedAt: morning.toISOString(), statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: laterMorning }), false);
+  const daytime = new Date("2026-12-01T02:30:00.000Z");
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: "2026-12-01T00:00:00.000Z", statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: daytime }), true);
+  assert.equal(chaseShouldRemind({ flow: "emergency", recordedAt: "2026-12-01T00:00:00.000Z", remindedAt: daytime.toISOString(), statusNow: "Contacting Tenant 0", snapshot: "Contacting Tenant 0", now: new Date("2026-12-01T05:00:00.000Z") }), false);
+
+  const secret = "chase-secret-value";
+  const env = { CHASE_REMINDERS_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_ALERT_CHAT_ID: "99", TELEGRAM_WEBHOOK_SECRET: secret };
+  const row = (flow: string, remindedAt: string | null) => ({
+    id: "ef".repeat(8),
+    step: 1,
+    status_snapshot: "Contacting Tenant 0",
+    recorded_at: flow === "emergency" ? recorded : "2026-11-30T06:00:00.000Z",
+    phone: testChasePhone,
+    tenant_name: "Lumi",
+    address: "TEST 1 Test Street",
+    reminded_at: remindedAt,
+    status_now: "Contacting Tenant 0",
+    flow,
+  });
+  const run = async (flow: string, now: Date, remindedAt: string | null) => {
+    let updates = 0;
+    let sends = 0;
+    const result = await runChaseNag({
+      env,
+      now,
+      query: (async (text: string) => {
+        if (text.startsWith("UPDATE")) {
+          updates += 1;
+          return [];
+        }
+        return [row(flow, remindedAt)];
+      }) as Query,
+      send: async () => {
+        sends += 1;
+        return true;
+      },
+    });
+    return { sent: result.sent, sends, updates };
+  };
+  const first = await run("emergency", night, null);
+  assert.equal(first.sent, 1);
+  assert.equal(first.updates, 1);
+  const repeat = await run("emergency", stillNight, night.toISOString());
+  assert.equal(repeat.sent, 0);
+  assert.equal(repeat.updates, 0);
+  const normal = await run("tenant", night, null);
+  assert.equal(normal.sent, 0);
+  assert.equal(normal.updates, 0);
+  const catchUp = await run("emergency", morning, night.toISOString());
+  assert.equal(catchUp.sent, 1);
+  const after = await run("emergency", laterMorning, morning.toISOString());
+  assert.equal(after.sent, 0);
+  assert.equal(after.updates, 0);
+
+  let keyQueries = 0;
+  let nightSends = 0;
+  const check = await runReminderCheck({
+    env,
+    now: night,
+    query: (async (text: string) => {
+      if (text.includes("c.flow IN")) keyQueries += 1;
+      if (text.includes("FROM platform.tenant_chases c")) return [row("tenant", null), row("emergency", null)];
+      return [];
+    }) as Query,
+    send: async () => {
+      nightSends += 1;
+      return true;
+    },
+  });
+  assert.equal(check.keys, 0);
+  assert.equal(keyQueries, 0);
+  assert.equal(nightSends, 1);
+  assert.equal(check.chase, 1);
 });

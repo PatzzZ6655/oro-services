@@ -102,7 +102,7 @@ test("calendar consent uses the staff client and does not change login scopes", 
   assert.equal(cron.crons[0]?.schedule, "0 7 * * *");
   assert.equal(proposedHourlyChaseCron.enabled, false);
   assert.match(proposedHourlyChaseCron.hobby, /Hobby/);
-  assert.match(proposedHourlyChaseCron.openClaw, /07:00|7-21/);
+  assert.match(proposedHourlyChaseCron.openClaw, /0 \* \* \* \*/);
   if (previous === undefined) delete process.env.INTERNAL_SESSION_SECRET;
   else process.env.INTERNAL_SESSION_SECRET = previous;
   if (client === undefined) delete process.env.GOOGLE_CLIENT_ID;

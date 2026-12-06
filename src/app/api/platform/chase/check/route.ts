@@ -11,8 +11,9 @@ import { runReminderCheck } from "@/lib/job-status/reminders";
 /**
  * Idempotent reminder check. The daily import calls the same function.
  * Vercel Hobby cannot run this hourly. OpenClaw can curl it instead:
- * TZ=Australia/Melbourne cron '0 7-21 * * *' with Authorization: Bearer $CRON_SECRET.
- * Sends still happen only from 08:00 through 20:59 Melbourne.
+ * TZ=Australia/Melbourne cron '0 * * * *' with Authorization: Bearer $CRON_SECRET.
+ * A night call is safe. Normal chase, keys, and opportunities still wait for 08:00–20:59.
+ * An emergency chase can send after its 2 hours, including at night.
  */
 export async function GET(request: Request): Promise<Response> {
   await connection();
