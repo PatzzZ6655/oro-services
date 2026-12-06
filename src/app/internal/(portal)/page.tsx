@@ -48,6 +48,9 @@ async function Hub() {
           <Link href="/internal/platform/invoices" className="text-sm font-semibold text-brand-navy underline">
             Tax invoices
           </Link>
+          <Link href="/internal/platform/billing" className="text-sm font-semibold text-brand-navy underline">
+            Billing shadow
+          </Link>
           <Link href="/internal/platform/feedback" className="text-sm font-semibold text-brand-navy underline">
             评价
           </Link>

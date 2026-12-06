@@ -11,6 +11,7 @@ export function AutomationsScreen() {
     <div className="mx-auto max-w-3xl px-4 py-6">
       <h1 className="text-2xl font-semibold text-brand-navy">Shadow automations</h1>
       <p className="mt-2 text-sm"><a href="/internal/platform/invoices" className="font-semibold text-brand-navy underline">Tax invoice shadow</a></p>
+      <p className="mt-2 text-sm"><a href="/internal/platform/billing" className="font-semibold text-brand-navy underline">Billing shadow</a></p>
       <p className="mt-2 text-sm"><a href="/internal/platform/schedule" className="font-semibold text-brand-navy underline">Schedule emails</a></p>
       <p className="mt-2 text-sm"><a href="/internal/platform/parallel" className="font-semibold text-brand-navy underline">Parallel run</a></p>
       <p className="mt-2 text-sm text-slate-600">Dry run only. Nothing is emailed, texted, posted, or written to Notion, Make, or Google. Live sending is off.</p>

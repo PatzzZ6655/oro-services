@@ -54,6 +54,11 @@ export function customerFacingBrief(text: string): string {
     .join("\n");
 }
 
+/** Title and address are checked on their own. A work title must not hide a TEST address. */
+export function showsQuotePdfCheck(title: string, address: string): boolean {
+  return /^TEST\b/i.test(title.trim()) || /^TEST\b/i.test(address.trim());
+}
+
 export function filledAmount(value: string): boolean {
   return /^\d+(\.\d{1,2})?$/.test(value.replace(/[$,]/g, "").trim());
 }

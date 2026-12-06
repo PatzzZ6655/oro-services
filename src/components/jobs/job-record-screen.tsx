@@ -32,6 +32,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [acceptPrompt, setAcceptPrompt] = useState(false);
   const [pmApproval, setPmApproval] = useState("");
   const [bricksNote, setBricksNote] = useState(false);
+  const [quoteCount, setQuoteCount] = useState(0);
+  const [quoteAccepted, setQuoteAccepted] = useState(false);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
 
@@ -55,9 +57,20 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           description: loaded.description,
           from: loaded.description,
           subject: loaded.description,
-        }).then((result) => {
+        }).then(async (result) => {
           if (result.autoAccepted) setBricksNote(true);
           else if (result.show) setPmApproval(result.excerpt);
+          const state = await postJobs<{ quoteCount: number; accepted: boolean }>("/jobs/api/quote", {
+            mode: "quoteCheck",
+            business,
+            jobId: id,
+            title: loaded.title,
+            address: loaded.address,
+          }).catch(() => null);
+          if (state) {
+            setQuoteCount(state.quoteCount);
+            setQuoteAccepted(state.accepted);
+          }
         });
       })
       .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
@@ -141,6 +154,20 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
             Accepted
           </JobsButton>
+        </section>
+      ) : null}
+      {quoteCount > 0 && !bricksNote ? (
+        <section className="rounded-2xl border border-black p-4">
+          <p className="text-base">{quoteAccepted ? "Quote marked accepted." : "Mark this quote accepted when the property manager says OK by phone or text."}</p>
+          {quoteAccepted ? (
+            <JobsButton type="button" variant="outline" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId: id, title: job.title, address: job.address }).then(() => { setQuoteAccepted(false); setNote("Acceptance removed."); }).catch(() => setError("The acceptance was not removed."))}>
+              Undo
+            </JobsButton>
+          ) : (
+            <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setQuoteAccepted(true); setAcceptPrompt(false); setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
+              Mark accepted
+            </JobsButton>
+          )}
         </section>
       ) : null}
       {acceptPrompt ? (

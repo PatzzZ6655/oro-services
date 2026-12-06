@@ -165,6 +165,10 @@ test("the job list drops a title or address that starts with TEST", () => {
     keepActiveSmsJobs(jobs, false).map((job) => job.jobId),
     ["kept"],
   );
+  assert.deepEqual(
+    keepActiveSmsJobs(jobs, true).map((job) => job.jobId).sort(),
+    ["address", "kept", "title"],
+  );
 });
 
 test("a bare mobile matches the active job, not an older job at the same address", () => {
@@ -336,7 +340,7 @@ test("the job route reads active jobs and writes a tenant number only when asked
     assert.equal(listed.status, 200);
     assert.deepEqual(
       listedBody.jobs.map((job) => job.jobId),
-      [ACTIVE],
+      [ACTIVE, "44444444-4444-4444-4444-444444444444"],
     );
     assert.equal(listedBody.jobs.some((job) => job.status === "Complete" || job.status === "Cancelled"), false);
     assert.equal(calls.some((call) => call.url.includes("/depart") || call.url.includes("/leave") || call.url.includes("/v1/pages")), false);

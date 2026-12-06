@@ -95,6 +95,27 @@ export async function acceptFromBricks(input: { env: object; job: BillingJob; jo
   });
 }
 
+/** Removes a phone or text acceptance. A Bricks + Agent acceptance is left for its own Undo. */
+export async function undoManualAcceptance(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ undone: boolean; reason: string }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { undone: false, reason: "off" };
+  if (!input.query) return { undone: false, reason: "The test database is not connected. This is a preview only." };
+  try {
+    const found = await input.query<{ id: string }>(
+      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' ORDER BY created_at DESC LIMIT 1`,
+      [input.jobId],
+    );
+    const id = found[0]?.id;
+    if (!id) return { undone: false, reason: "no quote" };
+    await input.query(
+      `DELETE FROM platform.billing_events WHERE doc_id = $1::uuid AND action = 'accepted' AND coalesce(detail->>'source', '') <> 'bricks-agent'`,
+      [id],
+    );
+    return { undone: true, reason: "undone" };
+  } catch {
+    return { undone: false, reason: "billing tables not installed" };
+  }
+}
+
 export async function undoBricksAcceptance(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string }): Promise<{ undone: boolean; reason: string }> {
   if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { undone: false, reason: "off" };
   if (!input.query) return { undone: false, reason: "The test database is not connected. This is a preview only." };
