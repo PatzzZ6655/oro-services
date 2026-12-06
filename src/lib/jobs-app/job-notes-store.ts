@@ -100,6 +100,8 @@ function toNoteJob(job: SmsOpenJob, tenant: string): NoteJob {
     scheduled: job.scheduled,
     tenant,
     customer: job.customer ?? "",
+    emergency: job.emergency === true,
+    contactParty: job.contactParty || "tenant",
   };
 }
 

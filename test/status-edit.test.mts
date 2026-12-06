@@ -10,13 +10,15 @@ test("only an exact mapped option for that company is accepted", () => {
   assert.equal(statusEditEnabled({}), false);
   assert.equal(statusEditEnabled({ STATUS_EDIT_ENABLED: "1" }), true);
   assert.equal(exactStatus("emoro", "Quoting (Collect Key)"), "Quoting (Collect Key)");
-  assert.equal(exactStatus("emporo", "Quoting (Collect Key)"), null);
+  assert.equal(exactStatus("emporo", "Quoting (Collect Key)"), "Quoting (Collect Key)");
   assert.equal(exactStatus("emoro", "Collect Key"), null);
   assert.equal(exactStatus("emoro", "new work order"), null);
   assert.equal(exactStatus("emporo", "Combined"), "Combined");
   assert.equal(exactStatus("emoro", "Combined"), null);
+  assert.equal(exactStatus("emoro", "Refund"), "Refund");
+  assert.equal(exactStatus("emporo", "Refund"), null);
   assert.equal(subChoices("emoro", "quoting").includes("Quoting (Collect Key)"), true);
-  assert.equal(subChoices("emporo", "quoting").includes("Quoting (Collect Key)"), false);
+  assert.equal(subChoices("emporo", "quoting").includes("Quoting (Collect Key)"), true);
   assert.equal(subChoices("emoro", "quoting").every((label) => label !== "Collect Key"), true);
   assert.equal(mainChoices("emoro").some((item) => item.label === "报价 Quoting"), true);
   const planned = planStatusEdit({ business: "emoro", jobId, from: "New Work Order", to: "In Progress (Collect Key)", phone: testJobPhone, env: on });

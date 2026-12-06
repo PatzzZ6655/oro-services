@@ -48,6 +48,8 @@ const ensureSql = [
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_sub text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_raw text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS needs_follow_up boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS contact_party text NOT NULL DEFAULT 'tenant'`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS emergency boolean NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS platform.job_tenants (
       id text PRIMARY KEY,
       job_id text NOT NULL,

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { bookingTargetStatus, replyTargetStatus } from "@/lib/job-status/booking-plan";
+import { exactStatus } from "@/lib/job-status/edit";
 import {
   boardGroup,
   mainStatusLabels,
@@ -59,37 +61,89 @@ test("every Notion status option maps, and the label is the full option", () => 
   assert.equal(statusOptions.find((option) => option.label === "Combined")?.emporo, true);
   assert.equal(statusOptions.find((option) => option.label === "Refund")?.emoro, true);
   assert.equal(statusOptions.find((option) => option.label === "Refund")?.emporo, false);
-  assert.equal(statusOptions.find((option) => option.label === "Contacting Tenant (Waiting)")?.emporo, false);
+  assert.equal(statusOptions.find((option) => option.label === "Contacting Tenant (Waiting)")?.emporo, true);
+  assert.equal(statusOptions.find((option) => option.label === "Bad Debt")?.emoro, true);
+  assert.equal(statusOptions.find((option) => option.label === "Bad Debt")?.emporo, true);
+  assert.equal(mapStatus("Bad Debt")?.main, "closed");
   assert.equal(smsJobStatuses.emoro.includes("Contacting Tenant (Waiting)"), true);
-  assert.equal(smsJobStatuses.emporo.includes("Contacting Tenant (Waiting)"), false);
-  assert.equal(smsJobStatuses.emporo.includes("Quoting (Collect Key)"), false);
+  assert.equal(smsJobStatuses.emporo.includes("Contacting Tenant (Waiting)"), true);
+  assert.equal(smsJobStatuses.emporo.includes("Quoting (Collect Key)"), true);
+  assert.equal(smsJobStatuses.emporo.includes("In Progress (Return Key)"), true);
   assert.deepEqual(smsStatuses("emoro"), smsJobStatuses.emoro);
 });
 
-test("board colours stay the same for every mapped option", () => {
-  function legacy(name: string): string | null {
-    if (!name) return null;
-    if (/contacting/i.test(name)) return "contacting_tenant";
-    if (name.startsWith("In Progress")) return "in_progress";
-    if (name === "Mark as Job Finish") return "to_invoice";
-    if (name === "Invoicing" || name.startsWith("Invoicing ") || name.startsWith("Invoicing(") || name.startsWith("Invoicing_")) return "to_invoice";
-    if (
-      name === "New Work Order" ||
-      name === "Time Confirming" ||
-      name === "Job Key Appointing" ||
-      name === "Quote (Approved)" ||
-      name === "Awaiting Approval" ||
-      name === "Return Visit" ||
-      name.startsWith("Quoting") ||
-      name.startsWith("Variation")
-    ) return "scheduled";
-    return null;
+test("booking transitions stay inside the current stage and use an existing status", () => {
+  const actions = [
+    ["book", 1],
+    ["change", 1],
+    ["add", 2],
+    ["cancel", 1],
+    ["cancel", 0],
+  ] as const;
+  for (const business of ["emoro", "emporo"] as const) {
+    for (const option of statusOptions) {
+      for (const [action, visitsLeft] of actions) {
+        const next = bookingTargetStatus(business, action, visitsLeft, option.label);
+        if (!option[business]) {
+          assert.equal(next, null, `${business} ${option.label}`);
+          continue;
+        }
+        assert.equal(exactStatus(business, next ?? ""), next);
+        assert.equal(mapStatus(next ?? "")?.main, option.main, `${business} ${action} ${option.label}`);
+        assert.equal(notionStatusOptions[business].includes(next as never), true);
+      }
+    }
   }
-  for (const option of statusOptions) {
-    assert.equal(boardGroup(option.label), legacy(option.label), option.label);
-  }
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Contacting Tenant 1"), "Scheduled");
+  assert.equal(bookingTargetStatus("emporo", "change", 1, "Contacting Tenant 2"), "Scheduled");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 1, "Scheduled"), "Scheduled");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Scheduled"), "Time Confirming");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Time Confirming"), "Time Confirming");
+  assert.equal(bookingTargetStatus("emporo", "book", 1, "Quoting (Contacting Tenant)"), "Quoting (Scheduled)");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Quoting"), "Quoting (Time Confirming)");
+  assert.equal(bookingTargetStatus("emporo", "add", 2, "Quoting (Scheduled)"), "Quoting (Scheduled)");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "In Progress"), "In Progress (Scheduled)");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "In Progress (Scheduled)"), "In Progress (Time Confirming)");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Aftercare"), "Aftercare (Scheduled)");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Aftercare (Contacting Tenant)"), "Aftercare (Time Confirming)");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "Awaiting Approval"), "Awaiting Approval");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Quoting (Collect Key)"), "Quoting (Collect Key)");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Job Key Appointing"), "Job Key Appointing");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "New Work Order"), "New Work Order");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "In Progress (Purchase Material)"), "In Progress (Purchase Material)");
+  assert.equal(bookingTargetStatus("emporo", "add", 2, "In Progress (Collect Key)"), "In Progress (Collect Key)");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Return Visit"), "Return Visit");
+  assert.equal(bookingTargetStatus("emporo", "change", 1, "Mark as Job Finish"), "Mark as Job Finish");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "Invoicing (final)"), "Invoicing (final)");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Complete"), "Complete");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Bad Debt"), "Bad Debt");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Cancelled"), "Cancelled");
+  assert.equal(bookingTargetStatus("emoro", "book", 1, "Combined"), null);
+  assert.equal(replyTargetStatus("emoro", "Contacting Tenant 2"), "Time Confirming");
+  assert.equal(replyTargetStatus("emporo", "Quoting (Contacting Tenant)"), "Quoting (Time Confirming)");
+  assert.equal(replyTargetStatus("emoro", "In Progress"), "In Progress (Time Confirming)");
+  assert.equal(replyTargetStatus("emporo", "Aftercare"), "Aftercare (Time Confirming)");
+  assert.equal(replyTargetStatus("emoro", "Scheduled"), null);
+  assert.equal(replyTargetStatus("emporo", "Contacting Tenant (Waiting)"), null);
+});
+
+test("board colours follow the approved status model", () => {
+  assert.equal(boardGroup("Time Confirming"), "contacting_tenant");
+  assert.equal(boardGroup("Quoting (Time Confirming)"), "contacting_tenant");
+  assert.equal(boardGroup("In Progress (Time Confirming)"), "contacting_tenant");
+  assert.equal(boardGroup("Aftercare (Time Confirming)"), "contacting_tenant");
+  assert.equal(boardGroup("Scheduled"), "scheduled");
+  assert.equal(boardGroup("Quoting (Scheduled)"), "scheduled");
+  assert.equal(boardGroup("In Progress (Scheduled)"), "scheduled");
+  assert.equal(boardGroup("Aftercare (Scheduled)"), "scheduled");
+  assert.equal(boardGroup("In Progress (Contacting Tenant)"), "contacting_tenant");
+  assert.equal(boardGroup("In Progress (Purchase Material)"), "in_progress");
+  assert.equal(boardGroup("Bad Debt"), "bad_debt");
   assert.equal(boardGroup("Overdued"), null);
   assert.equal(boardGroup("Complete"), null);
+  for (const option of statusOptions) {
+    assert.equal(boardGroup(option.label) === "bad_debt", option.label === "Bad Debt");
+  }
 });
 
 test("the OpenClaw copy matches the map and is not a deploy", () => {
@@ -139,7 +193,8 @@ test("a chase waits 24 hours inside the day, and the third step is only an email
   assert.equal(webhookAuthorized("chase-secret-value", secret), true);
   assert.equal(webhookAuthorized("chase-secret-other", secret), false);
   const booked = confirmBooking({ address: "TEST 1 Test Street", start: "2026-12-02T09:00" });
-  assert.equal(booked.status, "Time Confirming");
+  assert.equal(booked.status, "Scheduled");
+  assert.equal(confirmBooking({ address: "TEST 1 Test Street", start: "2026-12-02T09:00", status: "Quoting", business: "emporo" }).status, "Quoting (Scheduled)");
   assert.equal(booked.calendar.created, false);
   assert.equal(booked.writesNotion, false);
   assert.equal(booked.sends, false);
@@ -273,7 +328,7 @@ test("a chase reminder stays inside the allow-list and never sends from the test
     },
   });
   assert.equal(book, "book");
-  assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/chase\/book\//);
+  assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/jobs\/schedule\?job=job-1&t=/);
   const blocked = await applyChaseCallback({
     update: { callback_query: { id: "q2", data: chaseCallback("next", id, secret), message: { chat: { id: 5 } } } },
     secret,

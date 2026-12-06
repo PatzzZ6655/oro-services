@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
+import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
@@ -196,15 +197,17 @@ export type ChaseContact = {
   subject: string;
 };
 
-export function confirmBooking(input: { address: string; start: string }): {
+export function confirmBooking(input: { address: string; start: string; status?: string; business?: "emoro" | "emporo" }): {
   status: string;
   calendar: { title: string; start: string; created: false };
   stopped: true;
   writesNotion: false;
   sends: false;
 } {
+  const business = input.business === "emporo" ? "emporo" : "emoro";
+  const next = input.status ? bookingTargetStatus(business, "book", 1, input.status) : bookedStatus;
   return {
-    status: bookedStatus,
+    status: next || bookedStatus,
     calendar: shadowCalendar(input),
     stopped: true,
     writesNotion: false,
@@ -279,6 +282,7 @@ export async function applyChaseCallback(input: {
   now?: number;
   lookup: (id: string) => Promise<ChaseContact | null>;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+  onBook?: (chase: ChaseContact) => Promise<void>;
 }): Promise<"ignored" | "chat" | "unknown" | "book" | "next"> {
   const query = input.update && typeof input.update === "object" ? (input.update as { callback_query?: CallbackQuery }).callback_query : undefined;
   const data = query && typeof query.data === "string" ? query.data : "";
@@ -300,8 +304,11 @@ export async function applyChaseCallback(input: {
     input.secret,
     (input.now ?? Date.now()) + chasePageTtlMs,
   );
-  const path = parsed.kind === "book" ? "book" : "next";
-  const url = `${input.origin.replace(/\/$/, "")}/chase/${path}/${page}`;
+  const origin = input.origin.replace(/\/$/, "");
+  if (parsed.kind === "book" && input.onBook) await input.onBook(chase);
+  const url = parsed.kind === "book"
+    ? `${origin}/jobs/schedule?job=${encodeURIComponent(chase.jobId)}&t=${encodeURIComponent(page)}`
+    : `${origin}/chase/next/${page}`;
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
   await input.send("sendMessage", {
     chat_id: input.expectedChatId,

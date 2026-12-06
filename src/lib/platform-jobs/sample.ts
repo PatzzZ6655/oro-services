@@ -15,6 +15,7 @@ export type ScanStatus =
   | "invoiced"
   | "overdue"
   | "paid"
+  | "bad_debt"
   | "other";
 
 export type ContactState = "has_contact" | "contact_pending" | "vacant_key_pickup";
@@ -39,6 +40,7 @@ export const scanLabels: Record<ScanStatus, string> = {
   invoiced: "Invoiced",
   overdue: "Overdue",
   paid: "Paid",
+  bad_debt: "Bad debt",
   other: "Other",
 };
 
@@ -111,6 +113,8 @@ export type SampleJob = {
   pmEmail: string;
   amountIncGst: number | null;
   contactState: ContactState;
+  contactParty?: "tenant" | "landlord" | "pm";
+  emergency?: boolean;
   priority: string;
   rework: boolean;
   title: string;
@@ -905,10 +909,14 @@ const scanRank: Record<ScanStatus, number> = {
   in_progress: 4,
   invoiced: 5,
   paid: 6,
+  bad_debt: 8,
   other: 7,
 };
 
 export function compareJobs(left: SampleJob, right: SampleJob): number {
+  const leftHot = left.emergency ? 0 : 1;
+  const rightHot = right.emergency ? 0 : 1;
+  if (leftHot !== rightHot) return leftHot - rightHot;
   const urgency = scanRank[left.scan] - scanRank[right.scan];
   if (urgency !== 0) return urgency;
   const leftDate = left.scheduledOn || "9999-99-99";

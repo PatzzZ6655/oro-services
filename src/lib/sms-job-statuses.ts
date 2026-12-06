@@ -69,6 +69,7 @@ const silentStatuses = new Set([
   "Overdued",
   "Cancelled",
   "Combined",
+  "Bad Debt",
 ]);
 
 export function smsStatusHasMessage(status: string): boolean {
@@ -106,6 +107,29 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
     { id: "reschedule", variant: "" },
   ],
   "Time Confirming": [
+    { id: "follow-up", variant: "" },
+    { id: "confirm", variant: "" },
+  ],
+  Scheduled: [
+    { id: "confirm", variant: "" },
+    { id: "arrival", variant: "today" },
+    { id: "reschedule", variant: "" },
+  ],
+  "Quoting (Time Confirming)": [
+    { id: "follow-up", variant: "" },
+    { id: "confirm", variant: "" },
+  ],
+  "Quoting (Scheduled)": [
+    { id: "confirm", variant: "" },
+    { id: "arrival", variant: "today" },
+    { id: "reschedule", variant: "" },
+  ],
+  "In Progress (Contacting Tenant)": [...firstVisit],
+  "In Progress (Time Confirming)": [
+    { id: "follow-up", variant: "" },
+    { id: "confirm", variant: "" },
+  ],
+  "In Progress (Scheduled)": [
     { id: "confirm", variant: "" },
     { id: "arrival", variant: "today" },
     { id: "reschedule", variant: "" },
@@ -142,6 +166,16 @@ export const smsStageSuggestions: Record<string, Array<{ id: string; variant: st
     { id: "variation-tenant", variant: "" },
   ],
   Aftercare: [{ id: "aftercare", variant: "" }],
+  "Aftercare (Contacting Tenant)": [...firstVisit],
+  "Aftercare (Time Confirming)": [
+    { id: "follow-up", variant: "" },
+    { id: "confirm", variant: "" },
+  ],
+  "Aftercare (Scheduled)": [
+    { id: "confirm", variant: "" },
+    { id: "arrival", variant: "today" },
+    { id: "reschedule", variant: "" },
+  ],
 };
 
 /** A test job title or address starts with TEST, in any case, after trimming. */

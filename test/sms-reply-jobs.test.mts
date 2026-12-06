@@ -137,16 +137,18 @@ test("an address match keeps the active job and drops the finished one at the sa
   assert.equal(emoro.body.includes("Complete"), false);
   assert.equal(emoro.body.includes("Cancelled"), false);
   assert.equal(emoro.body.includes("on_or_before"), false);
-  assert.equal(emporo.body.includes("In Progress (Return Key)"), false);
-  assert.equal(emporo.body.includes("Quoting (Collect Key)"), false);
+  assert.equal(emporo.body.includes("In Progress (Return Key)"), true);
+  assert.equal(emporo.body.includes("Quoting (Collect Key)"), true);
   const emoroNames = statusNames(emoro.body);
   const emporoNames = statusNames(emporo.body);
-  for (const name of ["In Progress (Collect Key)", "In Progress", "In Progress (Waiting)", "In Progress (Purchase Material)", "In Progress (Customer Service)", "In Progress (Return Key)"]) {
+  const progress = ["In Progress (Collect Key)", "In Progress", "In Progress (Contacting Tenant)", "In Progress (Time Confirming)", "In Progress (Scheduled)", "In Progress (Waiting)", "In Progress (Purchase Material)", "In Progress (Customer Service)", "In Progress (Return Key)"];
+  for (const name of progress) {
     assert.equal(emoroNames.includes(name), true, name);
+    assert.equal(emporoNames.includes(name), true, name);
   }
   assert.deepEqual(
     emporoNames.filter((name) => name.toLowerCase().startsWith("in progress")),
-    ["In Progress", "In Progress (Purchase Material)"],
+    progress,
   );
   assert.equal(emoroNames.includes("Complete") || emporoNames.includes("Cancelled"), false);
   assert.ok(smsJobStage("Job Key Appointing") < smsJobStage("In Progress"));

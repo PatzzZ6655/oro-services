@@ -813,6 +813,11 @@ export function NewJobScreen() {
             setIntroIssue(null);
           }}
           onKeep={() => setIntroSwitch(null)}
+          jobId={result.jobId}
+          phone={result.phone1}
+          tenantName={result.tenant1}
+          jobAddress={result.address}
+          onScheduled={setIntroScheduled}
         />
       </Screen>
       </KeepPage>

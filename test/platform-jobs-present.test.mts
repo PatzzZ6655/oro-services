@@ -38,6 +38,8 @@ function job(overrides: Partial<MappedJob> & Pick<MappedJob, "notionId" | "statu
     createdAt: "",
     contactIds: [],
     address: "1 Street",
+    contactParty: "tenant",
+    emergency: false,
     ...overrides,
   };
 }
@@ -95,7 +97,7 @@ test("workflow status and invoice money pick the colour", () => {
       jobs: [
         job({ notionId: "contacting", status: "Contacting Tenant 1" }),
         job({ notionId: "progress", status: "In Progress (Purchase Material)" }),
-        job({ notionId: "scheduled", status: "Time Confirming" }),
+        job({ notionId: "scheduled", status: "Scheduled" }),
         job({ notionId: "quoting-contact", status: "Quoting (Contacting Tenant)" }),
         job({ notionId: "finish", status: "Mark as Job Finish" }),
         job({ notionId: "invoiced", status: "Invoicing" }),

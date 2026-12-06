@@ -1,0 +1,179 @@
+"use client";
+
+import { useState } from "react";
+import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
+import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
+import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";
+
+export type PanelVisit = { id: string; date: string; time: string; eventId?: string };
+
+const chip = (on: boolean) =>
+  `min-h-12 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+
+export function BookingPanel({
+  jobId,
+  business,
+  address,
+  tenantName,
+  phone,
+  tenantEmail = "",
+  pmEmail = "",
+  threadId = "",
+  status = "",
+  visits = [],
+  token = "",
+  readOnly,
+  onConfirmed,
+  initialAction = "",
+}: {
+  jobId: string;
+  business: "emoro" | "emporo";
+  address: string;
+  tenantName: string;
+  phone: string;
+  tenantEmail?: string;
+  pmEmail?: string;
+  threadId?: string;
+  status?: string;
+  visits?: PanelVisit[];
+  token?: string;
+  readOnly?: boolean;
+  onConfirmed?: (stamp: string) => void;
+  initialAction?: BookingAction | "";
+}) {
+  const booked = visits.some((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
+  const actions = bookingActions(booked);
+  const locked = readOnly ?? !bookingConfirmAllowed(phone).allowed;
+  const note = locked ? bookingConfirmAllowed(phone).note : "";
+  const [action, setAction] = useState<BookingAction | "">(initialAction);
+  const [visitId, setVisitId] = useState(visits[0]?.id ?? "");
+  const suggested = suggestBookSlot({ scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : "" });
+  const [slot, setSlot] = useState<BookSlot>(action === "add" ? suggestBookSlot({}) : suggested);
+  const [notify, setNotify] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const days = bookDayChips();
+
+  function open(next: BookingAction) {
+    setAction(next);
+    setMessage("");
+    const current = visits.find((visit) => visit.id === visitId) ?? visits[0];
+    if (next === "add" || !current) setSlot(suggestBookSlot({}));
+    else setSlot({ date: current.date, time: /^\d{2}:\d{2}$/.test(current.time) || current.time === "morning" || current.time === "afternoon" ? current.time : "" });
+  }
+
+  async function confirm() {
+    if (locked || !action) return;
+    const chosen = action === "cancel" ? visits.find((visit) => visit.id === visitId) ?? visits[0] : null;
+    const date = action === "cancel" ? chosen?.date ?? "" : slot.date;
+    const time = action === "cancel" ? chosen?.time ?? "" : slot.time;
+    if (!date) {
+      setMessage("Choose a date.");
+      return;
+    }
+    setPending(true);
+    try {
+      const response = await fetch("/jobs/api/schedule", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jobId,
+          business,
+          action,
+          date,
+          time,
+          visitId: chosen?.id ?? visitId,
+          notify,
+          phone,
+          address,
+          tenantName,
+          tenantEmail,
+          pmEmail,
+          threadId,
+          token,
+          currentStatus: status,
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string; stamp?: string } | null;
+      setMessage(body?.message || "The booking was not saved.");
+      if (body?.ok) onConfirmed?.(body.stamp || `${date}${time ? `T${time}` : ""}`);
+    } catch {
+      setMessage("The booking was not saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="min-w-0 overflow-hidden rounded-2xl border border-black p-4">
+      <h2 className="text-xl font-semibold">Booking</h2>
+      <div className="mt-3">
+        <p className="text-sm font-semibold">Current schedule</p>
+        {visits.length === 0 ? <p className="mt-1 text-base">No time booked yet.</p> : (
+          <ul className="mt-2 flex flex-col gap-2">
+            {visits.map((visit, index) => (
+              <li key={visit.id || index} className="text-base font-semibold">{index === 0 ? "Visit 1" : `Visit ${index + 1}`} · {scheduleLine(visit) || visit.date}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {locked ? <p className="mt-3 text-base">{note}</p> : null}
+      <div className="mt-4 flex flex-col gap-2">
+        {actions.map((item) => (
+          <button key={item} type="button" aria-pressed={action === item} disabled={locked} onClick={() => open(item)} className={chip(action === item) + " w-full"}>
+            {actionLabel(item)}
+          </button>
+        ))}
+      </div>
+      <label className="mt-4 flex min-h-12 items-center gap-3 text-base font-semibold">
+        <input type="checkbox" checked={notify} disabled={locked} onChange={(event) => setNotify(event.target.checked)} className="size-5" />
+        Notify tenant
+      </label>
+      <p className="text-sm">Off. No email. On sends one email to the tenant only.</p>
+      {action && action !== "cancel" ? (
+        <div className="mt-4 flex min-w-0 flex-col gap-3">
+          <label className="min-w-0 text-base">
+            Date
+            <input type="date" value={slot.date} onChange={(event) => setSlot({ ...slot, date: event.target.value })} className={dateTimeFieldClass} />
+          </label>
+          <label className="min-w-0 text-base">
+            Time
+            <input type="time" value={/^\d{2}:\d{2}$/.test(slot.time) ? slot.time : ""} onChange={(event) => setSlot({ ...slot, time: event.target.value })} className={dateTimeFieldClass} />
+          </label>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Day">
+            {days.map((day) => (
+              <button key={day.id} type="button" aria-pressed={slot.date === day.date} onClick={() => setSlot({ ...slot, date: day.date })} className={chip(slot.date === day.date)}>
+                {day.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Time">
+            {bookTimeChips.map((item) => (
+              <button key={item.id} type="button" aria-pressed={slot.time === item.id} onClick={() => setSlot({ ...slot, time: item.id })} className={chip(slot.time === item.id)}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-lg font-semibold">{bookingSummary(slot)}</p>
+          <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
+        </div>
+      ) : null}
+      {action === "cancel" ? (
+        <div className="mt-4 flex flex-col gap-3">
+          {visits.length > 1 ? (
+            <div className="flex flex-wrap gap-2">
+              {visits.map((visit, index) => (
+                <button key={visit.id} type="button" aria-pressed={visitId === visit.id} onClick={() => setVisitId(visit.id)} className={chip(visitId === visit.id)}>
+                  {index === 0 ? "Visit 1" : `Visit ${index + 1}`}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <p className="text-lg font-semibold">Cancel: {scheduleLine(visits.find((visit) => visit.id === visitId) ?? visits[0] ?? { date: "", time: "" }) || "this booking"}</p>
+          <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
+        </div>
+      ) : null}
+      {message ? <p className="mt-3 text-base">{message}</p> : null}
+    </section>
+  );
+}

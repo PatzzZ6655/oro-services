@@ -15,7 +15,10 @@ export function gmailCredentials(): { user: string; pass: string } | undefined {
 
 export async function sendGmailMessage(message: {
   to: string | string[];
+  cc?: string;
   replyTo?: string;
+  inReplyTo?: string;
+  references?: string;
   subject: string;
   text: string;
   html?: string;
@@ -38,7 +41,10 @@ export async function sendGmailMessage(message: {
     await transporter.sendMail({
       from: { name: fromName, address: auth.user },
       to: message.to,
+      cc: message.cc || undefined,
       replyTo: message.replyTo,
+      inReplyTo: message.inReplyTo || undefined,
+      references: message.references || undefined,
       subject: message.subject.replace(/[\r\n]+/g, " ").slice(0, 180),
       text: message.text,
       ...(message.html?.trim() ? { html: message.html } : {}),
