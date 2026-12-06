@@ -1,4 +1,5 @@
-import { logSkippedNotTest, passesTestJobGate, skippedNotTest } from "@/lib/platform/test-job";
+import { resolveClaim } from "@/lib/platform/calendar/claim";
+import { calendarSyncRealJobs, logSkippedNotTest, passesTestJobGate, skippedNotTest } from "@/lib/platform/test-job";
 
 export const calendarEventsScope = "https://www.googleapis.com/auth/calendar.events";
 
@@ -81,10 +82,11 @@ async function accessToken(creds: { clientId: string; clientSecret: string; refr
 }
 
 /** Inserts a new event or patches the stored id. Off unless CALENDAR_SYNC_ENABLED=1. Does not read PLATFORM_AUTOMATION_LIVE. */
-export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env): Promise<CalendarWrite> {
+export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; CALENDAR_SYNC_REAL_JOBS?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env): Promise<CalendarWrite> {
   const eventId = realCalendarEventId(payload?.event ?? "");
   if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
-  if (!passesTestJobGate(payload?.phone ?? "", env)) {
+  const realJobs = calendarSyncRealJobs(env);
+  if (!passesTestJobGate(payload?.phone ?? "", env) && !realJobs) {
     logSkippedNotTest();
     return { action: "skipped", created: false, eventId, reason: skippedNotTest };
   }
@@ -110,9 +112,28 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
       }
       return { action: "delete", created: false, eventId: "", reason: "deleted" };
     }
-    const patching = Boolean(eventId);
+    let target = eventId;
+    let claimed = false;
+    if (realJobs) {
+      const resolved = await resolveClaim({
+        calendarId: payload.calendar,
+        eventId: target,
+        address: payload.location || payload.summary || "",
+        start: payload.start ?? "",
+        allDay: payload.allDay === "true",
+        token,
+        fetchImpl,
+      });
+      if (resolved === "error") {
+        console.info("Calendar sync did not write.");
+        return { action: "failed", created: false, eventId: target, reason: "Calendar did not write." };
+      }
+      target = resolved.eventId;
+      claimed = resolved.claimed;
+    }
+    const patching = Boolean(target);
     const url = patching
-      ? `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(eventId)}`
+      ? `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(target)}`
       : `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events`;
     const response = await fetchImpl(url, {
       method: patching ? "PATCH" : "POST",
@@ -123,11 +144,11 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
     });
     if (!response.ok) {
       console.info("Calendar sync did not write.", response.status);
-      return { action: "failed", created: false, eventId, reason: "Calendar did not write." };
+      return { action: "failed", created: false, eventId: target, reason: "Calendar did not write." };
     }
     const json = (await response.json()) as { id?: unknown };
-    const id = typeof json.id === "string" && json.id ? json.id : eventId;
-    return { action: patching ? "patch" : "insert", created: !patching, eventId: id, reason: patching ? "patched" : "inserted" };
+    const id = typeof json.id === "string" && json.id ? json.id : target;
+    return { action: patching ? "patch" : "insert", created: !patching, eventId: id, reason: patching ? (claimed ? "claimed" : "patched") : "inserted" };
   } catch {
     console.info("Calendar sync did not write.");
     return { action: "failed", created: false, eventId, reason: "Calendar did not write." };
