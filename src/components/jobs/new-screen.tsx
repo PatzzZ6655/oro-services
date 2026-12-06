@@ -42,7 +42,9 @@ import {
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
 import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
+import { SituationPicker } from "@/components/jobs/situation-picker";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
+import { situationPlan, type Situation } from "@/lib/jobs-app/situation";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
 import { voucherNote } from "@/lib/jobs-app/voucher";
@@ -226,6 +228,8 @@ export function NewJobScreen() {
   const [introBusy, setIntroBusy] = useState<"send" | "skip" | null>(null);
   const [introEdit, setIntroEdit] = useState<{ key: string; subject: string; body: string; picked: boolean[]; extra: string } | null>(null);
   const [introTemplate, setIntroTemplate] = useState<IntroTemplate>("default");
+  const [situation, setSituation] = useState<Situation>("tenant");
+  const [emergency, setEmergency] = useState(false);
   const [introScheduled, setIntroScheduled] = useState("");
   const [introSwitch, setIntroSwitch] = useState<IntroTemplate | null>(null);
   const [rewindAsk, setRewindAsk] = useState(false);
@@ -493,6 +497,8 @@ export function NewJobScreen() {
         form.set(key, value);
       }
       if (jobTitle.trim()) form.set("jobTitle", jobTitle.trim());
+      form.set("situation", situation);
+      if (emergency) form.set("emergency", "1");
       const code = voucher.trim().toUpperCase().replace(/\s+/g, "");
       if (code) form.set("voucher", code);
       for (const file of readyFiles) form.append("images", file);
@@ -501,6 +507,21 @@ export function NewJobScreen() {
       if (isBusiness(business)) writeStoredNewJobIntro({ business, tenants, result: created });
       setError("");
       setResult(created);
+      const plan = situationPlan(situation, emergency, tenants.some((row) => row.email.includes("@")));
+      if (plan.next === "schedule" && created.jobId) {
+        router.push(`/jobs/schedule?job=${encodeURIComponent(created.jobId)}`);
+      } else if (plan.next === "sms" && created.jobId && isBusiness(business)) {
+        router.push(firstContactChooserHref({
+          status: plan.status || "New Work Order",
+          name: created.tenant1,
+          address: created.address,
+          brand: created.brand || businessLabel(business),
+          phone: created.phone1,
+          pmName: created.pmName,
+          pmPhone: created.pmPhone,
+          agency: created.pmAgency,
+        }));
+      }
       if (isBusiness(business) && created.jobId) rememberSchedule(business, created.jobId, setIntroScheduled, () => router.push("/jobs/login"));
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
@@ -566,12 +587,7 @@ export function NewJobScreen() {
       clearStoredNewJobDraft();
       clearStoredNewJobIntro();
       setIntroStatus({ status: outcome.status, message: outcome.message, error: "" });
-      if (action === "skip") {
-        setSkipFacts(await tenantTextFacts(result, business, notes, jobTitle, description));
-        setIntroPhase("status");
-      } else {
-        setIntroPhase("sms");
-      }
+      router.push(`/jobs/schedule?job=${encodeURIComponent(result.jobId)}`);
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
         router.push("/jobs/login");
@@ -935,6 +951,7 @@ export function NewJobScreen() {
             firstId={Object.keys(marks)[0] ?? ""}
           />
         </div>
+        <SituationPicker situation={situation} emergency={emergency} onSituation={setSituation} onEmergency={setEmergency} />
         <ErrorBanner message={summary ? "" : error} />
         <ActionNotice message="" busyLabel={busy === "create" ? "Creating the job" : ""} />
         <JobsButton type="button" onClick={submit} disabled={busy !== null}>

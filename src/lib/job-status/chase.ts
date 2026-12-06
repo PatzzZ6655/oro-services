@@ -1,12 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
-import { tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
+import { emergencyHelpDraft, tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
 import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 
 /** How long a chase waits with no status change before the reminder. */
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
+export const emergencyChaseWaitMs = 2 * 60 * 60 * 1000;
 
 export const testChasePhone = "0430016655";
 
@@ -48,11 +49,11 @@ export function chaseWindow(now = new Date()): boolean {
   return hour >= 8 && hour < 21;
 }
 
-export function chaseDue(recordedAt: string, statusNow: string, snapshot: string, now = new Date()): boolean {
+export function chaseDue(recordedAt: string, statusNow: string, snapshot: string, now = new Date(), waitMs = chaseWaitMs): boolean {
   if (statusNow.trim() !== snapshot.trim()) return false;
   const then = Date.parse(recordedAt);
   if (!Number.isFinite(then)) return false;
-  return now.getTime() - then >= chaseWaitMs && chaseWindow(now);
+  return now.getTime() - then >= waitMs && chaseWindow(now);
 }
 
 export function chase2Sms(input: { name: string; brand: string; address: string }): string {
@@ -64,11 +65,12 @@ export function chase3Draft(input: { name: string; brand: string; address: strin
   inReplyTo: string;
   references: string;
   cc: string;
+  to: string;
   body: string;
   sends: false;
 } {
   const draft = tenantChaseEmail(input);
-  return { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, body: draft.body, sends: false };
+  return { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, to: "", body: draft.body, sends: false };
 }
 
 export function shadowCalendar(input: { address: string; start: string }): { title: string; start: string; created: false } {
@@ -199,6 +201,7 @@ export type ChaseContact = {
   pmEmail: string;
   threadId: string;
   subject: string;
+  emergency?: boolean;
 };
 
 export function confirmBooking(input: { address: string; start: string; status?: string; business?: "emoro" | "emporo" }): {
@@ -224,6 +227,10 @@ export function nextStepView(input: ChaseContact):
   | { kind: "email"; step: 3; nextStatus: string; draft: ReturnType<typeof chase3Draft> } {
   if (input.step <= 1) {
     return { kind: "sms", step: 2, text: chase2Sms({ name: input.tenantName, brand: input.brand, address: input.address }), nextStatus: chaseNextStatus(2, input.statusSnapshot), sends: false };
+  }
+  if (input.emergency) {
+    const draft = emergencyHelpDraft({ brand: input.brand, address: input.address, pmEmail: input.pmEmail, subject: input.subject, threadId: input.threadId });
+    return { kind: "email", step: 3, nextStatus: chaseNextStatus(3, input.statusSnapshot), draft: { subject: draft.subject, inReplyTo: draft.inReplyTo, references: draft.references, cc: draft.cc, to: draft.to, body: draft.body, sends: false } };
   }
   return {
     kind: "email",
@@ -358,8 +365,9 @@ export async function runChaseNag(input: {
     reminded_at: string | Date | null;
     status_now: string | null;
     reminder_paused_at: string | Date | null;
+    flow: string | null;
   }>(
-    `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at,
+    `SELECT c.id, c.step, c.status_snapshot, c.recorded_at, c.phone, c.tenant_name, c.address, c.reminded_at, c.flow,
             j.status_raw AS status_now, j.reminder_paused_at
      FROM platform.tenant_chases c
      LEFT JOIN platform.jobs j ON j.notion_id = c.job_id
@@ -371,8 +379,9 @@ export async function runChaseNag(input: {
     const statusNow = (row.status_now ?? "").trim();
     const recordedAt = asIso(row.recorded_at);
     const remindedAt = asIso(row.reminded_at);
-    if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now)) continue;
-    if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now)) continue;
+    const wait = row.flow === "emergency" ? emergencyChaseWaitMs : chaseWaitMs;
+    if (!statusNow || !chaseDue(recordedAt, statusNow, row.status_snapshot, now, wait)) continue;
+    if (remindedAt && !chaseDue(remindedAt, statusNow, statusNow, now, wait)) continue;
     if (!passesTestJobGate(row.phone ?? "", env)) {
       logSkippedNotTest();
       continue;

@@ -182,6 +182,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     [crypto.randomUUID(), jobId, input.business, input.actor.slice(0, 200), actionName, "Booking panel", visits.map((visit) => `${visit.date} ${visit.time}`).join("; "), next.map((visit) => `${visit.date} ${visit.time}`).join("; ")],
   );
 
+  const emergencyRow = await rows<{ emergency: boolean | null }>(input.query, `SELECT emergency FROM platform.jobs WHERE notion_id = $1`, [jobId]);
   const asVisit = (visit: StoredVisit): JobVisit => ({ id: visit.id, date: visit.date, time: clock(visit.time), place: "", eventId: visit.eventId });
   const slot = { date: (input.action === "cancel" ? target?.date : input.date) || "", time: (input.action === "cancel" ? target?.time : input.time) || "" };
   const mail = bookingMail({
@@ -193,6 +194,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     greeting: input.tenantName.trim().split(/\s+/)[0] || "there",
     tenantEmail: input.tenantEmail,
     pmEmail: input.pmEmail,
+    emergency: emergencyRow[0]?.emergency === true,
     business: input.business,
     brand: input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
     before: visits.map(asVisit),

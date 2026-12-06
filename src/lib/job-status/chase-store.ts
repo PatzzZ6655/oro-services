@@ -48,8 +48,9 @@ export async function loadChase(query: Query, id: string): Promise<ChaseContact 
     pm_email: string | null;
     thread_id: string | null;
     subject: string | null;
+    flow: string | null;
   }>(
-    `SELECT job_id, step, status_snapshot, phone, tenant_name, address, brand, pm_email, thread_id, subject
+    `SELECT job_id, step, status_snapshot, phone, tenant_name, address, brand, pm_email, thread_id, subject, flow
      FROM platform.tenant_chases WHERE id = $1 AND stopped_at IS NULL`,
     [id],
   );
@@ -66,6 +67,7 @@ export async function loadChase(query: Query, id: string): Promise<ChaseContact 
     pmEmail: row.pm_email ?? "",
     threadId: row.thread_id ?? "",
     subject: row.subject ?? "",
+    emergency: row.flow === "emergency",
   };
 }
 
