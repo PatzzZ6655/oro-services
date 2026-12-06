@@ -91,6 +91,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
           tenantEmail={picked.email}
           pmEmail={picked.pmEmail}
           threadId={picked.threadId}
+          status={picked.status}
           visits={picked.visits}
           token={token}
           readOnly={picked.readOnly}

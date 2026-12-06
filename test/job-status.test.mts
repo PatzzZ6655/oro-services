@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bookingStatusTransitions } from "@/lib/job-status/booking-plan";
+import { bookingStatusTransitions, bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { exactStatus } from "@/lib/job-status/edit";
 import {
   boardGroup,
@@ -79,6 +79,12 @@ test("booking transitions use an existing status for each company", () => {
       assert.equal(notionStatusOptions[business].includes(label as never), true);
     }
   }
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "In Progress (Collect Key)"), "In Progress (Collect Key)");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "In Progress (Return Key)"), "In Progress (Return Key)");
+  assert.equal(bookingTargetStatus("emporo", "change", 1, "In Progress (Collect Key)"), null);
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "Contacting Tenant 2"), "Time Confirming");
+  assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Time Confirming"), "Contacting Tenant 0");
+  assert.equal(bookingTargetStatus("emoro", "cancel", 0, "In Progress"), "In Progress");
 });
 
 test("board colours stay the same for every mapped option", () => {

@@ -71,6 +71,7 @@ export async function POST(request: Request): Promise<Response> {
     visitId: text(body?.visitId),
     notify: body?.notify === true,
     phone: text(body?.phone),
+    currentStatus: text(body?.currentStatus),
     address: text(body?.address),
     tenantName: text(body?.tenantName),
     tenantEmail: text(body?.tenantEmail),

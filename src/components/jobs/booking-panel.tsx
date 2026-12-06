@@ -19,6 +19,7 @@ export function BookingPanel({
   tenantEmail = "",
   pmEmail = "",
   threadId = "",
+  status = "",
   visits = [],
   token = "",
   readOnly,
@@ -33,6 +34,7 @@ export function BookingPanel({
   tenantEmail?: string;
   pmEmail?: string;
   threadId?: string;
+  status?: string;
   visits?: PanelVisit[];
   token?: string;
   readOnly?: boolean;
@@ -89,6 +91,7 @@ export function BookingPanel({
           pmEmail,
           threadId,
           token,
+          currentStatus: status,
         }),
       });
       const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string; stamp?: string } | null;

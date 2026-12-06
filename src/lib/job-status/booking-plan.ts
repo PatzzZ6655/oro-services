@@ -1,5 +1,5 @@
 import { exactStatus } from "@/lib/job-status/edit";
-import { bookedStatus, type BusinessId } from "@/lib/job-status/map";
+import { bookedStatus, mapStatus, type BusinessId, type MainStatus } from "@/lib/job-status/map";
 import { bookingSummary, type BookSlot } from "@/lib/job-status/book-slot";
 import { planVisitMail, visitLabel, type JobVisit } from "@/lib/platform/jobs/visits";
 
@@ -70,19 +70,34 @@ export type BookingTransition = {
   emporo: string;
 };
 
+const laterMains = new Set<MainStatus>(["in_progress", "finished", "invoicing", "complete", "closed"]);
+
+/** In Progress and everything after it. A time change must not rewind these. */
+export function statusStaysPut(status: string): boolean {
+  const mapped = mapStatus(status);
+  return Boolean(mapped && laterMains.has(mapped.main));
+}
+
 /** Exact Notion Status strings. Both companies already have these options. */
 export function bookingStatusTransitions(): BookingTransition[] {
   return [
     { action: "Book a time", when: "No visit yet", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Change time", when: "A visit is already booked", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Add visit", when: "A visit is already booked", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Cancel booking", when: "Another visit remains", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
-    { action: "Cancel booking", when: "The last visit is removed", emoro: chaseRestartStatus, emporo: chaseRestartStatus },
+    { action: "Change time", when: "Before work has started", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
+    { action: "Add visit", when: "Before work has started", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
+    { action: "Cancel booking", when: "Another visit remains, before work has started", emoro: bookedVisitStatus, emporo: bookedVisitStatus },
+    { action: "Cancel booking", when: "The last visit is removed, before work has started", emoro: chaseRestartStatus, emporo: chaseRestartStatus },
+    { action: "Change time", when: "Already In Progress", emoro: "In Progress", emporo: "In Progress" },
+    { action: "Add visit", when: "Already Mark as Job Finish", emoro: "Mark as Job Finish", emporo: "Mark as Job Finish" },
+    { action: "Cancel booking", when: "Last visit removed while In Progress", emoro: "In Progress", emporo: "In Progress" },
   ];
 }
 
-/** The Status option this action writes. Null when that company does not have the option. */
-export function bookingTargetStatus(business: BusinessId, action: BookingAction, visitsLeft: number): string | null {
+/**
+ * The Status option this action writes.
+ * In Progress and later stay as they are. Null when that company does not have the option.
+ */
+export function bookingTargetStatus(business: BusinessId, action: BookingAction, visitsLeft: number, currentStatus = ""): string | null {
+  if (action !== "book" && statusStaysPut(currentStatus)) return exactStatus(business, currentStatus);
   const label = action === "cancel" && visitsLeft === 0 ? chaseRestartStatus : bookedVisitStatus;
   return exactStatus(business, label);
 }

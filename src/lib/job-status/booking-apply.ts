@@ -16,6 +16,7 @@ export type BookingWrite = {
   visitId?: string;
   notify: boolean;
   phone: string;
+  currentStatus?: string;
   address: string;
   tenantName: string;
   tenantEmail: string;
@@ -94,6 +95,9 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     next = remove ? visits.filter((visit) => visit.id !== remove.id) : [];
   }
 
+  const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
+  const status = bookingTargetStatus(input.business, input.action, next.length, currentStatus);
+  if (!status) return { ok: false, message: "That status is not a Notion option for this company. Nothing was saved.", mailed: false, stamp: "", status: "" };
   const address = existing[0]?.address || input.address;
   const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
   if (changed && input.action !== "cancel") {
@@ -114,8 +118,6 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   }
 
   const first = next[0];
-  const status = bookingTargetStatus(input.business, input.action, next.length);
-  if (!status) return { ok: false, message: "That status is not a Notion option for this company. Nothing was saved.", mailed: false, stamp: "", status: "" };
   const scheduled = first ? stamp(first.date, first.time) : "";
   const title = address || "Untitled job";
   await rows(input.query, `
@@ -145,7 +147,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, first.eventId]);
   }
 
-  if (input.action === "cancel" && next.length === 0) {
+  if (input.action === "cancel" && next.length === 0 && status === chaseRestartStatus) {
     await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
     await rows(
       input.query,
