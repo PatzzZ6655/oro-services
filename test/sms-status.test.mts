@@ -55,7 +55,7 @@ test("on-the-way sentences keep the approved slash choices", () => {
   );
   assert.equal(
     onTheWayApproved("9"),
-    "Hi [Name], Pat from [Brand]. Sorry, the previous job ran over and I can't make it to [Address] today. Would tomorrow / another day suit? Sorry again, and thanks for understanding.",
+    "Hi [Name], Pat from [Brand]. Sorry, I've got a flat tyre / I've been called out to an urgent gas leak, so I can't make it to [Address] today. Would tomorrow / another day suit? Sorry again, and thanks for understanding.",
   );
   assert.equal(suggestTemplates("Quoting (Contacting Tenant)")[0]?.variant, "8");
   assert.equal(suggestTemplates("Quoting (Collect Key)")[0]?.id, "keys");

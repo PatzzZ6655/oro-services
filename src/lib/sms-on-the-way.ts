@@ -106,7 +106,9 @@ export const onTheWayVariants: readonly OnTheWayVariant[] = [
     id: "9",
     label: "Can't make it today",
     parts: [
-      text("Hi [Name], Pat from [Brand]. Sorry, the previous job ran over and I can't make it to [Address] today. Would "),
+      text("Hi [Name], Pat from [Brand]. Sorry, "),
+      choice("I've got a flat tyre", "I've been called out to an urgent gas leak"),
+      text(", so I can't make it to [Address] today. Would "),
       choice("tomorrow", "another day"),
       text(" suit? Sorry again, and thanks for understanding."),
     ],
