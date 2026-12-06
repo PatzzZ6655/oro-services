@@ -206,10 +206,6 @@ export function PhotosScreen() {
     try {
       const photo = await remember(file, meta);
       setIssueId(meta.issueId);
-      if (meta.side === "before" && job) {
-        const params = new URLSearchParams({ business: job.business, title: job.title, address: job.address, from: "before" });
-        setQuoteOffer(`/jobs/job/${job.jobId}/quote?${params.toString()}`);
-      }
       const result = await flush();
       const still = await getPending(photo.key);
       if (still && still.clientId === photo.clientId) {
@@ -351,19 +347,24 @@ export function PhotosScreen() {
 
   async function saveNote(id: string, text: string) {
     if (!job || !book) return;
+    setError("");
     const next: PhotoBook = {
       ...book,
       issues: book.issues.map((item) => (item.id === id ? { ...item, note: text.replace(/\s+/g, " ").trim().slice(0, 140) } : item)),
     };
-    const data = await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
-      action: "save",
-      business: job.business,
-      jobId: job.jobId,
-      title: job.title,
-      book: next,
-    });
-    setBook(data.book);
-    setSavedNote(id);
+    try {
+      const data = await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
+        action: "save",
+        business: job.business,
+        jobId: job.jobId,
+        title: job.title,
+        book: next,
+      });
+      setBook(data.book);
+      setSavedNote(id);
+    } catch (reason) {
+      fail(reason);
+    }
   }
 
   async function addBefore(file: File, existingAngle = "") {
@@ -510,6 +511,7 @@ export function PhotosScreen() {
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
       {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
       <ErrorBanner message={error} />
+      {savedNote ? <p className="rounded-2xl border border-black p-3 text-base font-semibold">Saved</p> : null}
       {quoteOffer ? <p className="rounded-2xl border border-black p-3 text-base">Make a quote now? <a className="font-semibold underline" href={quoteOffer}>Open the quote</a></p> : null}
       {busy ? <p className="text-base">{busy}</p> : null}
       {step === "mode" ? (
@@ -869,11 +871,10 @@ function AfterStep({
         <section key={issue.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
           <h2 className="text-lg font-semibold">{issuePlace(issue)}</h2>
           <UploadLine waiting={pending.some((item) => item.issueId === issue.id)} uploaded={issue.angles.some((angle) => angle.beforeId || angle.afterId) && !pending.some((item) => item.issueId === issue.id)} />
-          <label className="text-base">
-            Note
-            <input defaultValue={issue.note} onBlur={(event) => onNote(issue.id, event.target.value)} className={`${fieldClass} mt-2`} placeholder="Optional note" />
-            {savedNote === issue.id ? <p className="mt-1 text-sm">Saved</p> : null}
-          </label>
+          <label htmlFor={`note-${issue.id}`} className="text-base">Note</label>
+          <input id={`note-${issue.id}`} defaultValue={issue.note} onBlur={(event) => onNote(issue.id, event.target.value)} className={fieldClass} placeholder="Optional note" />
+          <button type="button" className="min-h-11 text-left text-base font-semibold underline" onClick={() => onNote(issue.id, (document.getElementById(`note-${issue.id}`) as HTMLInputElement | null)?.value ?? issue.note)}>Save note</button>
+          {savedNote === issue.id ? <p className="rounded-2xl border border-black px-3 py-2 text-base font-semibold">Saved</p> : null}
           <div className="grid grid-cols-2 gap-2">
             {issue.angles.map((angle, index) => {
               const localBefore = pending.find((item) => item.angleId === angle.id && item.side === "before");

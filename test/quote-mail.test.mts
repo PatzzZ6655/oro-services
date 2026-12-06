@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { exportQuotePdf, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, quoteDocumentLines, quoteDocumentUrl, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
 import {
   approvalPrompt,
   looksLikeApproval,
+  quotePreviewThread,
   quoteRecipient,
   quoteReply,
   quoteTestRecipient,
@@ -128,4 +129,64 @@ test("a formal quote PDF is a read-only export", async () => {
   assert.equal(followed[0], 37);
   assert.match(redirected[0] ?? "", /auth=true/);
   assert.match(redirected[1] ?? "", /auth=false/);
+});
+
+test("a Drive 403 is rendered from the Docs document and Make's file is not changed", async () => {
+  const seen: string[] = [];
+  const bytes = await exportQuotePdf("1XoW2c-doc", (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    seen.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.includes("/export")) {
+      return new Response(JSON.stringify({ error: { code: 403, message: "The user has not granted the app read access to the file." } }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      body: {
+        content: [
+          { paragraph: { elements: [{ textRun: { content: "We will supply and install a kitchen mixer tap.\n" } }] } },
+          { table: { tableRows: [{ tableCells: [{ content: [{ paragraph: { elements: [{ textRun: { content: "Total: $165.00 including GST.\n" } }] } }] }] }] } },
+        ],
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch, "token");
+  assert.equal(bytes[0], 0x25);
+  assert.equal(bytes[1], 0x50);
+  assert.equal(bytes[2], 0x44);
+  assert.equal(bytes[3], 0x46);
+  assert.equal(seen[0], `GET ${quotePdfUrl("1XoW2c-doc")}`);
+  assert.equal(seen[1], `GET ${quoteDocumentUrl("1XoW2c-doc")}`);
+  assert.equal(seen.some((line) => line.includes("docs.google.com")), false);
+  assert.equal(seen.some((line) => /\/(upload|trash|permissions|move)/.test(line)), false);
+  assert.equal(seen.some((line) => line.startsWith("POST") || line.startsWith("PATCH") || line.startsWith("PUT")), false);
+});
+
+test("quote text keeps paragraph order and table cells", () => {
+  const lines = quoteDocumentLines({
+    body: {
+      content: [
+        { paragraph: { elements: [{ textRun: { content: "Kitchen mixer tap.\n" } }] } },
+        { paragraph: { elements: [{ textRun: { content: "\n" } }] } },
+        { table: { tableRows: [{ tableCells: [{ content: [{ paragraph: { elements: [{ textRun: { content: "Total: $165.00 including GST." } }] } }] }] }] } },
+      ],
+    },
+  });
+  assert.deepEqual(lines, ["Kitchen mixer tap.", "Total: $165.00 including GST."]);
+});
+
+test("a job with a PM thread previews as a reply, and a job without one is a new email", () => {
+  const linked = quotePreviewThread({
+    clientSubject: "Quote for 9 Hill Court",
+    storedThread: "thread-9",
+    storedSubject: "Repair Request At 9 Hill Court",
+    fallbackSubject: "Quote for 9 Hill Court",
+  });
+  assert.equal(linked.reply, "Reply in the existing thread");
+  assert.equal(linked.threadId, "thread-9");
+  assert.equal(linked.subject, "Repair Request At 9 Hill Court");
+  const fresh = quotePreviewThread({ fallbackSubject: "Quote for TEST 1 Test Street" });
+  assert.equal(fresh.reply, "New email");
+  assert.equal(fresh.threadId, "");
+  assert.equal(fresh.subject, "Quote for TEST 1 Test Street");
 });

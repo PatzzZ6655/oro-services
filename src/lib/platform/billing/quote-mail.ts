@@ -10,6 +10,16 @@ export function companySignOff(company: QuoteCompany): string {
   return company === "emporo" ? "Emporo Plumbing" : "Emoro Building";
 }
 
+/** A stored PM thread is a reply. No thread is a new email. */
+export function quotePreviewThread(input: { clientThread?: string; storedThread?: string; clientSubject?: string; storedSubject?: string; fallbackSubject: string }): { threadId: string; subject: string; reply: "Reply in the existing thread" | "New email" } {
+  const threadId = (input.clientThread ?? "").trim() || (input.storedThread ?? "").trim();
+  const clientSubject = (input.clientSubject ?? "").trim();
+  const storedSubject = (input.storedSubject ?? "").trim();
+  const generic = !clientSubject || clientSubject === input.fallbackSubject;
+  const subject = generic && storedSubject ? storedSubject : (clientSubject || storedSubject || input.fallbackSubject);
+  return { threadId, subject, reply: threadId ? "Reply in the existing thread" : "New email" };
+}
+
 export function replySubject(subject: string): string {
   const trimmed = subject.replace(/[\r\n]+/g, " ").trim();
   if (!trimmed) return "Quote";

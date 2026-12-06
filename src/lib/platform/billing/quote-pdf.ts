@@ -1,3 +1,5 @@
+import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
+
 export async function quoteDriveToken(fetchImpl: typeof fetch = fetch): Promise<string> {
   const body = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID?.trim() ?? "",
@@ -20,49 +22,174 @@ export async function quoteDriveToken(fetchImpl: typeof fetch = fetch): Promise<
   return json.access_token;
 }
 
-/** Read-only export of an existing Google Doc. The file is not moved or renamed. */
+/** Drive files.export. A drive.file token cannot read a document Make created. */
 export function quotePdfUrl(docId: string): string {
   const id = docId.trim();
   const params = new URLSearchParams({ mimeType: "application/pdf", supportsAllDrives: "true" });
   return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?${params}`;
 }
 
-async function exportFailure(response: Response): Promise<never> {
-  let reason = "";
-  const body = await response.text().catch(() => "");
-  try {
-    const json = JSON.parse(body) as { error?: { status?: string; message?: string } };
-    reason = `${json.error?.status ?? ""} ${json.error?.message ?? ""}`.replace(/\s+/g, " ").trim().slice(0, 180);
-  } catch {
-    reason = "";
-  }
-  console.error("quote pdf export", response.status, reason);
-  throw new Error("The quote PDF could not be exported.");
+export function quoteDocumentUrl(docId: string): string {
+  return `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId.trim())}`;
 }
 
-async function pdfBytes(response: Response): Promise<Uint8Array> {
-  if (!response.ok) return exportFailure(response);
+type Attempt = {
+  status: number;
+  contentType: string;
+  head: string;
+  bytes: Uint8Array;
+  location: string;
+  pdf: boolean;
+};
+
+function byteHead(bytes: Uint8Array): string {
+  return [...bytes.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+}
+
+function isPdf(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+}
+
+function logExport(via: string, attempt: Attempt): void {
+  console.error("quote pdf export", via, attempt.status, attempt.contentType || "-", attempt.head || "-");
+}
+
+async function attempt(fetchImpl: typeof fetch, url: string, headers: HeadersInit, redirect: RequestRedirect): Promise<Attempt> {
+  const response = await fetchImpl(url, { method: "GET", headers, redirect, signal: AbortSignal.timeout(20_000) });
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length < 4 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46) {
-    console.error("quote pdf export", response.status, "not a pdf");
+  return {
+    status: response.status,
+    contentType: response.headers.get("content-type") ?? "",
+    head: byteHead(bytes),
+    bytes,
+    location: response.headers.get("location") ?? "",
+    pdf: response.ok && isPdf(bytes),
+  };
+}
+
+/** A download host rejects the bearer token. The same host may still need it. */
+function followHeaders(fromUrl: string, location: string, token: string): HeadersInit {
+  const next = new URL(location, fromUrl);
+  const headers: Record<string, string> = { accept: "application/pdf" };
+  if (next.host === new URL(fromUrl).host) headers.authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function exportFromDrive(fetchImpl: typeof fetch, url: string, token: string): Promise<Attempt> {
+  const first = await attempt(fetchImpl, url, { authorization: `Bearer ${token}`, accept: "application/pdf" }, "manual");
+  if (first.pdf) return first;
+  if (first.status >= 300 && first.status < 400 && first.location) {
+    const next = new URL(first.location, url).toString();
+    const followed = await attempt(fetchImpl, next, followHeaders(url, first.location, token), "follow");
+    if (!followed.pdf) logExport("drive", followed);
+    return followed;
+  }
+  logExport("drive", first);
+  return first;
+}
+
+type DocElement = {
+  paragraph?: { elements?: { textRun?: { content?: unknown } }[]; paragraphStyle?: { namedStyleType?: unknown } };
+  table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] };
+};
+
+function runText(paragraph: DocElement["paragraph"]): string {
+  return (paragraph?.elements ?? [])
+    .map((element) => (typeof element.textRun?.content === "string" ? element.textRun.content : ""))
+    .join("")
+    .replace(/\n+$/g, "")
+    .trim();
+}
+
+function walkDocElements(elements: unknown[] | undefined, lines: string[]): void {
+  if (!Array.isArray(elements)) return;
+  for (const element of elements) {
+    if (!element || typeof element !== "object") continue;
+    const row = element as DocElement;
+    const text = runText(row.paragraph);
+    if (text) lines.push(text);
+    for (const tableRow of row.table?.tableRows ?? []) {
+      for (const cell of tableRow.tableCells ?? []) walkDocElements(cell.content, lines);
+    }
+    if (lines.length >= 500) return;
+  }
+}
+
+/** Paragraphs in document order, including table cells. Drive files are not read. */
+export function quoteDocumentLines(doc: unknown): string[] {
+  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
+  const lines: string[] = [];
+  walkDocElements(body?.content, lines);
+  return lines;
+}
+
+function winAnsi(value: string): string {
+  return value.replace(/[^\n\r\t\x20-\x7e\u00a0-\u00ff]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function wrapLine(text: string, font: PDFFont, size: number, width: number): string[] {
+  const words = text.split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(next, size) <= width) {
+      current = next;
+      continue;
+    }
+    if (current) lines.push(current);
+    current = word;
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [""];
+}
+
+/** A PDF of the quote text. Nothing is written back to Drive. */
+export async function renderQuotePdf(lines: readonly string[]): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const size = 11;
+  const margin = 48;
+  const width = 595.28 - margin * 2;
+  let page = doc.addPage([595.28, 841.89]);
+  let y = 800;
+  const draw = (text: string) => {
+    if (y < margin + 16) {
+      page = doc.addPage([595.28, 841.89]);
+      y = 800;
+    }
+    page.drawText(text, { x: margin, y, size, font, color: rgb(0.06, 0.09, 0.16) });
+    y -= 16;
+  };
+  const visible = lines.map(winAnsi).filter(Boolean);
+  for (const line of (visible.length > 0 ? visible : ["Quote"]).slice(0, 500)) {
+    for (const row of wrapLine(line, font, size, width)) draw(row.slice(0, 400));
+  }
+  return doc.save();
+}
+
+/**
+ * Read-only PDF. Drive export is used when it returns a PDF.
+ * A 403 on Make's file falls back to the Docs document, which the documents scope can read,
+ * and the PDF is rendered here. Make's file, folder, and template are not changed.
+ */
+export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<Uint8Array> {
+  const drive = await exportFromDrive(fetchImpl, quotePdfUrl(docId), token);
+  if (drive.pdf) return drive.bytes;
+  const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
+  if (!read.bytes.length || read.status !== 200) {
+    logExport("docs", read);
     throw new Error("The quote PDF could not be exported.");
   }
-  return bytes;
-}
-
-/** Drive export often answers 307. The next host rejects the bearer token, so it is left off. */
-export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<Uint8Array> {
-  const response = await fetchImpl(quotePdfUrl(docId), {
-    method: "GET",
-    headers: { authorization: `Bearer ${token}`, accept: "application/pdf" },
-    redirect: "manual",
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (response.status >= 300 && response.status < 400) {
-    const location = response.headers.get("location");
-    if (!location) throw new Error("The quote PDF could not be exported.");
-    const next = new URL(location, response.url || quotePdfUrl(docId)).toString();
-    return pdfBytes(await fetchImpl(next, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(20_000) }));
+  let doc: unknown;
+  try {
+    doc = JSON.parse(new TextDecoder().decode(read.bytes));
+  } catch {
+    logExport("docs", read);
+    throw new Error("The quote PDF could not be exported.");
   }
-  return pdfBytes(response);
+  const lines = quoteDocumentLines(doc);
+  const pdf = await renderQuotePdf(lines);
+  console.error("quote pdf render", read.status, lines.length, pdf.byteLength);
+  return pdf;
 }

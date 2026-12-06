@@ -175,7 +175,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         brief,
       });
       const chosen = pricing === "two" ? optionA : totalEx;
-      const preview = await postJobs<{ text: string; subject: string; sent: boolean; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string }>("/jobs/api/quote", {
+      const preview = await postJobs<{ text: string; subject: string; sent: boolean; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string; threadId?: string }>("/jobs/api/quote", {
         mode: "quotePreview",
         business,
         jobId,
@@ -191,6 +191,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         optionB: pricing === "two" ? optionB : "",
       });
       setAmount(chosen);
+      if (preview.threadId) setThreadId(preview.threadId);
       setScope(result.quote.scope);
       setLines(result.quote.lines);
       setSubject(preview.subject);
@@ -230,7 +231,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         pricing,
         sections: { ...sections, notes: notesWithPrice(sections.notes, priceLine) },
       });
-      const preview = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string }>("/jobs/api/quote", {
+      const preview = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string; amountLabel?: string; comment?: string; to?: string; reply?: string; attachment?: string; threadId?: string }>("/jobs/api/quote", {
         mode: "quotePreview",
         business,
         jobId,
@@ -245,6 +246,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         optionB: pricing === "two" ? optionB : "",
       });
       setAmount(chosen);
+      if (preview.threadId) setThreadId(preview.threadId);
       setQuoteId(result.quoteId ?? "");
       setDocUrl(result.docUrl);
       setDocId(result.docId ?? "");
@@ -260,6 +262,26 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       setOffer("formal");
       setMessage("Nothing is sent until you press Send.");
       setStep("review");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function checkPdf() {
+    setBusy("Checking the PDF");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string; sent: boolean }>("/jobs/api/quote", {
+        mode: "quotePdfCheck",
+        business,
+        jobId,
+        title,
+        address,
+        docId,
+      });
+      setMessage(result.message);
     } catch (reason) {
       fail(reason);
     } finally {
@@ -421,6 +443,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">Subject: {subject}</p>
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
+          {offer === "formal" && docId && /^TEST\b/i.test(`${title} ${address}`) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
           <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Nothing is sent until you press Send."}</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
