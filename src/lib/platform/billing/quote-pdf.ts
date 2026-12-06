@@ -1,3 +1,5 @@
+import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
+
 export async function quoteDriveToken(fetchImpl: typeof fetch = fetch): Promise<string> {
   const body = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID?.trim() ?? "",
@@ -20,16 +22,15 @@ export async function quoteDriveToken(fetchImpl: typeof fetch = fetch): Promise<
   return json.access_token;
 }
 
-/** Drive files.export. Fails with 403 when the token is drive.file and Make created the doc. */
+/** Drive files.export. A drive.file token cannot read a document Make created. */
 export function quotePdfUrl(docId: string): string {
   const id = docId.trim();
   const params = new URLSearchParams({ mimeType: "application/pdf", supportsAllDrives: "true" });
   return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?${params}`;
 }
 
-/** Docs export. The documents scope can read a doc Drive will not export. */
-export function quoteDocsPdfUrl(docId: string): string {
-  return `https://docs.google.com/document/d/${encodeURIComponent(docId.trim())}/export?format=pdf`;
+export function quoteDocumentUrl(docId: string): string {
+  return `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId.trim())}`;
 }
 
 type Attempt = {
@@ -74,24 +75,121 @@ function followHeaders(fromUrl: string, location: string, token: string): Header
   return headers;
 }
 
-async function exportFrom(fetchImpl: typeof fetch, url: string, token: string, via: string): Promise<Attempt> {
+async function exportFromDrive(fetchImpl: typeof fetch, url: string, token: string): Promise<Attempt> {
   const first = await attempt(fetchImpl, url, { authorization: `Bearer ${token}`, accept: "application/pdf" }, "manual");
   if (first.pdf) return first;
   if (first.status >= 300 && first.status < 400 && first.location) {
     const next = new URL(first.location, url).toString();
     const followed = await attempt(fetchImpl, next, followHeaders(url, first.location, token), "follow");
-    if (!followed.pdf) logExport(via, followed);
+    if (!followed.pdf) logExport("drive", followed);
     return followed;
   }
-  logExport(via, first);
+  logExport("drive", first);
   return first;
 }
 
-/** Read-only PDF. Drive first, then the Docs export when Drive refuses the file. */
+type DocElement = {
+  paragraph?: { elements?: { textRun?: { content?: unknown } }[]; paragraphStyle?: { namedStyleType?: unknown } };
+  table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] };
+};
+
+function runText(paragraph: DocElement["paragraph"]): string {
+  return (paragraph?.elements ?? [])
+    .map((element) => (typeof element.textRun?.content === "string" ? element.textRun.content : ""))
+    .join("")
+    .replace(/\n+$/g, "")
+    .trim();
+}
+
+function walkDocElements(elements: unknown[] | undefined, lines: string[]): void {
+  if (!Array.isArray(elements)) return;
+  for (const element of elements) {
+    if (!element || typeof element !== "object") continue;
+    const row = element as DocElement;
+    const text = runText(row.paragraph);
+    if (text) lines.push(text);
+    for (const tableRow of row.table?.tableRows ?? []) {
+      for (const cell of tableRow.tableCells ?? []) walkDocElements(cell.content, lines);
+    }
+    if (lines.length >= 500) return;
+  }
+}
+
+/** Paragraphs in document order, including table cells. Drive files are not read. */
+export function quoteDocumentLines(doc: unknown): string[] {
+  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
+  const lines: string[] = [];
+  walkDocElements(body?.content, lines);
+  return lines;
+}
+
+function winAnsi(value: string): string {
+  return value.replace(/[^\n\r\t\x20-\x7e\u00a0-\u00ff]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function wrapLine(text: string, font: PDFFont, size: number, width: number): string[] {
+  const words = text.split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(next, size) <= width) {
+      current = next;
+      continue;
+    }
+    if (current) lines.push(current);
+    current = word;
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [""];
+}
+
+/** A PDF of the quote text. Nothing is written back to Drive. */
+export async function renderQuotePdf(lines: readonly string[]): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const size = 11;
+  const margin = 48;
+  const width = 595.28 - margin * 2;
+  let page = doc.addPage([595.28, 841.89]);
+  let y = 800;
+  const draw = (text: string) => {
+    if (y < margin + 16) {
+      page = doc.addPage([595.28, 841.89]);
+      y = 800;
+    }
+    page.drawText(text, { x: margin, y, size, font, color: rgb(0.06, 0.09, 0.16) });
+    y -= 16;
+  };
+  const visible = lines.map(winAnsi).filter(Boolean);
+  for (const line of (visible.length > 0 ? visible : ["Quote"]).slice(0, 500)) {
+    for (const row of wrapLine(line, font, size, width)) draw(row.slice(0, 400));
+  }
+  return doc.save();
+}
+
+/**
+ * Read-only PDF. Drive export is used when it returns a PDF.
+ * A 403 on Make's file falls back to the Docs document, which the documents scope can read,
+ * and the PDF is rendered here. Make's file, folder, and template are not changed.
+ */
 export async function exportQuotePdf(docId: string, fetchImpl: typeof fetch, token: string): Promise<Uint8Array> {
-  const drive = await exportFrom(fetchImpl, quotePdfUrl(docId), token, "drive");
+  const drive = await exportFromDrive(fetchImpl, quotePdfUrl(docId), token);
   if (drive.pdf) return drive.bytes;
-  const docs = await exportFrom(fetchImpl, quoteDocsPdfUrl(docId), token, "docs");
-  if (docs.pdf) return docs.bytes;
-  throw new Error("The quote PDF could not be exported.");
+  const read = await attempt(fetchImpl, quoteDocumentUrl(docId), { authorization: `Bearer ${token}` }, "manual");
+  if (!read.bytes.length || read.status !== 200) {
+    logExport("docs", read);
+    throw new Error("The quote PDF could not be exported.");
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(new TextDecoder().decode(read.bytes));
+  } catch {
+    logExport("docs", read);
+    throw new Error("The quote PDF could not be exported.");
+  }
+  const lines = quoteDocumentLines(doc);
+  const pdf = await renderQuotePdf(lines);
+  console.error("quote pdf render", read.status, lines.length, pdf.byteLength);
+  return pdf;
 }

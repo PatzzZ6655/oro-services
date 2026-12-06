@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { exportQuotePdf, quoteDocsPdfUrl, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
+import { exportQuotePdf, quoteDocumentLines, quoteDocumentUrl, quotePdfUrl } from "@/lib/platform/billing/quote-pdf";
 import {
   approvalPrompt,
   looksLikeApproval,
@@ -131,29 +131,48 @@ test("a formal quote PDF is a read-only export", async () => {
   assert.match(redirected[1] ?? "", /auth=false/);
 });
 
-test("a Drive 403 falls back to the Docs PDF export without sending the token to the download host", async () => {
+test("a Drive 403 is rendered from the Docs document and Make's file is not changed", async () => {
   const seen: string[] = [];
   const bytes = await exportQuotePdf("1XoW2c-doc", (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const auth = Boolean(new Headers(init?.headers).get("authorization"));
-    seen.push(`${url} auth=${auth}`);
-    if (url.includes("googleapis.com")) {
+    seen.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.includes("/export")) {
       return new Response(JSON.stringify({ error: { code: 403, message: "The user has not granted the app read access to the file." } }), {
         status: 403,
         headers: { "content-type": "application/json" },
       });
     }
-    if (url.startsWith("https://docs.google.com/")) {
-      return new Response(null, { status: 307, headers: { location: "https://download.example/quote.pdf" } });
-    }
-    return new Response(new Uint8Array([37, 80, 68, 70, 45]), { headers: { "content-type": "application/pdf" } });
+    return new Response(JSON.stringify({
+      body: {
+        content: [
+          { paragraph: { elements: [{ textRun: { content: "We will supply and install a kitchen mixer tap.\n" } }] } },
+          { table: { tableRows: [{ tableCells: [{ content: [{ paragraph: { elements: [{ textRun: { content: "Total: $165.00 including GST.\n" } }] } }] }] }] } },
+        ],
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch, "token");
-  assert.equal(bytes[0], 37);
-  assert.match(seen[0] ?? "", /googleapis.com/);
-  assert.equal(seen[1], `${quoteDocsPdfUrl("1XoW2c-doc")} auth=true`);
-  assert.match(seen[2] ?? "", /download.example/);
-  assert.match(seen[2] ?? "", /auth=false/);
-  assert.equal(seen.some((line) => /\/(upload|trash|permissions)/.test(line)), false);
+  assert.equal(bytes[0], 0x25);
+  assert.equal(bytes[1], 0x50);
+  assert.equal(bytes[2], 0x44);
+  assert.equal(bytes[3], 0x46);
+  assert.equal(seen[0], `GET ${quotePdfUrl("1XoW2c-doc")}`);
+  assert.equal(seen[1], `GET ${quoteDocumentUrl("1XoW2c-doc")}`);
+  assert.equal(seen.some((line) => line.includes("docs.google.com")), false);
+  assert.equal(seen.some((line) => /\/(upload|trash|permissions|move)/.test(line)), false);
+  assert.equal(seen.some((line) => line.startsWith("POST") || line.startsWith("PATCH") || line.startsWith("PUT")), false);
+});
+
+test("quote text keeps paragraph order and table cells", () => {
+  const lines = quoteDocumentLines({
+    body: {
+      content: [
+        { paragraph: { elements: [{ textRun: { content: "Kitchen mixer tap.\n" } }] } },
+        { paragraph: { elements: [{ textRun: { content: "\n" } }] } },
+        { table: { tableRows: [{ tableCells: [{ content: [{ paragraph: { elements: [{ textRun: { content: "Total: $165.00 including GST." } }] } }] }] }] } },
+      ],
+    },
+  });
+  assert.deepEqual(lines, ["Kitchen mixer tap.", "Total: $165.00 including GST."]);
 });
 
 test("a job with a PM thread previews as a reply, and a job without one is a new email", () => {
