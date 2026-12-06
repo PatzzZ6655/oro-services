@@ -4,7 +4,7 @@ import test from "node:test";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksQuoteBody, bricksSendTarget, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { quoteTestRecipient } from "@/lib/platform/billing/quote-mail";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, undoBricksAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { testBranchId } from "@/lib/platform/automations/types";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -170,6 +170,26 @@ test("a QUOTE ACCEPTED email accepts the latest quote and Undo removes only that
     branchId: testBranchId,
   });
   assert.equal(again.reason, "undone");
+  const manual: { action: string; detail: string }[] = [{ action: "accepted", detail: JSON.stringify({ source: "manual" }) }, { action: "accepted", detail: JSON.stringify({ source: "bricks-agent", emailId: "mail-9" }) }];
+  const manualQuery = (async (text: string) => {
+    if (text.includes("SELECT id::text AS id FROM platform.billing_docs")) return [{ id: "doc-1" }] as never[];
+    if (text.includes("<> 'bricks-agent'")) {
+      const kept = manual.filter((event) => event.detail.includes("bricks-agent"));
+      manual.splice(0, manual.length, ...kept);
+      return [] as never[];
+    }
+    return [] as never[];
+  }) as Query;
+  const removed = await undoManualAcceptance({
+    env: { PLATFORM_BILLING_SHADOW: "1" },
+    job: { address: "TEST 1 Test Street" },
+    jobId: "job-1",
+    query: manualQuery,
+    branchId: testBranchId,
+  });
+  assert.equal(removed.undone, true);
+  assert.equal(manual.length, 1);
+  assert.match(manual[0]?.detail ?? "", /bricks-agent/);
   const migrate = readFileSync(new URL("../src/lib/platform/parallel/migrate.ts", import.meta.url), "utf8");
   assert.equal(migrate.includes("026_platform_billing_agency"), false);
 });

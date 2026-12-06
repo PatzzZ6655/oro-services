@@ -35,7 +35,7 @@ import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, rep
 import { exportQuotePdf, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, openBillingQuery, quoteAcceptance, saveBricksJob, saveEmailQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -393,6 +393,13 @@ export async function POST(request: Request) {
     return jobsJson({ ok: true, mode: "quoteEmails", emails: storedEmails({ description: typeof input.description === "string" ? input.description : "", sent }) });
   }
 
+  if (input.mode === "quoteUndo") {
+    if (!isBillingTestJob(shadowJob)) return jobsJson({ ok: false, error: "test_only", message: "Only a TEST job can change a quote. Nothing was sent.", sent: false }, 403);
+    const opened = await openBillingQuery();
+    const result = await undoManualAcceptance({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+    return jobsJson({ ok: result.undone, mode: "quoteUndo", ...result, sent: false });
+  }
+
   if (input.mode === "quoteEmail" || input.mode === "quoteImport" || input.mode === "quoteImportSave" || input.mode === "quoteAccept" || input.mode === "quoteCheck") {
     if (!isBillingTestJob(shadowJob)) return jobsJson({ ok: false, error: "test_only", message: "Email quote is only for a TEST job. Nothing was sent.", sent: false }, 403);
     try {
@@ -404,7 +411,7 @@ export async function POST(request: Request) {
       }
       if (input.mode === "quoteAccept") {
         const opened = await openBillingQuery();
-        const result = await acceptQuote({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "" });
+        const result = await acceptQuote({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "", detail: { source: "manual" } });
         return jobsJson({ ok: result.accepted, mode: "quoteAccept", ...result, sent: false });
       }
       const emailBody = typeof input.email === "string" ? input.email : "";

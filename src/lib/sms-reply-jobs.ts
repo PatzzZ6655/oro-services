@@ -438,14 +438,14 @@ export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status
   }
 }
 
-export async function listSmsJobs(fetchImpl?: FetchLike): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
+export async function listSmsJobs(fetchImpl?: FetchLike, includeTest = false): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
   const call = fetchImpl ?? globalThis.fetch;
   try {
     const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call), queryBrandJobs("emporo", token, call)]);
     if (!emoro || !emporo) return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
-    const jobs = keepActiveSmsJobs([...emoro, ...emporo], false).sort(compareSmsJobs);
+    const jobs = keepActiveSmsJobs([...emoro, ...emporo], includeTest).sort(compareSmsJobs);
     return { status: 200, body: { ok: true, jobs } };
   } catch (error) {
     const name = error instanceof Error ? error.name : "Error";

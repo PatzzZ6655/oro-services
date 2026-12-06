@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { smsJobSearchAfter } from "@/lib/sms-job-statuses";
+import { isSmsTestJob, smsJobSearchAfter } from "@/lib/sms-job-statuses";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
@@ -108,6 +108,7 @@ type Departed = {
   business: SmsReplyBrand;
   title: string;
   departedAt: string;
+  testJob: boolean;
 };
 
 export function SmsReplyForm({
@@ -286,9 +287,10 @@ export function SmsReplyForm({
         return;
       }
       const company: SmsReplyBrand = body.business === "emporo" || job.business === "emporo" ? "emporo" : "emoro";
+      const testDepart = isSmsTestJob(job.title) || isSmsTestJob(job.address);
       const contact = body.contacts?.find((item) => item.phone) ?? body.contacts?.[0];
-      const name = contact?.name || body.tenant || "";
-      const number = contact?.phone || "";
+      const name = testDepart ? "" : contact?.name || body.tenant || "";
+      const number = testDepart ? "" : contact?.phone || "";
       if (name) setCustomerName(name);
       if (number) setMobile(number);
       saveVisit({
@@ -311,6 +313,7 @@ export function SmsReplyForm({
         business: company,
         title: job.title,
         departedAt: body.departedAt || "",
+        testJob: testDepart,
       });
     } catch {
       setJobsNote("The departure was not recorded.");
@@ -392,6 +395,13 @@ export function SmsReplyForm({
     } else {
       fields.current.address = job.address;
       fields.current.brand = job.business;
+    }
+    if (isSmsTestJob(job.title) || isSmsTestJob(job.address)) {
+      setMobile("");
+      setCustomerName("");
+      setContacts([]);
+      setJobsNote("TEST job. Departure can be recorded here. No text will be sent.");
+      return;
     }
     try {
       const response = await fetch("/internal/api/sms-reply/jobs", {
@@ -911,18 +921,24 @@ export function SmsReplyForm({
                 ))}
               </div>
             ) : null}
-            {departText ? <p className="whitespace-pre-wrap rounded-xl bg-slate-100 px-3 py-3 text-base text-slate-900">{departText}</p> : null}
-            {departHref ? (
-              <a href={departHref} className="flex min-h-14 items-center justify-center rounded-xl bg-brand-navy px-4 text-lg font-semibold text-white">
-                Open in Messages
-              </a>
+            {departed.testJob ? (
+              <p className="text-base font-semibold text-slate-900">Departure recorded. No text was sent.</p>
             ) : (
-              <p className="text-sm text-slate-600">Add the tenant mobile, then open Messages.</p>
+              <>
+                {departText ? <p className="whitespace-pre-wrap rounded-xl bg-slate-100 px-3 py-3 text-base text-slate-900">{departText}</p> : null}
+                {departHref ? (
+                  <a href={departHref} className="flex min-h-14 items-center justify-center rounded-xl bg-brand-navy px-4 text-lg font-semibold text-white">
+                    Open in Messages
+                  </a>
+                ) : (
+                  <p className="text-sm text-slate-600">Add the tenant mobile, then open Messages.</p>
+                )}
+                <p className="text-sm text-slate-600">Nothing is sent from here. Check the name and address, then confirm it in Messages.</p>
+              </>
             )}
-            <p className="text-sm text-slate-600">Nothing is sent from here. Check the name and address, then confirm it in Messages.</p>
           </section>
         ) : null}
-        {selectedJob ? (
+        {selectedJob && !(isSmsTestJob(selectedJob.title) || isSmsTestJob(selectedJob.address)) ? (
           <div className="mt-3 flex flex-col gap-2">
             <button type="button" className="flex min-h-14 items-center justify-center rounded-xl border border-black px-4 text-lg font-semibold" onClick={() => void chaseAction(selectedJob, "next")}>
               还没回

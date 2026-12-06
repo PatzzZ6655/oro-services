@@ -77,7 +77,7 @@ export async function POST(request: Request): Promise<Response> {
     return json({ ok: true, address: facts.address, phone: facts.phone, name: facts.name, matchedBy, matches, jobs: listed.body.jobs });
   }
   if (!jobId) {
-    const listed = await listSmsJobs();
+    const listed = await listSmsJobs(undefined, true);
     if (!listed.body.ok) return json({ ok: false, message: listed.body.message }, listed.status);
     return json({ ok: true, jobs: listed.body.jobs });
   }

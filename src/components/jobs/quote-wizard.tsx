@@ -7,7 +7,7 @@ import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
-import { amountsReady, notesWithPrice, type QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 
 type Heard = {
@@ -59,6 +59,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [docId, setDocId] = useState("");
   const [quoteId, setQuoteId] = useState("");
   const [message, setMessage] = useState("");
+  const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [errorLink, setErrorLink] = useState("");
@@ -289,6 +290,34 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }
   }
 
+  async function markAccepted() {
+    setBusy("Saving");
+    setError("");
+    try {
+      await postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId, title, address });
+      setAccepted(true);
+      setMessage("Quote marked accepted.");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function undoAccepted() {
+    setBusy("Saving");
+    setError("");
+    try {
+      await postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId, title, address });
+      setAccepted(false);
+      setMessage("Acceptance removed.");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function sendReview() {
     setBusy("Sending");
     setError("");
@@ -443,7 +472,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">Subject: {subject}</p>
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
-          {offer === "formal" && docId && /^TEST\b/i.test(`${title} ${address}`) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
+          {offer === "formal" && docId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
           <p className="text-base">{bricks ? "Bricks + Agent format. Send still goes only to the test inbox, not to Bricks + Agent." : "Read it first. Nothing is sent until you press Send."}</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
@@ -462,6 +491,14 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Open doc</JobsLink> : null}
+          {offer === "formal" && docId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void checkPdf()}>Check the PDF</JobsButton> : null}
+          {showsQuotePdfCheck(title, address) ? (
+            accepted ? (
+              <JobsButton type="button" variant="outline" onClick={() => void undoAccepted()}>Undo</JobsButton>
+            ) : (
+              <JobsButton type="button" onClick={() => void markAccepted()}>Mark accepted</JobsButton>
+            )
+          ) : null}
         </div>
       ) : null}
     </Screen>

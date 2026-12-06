@@ -4,7 +4,7 @@ import { filterJobSearch } from "@/lib/jobs-app/job-search";
 import { photoFactsFromBook, photoNotesText } from "@/lib/jobs-app/photo-facts";
 import { addPhotoIssue, attachPhotoFile, emptyPhotoBook } from "@/lib/jobs-app/photo-book";
 import { draftQuoteSections } from "@/lib/jobs-app/draft-ai";
-import { amountsReady, beforePhotoNotes, customerFacingBrief, notesWithPrice } from "@/lib/platform/billing/quote-flow";
+import { amountsReady, beforePhotoNotes, customerFacingBrief, notesWithPrice, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { quoteReply } from "@/lib/platform/billing/quote-mail";
 import type { PhotoFact } from "@/lib/jobs-app/photo-facts";
 
@@ -24,6 +24,12 @@ test("internal test instructions are left out of the customer draft", () => {
   const brief = customerFacingBrief("Kitchen mixer tap\nTEST job for Lumi AI draft trial - do not contact anyone");
   assert.equal(brief, "Kitchen mixer tap");
   assert.equal(customerFacingBrief("Do not contact the tenant").includes("contact"), false);
+});
+
+test("Check the PDF shows when the address is a TEST job even if the title is not", () => {
+  assert.equal(showsQuotePdfCheck("Bathroom Vanity Tap", "TEST 1 Test Street, Testville"), true);
+  assert.equal(showsQuotePdfCheck("TEST kitchen", "1 Smith St"), true);
+  assert.equal(showsQuotePdfCheck("Hot water", "9 Hill Court"), false);
 });
 
 test("send stays blocked until the price is filled", () => {
