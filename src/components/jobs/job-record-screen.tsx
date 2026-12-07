@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -64,6 +65,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [quoteCount, setQuoteCount] = useState(0);
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
@@ -153,6 +155,30 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   if (!job && !error) return <Screen title="Job"><Spinner label="Opening" /></Screen>;
   if (!job) return <Screen title="Job" back={<BackLink href="/jobs" />}><ErrorBanner message={error || "That job could not be read."} /></Screen>;
+
+  const testInvoice = isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
+  if (invoiceOpen && testInvoice) {
+    return (
+      <InvoiceWizard
+        business={business}
+        jobId={id}
+        clientName={job.customer || job.title}
+        address={job.address || job.title}
+        onBack={() => setInvoiceOpen(false)}
+        onDone={() => {
+          setInvoiceOpen(false);
+          void postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
+            mode: "invoiceList",
+            business,
+            jobId: id,
+            title: job.title,
+            address: job.address,
+            phones: job.contacts.map((contact) => contact.phone),
+          }).then((listed) => setInvoices(listed.invoices ?? [])).catch(() => undefined);
+        }}
+      />
+    );
+  }
 
   const loaded = job;
   function sendQuoteUpdate(quote: ListedQuote) {
@@ -260,6 +286,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Invoices</h2>
           {invoices.length === 0 ? <p className="text-sm">No invoice yet. Create Tax Invoice copies the General template for this TEST job.</p> : null}
+          <JobsButton type="button" onClick={() => setInvoiceOpen(true)}>Create Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}</p>
