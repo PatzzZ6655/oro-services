@@ -1,6 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
+import { mapStatus } from "@/lib/job-status/map";
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
 
@@ -74,6 +75,9 @@ export type ListedInvoice = {
   dueDate: string;
   sent: boolean;
   sentAt: string;
+  paidAt: string;
+  invoiceType: string;
+  pdfId: string;
 };
 
 function textOf(value: unknown): string {
@@ -104,6 +108,9 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       dueDate: due,
       sent: invoiceSentSeen(row.sent),
       sentAt: row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "",
+      paidAt: textOf(sections.paidAt),
+      invoiceType: textOf(sections.invoiceType),
+      pdfId: textOf(sections.pdfId),
     };
   });
 }
@@ -193,6 +200,83 @@ export async function invoiceSendState(input: { query: Query; jobId: string; num
   const row = found[0];
   if (!row?.id) return null;
   return { id: row.id, sent: invoiceSentSeen(row.sent) };
+}
+
+export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string } | null> {
+  const found = await input.query<{ id: string; sent: boolean; sections: unknown }>(
+    `SELECT d.id::text AS id, d.sections, EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+     FROM platform.billing_docs d
+     WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'invoice' AND ($2 = '' OR d.number = $2 OR d.note = $2)
+     ORDER BY d.created_at DESC LIMIT 1`,
+    [input.jobId, input.number.trim()],
+  );
+  const row = found[0];
+  if (!row?.id) return null;
+  const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
+  return {
+    id: row.id,
+    sent: invoiceSentSeen(row.sent),
+    paidAt: textOf(sections.paidAt),
+    pdfId: textOf(sections.pdfId),
+    invoiceType: textOf(sections.invoiceType),
+  };
+}
+
+/** Records Paid on the test invoice. Notion is not written. */
+export async function saveInvoicePaid(input: { query: Query; id: string; paidAt: string; changedJob: boolean; previousStatus: string }): Promise<void> {
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [input.id, JSON.stringify({ paidAt: input.paidAt, paid: true })],
+  );
+  await input.query(
+    `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'paid', $2::jsonb)`,
+    [input.id, JSON.stringify({ paidAt: input.paidAt, changedJob: input.changedJob, previousStatus: input.previousStatus })],
+  );
+}
+
+export async function lastPaidDetail(input: { query: Query; id: string }): Promise<{ changedJob: boolean; previousStatus: string }> {
+  const rows = await input.query<{ detail: unknown }>(
+    `SELECT detail FROM platform.billing_events WHERE doc_id = $1::uuid AND action = 'paid' ORDER BY at DESC LIMIT 1`,
+    [input.id],
+  );
+  const detail = rows[0]?.detail && typeof rows[0].detail === "object" ? rows[0].detail as Record<string, unknown> : {};
+  return { changedJob: detail.changedJob === true, previousStatus: textOf(detail.previousStatus) };
+}
+
+/** Clears Paid and leaves the sent event in place. Notion is not written. */
+export async function clearInvoicePaid(input: { query: Query; id: string }): Promise<void> {
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [input.id, JSON.stringify({ paidAt: "", paid: false })],
+  );
+  await input.query(
+    `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'unpaid', '{}'::jsonb)`,
+    [input.id],
+  );
+}
+
+/** Sets the platform job status. Notion is not written. */
+export async function setPlatformJobStatus(input: { query: Query; jobId: string; business: string; title: string; status: string }): Promise<string> {
+  const previous = await input.query<{ status: string | null }>(
+    `SELECT status FROM platform.jobs WHERE replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+    [input.jobId],
+  );
+  const before = previous[0]?.status ?? "";
+  const mapped = mapStatus(input.status);
+  const label = mapped?.label ?? input.status;
+  const main = mapped?.main ?? "";
+  const updated = await input.query<{ notion_id: string }>(
+    `UPDATE platform.jobs SET status = $2, status_raw = $2, status_main = $3 WHERE replace(notion_id, '-', '') = replace($1, '-', '') RETURNING notion_id`,
+    [input.jobId, label, main || label],
+  );
+  if (updated.length > 0 || !mapped) return before;
+  await input.query(
+    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, status_raw, status_main)
+     VALUES ($1, $2, $3, $4, 'has_contact', $4, $5)
+     ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, status_raw = EXCLUDED.status_raw, status_main = EXCLUDED.status_main`,
+    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job", mapped.label, mapped.main],
+  );
+  return before;
 }
 
 /** Records Sent after the test inbox accepted the email. Notion is not written. */
