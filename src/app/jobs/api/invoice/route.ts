@@ -17,7 +17,7 @@ import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceLive, invoiceModuleOpen } from "@/lib/platform/test-job";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
-import { claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, refreshInvoiceRecord, saveInvoicePaid, saveInvoiceReminder, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
+import { claimInvoiceReminder, claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, recordInvoiceReminder, refreshInvoiceRecord, releaseInvoiceReminder, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { sendGmailMessage } from "@/lib/gmail";
@@ -224,7 +224,7 @@ export async function POST(request: Request) {
       const row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
       if (!row) return jobsJson({ ok: false, mode, sent: false, message: "The invoice record could not be read. Nothing was sent." }, 404);
       const today = melbourneIssueDate(new Date());
-      if (!reminderIsDue({ type: row.invoiceType, dueDate: row.dueDate, today, sent: row.sent, paid: Boolean(row.paidAt), reminded: Boolean(row.reminderSentAt) })) {
+      if (!reminderIsDue({ type: row.invoiceType, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: Boolean(row.paidAt), reminded: Boolean(row.reminderSentAt) })) {
         return jobsJson({ ok: false, mode, sent: false, message: "A reminder is not due. Nothing was sent." }, 400);
       }
       const loaded = await loadJob(business, jobId).catch(() => null);
@@ -232,10 +232,15 @@ export async function POST(request: Request) {
       const who = reminderSendTarget({ testJob, live: invoiceLive(), business, pmEmail });
       if ("blocked" in who) return jobsJson({ ok: false, mode, sent: false, message: who.blocked }, 403);
       if (testJob && (who.to !== "zhuyubskl@gmail.com" || who.cc !== "")) return jobsJson({ ok: false, mode, sent: false, message: "Nothing was sent." }, 403);
+      const claimed = await claimInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => false);
+      if (!claimed) return jobsJson({ ok: false, mode, sent: false, message: "This invoice was already reminded. Nothing was sent." }, 409);
       const mail = reminderEmail({ business, number, address });
       const sent = await sendGmailMessage({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text });
-      if (!sent) return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
-      await saveInvoiceReminder({ query: opened.query, id: row.id, sentAt: today });
+      if (!sent) {
+        await releaseInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => undefined);
+        return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
+      }
+      await recordInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => undefined);
       await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Overdued" }).catch(() => "");
       const message = testJob ? "Sent to the test inbox only. The property manager was not emailed." : `Sent to ${who.to}.`;
       return jobsJson({ ok: true, mode, sent: true, message, sentAt: today });
