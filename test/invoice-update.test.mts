@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { invoiceLeavePrompt } from "@/lib/jobs-app/invoice";
+import { invoiceLeavePrompt, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { invoiceDueDate, invoiceFiguresFromText, invoiceUpdateAllowed, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
 import { quotePdfFileName, recentInvoiceFolder, recentQuoteFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import type { Query } from "@/lib/jobs/queries";
 
 const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+
+test("the job page waits for the invoice list before saying none exist", () => {
+  assert.equal(listPlaceholder(false, 0), "loading");
+  assert.equal(listPlaceholder(true, 0), "empty");
+  assert.equal(listPlaceholder(true, 2), "ready");
+});
 
 test("a created invoice does not warn when the page closes", () => {
   assert.equal(invoiceLeavePrompt({ step: "ready", docUrl: "https://docs.google.com/document/d/abc", dictation: "note", primaryObjective: "done" }), false);
@@ -125,6 +131,8 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   assert.equal(invoices.includes(">Doc</a>"), true);
   assert.equal(invoices.includes("setInvoiceOpen(true)"), true);
   assert.equal(screen.includes("fresh"), true);
+  assert.equal(screen.includes("Loading invoices"), true);
+  assert.equal(screen.includes("mode: \"quoteList\""), true);
   assert.equal(screen.includes("visibilitychange"), true);
   assert.equal(screen.includes("refreshInvoices"), true);
   const template = readFileSync(new URL("../src/lib/platform/drive/invoice-template.ts", import.meta.url), "utf8");

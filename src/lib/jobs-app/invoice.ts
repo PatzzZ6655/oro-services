@@ -14,6 +14,12 @@ export type AmountLayout = (typeof amountLayouts)[number];
 
 export type InvoiceTask = { label: string; text: string };
 
+/** Empty copy waits until the list request has finished. */
+export function listPlaceholder(loaded: boolean, count: number): "loading" | "empty" | "ready" {
+  if (!loaded) return "loading";
+  return count === 0 ? "empty" : "ready";
+}
+
 /** A created invoice should not warn when the page is closed. */
 export function invoiceLeavePrompt(input: { step: string; docUrl: string; dictation: string; primaryObjective: string }): boolean {
   if (input.step === "ready" || input.docUrl.trim() !== "") return false;
