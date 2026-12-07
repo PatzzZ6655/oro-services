@@ -36,19 +36,31 @@ export function actionLabel(action: BookingAction): string {
   return "Cancel booking";
 }
 
+const openForTime = new Set<MainStatus>(["new", "contacting", "quoting", "in_progress"]);
+
+/** No visit time yet, and the job is still being arranged or done. Closed and invoicing jobs stay off this list. */
+export function awaitingTime(job: { status: string; scheduled: string }): boolean {
+  if (job.scheduled.trim() || job.status.trim() === "Draft") return false;
+  if (needsBooking(job.status)) return true;
+  const mapped = mapStatus(job.status);
+  return Boolean(mapped && openForTime.has(mapped.main));
+}
+
 /** Jobs that need a time first, then booked jobs by the next visit. Search matches address or tenant. */
 export function orderScheduleJobs(jobs: readonly ScheduleJob[], query = ""): ScheduleJob[] {
   const needle = query.trim().toLowerCase();
   const rows = jobs.filter((job) => {
-    if (!needle) return needsBooking(job.status) || Boolean(job.scheduled.trim());
-    return [job.address, job.tenant, job.title, job.status].join(" ").toLowerCase().includes(needle);
+    const listed = awaitingTime(job) || Boolean(job.scheduled.trim());
+    if (!needle) return listed;
+    const hay = [job.address, job.tenant, job.title, job.status].join(" ").toLowerCase();
+    return listed && hay.includes(needle);
   });
   return [...rows].sort((left, right) => {
     const leftHot = left.emergency ? 0 : 1;
     const rightHot = right.emergency ? 0 : 1;
     if (leftHot !== rightHot) return leftHot - rightHot;
-    const leftNeed = needsBooking(left.status) ? 0 : 1;
-    const rightNeed = needsBooking(right.status) ? 0 : 1;
+    const leftNeed = awaitingTime(left) ? 0 : 1;
+    const rightNeed = awaitingTime(right) ? 0 : 1;
     if (leftNeed !== rightNeed) return leftNeed - rightNeed;
     if (leftNeed === 1 || rightNeed === 1) {
       const byTime = left.scheduled.localeCompare(right.scheduled);

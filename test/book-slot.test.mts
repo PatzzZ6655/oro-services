@@ -37,9 +37,11 @@ test("schedule lists jobs that need a time before booked visits", () => {
     { id: "t", business: "emoro", address: "3 Reach St", tenant: "Ned", title: "", status: "Time Confirming", scheduled: "" },
     { id: "c", business: "emporo", address: "1 Need St", tenant: "Pat", title: "", status: "Contacting Tenant 1", scheduled: "" },
     { id: "k", business: "emoro", address: "Key St", tenant: "Lee", title: "", status: "In Progress (Collect Key)", scheduled: "" },
+    { id: "n", business: "emoro", address: "Unit 2/55 Thea Gr", tenant: "Awais", title: "", status: "New Work Order", scheduled: "" },
     { id: "z", business: "emoro", address: "Done St", tenant: "Ann", title: "", status: "Complete", scheduled: "" },
   ]);
-  assert.deepEqual(jobs.map((job) => job.id), ["c", "t", "k", "a", "b"]);
+  assert.deepEqual(jobs.map((job) => job.id), ["c", "t", "k", "n", "a", "b"]);
+  assert.deepEqual(orderScheduleJobs(jobs, "thea").map((job) => job.id), ["n"]);
   assert.equal(needsBooking("Contacting Tenant (Waiting)"), true);
   assert.equal(needsBooking("Time Confirming"), true);
   assert.equal(needsBooking("Scheduled"), false);
