@@ -5,8 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
+import { InvoiceReminderReview } from "@/components/jobs/invoice-reminder";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
 import { invoiceCompleteTick, invoicePaidJobStatus, invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
+import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
+import { overdueLabel, reminderIsDue } from "@/lib/platform/billing/invoice-reminder";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
@@ -39,6 +42,7 @@ type ListedInvoice = {
   sentAt?: string;
   paidAt?: string;
   invoiceType?: string;
+  reminderSentAt?: string;
 };
 
 type ListedQuote = {
@@ -84,6 +88,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [payOn, setPayOn] = useState("");
   const [payComplete, setPayComplete] = useState(false);
   const [undoFor, setUndoFor] = useState("");
+  const [reminderFor, setReminderFor] = useState("");
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
@@ -218,6 +223,22 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   const testInvoice = isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
   const emailInvoice = emailFor ? invoices.find((invoice) => invoice.id === emailFor) : undefined;
+  const reminderInvoice = reminderFor ? invoices.find((invoice) => invoice.id === reminderFor) : undefined;
+  if (reminderInvoice && testInvoice && !invoiceOpen) {
+    return (
+      <InvoiceReminderReview
+        business={business}
+        jobId={id}
+        title={job.title}
+        address={job.address || job.title}
+        invoiceNumber={reminderInvoice.invoiceNumber}
+        pdfUrl={reminderInvoice.pdfUrl}
+        onSent={() => refreshInvoices(job)}
+        onBack={() => { setReminderFor(""); refreshInvoices(job); }}
+      />
+    );
+  }
+
   if (emailInvoice && testInvoice && !invoiceOpen) {
     const tenant = job.contacts.find((contact) => contact.role === "tenant")?.name || job.customer || job.title;
     return (
@@ -366,13 +387,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>New Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}</p>
+              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
               {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
               {invoice.pdfUrl ? <JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton> : null}
               {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? <JobsButton type="button" variant="outline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</JobsButton> : null}
+              {reminderIsDue({ type: invoice.invoiceType ?? "", dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt), reminded: Boolean(invoice.reminderSentAt) }) ? <JobsButton type="button" variant="outline" onClick={() => setReminderFor(invoice.id)}>Prepare reminder</JobsButton> : null}
               {payFor === invoice.id ? (
                 <div className="flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-base">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 rounded-xl border border-black px-3" /></label>

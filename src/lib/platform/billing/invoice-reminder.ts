@@ -1,0 +1,65 @@
+import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { companySignOff, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
+
+/** Make's Reminder Date is the issue date plus 45 days. A Final invoice is due 30 days after issue, so the reminder is 15 days after the due date. It is sent once, the day after that date. */
+export const reminderDaysAfterDue = 15;
+
+function parts(iso: string): [number, number, number] | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/** Whole Melbourne dates. Negative when today is still before the due date. */
+export function daysAfterDue(dueDate: string, today: string): number {
+  const due = parts(dueDate);
+  const now = parts(today);
+  if (!due || !now) return 0;
+  const start = Date.UTC(due[0], due[1] - 1, due[2]);
+  const end = Date.UTC(now[0], now[1] - 1, now[2]);
+  return Math.round((end - start) / 86_400_000);
+}
+
+/** Shown on a sent, unpaid invoice once the due date has passed. Paid invoices are not overdue. */
+export function overdueLabel(input: { dueDate: string; today: string; sent: boolean; paid: boolean }): string {
+  if (!input.sent || input.paid) return "";
+  const days = daysAfterDue(input.dueDate, input.today);
+  if (days < 1) return "";
+  return `Overdue ${days} ${days === 1 ? "day" : "days"}`;
+}
+
+/**
+ * Make searches only Status "Sent (Final Tax Invoice)", reminder send still off,
+ * and Reminder Date before today. Deposit, Stage, and General are not reminded.
+ */
+export function reminderIsDue(input: { type: string; dueDate: string; today: string; sent: boolean; paid: boolean; reminded: boolean }): boolean {
+  if (input.type !== "final" || !input.sent || input.paid || input.reminded) return false;
+  return daysAfterDue(input.dueDate, input.today) > reminderDaysAfterDue;
+}
+
+/** The live reminder text. Emoro says "Hi there,". Emporo says "Dear Team,". The unused Gmail draft is not used. */
+export function reminderEmail(input: { business: QuoteCompany; number: string; address: string }): { to: string; subject: string; text: string } {
+  const company = companySignOff(input.business);
+  const hello = input.business === "emporo" ? "Dear Team," : "Hi there,";
+  const place = input.address.replace(/\s+/g, " ").trim() || "the property";
+  const number = input.number.trim() || "the invoice";
+  const text = [
+    hello,
+    "This is a gentle reminder that the following invoice has now passed its due date and remains unpaid:",
+    "",
+    "Invoice ID:",
+    number,
+    "Address:",
+    place,
+    "",
+    "Could you please review this and arrange for payment at your earliest convenience? If you have any questions or need another copy of the invoice, just let us know.",
+    "",
+    "Kind regards,",
+    company,
+  ].join("\n");
+  return {
+    to: invoiceTestRecipient,
+    subject: `Invoice Payment Overdue ${number}_${place}_${company}`,
+    text,
+  };
+}

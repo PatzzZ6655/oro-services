@@ -78,6 +78,7 @@ export type ListedInvoice = {
   paidAt: string;
   invoiceType: string;
   pdfId: string;
+  reminderSentAt: string;
 };
 
 function textOf(value: unknown): string {
@@ -111,6 +112,7 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       paidAt: textOf(sections.paidAt),
       invoiceType: textOf(sections.invoiceType),
       pdfId: textOf(sections.pdfId),
+      reminderSentAt: textOf(sections.reminderSentAt),
     };
   });
 }
@@ -202,7 +204,7 @@ export async function invoiceSendState(input: { query: Query; jobId: string; num
   return { id: row.id, sent: invoiceSentSeen(row.sent) };
 }
 
-export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string } | null> {
+export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string; dueDate: string; reminderSentAt: string } | null> {
   const found = await input.query<{ id: string; sent: boolean; sections: unknown }>(
     `SELECT d.id::text AS id, d.sections, EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
      FROM platform.billing_docs d
@@ -219,7 +221,21 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
     paidAt: textOf(sections.paidAt),
     pdfId: textOf(sections.pdfId),
     invoiceType: textOf(sections.invoiceType),
+    dueDate: textOf(sections.dueDate),
+    reminderSentAt: textOf(sections.reminderSentAt),
   };
+}
+
+/** Records one reminder. A second call is refused by the route. Notion is not written. */
+export async function saveInvoiceReminder(input: { query: Query; id: string; sentAt: string }): Promise<void> {
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [input.id, JSON.stringify({ reminderSentAt: input.sentAt })],
+  );
+  await input.query(
+    `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'reminded', $2::jsonb)`,
+    [input.id, JSON.stringify({ sentAt: input.sentAt })],
+  );
 }
 
 /** Records Paid on the test invoice. Notion is not written. */

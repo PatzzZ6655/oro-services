@@ -64,6 +64,7 @@ type ContextBody = {
   photoNotes?: string;
   photoOptions?: string[];
   priorInvoices?: string[];
+  numberHint?: string;
 };
 
 type DraftBody = {
@@ -107,6 +108,7 @@ type Saved = {
   clientName: string;
   address: string;
   numberNote: string;
+  numberHint: string;
   existingWarning: string;
   dictation: string;
   photoOptions: { label: string; on: boolean }[];
@@ -149,6 +151,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     clientName,
     address,
     numberNote: "",
+    numberHint: "",
     existingWarning: "",
     dictation: "",
     photoOptions: [],
@@ -326,6 +329,7 @@ export function InvoiceWizard({
         clientName: context.customer?.name || form.clientName,
         address: context.property?.name || form.address,
         numberNote: context.numberNote,
+        numberHint: context.numberHint ?? "",
         existingWarning: existing,
         dictation: form.dictation || carried,
         photoOptions: form.photoOptions.length > 0 ? form.photoOptions : options,
@@ -598,6 +602,7 @@ export function InvoiceWizard({
             <input value={form.invoiceNumber} onChange={(event) => patch({ invoiceNumber: event.target.value })} className={fieldClass} />
           </label>
           {form.numberNote ? <p className="text-base">{form.numberNote}</p> : null}
+          {form.numberHint ? <p className="text-base">{form.numberHint}</p> : null}
           <p>
             <span className="text-sm text-neutral-600">Client</span>
             <span className="mt-1 block text-lg">{form.clientName}</span>
