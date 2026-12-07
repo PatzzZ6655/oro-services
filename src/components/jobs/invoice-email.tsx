@@ -1,12 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import {
   buildInvoiceEmail,
+  invoiceGalleryLine,
+  invoiceGalleryMissing,
   invoiceMailDate,
   invoiceMailDefaults,
+  invoiceSentLabel,
   invoiceTestRecipient,
   type InvoiceMailTicks,
   type InvoiceMailVariant,
@@ -22,8 +25,11 @@ export function InvoiceEmailReview({
   invoiceNumber,
   pdfUrl,
   greetingName,
+  alreadySent = false,
+  sentAt = "",
   prefill,
   onBack,
+  onSent,
 }: {
   business: QuoteCompany;
   jobId: string;
@@ -33,8 +39,11 @@ export function InvoiceEmailReview({
   invoiceNumber: string;
   pdfUrl: string;
   greetingName: string;
+  alreadySent?: boolean;
+  sentAt?: string;
   prefill?: Partial<Record<keyof InvoiceMailTicks, string>>;
   onBack: () => void;
+  onSent?: () => void;
 }) {
   const [variant, setVariant] = useState<InvoiceMailVariant>("complete");
   const [ticks, setTicks] = useState<InvoiceMailTicks>(() => invoiceMailDefaults("complete"));
@@ -42,6 +51,8 @@ export function InvoiceEmailReview({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
+  const [galleryUrl, setGalleryUrl] = useState("");
+  const [galleryChecked, setGalleryChecked] = useState(false);
   const date = invoiceMailDate("");
   const preview = useMemo(() => buildInvoiceEmail({
     company: business,
@@ -51,6 +62,28 @@ export function InvoiceEmailReview({
     date,
     ticks,
   }), [address, business, date, greetingName, ticks, variant]);
+
+  useEffect(() => {
+    let cancel = false;
+    postJobs<{ url?: string }>("/jobs/api/invoice", {
+      mode: "invoiceGallery",
+      business,
+      jobId,
+      title,
+      address,
+    }).then((result) => {
+      if (cancel) return;
+      const url = result.url ?? "";
+      setGalleryUrl(url);
+      setGalleryChecked(true);
+      if (!url) return;
+      setTicks((current) => {
+        if (current.gallery.text.includes("https://")) return current;
+        return { ...current, gallery: { ...current.gallery, text: invoiceGalleryLine(url) } };
+      });
+    }).catch(() => { if (!cancel) setGalleryChecked(true); });
+    return () => { cancel = true; };
+  }, [address, business, jobId, title]);
 
   function choose(next: InvoiceMailVariant) {
     setVariant(next);
@@ -67,7 +100,7 @@ export function InvoiceEmailReview({
   function toggle(key: keyof InvoiceMailTicks, on: boolean) {
     setTicks((current) => ({
       ...current,
-      [key]: { on, text: current[key].text || prefill?.[key] || invoiceMailDefaults(variant)[key].text },
+      [key]: { on, text: current[key].text || (key === "gallery" && galleryUrl ? invoiceGalleryLine(galleryUrl) : prefill?.[key] || invoiceMailDefaults(variant)[key].text) },
     }));
     setConfirm(false);
   }
@@ -94,7 +127,7 @@ export function InvoiceEmailReview({
   }
 
   async function send() {
-    if (!confirm || sent || busy) return;
+    if (!confirm || sent || busy || alreadySent) return;
     setBusy("Sending");
     setError("");
     try {
@@ -113,6 +146,7 @@ export function InvoiceEmailReview({
         confirm: true,
       });
       setSent(result.message);
+      onSent?.();
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The email was not sent.");
       setConfirm(false);
@@ -146,6 +180,7 @@ export function InvoiceEmailReview({
               <input type="checkbox" className="h-6 w-6 accent-black" checked={ticks[item.key].on} onChange={(event) => toggle(item.key, event.target.checked)} />
               {item.label}
             </label>
+            {item.key === "gallery" && galleryChecked && !galleryUrl ? <p className="text-base">{invoiceGalleryMissing}</p> : null}
             {ticks[item.key].on ? (
               <>
                 <textarea value={ticks[item.key].text} onChange={(event) => setTicks((current) => ({ ...current, [item.key]: { ...current[item.key], text: event.target.value } }))} rows={3} className={`${fieldClass} py-3`} />
@@ -160,10 +195,11 @@ export function InvoiceEmailReview({
           <textarea readOnly value={preview.text} rows={16} className={`${fieldClass} py-3`} />
         </label>
         {error ? <p className="text-base">{error}</p> : null}
+        {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}
         {sent ? <p className="text-base">{sent}</p> : null}
         {!testJob ? <p className="text-base">Sending is off for a real job. Nothing will be sent.</p> : null}
-        {testJob && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
-        {testJob && !sent && confirm ? (
+        {testJob && !alreadySent && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
+        {testJob && !alreadySent && !sent && confirm ? (
           <>
             <p className="text-base">Send once to {invoiceTestRecipient}?</p>
             <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this email</JobsButton>

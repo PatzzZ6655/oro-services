@@ -46,7 +46,7 @@ export function invoiceMailDefaults(variant: InvoiceMailVariant): InvoiceMailTic
     custom: { on: false, text: "" },
     completed: { on: false, text: "The following items have been completed:" },
     outstanding: { on: false, text: "The following items retain outstanding:" },
-    gallery: { on: false, text: "You can access the full photo gallery via this link:" },
+    gallery: { on: false, text: invoiceGalleryLine("") },
   };
 }
 
@@ -95,6 +95,41 @@ export function buildInvoiceEmail(input: {
     invoiceSignature(input.company),
   ].join("\n");
   return { subject, text, to: invoiceTestRecipient };
+}
+
+export const invoiceGalleryLead = "You can access the full photo gallery via this link:";
+export const invoiceGalleryMissing = "This job has no photo gallery yet.";
+
+/** The gallery sentence. A blank URL leaves the line editable and does not invent a link. */
+export function invoiceGalleryLine(url: string): string {
+  const link = url.trim();
+  return link.startsWith("https://") ? `${invoiceGalleryLead} ${link}` : invoiceGalleryLead;
+}
+
+export function invoiceSentSeen(value: unknown): boolean {
+  return value === true || value === "t" || value === "true";
+}
+
+/** Melbourne clock, for example 7 Dec 13:53. */
+export function invoiceSentLabel(value: string | Date | null | undefined): string {
+  const date = value instanceof Date ? value : new Date(typeof value === "string" ? value : "");
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  const clock = `${pick("hour")}:${pick("minute")}`.replace(/\s/g, "");
+  return `${pick("day")} ${pick("month")} ${clock}`.trim();
+}
+
+export function invoiceSentPhrase(value: string | Date | null | undefined): string {
+  const when = invoiceSentLabel(value);
+  return when ? `Sent ${when}` : "Sent";
 }
 
 /** A TEST job may send, and only to the test inbox. A real job is refused. */

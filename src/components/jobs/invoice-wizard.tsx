@@ -230,6 +230,7 @@ export function InvoiceWizard({
   fresh = false,
   onBack,
   onDone,
+  onEmailed,
 }: {
   business: Business;
   jobId: string;
@@ -239,6 +240,7 @@ export function InvoiceWizard({
   fresh?: boolean;
   onBack: () => void;
   onDone: () => void;
+  onEmailed?: () => void;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address)));
@@ -517,6 +519,7 @@ export function InvoiceWizard({
         pdfUrl={form.pdfUrl}
         greetingName={clientName}
         prefill={{ completed, additional: form.tasks.find((task) => task.label.trim().toLowerCase() === "additional work")?.text ?? "" }}
+        onSent={onEmailed}
         onBack={() => setEmailOpen(false)}
       />
     );
