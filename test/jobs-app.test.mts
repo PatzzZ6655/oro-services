@@ -433,7 +433,11 @@ test("a depart sms names the arrival time and leaves the vague text alone", () =
   assert.match(picker, /type="time"/);
   assert.match(picker, /review it before sending/);
   assert.match(depart, /arrival=\{\{/);
-  assert.match(depart, /postJobs<DepartResult>\("\/jobs\/api\/depart", \{ business: job\.business, jobId: job\.jobId \}\)/);
+  assert.match(depart, /postJobs<DepartResult>\("\/jobs\/api\/depart", \{ business: job\.business, jobId: job\.jobId, \.\.\.\(kind \? \{ kind \} : \{\}\) \}\)/);
+  assert.match(depart, /维修 Repair/);
+  assert.match(depart, /看现场报价 Inspect & quote/);
+  assert.equal(depart.includes('aria-pressed={true}'), false);
+  assert.equal(depart.includes("defaultChecked"), false);
 });
 
 test("a new work order sends an optional EMB or EMP voucher code", async () => {
@@ -1290,6 +1294,7 @@ test("the public site does not advertise /jobs and the source has no webhook URL
     if (file.endsWith(`${join("jobs-app", "invoice.ts")}`) || file.endsWith(`${join("jobs-app", "job-notes.ts")}`)) continue;
     if (file.endsWith(`${join("jobs", "note", "page.tsx")}`) || file.endsWith(`${join("components", "jobs", "note-screen.tsx")}`)) continue;
     if (file.endsWith(`${join("components", "jobs", "schedule-screen.tsx")}`)) continue;
+    if (file.endsWith(`${join("components", "jobs", "depart-screen.tsx")}`)) continue;
     const source = readFileSync(file, "utf8").replace(/const chinese = \/[\s\S]*?\);/, "");
     assert.equal(/[\u4e00-\u9fff]/.test(source), false, file);
   }

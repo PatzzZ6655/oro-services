@@ -26,6 +26,7 @@ export function DepartScreen() {
   const ready = useClientReady();
   const visit = ready ? loadVisit() : null;
   const [done, setDone] = useState<{ job: TodayJob; result: DepartResult } | null>(null);
+  const [askId, setAskId] = useState("");
   const [arrivalTime, setArrivalTime] = useState("");
   const [arrivalFor, setArrivalFor] = useState("");
   if (done && arrivalFor !== done.job.jobId) {
@@ -59,12 +60,13 @@ export function DepartScreen() {
     writeDepartArrival({ jobId: done.job.jobId, time: arrivalTime });
   }, [done, arrivalFor, arrivalTime]);
 
-  async function depart(job: TodayJob) {
+  async function depart(job: TodayJob, kind?: "repair" | "quote") {
     setPendingId(job.jobId);
     setError("");
     setFailedId("");
     try {
-      const result = await postJobs<DepartResult>("/jobs/api/depart", { business: job.business, jobId: job.jobId });
+      const result = await postJobs<DepartResult>("/jobs/api/depart", { business: job.business, jobId: job.jobId, ...(kind ? { kind } : {}) });
+      setAskId("");
       const next = {
         business: result.business,
         jobId: job.jobId,
@@ -79,6 +81,13 @@ export function DepartScreen() {
         router.push("/jobs/login");
         return;
       }
+      if (reason instanceof JobsClientError && reason.code === "need_depart_kind") {
+        setAskId(`${job.business}:${job.jobId}`);
+        setFailedId("");
+        setError("");
+        return;
+      }
+      setAskId("");
       setFailedId(job.jobId);
       setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
     } finally {
@@ -140,6 +149,7 @@ export function DepartScreen() {
       <div className="flex flex-col gap-3">
         {(jobs ? [...jobs].sort((left, right) => Number(right.jobId.replace(/-/g, "") === requestedJob) - Number(left.jobId.replace(/-/g, "") === requestedJob)) : jobs)?.map((job) => {
           const failed = failedId === job.jobId;
+          const asking = askId === `${job.business}:${job.jobId}`;
           const fromCalendar = requestedJob !== "" && job.jobId.replace(/-/g, "") === requestedJob;
           return (
             <Marked key={`${job.business}:${job.jobId}`} active={failed} className="flex flex-col gap-2">
@@ -154,6 +164,17 @@ export function DepartScreen() {
                 <span className="mt-1 block text-base">{job.address}</span>
                 {pendingId === job.jobId ? <span className="mt-2 block text-sm">Recording departure</span> : null}
               </button>
+              {asking ? (
+                <div className="flex flex-col gap-2" role="group" aria-label="First visit">
+                  <p className="text-base">First visit. Choose one. Nothing is recorded until you do.</p>
+                  <button type="button" disabled={pendingId !== ""} onClick={() => depart(job, "repair")} className="min-h-11 rounded-2xl border border-black px-4 text-left text-base font-semibold disabled:opacity-50">
+                    维修 Repair
+                  </button>
+                  <button type="button" disabled={pendingId !== ""} onClick={() => depart(job, "quote")} className="min-h-11 rounded-2xl border border-black px-4 text-left text-base font-semibold disabled:opacity-50">
+                    看现场报价 Inspect & quote
+                  </button>
+                </div>
+              ) : null}
               {failed ? <FieldReason message={error} /> : null}
             </Marked>
           );
