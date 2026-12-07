@@ -41,6 +41,17 @@ async function ask(prompt: string, fetchImpl: typeof fetch, system = rules): Pro
   return geminiText(await response.json());
 }
 
+/** One optional email sentence. The model stays the existing flash-lite draft writer. */
+export async function suggestInvoiceEmailLine(input: { label: string; facts: string }, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const text = await ask([
+    `Write one short tax-invoice email sentence for: ${input.label}.`,
+    "Use only the facts. Do not invent work or a price.",
+    input.facts.trim() || "No extra facts.",
+    "Return the sentence only.",
+  ].join("\n"), fetchImpl);
+  return stripAmounts(text).replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
 export async function reviseInvoiceSections(current: DraftSections, instruction: string, library: string, fetchImpl: typeof fetch = fetch): Promise<DraftSections> {
   const prompt = [
     "Rewrite the invoice sections. Keep facts the instruction does not change.",

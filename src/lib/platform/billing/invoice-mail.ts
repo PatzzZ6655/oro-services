@@ -1,0 +1,104 @@
+import { companySignOff, quoteTestRecipient, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
+
+export const invoiceTestRecipient = quoteTestRecipient;
+
+export type InvoiceMailVariant = "complete" | "non-complete";
+
+export type InvoiceMailModule = "additional" | "photos" | "issues" | "custom" | "completed" | "outstanding" | "gallery";
+
+export type InvoiceMailTicks = Record<InvoiceMailModule, { on: boolean; text: string }>;
+
+const emoroSignature = ["--", "Emoro Building Pty Ltd", "Phone: 0489 181 188", "Email: info.emoro@orosvc.com", "ABN: 36 695 596 019"].join("\n");
+const emporoSignature = ["--", "Emporo Plumbing Pty Ltd", "Phone: 0430 016 655", "Email: info.emporo@orosvc.com", "ABN: 63 695 532 944"].join("\n");
+
+export function invoiceSignature(company: QuoteCompany): string {
+  return company === "emporo" ? emporoSignature : emoroSignature;
+}
+
+export function invoiceFirstName(name: string): string {
+  const word = name.trim().split(/\s+/)[0]?.replace(/[^A-Za-z'-]/g, "") ?? "";
+  return word || "Customer";
+}
+
+export function invoiceMailDate(iso: string, now = new Date()): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
+}
+
+export function invoiceMailSubject(input: { address: string; date: string; company: string }): string {
+  const address = input.address.replace(/\s+/g, " ").trim() || "the property";
+  const company = input.company.replace(/\s+/g, " ").trim() || "Emoro Building";
+  return `Tax Invoice for Job ${address}_${input.date}_${company}`;
+}
+
+export function invoiceMailDefaults(variant: InvoiceMailVariant): InvoiceMailTicks {
+  const additional = variant === "complete"
+    ? "Additional minor items carried out are detailed in the attached invoice."
+    : "Any additional minor items undertaken are detailed in the attached invoice.";
+  const issues = variant === "complete"
+    ? "During the works, we noted the following issues:\nPlease let us know if you would like us to investigate or address these items."
+    : "During the works, we also noted the following issues:\nPlease let us know if you would like us to investigate or address these matters.";
+  return {
+    additional: { on: false, text: additional },
+    photos: { on: false, text: "Site photos have also been included for your reference." },
+    issues: { on: false, text: issues },
+    custom: { on: false, text: "" },
+    completed: { on: false, text: "The following items have been completed:" },
+    outstanding: { on: false, text: "The following items retain outstanding:" },
+    gallery: { on: false, text: "You can access the full photo gallery via this link:" },
+  };
+}
+
+function line(ticks: InvoiceMailTicks, key: InvoiceMailModule): string {
+  if (!ticks[key].on) return "";
+  return ticks[key].text.replace(/[ \t]+\n/g, "\n").trim();
+}
+
+/** The review text. Unticked modules are left out. Nothing is sent. */
+export function buildInvoiceEmail(input: {
+  company: QuoteCompany;
+  variant: InvoiceMailVariant;
+  greetingName: string;
+  address: string;
+  date: string;
+  ticks: InvoiceMailTicks;
+}): { subject: string; text: string; to: string } {
+  const name = invoiceFirstName(input.greetingName);
+  const subject = invoiceMailSubject({ address: input.address, date: input.date, company: companySignOff(input.company) });
+  const attached = "Please find attached our tax invoice for the above-mentioned works.";
+  const status = input.variant === "complete"
+    ? "All requested works have been completed."
+    : "Please note that not all requested works were able to be completed during this visit.";
+  const returning = input.variant === "non-complete"
+    ? "We will contact you/tenant shortly to arrange a suitable time to return and complete the remaining works."
+    : "";
+  const closing = input.variant === "complete"
+    ? "Should you require any further information or if you feel anything needs amendment, please do not hesitate to contact us."
+    : "Should you require any further information, please do not hesitate to contact us.";
+  const optional = input.variant === "non-complete"
+    ? [line(input.ticks, "completed"), line(input.ticks, "outstanding"), returning, line(input.ticks, "additional"), line(input.ticks, "photos"), line(input.ticks, "issues"), line(input.ticks, "custom"), line(input.ticks, "gallery")]
+    : [line(input.ticks, "additional"), line(input.ticks, "photos"), line(input.ticks, "issues"), line(input.ticks, "completed"), line(input.ticks, "outstanding"), line(input.ticks, "custom"), line(input.ticks, "gallery")];
+  const text = [
+    `Dear ${name},`,
+    "",
+    attached,
+    "",
+    status,
+    "",
+    ...optional.filter(Boolean).flatMap((part) => [part, ""]),
+    closing,
+    "",
+    "Kind regards,",
+    "Patrick Z",
+    "",
+    invoiceSignature(input.company),
+  ].join("\n");
+  return { subject, text, to: invoiceTestRecipient };
+}
+
+/** A TEST job may send, and only to the test inbox. A real job is refused. */
+export function invoiceRecipient(testJob: boolean): { to: string } | { blocked: string } {
+  if (!testJob) return { blocked: "Real-job invoice email is off. Nothing was sent." };
+  return { to: invoiceTestRecipient };
+}

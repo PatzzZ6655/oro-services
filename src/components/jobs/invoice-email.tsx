@@ -1,0 +1,176 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
+import {
+  buildInvoiceEmail,
+  invoiceMailDate,
+  invoiceMailDefaults,
+  invoiceTestRecipient,
+  type InvoiceMailTicks,
+  type InvoiceMailVariant,
+} from "@/lib/platform/billing/invoice-mail";
+import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
+
+export function InvoiceEmailReview({
+  business,
+  jobId,
+  title,
+  address,
+  testJob,
+  invoiceNumber,
+  pdfUrl,
+  greetingName,
+  prefill,
+  onBack,
+}: {
+  business: QuoteCompany;
+  jobId: string;
+  title: string;
+  address: string;
+  testJob: boolean;
+  invoiceNumber: string;
+  pdfUrl: string;
+  greetingName: string;
+  prefill?: Partial<Record<keyof InvoiceMailTicks, string>>;
+  onBack: () => void;
+}) {
+  const [variant, setVariant] = useState<InvoiceMailVariant>("complete");
+  const [ticks, setTicks] = useState<InvoiceMailTicks>(() => invoiceMailDefaults("complete"));
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState("");
+  const date = invoiceMailDate("");
+  const preview = useMemo(() => buildInvoiceEmail({
+    company: business,
+    variant,
+    greetingName,
+    address,
+    date,
+    ticks,
+  }), [address, business, date, greetingName, ticks, variant]);
+
+  function choose(next: InvoiceMailVariant) {
+    setVariant(next);
+    setTicks((current) => {
+      const fresh = invoiceMailDefaults(next);
+      (Object.keys(fresh) as (keyof InvoiceMailTicks)[]).forEach((key) => {
+        fresh[key] = { on: current[key].on, text: current[key].text || fresh[key].text };
+      });
+      return fresh;
+    });
+    setConfirm(false);
+  }
+
+  function toggle(key: keyof InvoiceMailTicks, on: boolean) {
+    setTicks((current) => ({
+      ...current,
+      [key]: { on, text: current[key].text || prefill?.[key] || invoiceMailDefaults(variant)[key].text },
+    }));
+    setConfirm(false);
+  }
+
+  async function suggest(key: keyof InvoiceMailTicks, label: string) {
+    setBusy("Writing");
+    setError("");
+    try {
+      const result = await postJobs<{ text: string }>("/jobs/api/invoice", {
+        mode: "invoiceEmailSuggest",
+        business,
+        jobId,
+        title,
+        address,
+        label,
+        facts: [address, prefill?.[key] ?? "", ticks[key].text].filter(Boolean).join("\n"),
+      });
+      setTicks((current) => ({ ...current, [key]: { ...current[key], text: result.text || current[key].text } }));
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The line could not be written.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function send() {
+    if (!confirm || sent || busy) return;
+    setBusy("Sending");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string; sent: boolean }>("/jobs/api/invoice", {
+        mode: "invoiceSend",
+        business,
+        jobId,
+        title,
+        address,
+        number: invoiceNumber,
+        pdfUrl,
+        variant,
+        greetingName,
+        date,
+        ticks,
+        confirm: true,
+      });
+      setSent(result.message);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The email was not sent.");
+      setConfirm(false);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const modules: { key: keyof InvoiceMailTicks; label: string }[] = [
+    { key: "additional", label: "Additional work" },
+    { key: "photos", label: "Site photos" },
+    { key: "issues", label: "Issues noted" },
+    { key: "custom", label: "Custom paragraph" },
+    { key: "completed", label: "Completed list" },
+    { key: "outstanding", label: "Outstanding list" },
+    { key: "gallery", label: "Gallery link" },
+  ];
+
+  return (
+    <Screen title="Tax invoice email" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={onBack}>Back</button>}>
+      <div className="flex flex-col gap-4">
+        <p className="text-base">To: {testJob ? invoiceTestRecipient : "Sending is off for a real job."}</p>
+        <p className="text-base">Subject: {preview.subject}</p>
+        <div className="flex gap-2">
+          <JobsButton type="button" variant={variant === "complete" ? "solid" : "outline"} onClick={() => choose("complete")}>Complete</JobsButton>
+          <JobsButton type="button" variant={variant === "non-complete" ? "solid" : "outline"} onClick={() => choose("non-complete")}>Non-complete</JobsButton>
+        </div>
+        {modules.map((item) => (
+          <div key={item.key} className="flex flex-col gap-2">
+            <label className="flex min-h-14 items-center gap-3 text-base">
+              <input type="checkbox" className="h-6 w-6 accent-black" checked={ticks[item.key].on} onChange={(event) => toggle(item.key, event.target.checked)} />
+              {item.label}
+            </label>
+            {ticks[item.key].on ? (
+              <>
+                <textarea value={ticks[item.key].text} onChange={(event) => setTicks((current) => ({ ...current, [item.key]: { ...current[item.key], text: event.target.value } }))} rows={3} className={`${fieldClass} py-3`} />
+                {testJob ? <JobsButton type="button" variant="outline" disabled={busy !== ""} onClick={() => void suggest(item.key, item.label)}>Suggest</JobsButton> : null}
+              </>
+            ) : null}
+          </div>
+        ))}
+        <p className="text-base">Attachment: {invoiceNumber || "tax invoice"}.pdf</p>
+        <label className="flex flex-col gap-2 text-base">
+          Email
+          <textarea readOnly value={preview.text} rows={16} className={`${fieldClass} py-3`} />
+        </label>
+        {error ? <p className="text-base">{error}</p> : null}
+        {sent ? <p className="text-base">{sent}</p> : null}
+        {!testJob ? <p className="text-base">Sending is off for a real job. Nothing will be sent.</p> : null}
+        {testJob && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
+        {testJob && !sent && confirm ? (
+          <>
+            <p className="text-base">Send once to {invoiceTestRecipient}?</p>
+            <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this email</JobsButton>
+            <JobsButton type="button" variant="outline" onClick={() => setConfirm(false)}>Back</JobsButton>
+          </>
+        ) : null}
+      </div>
+    </Screen>
+  );
+}
