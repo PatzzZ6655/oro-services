@@ -40,7 +40,7 @@ import {
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
-import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introLandingNotice, introLandingNoticeKey, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import { SituationPicker } from "@/components/jobs/situation-picker";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
@@ -587,6 +587,8 @@ export function NewJobScreen() {
       clearStoredNewJobDraft();
       clearStoredNewJobIntro();
       setIntroStatus({ status: outcome.status, message: outcome.message, error: "" });
+      const notice = introLandingNotice(outcome.status, outcome.message);
+      if (notice) sessionStorage.setItem(introLandingNoticeKey, JSON.stringify({ jobId: result.jobId, notice }));
       router.push(`/jobs/schedule?job=${encodeURIComponent(result.jobId)}`);
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {

@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { BookingPanel, type PanelVisit } from "@/components/jobs/booking-panel";
-import { BackLink, JobsButton, Screen } from "@/components/jobs/ui";
+import { Alert, BackLink, JobsButton, Screen } from "@/components/jobs/ui";
+import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
 import { scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
 
 function readableWhen(scheduled: string): string {
@@ -27,6 +28,20 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
   const [pending, setPending] = useState(false);
   const [picked, setPicked] = useState<LoadedJob | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [introNotice, setIntroNotice] = useState("");
+
+  useEffect(() => {
+    if (!jobId) return;
+    try {
+      const raw = sessionStorage.getItem(introLandingNoticeKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { jobId?: string; notice?: string };
+      const same = (saved.jobId ?? "").replace(/-/g, "") === jobId.replace(/-/g, "");
+      if (same && saved.notice) setIntroNotice(saved.notice);
+    } catch {
+      setIntroNotice("");
+    }
+  }, [jobId]);
 
   useEffect(() => {
     if (jobId && !dismissed) {
@@ -82,6 +97,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
       <Screen title="Schedule" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setDismissed(true); setPicked(null); void loadList(query); }}>Jobs</button>}>
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>
         <p className="text-base">{picked.tenant || "No tenant"} · {picked.status}</p>
+        {introNotice ? <Alert>{introNotice}</Alert> : null}
         <BookingPanel
           jobId={picked.id}
           business={picked.business}
@@ -109,6 +125,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
         <JobsButton type="submit" disabled={pending}>{pending ? "Searching" : "Search"}</JobsButton>
       </form>
       {jobs.length === 0 && !note ? <JobsButton type="button" variant="outline" onClick={() => void loadList("")}>Show jobs</JobsButton> : null}
+      {introNotice ? <Alert>{introNotice}</Alert> : null}
       {note ? <p className="text-base">{note}</p> : null}
       <ul className="flex flex-col gap-2">
         {jobs.map((job) => (
