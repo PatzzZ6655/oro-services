@@ -22,12 +22,30 @@ import {
   type NotesMode,
   type QaChoice,
 } from "@/lib/jobs-app/invoice";
+import { readInvoiceHandoff } from "@/lib/jobs-app/leave-draft";
 import type { Business } from "@/lib/jobs-app/types";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
 function googleDocId(url: string): string {
   return /\/document\/d\/([A-Za-z0-9_-]+)/.exec(url)?.[1] ?? "";
+}
+
+function dictateInto(onText: (text: string) => void): boolean {
+  const host = window as Window & {
+    SpeechRecognition?: new () => { lang: string; start: () => void; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null };
+    webkitSpeechRecognition?: new () => { lang: string; start: () => void; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null };
+  };
+  const Recognition = host.SpeechRecognition || host.webkitSpeechRecognition;
+  if (!Recognition) return false;
+  const heard = new Recognition();
+  heard.lang = "en-AU";
+  heard.onresult = (event) => {
+    const said = event.results[0]?.[0]?.transcript?.trim() ?? "";
+    if (said) onText(said);
+  };
+  heard.start();
+  return true;
 }
 
 type Step = "type" | "context" | "dictate" | "edit" | "ready";
@@ -60,6 +78,7 @@ type DraftBody = {
     questions: string[];
   };
   suggestions?: string[];
+  amountSuggestion?: string;
 };
 
 type CreatedBody = {
@@ -72,6 +91,7 @@ type CreatedBody = {
   templateCheck: string;
   isTest: boolean;
   message: string;
+  amountSuggestion?: string;
 };
 
 type Saved = {
@@ -109,6 +129,7 @@ type Saved = {
   createdMessage: string;
   templateCheck: string;
   isTest: boolean;
+  amountSuggestion: string;
 };
 
 function blank(jobId: string, clientName: string, address: string): Saved {
@@ -147,6 +168,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     createdMessage: "",
     templateCheck: "",
     isTest: false,
+    amountSuggestion: "",
   };
 }
 
@@ -245,6 +267,8 @@ export function InvoiceWizard({
       const existing = context.existingInvoice?.number
         ? `An invoice is already on this job: ${context.existingInvoice.number}${context.existingInvoice.status ? ` (${context.existingInvoice.status})` : ""}.${context.reuseExistingPage ? " Generating again reuses that page." : ""}`
         : "";
+      const handoff = readInvoiceHandoff(jobId);
+      const carried = [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
       patch({
         step: "context",
         invoiceNumber: invoiceNumberToShow(context.existingInvoice?.number ?? "", form.invoiceNumber, context.suggestedNumber),
@@ -252,7 +276,7 @@ export function InvoiceWizard({
         address: context.property?.name || form.address,
         numberNote: context.numberNote,
         existingWarning: existing,
-        dictation: form.dictation || context.photoNotes || "",
+        dictation: form.dictation || carried,
       });
     } catch (reason) {
       fail(reason);
@@ -273,7 +297,8 @@ export function InvoiceWizard({
     setBusy("Drafting the invoice");
     setError("");
     try {
-      const result = await postJobs<DraftBody & { differences?: { label: string; quote: string; invoice: string }[] }>("/jobs/api/invoice", {
+      const handoff = readInvoiceHandoff(jobId);
+      const result = await postJobs<DraftBody & { differences?: { label: string; quote: string; invoice: string }[]; amountSuggestion?: string }>("/jobs/api/invoice", {
         mode: "invoiceDraft",
         business,
         type: form.invoiceType,
@@ -281,6 +306,9 @@ export function InvoiceWizard({
         title: clientName,
         address,
         dictation: form.dictation,
+        leaveNotes: handoff?.notes ?? "",
+        leaveIssues: handoff?.issues ?? "",
+        leaveOutcome: handoff?.outcome ?? "",
         ...(acceptedQuote && !form.primaryObjective ? { acceptedQuote } : {}),
       });
       setDifferences(result.differences ?? []);
@@ -302,6 +330,7 @@ export function InvoiceWizard({
         depositObjective: draftBody.depositObjective,
         conditions: draftBody.conditions.map((text) => ({ text, on: true })),
         suggestions: result.suggestions ?? [],
+        amountSuggestion: result.amountSuggestion || form.amountSuggestion,
       });
     } catch (reason) {
       fail(reason);
@@ -387,6 +416,8 @@ export function InvoiceWizard({
           createdMessage: created.message,
           templateCheck: created.templateCheck,
           isTest: created.isTest,
+          invoiceNumber: created.invoiceNumber || form.invoiceNumber,
+          amountSuggestion: created.amountSuggestion || form.amountSuggestion,
         });
         return;
       }
@@ -500,10 +531,14 @@ export function InvoiceWizard({
         <div className="flex flex-col gap-4">
           <p className="text-base">{hint.english}</p>
           <p className="text-base">{hint.chinese}</p>
+          <p className="text-base">The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it.</p>
           <label className="flex flex-col gap-2 text-base">
-            Dictate the invoice
+            Work done
             <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${fieldClass} min-h-48 py-3`} />
           </label>
+          <JobsButton type="button" variant="outline" onClick={() => { if (!dictateInto((said) => setForm((current) => ({ ...current, dictation: current.dictation ? `${current.dictation} ${said}` : said })))) setError("Type the note in the box. This browser has no dictation."); }}>
+            Dictate
+          </JobsButton>
           <JobsButton type="button" onClick={draft}>
             Draft with AI
           </JobsButton>
@@ -511,6 +546,7 @@ export function InvoiceWizard({
       ) : null}
       {form.step === "edit" && !busy ? (
         <div className="flex flex-col gap-4">
+          {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc. They are not written for you.</p> : null}
           {differences.length > 0 ? (
             <section className="rounded-2xl border border-black p-3 text-sm">
               <p className="font-semibold">Different from the quote</p>
@@ -657,7 +693,8 @@ export function InvoiceWizard({
           <p className="text-lg font-semibold">{form.createdMessage || "Word draft is ready."}</p>
           {form.isTest ? <p className="text-base">Test document.</p> : null}
           {form.templateCheck ? <p className="text-base">{form.templateCheck}</p> : null}
-          {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Edit and Update need an invoice Google Doc. Generate Word does not create one for a TEST job.</p> : null}
+          {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
+          {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose General and Create. That copies the template. Other invoice types are not copied yet.</p> : null}
           {form.isTest && googleDocId(form.docUrl) ? (
             <>
               <a href={form.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a>

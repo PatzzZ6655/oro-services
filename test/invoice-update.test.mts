@@ -114,5 +114,5 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   assert.equal(screen.includes("quoteUpdateTap"), true);
   const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
   assert.equal(wizard.includes("It does not change the Doc."), true);
-  assert.equal(wizard.includes("Generate Word does not create one for a TEST job."), true);
+  assert.equal(wizard.includes("Choose General and Create. That copies the template."), true);
 });

@@ -259,7 +259,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       {isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) }) ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Invoices</h2>
-          {invoices.length === 0 ? <p className="text-sm">No invoice record yet. Generate Word does not create a Google Doc for a TEST job, so Edit and Update appear after a Doc id is on the record.</p> : null}
+          {invoices.length === 0 ? <p className="text-sm">No invoice yet. Create Tax Invoice copies the General template for this TEST job.</p> : null}
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}</p>

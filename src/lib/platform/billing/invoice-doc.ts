@@ -113,6 +113,7 @@ export async function refreshInvoiceRecord(input: {
   figures: InvoiceDocFigures;
   pdfId?: string;
   pdfUrl?: string;
+  wording?: Record<string, unknown>;
 }): Promise<{ updated: boolean; created: boolean; invoiceNumber: string; pdfUrl: string }> {
   const number = input.figures.invoiceNumber.trim();
   const found = await input.query<{ id: string; number: string | null; sections: unknown }>(
@@ -129,6 +130,7 @@ export async function refreshInvoiceRecord(input: {
     dueDate: input.figures.dueDate,
     docId: input.docId,
     ...(input.pdfId ? { pdfId: input.pdfId, pdfUrl: input.pdfUrl ?? "" } : input.pdfUrl ? { pdfUrl: input.pdfUrl } : {}),
+    ...(input.wording ?? {}),
   };
   const due = /^\d{4}-\d{2}-\d{2}$/.test(input.figures.dueDate) ? input.figures.dueDate : null;
   const row = found[0];
@@ -145,7 +147,7 @@ export async function refreshInvoiceRecord(input: {
     kind: "invoice",
     business: input.business,
     jobId: input.jobId,
-    job: { title: input.title, address: input.address },
+    job: { title: input.title, address: input.address, isTest: true },
     env: input.env,
     sections: patch,
     dueDate: due,

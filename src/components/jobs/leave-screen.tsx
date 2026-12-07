@@ -21,6 +21,7 @@ import {
   leaveDraftDirty,
   parseLeaveDraft,
   readLeaveSnapshot,
+  writeInvoiceHandoff,
   writeStoredLeaveDraft,
   type LeaveDraft,
 } from "@/lib/jobs-app/leave-draft";
@@ -332,6 +333,7 @@ export function LeaveScreen() {
     try {
       const next = await postJobsForm<LeaveResult>("/jobs/api/leave", form);
       if (visit) setFinished(visit);
+      writeInvoiceHandoff({ jobId: visit?.jobId ?? "", notes, issues, outcome: outcome ?? "" });
       clearVisit();
       clearStoredLeaveDraft();
       setResult(next);
