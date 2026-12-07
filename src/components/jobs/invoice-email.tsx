@@ -25,6 +25,8 @@ export function InvoiceEmailReview({
   invoiceNumber,
   pdfUrl,
   greetingName,
+  pmEmail = "",
+  pmName = "",
   alreadySent = false,
   sentAt = "",
   prefill,
@@ -39,6 +41,8 @@ export function InvoiceEmailReview({
   invoiceNumber: string;
   pdfUrl: string;
   greetingName: string;
+  pmEmail?: string;
+  pmName?: string;
   alreadySent?: boolean;
   sentAt?: string;
   prefill?: Partial<Record<keyof InvoiceMailTicks, string>>;
@@ -168,7 +172,7 @@ export function InvoiceEmailReview({
   return (
     <Screen title="Tax invoice email" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={onBack}>Back</button>}>
       <div className="flex flex-col gap-4">
-        <p className="text-base">To: {testJob ? invoiceTestRecipient : "Sending is off for a real job."}</p>
+        <p className="text-base">To: {testJob ? invoiceTestRecipient : pmEmail || "No property manager email"}</p>
         <p className="text-base">Subject: {preview.subject}</p>
         <div className="flex gap-2">
           <JobsButton type="button" variant={variant === "complete" ? "solid" : "outline"} onClick={() => choose("complete")}>Complete</JobsButton>
@@ -197,11 +201,11 @@ export function InvoiceEmailReview({
         {error ? <p className="text-base">{error}</p> : null}
         {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}
         {sent ? <p className="text-base">{sent}</p> : null}
-        {!testJob ? <p className="text-base">Sending is off for a real job. Nothing will be sent.</p> : null}
-        {testJob && !alreadySent && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
-        {testJob && !alreadySent && !sent && confirm ? (
+        {!testJob && !pmEmail ? <p className="text-base">This job has no property manager email. Send is off.</p> : null}
+        {(testJob || pmEmail) && !alreadySent && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
+        {(testJob || pmEmail) && !alreadySent && !sent && confirm ? (
           <>
-            <p className="text-base">Send once to {invoiceTestRecipient}?</p>
+            <p className="text-base">Send once to {testJob ? invoiceTestRecipient : pmEmail}?</p>
             <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this email</JobsButton>
             <JobsButton type="button" variant="outline" onClick={() => setConfirm(false)}>Back</JobsButton>
           </>

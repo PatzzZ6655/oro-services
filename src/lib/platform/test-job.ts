@@ -38,6 +38,16 @@ export function calendarSyncRealJobs(env: object = process.env): boolean {
   return (env as { CALENDAR_SYNC_REAL_JOBS?: string }).CALENDAR_SYNC_REAL_JOBS === "1";
 }
 
+/** Off unless the env is exactly 1. Real-job tax invoices only. Does not read PLATFORM_AUTOMATION_LIVE or PLATFORM_TEST_ONLY_JOBS. */
+export function invoiceLive(env: object = process.env): boolean {
+  return (env as { PLATFORM_INVOICE_LIVE?: string }).PLATFORM_INVOICE_LIVE === "1";
+}
+
+/** A TEST job is always in the tax invoice module. A real job is in it only when PLATFORM_INVOICE_LIVE is 1. */
+export function invoiceModuleOpen(testJob: boolean, env: object = process.env): boolean {
+  return testJob || invoiceLive(env);
+}
+
 /** A Telegram alert to Pat. Real jobs are included only when PAT_ALERTS_REAL_JOBS=1. */
 export function patTelegramAllowed(phone: string | readonly string[] | null | undefined, env: object = process.env): boolean {
   if (passesTestJobGate(phone, env)) return true;

@@ -1,5 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { invoiceLive } from "@/lib/platform/test-job";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
 import { mapStatus } from "@/lib/job-status/map";
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
@@ -20,11 +21,51 @@ export type InvoiceDocFigures = {
   dueDate: string;
 };
 
-export function invoiceUpdateAllowed(input: { title?: string; address?: string; phones?: readonly string[]; invoiceNumber: string }): "ok" | "not-test" | "real-number" {
+export function invoiceUpdateAllowed(input: { title?: string; address?: string; phones?: readonly string[]; invoiceNumber: string }, env: object = process.env): "ok" | "not-test" | "real-number" {
   const number = input.invoiceNumber.trim();
-  if (/^EMB_INV_|^EMP_INV_/.test(number)) return "real-number";
-  if (!isDepartStyleTestJob(input)) return "not-test";
+  if (isDepartStyleTestJob(input)) {
+    if (/^EMB_INV_|^EMP_INV_/.test(number)) return "real-number";
+    return "ok";
+  }
+  if (!invoiceLive(env)) return "not-test";
+  if (/^TEST_INV_|^TEST_CN_/.test(number)) return "real-number";
   return "ok";
+}
+
+/** Reserves the next EMB_INV_ or EMP_INV_ number. The number is kept even if the Doc copy later fails. */
+export async function claimRealInvoiceNumber(input: { query: Query; business: BillingBusiness; jobId: string; invoiceType: string; externalHighest: number }): Promise<string | null> {
+  const prefix = input.business === "emoro" ? "EMB_INV_" : "EMP_INV_";
+  const pattern = `^${prefix}(\\d+)$`;
+  try {
+    const rows = await input.query<{ number: string }>(
+      `WITH locked AS (SELECT pg_advisory_xact_lock(hashtext($1))),
+       found AS (
+         SELECT COALESCE(MAX((regexp_match(number, $2))[1]::int), 0) AS n
+         FROM platform.billing_docs, locked
+         WHERE business = $3 AND kind = 'invoice' AND number ~ $2
+       ),
+       picked AS (SELECT GREATEST(found.n, $4::int) + 1 AS seq FROM found),
+       rev AS (
+         SELECT coalesce(max(revision), 0) + 1 AS revision
+         FROM platform.billing_docs, locked
+         WHERE replace(job_id, '-', '') = replace($5, '-', '') AND kind = 'invoice' AND coalesce(invoice_type, '') = $6
+       )
+       INSERT INTO platform.billing_docs (
+         kind, business, job_id, is_test, shadow, number, suffix, revision, status,
+         invoice_type, make_hook_used, created_by, note, sections
+       )
+       SELECT 'invoice', $3, $5, false, false,
+         $7 || lpad(picked.seq::text, 4, '0'),
+         '', rev.revision, 'draft', NULLIF($6, ''), false, 'invoice-live',
+         $7 || lpad(picked.seq::text, 4, '0'), '{}'::jsonb
+       FROM picked, rev
+       RETURNING number`,
+      [`invoice-live:${input.business}`, pattern, input.business, input.externalHighest, input.jobId, input.invoiceType, prefix],
+    );
+    return rows[0]?.number ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function moneyAfter(lines: readonly string[], label: RegExp, skip?: RegExp): string {
@@ -230,7 +271,7 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
 export async function saveInvoiceReminder(input: { query: Query; id: string; sentAt: string }): Promise<void> {
   await input.query(
     `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
-    [input.id, JSON.stringify({ reminderSentAt: input.sentAt })],
+    [input.id, JSON.stringify({ reminderSentAt: input.sentAt, overdue: true })],
   );
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'reminded', $2::jsonb)`,

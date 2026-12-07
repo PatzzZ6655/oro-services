@@ -233,7 +233,9 @@ export function InvoiceWizard({
   jobId,
   clientName,
   address,
+  pmEmail = "",
   testJob = false,
+  liveInvoice = false,
   fresh = false,
   onBack,
   onDone,
@@ -243,7 +245,9 @@ export function InvoiceWizard({
   jobId: string;
   clientName: string;
   address: string;
+  pmEmail?: string;
   testJob?: boolean;
+  liveInvoice?: boolean;
   fresh?: boolean;
   onBack: () => void;
   onDone: () => void;
@@ -257,6 +261,7 @@ export function InvoiceWizard({
   const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
   const pending = useRef(false);
   const invoiceUpdateLock = useRef({ held: false });
+  const native = testJob || liveInvoice;
   const [emailOpen, setEmailOpen] = useState(false);
   const [typeChoices, setTypeChoices] = useState<{ type: string; available: boolean; note: string }[]>([]);
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
@@ -270,7 +275,7 @@ export function InvoiceWizard({
   }, [form]);
 
   useEffect(() => {
-    if (!testJob) return;
+    if (!native) return;
     let cancel = false;
     postJobs<{ types?: { type: string; available: boolean; note: string }[] }>("/jobs/api/invoice", {
       mode: "invoiceTemplates",
@@ -280,7 +285,7 @@ export function InvoiceWizard({
       address,
     }).then((result) => { if (!cancel) setTypeChoices(result.types ?? []); }).catch(() => undefined);
     return () => { cancel = true; };
-  }, [address, business, clientName, jobId, testJob]);
+  }, [address, business, clientName, jobId, native]);
 
   useEffect(() => {
     postJobs<{ accepted: boolean; quote: EmailQuote | null }>("/jobs/api/quote", { mode: "quoteCheck", business, jobId, title: clientName, address })
@@ -317,10 +322,10 @@ export function InvoiceWizard({
         ? `An invoice is already on this job: ${context.existingInvoice.number}${context.existingInvoice.status ? ` (${context.existingInvoice.status})` : ""}.${context.reuseExistingPage ? " Generating again reuses that page." : ""}`
         : "";
       const handoff = readInvoiceHandoff(jobId);
-      const carried = testJob
+      const carried = native
         ? [handoff?.notes, handoff?.issues].filter((item) => item && item.trim()).join("\n\n")
         : [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
-      const options = testJob
+      const options = native
         ? (context.photoOptions ?? []).filter((label) => label.trim()).slice(0, 24).map((label) => ({ label, on: false }))
         : [];
       patch({
@@ -363,7 +368,7 @@ export function InvoiceWizard({
         title: clientName,
         address,
         dictation: form.dictation,
-        selectedPhotoNotes: testJob ? form.photoOptions.filter((item) => item.on).map((item) => item.label) : [],
+        selectedPhotoNotes: native ? form.photoOptions.filter((item) => item.on).map((item) => item.label) : [],
         leaveNotes: handoff?.notes ?? "",
         leaveIssues: handoff?.issues ?? "",
         leaveOutcome: handoff?.outcome ?? "",
@@ -420,7 +425,7 @@ export function InvoiceWizard({
       scopeArea: form.invoiceType === "deposit" ? form.scopeArea : "",
       depositObjective: form.invoiceType === "deposit" ? form.depositObjective : "",
       conditions: form.invoiceType === "deposit" ? form.conditions.filter((item) => item.on).map((item) => item.text) : [],
-      ...(testJob ? {
+      ...(native ? {
         modules: { ...form.modules, recommendation: form.recommendationOn },
         selectedPhotoNotes: form.photoOptions.filter((item) => item.on).map((item) => item.label),
       } : {}),
@@ -529,7 +534,7 @@ export function InvoiceWizard({
     patch({ notesText: notes, notesMode: form.notesMode === "remove" ? "custom" : form.notesMode });
   }
 
-  if (emailOpen && testJob && form.pdfUrl) {
+  if (emailOpen && native && form.pdfUrl) {
     const completed = form.tasks.map((task) => [task.label, task.text].filter(Boolean).join(": ")).filter(Boolean).join("\n");
     return (
       <InvoiceEmailReview
@@ -537,7 +542,9 @@ export function InvoiceWizard({
         jobId={jobId}
         title={clientName}
         address={address}
-        testJob
+        testJob={testJob}
+        pmEmail={pmEmail}
+        pmName={clientName}
         invoiceNumber={form.invoiceNumber}
         pdfUrl={form.pdfUrl}
         greetingName={clientName}
@@ -574,7 +581,7 @@ export function InvoiceWizard({
           <p className="text-base">What kind of invoice is this?</p>
           {invoiceTypes.map((type) => {
             const choice = typeChoices.find((item) => item.type === type);
-            const off = testJob && choice ? !choice.available : false;
+            const off = native && choice ? !choice.available : false;
             return (
               <div key={type} className="flex flex-col gap-1">
                 <button
@@ -620,8 +627,8 @@ export function InvoiceWizard({
         <div className="flex flex-col gap-4">
           <p className="text-base">{hint.english}</p>
           <p className="text-base">{hint.chinese}</p>
-          <p className="text-base">{testJob ? "The job and leave notes are in the box. Photo notes stay out until you tick them." : "The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it."}</p>
-          {testJob && form.photoOptions.length > 0 ? (
+          <p className="text-base">{native ? "The job and leave notes are in the box. Photo notes stay out until you tick them." : "The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it."}</p>
+          {native && form.photoOptions.length > 0 ? (
             <div className="flex flex-col gap-2">
               <p className="text-base font-semibold">Photo notes</p>
               {form.photoOptions.map((item, index) => (
@@ -684,7 +691,7 @@ export function InvoiceWizard({
           {form.recommendationOn ? (
             <textarea value={form.recommendation} onChange={(event) => patch({ recommendation: event.target.value })} rows={3} className={`${fieldClass} py-3`} />
           ) : null}
-          {testJob ? null : <label className="flex flex-col gap-2 text-base">
+          {native ? null : <label className="flex flex-col gap-2 text-base">
             Notes
             <select value={form.notesMode} onChange={(event) => patch({ notesMode: event.target.value as NotesMode })} className={fieldClass}>
               <option value="remove">Remove</option>
@@ -712,8 +719,8 @@ export function InvoiceWizard({
               ))}
             </div>
           ) : null}
-          {testJob ? null : <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} />}
-          {testJob ? null : <label className="flex flex-col gap-2 text-base">
+          {native ? null : <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} />}
+          {native ? null : <label className="flex flex-col gap-2 text-base">
             QA box
             <select value={form.qaBox} onChange={(event) => patch({ qaBox: event.target.value as QaChoice })} className={fieldClass}>
               <option value="keep">Keep</option>
@@ -795,7 +802,7 @@ export function InvoiceWizard({
               <p className="text-base">These are a hint only. They are not written into the Doc.</p>
             </div>
           ) : null}
-          {testJob ? (
+          {native ? (
             <div className="flex flex-col gap-2">
               <p className="text-base font-semibold">Keep in the Doc</p>
               <p className="text-base">{invoiceKeptNote(form.invoiceType)}</p>
