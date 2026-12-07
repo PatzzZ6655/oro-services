@@ -114,6 +114,7 @@ export type ListedInvoice = {
   amountEx: string;
   amountInc: string;
   dueDate: string;
+  issueDate: string;
   sent: boolean;
   sentAt: string;
   paidAt: string;
@@ -127,8 +128,8 @@ function textOf(value: unknown): string {
 }
 
 export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
-  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; sent?: unknown; sent_at?: string | Date | null }>(
-    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date,
+  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; issue_date: string | Date | null; sent?: unknown; sent_at?: string | Date | null }>(
+    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date, issue_date::text AS issue_date,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent,
       (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent_at
      FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
@@ -148,6 +149,7 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       amountEx: textOf(sections.amountEx),
       amountInc: textOf(sections.amountInc),
       dueDate: due,
+      issueDate: textOf(sections.issueDate) || (row.issue_date ? String(row.issue_date).slice(0, 10) : ""),
       sent: invoiceSentSeen(row.sent),
       sentAt: row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "",
       paidAt: textOf(sections.paidAt),
@@ -191,11 +193,13 @@ export async function refreshInvoiceRecord(input: {
     ...(input.wording ?? {}),
   };
   const due = /^\d{4}-\d{2}-\d{2}$/.test(input.figures.dueDate) ? input.figures.dueDate : null;
+  const issued = textOf(input.wording?.issueDate).slice(0, 10);
+  const issue = /^\d{4}-\d{2}-\d{2}$/.test(issued) ? issued : null;
   const row = found[0];
   if (row?.id) {
     await input.query(
-      `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb, due_date = COALESCE($3::date, due_date) WHERE id = $1::uuid`,
-      [row.id, JSON.stringify(patch), due],
+      `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb, due_date = COALESCE($3::date, due_date), issue_date = COALESCE($4::date, issue_date) WHERE id = $1::uuid`,
+      [row.id, JSON.stringify(patch), due, issue],
     );
     const pdfUrl = input.pdfUrl || textOf((row.sections as { pdfUrl?: unknown } | null)?.pdfUrl);
     return { updated: true, created: false, invoiceNumber: (row.number ?? number).trim(), pdfUrl };
@@ -209,6 +213,7 @@ export async function refreshInvoiceRecord(input: {
     env: input.env,
     sections: patch,
     dueDate: due,
+    issueDate: issue,
     makeHookUsed: false,
     number,
     note: number,
@@ -245,9 +250,11 @@ export async function invoiceSendState(input: { query: Query; jobId: string; num
   return { id: row.id, sent: invoiceSentSeen(row.sent) };
 }
 
-export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string; dueDate: string; reminderSentAt: string } | null> {
-  const found = await input.query<{ id: string; sent: boolean; sections: unknown }>(
-    `SELECT d.id::text AS id, d.sections, EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string; dueDate: string; issueDate: string; sentAt: string; reminderSentAt: string } | null> {
+  const found = await input.query<{ id: string; sent: boolean; sections: unknown; issue_date: string | Date | null; sent_at: string | Date | null }>(
+    `SELECT d.id::text AS id, d.sections, d.issue_date::text AS issue_date,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
+      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at
      FROM platform.billing_docs d
      WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'invoice' AND ($2 = '' OR d.number = $2 OR d.note = $2)
      ORDER BY d.created_at DESC LIMIT 1`,
@@ -256,6 +263,7 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
   const row = found[0];
   if (!row?.id) return null;
   const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
+  const sentAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "";
   return {
     id: row.id,
     sent: invoiceSentSeen(row.sent),
@@ -263,14 +271,17 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
     pdfId: textOf(sections.pdfId),
     invoiceType: textOf(sections.invoiceType),
     dueDate: textOf(sections.dueDate),
+    issueDate: textOf(sections.issueDate) || (row.issue_date ? String(row.issue_date).slice(0, 10) : ""),
+    sentAt,
     reminderSentAt: textOf(sections.reminderSentAt),
   };
 }
 
-export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; sent: boolean | string | null }[]> {
+export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null }[]> {
   return query(
-    `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections,
-      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+    `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
+      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at
      FROM platform.billing_docs d
      WHERE d.kind = 'invoice'
        AND (coalesce(d.invoice_type, '') = 'final' OR coalesce(d.sections->>'invoiceType', '') = 'final')

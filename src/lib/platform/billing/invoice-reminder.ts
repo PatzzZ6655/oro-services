@@ -1,8 +1,9 @@
+import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
 import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { companySignOff, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
-/** Make's Reminder Date is the issue date plus 45 days. A Final invoice is due 30 days after issue, so the reminder is due on the due date plus 15 days. */
-export const reminderDaysAfterDue = 15;
+/** Make's Reminder Date is the date printed on the tax invoice plus 45 days. The due date is not used. */
+export const reminderDaysAfterIssue = 45;
 
 function parts(iso: string): [number, number, number] | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
@@ -29,12 +30,31 @@ export function overdueLabel(input: { dueDate: string; today: string; sent: bool
 }
 
 /**
- * Make searches only Status "Sent (Final Tax Invoice)", reminder send still off,
- * and Reminder Date before today. Deposit, Stage, and General are not reminded.
+ * The date printed on the tax invoice. If that date was never stored, the
+ * Melbourne calendar day the invoice was sent is used. If neither exists,
+ * the reminder is not due.
  */
-export function reminderIsDue(input: { type: string; dueDate: string; today: string; sent: boolean; paid: boolean; reminded: boolean }): boolean {
+export function reminderIssueDate(input: { issueDate: string; sentAt: string }): string {
+  const issued = input.issueDate.trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(issued)) return issued;
+  const sent = input.sentAt.trim();
+  if (!sent) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sent)) return sent;
+  const parsed = Date.parse(sent);
+  if (!Number.isFinite(parsed)) return "";
+  return melbourneIssueDate(new Date(parsed));
+}
+
+/**
+ * Make searches only Status "Sent (Final Tax Invoice)", reminder send still off,
+ * and Reminder Date (issue date plus 45 days) on or before today.
+ * Deposit, Stage, and General are not reminded. The due date is not used.
+ */
+export function reminderIsDue(input: { type: string; issueDate: string; sentAt?: string; today: string; sent: boolean; paid: boolean; reminded: boolean }): boolean {
   if (input.type !== "final" || !input.sent || input.paid || input.reminded) return false;
-  return daysAfterDue(input.dueDate, input.today) >= reminderDaysAfterDue;
+  const issued = reminderIssueDate({ issueDate: input.issueDate, sentAt: input.sentAt ?? "" });
+  if (!issued) return false;
+  return daysAfterDue(issued, input.today) >= reminderDaysAfterIssue;
 }
 
 export function maskEmail(email: string): string {
@@ -49,7 +69,8 @@ export type ReminderCandidate = {
   business: QuoteCompany;
   jobId: string;
   address: string;
-  dueDate: string;
+  issueDate: string;
+  sentAt: string;
   type: string;
   sent: boolean;
   paid: boolean;
@@ -57,13 +78,13 @@ export type ReminderCandidate = {
   testJob: boolean;
 };
 
-/** Final, sent, unpaid, and at least 15 days past the due date. A real job is skipped while the invoice switch is off. */
+/** Final, sent, unpaid, and on or after the issue date plus 45 days. A real job is skipped while the invoice switch is off. */
 export function classifyReminder(row: ReminderCandidate, today: string, live: boolean): { action: "send" } | { action: "skip"; reason: string } {
   if (row.paid) return { action: "skip", reason: "paid" };
   if (row.reminded) return { action: "skip", reason: "already reminded" };
   if (!row.sent) return { action: "skip", reason: "not sent" };
   if (row.type !== "final") return { action: "skip", reason: "not a final invoice" };
-  if (!reminderIsDue({ type: row.type, dueDate: row.dueDate, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
+  if (!reminderIsDue({ type: row.type, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
     return { action: "skip", reason: "not due yet" };
   }
   if (!row.testJob && !live) return { action: "skip", reason: "real invoices are off" };

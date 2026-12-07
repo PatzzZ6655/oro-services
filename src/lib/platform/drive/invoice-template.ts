@@ -191,6 +191,7 @@ export async function createTestGeneralInvoice(input: {
         amountSuggestion: suggestion,
         customerName: input.customerName,
         invoiceType: input.type,
+        issueDate,
         docUrl,
       },
     }).catch(() => undefined);
