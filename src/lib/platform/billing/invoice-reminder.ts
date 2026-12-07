@@ -38,6 +38,19 @@ export function reminderIsDue(input: { type: string; dueDate: string; today: str
 }
 
 /** The live reminder text. Emoro says "Hi there,". Emporo says "Dear Team,". The unused Gmail draft is not used. */
+export function reminderCompanyCopy(business: QuoteCompany): string {
+  return business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
+}
+
+/** TEST mail stays on the test inbox with no copy. A real reminder goes to the PM and copies the company inbox. */
+export function reminderSendTarget(input: { testJob: boolean; live: boolean; business: QuoteCompany; pmEmail: string }): { to: string; cc: string } | { blocked: string } {
+  if (input.testJob) return { to: invoiceTestRecipient, cc: "" };
+  if (!input.live) return { blocked: "A real job is not reminded from here. Nothing was sent." };
+  const email = input.pmEmail.replace(/[\r\n]+/g, " ").trim();
+  if (!email.includes("@")) return { blocked: "This job has no property manager email. Nothing was sent." };
+  return { to: email, cc: reminderCompanyCopy(input.business) };
+}
+
 export function reminderEmail(input: { business: QuoteCompany; number: string; address: string }): { to: string; subject: string; text: string } {
   const company = companySignOff(input.business);
   const hello = input.business === "emporo" ? "Dear Team," : "Hi there,";

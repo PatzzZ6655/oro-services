@@ -15,8 +15,9 @@ import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeCho
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { invoiceLive, invoiceModuleOpen } from "@/lib/platform/test-job";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
-import { clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, refreshInvoiceRecord, saveInvoicePaid, saveInvoiceReminder, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
+import { claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, refreshInvoiceRecord, saveInvoicePaid, saveInvoiceReminder, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { sendGmailMessage } from "@/lib/gmail";
@@ -26,8 +27,8 @@ import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/tok
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { invoicePaidJobStatus, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
-import { nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
-import { reminderEmail, reminderIsDue } from "@/lib/platform/billing/invoice-reminder";
+import { highestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
+import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
 import { existingInvoiceNames } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
@@ -123,6 +124,10 @@ function mailTicks(variant: InvoiceMailVariant, value: unknown): InvoiceMailTick
   return ticks;
 }
 
+function realInvoiceNumber(business: string, number: string): boolean {
+  return business === "emporo" ? /^EMP_INV_\d+$/.test(number) : /^EMB_INV_\d+$/.test(number);
+}
+
 function phonesOf(input: Record<string, unknown>): string[] {
   if (Array.isArray(input.phones)) return input.phones.filter((item): item is string => typeof item === "string" && item.trim() !== "");
   if (typeof input.phones === "string") return input.phones.split(",").map((item) => item.trim()).filter(Boolean);
@@ -154,9 +159,9 @@ export async function POST(request: Request) {
     const job = { title, address, phones };
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
     if (mode === "invoiceTemplates") {
-      const token = isDepartStyleTestJob(job) ? await driveFullAccessToken(fetch).catch(() => null) : null;
+      const token = invoiceModuleOpen(isDepartStyleTestJob(job)) ? await driveFullAccessToken(fetch).catch(() => null) : null;
       const types = await Promise.all(invoiceTypes.map(async (type) => {
-        if (!isDepartStyleTestJob(job) || type === "general") {
+        if (!invoiceModuleOpen(isDepartStyleTestJob(job)) || type === "general") {
           return invoiceTypeChoice(type, { id: invoiceTemplateId(business, type), name: `${invoiceTypeLabel(type)} Tax Invoice` });
         }
         const id = invoiceTemplateId(business, type);
@@ -174,10 +179,11 @@ export async function POST(request: Request) {
       return jobsJson({ ok: true, mode: "invoiceTemplates", types });
     }
     if (mode === "invoicePaid" || mode === "invoiceUndoPaid") {
-      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode, message: "A real job is left unchanged. Nothing was moved." }, 403);
+      const testJob = isDepartStyleTestJob(job);
+      if (!invoiceModuleOpen(testJob)) return jobsJson({ ok: false, mode, message: "A real job is left unchanged. Nothing was moved." }, 403);
       if (input.confirm !== true) return jobsJson({ ok: false, mode, message: "Confirm the change. Nothing was moved." }, 400);
       const number = typeof input.number === "string" ? input.number.trim() : "";
-      if (!/^TEST_INV_S\d+$/.test(number)) return jobsJson({ ok: false, mode, message: "Only a TEST invoice can be marked paid. Nothing was moved." }, 403);
+      if (testJob ? !/^TEST_INV_S\d+$/.test(number) : !realInvoiceNumber(business, number)) return jobsJson({ ok: false, mode, message: "This invoice number cannot be marked paid. Nothing was moved." }, 403);
       const opened = await openBillingQuery();
       if (!opened) return jobsJson({ ok: false, mode, message: "The invoice record could not be read. Nothing was moved." }, 503);
       const row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
@@ -208,10 +214,11 @@ export async function POST(request: Request) {
       return jobsJson({ ok: true, mode, paidAt, message: note });
     }
     if (mode === "invoiceReminderSend") {
-      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode, sent: false, message: "A real job is not reminded from here. Nothing was sent." }, 403);
+      const testJob = isDepartStyleTestJob(job);
+      if (!invoiceModuleOpen(testJob)) return jobsJson({ ok: false, mode, sent: false, message: "A real job is not reminded from here. Nothing was sent." }, 403);
       if (input.confirm !== true) return jobsJson({ ok: false, mode, sent: false, message: "Confirm the reminder. Nothing was sent." }, 400);
       const number = typeof input.number === "string" ? input.number.trim() : "";
-      if (!/^TEST_INV_S\d+$/.test(number)) return jobsJson({ ok: false, mode, sent: false, message: "Only a TEST invoice can be reminded. Nothing was sent." }, 403);
+      if (testJob ? !/^TEST_INV_S\d+$/.test(number) : !realInvoiceNumber(business, number)) return jobsJson({ ok: false, mode, sent: false, message: "This invoice cannot be reminded. Nothing was sent." }, 403);
       const opened = await openBillingQuery();
       if (!opened) return jobsJson({ ok: false, mode, sent: false, message: "The invoice record could not be read. Nothing was sent." }, 503);
       const row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
@@ -220,20 +227,26 @@ export async function POST(request: Request) {
       if (!reminderIsDue({ type: row.invoiceType, dueDate: row.dueDate, today, sent: row.sent, paid: Boolean(row.paidAt), reminded: Boolean(row.reminderSentAt) })) {
         return jobsJson({ ok: false, mode, sent: false, message: "A reminder is not due. Nothing was sent." }, 400);
       }
+      const loaded = await loadJob(business, jobId).catch(() => null);
+      const pmEmail = loaded && loaded.ok ? loaded.job.pmEmail : "";
+      const who = reminderSendTarget({ testJob, live: invoiceLive(), business, pmEmail });
+      if ("blocked" in who) return jobsJson({ ok: false, mode, sent: false, message: who.blocked }, 403);
+      if (testJob && (who.to !== "zhuyubskl@gmail.com" || who.cc !== "")) return jobsJson({ ok: false, mode, sent: false, message: "Nothing was sent." }, 403);
       const mail = reminderEmail({ business, number, address });
-      if (mail.to !== "zhuyubskl@gmail.com") return jobsJson({ ok: false, mode, sent: false, message: "Nothing was sent." }, 403);
-      const sent = await sendGmailMessage({ to: mail.to, subject: mail.subject, text: mail.text });
+      const sent = await sendGmailMessage({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text });
       if (!sent) return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
       await saveInvoiceReminder({ query: opened.query, id: row.id, sentAt: today });
-      return jobsJson({ ok: true, mode, sent: true, message: "Sent to the test inbox only. The property manager was not emailed.", sentAt: today });
+      await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Overdued" }).catch(() => "");
+      const message = testJob ? "Sent to the test inbox only. The property manager was not emailed." : `Sent to ${who.to}.`;
+      return jobsJson({ ok: true, mode, sent: true, message, sentAt: today });
     }
     if (mode === "invoiceGallery") {
-      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceGallery", url: "" });
+      if (!invoiceModuleOpen(isDepartStyleTestJob(job))) return jobsJson({ ok: true, mode: "invoiceGallery", url: "" });
       const url = await loadJobPhotoGallery(business, jobId).catch(() => "");
       return jobsJson({ ok: true, mode: "invoiceGallery", url });
     }
     if (mode === "invoiceEmailSuggest") {
-      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode: "invoiceEmailSuggest", message: "A suggestion is only for a TEST job." }, 403);
+      if (!invoiceModuleOpen(isDepartStyleTestJob(job))) return jobsJson({ ok: false, mode: "invoiceEmailSuggest", message: "A suggestion is only for a tax invoice that is switched on." }, 403);
       try {
         const text = await suggestInvoiceEmailLine({
           label: typeof input.label === "string" ? input.label : "note",
@@ -246,12 +259,16 @@ export async function POST(request: Request) {
       }
     }
     if (mode === "invoiceSend") {
-      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "Real-job invoice email is off. Nothing was sent." }, 403);
+      const testJob = isDepartStyleTestJob(job);
+      if (!invoiceModuleOpen(testJob)) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "Real-job invoice email is off. Nothing was sent." }, 403);
+      const loaded = await loadJob(business, jobId).catch(() => null);
+      const pmEmail = loaded && loaded.ok ? loaded.job.pmEmail : "";
+      const pmName = loaded && loaded.ok ? loaded.job.customer : "";
       const variant: InvoiceMailVariant = isInvoiceMailVariant(input.variant) ? input.variant : "complete";
       const mail = buildInvoiceEmail({
         company: business,
         variant,
-        greetingName: invoiceFirstName(typeof input.greetingName === "string" ? input.greetingName : title),
+        greetingName: invoiceFirstName(testJob ? (typeof input.greetingName === "string" ? input.greetingName : title) : pmName),
         address,
         date: invoiceMailDate(typeof input.date === "string" ? input.date : ""),
         ticks: mailTicks(variant, input.ticks),
@@ -274,7 +291,9 @@ export async function POST(request: Request) {
         if (downloaded.ok) pdf = new Uint8Array(await downloaded.arrayBuffer());
       }
       const result = await deliverInvoiceEmail({
-        testJob: true,
+        testJob,
+        live: invoiceLive(),
+        pmEmail,
         confirm: input.confirm === true,
         alreadySent: false,
         subject: mail.subject,
@@ -290,10 +309,10 @@ export async function POST(request: Request) {
       return jobsJson({ ok: true, mode: "invoiceSend", sent: true, message: result.message, to: result.to, subject: mail.subject });
     }
     if (mode === "invoiceList") {
-      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceList", invoices: [] });
+      if (!invoiceModuleOpen(isDepartStyleTestJob(job))) return jobsJson({ ok: true, mode: "invoiceList", invoices: [], live: false });
       const opened = await openBillingQuery();
       const invoices = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
-      return jobsJson({ ok: true, mode: "invoiceList", invoices, driveConnected: await driveIsConnected().catch(() => false) });
+      return jobsJson({ ok: true, mode: "invoiceList", invoices, live: true, driveConnected: await driveIsConnected().catch(() => false) });
     }
     if (allowed !== "ok") {
       const message = allowed === "real-number" ? "A real invoice number was left unchanged. The PDF was not replaced." : "Updating an invoice is only for a TEST job. The PDF was not changed.";
@@ -364,12 +383,13 @@ export async function POST(request: Request) {
   }
   if (mode === "invoiceContext") {
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "" };
-    if (isBillingTestJob(shadowJob)) {
+    const nativeJob = isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) });
+    if (nativeJob || invoiceLive()) {
       const opened = await openBillingQuery();
-      const number = (opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice";
+      const names = await existingInvoiceNames({ business, driveToken: await driveFullAccessToken(fetch).catch(() => null) }).catch(() => []);
+      const number = nativeJob ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice") : nextRealInvoiceNumber(business, names);
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
       const stored = opened ? await listStoredInvoiceTypes(opened.query, jobId).catch(() => []) : [];
-      const names = await existingInvoiceNames({ business, driveToken: await driveFullAccessToken(fetch).catch(() => null) }).catch(() => []);
       return jobsJson({
         ok: true,
         mode: "invoiceContext",
@@ -381,7 +401,7 @@ export async function POST(request: Request) {
         property: { id: "", name: shadowJob.address },
         suggestedNumber: number,
         latestNumberSeen: "",
-        numberNote: "TEST job. The real invoice counter was not used.",
+        numberNote: nativeJob ? "TEST job. The real invoice counter was not used." : "This number is reserved when you press Create.",
         today: "",
         invoicesOnJob: "",
         existingInvoice: { id: "", url: "", number: "", status: "", docIds: [] },
@@ -402,7 +422,7 @@ export async function POST(request: Request) {
     const spoken = typeof input.dictation === "string" ? input.dictation : "";
     const accepted = parseEmailQuoteJson(JSON.stringify(input.acceptedQuote ?? {}));
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
-    if (isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) })) {
+    if (invoiceModuleOpen(isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) }))) {
       const carried = await testInvoiceCarry(business, jobId, shadowJob.address, spoken, input);
       try {
         const drafted = await draftFormalInvoice({ brief: carried.brief });
@@ -456,10 +476,17 @@ export async function POST(request: Request) {
   }
   if (mode === "invoiceCreate") {
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
-    if (isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) })) {
+    const creatingTest = isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) });
+    if (invoiceModuleOpen(creatingTest)) {
       const carried = await testInvoiceCarry(business, jobId, shadowJob.address, typeof input.dictation === "string" ? input.dictation : "", input);
       const opened = await openBillingQuery();
       const token = await driveFullAccessToken(fetch).catch(() => null);
+      let liveNumber = "";
+      if (!creatingTest) {
+        const names = await existingInvoiceNames({ business, driveToken: token }).catch(() => []);
+        liveNumber = opened ? await claimRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, externalHighest: highestInvoiceSequence(business, names) }) ?? "" : "";
+        if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
+      }
       const modules = invoiceModules(input);
       const created = await createTestGeneralInvoice({
         business,
@@ -483,6 +510,7 @@ export async function POST(request: Request) {
         env: process.env,
         fetchImpl: fetch,
         allocate: (query) => allocateShadowNumber(query, "invoice"),
+        liveNumber,
       });
       return jobsJson(created.body, created.status);
     }

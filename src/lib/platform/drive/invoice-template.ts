@@ -93,6 +93,7 @@ export async function createTestGeneralInvoice(input: {
   fetchImpl: typeof fetch;
   now?: Date;
   allocate?: (query: Query) => Promise<string | null>;
+  liveNumber?: string;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const suggestion = amountSuggestion(input.amountEx);
   const templateId = invoiceTemplateId(input.business, input.type);
@@ -108,15 +109,19 @@ export async function createTestGeneralInvoice(input: {
         invoiceNumber: "",
         docUrl: "",
         templateCheck: "",
-        isTest: true,
+        isTest: !(input.liveNumber ?? "").trim(),
         amountSuggestion: suggestion,
         message: `The ${label} template was not found. Nothing was copied.`,
       },
     };
   }
   const requested = input.invoiceNumber.trim();
-  if (/^EMB_INV_|^EMP_INV_|^EMB_CN_|^EMP_CN_/i.test(requested)) {
+  const liveNumber = (input.liveNumber ?? "").trim();
+  if (!liveNumber && /^EMB_INV_|^EMP_INV_|^EMB_CN_|^EMP_CN_/i.test(requested)) {
     return { status: 403, body: { ok: false, status: "skipped", message: "A real invoice number was left unchanged. The template was not copied." } };
+  }
+  if (liveNumber && !((input.business === "emoro" && /^EMB_INV_\d+$/.test(liveNumber)) || (input.business === "emporo" && /^EMP_INV_\d+$/.test(liveNumber)))) {
+    return { status: 403, body: { ok: false, message: "The real invoice number does not match this company. The template was not copied." } };
   }
   const taken = input.query
     ? await input.query<{ number: string | null }>(
@@ -124,12 +129,12 @@ export async function createTestGeneralInvoice(input: {
       [input.jobId],
     ).catch(() => [])
     : [];
-  let invoiceNumber = nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""));
+  let invoiceNumber = liveNumber || nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""));
   if (!invoiceNumber && input.query && input.allocate) {
     const allocated = (await input.allocate(input.query)) ?? "";
     invoiceNumber = nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""), allocated);
   }
-  if (!/^TEST_INV_S\d+$/.test(invoiceNumber)) {
+  if (!liveNumber && !/^TEST_INV_S\d+$/.test(invoiceNumber)) {
     return { status: 503, body: { ok: false, message: "A TEST invoice number was not available. The template was not copied." } };
   }
   if (!input.token) {
@@ -202,7 +207,7 @@ export async function createTestGeneralInvoice(input: {
       docId: copied.id,
       docUrl,
       templateCheck: "",
-      isTest: true,
+      isTest: !liveNumber,
       amountSuggestion: suggestion,
       message: written
         ? `Copied the ${label} template into Draft as ${name}. Amounts are left blank.${suggestionNote}`

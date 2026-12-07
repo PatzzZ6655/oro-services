@@ -80,6 +80,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
   const [invoicesLoaded, setInvoicesLoaded] = useState(false);
+  const [invoiceLive, setInvoiceLive] = useState(false);
   const [quotesLoaded, setQuotesLoaded] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceKey, setInvoiceKey] = useState(0);
@@ -99,16 +100,17 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   const refreshInvoices = useCallback((loaded: JobRecord) => {
     const test = isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) });
-    const invoicesRequest = test
-      ? postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
-        mode: "invoiceList",
-        business,
-        jobId: id,
-        title: loaded.title,
-        address: loaded.address,
-        phones: loaded.contacts.map((contact) => contact.phone),
-      }).then((listed) => listed.invoices ?? []).catch(() => [] as ListedInvoice[])
-      : Promise.resolve([] as ListedInvoice[]);
+    const invoicesRequest = postJobs<{ invoices?: ListedInvoice[]; live?: boolean }>("/jobs/api/invoice", {
+      mode: "invoiceList",
+      business,
+      jobId: id,
+      title: loaded.title,
+      address: loaded.address,
+      phones: loaded.contacts.map((contact) => contact.phone),
+    }).then((listed) => {
+      setInvoiceLive(listed.live === true);
+      return listed.invoices ?? [];
+    }).catch(() => [] as ListedInvoice[]);
     const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean }>("/jobs/api/quote", {
       mode: "quoteList",
       business,
@@ -117,7 +119,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       address: loaded.address,
     }).then((listed) => listed).catch(() => null);
     void Promise.all([invoicesRequest, quotesRequest]).then(([invoiceRows, quoteList]) => {
-      if (test) setInvoices(invoiceRows);
+      setInvoices(invoiceRows);
       setInvoicesLoaded(true);
       if (quoteList) {
         setQuotes(quoteList.quotes ?? []);
@@ -233,6 +235,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         address={job.address || job.title}
         invoiceNumber={reminderInvoice.invoiceNumber}
         pdfUrl={reminderInvoice.pdfUrl}
+        testJob={testInvoice}
+        pmEmail={job.pmEmail}
         onSent={() => refreshInvoices(job)}
         onBack={() => { setReminderFor(""); refreshInvoices(job); }}
       />
@@ -250,7 +254,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         testJob
         invoiceNumber={emailInvoice.invoiceNumber}
         pdfUrl={emailInvoice.pdfUrl}
-        greetingName={tenant}
+        greetingName={testInvoice ? tenant : job.customer || tenant}
+        pmEmail={job.pmEmail}
+        pmName={job.customer}
         alreadySent={emailInvoice.sent === true}
         sentAt={emailInvoice.sentAt ?? ""}
         onSent={() => refreshInvoices(job)}
@@ -259,7 +265,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     );
   }
 
-  if (invoiceOpen && testInvoice) {
+  if (invoiceOpen && (testInvoice || invoiceLive)) {
     return (
       <InvoiceWizard
         key={invoiceKey}
@@ -267,7 +273,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         jobId={id}
         clientName={job.customer || job.title}
         address={job.address || job.title}
-        testJob
+        pmEmail={job.pmEmail}
+        testJob={testInvoice}
+        liveInvoice={invoiceLive && !testInvoice}
         fresh
         onBack={() => setInvoiceOpen(false)}
         onDone={() => setInvoiceOpen(false)}
@@ -379,7 +387,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           )) : null}
         </section>
       ) : null}
-      {isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) }) ? (
+      {testInvoice || invoiceLive ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Invoices</h2>
           {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}

@@ -138,8 +138,16 @@ export function invoiceSentPhrase(value: string | Date | null | undefined): stri
   return when ? `Sent ${when}` : "Sent";
 }
 
-/** A TEST job may send, and only to the test inbox. A real job is refused. */
+/** A TEST job may send, and only to the test inbox. A real job needs the invoice switch and a PM email. */
 export function invoiceRecipient(testJob: boolean): { to: string } | { blocked: string } {
   if (!testJob) return { blocked: "Real-job invoice email is off. Nothing was sent." };
   return { to: invoiceTestRecipient };
+}
+
+export function invoiceSendTarget(input: { testJob: boolean; live: boolean; pmEmail: string }): { to: string; cc: string } | { blocked: string } {
+  if (input.testJob) return { to: invoiceTestRecipient, cc: "" };
+  if (!input.live) return { blocked: "Real-job invoice email is off. Nothing was sent." };
+  const email = input.pmEmail.replace(/[\r\n]+/g, " ").trim();
+  if (!email.includes("@")) return { blocked: "This job has no property manager email. Nothing was sent." };
+  return { to: email, cc: "" };
 }

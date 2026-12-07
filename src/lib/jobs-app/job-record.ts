@@ -48,6 +48,7 @@ export type JobRecord = {
   neighbourAt: string;
   description: string;
   customer: string;
+  pmEmail: string;
   contacts: JobContact[];
 };
 
@@ -103,6 +104,18 @@ function phoneOf(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const phone = (value as { phone_number?: unknown }).phone_number;
   return typeof phone === "string" ? phone : "";
+}
+
+export function rollupEmail(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const array = (value as { rollup?: { array?: unknown[] } }).rollup?.array;
+  if (!Array.isArray(array)) return "";
+  for (const item of array) {
+    if (!item || typeof item !== "object") continue;
+    const email = (item as { email?: unknown }).email;
+    if (typeof email === "string" && email.includes("@")) return email.replace(/[\r\n]+/g, " ").trim();
+  }
+  return "";
 }
 
 function emailOf(value: unknown): string {
@@ -314,6 +327,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     neighbourAt: dateStart(properties["Neighbour Contacted At"]),
     description: rich(properties["Job Description"]),
     customer,
+    pmEmail: rollupEmail(properties["PM Email (rollup)"]),
     contacts: people,
   } };
 }
