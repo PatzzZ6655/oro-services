@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
+import { invoiceCanComplete, invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
@@ -36,6 +37,8 @@ type ListedInvoice = {
   dueDate: string;
   sent?: boolean;
   sentAt?: string;
+  paidAt?: string;
+  invoiceType?: string;
 };
 
 type ListedQuote = {
@@ -77,6 +80,10 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceKey, setInvoiceKey] = useState(0);
   const [emailFor, setEmailFor] = useState("");
+  const [payFor, setPayFor] = useState("");
+  const [payOn, setPayOn] = useState("");
+  const [payComplete, setPayComplete] = useState(false);
+  const [undoFor, setUndoFor] = useState("");
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
@@ -359,12 +366,30 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>New Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}</p>
+              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
               {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
               {invoice.pdfUrl ? <JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton> : null}
+              {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? <JobsButton type="button" variant="outline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</JobsButton> : null}
+              {payFor === invoice.id ? (
+                <div className="flex flex-col gap-2">
+                  <label className="flex flex-col gap-1 text-base">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 rounded-xl border border-black px-3" /></label>
+                  {invoiceCanComplete(invoice.invoiceType ?? "") ? <label className="flex min-h-11 items-center gap-3 text-base"><input type="checkbox" className="h-6 w-6 accent-black" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
+                  <p className="text-base">Move this PDF from Recently to Received?</p>
+                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { setNote(result.message); setPayFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid.")).finally(() => setBusy("")); }}>Confirm paid</JobsButton>
+                  <JobsButton type="button" variant="outline" onClick={() => setPayFor("")}>Back</JobsButton>
+                </div>
+              ) : null}
+              {invoice.paidAt && undoFor !== invoice.id ? <JobsButton type="button" variant="outline" onClick={() => { setUndoFor(invoice.id); setPayFor(""); }}>Undo paid</JobsButton> : null}
+              {undoFor === invoice.id ? (
+                <div className="flex flex-col gap-2">
+                  <p className="text-base">Move this PDF back to Recently and show Sent again?</p>
+                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, confirm: true }).then((result) => { setNote(result.message); setUndoFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "Paid was not removed.")).finally(() => setBusy("")); }}>Confirm undo</JobsButton>
+                  <JobsButton type="button" variant="outline" onClick={() => setUndoFor("")}>Back</JobsButton>
+                </div>
+              ) : null}
             </div>
           ))}
         </section>

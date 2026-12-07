@@ -13,6 +13,12 @@ export const recentInvoiceFolder = {
   emporo: "12eQvuftCSzFrxEUovMq7IKoD8PlTJWbM",
 } as const;
 
+/** Make files a paid invoice PDF here. These folders are not created or renamed. */
+export const receivedInvoiceFolder = {
+  emoro: "1QFuTNRsJyiMQxPNyH4NXsIHPbQoUDpzB",
+  emporo: "19yBCmv8J3K8dK0NCR2JemLOt3Bz5jCw-",
+} as const;
+
 /** TEST jobs only. A missing connection leaves the current Update behaviour. */
 export function quotePdfAction(input: { testOnly: boolean; connected: boolean }): "replace" | "test-guard" | "not-connected" {
   if (!input.testOnly) return "test-guard";

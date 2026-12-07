@@ -16,7 +16,7 @@ import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template"
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
-import { invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, listJobInvoices, listStoredInvoiceTypes, markInvoiceSent, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, refreshInvoiceRecord, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { sendGmailMessage } from "@/lib/gmail";
@@ -24,6 +24,8 @@ import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { allocateShadowNumber, openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
+import { invoiceCanComplete, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 
@@ -139,7 +141,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -167,6 +169,39 @@ export async function POST(request: Request) {
         return invoiceTypeChoice(type, found ? { id: file.id as string, name } : null);
       }));
       return jobsJson({ ok: true, mode: "invoiceTemplates", types });
+    }
+    if (mode === "invoicePaid" || mode === "invoiceUndoPaid") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode, message: "A real job is left unchanged. Nothing was moved." }, 403);
+      if (input.confirm !== true) return jobsJson({ ok: false, mode, message: "Confirm the change. Nothing was moved." }, 400);
+      const number = typeof input.number === "string" ? input.number.trim() : "";
+      if (!/^TEST_INV_S\d+$/.test(number)) return jobsJson({ ok: false, mode, message: "Only a TEST invoice can be marked paid. Nothing was moved." }, 403);
+      const opened = await openBillingQuery();
+      if (!opened) return jobsJson({ ok: false, mode, message: "The invoice record could not be read. Nothing was moved." }, 503);
+      const row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+      if (!row?.pdfId) return jobsJson({ ok: false, mode, message: "The invoice PDF is not ready. Nothing was moved." }, 404);
+      const paying = mode === "invoicePaid";
+      if (paying && row.paidAt) return jobsJson({ ok: true, mode, already: true, paidAt: row.paidAt, message: "This invoice is already paid. Nothing else was changed." });
+      if (!paying && !row.paidAt) return jobsJson({ ok: true, mode, already: true, message: "This invoice is not paid. Nothing was changed." });
+      if (paying && !row.sent) return jobsJson({ ok: false, mode, message: "Send the invoice before marking it paid. Nothing was moved." }, 400);
+      const token = await driveFullAccessToken(fetch).catch(() => null);
+      if (!token) return jobsJson({ ok: false, mode, message: "Drive is not connected. Nothing was moved." }, 503);
+      const file = await readDriveFile(token, row.pdfId, fetch);
+      if (!file || file.id !== row.pdfId) return jobsJson({ ok: false, mode, message: "The invoice PDF could not be read. Nothing was moved." }, 404);
+      const pair = paidFolderPair(business, paying ? "receive" : "undo");
+      const moved = await movePdfParent({ token, file, from: pair.from, to: pair.to, fetchImpl: fetch });
+      if (!moved.moved && !moved.already) return jobsJson({ ok: false, mode, message: moved.message }, 409);
+      if (!paying) {
+        const detail = await lastPaidDetail({ query: opened.query, id: row.id }).catch(() => ({ completedJob: false, previousStatus: "" }));
+        await clearInvoicePaid({ query: opened.query, id: row.id });
+        if (detail.completedJob) await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: detail.previousStatus }).catch(() => "");
+        return jobsJson({ ok: true, mode, message: "Paid was removed. The PDF is back in Recently." });
+      }
+      const paidAt = paidDateOrToday(typeof input.paidOn === "string" ? input.paidOn : "");
+      const complete = input.completeJob === true && invoiceCanComplete(row.invoiceType);
+      const previous = complete ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Complete" }).catch(() => "") : "";
+      await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, completedJob: complete && previous !== "Complete", previousStatus: previous });
+      const note = complete ? "Marked paid. The PDF is in Received. The platform job is Complete." : "Marked paid. The PDF is in Received.";
+      return jobsJson({ ok: true, mode, paidAt, message: note });
     }
     if (mode === "invoiceGallery") {
       if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceGallery", url: "" });
