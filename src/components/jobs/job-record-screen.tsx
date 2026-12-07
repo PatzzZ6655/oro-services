@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
@@ -47,6 +48,7 @@ type ListedQuote = {
 };
 
 export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
+  const router = useRouter();
   const [job, setJob] = useState<JobRecord | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -71,6 +73,22 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
+  const invoiceWasOpen = useRef(false);
+  const jobRef = useRef(job);
+  jobRef.current = job;
+
+  const refreshInvoices = useCallback((loaded: JobRecord) => {
+    if (!isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) })) return;
+    router.refresh();
+    void postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
+      mode: "invoiceList",
+      business,
+      jobId: id,
+      title: loaded.title,
+      address: loaded.address,
+      phones: loaded.contacts.map((contact) => contact.phone),
+    }).then((listed) => { if (listed) setInvoices(listed.invoices ?? []); }).catch(() => undefined);
+  }, [business, id, router]);
 
   async function load(): Promise<JobRecord | null> {
     const data = await postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id });
@@ -129,6 +147,31 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
   }, [business, id]);
 
+  useEffect(() => {
+    if (invoiceOpen) {
+      invoiceWasOpen.current = true;
+      return;
+    }
+    const current = jobRef.current;
+    if (!invoiceWasOpen.current || !current) return;
+    invoiceWasOpen.current = false;
+    refreshInvoices(current);
+  }, [invoiceOpen, refreshInvoices]);
+
+  useEffect(() => {
+    const refresh = () => {
+      const current = jobRef.current;
+      if (!current || document.visibilityState === "hidden") return;
+      refreshInvoices(current);
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [refreshInvoices]);
+
   async function run(action: string, extra: Record<string, unknown>, label: string): Promise<boolean> {
     setBusy(label);
     setError("");
@@ -168,17 +211,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         testJob
         fresh
         onBack={() => setInvoiceOpen(false)}
-        onDone={() => {
-          setInvoiceOpen(false);
-          void postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
-            mode: "invoiceList",
-            business,
-            jobId: id,
-            title: job.title,
-            address: job.address,
-            phones: job.contacts.map((contact) => contact.phone),
-          }).then((listed) => setInvoices(listed.invoices ?? [])).catch(() => undefined);
-        }}
+        onDone={() => setInvoiceOpen(false)}
       />
     );
   }
@@ -225,6 +258,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         docUrl: result.docUrl || item.docUrl,
         pdfUrl: href || item.pdfUrl,
       } : item));
+      refreshInvoices(loaded);
     }).catch(() => setError("The invoice record was not updated. The PDF was not changed.")).finally(() => {
       invoiceUpdateLock.current.held = false;
     });
