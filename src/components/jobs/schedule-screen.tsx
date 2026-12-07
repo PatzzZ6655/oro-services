@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { BookingPanel, type PanelVisit } from "@/components/jobs/booking-panel";
 import { Alert, BackLink, JobsButton, Screen } from "@/components/jobs/ui";
 import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
-import { scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
+import { awaitingTime, scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
 
 function readableWhen(scheduled: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(scheduled.trim());
@@ -129,16 +129,25 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
       {jobs.length === 0 && !note ? <JobsButton type="button" variant="outline" onClick={() => void loadList("")}>Show jobs</JobsButton> : null}
       {introNotice ? <Alert>{introNotice}</Alert> : null}
       {note ? <p className="text-base">{note}</p> : null}
-      <ul className="flex flex-col gap-2">
-        {jobs.map((job) => (
-          <li key={`${job.business}:${job.id}`}>
-            <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-rose-700 bg-rose-50 text-rose-950" : "border-black"}`}>
-              <span className="block text-lg font-semibold">{job.emergency ? "Emergency · " : ""}{job.address || job.title}</span>
-              <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Landlord"}` : ""} · {job.status}{job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {(["waiting", "booked"] as const).map((group) => {
+        const rows = jobs.filter((job) => (group === "waiting" ? awaitingTime(job) : !awaitingTime(job)));
+        if (rows.length === 0) return null;
+        return (
+          <section key={group} className="flex flex-col gap-2">
+            {group === "waiting" ? <h2 className="text-lg font-semibold">Needs a time</h2> : null}
+            <ul className="flex flex-col gap-2">
+              {rows.map((job) => (
+                <li key={`${job.business}:${job.id}`}>
+                  <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-rose-700 bg-rose-50 text-rose-950" : "border-black"}`}>
+                    <span className="block text-lg font-semibold">{job.emergency ? "Emergency · " : ""}{job.address || job.title}</span>
+                    <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Landlord"}` : ""} · {job.status}{awaitingTime(job) ? " · No time booked yet" : job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </Screen>
   );
 }
