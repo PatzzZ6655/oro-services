@@ -225,6 +225,7 @@ export function InvoiceWizard({
   clientName,
   address,
   testJob = false,
+  fresh = false,
   onBack,
   onDone,
 }: {
@@ -233,11 +234,12 @@ export function InvoiceWizard({
   clientName: string;
   address: string;
   testJob?: boolean;
+  fresh?: boolean;
   onBack: () => void;
   onDone: () => void;
 }) {
   const router = useRouter();
-  const [form, setForm] = useState<Saved>(() => readSaved(jobId, clientName, address));
+  const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address)));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);

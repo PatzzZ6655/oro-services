@@ -8,6 +8,7 @@ import {
   generalInvoiceFileName,
   generalInvoiceTemplate,
   invoiceFillRequests,
+  nextInvoiceNumber,
   invoiceModuleDeletes,
   invoiceModulesOff,
   melbourneIssueDate,
@@ -112,33 +113,17 @@ export async function createTestGeneralInvoice(input: {
   if (/^EMB_INV_|^EMP_INV_|^EMB_CN_|^EMP_CN_/i.test(requested)) {
     return { status: 403, body: { ok: false, status: "skipped", message: "A real invoice number was left unchanged. The template was not copied." } };
   }
-  if (input.query) {
-    const existing = await input.query<{ doc_id: string; number: string | null }>(
-      `SELECT sections->>'docId' AS doc_id, number FROM platform.billing_docs WHERE job_id = $1 AND kind = 'invoice' AND coalesce(sections->>'docId', '') <> '' ORDER BY created_at DESC LIMIT 1`,
+  const taken = input.query
+    ? await input.query<{ number: string | null }>(
+      `SELECT number FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice'`,
       [input.jobId],
-    ).catch(() => []);
-    const found = existing[0];
-    if (found?.doc_id) {
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          status: "exists",
-          invoicePageId: "",
-          notionUrl: "",
-          invoiceNumber: (found.number ?? requested).trim(),
-          docId: found.doc_id,
-          docUrl: `https://docs.google.com/document/d/${found.doc_id}`,
-          templateCheck: "",
-          isTest: true,
-          amountSuggestion: suggestion,
-          message: "This job already has an invoice Doc. A second copy was not made.",
-        },
-      };
-    }
+    ).catch(() => [])
+    : [];
+  let invoiceNumber = nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""));
+  if (!invoiceNumber && input.query && input.allocate) {
+    const allocated = (await input.allocate(input.query)) ?? "";
+    invoiceNumber = nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""), allocated);
   }
-  let invoiceNumber = /^TEST_INV_S\d+$/.test(requested) ? requested : "";
-  if (!invoiceNumber && input.query && input.allocate) invoiceNumber = (await input.allocate(input.query)) ?? "";
   if (!/^TEST_INV_S\d+$/.test(invoiceNumber)) {
     return { status: 503, body: { ok: false, message: "A TEST invoice number was not available. The template was not copied." } };
   }

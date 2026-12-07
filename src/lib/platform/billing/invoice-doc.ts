@@ -79,7 +79,7 @@ function textOf(value: unknown): string {
 
 export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
   const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null }>(
-    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date FROM platform.billing_docs WHERE job_id = $1 AND kind = 'invoice' ORDER BY created_at DESC`,
+    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
     [jobId],
   );
   return rows.map((row) => {
@@ -118,7 +118,7 @@ export async function refreshInvoiceRecord(input: {
   const number = input.figures.invoiceNumber.trim();
   const found = await input.query<{ id: string; number: string | null; sections: unknown }>(
     `SELECT id::text AS id, number, sections FROM platform.billing_docs
-     WHERE job_id = $1 AND kind = 'invoice' AND ($2 = '' OR number = $2 OR note = $2 OR sections->>'docId' = $3)
+     WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' AND ($2 = '' OR number = $2 OR note = $2 OR sections->>'docId' = $3)
      ORDER BY created_at DESC LIMIT 1`,
     [input.jobId, number, input.docId],
   );
