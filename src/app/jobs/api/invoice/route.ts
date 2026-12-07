@@ -13,7 +13,13 @@ import { invoicePrefillFromQuote, parseEmailQuoteJson, quoteInvoiceDiff } from "
 import { invoiceTextFromDraft } from "@/lib/jobs-app/draft-ai";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { invoiceFiguresFromText, invoiceUpdateAllowed, listJobInvoices, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { allocateShadowNumber, openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
+import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
+import { testOnlyJobs } from "@/lib/platform/test-job";
 
 export const maxDuration = 60;
 
@@ -36,6 +42,13 @@ function strings(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
+function phonesOf(input: Record<string, unknown>): string[] {
+  if (Array.isArray(input.phones)) return input.phones.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+  if (typeof input.phones === "string") return input.phones.split(",").map((item) => item.trim()).filter(Boolean);
+  if (typeof input.phone === "string" && input.phone.trim()) return [input.phone.trim()];
+  return [];
+}
+
 export async function POST(request: Request) {
   const denied = await requireJobsUser(request);
   if (denied) return denied;
@@ -49,6 +62,82 @@ export async function POST(request: Request) {
   const mode = input.mode;
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
+  }
+  if (mode === "invoiceList" || mode === "invoiceRefresh") {
+    const business = input.business;
+    const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
+    const title = typeof input.title === "string" ? input.title : "";
+    const address = typeof input.address === "string" ? input.address : "";
+    const phones = phonesOf(input);
+    if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
+    const job = { title, address, phones };
+    const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
+    if (mode === "invoiceList") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceList", invoices: [] });
+      const opened = await openBillingQuery();
+      const invoices = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
+      return jobsJson({ ok: true, mode: "invoiceList", invoices, driveConnected: await driveIsConnected().catch(() => false) });
+    }
+    if (allowed !== "ok") {
+      const message = allowed === "real-number" ? "A real invoice number was left unchanged. The PDF was not replaced." : "Updating an invoice is only for a TEST job. The PDF was not changed.";
+      return jobsJson({ ok: false, mode: "invoiceRefresh", message }, 403);
+    }
+    const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+    if (!docId) return jobsJson({ ok: false, mode: "invoiceRefresh", message: "Open the Google Doc first. The PDF was not changed." }, 400);
+    try {
+      const token = await quoteDriveToken(fetch);
+      const document = await readQuoteDocText(docId, fetch, token);
+      const figures = invoiceFiguresFromText(document.text);
+      const number = (typeof input.number === "string" && input.number.trim()) || figures.invoiceNumber;
+      if (invoiceUpdateAllowed({ title, address, phones, invoiceNumber: number }) !== "ok") {
+        return jobsJson({ ok: false, mode: "invoiceRefresh", message: "A real invoice number was left unchanged. The PDF was not replaced." }, 403);
+      }
+      figures.invoiceNumber = number;
+      let pdfId = "";
+      let pdfUrl = "";
+      let pdfNote = "The PDF was not replaced. Drive is not connected.";
+      const action = quotePdfAction({ testOnly: testOnlyJobs(), connected: await driveIsConnected() });
+      if (action === "test-guard") pdfNote = "The PDF was not replaced. TEST-only jobs are required.";
+      else if (action === "replace") {
+        try {
+          const full = await driveFullAccessToken(fetch);
+          if (!full) pdfNote = "The PDF was not replaced. Drive is not connected.";
+          else {
+            const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, folderId: recentInvoiceFolder[business], fetchImpl: fetch });
+            pdfId = replaced.fileId;
+            pdfUrl = quoteFileLink(replaced.fileId, replaced.webViewLink);
+            pdfNote = replaced.trashed === 0
+              ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
+              : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
+          }
+        } catch {
+          pdfNote = "The amounts were read. The PDF was not replaced.";
+        }
+      }
+      const opened = await openBillingQuery();
+      const refreshed = opened
+        ? await refreshInvoiceRecord({ query: opened.query, branchId: opened.branch, env: process.env, business, jobId, title, address, docId, figures, pdfId, pdfUrl })
+        : { updated: false, created: false, invoiceNumber: number, pdfUrl };
+      const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.dueDate && `due ${figures.dueDate}`].filter(Boolean).join(", ");
+      return jobsJson({
+        ok: true,
+        mode: "invoiceRefresh",
+        invoiceNumber: refreshed.invoiceNumber,
+        amountEx: figures.amountEx,
+        amountInc: figures.amountInc,
+        dueDate: figures.dueDate,
+        docId,
+        docUrl: `https://docs.google.com/document/d/${docId}`,
+        pdfId,
+        pdfUrl: quoteFileLink(pdfId, refreshed.pdfUrl || pdfUrl),
+        message: refreshed.updated
+          ? `Invoice record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+          : `The doc was read, but the invoice record was not saved. ${pdfNote}`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The invoice document could not be read.";
+      return jobsJson({ ok: false, mode: "invoiceRefresh", message: `${message} The PDF was not changed.` }, 502);
+    }
   }
   const business = input.business;
   const type = input.type;

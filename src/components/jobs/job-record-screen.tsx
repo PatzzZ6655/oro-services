@@ -5,6 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
@@ -18,6 +19,17 @@ const groups: { role: ContactRole; title: string }[] = [
   { role: "neighbour", title: "Neighbours" },
   { role: "other", title: "Other" },
 ];
+
+type ListedInvoice = {
+  id: string;
+  invoiceNumber: string;
+  docId: string;
+  docUrl: string;
+  pdfUrl: string;
+  amountEx: string;
+  amountInc: string;
+  dueDate: string;
+};
 
 type ListedQuote = {
   pageId: string;
@@ -44,12 +56,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [pickup, setPickup] = useState("");
   const [busy, setBusy] = useState("");
   const quoteUpdateLock = useRef({ held: false });
+  const invoiceUpdateLock = useRef({ held: false });
   const [failed, setFailed] = useState("");
   const [acceptPrompt, setAcceptPrompt] = useState(false);
   const [pmApproval, setPmApproval] = useState("");
   const [bricksNote, setBricksNote] = useState(false);
   const [quoteCount, setQuoteCount] = useState(0);
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
+  const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
@@ -96,6 +110,17 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           if (listed) {
             setQuotes(listed.quotes);
             setDriveConnected(listed.driveConnected === true);
+          }
+          if (isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) })) {
+            const invoiceList = await postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
+              mode: "invoiceList",
+              business,
+              jobId: id,
+              title: loaded.title,
+              address: loaded.address,
+              phones: loaded.contacts.map((contact) => contact.phone),
+            }).catch(() => null);
+            if (invoiceList) setInvoices(invoiceList.invoices ?? []);
           }
         });
       })
@@ -145,6 +170,34 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       setQuotes((current) => applyQuotePdfUpdate(current, { pageId: quote.pageId, quoteId: quote.quoteId }, result));
     }).catch(() => setError("The quote record was not updated. The PDF was not changed.")).finally(() => {
       quoteUpdateLock.current.held = false;
+    });
+  }
+
+  function sendInvoiceUpdate(invoice: ListedInvoice) {
+    if (!quoteUpdateShouldSend(invoice.docId, invoiceUpdateLock.current)) return;
+    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string; docUrl?: string }>("/jobs/api/invoice", {
+      mode: "invoiceRefresh",
+      business,
+      jobId: id,
+      title: loaded.title,
+      address: loaded.address,
+      phones: loaded.contacts.map((contact) => contact.phone),
+      docId: invoice.docId,
+      number: invoice.invoiceNumber,
+    }).then((result) => {
+      setNote(result.message);
+      const href = result.pdfId ? `https://drive.google.com/file/d/${result.pdfId}/view` : (result.pdfUrl || "");
+      setInvoices((current) => current.map((item) => item.id === invoice.id || (invoice.invoiceNumber !== "" && item.invoiceNumber === invoice.invoiceNumber) ? {
+        ...item,
+        invoiceNumber: result.invoiceNumber || item.invoiceNumber,
+        amountEx: result.amountEx || item.amountEx,
+        amountInc: result.amountInc || item.amountInc,
+        dueDate: result.dueDate || item.dueDate,
+        docUrl: result.docUrl || item.docUrl,
+        pdfUrl: href || item.pdfUrl,
+      } : item));
+    }).catch(() => setError("The invoice record was not updated. The PDF was not changed.")).finally(() => {
+      invoiceUpdateLock.current.held = false;
     });
   }
 
@@ -199,6 +252,21 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                   ) : null}
                 </>
               ) : null}
+            </div>
+          ))}
+        </section>
+      ) : null}
+      {isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) }) ? (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">Invoices</h2>
+          {invoices.length === 0 ? <p className="text-sm">No invoice record yet. Generate Word does not create a Google Doc for a TEST job, so Edit and Update appear after a Doc id is on the record.</p> : null}
+          {invoices.map((invoice) => (
+            <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
+              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}</p>
+              {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
+              {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
+              {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
             </div>
           ))}
         </section>

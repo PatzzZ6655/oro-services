@@ -23,7 +23,12 @@ import {
   type QaChoice,
 } from "@/lib/jobs-app/invoice";
 import type { Business } from "@/lib/jobs-app/types";
+import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
+
+function googleDocId(url: string): string {
+  return /\/document\/d\/([A-Za-z0-9_-]+)/.exec(url)?.[1] ?? "";
+}
 
 type Step = "type" | "context" | "dictate" | "edit" | "ready";
 
@@ -99,6 +104,7 @@ type Saved = {
   suggestions: string[];
   rounds: number;
   docUrl: string;
+  pdfUrl: string;
   notionUrl: string;
   createdMessage: string;
   templateCheck: string;
@@ -136,6 +142,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     suggestions: [],
     rounds: 0,
     docUrl: "",
+    pdfUrl: "",
     notionUrl: "",
     createdMessage: "",
     templateCheck: "",
@@ -193,6 +200,7 @@ export function InvoiceWizard({
   const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);
   const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
   const pending = useRef(false);
+  const invoiceUpdateLock = useRef({ held: false });
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
 
   useEffect(() => {
@@ -326,6 +334,32 @@ export function InvoiceWizard({
       depositObjective: form.invoiceType === "deposit" ? form.depositObjective : "",
       conditions: form.invoiceType === "deposit" ? form.conditions.filter((item) => item.on).map((item) => item.text) : [],
     };
+  }
+
+  function updateFromDoc() {
+    const docId = googleDocId(form.docUrl);
+    if (!quoteUpdateShouldSend(docId, invoiceUpdateLock.current)) return;
+    setBusy("Reading the doc");
+    setError("");
+    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string }>("/jobs/api/invoice", {
+      mode: "invoiceRefresh",
+      business,
+      jobId,
+      title: clientName,
+      address,
+      docId,
+      number: form.invoiceNumber,
+    }).then((result) => {
+      const href = quoteFileLink(result.pdfId ?? "", result.pdfUrl ?? "");
+      patch({
+        createdMessage: result.message,
+        pdfUrl: href || form.pdfUrl,
+        invoiceNumber: result.invoiceNumber || form.invoiceNumber,
+      });
+    }).catch((reason) => fail(reason)).finally(() => {
+      invoiceUpdateLock.current.held = false;
+      setBusy("");
+    });
   }
 
   async function generate() {
@@ -623,7 +657,16 @@ export function InvoiceWizard({
           <p className="text-lg font-semibold">{form.createdMessage || "Word draft is ready."}</p>
           {form.isTest ? <p className="text-base">Test document.</p> : null}
           {form.templateCheck ? <p className="text-base">{form.templateCheck}</p> : null}
-          {form.docUrl ? (
+          {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Edit and Update need an invoice Google Doc. Generate Word does not create one for a TEST job.</p> : null}
+          {form.isTest && googleDocId(form.docUrl) ? (
+            <>
+              <a href={form.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a>
+              {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              <p className="text-base">Update reads the Doc and replaces the PDF. It does not change the Doc.</p>
+              <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton>
+            </>
+          ) : null}
+          {!form.isTest && form.docUrl ? (
             <JobsLink href={form.docUrl} variant="outline">
               Open doc
             </JobsLink>
