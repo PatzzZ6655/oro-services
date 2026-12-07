@@ -66,6 +66,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [invoiceKey, setInvoiceKey] = useState(0);
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [emails, setEmails] = useState<StoredEmail[]>([]);
@@ -82,6 +83,16 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     load()
       .then((loaded) => {
         if (!loaded) return;
+        if (isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) })) {
+          void postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
+            mode: "invoiceList",
+            business,
+            jobId: id,
+            title: loaded.title,
+            address: loaded.address,
+            phones: loaded.contacts.map((contact) => contact.phone),
+          }).then((invoiceList) => { if (invoiceList) setInvoices(invoiceList.invoices ?? []); }).catch(() => undefined);
+        }
         return postJobs<{ show: boolean; excerpt: string; autoAccepted?: boolean }>("/jobs/api/quote", {
           mode: "quoteApproval",
           business,
@@ -112,17 +123,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           if (listed) {
             setQuotes(listed.quotes);
             setDriveConnected(listed.driveConnected === true);
-          }
-          if (isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) })) {
-            const invoiceList = await postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
-              mode: "invoiceList",
-              business,
-              jobId: id,
-              title: loaded.title,
-              address: loaded.address,
-              phones: loaded.contacts.map((contact) => contact.phone),
-            }).catch(() => null);
-            if (invoiceList) setInvoices(invoiceList.invoices ?? []);
           }
         });
       })
@@ -160,11 +160,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   if (invoiceOpen && testInvoice) {
     return (
       <InvoiceWizard
+        key={invoiceKey}
         business={business}
         jobId={id}
         clientName={job.customer || job.title}
         address={job.address || job.title}
         testJob
+        fresh
         onBack={() => setInvoiceOpen(false)}
         onDone={() => {
           setInvoiceOpen(false);
@@ -286,13 +288,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       {isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) }) ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Invoices</h2>
-          {invoices.length === 0 ? <p className="text-sm">No invoice yet. Create Tax Invoice copies the General template for this TEST job.</p> : null}
-          <JobsButton type="button" onClick={() => setInvoiceOpen(true)}>Create Tax Invoice</JobsButton>
+          {invoices.length === 0 ? <p className="text-sm">No invoice yet.</p> : null}
+          <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>New Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
-              {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
+              {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
             </div>
