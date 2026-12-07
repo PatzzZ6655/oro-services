@@ -203,7 +203,7 @@ export function LeaveScreen() {
             {result.voucherExpiry ? <p className="mt-2 text-base">Valid until {result.voucherExpiry}</p> : null}
           </section>
         ) : null}
-        {result.hidePersonalSms ? null : (
+        {result.hidePersonalSms ? null : result.testLeave ? null : (
           <SmsPicker
             jobId={current.jobId}
             contacts={result.contacts}
