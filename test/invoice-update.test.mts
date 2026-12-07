@@ -119,4 +119,7 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
   assert.equal(wizard.includes("It does not change the Doc."), true);
   assert.equal(wizard.includes("Choose General and Create. That copies the template."), true);
+  assert.equal(wizard.includes("Photo notes stay out until you tick them."), true);
+  assert.equal(route.includes("selectedPhotoNotes"), true);
+  assert.equal(route.includes("attachPhotoFacts"), true);
 });

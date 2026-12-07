@@ -2,14 +2,14 @@ import { invoiceNumberForJob, invoiceTypeLabel, isAmountLayout, isInvoiceType, i
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
 import { draftFormalInvoice, reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
-import { englishInvoiceDictation, invoicePhotoDictation, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
+import { englishInvoiceDictation, invoicePhotoDictation, invoicePhotoOptions, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
 import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { isBillingTestJob } from "@/lib/platform/billing/gate";
-import { parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
+import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
 import { loadJob } from "@/lib/jobs-app/job-record";
 import { invoiceCarryBrief } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
@@ -44,14 +44,18 @@ function strings(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
-async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, address: string, dictation: string, input: Record<string, unknown>): Promise<{ brief: string; amountEx: string; amountSuggestion: string; customer: string; address: string }> {
+function selectedPhotoNotes(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim()).slice(0, 24);
+}
+
+async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, address: string, dictation: string, input: Record<string, unknown>): Promise<{ brief: string; amountEx: string; amountSuggestion: string; customer: string; address: string; quote: ReturnType<typeof parseEmailQuoteJson> }> {
   const loaded = await loadJob(business, jobId).catch(() => null);
   const job = loaded && loaded.ok ? loaded.job : null;
   const opened = await openBillingQuery();
   const acceptance = opened ? await quoteAcceptance(opened.query, jobId).catch(() => null) : null;
   const sent = parseEmailQuoteJson(JSON.stringify(input.acceptedQuote ?? {}));
   const quote = acceptance?.accepted ? acceptance.quote : sent;
-  const facts = await loadJobPhotoFacts(business, photoJobId(jobId), job?.title || address);
   const carried = invoiceCarryBrief({
     address: job?.address || address,
     customer: job?.customer || "",
@@ -61,7 +65,7 @@ async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, add
     leaveNotes: typeof input.leaveNotes === "string" ? input.leaveNotes : "",
     leaveIssues: typeof input.leaveIssues === "string" ? input.leaveIssues : "",
     outcome: typeof input.leaveOutcome === "string" ? input.leaveOutcome : "",
-    photoNotes: invoicePhotoDictation(facts),
+    photoNotes: "",
     quoteScope: quote?.scope || "",
     quoteLines: (quote?.lines ?? []).map((line) => ({ label: line.label })),
     amountEx: quote?.amount || "",
@@ -72,6 +76,7 @@ async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, add
     amountSuggestion: carried.amountEx ? `${carried.amountEx} ex GST` : "",
     customer: job?.customer || "",
     address: job?.address || address,
+    quote,
   };
 }
 
@@ -201,12 +206,13 @@ export async function POST(request: Request) {
         existingInvoice: { id: "", url: "", number: "", status: "", docIds: [] },
         reuseExistingPage: false,
         photoNotes: invoicePhotoDictation(facts),
+        photoOptions: invoicePhotoOptions(facts),
       });
     }
     const result = await invoiceContext({ business, type, jobId });
     if (!result.body.ok) return jobsJson(result.body, result.status);
     const facts = await loadJobPhotoFacts(business, photoJobId(jobId), result.body.jobTitle);
-    return jobsJson({ ...result.body, photoNotes: invoicePhotoDictation(facts) }, result.status);
+    return jobsJson({ ...result.body, photoNotes: invoicePhotoDictation(facts), photoOptions: invoicePhotoOptions(facts) }, result.status);
   }
   if (mode === "invoiceDraft") {
     const spoken = typeof input.dictation === "string" ? input.dictation : "";
@@ -216,10 +222,11 @@ export async function POST(request: Request) {
       const carried = await testInvoiceCarry(business, jobId, shadowJob.address, spoken, input);
       try {
         const drafted = await draftFormalInvoice({ brief: carried.brief });
+        const nextTasks = invoiceDraftTasks({ tasks: drafted.tasks, quote: carried.quote, selectedPhotoNotes: selectedPhotoNotes(input.selectedPhotoNotes) });
         return jobsJson({
           ok: true,
           mode: "invoiceDraft",
-          draft: { ...drafted, suggestedClauses: [], qaBox: "keep", amountLayoutSuggestion: "combined", scopeArea: "", depositObjective: "", conditions: [], missing: [], questions: [] },
+          draft: { ...drafted, tasks: nextTasks, suggestedClauses: [], qaBox: "keep", amountLayoutSuggestion: "combined", scopeArea: "", depositObjective: "", conditions: [], missing: [], questions: [] },
           differences: [],
           suggestions: [],
           amountSuggestion: carried.amountSuggestion,

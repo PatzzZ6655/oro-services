@@ -59,6 +59,7 @@ type ContextBody = {
   existingInvoice: { number: string; status: string; url: string };
   reuseExistingPage: boolean;
   photoNotes?: string;
+  photoOptions?: string[];
 };
 
 type DraftBody = {
@@ -104,6 +105,7 @@ type Saved = {
   numberNote: string;
   existingWarning: string;
   dictation: string;
+  photoOptions: { label: string; on: boolean }[];
   primaryObjective: string;
   tasks: InvoiceTask[];
   recommendationOn: boolean;
@@ -143,6 +145,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     numberNote: "",
     existingWarning: "",
     dictation: "",
+    photoOptions: [],
     primaryObjective: "",
     tasks: [{ label: "", text: "" }],
     recommendationOn: false,
@@ -194,6 +197,13 @@ function readSaved(jobId: string, clientName: string, address: string): Saved {
       clauses: Array.isArray(value.clauses) ? value.clauses.slice(0, 12) : [],
       missing: Array.isArray(value.missing) ? value.missing.slice(0, 12) : [],
       questions: Array.isArray(value.questions) ? value.questions.slice(0, 12) : [],
+      photoOptions: Array.isArray(value.photoOptions)
+        ? value.photoOptions.flatMap((item) => {
+            if (!item || typeof item !== "object") return [];
+            const row = item as { label?: unknown; on?: unknown };
+            return typeof row.label === "string" && row.label.trim() ? [{ label: row.label, on: row.on === true }] : [];
+          }).slice(0, 24)
+        : [],
     };
   } catch {
     return fresh;
@@ -205,6 +215,7 @@ export function InvoiceWizard({
   jobId,
   clientName,
   address,
+  testJob = false,
   onBack,
   onDone,
 }: {
@@ -212,6 +223,7 @@ export function InvoiceWizard({
   jobId: string;
   clientName: string;
   address: string;
+  testJob?: boolean;
   onBack: () => void;
   onDone: () => void;
 }) {
@@ -268,7 +280,12 @@ export function InvoiceWizard({
         ? `An invoice is already on this job: ${context.existingInvoice.number}${context.existingInvoice.status ? ` (${context.existingInvoice.status})` : ""}.${context.reuseExistingPage ? " Generating again reuses that page." : ""}`
         : "";
       const handoff = readInvoiceHandoff(jobId);
-      const carried = [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
+      const carried = testJob
+        ? [handoff?.notes, handoff?.issues].filter((item) => item && item.trim()).join("\n\n")
+        : [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
+      const options = testJob
+        ? (context.photoOptions ?? []).filter((label) => label.trim()).slice(0, 24).map((label) => ({ label, on: false }))
+        : [];
       patch({
         step: "context",
         invoiceNumber: invoiceNumberToShow(context.existingInvoice?.number ?? "", form.invoiceNumber, context.suggestedNumber),
@@ -277,6 +294,7 @@ export function InvoiceWizard({
         numberNote: context.numberNote,
         existingWarning: existing,
         dictation: form.dictation || carried,
+        photoOptions: form.photoOptions.length > 0 ? form.photoOptions : options,
       });
     } catch (reason) {
       fail(reason);
@@ -306,6 +324,7 @@ export function InvoiceWizard({
         title: clientName,
         address,
         dictation: form.dictation,
+        selectedPhotoNotes: testJob ? form.photoOptions.filter((item) => item.on).map((item) => item.label) : [],
         leaveNotes: handoff?.notes ?? "",
         leaveIssues: handoff?.issues ?? "",
         leaveOutcome: handoff?.outcome ?? "",
@@ -531,7 +550,23 @@ export function InvoiceWizard({
         <div className="flex flex-col gap-4">
           <p className="text-base">{hint.english}</p>
           <p className="text-base">{hint.chinese}</p>
-          <p className="text-base">The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it.</p>
+          <p className="text-base">{testJob ? "The job and leave notes are in the box. Photo notes stay out until you tick them." : "The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it."}</p>
+          {testJob && form.photoOptions.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-base font-semibold">Photo notes</p>
+              {form.photoOptions.map((item, index) => (
+                <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
+                  <input
+                    type="checkbox"
+                    className="h-6 w-6 accent-black"
+                    checked={item.on}
+                    onChange={(event) => patch({ photoOptions: form.photoOptions.map((row, itemIndex) => (itemIndex === index ? { ...row, on: event.target.checked } : row)) })}
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
           <label className="flex flex-col gap-2 text-base">
             Work done
             <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${fieldClass} min-h-48 py-3`} />

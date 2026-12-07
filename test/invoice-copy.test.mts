@@ -13,6 +13,8 @@ import {
   withoutMoney,
 } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
+import { invoicePhotoOptionLabel } from "@/lib/jobs-app/photo-facts";
+import { invoiceDraftTasks } from "@/lib/platform/billing/quote-flow";
 
 const carried = invoiceCarryBrief({
   address: "TEST 1 Test Street, Testville",
@@ -27,6 +29,46 @@ const carried = invoiceCarryBrief({
   quoteScope: "Supply and install a kitchen mixer.",
   quoteLines: [{ label: "Kitchen mixer" }],
   amountEx: "$200 ex GST",
+});
+
+test("unticked photo notes stay out, and a ticked note is Additional work", () => {
+  assert.equal(
+    invoicePhotoOptionLabel({ label: "Ground Floor · Kitchen", before: true, after: true, note: "mixer replaced" }),
+    "Ground Floor · Kitchen Before/After mixer replaced",
+  );
+  const quote = { scope: "Supply and install a kitchen mixer.", lines: [], amount: "200", text: "Supply and install a kitchen mixer." };
+  const ticked = invoiceDraftTasks({
+    tasks: [{ label: "Attended", text: "Replaced the mixer." }, { label: "Additional work", text: "from the model" }],
+    quote,
+    selectedPhotoNotes: ["Ground Floor · Kitchen Before/After mixer replaced"],
+  });
+  assert.equal(ticked[0]?.label, "Price as quoted");
+  assert.match(ticked[0]?.text ?? "", /kitchen mixer/);
+  assert.match(ticked[0]?.text ?? "", /200 ex GST/);
+  assert.equal(ticked.filter((task) => task.label === "Additional work").length, 1);
+  assert.equal(ticked.at(-1)?.text, "Ground Floor · Kitchen Before/After mixer replaced");
+  const clear = invoiceDraftTasks({
+    tasks: [{ label: "Attended", text: "Replaced the mixer." }],
+    quote,
+    selectedPhotoNotes: [],
+  });
+  assert.equal(clear.some((task) => task.label === "Additional work"), false);
+  assert.equal(clear[0]?.label, "Price as quoted");
+  const quiet = invoiceCarryBrief({
+    address: "TEST 1 Test Street, Testville",
+    customer: "",
+    tenants: [],
+    description: "",
+    dictation: "",
+    leaveNotes: "",
+    leaveIssues: "",
+    outcome: "",
+    photoNotes: "",
+    quoteScope: "",
+    quoteLines: [],
+    amountEx: "",
+  });
+  assert.equal(quiet.brief.includes("Photo notes"), false);
 });
 
 test("carried notes keep the work and hold the quoted ex-GST figure back", () => {

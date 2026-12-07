@@ -164,6 +164,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         jobId={id}
         clientName={job.customer || job.title}
         address={job.address || job.title}
+        testJob
         onBack={() => setInvoiceOpen(false)}
         onDone={() => {
           setInvoiceOpen(false);

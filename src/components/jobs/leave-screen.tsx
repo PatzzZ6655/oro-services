@@ -179,6 +179,7 @@ export function LeaveScreen() {
           jobId={current.jobId}
           clientName={result.tenant}
           address={result.address || current.address}
+          testJob={result.testLeave === true}
           onBack={() => setInvoiceOpen(false)}
           onDone={leaveDone}
         />
