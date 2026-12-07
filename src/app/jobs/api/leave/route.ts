@@ -3,6 +3,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { testLeaveInstead } from "@/lib/jobs-app/leave-test";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { leaveJob } from "@/lib/jobs-app/webhooks";
+import { nativeLeaveResult } from "@/lib/platform/leave/run";
 import { leaveFeedbackCopy } from "@/lib/platform/feedback/copy";
 import { feedbackSecret, signFeedbackToken } from "@/lib/platform/feedback/token";
 
@@ -17,8 +18,9 @@ export async function POST(request: Request) {
   } catch {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
-  const skipped = await testLeaveInstead(form);
-  const result = skipped ? { status: 200, body: skipped } : await leaveJob(form);
+  const native = await nativeLeaveResult(form);
+  const skipped = native ? null : await testLeaveInstead(form);
+  const result = native ?? (skipped ? { status: 200, body: skipped } : await leaveJob(form));
   if (!result.body.ok || result.body.outcome !== "complete") return jobsJson(result.body, result.status);
   const business = form.get("business");
   const jobValue = form.get("jobId");

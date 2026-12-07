@@ -1,0 +1,325 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { loadJob } from "@/lib/jobs-app/job-record";
+import type { Business, Contact, JobsResult, LeaveResult } from "@/lib/jobs-app/types";
+import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { notionId } from "@/lib/platform/fields";
+import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { isBusiness } from "@/lib/jobs-app/types";
+import {
+  jobCompleteOutcome,
+  jobFinishStatus,
+  leaveBrand,
+  leaveIssueComment,
+  leaveOneLine,
+  leaveSms,
+  leaveSummary,
+  melbourneLeaveDate,
+  melbourneLeaveStamp,
+  nativeLeaveAllowed,
+  nativeLeaveEnabled,
+  returnVisitOutcome,
+} from "@/lib/platform/leave/plan";
+
+const notionVersion = "2025-09-03";
+
+const visits: Record<Business, string> = {
+  emoro: "41e91037-f9ca-8149-a2af-000bdea154a6",
+  emporo: "41e91037-f9ca-8122-bd4c-000bef5afe1a",
+};
+
+const contacts: Record<Business, { source: string; relation: string }> = {
+  emoro: { source: "8df4fd74-0cdb-426e-8c42-d45038551b7d", relation: "Jobs" },
+  emporo: { source: "60491037-f9ca-82cd-b1ef-072c1552caee", relation: "Jobs (Plumbing)" },
+};
+
+const addressName: Record<Business, string> = {
+  emoro: "Property Address (rollup)",
+  emporo: "Address Rollup",
+};
+
+type FetchLike = typeof fetch;
+
+export type LeaveFacts = {
+  title: string;
+  address: string;
+  people: { name: string; phone: string; role: string }[];
+  openVisit: { id: string; number: number; photos: string } | null;
+};
+
+function fail(status: number, error: string, message: string): JobsResult<LeaveResult> {
+  return { status, body: { ok: false, error, message } };
+}
+
+function titleText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const title = (value as { title?: { plain_text?: string }[] }).title;
+  if (!Array.isArray(title)) return "";
+  return title.map((part) => part.plain_text ?? "").join("").replace(/\s+/g, " ").trim();
+}
+
+function selectName(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const name = (value as { select?: { name?: unknown } }).select?.name;
+  return typeof name === "string" ? name : "";
+}
+
+function rollupTitle(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const array = (value as { rollup?: { array?: unknown[] } }).rollup?.array;
+  if (!Array.isArray(array)) return "";
+  return array.map((item) => titleText(item)).filter(Boolean).join(", ");
+}
+
+function phoneOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const phone = (value as { phone_number?: unknown }).phone_number;
+  return typeof phone === "string" ? phone : "";
+}
+
+function urlOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const url = (value as { url?: unknown }).url;
+  return typeof url === "string" && url.startsWith("https://") ? url : "";
+}
+
+function headers(secret: string): Record<string, string> {
+  return { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion };
+}
+
+function rich(content: string): { rich_text: { type: "text"; text: { content: string } }[] } {
+  return content ? { rich_text: [{ type: "text", text: { content: content.slice(0, 1900) } }] } : { rich_text: [] };
+}
+
+async function notionQuery(source: string, body: unknown, fetchImpl: FetchLike, secret: string): Promise<unknown[] | null> {
+  const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
+    method: "POST",
+    headers: headers(secret),
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) return null;
+  const json = (await response.json().catch(() => null)) as { results?: unknown[] } | null;
+  return json?.results ?? [];
+}
+
+export async function loadLeaveFacts(business: Business, jobId: string, fetchImpl: FetchLike = fetch): Promise<LeaveFacts | null> {
+  const secret = process.env.NOTION_TOKEN?.trim() ?? "";
+  const id = notionId(jobId);
+  if (!secret || !id) return null;
+  const page = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, { method: "GET", headers: headers(secret), cache: "no-store", signal: AbortSignal.timeout(20_000) });
+  if (!page.ok) return null;
+  const job = (await page.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
+  if (!job?.properties) return null;
+  const book = contacts[business];
+  const tenantRows = await notionQuery(book.source, {
+    page_size: 10,
+    sorts: [{ timestamp: "created_time", direction: "ascending" }],
+    filter: {
+      and: [
+        { property: book.relation, relation: { contains: id } },
+        { or: [{ property: "Select", select: { equals: "Tenant" } }, { property: "Select", select: { is_empty: true } }] },
+      ],
+    },
+  }, fetchImpl, secret);
+  if (!tenantRows) return null;
+  let rows = tenantRows;
+  if (rows.length === 0) {
+    const owners = await notionQuery(book.source, {
+      page_size: 10,
+      sorts: [{ timestamp: "created_time", direction: "ascending" }],
+      filter: { and: [{ property: book.relation, relation: { contains: id } }, { property: "Select", select: { equals: "Owner" } }] },
+    }, fetchImpl, secret);
+    if (!owners) return null;
+    rows = owners;
+  }
+  const visitRows = await notionQuery(visits[business], {
+    page_size: 1,
+    sorts: [{ property: "Visit #", direction: "descending" }],
+    filter: { and: [{ property: "Job", relation: { contains: id } }, { property: "Left At", date: { is_empty: true } }] },
+  }, fetchImpl, secret);
+  if (!visitRows) return null;
+  const visit = visitRows[0] as { id?: unknown; properties?: Record<string, unknown> } | undefined;
+  const number = visit?.properties && typeof visit.properties["Visit #"] === "object" ? (visit.properties["Visit #"] as { number?: unknown }).number : null;
+  return {
+    title: titleText(job.properties.Job),
+    address: rollupTitle(job.properties[addressName[business]]),
+    people: rows.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const props = (item as { properties?: Record<string, unknown> }).properties ?? {};
+      return [{ name: titleText(props.Name), phone: phoneOf(props.Phone), role: selectName(props.Select) }];
+    }),
+    openVisit: typeof number === "number" && typeof visit?.id === "string"
+      ? { id: notionId(visit.id), number, photos: urlOf(visit.properties?.Photos) }
+      : null,
+  };
+}
+
+async function ensure(query: Query): Promise<void> {
+  const source = readFileSync(join(process.cwd(), "db/migrations/030_leaves.sql"), "utf8");
+  for (const statement of sqlStatements(source)) await query(statement);
+}
+
+export async function runNativeLeave(input: {
+  business: Business;
+  jobId: string;
+  phones: readonly string[];
+  env?: object;
+  outcome: "complete" | "return";
+  notes: string;
+  checklist: string;
+  issues: string;
+  facts: LeaveFacts;
+  now?: Date;
+  query: Query;
+  patchVisit: (visitId: string, properties: Record<string, unknown>) => Promise<boolean>;
+  patchJob: (properties: Record<string, unknown>) => Promise<boolean>;
+  comment: (text: string) => Promise<boolean>;
+}): Promise<JobsResult<LeaveResult>> {
+  if (!nativeLeaveAllowed(input.phones, input.env)) return fail(403, "not_test", "Native Leave is only for a TEST job, and only when it is switched on.");
+  const visit = input.facts.openVisit;
+  if (!visit) return fail(409, "no_open_visit", "No open visit for this job. Tap Depart first.");
+  const now = input.now ?? new Date();
+  const stamp = melbourneLeaveStamp(now);
+  const claimed = await input.query<{ visit_id: string }>(
+    `INSERT INTO platform.leaves (visit_id, job_id, outcome, left_at) VALUES ($1, $2, $3, $4) ON CONFLICT (visit_id) DO NOTHING RETURNING visit_id`,
+    [visit.id, notionId(input.jobId), input.outcome, stamp],
+  );
+  if (!claimed[0]?.visit_id) {
+    const stored = await input.query<{ result_text: string | null }>(`SELECT result_text FROM platform.leaves WHERE visit_id = $1`, [visit.id]);
+    const text = stored[0]?.result_text ?? "";
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as LeaveResult;
+        if (parsed?.ok === true) return { status: 200, body: parsed };
+      } catch {
+        return fail(409, "no_open_visit", "No open visit for this job. Tap Depart first.");
+      }
+    }
+    return fail(409, "no_open_visit", "Leave was just pressed. Nothing else was written.");
+  }
+  const notes = leaveOneLine(input.notes, 1900);
+  const checklist = leaveOneLine(input.checklist, 1900);
+  const issues = leaveOneLine(input.issues, 1900);
+  const outcomeName = input.outcome === "complete" ? jobCompleteOutcome : returnVisitOutcome;
+  const patchedVisit = await input.patchVisit(visit.id, {
+    "Left At": { date: { start: stamp } },
+    Notes: rich(notes),
+    Checklist: rich(checklist),
+    "Issues Found": rich(issues),
+    Outcome: { select: { name: outcomeName } },
+  });
+  if (!patchedVisit) return fail(502, "upstream", "The visit could not be saved. Nothing was sent.");
+  if (input.outcome === "complete") {
+    const patchedJob = await input.patchJob({
+      Status: { select: { name: jobFinishStatus } },
+      "Completed At": { date: { start: stamp } },
+      "Completion Emailed": { checkbox: true },
+    });
+    if (!patchedJob) return fail(502, "upstream", "The job could not be updated. Nothing was sent.");
+  }
+  if (issues) {
+    const noted = await input.comment(leaveIssueComment(visit.number, melbourneLeaveDate(now), issues));
+    if (!noted) return fail(502, "upstream", "The issues note could not be saved. Nothing was sent.");
+  }
+  const brand = leaveBrand(input.business);
+  const person = input.facts.people[0];
+  const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome });
+  const contactsOut: Contact[] = person?.phone
+    ? [{ name: person.name, phone: person.phone, sms }]
+    : [];
+  const body: LeaveResult = {
+    ok: true,
+    business: input.business,
+    brand,
+    outcome: input.outcome,
+    visit: String(visit.number),
+    jobTitle: input.facts.title,
+    address: input.facts.address,
+    tenant: person?.name ?? "",
+    contacts: contactsOut,
+    sms,
+    driveLink: visit.photos,
+    checklist,
+    issues,
+    summary: leaveSummary({ visit: visit.number, outcome: input.outcome, checklist, issues }),
+    reviewLinkConfigured: false,
+    pmEmailedTo: "",
+    voucherCode: "",
+    voucherExpiry: "",
+    leftAt: stamp,
+    testLeave: true,
+  };
+  await input.query(`UPDATE platform.leaves SET result_text = $2 WHERE visit_id = $1`, [visit.id, JSON.stringify(body)]);
+  return { status: 200, body };
+}
+
+/** Null means this press still belongs to the existing path. */
+export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): Promise<JobsResult<LeaveResult> | null> {
+  if (!nativeLeaveEnabled()) return null;
+  const business = form.get("business");
+  const jobId = cleanJobId(form.get("jobId"));
+  const outcome = form.get("outcome");
+  if (!isBusiness(business) || !jobId || (outcome !== "return" && outcome !== "complete")) return null;
+  const loaded = await loadJob(business, jobId, fetchImpl).catch(() => null);
+  const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
+  if (!nativeLeaveAllowed(phones)) return null;
+  const facts = await loadLeaveFacts(business, jobId, fetchImpl);
+  if (!facts) return fail(404, "jobNotFound", "That job could not be read. Nothing was sent.");
+  const opened = await openBillingQuery();
+  if (!opened || opened.branch === productionBranchId || opened.branch !== testBranchId) {
+    return fail(503, "upstream", "Refusing to write this database. Nothing was sent.");
+  }
+  await ensure(opened.query);
+  const secret = process.env.NOTION_TOKEN?.trim() ?? "";
+  const call = fetchImpl ?? fetch;
+  const text = (key: string, max: number) => {
+    const value = form.get(key);
+    return typeof value === "string" ? value.slice(0, max) : "";
+  };
+  return runNativeLeave({
+    business,
+    jobId,
+    phones,
+    outcome,
+    notes: text("notes", 4000),
+    checklist: text("checklist", 4000),
+    issues: text("issues", 4000),
+    facts,
+    query: opened.query,
+    patchVisit: async (visitId, properties) => {
+      const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
+        method: "PATCH",
+        headers: headers(secret),
+        body: JSON.stringify({ properties }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return response.ok;
+    },
+    patchJob: async (properties) => {
+      const response = await call(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
+        method: "PATCH",
+        headers: headers(secret),
+        body: JSON.stringify({ properties }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return response.ok;
+    },
+    comment: async (body) => {
+      const response = await call("https://api.notion.com/v1/comments", {
+        method: "POST",
+        headers: headers(secret),
+        body: JSON.stringify({ parent: { page_id: notionId(jobId) }, rich_text: [{ type: "text", text: { content: body.slice(0, 1900) } }] }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return response.ok;
+    },
+  });
+}
