@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
+import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, realBookingTapMessage, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
 import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
 import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";
 
@@ -44,7 +44,6 @@ export function BookingPanel({
   const booked = visits.some((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
   const actions = bookingActions(booked);
   const locked = readOnly ?? !bookingConfirmAllowed(phone).allowed;
-  const note = locked ? bookingConfirmAllowed(phone).note : "";
   const [action, setAction] = useState<BookingAction | "">(initialAction);
   const [visitId, setVisitId] = useState(visits[0]?.id ?? "");
   const suggested = suggestBookSlot({ scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : "" });
@@ -53,6 +52,10 @@ export function BookingPanel({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const days = bookDayChips();
+
+  function explainLocked() {
+    setMessage(realBookingTapMessage);
+  }
 
   function open(next: BookingAction) {
     setAction(next);
@@ -117,16 +120,15 @@ export function BookingPanel({
           </ul>
         )}
       </div>
-      {locked ? <p className="mt-3 text-base">{note}</p> : null}
       <div className="mt-4 flex flex-col gap-2">
         {actions.map((item) => (
-          <button key={item} type="button" aria-pressed={action === item} disabled={locked} onClick={() => open(item)} className={chip(action === item) + " w-full"}>
+          <button key={item} type="button" aria-pressed={action === item} aria-disabled={locked} onClick={() => { if (locked) explainLocked(); else open(item); }} className={chip(action === item) + " w-full" + (locked ? " opacity-40" : "")}>
             {actionLabel(item)}
           </button>
         ))}
       </div>
       <label className="mt-4 flex min-h-12 items-center gap-3 text-base font-semibold">
-        <input type="checkbox" checked={notify} disabled={locked} onChange={(event) => setNotify(event.target.checked)} className="size-5" />
+        <input type="checkbox" checked={notify} onChange={(event) => { if (locked) { explainLocked(); return; } setNotify(event.target.checked); }} className={"size-5" + (locked ? " opacity-40" : "")} />
         Notify tenant
       </label>
       <p className="text-sm">Off. No email. On sends one email to the tenant only.</p>

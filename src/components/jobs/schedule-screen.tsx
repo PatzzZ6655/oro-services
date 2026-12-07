@@ -18,6 +18,7 @@ type LoadedJob = ScheduleJob & {
   pmEmail: string;
   threadId: string;
   visits: PanelVisit[];
+  smsHref?: string;
   readOnly: boolean;
 };
 
@@ -97,6 +98,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
       <Screen title="Schedule" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setDismissed(true); setPicked(null); void loadList(query); }}>Jobs</button>}>
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>
         <p className="text-base">{picked.tenant || "No tenant"} · {picked.status}</p>
+        {picked.smsHref ? <a href={picked.smsHref} className="inline-flex min-h-11 items-center text-base font-semibold underline">💬 短信</a> : null}
         {introNotice ? <Alert>{introNotice}</Alert> : null}
         <BookingPanel
           jobId={picked.id}
