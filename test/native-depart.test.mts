@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { departNextStatus, departPhone, departRepeat, departSms, nativeDepartAllowed, nativeDepartEnabled } from "@/lib/platform/depart/plan";
+import { departAsksKind, departNextStatus, departPhone, departRepeat, departSms, nativeDepartAllowed, nativeDepartEnabled } from "@/lib/platform/depart/plan";
 import { runNativeDepart, type DepartFacts } from "@/lib/platform/depart/run";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -73,7 +73,17 @@ test("the stored Depart sentences are unchanged", () => {
   assert.equal(departNextStatus(1, "New Work Order"), null);
   assert.equal(departNextStatus(1, "New Work Order", "repair"), "In Progress");
   assert.equal(departNextStatus(1, "New Work Order", "quote"), "Quoting");
-  assert.equal(departNextStatus(1, "Quoting"), null);
+  assert.equal(departAsksKind(1, "Quoting (Scheduled)"), true);
+  assert.equal(departAsksKind(2, "Quoting"), true);
+  assert.equal(departAsksKind(2, "In Progress"), false);
+  assert.equal(departAsksKind(3, "Aftercare"), false);
+  assert.equal(departNextStatus(1, "Quoting", "repair"), "In Progress");
+  assert.equal(departNextStatus(2, "Quoting (Scheduled)", "repair"), "In Progress");
+  assert.equal(departNextStatus(2, "Quoting (Scheduled)", "quote"), null);
+  const laterRepair = departSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville", visit: 2, status: "Quoting", kind: "repair" });
+  const laterQuote = departSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville", visit: 2, status: "Quoting", kind: "quote" });
+  assert.equal(laterRepair, again);
+  assert.equal(laterQuote, quoting);
   assert.equal(departNextStatus(1, "Aftercare (Scheduled)"), null);
   assert.equal(departNextStatus(1, "In Progress (Scheduled)"), null);
   assert.equal(departNextStatus(1, "Quote (Approved)"), null);
@@ -113,14 +123,35 @@ test("a TEST repair depart writes the visit and In Progress, and does not text o
   assert.equal("Email" in (patched[0] ?? {}), false);
 });
 
-test("a quoting job keeps its status", async () => {
-  const patched: Record<string, unknown>[] = [];
-  await runNativeDepart({
+test("a quoting job asks on a later visit, and repair moves it to In Progress", async () => {
+  let wrote = false;
+  const waiting = await runNativeDepart({
     business: "emoro",
     jobId: "job-quote",
     phones: ["0430016655"],
     env: { PLATFORM_NATIVE_DEPART: "1" },
-    facts: facts("Quoting (Scheduled)"),
+    facts: facts("Quoting (Scheduled)", { id: "visit-1", number: 1, departedAt: "2026-12-01T00:00:00+11:00", photos: "" }),
+    now,
+    query: memoryQuery(),
+    writeVisit: async () => {
+      wrote = true;
+      return "visit-q";
+    },
+    patchJob: async () => {
+      wrote = true;
+      return true;
+    },
+  });
+  assert.equal(waiting.status, 409);
+  assert.equal(wrote, false);
+  const patched: Record<string, unknown>[] = [];
+  const repaired = await runNativeDepart({
+    business: "emoro",
+    jobId: "job-quote",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_DEPART: "1" },
+    kind: "repair",
+    facts: facts("Quoting (Scheduled)", { id: "visit-1", number: 1, departedAt: "2026-12-01T00:00:00+11:00", photos: "" }),
     now,
     query: memoryQuery(),
     writeVisit: async () => "visit-q",
@@ -129,8 +160,26 @@ test("a quoting job keeps its status", async () => {
       return true;
     },
   });
-  assert.equal("Status" in (patched[0] ?? {}), false);
-  assert.ok(patched[0]?.["Departed At"]);
+  assert.equal(repaired.body.ok && repaired.body.sms.includes("we'll be back shortly to continue the work"), true);
+  assert.deepEqual(patched[0]?.Status, { select: { name: "In Progress" } });
+  const kept: Record<string, unknown>[] = [];
+  const quoted = await runNativeDepart({
+    business: "emoro",
+    jobId: "job-quote-keep",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_DEPART: "1" },
+    kind: "quote",
+    facts: facts("Quoting (Scheduled)", { id: "visit-1", number: 1, departedAt: "2026-12-01T00:00:00+11:00", photos: "" }),
+    now,
+    query: memoryQuery(),
+    writeVisit: async () => "visit-keep",
+    patchJob: async (properties) => {
+      kept.push(properties);
+      return true;
+    },
+  });
+  assert.equal(quoted.body.ok && quoted.body.sms.includes("next to inspect and quote the job"), true);
+  assert.equal("Status" in (kept[0] ?? {}), false);
 });
 
 test("a second press inside two minutes does not create another visit", async () => {

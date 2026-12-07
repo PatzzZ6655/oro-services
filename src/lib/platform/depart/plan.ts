@@ -45,19 +45,17 @@ export function departKind(value: unknown): DepartKind | "" {
   return value === "repair" || value === "quote" ? value : "";
 }
 
-/** First visit, and the status is not already Quoting, In Progress, or Aftercare. */
+/** A quoting job asks on every visit. Any other first visit asks too. In Progress and Aftercare do not. */
 export function departAsksKind(visit: number, status: string): boolean {
-  if (visit !== 1) return false;
-  if (status.startsWith("Quoting")) return false;
-  if (status.startsWith("In Progress")) return false;
-  if (status.startsWith("Aftercare")) return false;
-  return true;
+  if (status.startsWith("In Progress") || status.startsWith("Aftercare")) return false;
+  if (status.startsWith("Quoting")) return true;
+  return visit === 1;
 }
 
 export function departQuoteSentence(visit: number, status: string, kind: DepartKind | ""): boolean {
-  if (visit !== 1) return false;
-  if (status.startsWith("Quoting")) return true;
-  return kind === "quote";
+  if (kind === "quote") return true;
+  if (kind === "repair") return false;
+  return visit === 1 && status.startsWith("Quoting");
 }
 
 /**
@@ -77,9 +75,11 @@ export function departSms(input: { name: string; brand: string; address: string;
   return `${hello}, this is ${input.brand}. ${middle} Thank you. - ${input.brand}`;
 }
 
-/** Quoting, In Progress, and Aftercare stay as they are. A first visit otherwise follows the choice. */
+/** Repair moves a quoting job to In Progress. Inspect and quote leaves a quoting status as it is. */
 export function departNextStatus(visit: number, status: string, kind: DepartKind | "" = ""): "In Progress" | typeof quotingStatusName | null {
-  if (!departAsksKind(visit, status)) return null;
+  if (status.startsWith("In Progress") || status.startsWith("Aftercare")) return null;
+  if (status.startsWith("Quoting")) return kind === "repair" ? "In Progress" : null;
+  if (visit !== 1) return null;
   if (kind === "quote") return quotingStatusName;
   if (kind === "repair") return "In Progress";
   return null;
