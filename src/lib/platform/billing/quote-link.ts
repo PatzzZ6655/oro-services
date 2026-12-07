@@ -11,6 +11,18 @@ export function quotePdfHref(result: QuotePdfResult): string {
   return quoteFileLink(result.pdfId ?? "", result.pdfUrl ?? "");
 }
 
+/** A finger that slid is a scroll, not a tap. */
+export function quoteUpdateTap(startY: number, endY: number): boolean {
+  return Math.abs(endY - startY) <= 12;
+}
+
+/** One in-flight Update. A second tap while it is running does not send again. An empty doc does not send. */
+export function quoteUpdateShouldSend(docId: string, lock: { held: boolean }): boolean {
+  if (!docId.trim() || lock.held) return false;
+  lock.held = true;
+  return true;
+}
+
 /** Switches the PDF link on the row that was updated, and on any other row for the same quote number. */
 export function applyQuotePdfUpdate<T extends { pageId: string; quoteId: string; pdfUrl?: string }>(
   quotes: readonly T[],

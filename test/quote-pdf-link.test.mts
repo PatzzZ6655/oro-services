@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyQuotePdfUpdate, quoteFileLink, quotePdfHref } from "@/lib/platform/billing/quote-link";
+import { applyQuotePdfUpdate, quoteFileLink, quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 
 const oldFile = "1OldTrashedPdfFileId000000000000";
 const newFile = "1JtlMw9AXommH3FWsVx1JfdkXNgyLJ0Vl";
@@ -23,4 +23,10 @@ test("the Update response replaces the PDF link with the new Drive file immediat
   assert.equal(next[2]?.pdfUrl, quotes[2]?.pdfUrl);
   const unchanged = applyQuotePdfUpdate(quotes, { pageId: "notion-1", quoteId: "TEST_Q_S006" }, {});
   assert.equal(unchanged[0]?.pdfUrl, quotes[0]?.pdfUrl);
+  const lock = { held: false };
+  assert.equal(quoteUpdateShouldSend("doc-1", lock), true);
+  assert.equal(quoteUpdateShouldSend("doc-1", lock), false);
+  assert.equal(quoteUpdateShouldSend("", { held: false }), false);
+  assert.equal(quoteUpdateTap(100, 104), true);
+  assert.equal(quoteUpdateTap(100, 140), false);
 });
