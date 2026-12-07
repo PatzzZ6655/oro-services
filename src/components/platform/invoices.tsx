@@ -166,7 +166,7 @@ export function InvoiceShadowScreen({ jobs, compare, databaseNote, reviews = [] 
           {reviews.map((review) => (
             <li key={review.id} className="rounded-md border border-slate-200 p-3 text-sm">
               <p className="font-semibold">{review.address || review.jobId}</p>
-              <p className="mt-1 text-slate-700">{review.comment ? `"${review.comment}"` : "No comment."} · {review.stars} stars · {review.quoteState === "quoted" ? "已引用" : "未引用"}</p>
+              <p className="mt-1 text-slate-700">{review.comment ? `"${review.comment}"` : "No comment."} · {review.score == null ? `${review.stars} stars` : `${review.score}/10`} · {review.quoteState === "quoted" ? "已引用" : "未引用"}</p>
               <ReviewCopyButton row={review} />
             </li>
           ))}

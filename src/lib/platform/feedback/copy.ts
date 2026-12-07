@@ -83,26 +83,56 @@ export function quietHours(now = new Date()): { queued: boolean; note: string } 
   return { queued, note: queued ? "Queued until 08:00 Melbourne time." : "Would reply on the job thread now." };
 }
 
-export function quoteLine(stars: number, comment: string): string {
-  const words = stars === 1 ? "1 star" : `${stars} stars`;
+export function quoteLine(stars: number, comment: string, score: number | null = null): string {
+  const words = score == null ? (stars === 1 ? "1 star" : `${stars} stars`) : `${score}/10`;
   const text = comment.trim();
   return text ? `Tenant feedback: "${text}" (${words})` : `Tenant feedback: (${words})`;
 }
 
 export type FeedbackKind = "good" | "mid" | "follow-up";
 
-/** 4–5 can be quoted. 3 is stored only. 1–2 needs a follow-up. */
+/** Older 1–5 rows. 4–5 can be quoted. 3 is stored only. 1–2 needs a follow-up. */
 export function feedbackKind(stars: number): FeedbackKind {
   if (stars >= 4) return "good";
   if (stars === 3) return "mid";
   return "follow-up";
 }
 
-export function slackPreview(input: { business: FeedbackBusiness; address: string; stars: number; comment: string }): string {
+/** 0–10 scores. 0–6 needs a follow-up. 7–8 is stored only. 9–10 can be quoted. */
+export const lowScoreMax = 6;
+
+export function scoreKind(score: number): FeedbackKind {
+  if (score >= 9) return "good";
+  if (score >= 7) return "mid";
+  return "follow-up";
+}
+
+export function rowKind(row: { stars: number; score: number | null }): FeedbackKind {
+  return row.score == null ? feedbackKind(row.stars) : scoreKind(row.score);
+}
+
+export function scoreLabel(row: { stars: number; score: number | null }): string {
+  if (row.score == null) return row.stars === 1 ? "1 star" : `${row.stars} stars`;
+  return `${row.score}/10`;
+}
+
+export function feedbackAverages(rows: readonly { stars: number; score: number | null }[]): {
+  scoreMean: number | null;
+  scoreCount: number;
+  starMean: number | null;
+  starCount: number;
+} {
+  const scores = rows.filter((row) => row.score != null).map((row) => row.score as number);
+  const stars = rows.filter((row) => row.score == null).map((row) => row.stars);
+  const mean = (values: number[]) => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
+  return { scoreMean: mean(scores), scoreCount: scores.length, starMean: mean(stars), starCount: stars.length };
+}
+
+export function slackPreview(input: { business: FeedbackBusiness; address: string; stars: number; comment: string; score?: number | null }): string {
   const comment = input.comment.trim() || "No comment.";
   return [
     `${companyName(input.business)} · ${input.address.trim() || "No address"}`,
-    `${input.stars} stars`,
+    scoreLabel({ stars: input.stars, score: input.score ?? null }),
     comment,
     "Preview only. Nothing was posted to Slack. The property manager was not told.",
   ].join("\n");

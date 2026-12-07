@@ -46,7 +46,7 @@ export async function recordPublicFeedback(input: {
   id: string;
   jobId: string;
   business: FeedbackBusiness;
-  stars: number;
+  score: number;
   comment: string;
   address: string;
   token: string;
@@ -75,7 +75,8 @@ export async function recordPublicFeedback(input: {
               jobId: input.jobId,
               business: input.business,
               address: input.address,
-              stars: saved.row.stars,
+              stars: saved.row.score ?? saved.row.stars,
+              score: saved.row.score,
               comment: saved.row.comment,
               receivedAt: saved.row.receivedAt,
             }, opened.query, opened.branch);

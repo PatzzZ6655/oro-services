@@ -4,20 +4,20 @@ import { feedbackSecret, readFeedbackToken } from "@/lib/platform/feedback/token
 
 export async function POST(request: Request) {
   await connection();
-  const body = (await request.json().catch(() => null)) as { token?: unknown; stars?: unknown; comment?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { token?: unknown; score?: unknown; comment?: unknown } | null;
   const token = typeof body?.token === "string" ? body.token : "";
   const parsed = readFeedbackToken(token, feedbackSecret());
   if (!parsed) return Response.json({ ok: false, message: "This link is not valid." }, { status: 400 });
-  const stars = Number(body?.stars);
+  const score = Number(body?.score);
   const comment = typeof body?.comment === "string" ? body.comment : "";
-  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
-    return Response.json({ ok: false, message: "Tap a star from 1 to 5." }, { status: 400 });
+  if (!Number.isInteger(score) || score < 0 || score > 10) {
+    return Response.json({ ok: false, message: "Tap a score from 0 to 10." }, { status: 400 });
   }
   const saved = await recordPublicFeedback({
     id: crypto.randomUUID(),
     jobId: parsed.jobId,
     business: parsed.business,
-    stars,
+    score,
     comment,
     address: parsed.address,
     token,
