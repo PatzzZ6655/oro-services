@@ -42,6 +42,7 @@ export type SmsOpenJob = {
   customer?: string;
   emergency?: boolean;
   contactParty?: string;
+  description?: string;
 };
 
 const notionVersion = "2025-09-03";
@@ -109,6 +110,18 @@ function selectText(value: unknown): string {
   if (!select || typeof select !== "object") return "";
   const name = (select as { name?: unknown }).name;
   return typeof name === "string" ? name : "";
+}
+
+function richBlock(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const rich = (value as { rich_text?: unknown }).rich_text;
+  if (!Array.isArray(rich)) return "";
+  return rich
+    .map((part) => (part && typeof part === "object" && typeof (part as { plain_text?: unknown }).plain_text === "string" ? (part as { plain_text: string }).plain_text : ""))
+    .join("")
+    .replace(/\u0000/g, "")
+    .trim()
+    .slice(0, 4000);
 }
 
 function richText(value: unknown): string {
@@ -362,6 +375,7 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       customer: jobCustomer(title),
       emergency: checkboxText(row.Emergency),
       contactParty: contactPartyText(row["Contact Party"]),
+      description: richBlock(row["Job Description"]),
     });
   }
   return jobs;
