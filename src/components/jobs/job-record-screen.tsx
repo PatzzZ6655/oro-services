@@ -7,6 +7,7 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
@@ -67,6 +68,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [quoteCount, setQuoteCount] = useState(0);
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
+  const [invoicesLoaded, setInvoicesLoaded] = useState(false);
+  const [quotesLoaded, setQuotesLoaded] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceKey, setInvoiceKey] = useState(0);
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
@@ -78,17 +81,34 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   jobRef.current = job;
 
   const refreshInvoices = useCallback((loaded: JobRecord) => {
-    if (!isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) })) return;
-    router.refresh();
-    void postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
-      mode: "invoiceList",
+    const test = isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) });
+    const invoicesRequest = test
+      ? postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
+        mode: "invoiceList",
+        business,
+        jobId: id,
+        title: loaded.title,
+        address: loaded.address,
+        phones: loaded.contacts.map((contact) => contact.phone),
+      }).then((listed) => listed.invoices ?? []).catch(() => [] as ListedInvoice[])
+      : Promise.resolve([] as ListedInvoice[]);
+    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean }>("/jobs/api/quote", {
+      mode: "quoteList",
       business,
       jobId: id,
       title: loaded.title,
       address: loaded.address,
-      phones: loaded.contacts.map((contact) => contact.phone),
-    }).then((listed) => { if (listed) setInvoices(listed.invoices ?? []); }).catch(() => undefined);
-  }, [business, id, router]);
+    }).then((listed) => listed).catch(() => null);
+    void Promise.all([invoicesRequest, quotesRequest]).then(([invoiceRows, quoteList]) => {
+      if (test) setInvoices(invoiceRows);
+      setInvoicesLoaded(true);
+      if (quoteList) {
+        setQuotes(quoteList.quotes ?? []);
+        setDriveConnected(quoteList.driveConnected === true);
+      }
+      setQuotesLoaded(true);
+    });
+  }, [business, id]);
 
   async function load(): Promise<JobRecord | null> {
     const data = await postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id });
@@ -98,19 +118,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }
 
   useEffect(() => {
+    let cancel = false;
+    setInvoicesLoaded(false);
+    setQuotesLoaded(false);
     load()
       .then((loaded) => {
-        if (!loaded) return;
-        if (isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) })) {
-          void postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", {
-            mode: "invoiceList",
-            business,
-            jobId: id,
-            title: loaded.title,
-            address: loaded.address,
-            phones: loaded.contacts.map((contact) => contact.phone),
-          }).then((invoiceList) => { if (invoiceList) setInvoices(invoiceList.invoices ?? []); }).catch(() => undefined);
-        }
+        if (!loaded || cancel) return;
+        refreshInvoices(loaded);
         return postJobs<{ show: boolean; excerpt: string; autoAccepted?: boolean }>("/jobs/api/quote", {
           mode: "quoteApproval",
           business,
@@ -131,21 +145,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             address: loaded.address,
           }).catch(() => null);
           if (state) setQuoteCount(state.quoteCount);
-          const listed = await postJobs<{ quotes: ListedQuote[]; driveConnected?: boolean }>("/jobs/api/quote", {
-            mode: "quoteList",
-            business,
-            jobId: id,
-            title: loaded.title,
-            address: loaded.address,
-          }).catch(() => null);
-          if (listed) {
-            setQuotes(listed.quotes);
-            setDriveConnected(listed.driveConnected === true);
-          }
         });
       })
-      .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));
-  }, [business, id]);
+      .catch((reason: unknown) => { if (!cancel) setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."); });
+    return () => { cancel = true; };
+  }, [business, id, refreshInvoices]);
 
   useEffect(() => {
     if (invoiceOpen) {
@@ -155,8 +159,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     const current = jobRef.current;
     if (!invoiceWasOpen.current || !current) return;
     invoiceWasOpen.current = false;
+    router.refresh();
     refreshInvoices(current);
-  }, [invoiceOpen, refreshInvoices]);
+  }, [invoiceOpen, refreshInvoices, router]);
 
   useEffect(() => {
     const refresh = () => {
@@ -277,14 +282,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       </header>
       {driveConnected === false ? <p className="text-sm">Drive is not connected. Update reads the Doc and does not replace the PDF. <a className="font-semibold underline" href="/internal/platform/drive-connect">Connect Drive</a></p> : null}
       {driveConnected === true ? <p className="text-sm">Drive is connected. Update replaces the PDF with the same name in Recently.</p> : null}
-      {quotes.length > 0 ? (
+      {listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Quotes</h2>
-          <label className="flex flex-col gap-1 text-base">
+          {listPlaceholder(quotesLoaded, quotes.length) === "loading" ? <p className="text-sm">Loading quotes</p> : <label className="flex flex-col gap-1 text-base">
             Search quotes
             <input value={quoteQuery} onChange={(event) => setQuoteQuery(event.target.value)} placeholder="Quote number or description" className={fieldClass} />
-          </label>
-          {quotes.filter((quote) => {
+          </label>}
+          {quotesLoaded ? quotes.filter((quote) => {
             const needle = quoteQuery.trim().toLowerCase();
             if (!needle) return true;
             return [quote.quoteId, quote.description, quote.emailText, job.address].join("\n").toLowerCase().includes(needle);
@@ -316,13 +321,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                 </>
               ) : null}
             </div>
-          ))}
+          )) : null}
         </section>
       ) : null}
       {isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) }) ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Invoices</h2>
-          {invoices.length === 0 ? <p className="text-sm">No invoice yet.</p> : null}
+          {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
+          {listPlaceholder(invoicesLoaded, invoices.length) === "empty" ? <p className="text-sm">No invoice yet.</p> : null}
           <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>New Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
