@@ -98,12 +98,12 @@ export function feedbackKind(stars: number): FeedbackKind {
   return "follow-up";
 }
 
-/** 0–10 scores. 0–6 needs a follow-up. 7–8 is stored only. 9–10 can be quoted. */
-export const lowScoreMax = 6;
+/** 0–10 scores. 0–5 needs a follow-up. 6–7 is stored only. 8–10 can be quoted. */
+export const lowScoreMax = 5;
 
 export function scoreKind(score: number): FeedbackKind {
-  if (score >= 9) return "good";
-  if (score >= 7) return "mid";
+  if (score >= 8) return "good";
+  if (score >= 6) return "mid";
   return "follow-up";
 }
 

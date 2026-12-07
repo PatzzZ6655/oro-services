@@ -86,6 +86,20 @@ export async function recordPublicFeedback(input: {
         }
       }
     }
+    if (!saved.already && saved.row.score != null && saved.row.score >= 6) {
+      try {
+        const { offerPmReview } = await import("@/lib/platform/pm-review/run");
+        await offerPmReview({
+          jobId: input.jobId,
+          business: input.business,
+          address: input.address || saved.row.address,
+          score: saved.row.score,
+          comment: saved.row.comment,
+        });
+      } catch {
+        // The score is already stored. A missed property-manager letter can be flushed later only if it was queued.
+      }
+    }
     return { ok: true, already: saved.already };
   } catch {
     return { ok: false, message: "The feedback was not saved." };

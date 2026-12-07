@@ -36,11 +36,12 @@ test("four and five stars can be quoted, three is stored only, and one or two ne
   assert.equal(feedbackKind(3), "mid");
   assert.equal(feedbackKind(2), "follow-up");
   assert.equal(feedbackKind(1), "follow-up");
-  assert.equal(lowScoreMax, 6);
+  assert.equal(lowScoreMax, 5);
   assert.equal(scoreKind(0), "follow-up");
-  assert.equal(scoreKind(6), "follow-up");
+  assert.equal(scoreKind(5), "follow-up");
+  assert.equal(scoreKind(6), "mid");
   assert.equal(scoreKind(7), "mid");
-  assert.equal(scoreKind(8), "mid");
+  assert.equal(scoreKind(8), "good");
   assert.equal(scoreKind(9), "good");
   assert.equal(scoreKind(10), "good");
   assert.equal(quoteLine(5, "Quick and tidy.", 9), 'Tenant feedback: "Quick and tidy." (9/10)');
@@ -163,9 +164,10 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
     query,
     testBranchId,
   );
-  assert.equal(lowScore.ok && lowScore.row.followState, "open");
+  assert.equal(lowScore.ok && lowScore.row.followState, "none");
   assert.equal(lowScore.ok && lowScore.row.score, 6);
-  assert.equal(lowScore.ok && feedbackMatches(lowScore.row, "follow-up"), true);
+  assert.equal(lowScore.ok && feedbackMatches(lowScore.row, "mid"), true);
+  assert.equal(lowScore.ok && feedbackMatches(lowScore.row, "follow-up"), false);
   const highScore = await saveFeedback(
     { id: "s10", jobId: testFeedbackJob.id, business: "emoro", score: 10, comment: "Excellent", address: testFeedbackJob.address, tokenHash: "hash-s10" },
     query,
@@ -265,6 +267,7 @@ test("Leave keeps the personal SMS and shows the company preview beside it", () 
   assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
   assert.match(rate, /Submit/);
   assert.match(rate, /Thanks\. We've got it\./);
+  assert.match(rate, /We may share your feedback with your property manager\./);
   assert.match(rate, /Poor/);
   assert.match(rate, /Excellent/);
   assert.equal(rate.includes("Not likely"), false);

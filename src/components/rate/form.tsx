@@ -53,6 +53,7 @@ export function RateForm({ token, company, tone }: { token: string; company: str
     <main className="mx-auto flex min-h-dvh max-w-md flex-col px-5 py-8">
       <p className={`text-sm font-semibold ${ink}`}>{company}</p>
       <h1 className="mt-3 text-2xl font-semibold text-brand-navy">How did we go?</h1>
+      <p className="mt-2 text-sm text-slate-600">We may share your feedback with your property manager.</p>
       <form onSubmit={(event) => void submit(event)} className="mt-8">
         <div role="group" aria-label="Score from 0 to 10">
           <div className="grid grid-cols-6 gap-2">
