@@ -1,6 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
+import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
 
 const invoiceNumberPattern = /TEST_INV_S\d+|TEST_CN_S\d+|EMB_INV_\d+|EMP_INV_\d+/;
@@ -72,6 +73,7 @@ export type ListedInvoice = {
   amountInc: string;
   dueDate: string;
   sent: boolean;
+  sentAt: string;
 };
 
 function textOf(value: unknown): string {
@@ -79,9 +81,10 @@ function textOf(value: unknown): string {
 }
 
 export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
-  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; sent?: boolean }>(
+  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; sent?: unknown; sent_at?: string | Date | null }>(
     `SELECT id::text AS id, number, note, sections, due_date::text AS due_date,
-      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent,
+      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent_at
      FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
     [jobId],
   );
@@ -99,7 +102,8 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       amountEx: textOf(sections.amountEx),
       amountInc: textOf(sections.amountInc),
       dueDate: due,
-      sent: row.sent === true,
+      sent: invoiceSentSeen(row.sent),
+      sentAt: row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "",
     };
   });
 }
@@ -174,7 +178,7 @@ export async function invoiceSendState(input: { query: Query; jobId: string; num
   );
   const row = found[0];
   if (!row?.id) return null;
-  return { id: row.id, sent: row.sent === true };
+  return { id: row.id, sent: invoiceSentSeen(row.sent) };
 }
 
 /** Records Sent after the test inbox accepted the email. Notion is not written. */

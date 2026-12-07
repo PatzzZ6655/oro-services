@@ -15,6 +15,7 @@ import { invoiceCarryBrief, invoiceModulesOff, type InvoiceModules } from "@/lib
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
 import { invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, listJobInvoices, markInvoiceSent, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
@@ -138,7 +139,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -147,6 +148,11 @@ export async function POST(request: Request) {
     if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
     const job = { title, address, phones };
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
+    if (mode === "invoiceGallery") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceGallery", url: "" });
+      const url = await loadJobPhotoGallery(business, jobId).catch(() => "");
+      return jobsJson({ ok: true, mode: "invoiceGallery", url });
+    }
     if (mode === "invoiceEmailSuggest") {
       if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode: "invoiceEmailSuggest", message: "A suggestion is only for a TEST job." }, 403);
       try {

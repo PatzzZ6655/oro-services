@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildInvoiceEmail, invoiceFirstName, invoiceMailDefaults, invoiceMailSubject, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { buildInvoiceEmail, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { listJobInvoices } from "@/lib/platform/billing/invoice-doc";
 import { deliverInvoiceEmail } from "@/lib/platform/billing/invoice-send";
+import { latestVisitPhoto, visitPhotoUrl } from "@/lib/jobs-app/visit-photos";
+import type { Query } from "@/lib/jobs/queries";
 
 const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d]);
 
@@ -111,4 +114,47 @@ test("a real job is not emailed, and a TEST send goes to the test inbox once", a
   });
   assert.equal(again.sent, false);
   assert.deepEqual(calls, [invoiceTestRecipient]);
+});
+
+test("the gallery line uses the visit photo folder, and a missing folder stays blank", () => {
+  const folder = "https://drive.google.com/drive/folders/1XoSem-WrtG_uBk5_5_9xQm2BuVmOroVO";
+  assert.equal(visitPhotoUrl({ Photos: { url: folder } }), folder);
+  assert.equal(visitPhotoUrl({ Photos: { url: "" } }), "");
+  assert.equal(latestVisitPhoto([
+    { url: "https://drive.google.com/drive/folders/older", at: "2026-11-29T06:06:00.000Z" },
+    { url: folder, at: "2026-12-07T00:02:00.000Z" },
+    { url: "", at: "2026-12-07T02:00:00.000Z" },
+  ]), folder);
+  assert.equal(invoiceGalleryLine(folder), `You can access the full photo gallery via this link: ${folder}`);
+  assert.equal(invoiceGalleryLine(""), "You can access the full photo gallery via this link:");
+  assert.equal(invoiceMailDefaults("complete").gallery.on, false);
+  assert.equal(invoiceGalleryMissing, "This job has no photo gallery yet.");
+  const mailed = buildInvoiceEmail({
+    company: "emoro",
+    variant: "complete",
+    greetingName: "Jean",
+    address: "TEST 1 Test Street, Testville",
+    date: "07/12/2026",
+    ticks: { ...invoiceMailDefaults("complete"), gallery: { on: true, text: invoiceGalleryLine(folder) } },
+  });
+  assert.match(mailed.text, new RegExp(folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+});
+
+test("a sent invoice keeps its time when the database returns t", async () => {
+  assert.equal(invoiceSentSeen("t"), true);
+  assert.equal(invoiceSentLabel("2026-12-07T02:53:00.000Z"), "7 Dec 13:53");
+  assert.equal(invoiceSentPhrase("2026-12-07T02:53:00.000Z"), "Sent 7 Dec 13:53");
+  const query = (async () => [{
+    id: "doc-1",
+    number: "TEST_INV_S001",
+    note: "TEST_INV_S001",
+    sections: { pdfId: "pdf" },
+    due_date: "2026-12-21",
+    sent: "t",
+    sent_at: "2026-12-07T02:53:00.000Z",
+  }]) as Query;
+  const rows = await listJobInvoices(query, "42691037-f9ca-8108-8198-eee20eec5c6a");
+  assert.equal(rows[0]?.sent, true);
+  assert.equal(rows[0]?.sentAt, "2026-12-07T02:53:00.000Z");
+  assert.equal(invoiceSentPhrase(rows[0]?.sentAt), "Sent 7 Dec 13:53");
 });

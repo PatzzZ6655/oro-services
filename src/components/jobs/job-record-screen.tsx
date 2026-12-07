@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
+import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
@@ -34,6 +35,7 @@ type ListedInvoice = {
   amountInc: string;
   dueDate: string;
   sent?: boolean;
+  sentAt?: string;
 };
 
 type ListedQuote = {
@@ -221,6 +223,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         invoiceNumber={emailInvoice.invoiceNumber}
         pdfUrl={emailInvoice.pdfUrl}
         greetingName={tenant}
+        alreadySent={emailInvoice.sent === true}
+        sentAt={emailInvoice.sentAt ?? ""}
+        onSent={() => refreshInvoices(job)}
         onBack={() => { setEmailFor(""); refreshInvoices(job); }}
       />
     );
@@ -238,6 +243,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         fresh
         onBack={() => setInvoiceOpen(false)}
         onDone={() => setInvoiceOpen(false)}
+        onEmailed={() => refreshInvoices(job)}
       />
     );
   }
@@ -353,7 +359,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>New Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.sent ? " · Sent" : ""}</p>
+              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
               {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
