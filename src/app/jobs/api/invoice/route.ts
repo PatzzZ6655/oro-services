@@ -11,12 +11,12 @@ import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { isBillingTestJob } from "@/lib/platform/billing/gate";
 import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
 import { loadJob } from "@/lib/jobs-app/job-record";
-import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeChoice, priorStageHint, templateNameMatches, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
+import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeChoice, melbourneIssueDate, priorStageHint, templateNameMatches, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
-import { clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, refreshInvoiceRecord, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
+import { clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, refreshInvoiceRecord, saveInvoicePaid, saveInvoiceReminder, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { sendGmailMessage } from "@/lib/gmail";
@@ -26,6 +26,9 @@ import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/tok
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { invoicePaidJobStatus, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
+import { nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
+import { reminderEmail, reminderIsDue } from "@/lib/platform/billing/invoice-reminder";
+import { existingInvoiceNames } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 
@@ -141,7 +144,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -203,6 +206,26 @@ export async function POST(request: Request) {
       await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous });
       const note = nextStatus ? `Marked paid. The PDF is in Received. The platform job is ${nextStatus}.` : "Marked paid. The PDF is in Received.";
       return jobsJson({ ok: true, mode, paidAt, message: note });
+    }
+    if (mode === "invoiceReminderSend") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode, sent: false, message: "A real job is not reminded from here. Nothing was sent." }, 403);
+      if (input.confirm !== true) return jobsJson({ ok: false, mode, sent: false, message: "Confirm the reminder. Nothing was sent." }, 400);
+      const number = typeof input.number === "string" ? input.number.trim() : "";
+      if (!/^TEST_INV_S\d+$/.test(number)) return jobsJson({ ok: false, mode, sent: false, message: "Only a TEST invoice can be reminded. Nothing was sent." }, 403);
+      const opened = await openBillingQuery();
+      if (!opened) return jobsJson({ ok: false, mode, sent: false, message: "The invoice record could not be read. Nothing was sent." }, 503);
+      const row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+      if (!row) return jobsJson({ ok: false, mode, sent: false, message: "The invoice record could not be read. Nothing was sent." }, 404);
+      const today = melbourneIssueDate(new Date());
+      if (!reminderIsDue({ type: row.invoiceType, dueDate: row.dueDate, today, sent: row.sent, paid: Boolean(row.paidAt), reminded: Boolean(row.reminderSentAt) })) {
+        return jobsJson({ ok: false, mode, sent: false, message: "A reminder is not due. Nothing was sent." }, 400);
+      }
+      const mail = reminderEmail({ business, number, address });
+      if (mail.to !== "zhuyubskl@gmail.com") return jobsJson({ ok: false, mode, sent: false, message: "Nothing was sent." }, 403);
+      const sent = await sendGmailMessage({ to: mail.to, subject: mail.subject, text: mail.text });
+      if (!sent) return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
+      await saveInvoiceReminder({ query: opened.query, id: row.id, sentAt: today });
+      return jobsJson({ ok: true, mode, sent: true, message: "Sent to the test inbox only. The property manager was not emailed.", sentAt: today });
     }
     if (mode === "invoiceGallery") {
       if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceGallery", url: "" });
@@ -346,6 +369,7 @@ export async function POST(request: Request) {
       const number = (opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice";
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
       const stored = opened ? await listStoredInvoiceTypes(opened.query, jobId).catch(() => []) : [];
+      const names = await existingInvoiceNames({ business, driveToken: await driveFullAccessToken(fetch).catch(() => null) }).catch(() => []);
       return jobsJson({
         ok: true,
         mode: "invoiceContext",
@@ -365,6 +389,8 @@ export async function POST(request: Request) {
         photoNotes: invoicePhotoDictation(facts),
         photoOptions: invoicePhotoOptions(facts),
         priorInvoices: priorStageHint(stored),
+        nextRealNumber: nextRealInvoiceNumber(business, names),
+        numberHint: realNumberHint(business, names),
       });
     }
     const result = await invoiceContext({ business, type, jobId });
