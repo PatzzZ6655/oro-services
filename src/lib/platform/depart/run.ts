@@ -1,0 +1,364 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { loadJob } from "@/lib/jobs-app/job-record";
+import type { Business, DepartResult, JobsResult } from "@/lib/jobs-app/types";
+import { notionId } from "@/lib/platform/fields";
+import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import {
+  departBrand,
+  departContacts,
+  departNextStatus,
+  departPhone,
+  departRepeat,
+  departSms,
+  melbourneDepartStamp,
+  nativeDepartAllowed,
+  nativeDepartEnabled,
+  type DepartPerson,
+  type DepartVisit,
+} from "@/lib/platform/depart/plan";
+
+const notionVersion = "2025-09-03";
+
+const visits: Record<Business, string> = {
+  emoro: "41e91037-f9ca-8149-a2af-000bdea154a6",
+  emporo: "41e91037-f9ca-8122-bd4c-000bef5afe1a",
+};
+
+const contacts: Record<Business, { source: string; relation: string }> = {
+  emoro: { source: "8df4fd74-0cdb-426e-8c42-d45038551b7d", relation: "Jobs" },
+  emporo: { source: "60491037-f9ca-82cd-b1ef-072c1552caee", relation: "Jobs (Plumbing)" },
+};
+
+const addressName: Record<Business, string> = {
+  emoro: "Property Address (rollup)",
+  emporo: "Address Rollup",
+};
+
+export type DepartFacts = {
+  title: string;
+  address: string;
+  status: string;
+  people: DepartPerson[];
+  latest: DepartVisit | null;
+};
+
+export type DepartWrite = {
+  created: Record<string, unknown>[];
+  patched: Record<string, unknown>[];
+};
+
+type FetchLike = typeof fetch;
+
+function fail(status: number, message: string): JobsResult<DepartResult> {
+  return { status, body: { ok: false, error: status === 404 ? "jobNotFound" : "upstream", message } };
+}
+
+function titleText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const title = (value as { title?: { plain_text?: string }[] }).title;
+  if (!Array.isArray(title)) return "";
+  return title.map((part) => part.plain_text ?? "").join("").replace(/\s+/g, " ").trim();
+}
+
+function selectName(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const name = (value as { select?: { name?: unknown } }).select?.name;
+  return typeof name === "string" ? name : "";
+}
+
+function rollupTitle(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const array = (value as { rollup?: { array?: unknown[] } }).rollup?.array;
+  if (!Array.isArray(array)) return "";
+  return array.map((item) => titleText(item)).filter(Boolean).join(", ");
+}
+
+function phoneOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const phone = (value as { phone_number?: unknown }).phone_number;
+  return typeof phone === "string" ? phone : "";
+}
+
+function visitTitle(title: string, visit: number): string {
+  return `${title} – Visit ${visit}`;
+}
+
+export function departResult(input: {
+  business: Business;
+  title: string;
+  address: string;
+  status: string;
+  visit: number;
+  departedAt: string;
+  people: readonly DepartPerson[];
+}): DepartResult {
+  const brand = departBrand(input.business);
+  const chosen = departContacts(input.people);
+  const ready = chosen.flatMap((person) => {
+    const phone = departPhone(person.phone);
+    if (!phone) return [];
+    return [{
+      name: person.name,
+      phone,
+      sms: departSms({ name: person.name, brand, address: input.address, visit: input.visit, status: input.status }),
+    }];
+  }).slice(0, 3);
+  const named = chosen[0];
+  const sms = ready[0]?.sms ?? departSms({ name: named?.name ?? "", brand, address: input.address, visit: input.visit, status: input.status });
+  const tenant = ready[0]?.name || named?.name || "";
+  return {
+    ok: true,
+    business: input.business,
+    brand,
+    visit: String(input.visit),
+    jobTitle: input.title,
+    address: input.address,
+    tenant,
+    contacts: ready,
+    sms,
+    departedAt: input.departedAt,
+    jobStatus: input.status,
+  };
+}
+
+function headers(secret: string): Record<string, string> {
+  return { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion };
+}
+
+async function notionQuery(source: string, body: unknown, fetchImpl: FetchLike, secret: string): Promise<unknown[] | null> {
+  const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
+    method: "POST",
+    headers: headers(secret),
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) return null;
+  const json = (await response.json().catch(() => null)) as { results?: unknown[] } | null;
+  return json?.results ?? [];
+}
+
+export async function loadDepartFacts(business: Business, jobId: string, fetchImpl: FetchLike = fetch): Promise<DepartFacts | null> {
+  const secret = process.env.NOTION_TOKEN?.trim() ?? "";
+  const id = notionId(jobId);
+  if (!secret || !id) return null;
+  const page = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, { method: "GET", headers: headers(secret), cache: "no-store", signal: AbortSignal.timeout(20_000) });
+  if (!page.ok) return null;
+  const job = (await page.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
+  const properties = job?.properties;
+  if (!properties) return null;
+  const book = contacts[business];
+  const tenantRows = await notionQuery(book.source, {
+    page_size: 10,
+    sorts: [{ timestamp: "created_time", direction: "ascending" }],
+    filter: {
+      and: [
+        { property: book.relation, relation: { contains: id } },
+        { or: [{ property: "Select", select: { equals: "Tenant" } }, { property: "Select", select: { is_empty: true } }] },
+      ],
+    },
+  }, fetchImpl, secret);
+  if (!tenantRows) return null;
+  let rows = tenantRows;
+  if (rows.length === 0) {
+    const owners = await notionQuery(book.source, {
+      page_size: 10,
+      sorts: [{ timestamp: "created_time", direction: "ascending" }],
+      filter: {
+        and: [
+          { property: book.relation, relation: { contains: id } },
+          { property: "Select", select: { equals: "Owner" } },
+        ],
+      },
+    }, fetchImpl, secret);
+    if (!owners) return null;
+    rows = owners;
+  }
+  const people: DepartPerson[] = rows.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { created_time?: unknown; properties?: Record<string, unknown> };
+    const props = row.properties ?? {};
+    return [{
+      name: titleText(props.Name),
+      phone: phoneOf(props.Phone),
+      role: selectName(props.Select),
+      createdAt: typeof row.created_time === "string" ? row.created_time : "",
+    }];
+  });
+  const visitRows = await notionQuery(visits[business], {
+    page_size: 1,
+    filter: { property: "Job", relation: { contains: id } },
+    sorts: [{ property: "Visit #", direction: "descending" }],
+  }, fetchImpl, secret);
+  if (!visitRows) return null;
+  const latestRow = visitRows[0] as { id?: unknown; properties?: Record<string, unknown> } | undefined;
+  const latestProps = latestRow?.properties;
+  const number = latestProps && typeof latestProps["Visit #"] === "object" ? (latestProps["Visit #"] as { number?: unknown }).number : null;
+  const departed = latestProps && typeof latestProps["Departed At"] === "object" ? (latestProps["Departed At"] as { date?: { start?: unknown } }).date?.start : "";
+  const photos = latestProps && typeof latestProps.Photos === "object" ? (latestProps.Photos as { url?: unknown }).url : "";
+  const latest: DepartVisit | null = typeof number === "number" && typeof latestRow?.id === "string"
+    ? { id: notionId(latestRow.id), number, departedAt: typeof departed === "string" ? departed : "", photos: typeof photos === "string" ? photos : "" }
+    : null;
+  return {
+    title: titleText(properties.Job),
+    address: rollupTitle(properties[addressName[business]]),
+    status: selectName(properties.Status),
+    people,
+    latest,
+  };
+}
+
+async function ensure(query: Query): Promise<void> {
+  const source = readFileSync(join(process.cwd(), "db/migrations/029_departures.sql"), "utf8");
+  for (const statement of sqlStatements(source)) await query(statement);
+}
+
+export async function claimDeparture(query: Query, jobId: string, visit: number, departedAt: string): Promise<"claimed" | "held"> {
+  const rows = await query<{ job_id: string }>(
+    `INSERT INTO platform.departures (job_id, visit_number, departed_at, notion_visit_id, result_text)
+     VALUES ($1, $2, $3, '', '')
+     ON CONFLICT (job_id) DO UPDATE
+       SET visit_number = EXCLUDED.visit_number, departed_at = EXCLUDED.departed_at, notion_visit_id = '', result_text = ''
+       WHERE platform.departures.departed_at < now() - interval '2 minutes'
+     RETURNING job_id`,
+    [jobId, visit, departedAt],
+  );
+  return rows[0]?.job_id ? "claimed" : "held";
+}
+
+export async function saveDeparture(query: Query, jobId: string, notionVisitId: string, result: DepartResult): Promise<void> {
+  await query(`UPDATE platform.departures SET notion_visit_id = $2, result_text = $3 WHERE job_id = $1`, [jobId, notionVisitId, JSON.stringify(result)]);
+}
+
+export async function releaseDeparture(query: Query, jobId: string): Promise<void> {
+  await query(`UPDATE platform.departures SET departed_at = '2000-01-01T00:00:00Z' WHERE job_id = $1 AND notion_visit_id = ''`, [jobId]);
+}
+
+export async function readDeparture(query: Query, jobId: string): Promise<DepartResult | null> {
+  const rows = await query<{ result_text: string | null }>(`SELECT result_text FROM platform.departures WHERE job_id = $1`, [jobId]);
+  const text = rows[0]?.result_text ?? "";
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as DepartResult;
+    return parsed?.ok === true ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runNativeDepart(input: {
+  business: Business;
+  jobId: string;
+  phones: readonly string[];
+  env?: object;
+  facts: DepartFacts;
+  now?: Date;
+  query: Query;
+  writeVisit: (properties: Record<string, unknown>) => Promise<string | null>;
+  patchJob: (properties: Record<string, unknown>) => Promise<boolean>;
+}): Promise<JobsResult<DepartResult>> {
+  if (!nativeDepartAllowed(input.phones, input.env)) return fail(403, "Native Depart is only for a TEST job, and only when it is switched on.");
+  const now = input.now ?? new Date();
+  const stamp = melbourneDepartStamp(now);
+  if (input.facts.latest && departRepeat(input.facts.latest.departedAt, now)) {
+    return {
+      status: 200,
+      body: departResult({
+        business: input.business,
+        title: input.facts.title,
+        address: input.facts.address,
+        status: input.facts.status,
+        visit: input.facts.latest.number,
+        departedAt: input.facts.latest.departedAt,
+        people: input.facts.people,
+      }),
+    };
+  }
+  const visit = (input.facts.latest?.number ?? 0) + 1;
+  const claim = await claimDeparture(input.query, notionId(input.jobId), visit, stamp);
+  if (claim === "held") {
+    const stored = await readDeparture(input.query, notionId(input.jobId));
+    if (stored) return { status: 200, body: stored };
+    return fail(409, "Depart was just pressed. Nothing else was created.");
+  }
+  const nextStatus = departNextStatus(visit, input.facts.status);
+  const createdId = await input.writeVisit({
+    Visit: { title: [{ type: "text", text: { content: visitTitle(input.facts.title, visit) } }] },
+    Job: { relation: [{ id: notionId(input.jobId) }] },
+    "Visit #": { number: visit },
+    "Departed At": { date: { start: stamp } },
+    ...(input.facts.latest?.photos ? { Photos: { url: input.facts.latest.photos } } : {}),
+  });
+  if (!createdId) {
+    await releaseDeparture(input.query, notionId(input.jobId));
+    return fail(502, "The visit could not be saved. Nothing was sent.");
+  }
+  const jobProperties: Record<string, unknown> = { "Departed At": { date: { start: stamp } } };
+  if (nextStatus) jobProperties.Status = { select: { name: nextStatus } };
+  const patched = await input.patchJob(jobProperties);
+  if (!patched) {
+    await releaseDeparture(input.query, notionId(input.jobId));
+    return fail(502, "The job could not be updated. Nothing was sent.");
+  }
+  const body = departResult({
+    business: input.business,
+    title: input.facts.title,
+    address: input.facts.address,
+    status: input.facts.status,
+    visit,
+    departedAt: stamp,
+    people: input.facts.people,
+  });
+  await saveDeparture(input.query, notionId(input.jobId), createdId, body);
+  return { status: 200, body };
+}
+
+/** Null means this press still belongs to Make. */
+export async function nativeDepartResult(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<JobsResult<DepartResult> | null> {
+  if (!nativeDepartEnabled()) return null;
+  const loaded = await loadJob(business, jobId, fetchImpl).catch(() => null);
+  const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
+  if (!nativeDepartAllowed(phones)) return null;
+  const facts = await loadDepartFacts(business, jobId, fetchImpl);
+  if (!facts) return fail(404, "That job could not be read. Nothing was sent.");
+  const opened = await openBillingQuery();
+  if (!opened || opened.branch === productionBranchId || opened.branch !== testBranchId) {
+    return fail(503, "Refusing to write this database. Nothing was sent.");
+  }
+  await ensure(opened.query);
+  const secret = process.env.NOTION_TOKEN?.trim() ?? "";
+  const call = fetchImpl ?? fetch;
+  return runNativeDepart({
+    business,
+    jobId,
+    phones,
+    facts,
+    query: opened.query,
+    writeVisit: async (properties) => {
+      const response = await call("https://api.notion.com/v1/pages", {
+        method: "POST",
+        headers: headers(secret),
+        body: JSON.stringify({ parent: { type: "data_source_id", data_source_id: visits[business] }, properties }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) return null;
+      const json = (await response.json().catch(() => null)) as { id?: unknown } | null;
+      return typeof json?.id === "string" ? notionId(json.id) : null;
+    },
+    patchJob: async (properties) => {
+      const response = await call(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
+        method: "PATCH",
+        headers: headers(secret),
+        body: JSON.stringify({ properties }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return response.ok;
+    },
+  });
+}

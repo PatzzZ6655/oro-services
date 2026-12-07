@@ -1,5 +1,6 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { isBusiness } from "@/lib/jobs-app/types";
+import { nativeDepartResult } from "@/lib/platform/depart/run";
 import { cleanJobId, departJob } from "@/lib/jobs-app/webhooks";
 
 export const maxDuration = 30;
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
   if (!isBusiness(record.business) || !jobId) {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
+  const native = await nativeDepartResult(record.business, jobId);
+  if (native) return jobsJson(native.body, native.status);
   const result = await departJob(record.business, jobId);
   return jobsJson(result.body, result.status);
 }

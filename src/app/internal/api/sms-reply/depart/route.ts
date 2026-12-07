@@ -1,5 +1,6 @@
 import { SESSION_COOKIE, readSession } from "@/lib/auth/session";
 import { departJob } from "@/lib/jobs-app/webhooks";
+import { nativeDepartResult } from "@/lib/platform/depart/run";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { publicOrigin } from "@/lib/jobs-app/origin";
 import { isSmsTestJob } from "@/lib/sms-job-statuses";
@@ -54,6 +55,8 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
   const business: Business = job.business;
+  const native = await nativeDepartResult(business, job.jobId);
+  if (native) return json(native.body, native.status);
   const result = await departJob(business, job.jobId);
   return json(result.body, result.status);
 }
