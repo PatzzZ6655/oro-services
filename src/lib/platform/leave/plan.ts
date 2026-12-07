@@ -43,8 +43,27 @@ export function leaveReviewLink(input: { business: Business; jobId: string; addr
   return `${siteUrl}/rate/${token}`;
 }
 
-/** Make's stored Leave sentences. The voucher clause is not added. A complete visit can add the /rate/ clause. */
-export function leaveSms(input: { name: string; brand: string; address: string; outcome: "complete" | "return"; reviewLink?: string }): string {
+/** Same six characters Make uses: the job id without dashes, positions 26–31. */
+export function leaveVoucherCode(business: Business, jobId: string): string {
+  const tail = jobId.replace(/-/g, "").toUpperCase().slice(26, 32);
+  if (tail.length < 6) return "";
+  return `${business === "emporo" ? "EMP" : "EMB"}-${tail}`;
+}
+
+/** Three months after the Melbourne date, as Make prints it: 7 Mar 2027. */
+export function leaveVoucherExpiryText(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const pick = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+  const shifted = new Date(Date.UTC(pick("year"), pick("month") - 1 + 3, pick("day")));
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][shifted.getUTCMonth()] ?? "";
+  return `${shifted.getUTCDate()} ${month} ${shifted.getUTCFullYear()}`;
+}
+
+/**
+ * Complete sentence. Review and voucher are added only when those strings are passed.
+ * Order is thank-you, review clause, voucher sentence, sign-off.
+ */
+export function leaveSms(input: { name: string; brand: string; address: string; outcome: "complete" | "return"; reviewLink?: string; voucher?: string }): string {
   const first = leaveFirstName(input.name);
   const hello = first ? `Hi ${first}` : "Hi";
   if (input.outcome === "return") {
@@ -52,7 +71,9 @@ export function leaveSms(input: { name: string; brand: string; address: string; 
   }
   const link = (input.reviewLink ?? "").trim();
   const review = link ? ` If you were happy with our work, we'd really appreciate a review: ${link}` : "";
-  return `${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best!${review} - ${input.brand}`;
+  const voucher = (input.voucher ?? "").trim();
+  const thanks = voucher ? ` ${voucher}` : "";
+  return `${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best!${review}${thanks} - ${input.brand}`;
 }
 
 export function leaveSummary(input: { visit: number; outcome: "complete" | "return"; checklist: string; issues: string }): string {
