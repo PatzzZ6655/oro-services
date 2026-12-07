@@ -20,6 +20,7 @@ import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
 import { claimInvoiceReminder, claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, recordInvoiceReminder, refreshInvoiceRecord, releaseInvoiceReminder, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
+import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { allocateShadowNumber, openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
@@ -235,7 +236,7 @@ export async function POST(request: Request) {
       const claimed = await claimInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => false);
       if (!claimed) return jobsJson({ ok: false, mode, sent: false, message: "This invoice was already reminded. Nothing was sent." }, 409);
       const mail = reminderEmail({ business, number, address });
-      const sent = await sendGmailMessage({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text });
+      const sent = await sendGmailMessage({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text, html: emailBodyHtml(mail.text, business) });
       if (!sent) {
         await releaseInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => undefined);
         return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
@@ -305,7 +306,7 @@ export async function POST(request: Request) {
         text: mail.text,
         pdf,
         filename: invoicePdfName(number),
-        send: (message) => sendGmailMessage(message),
+        send: (message) => sendGmailMessage({ ...message, html: emailBodyHtml(message.text, business) }),
       });
       if (!result.sent) {
         return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: result.message, subject: mail.subject, text: mail.text, to: result.to }, result.message.startsWith("Confirm") ? 400 : 502);

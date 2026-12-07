@@ -4,6 +4,7 @@ import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
 import { invoiceReminderCron, runInvoiceReminders } from "@/lib/platform/billing/invoice-reminder-run";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
+import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 
 /**
@@ -33,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
         const loaded = await loadJob(business, jobId).catch(() => null);
         return loaded && loaded.ok ? loaded.job.pmEmail : "";
       },
-      send: (message) => sendGmailMessage({ to: message.to, cc: message.cc, subject: message.subject, text: message.text }),
+      send: (message) => sendGmailMessage({ to: message.to, cc: message.cc, subject: message.subject, text: message.text, html: emailBodyHtml(message.text, message.company) }),
     });
     return Response.json({ ok: true, ...summary, cron: invoiceReminderCron });
   } catch {

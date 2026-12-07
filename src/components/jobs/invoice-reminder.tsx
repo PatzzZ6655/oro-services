@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import { reminderCompanyCopy, reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
@@ -67,6 +68,7 @@ export function InvoiceReminderReview({
         <p className="text-base">Subject: {mail.subject}</p>
         {pdfUrl ? <a href={pdfUrl} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Invoice PDF</a> : <p className="text-base">No PDF link on this invoice.</p>}
         <textarea readOnly value={mail.text} rows={14} className={`${fieldClass} py-3`} />
+        <EmailHtmlPreview text={mail.text} company={business} />
         {error ? <p className="text-base">{error}</p> : null}
         {sent ? <p className="text-base">{sent}</p> : null}
         {!testJob && !pmEmail ? <p className="text-base">This job has no property manager email. Send is off.</p> : null}

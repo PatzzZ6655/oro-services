@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { emailBodyHtml, mailCompany } from "@/lib/email-signature";
 
 export type GmailAttachment = {
   filename: string;
@@ -78,11 +79,13 @@ export async function sendCompanyReport(message: {
   if (!auth) return false;
   const fromName = message.fromName.replace(/[\r\n]+/g, " ").trim();
   const alias = message.alias.trim().toLowerCase();
+  const company = /emporo|emoro/i.test(fromName) ? mailCompany(fromName) : "";
   const payload = {
     to: message.to,
     replyTo: message.replyTo,
     subject: message.subject,
     text: message.text,
+    ...(company ? { html: emailBodyHtml(message.text, company) } : {}),
     attachments: message.attachments,
   };
   if (alias.includes("@") && alias !== auth.user.toLowerCase()) {

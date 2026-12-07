@@ -41,8 +41,13 @@ test("emoro default intro html keeps the words and the grey box", () => {
   assert.match(html, /<ul style="margin:0 0 16px;padding-left:20px">/);
   for (const label of labels) assert.match(html, new RegExp(`<li style="margin:0 0 8px"><b>${label}:</b> `));
   assert.match(html, /<a href="https:\/\/orosvc.com\/terms">https:\/\/orosvc.com\/terms<\/a>/);
-  assert.match(html, /Kind regards,<br>Emoro Building<br><br>Emoro Building Pty Ltd<br>P {2}0430 016 655/);
+  assert.match(html, /Kind regards,<br>Emoro Building/);
+  assert.equal(html.includes("P  0430 016 655"), false);
+  assert.match(html, /alt="Emoro Building logo"/);
+  assert.match(html, /border-right:1px solid rgb\(202,53,0\)/);
   assert.match(html, /ABN 36 695 596 019/);
+  assert.match(plain, /P {2}0430 016 655/);
+  assert.match(plain, /ABN 36 695 596 019/);
   assert.equal(html.includes("<script"), false);
   assert.equal(introBody(preview, "Test Tenant"), plain);
 });
@@ -69,6 +74,8 @@ test("emporo uses the blue rule and edited text is escaped", () => {
   );
   const html = introBodyToHtml(plumbing, "emporo");
   assert.match(html, /border-left:3px solid #1E40AF/);
+  assert.match(html, /alt="Emporo Plumbing logo"/);
+  assert.match(html, /border-right:1px solid rgb\(30,64,175\)/);
   assert.equal(html.includes("#CA3500"), false);
   const described = box(html);
   assert.match(described, /a &lt;b&gt;tag&lt;\/b&gt; &amp; &quot;quote&quot;/);

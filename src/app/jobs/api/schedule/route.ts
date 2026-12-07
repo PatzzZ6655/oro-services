@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
+import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { jobsJson } from "@/lib/jobs-app/guard";
 import { loadJob } from "@/lib/jobs-app/job-record";
@@ -107,6 +108,7 @@ export async function POST(request: Request): Promise<Response> {
       cc: mail.cc,
       subject: mail.subject,
       text: mail.text,
+      html: emailBodyHtml(mail.text, business),
       inReplyTo: mail.threadId,
       references: mail.threadId,
     }),
