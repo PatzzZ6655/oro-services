@@ -265,8 +265,10 @@ test("Leave keeps the personal SMS and shows the company preview beside it", () 
   assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
   assert.match(rate, /Submit/);
   assert.match(rate, /Thanks\. We've got it\./);
-  assert.match(rate, /Not likely/);
-  assert.match(rate, /Very likely/);
+  assert.match(rate, /Poor/);
+  assert.match(rate, /Excellent/);
+  assert.equal(rate.includes("Not likely"), false);
+  assert.equal(rate.includes("Very likely"), false);
   assert.match(rate, /const scores = \[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10\]/);
   assert.equal(rate.includes("★"), false);
   assert.equal(rate.includes("Google"), false);

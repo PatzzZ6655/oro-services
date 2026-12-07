@@ -70,8 +70,8 @@ export function RateForm({ token, company, tone }: { token: string; company: str
             ))}
           </div>
           <div className="mt-2 flex justify-between text-xs text-slate-500">
-            <span>Not likely</span>
-            <span>Very likely</span>
+            <span>Poor</span>
+            <span>Excellent</span>
           </div>
         </div>
         <label className="mt-6 block text-sm text-slate-600" htmlFor="feedback-comment">
