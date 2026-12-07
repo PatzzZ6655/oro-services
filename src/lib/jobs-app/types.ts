@@ -68,6 +68,8 @@ export type LeaveResult = {
   feedbackPreview?: { sms: string; subject: string; email: string; thread?: string };
   /** True only when PLATFORM_AUTOMATION_LIVE is on. Until then the personal SMS stays. */
   hidePersonalSms?: boolean;
+  /** TEST leave. Make was not called, and the SMS picker stays hidden. */
+  testLeave?: boolean;
 };
 
 export type NewJobResult = {

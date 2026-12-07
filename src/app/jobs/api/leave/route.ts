@@ -1,5 +1,6 @@
 import { siteUrl } from "@/lib/content";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { testLeaveInstead } from "@/lib/jobs-app/leave-test";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { leaveJob } from "@/lib/jobs-app/webhooks";
 import { leaveFeedbackCopy } from "@/lib/platform/feedback/copy";
@@ -16,7 +17,8 @@ export async function POST(request: Request) {
   } catch {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
-  const result = await leaveJob(form);
+  const skipped = await testLeaveInstead(form);
+  const result = skipped ? { status: 200, body: skipped } : await leaveJob(form);
   if (!result.body.ok || result.body.outcome !== "complete") return jobsJson(result.body, result.status);
   const business = form.get("business");
   const jobValue = form.get("jobId");

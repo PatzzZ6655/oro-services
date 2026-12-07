@@ -12,6 +12,7 @@ import { isBillingTestJob, billingShadowEnabled } from "@/lib/platform/billing/g
 import { invoicePrefillFromQuote, parseEmailQuoteJson, quoteInvoiceDiff } from "@/lib/platform/billing/quote-flow";
 import { invoiceTextFromDraft } from "@/lib/jobs-app/draft-ai";
 import { runBillingTee } from "@/lib/platform/billing/tee";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { allocateShadowNumber, openBillingQuery } from "@/lib/platform/billing/quote-store";
 
 export const maxDuration = 60;
@@ -129,6 +130,19 @@ export async function POST(request: Request) {
   }
   if (mode === "invoiceCreate") {
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
+    if (isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: shadowJob.phone ? [shadowJob.phone] : [] })) {
+      return jobsJson({
+        ok: true,
+        status: "skipped",
+        invoicePageId: "",
+        notionUrl: "",
+        invoiceNumber: "",
+        docUrl: "",
+        templateCheck: "",
+        isTest: true,
+        message: "TEST job: Word draft not generated, Make not called",
+      });
+    }
     let invoiceNumber = typeof input.invoiceNumber === "string" ? input.invoiceNumber : "";
     if (isBillingTestJob(shadowJob)) {
       const requested = invoiceNumber.trim();

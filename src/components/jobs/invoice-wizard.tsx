@@ -59,7 +59,7 @@ type DraftBody = {
 
 type CreatedBody = {
   ok: true;
-  status: "created" | "exists" | "pending";
+  status: "created" | "exists" | "pending" | "skipped";
   invoicePageId: string;
   notionUrl: string;
   invoiceNumber: string;
