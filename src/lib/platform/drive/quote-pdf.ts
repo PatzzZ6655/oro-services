@@ -7,6 +7,12 @@ export const recentQuoteFolder = {
   emporo: "1SXMJRBd6LgzQj3zK0YMvcJ6ivcFD6Aoe",
 } as const;
 
+/** Make Ready-to-send uploads invoice PDFs here. These folders are not created or moved. */
+export const recentInvoiceFolder = {
+  emoro: "1u81jkNfWNyEdeXDkmzA8z_CvuS0yi3bf",
+  emporo: "12eQvuftCSzFrxEUovMq7IKoD8PlTJWbM",
+} as const;
+
 /** TEST jobs only. A missing connection leaves the current Update behaviour. */
 export function quotePdfAction(input: { testOnly: boolean; connected: boolean }): "replace" | "test-guard" | "not-connected" {
   if (!input.testOnly) return "test-guard";
@@ -39,11 +45,12 @@ export async function replaceQuotePdf(input: {
   docId: string;
   title: string;
   business: "emoro" | "emporo";
+  folderId?: string;
   fetchImpl?: typeof fetch;
 }): Promise<QuotePdfReplace> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const fileName = quotePdfFileName(input.title);
-  const folderId = recentQuoteFolder[input.business];
+  const folderId = input.folderId ?? recentQuoteFolder[input.business];
   if (!fileName) throw new Error("The quote document has no title.");
   const exported = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(input.docId)}/export?mimeType=${encodeURIComponent("application/pdf")}`, {
     headers: { authorization: `Bearer ${input.token}`, accept: "application/pdf" },

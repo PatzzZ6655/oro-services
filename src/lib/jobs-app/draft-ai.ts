@@ -1,5 +1,5 @@
 import { SMS_GEMINI_MODEL, geminiSmsUrl } from "@/lib/sms-reply";
-import { parseDraftJson, parseQuoteJson, type DraftSections, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { parseDraftJson, parseQuoteJson, stripAmounts, type DraftSections, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { parseEmailQuoteJson, withoutInspectionCaveat, type EmailQuote, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 
 const rules = [
@@ -120,6 +120,26 @@ export async function draftInvoiceFromQuote(input: { quote: EmailQuote; afterNot
     primaryObjective: withoutInspectionCaveat(parsed.primaryObjective),
     tasks: parsed.tasks.map((task) => ({ label: withoutInspectionCaveat(task.label), text: withoutInspectionCaveat(task.text) })),
     notesText: withoutInspectionCaveat(parsed.notesText),
+  };
+}
+
+/** Formal work wording for a copied invoice. Prices stay out of the Doc. */
+export async function draftFormalInvoice(input: { brief: string }, fetchImpl: typeof fetch = fetch): Promise<DraftSections> {
+  const prompt = [
+    "Write the Work Completed section of a tax invoice for work that is finished.",
+    "Past tense. Use only the facts. Do not invent work, parts, visits, or test results.",
+    "Do not write a price, a dollar amount, or a GST amount.",
+    `Facts:\n${input.brief || "No extra note."}`,
+    'Return {"primaryObjective","tasks":[{"label","text"}],"recommendation","notesText"}.',
+  ].join("\n\n");
+  const parsed = parseDraftJson(await ask(prompt, fetchImpl));
+  if (!parsed) throw new Error("The invoice could not be written.");
+  const clean = (value: string) => stripAmounts(withoutInspectionCaveat(value));
+  return {
+    primaryObjective: clean(parsed.primaryObjective),
+    tasks: parsed.tasks.map((task) => ({ label: clean(task.label), text: clean(task.text) })),
+    recommendation: clean(parsed.recommendation),
+    notesText: clean(parsed.notesText),
   };
 }
 

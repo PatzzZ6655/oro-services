@@ -1,0 +1,160 @@
+import type { Query } from "@/lib/jobs/queries";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import type { BillingBusiness } from "@/lib/platform/billing/types";
+import { recordBillingShadow } from "@/lib/platform/billing/record";
+
+const invoiceNumberPattern = /TEST_INV_S\d+|TEST_CN_S\d+|EMB_INV_\d+|EMP_INV_\d+/;
+
+const months: Record<string, string> = {
+  jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+  jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
+};
+
+export type InvoiceDocFigures = {
+  invoiceNumber: string;
+  amountEx: string;
+  amountInc: string;
+  gst: string;
+  dueDate: string;
+};
+
+export function invoiceUpdateAllowed(input: { title?: string; address?: string; phones?: readonly string[]; invoiceNumber: string }): "ok" | "not-test" | "real-number" {
+  const number = input.invoiceNumber.trim();
+  if (/^EMB_INV_|^EMP_INV_/.test(number)) return "real-number";
+  if (!isDepartStyleTestJob(input)) return "not-test";
+  return "ok";
+}
+
+function moneyAfter(lines: readonly string[], label: RegExp, skip?: RegExp): string {
+  const index = lines.findIndex((line) => label.test(line) && !(skip && skip.test(line)));
+  if (index < 0) return "";
+  const onLine = lines[index]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+  if (onLine?.[1]) return onLine[1].replace(/,/g, "");
+  const next = lines[index + 1]?.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+  return next?.[1] ? next[1].replace(/,/g, "") : "";
+}
+
+/** Reads a due date. Australian day/month/year is kept. Unrecognised text stays blank. */
+export function invoiceDueDate(text: string): string {
+  const iso = text.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const slash = text.match(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/);
+  if (slash) return `${slash[3]}-${slash[2].padStart(2, "0")}-${slash[1].padStart(2, "0")}`;
+  const named = text.match(/\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b/);
+  const month = named ? months[named[2].slice(0, 3).toLowerCase()] : "";
+  if (named && month) return `${named[3]}-${month}-${named[1].padStart(2, "0")}`;
+  return "";
+}
+
+/** Amounts and the invoice number read from the Doc. Nothing is written back. */
+export function invoiceFiguresFromText(text: string): InvoiceDocFigures {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const joined = lines.join("\n");
+  const number = joined.match(invoiceNumberPattern)?.[0] ?? "";
+  const dueIndex = lines.findIndex((line) => /\bdue\b/i.test(line));
+  const dueDate = dueIndex < 0 ? "" : invoiceDueDate(lines[dueIndex] ?? "") || invoiceDueDate(lines[dueIndex + 1] ?? "");
+  return {
+    invoiceNumber: number,
+    amountEx: moneyAfter(lines, /excl|ex gst|subtotal/i),
+    gst: moneyAfter(lines, /\bgst\b/i, /excl|ex gst/i),
+    amountInc: moneyAfter(lines, /amount due|balance due|total inc|incl/i) || moneyAfter(lines, /^total\b/i),
+    dueDate,
+  };
+}
+
+export type ListedInvoice = {
+  id: string;
+  invoiceNumber: string;
+  docId: string;
+  docUrl: string;
+  pdfUrl: string;
+  amountEx: string;
+  amountInc: string;
+  dueDate: string;
+};
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
+  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null }>(
+    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date FROM platform.billing_docs WHERE job_id = $1 AND kind = 'invoice' ORDER BY created_at DESC`,
+    [jobId],
+  );
+  return rows.map((row) => {
+    const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
+    const docId = textOf(sections.docId);
+    const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim();
+    const due = textOf(sections.dueDate) || (row.due_date ? String(row.due_date).slice(0, 10) : "");
+    return {
+      id: row.id,
+      invoiceNumber: number,
+      docId,
+      docUrl: docId ? `https://docs.google.com/document/d/${docId}` : "",
+      pdfUrl: textOf(sections.pdfId) ? `https://drive.google.com/file/d/${textOf(sections.pdfId)}/view` : textOf(sections.pdfUrl),
+      amountEx: textOf(sections.amountEx),
+      amountInc: textOf(sections.amountInc),
+      dueDate: due,
+    };
+  });
+}
+
+/** Saves figures read from the Doc. Existing draft wording in sections is left in place. */
+export async function refreshInvoiceRecord(input: {
+  query: Query;
+  branchId: string;
+  env: object;
+  business: BillingBusiness;
+  jobId: string;
+  title: string;
+  address: string;
+  docId: string;
+  figures: InvoiceDocFigures;
+  pdfId?: string;
+  pdfUrl?: string;
+  wording?: Record<string, unknown>;
+}): Promise<{ updated: boolean; created: boolean; invoiceNumber: string; pdfUrl: string }> {
+  const number = input.figures.invoiceNumber.trim();
+  const found = await input.query<{ id: string; number: string | null; sections: unknown }>(
+    `SELECT id::text AS id, number, sections FROM platform.billing_docs
+     WHERE job_id = $1 AND kind = 'invoice' AND ($2 = '' OR number = $2 OR note = $2 OR sections->>'docId' = $3)
+     ORDER BY created_at DESC LIMIT 1`,
+    [input.jobId, number, input.docId],
+  );
+  const patch = {
+    invoiceNumber: number,
+    amountEx: input.figures.amountEx,
+    amountInc: input.figures.amountInc,
+    gst: input.figures.gst,
+    dueDate: input.figures.dueDate,
+    docId: input.docId,
+    ...(input.pdfId ? { pdfId: input.pdfId, pdfUrl: input.pdfUrl ?? "" } : input.pdfUrl ? { pdfUrl: input.pdfUrl } : {}),
+    ...(input.wording ?? {}),
+  };
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(input.figures.dueDate) ? input.figures.dueDate : null;
+  const row = found[0];
+  if (row?.id) {
+    await input.query(
+      `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb, due_date = COALESCE($3::date, due_date) WHERE id = $1::uuid`,
+      [row.id, JSON.stringify(patch), due],
+    );
+    const pdfUrl = input.pdfUrl || textOf((row.sections as { pdfUrl?: unknown } | null)?.pdfUrl);
+    return { updated: true, created: false, invoiceNumber: (row.number ?? number).trim(), pdfUrl };
+  }
+  if (!/^TEST_(INV|CN)_S\d+$/.test(number)) return { updated: false, created: false, invoiceNumber: number, pdfUrl: "" };
+  const saved = await recordBillingShadow({
+    kind: "invoice",
+    business: input.business,
+    jobId: input.jobId,
+    job: { title: input.title, address: input.address, isTest: true },
+    env: input.env,
+    sections: patch,
+    dueDate: due,
+    makeHookUsed: false,
+    number,
+    note: number,
+    createdBy: "invoice-update",
+  }, input.query, input.branchId);
+  return { updated: saved.recorded, created: saved.recorded, invoiceNumber: number, pdfUrl: input.pdfUrl ?? "" };
+}

@@ -1,19 +1,27 @@
 import { invoiceNumberForJob, invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
-import { reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
+import { draftFormalInvoice, reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
 import { englishInvoiceDictation, invoicePhotoDictation, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
 import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
-import { isBillingTestJob, billingShadowEnabled } from "@/lib/platform/billing/gate";
-import { invoicePrefillFromQuote, parseEmailQuoteJson, quoteInvoiceDiff } from "@/lib/platform/billing/quote-flow";
-import { invoiceTextFromDraft } from "@/lib/jobs-app/draft-ai";
+import { isBillingTestJob } from "@/lib/platform/billing/gate";
+import { parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
+import { loadJob } from "@/lib/jobs-app/job-record";
+import { invoiceCarryBrief } from "@/lib/platform/billing/invoice-copy";
+import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
-import { allocateShadowNumber, openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { invoiceFiguresFromText, invoiceUpdateAllowed, listJobInvoices, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { quoteFileLink } from "@/lib/platform/billing/quote-link";
+import { allocateShadowNumber, openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
+import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
+import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
+import { testOnlyJobs } from "@/lib/platform/test-job";
 
 export const maxDuration = 60;
 
@@ -36,6 +44,44 @@ function strings(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
+async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, address: string, dictation: string, input: Record<string, unknown>): Promise<{ brief: string; amountEx: string; amountSuggestion: string; customer: string; address: string }> {
+  const loaded = await loadJob(business, jobId).catch(() => null);
+  const job = loaded && loaded.ok ? loaded.job : null;
+  const opened = await openBillingQuery();
+  const acceptance = opened ? await quoteAcceptance(opened.query, jobId).catch(() => null) : null;
+  const sent = parseEmailQuoteJson(JSON.stringify(input.acceptedQuote ?? {}));
+  const quote = acceptance?.accepted ? acceptance.quote : sent;
+  const facts = await loadJobPhotoFacts(business, photoJobId(jobId), job?.title || address);
+  const carried = invoiceCarryBrief({
+    address: job?.address || address,
+    customer: job?.customer || "",
+    tenants: (job?.contacts ?? []).filter((contact) => contact.role === "tenant").map((contact) => contact.name),
+    description: job?.description || "",
+    dictation,
+    leaveNotes: typeof input.leaveNotes === "string" ? input.leaveNotes : "",
+    leaveIssues: typeof input.leaveIssues === "string" ? input.leaveIssues : "",
+    outcome: typeof input.leaveOutcome === "string" ? input.leaveOutcome : "",
+    photoNotes: invoicePhotoDictation(facts),
+    quoteScope: quote?.scope || "",
+    quoteLines: (quote?.lines ?? []).map((line) => ({ label: line.label })),
+    amountEx: quote?.amount || "",
+  });
+  return {
+    brief: carried.brief,
+    amountEx: carried.amountEx,
+    amountSuggestion: carried.amountEx ? `${carried.amountEx} ex GST` : "",
+    customer: job?.customer || "",
+    address: job?.address || address,
+  };
+}
+
+function phonesOf(input: Record<string, unknown>): string[] {
+  if (Array.isArray(input.phones)) return input.phones.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+  if (typeof input.phones === "string") return input.phones.split(",").map((item) => item.trim()).filter(Boolean);
+  if (typeof input.phone === "string" && input.phone.trim()) return [input.phone.trim()];
+  return [];
+}
+
 export async function POST(request: Request) {
   const denied = await requireJobsUser(request);
   if (denied) return denied;
@@ -49,6 +95,82 @@ export async function POST(request: Request) {
   const mode = input.mode;
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
+  }
+  if (mode === "invoiceList" || mode === "invoiceRefresh") {
+    const business = input.business;
+    const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
+    const title = typeof input.title === "string" ? input.title : "";
+    const address = typeof input.address === "string" ? input.address : "";
+    const phones = phonesOf(input);
+    if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
+    const job = { title, address, phones };
+    const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
+    if (mode === "invoiceList") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceList", invoices: [] });
+      const opened = await openBillingQuery();
+      const invoices = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
+      return jobsJson({ ok: true, mode: "invoiceList", invoices, driveConnected: await driveIsConnected().catch(() => false) });
+    }
+    if (allowed !== "ok") {
+      const message = allowed === "real-number" ? "A real invoice number was left unchanged. The PDF was not replaced." : "Updating an invoice is only for a TEST job. The PDF was not changed.";
+      return jobsJson({ ok: false, mode: "invoiceRefresh", message }, 403);
+    }
+    const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+    if (!docId) return jobsJson({ ok: false, mode: "invoiceRefresh", message: "Open the Google Doc first. The PDF was not changed." }, 400);
+    try {
+      const token = await quoteDriveToken(fetch);
+      const document = await readQuoteDocText(docId, fetch, token);
+      const figures = invoiceFiguresFromText(document.text);
+      const number = (typeof input.number === "string" && input.number.trim()) || figures.invoiceNumber;
+      if (invoiceUpdateAllowed({ title, address, phones, invoiceNumber: number }) !== "ok") {
+        return jobsJson({ ok: false, mode: "invoiceRefresh", message: "A real invoice number was left unchanged. The PDF was not replaced." }, 403);
+      }
+      figures.invoiceNumber = number;
+      let pdfId = "";
+      let pdfUrl = "";
+      let pdfNote = "The PDF was not replaced. Drive is not connected.";
+      const action = quotePdfAction({ testOnly: testOnlyJobs(), connected: await driveIsConnected() });
+      if (action === "test-guard") pdfNote = "The PDF was not replaced. TEST-only jobs are required.";
+      else if (action === "replace") {
+        try {
+          const full = await driveFullAccessToken(fetch);
+          if (!full) pdfNote = "The PDF was not replaced. Drive is not connected.";
+          else {
+            const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, folderId: recentInvoiceFolder[business], fetchImpl: fetch });
+            pdfId = replaced.fileId;
+            pdfUrl = quoteFileLink(replaced.fileId, replaced.webViewLink);
+            pdfNote = replaced.trashed === 0
+              ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
+              : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
+          }
+        } catch {
+          pdfNote = "The amounts were read. The PDF was not replaced.";
+        }
+      }
+      const opened = await openBillingQuery();
+      const refreshed = opened
+        ? await refreshInvoiceRecord({ query: opened.query, branchId: opened.branch, env: process.env, business, jobId, title, address, docId, figures, pdfId, pdfUrl })
+        : { updated: false, created: false, invoiceNumber: number, pdfUrl };
+      const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.dueDate && `due ${figures.dueDate}`].filter(Boolean).join(", ");
+      return jobsJson({
+        ok: true,
+        mode: "invoiceRefresh",
+        invoiceNumber: refreshed.invoiceNumber,
+        amountEx: figures.amountEx,
+        amountInc: figures.amountInc,
+        dueDate: figures.dueDate,
+        docId,
+        docUrl: `https://docs.google.com/document/d/${docId}`,
+        pdfId,
+        pdfUrl: quoteFileLink(pdfId, refreshed.pdfUrl || pdfUrl),
+        message: refreshed.updated
+          ? `Invoice record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+          : `The doc was read, but the invoice record was not saved. ${pdfNote}`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The invoice document could not be read.";
+      return jobsJson({ ok: false, mode: "invoiceRefresh", message: `${message} The PDF was not changed.` }, 502);
+    }
   }
   const business = input.business;
   const type = input.type;
@@ -90,9 +212,22 @@ export async function POST(request: Request) {
     const spoken = typeof input.dictation === "string" ? input.dictation : "";
     const accepted = parseEmailQuoteJson(JSON.stringify(input.acceptedQuote ?? {}));
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
-    if (accepted && billingShadowEnabled() && isBillingTestJob(shadowJob)) {
-      const drafted = invoicePrefillFromQuote(accepted, spoken);
-      return jobsJson({ ok: true, mode: "invoiceDraft", draft: { ...drafted, suggestedClauses: [], qaBox: "keep", amountLayoutSuggestion: "combined", scopeArea: "", depositObjective: "", conditions: [], missing: [], questions: [] }, differences: quoteInvoiceDiff(accepted.lines, invoiceTextFromDraft(drafted)), suggestions: [] });
+    if (isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) })) {
+      const carried = await testInvoiceCarry(business, jobId, shadowJob.address, spoken, input);
+      try {
+        const drafted = await draftFormalInvoice({ brief: carried.brief });
+        return jobsJson({
+          ok: true,
+          mode: "invoiceDraft",
+          draft: { ...drafted, suggestedClauses: [], qaBox: "keep", amountLayoutSuggestion: "combined", scopeArea: "", depositObjective: "", conditions: [], missing: [], questions: [] },
+          differences: [],
+          suggestions: [],
+          amountSuggestion: carried.amountSuggestion,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The invoice could not be written.";
+        return jobsJson({ ok: false, error: "upstream", message }, 502);
+      }
     }
     const title = typeof input.title === "string" ? input.title : "";
     const facts = await loadJobPhotoFacts(business, photoJobId(jobId), title);
@@ -130,18 +265,32 @@ export async function POST(request: Request) {
   }
   if (mode === "invoiceCreate") {
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
-    if (isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: shadowJob.phone ? [shadowJob.phone] : [] })) {
-      return jobsJson({
-        ok: true,
-        status: "skipped",
-        invoicePageId: "",
-        notionUrl: "",
-        invoiceNumber: "",
-        docUrl: "",
-        templateCheck: "",
-        isTest: true,
-        message: "TEST job: Word draft not generated, Make not called",
+    if (isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) })) {
+      const carried = await testInvoiceCarry(business, jobId, shadowJob.address, typeof input.dictation === "string" ? input.dictation : "", input);
+      const opened = await openBillingQuery();
+      const token = await driveFullAccessToken(fetch).catch(() => null);
+      const created = await createTestGeneralInvoice({
+        business,
+        jobId,
+        title: carried.customer || shadowJob.title,
+        address: carried.address || shadowJob.address,
+        customerName: carried.customer,
+        invoiceNumber: typeof input.invoiceNumber === "string" ? input.invoiceNumber : "",
+        type,
+        primaryObjective: typeof input.primaryObjective === "string" ? input.primaryObjective : "",
+        tasks: tasks(input.tasks),
+        recommendation: typeof input.recommendation === "string" ? input.recommendation : "",
+        notesMode: isNotesMode(input.notesMode) ? input.notesMode : "remove",
+        notesText: typeof input.notesText === "string" ? input.notesText : "",
+        amountEx: carried.amountEx,
+        token,
+        query: opened?.query ?? null,
+        branchId: opened?.branch ?? "",
+        env: process.env,
+        fetchImpl: fetch,
+        allocate: (query) => allocateShadowNumber(query, "invoice"),
       });
+      return jobsJson(created.body, created.status);
     }
     let invoiceNumber = typeof input.invoiceNumber === "string" ? input.invoiceNumber : "";
     if (isBillingTestJob(shadowJob)) {
