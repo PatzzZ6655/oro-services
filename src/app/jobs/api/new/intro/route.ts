@@ -1,6 +1,9 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { loadJob } from "@/lib/jobs-app/job-record";
 import { sendIntroEmail } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
+import { nativeIntroAllowed, nativeIntroEnabled } from "@/lib/platform/intro/plan";
+import { sendNativeIntro } from "@/lib/platform/intro/send";
 
 export const maxDuration = 60;
 
@@ -30,6 +33,24 @@ export async function POST(request: Request) {
     : [];
   if (!action || !isBusiness(business)) {
     return jobsJson({ ok: false, error: "bad_request", message: "Choose send or skip." }, 400);
+  }
+  const jobId = typeof input.jobId === "string" ? input.jobId : "";
+  const loaded = nativeIntroEnabled() ? await loadJob(business, jobId).catch(() => null) : null;
+  const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
+  if (nativeIntroAllowed(phones)) {
+    const result = await sendNativeIntro({
+      phones,
+      action,
+      business,
+      jobId,
+      address: typeof input.address === "string" ? input.address : "",
+      pmAgency: typeof input.pmAgency === "string" ? input.pmAgency : "",
+      desc: typeof input.desc === "string" ? input.desc : "",
+      subject: typeof input.subject === "string" ? input.subject : "",
+      body: typeof input.body === "string" ? input.body : "",
+      tenants,
+    });
+    return jobsJson(result.body, result.status);
   }
   const result = await sendIntroEmail({
     jobId: typeof input.jobId === "string" ? input.jobId : "",

@@ -136,3 +136,39 @@ async function deliverMail(
     transporter.close();
   }
 }
+
+/** Sends as the company alias. A failed alias is not retried from another mailbox. */
+export async function sendIntroFromCompany(message: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  fromName: string;
+  alias: string;
+}): Promise<{ sent: boolean; messageId: string }> {
+  const auth = gmailCredentials();
+  const alias = message.alias.trim().toLowerCase();
+  if (!auth || !alias.includes("@")) return { sent: false, messageId: "" };
+  const transporter = nodemailer.createTransport({
+    host: "smtp.gmail.com",
+    port: 465,
+    secure: true,
+    auth,
+    connectionTimeout: 10_000,
+    socketTimeout: 20_000,
+  });
+  try {
+    const sent = await transporter.sendMail({
+      from: { name: message.fromName.replace(/[\r\n]+/g, " ").trim(), address: alias },
+      to: message.to,
+      subject: message.subject.replace(/[\r\n]+/g, " ").slice(0, 200),
+      text: message.text,
+      html: message.html,
+    });
+    return { sent: true, messageId: typeof sent.messageId === "string" ? sent.messageId : "" };
+  } catch {
+    return { sent: false, messageId: "" };
+  } finally {
+    transporter.close();
+  }
+}
