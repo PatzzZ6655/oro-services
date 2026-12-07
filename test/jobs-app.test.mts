@@ -1083,7 +1083,10 @@ test("the new job screen checks the details before it creates the job", () => {
   assert.match(page, /clearStoredNewJobIntro/);
   assert.match(page, /PM agency/);
   assert.equal(page.includes('form.set("mode"'), false);
-  assert.equal(page.includes('form.set("pmAgency"'), false);
+  assert.match(page, /form\.set\("pmAgency"/);
+  assert.match(page, /form\.set\("pmName"/);
+  assert.match(page, /form\.set\("pmEmail"/);
+  assert.match(page, /form\.set\("customerId"/);
   assert.equal(page.includes("readScreenshots"), false);
   assert.equal(page.includes("MAKE_SHORTCUTS_SECRET"), false);
   assert.equal(page.includes("forceQueue"), false);

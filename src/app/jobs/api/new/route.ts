@@ -2,6 +2,8 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { parseSituation, situationPlan } from "@/lib/jobs-app/situation";
 import { applyNewJobSituation } from "@/lib/jobs-app/situation-apply";
 import { createJob } from "@/lib/jobs-app/webhooks";
+import { createNativeJob } from "@/lib/platform/native-job/create";
+import { nativeNewJobAllowed } from "@/lib/platform/native-job/plan";
 import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
 
 export const maxDuration = 60;
@@ -15,7 +17,7 @@ export async function POST(request: Request) {
   } catch {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
-  const result = await createJob(form);
+  const result = nativeNewJobAllowed(form) ? await createNativeJob(form) : await createJob(form);
   if (result.body.ok === true && typeof form.get("business") === "string") {
     const body = result.body;
     const business = form.get("business") === "emporo" ? "emporo" : "emoro";

@@ -206,6 +206,8 @@ export function NewJobScreen() {
   const [jobTitle, setJobTitle] = useState("");
   const [pmName, setPmName] = useState("");
   const [pmAgency, setPmAgency] = useState("");
+  const [pmEmail, setPmEmail] = useState("");
+  const [pmPhone, setPmPhone] = useState("");
   const [clientChoices, setClientChoices] = useState<AgencyClient[]>([]);
   const [clientPick, setClientPick] = useState("");
   const [clientStatus, setClientStatus] = useState<"idle" | "none" | "one" | "several">("idle");
@@ -426,6 +428,8 @@ export function NewJobScreen() {
       const problem = preferTyped(description, read.description);
       setAddress(place);
       setPmName(read.pmName);
+      setPmEmail(read.pmEmail);
+      setPmPhone(read.pmPhone);
       setJobTitle((current) => current.trim() || confidentJobTitle({
         pmName: read.pmName,
         tenantName: read.tenantName,
@@ -497,6 +501,11 @@ export function NewJobScreen() {
         form.set(key, value);
       }
       if (jobTitle.trim()) form.set("jobTitle", jobTitle.trim());
+      if (pmName.trim()) form.set("pmName", pmName.trim());
+      if (pmAgency.trim()) form.set("pmAgency", pmAgency.trim());
+      if (pmEmail.trim()) form.set("pmEmail", pmEmail.trim());
+      if (pmPhone.trim()) form.set("pmPhone", pmPhone.trim());
+      if (clientPick.trim()) form.set("customerId", clientPick.trim());
       form.set("situation", situation);
       if (emergency) form.set("emergency", "1");
       const code = voucher.trim().toUpperCase().replace(/\s+/g, "");
