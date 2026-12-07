@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
-import { invoiceCanComplete, invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
+import { invoiceCompleteTick, invoicePaidJobStatus, invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
@@ -376,7 +376,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {payFor === invoice.id ? (
                 <div className="flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-base">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 rounded-xl border border-black px-3" /></label>
-                  {invoiceCanComplete(invoice.invoiceType ?? "") ? <label className="flex min-h-11 items-center gap-3 text-base"><input type="checkbox" className="h-6 w-6 accent-black" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
+                  {invoiceCompleteTick(invoice.invoiceType ?? "") ? <label className="flex min-h-11 items-center gap-3 text-base"><input type="checkbox" className="h-6 w-6 accent-black" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
+                  {invoicePaidJobStatus(invoice.invoiceType ?? "", false) ? <p className="text-base">The platform job will be set to {invoicePaidJobStatus(invoice.invoiceType ?? "", false)}.</p> : null}
                   <p className="text-base">Move this PDF from Recently to Received?</p>
                   <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { setNote(result.message); setPayFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid.")).finally(() => setBusy("")); }}>Confirm paid</JobsButton>
                   <JobsButton type="button" variant="outline" onClick={() => setPayFor("")}>Back</JobsButton>

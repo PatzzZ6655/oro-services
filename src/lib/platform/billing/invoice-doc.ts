@@ -1,6 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
+import { mapStatus } from "@/lib/job-status/map";
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
 
@@ -222,24 +223,24 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
 }
 
 /** Records Paid on the test invoice. Notion is not written. */
-export async function saveInvoicePaid(input: { query: Query; id: string; paidAt: string; completedJob: boolean; previousStatus: string }): Promise<void> {
+export async function saveInvoicePaid(input: { query: Query; id: string; paidAt: string; changedJob: boolean; previousStatus: string }): Promise<void> {
   await input.query(
     `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
     [input.id, JSON.stringify({ paidAt: input.paidAt, paid: true })],
   );
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'paid', $2::jsonb)`,
-    [input.id, JSON.stringify({ paidAt: input.paidAt, completedJob: input.completedJob, previousStatus: input.previousStatus })],
+    [input.id, JSON.stringify({ paidAt: input.paidAt, changedJob: input.changedJob, previousStatus: input.previousStatus })],
   );
 }
 
-export async function lastPaidDetail(input: { query: Query; id: string }): Promise<{ completedJob: boolean; previousStatus: string }> {
+export async function lastPaidDetail(input: { query: Query; id: string }): Promise<{ changedJob: boolean; previousStatus: string }> {
   const rows = await input.query<{ detail: unknown }>(
     `SELECT detail FROM platform.billing_events WHERE doc_id = $1::uuid AND action = 'paid' ORDER BY at DESC LIMIT 1`,
     [input.id],
   );
   const detail = rows[0]?.detail && typeof rows[0].detail === "object" ? rows[0].detail as Record<string, unknown> : {};
-  return { completedJob: detail.completedJob === true, previousStatus: textOf(detail.previousStatus) };
+  return { changedJob: detail.changedJob === true, previousStatus: textOf(detail.previousStatus) };
 }
 
 /** Clears Paid and leaves the sent event in place. Notion is not written. */
@@ -261,17 +262,19 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
     [input.jobId],
   );
   const before = previous[0]?.status ?? "";
-  const main = input.status === "Complete" ? "complete" : input.status;
+  const mapped = mapStatus(input.status);
+  const label = mapped?.label ?? input.status;
+  const main = mapped?.main ?? "";
   const updated = await input.query<{ notion_id: string }>(
     `UPDATE platform.jobs SET status = $2, status_raw = $2, status_main = $3 WHERE replace(notion_id, '-', '') = replace($1, '-', '') RETURNING notion_id`,
-    [input.jobId, input.status, main],
+    [input.jobId, label, main || label],
   );
-  if (updated.length > 0 || input.status !== "Complete") return before;
+  if (updated.length > 0 || !mapped) return before;
   await input.query(
     `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, status_raw, status_main)
-     VALUES ($1, $2, $3, 'Complete', 'has_contact', 'Complete', 'complete')
-     ON CONFLICT (notion_id) DO UPDATE SET status = 'Complete', status_raw = 'Complete', status_main = 'complete'`,
-    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job"],
+     VALUES ($1, $2, $3, $4, 'has_contact', $4, $5)
+     ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, status_raw = EXCLUDED.status_raw, status_main = EXCLUDED.status_main`,
+    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job", mapped.label, mapped.main],
   );
   return before;
 }

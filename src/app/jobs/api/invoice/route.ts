@@ -25,7 +25,7 @@ import { allocateShadowNumber, openBillingQuery, quoteAcceptance } from "@/lib/p
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
-import { invoiceCanComplete, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
+import { invoicePaidJobStatus, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 
@@ -191,16 +191,17 @@ export async function POST(request: Request) {
       const moved = await movePdfParent({ token, file, from: pair.from, to: pair.to, fetchImpl: fetch });
       if (!moved.moved && !moved.already) return jobsJson({ ok: false, mode, message: moved.message }, 409);
       if (!paying) {
-        const detail = await lastPaidDetail({ query: opened.query, id: row.id }).catch(() => ({ completedJob: false, previousStatus: "" }));
+        const detail = await lastPaidDetail({ query: opened.query, id: row.id }).catch(() => ({ changedJob: false, previousStatus: "" }));
         await clearInvoicePaid({ query: opened.query, id: row.id });
-        if (detail.completedJob) await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: detail.previousStatus }).catch(() => "");
+        if (detail.changedJob) await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: detail.previousStatus }).catch(() => "");
         return jobsJson({ ok: true, mode, message: "Paid was removed. The PDF is back in Recently." });
       }
       const paidAt = paidDateOrToday(typeof input.paidOn === "string" ? input.paidOn : "");
-      const complete = input.completeJob === true && invoiceCanComplete(row.invoiceType);
-      const previous = complete ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Complete" }).catch(() => "") : "";
-      await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, completedJob: complete && previous !== "Complete", previousStatus: previous });
-      const note = complete ? "Marked paid. The PDF is in Received. The platform job is Complete." : "Marked paid. The PDF is in Received.";
+      const nextStatus = invoicePaidJobStatus(row.invoiceType, input.completeJob === true);
+      const previous = nextStatus ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: nextStatus }).catch(() => "") : "";
+      const changedJob = Boolean(nextStatus) && previous !== nextStatus;
+      await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous });
+      const note = nextStatus ? `Marked paid. The PDF is in Received. The platform job is ${nextStatus}.` : "Marked paid. The PDF is in Received.";
       return jobsJson({ ok: true, mode, paidAt, message: note });
     }
     if (mode === "invoiceGallery") {

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { draftInvoiceFolder, invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
-import { invoiceCanComplete, invoicePaidPhrase, paidDateOrToday, paidFolderPair, pdfParentMove } from "@/lib/platform/billing/invoice-paid";
+import { invoiceCompleteTick, invoicePaidJobStatus, invoicePaidPhrase, paidDateOrToday, paidFolderPair, pdfParentMove } from "@/lib/platform/billing/invoice-paid";
+import { mapStatus } from "@/lib/job-status/map";
 import { movePdfParent, type DriveFile } from "@/lib/platform/drive/invoice-move";
 import { receivedInvoiceFolder, recentInvoiceFolder } from "@/lib/platform/drive/quote-pdf";
 
@@ -16,12 +17,18 @@ test("paid moves only between Recently and Received, and a second move does noth
   assert.equal(invoicePaidPhrase("2026-12-07"), "Paid 7 Dec 2026");
   assert.equal(paidDateOrToday("", new Date("2026-12-07T00:00:00Z")), "2026-12-07");
   assert.equal(paidDateOrToday("2026-12-01"), "2026-12-01");
-  assert.equal(invoiceCanComplete("general"), true);
-  assert.equal(invoiceCanComplete("final"), true);
-  assert.equal(invoiceCanComplete(""), true);
-  assert.equal(invoiceCanComplete("deposit"), false);
-  assert.equal(invoiceCanComplete("stage1"), false);
-  assert.equal(invoiceCanComplete("stage2"), false);
+  assert.equal(invoiceCompleteTick("general"), true);
+  assert.equal(invoiceCompleteTick(""), true);
+  assert.equal(invoiceCompleteTick("final"), false);
+  assert.equal(invoicePaidJobStatus("deposit", false), "Invoicing (deposit)_received");
+  assert.equal(invoicePaidJobStatus("stage1", false), "Invoicing (Stage 1)_received");
+  assert.equal(invoicePaidJobStatus("stage2", false), "Invoicing (Stage 2)_received");
+  assert.equal(invoicePaidJobStatus("final", false), "Complete");
+  assert.equal(invoicePaidJobStatus("general", false), null);
+  assert.equal(invoicePaidJobStatus("general", true), "Complete");
+  for (const label of ["Invoicing (deposit)_received", "Invoicing (Stage 1)_received", "Invoicing (Stage 2)_received", "Complete"]) {
+    assert.equal(mapStatus(label)?.label, label);
+  }
   assert.deepEqual(paidFolderPair("emoro", "receive"), { from: recent, to: received });
   assert.deepEqual(paidFolderPair("emporo", "undo"), { from: receivedInvoiceFolder.emporo, to: recentInvoiceFolder.emporo });
   assert.deepEqual(pdfParentMove({ parents: [recent], from: recent, to: received }), { add: received, remove: recent });

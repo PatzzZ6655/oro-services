@@ -1,10 +1,27 @@
+import { mapStatus } from "@/lib/job-status/map";
 import { draftInvoiceFolder, invoiceTemplates, melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
 import { receivedInvoiceFolder, recentInvoiceFolder } from "@/lib/platform/drive/quote-pdf";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
 
-/** General and Final may finish the platform job. Deposit and Stage never do. A blank type is an older General invoice. */
-export function invoiceCanComplete(type: string): boolean {
-  return type === "general" || type === "final" || type === "";
+/** Make has no General paid flow. Only a General invoice offers the Complete tick, and it stays off until Pat ticks it. */
+export function invoiceCompleteTick(type: string): boolean {
+  return type === "general" || type === "";
+}
+
+/** The platform status written when this invoice is paid. Null means the job status is left as it is. */
+export function invoicePaidJobStatus(type: string, completeJob: boolean): string | null {
+  const label = type === "deposit"
+    ? "Invoicing (deposit)_received"
+    : type === "stage1"
+      ? "Invoicing (Stage 1)_received"
+      : type === "stage2"
+        ? "Invoicing (Stage 2)_received"
+        : type === "final"
+          ? "Complete"
+          : invoiceCompleteTick(type) && completeJob
+            ? "Complete"
+            : "";
+  return label && mapStatus(label) ? label : null;
 }
 
 export function paidDateOrToday(value: string, now = new Date()): string {
