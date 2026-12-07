@@ -49,6 +49,7 @@ export type JobRecord = {
   description: string;
   customer: string;
   pmEmail: string;
+  pmPhone: string;
   contacts: JobContact[];
 };
 
@@ -303,12 +304,14 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
   }
   const customerIds = relationIds(properties.Customer);
   let customer = "";
+  let pmPhone = "";
   const customerId = customerIds[0];
   if (customerId) {
     const customerPage = await notion(`pages/${customerId}`, { method: "GET" }, fetchImpl);
     if (customerPage?.ok) {
       const body = (await customerPage.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
       customer = titleText(body?.properties?.Name) || titleText(body?.properties?.Customer);
+      pmPhone = phoneOf(body?.properties?.Phone);
     }
   }
   return { ok: true, job: {
@@ -328,6 +331,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     description: rich(properties["Job Description"]),
     customer,
     pmEmail: rollupEmail(properties["PM Email (rollup)"]),
+    pmPhone,
     contacts: people,
   } };
 }

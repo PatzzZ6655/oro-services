@@ -7,7 +7,9 @@ import { jobsJson } from "@/lib/jobs-app/guard";
 import { loadJob } from "@/lib/jobs-app/job-record";
 import { listNoteJobs } from "@/lib/jobs-app/job-notes-store";
 import { JOBS_COOKIE, readJobsSession } from "@/lib/jobs-app/session";
-import { isBusiness } from "@/lib/jobs-app/types";
+import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
+import { businessLabel, isBusiness } from "@/lib/jobs-app/types";
+import { placeholderKind } from "@/lib/platform/fields";
 import { advanceChase, applyBooking, applyReply, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
@@ -146,8 +148,20 @@ async function oneJob(jobId: string, businessRaw: string) {
   if (!business) return { ok: false, message: "That job could not be opened." };
   const loaded = await loadJob(business, jobId);
   if (!loaded.ok) return { ok: false, message: loaded.message };
-  const tenant = loaded.job.contacts.find((contact) => contact.role === "tenant") ?? loaded.job.contacts[0];
-  const phone = tenant?.phone ?? "";
+  const tenants = loaded.job.contacts.filter((contact) => contact.role === "tenant");
+  const namedTenant = tenants.find((contact) => placeholderKind(contact.name, contact.email) === null) ?? tenants[0] ?? loaded.job.contacts[0];
+  const phone = namedTenant?.phone ?? "";
+  const smsHref = scheduleSmsHref({
+    status: loaded.job.status,
+    vacant: loaded.job.vacant,
+    tenantName: namedTenant?.name ?? "",
+    tenantEmail: namedTenant?.email ?? "",
+    tenantPhone: phone,
+    pmName: loaded.job.customer,
+    pmPhone: loaded.job.pmPhone,
+    brand: businessLabel(business),
+    address: loaded.job.address,
+  });
   const opened = await openChaseQuery().catch(() => ({ note: "The test database is not connected." }));
   const visits = "query" in opened ? await platformVisits(opened.query, jobId, loaded.job.scheduled) : visitsFromScheduled(loaded.job.scheduled);
   return {
@@ -156,15 +170,16 @@ async function oneJob(jobId: string, businessRaw: string) {
       id: loaded.job.jobId,
       business,
       address: loaded.job.address,
-      tenant: tenant?.name || loaded.job.customer,
+      tenant: namedTenant?.name || loaded.job.customer,
       title: loaded.job.title,
       status: loaded.job.status,
       scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : loaded.job.scheduled,
       phone,
-      email: tenant?.email ?? "",
+      email: namedTenant?.email ?? "",
       pmEmail: "",
       threadId: "",
       visits,
+      smsHref,
       readOnly: !bookingConfirmAllowed(phone).allowed,
     },
   };

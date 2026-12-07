@@ -207,6 +207,8 @@ export function contactingTenantStatus(status: string): boolean {
   return /contacting tenant/i.test(status);
 }
 
+export const realBookingTapMessage = "Booking real jobs isn't switched on yet";
+
 /** Real jobs stay read-only while PLATFORM_TEST_ONLY_JOBS is on. */
 export function bookingConfirmAllowed(phone: string, env: object = process.env): { allowed: boolean; note: string } {
   if (passesTestJobGate(phone, env)) return { allowed: true, note: "" };
