@@ -54,6 +54,9 @@ async function Hub() {
           <Link href="/internal/platform/feedback" className="text-sm font-semibold text-brand-navy underline">
             评价
           </Link>
+          <Link href="/internal/platform/low-scores" className="text-sm font-semibold text-brand-navy underline">
+            Low scores
+          </Link>
           <Link href="/internal/platform/schedule" className="text-sm font-semibold text-brand-navy underline">
             Schedule
           </Link>

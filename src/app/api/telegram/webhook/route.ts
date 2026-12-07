@@ -8,6 +8,7 @@ import { resumeWorkStatus } from "@/lib/job-status/keys";
 import { applyOpportunityCallback } from "@/lib/job-status/opportunity-remind";
 import { applyHandledCallback, applyKeyCallback, applyWaitCallback, callbackFamily, stampHandledMessage } from "@/lib/job-status/telegram-dispatch";
 import { receiveTelegramUpdate, webhookHeaderOk } from "@/lib/platform/feedback/telegram-live";
+import { markLowScoreHandled } from "@/lib/platform/pm-review/run";
 
 function callbackData(update: unknown): string {
   if (!update || typeof update !== "object") return "";
@@ -32,6 +33,7 @@ export async function POST(request: Request): Promise<Response> {
     const chatId = process.env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
     const send = (method: string, body: Record<string, unknown>) => postTelegram(token, method, body, fetch);
     const reason = await applyHandledCallback({ update, expectedChatId: chatId, send });
+    if (reason === "handled") await markLowScoreHandled(callbackData(update)).catch(() => undefined);
     return Response.json({ ok: reason !== "chat", reason });
   }
   if (family === "ok" || family === "unknown") {
