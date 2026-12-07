@@ -318,6 +318,14 @@ export function introEmailWasSent(status: string): boolean {
   return status === "sent" || status === "queued" || status === "alreadySent";
 }
 
+export const introLandingNoticeKey = "oro-intro-landing";
+
+/** Shown after Send when the email did not leave. A real send has no notice. */
+export function introLandingNotice(status: string, message: string): string {
+  if (status === "sent") return "";
+  return introStatusText(status, message);
+}
+
 export function introStatusText(status: string, message: string): string {
   if (status === "sent") return "Sent.";
   if (status === "queued") {

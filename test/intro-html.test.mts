@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { introBody, introBodyToHtml, introBookedBody, introBookedWhen } from "@/lib/jobs-app/intro-email";
+import { introBody, introBodyToHtml, introBookedBody, introBookedWhen, introLandingNotice } from "@/lib/jobs-app/intro-email";
 import { schedulePreview } from "@/lib/platform/schedule/preview";
 
 const preview = {
@@ -20,6 +20,12 @@ function box(html: string): string {
   assert.ok(match?.[1], "description box");
   return match[1];
 }
+
+test("a queued intro is not described as sent", () => {
+  assert.equal(introLandingNotice("sent", "Sent."), "");
+  assert.match(introLandingNotice("queued", "queued for the daily flush"), /Queued for the next 08:00 Melbourne time/);
+  assert.match(introLandingNotice("failed", "The mailbox refused it."), /mailbox refused/);
+});
 
 test("emoro default intro html keeps the words and the grey box", () => {
   const plain = introBody(preview, "Test Tenant");
