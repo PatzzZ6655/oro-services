@@ -112,6 +112,10 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   assert.equal(screen.includes('mode: "invoiceRefresh"'), true);
   assert.equal(screen.includes("sendInvoiceUpdate"), true);
   assert.equal(screen.includes("quoteUpdateTap"), true);
+  const invoices = screen.slice(screen.indexOf(">Invoices</h2>"));
+  assert.equal(invoices.includes("Create Tax Invoice"), true);
+  assert.equal(invoices.includes("setInvoiceOpen(true)"), true);
+  assert.equal(screen.includes("<InvoiceWizard"), true);
   const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
   assert.equal(wizard.includes("It does not change the Doc."), true);
   assert.equal(wizard.includes("Choose General and Create. That copies the template."), true);
