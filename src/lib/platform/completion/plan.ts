@@ -1,0 +1,58 @@
+import type { Business } from "@/lib/jobs-app/types";
+import { introInWindow, introTestInbox } from "@/lib/platform/intro/plan";
+import { isTestJob } from "@/lib/platform/test-job";
+
+/** Off unless the env is exactly 1. Real jobs are never emailed by this path. */
+export function nativeCompletionEnabled(env: object = process.env): boolean {
+  return (env as { PLATFORM_NATIVE_COMPLETION_EMAIL?: string }).PLATFORM_NATIVE_COMPLETION_EMAIL === "1";
+}
+
+export function nativeCompletionAllowed(phones: readonly string[], env: object = process.env): boolean {
+  return nativeCompletionEnabled(env) && phones.some((phone) => isTestJob(phone));
+}
+
+export { introInWindow as completionInWindow, introTestInbox as completionTestInbox };
+
+export function completionBrand(business: Business): { name: string; alias: string } {
+  if (business === "emporo") return { name: "Emporo Plumbing", alias: "info.emporo@orosvc.com" };
+  return { name: "Emoro Building", alias: "info.emoro@orosvc.com" };
+}
+
+/** Make escapes only & and < in the address. */
+export function completionAddress(address: string): string {
+  return address.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+}
+
+/** Make's greeting. More than three named people becomes "all". */
+export function completionGreeting(names: readonly string[]): string {
+  const firsts = names.map((name) => name.trim().split(/\s+/)[0] ?? "").filter(Boolean).slice(0, 5);
+  const count = firsts.length;
+  if (count > 3) return "all";
+  if (count === 3) return `${firsts[0]}, ${firsts[1]} and ${firsts[2]}`;
+  if (count === 2) return `${firsts[0]} and ${firsts[1]}`;
+  if (count === 1) return firsts[0] ?? "there";
+  return "there";
+}
+
+/** Make's completion HTML, verbatim. No review link and no voucher. */
+export function completionHtml(input: { business: Business; address: string; names: readonly string[]; vacant?: boolean }): string {
+  const brand = completionBrand(input.business).name;
+  const place = `<b>${completionAddress(input.address)}</b>`;
+  if (input.vacant) {
+    return `Hi there,<br><br>The works at ${place} are now complete. We will return the keys to your office as soon as possible. Thanks for your help.<br><br>Kind regards,<br>${brand}`;
+  }
+  return `Hi ${completionGreeting(input.names)},<br><br>The works at ${place} are now complete. Thank you very much for your patience and cooperation. If you notice anything or have any questions, just reply to this email.<br><br>Kind regards,<br>${brand}`;
+}
+
+export function completionText(html: string): string {
+  return html
+    .replace(/<br><br>/g, "\n\n")
+    .replace(/<br>/g, "\n")
+    .replace(/<\/?b>/g, "");
+}
+
+/** Re: plus the intro subject. An existing Re: is not doubled. */
+export function completionSubject(address: string, business: Business): string {
+  const brand = completionBrand(business).name;
+  return `Re: Repair Request At ${address} – ${brand}`;
+}

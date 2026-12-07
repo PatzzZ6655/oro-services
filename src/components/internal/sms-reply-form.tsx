@@ -852,8 +852,8 @@ export function SmsReplyForm({
           </div>
         ) : null}
         {departTarget && departAsk ? (
-          <div className="mt-3 flex flex-col gap-2" role="group" aria-label="First visit">
-            <p className="text-sm text-slate-700">First visit. Choose one. Nothing is recorded until you do.</p>
+          <div className="mt-3 flex flex-col gap-2" role="group" aria-label="Choose one">
+            <p className="text-sm text-slate-700">Choose one. Nothing is recorded until you do.</p>
             <button type="button" disabled={departing} onClick={() => void recordDeparture(departTarget, "repair")} className="min-h-11 rounded-xl border border-black px-4 text-left text-base font-semibold disabled:opacity-60">
               维修 Repair
             </button>

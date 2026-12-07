@@ -145,6 +145,8 @@ export async function sendIntroFromCompany(message: {
   html: string;
   fromName: string;
   alias: string;
+  inReplyTo?: string;
+  references?: string;
 }): Promise<{ sent: boolean; messageId: string }> {
   const auth = gmailCredentials();
   const alias = message.alias.trim().toLowerCase();
@@ -164,6 +166,8 @@ export async function sendIntroFromCompany(message: {
       subject: message.subject.replace(/[\r\n]+/g, " ").slice(0, 200),
       text: message.text,
       html: message.html,
+      inReplyTo: message.inReplyTo || undefined,
+      references: message.references || undefined,
     });
     return { sent: true, messageId: typeof sent.messageId === "string" ? sent.messageId : "" };
   } catch {
