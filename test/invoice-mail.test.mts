@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildInvoiceEmail, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { buildInvoiceEmail, invoiceEmailDraft, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { listJobInvoices } from "@/lib/platform/billing/invoice-doc";
 import { deliverInvoiceEmail } from "@/lib/platform/billing/invoice-send";
 import { latestVisitPhoto, visitPhotoUrl } from "@/lib/jobs-app/visit-photos";
@@ -32,6 +32,9 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   assert.equal(plain.text.includes("Site photos"), false);
   assert.equal(plain.text.includes("photo gallery"), false);
   assert.equal(plain.text.includes("This is the latest version"), false);
+  assert.equal(invoiceEmailDraft("deposit"), "shared");
+  assert.equal(invoiceEmailDraft("stage1"), "shared");
+  assert.equal(invoiceEmailDraft("final"), "shared");
   ticks.additional.on = true;
   ticks.photos.on = true;
   const withModules = buildInvoiceEmail({ ...plain && {

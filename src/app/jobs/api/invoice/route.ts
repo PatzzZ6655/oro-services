@@ -1,4 +1,4 @@
-import { invoiceNumberForJob, invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
+import { invoiceNumberForJob, invoiceTypeLabel, invoiceTypes, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
 import { draftFormalInvoice, reviseInvoiceSections, suggestInvoiceEmailLine } from "@/lib/jobs-app/draft-ai";
@@ -11,12 +11,12 @@ import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { isBillingTestJob } from "@/lib/platform/billing/gate";
 import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
 import { loadJob } from "@/lib/jobs-app/job-record";
-import { invoiceCarryBrief, invoiceModulesOff, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
+import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeChoice, priorStageHint, templateNameMatches, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
-import { invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, listJobInvoices, markInvoiceSent, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, listJobInvoices, listStoredInvoiceTypes, markInvoiceSent, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
 import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { sendGmailMessage } from "@/lib/gmail";
@@ -139,7 +139,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -148,6 +148,26 @@ export async function POST(request: Request) {
     if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
     const job = { title, address, phones };
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
+    if (mode === "invoiceTemplates") {
+      const token = isDepartStyleTestJob(job) ? await driveFullAccessToken(fetch).catch(() => null) : null;
+      const types = await Promise.all(invoiceTypes.map(async (type) => {
+        if (!isDepartStyleTestJob(job) || type === "general") {
+          return invoiceTypeChoice(type, { id: invoiceTemplateId(business, type), name: `${invoiceTypeLabel(type)} Tax Invoice` });
+        }
+        const id = invoiceTemplateId(business, type);
+        if (!token || !id) return invoiceTypeChoice(type, null);
+        const response = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,mimeType&supportsAllDrives=true`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        }).catch(() => null);
+        if (!response?.ok) return invoiceTypeChoice(type, null);
+        const file = (await response.json().catch(() => null)) as { id?: unknown; name?: unknown; mimeType?: unknown } | null;
+        const name = typeof file?.name === "string" ? file.name : "";
+        const found = typeof file?.id === "string" && file.mimeType === "application/vnd.google-apps.document" && templateNameMatches(type, name);
+        return invoiceTypeChoice(type, found ? { id: file.id as string, name } : null);
+      }));
+      return jobsJson({ ok: true, mode: "invoiceTemplates", types });
+    }
     if (mode === "invoiceGallery") {
       if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceGallery", url: "" });
       const url = await loadJobPhotoGallery(business, jobId).catch(() => "");
@@ -289,6 +309,7 @@ export async function POST(request: Request) {
       const opened = await openBillingQuery();
       const number = (opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice";
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
+      const stored = opened ? await listStoredInvoiceTypes(opened.query, jobId).catch(() => []) : [];
       return jobsJson({
         ok: true,
         mode: "invoiceContext",
@@ -307,6 +328,7 @@ export async function POST(request: Request) {
         reuseExistingPage: false,
         photoNotes: invoicePhotoDictation(facts),
         photoOptions: invoicePhotoOptions(facts),
+        priorInvoices: priorStageHint(stored),
       });
     }
     const result = await invoiceContext({ business, type, jobId });
@@ -391,6 +413,7 @@ export async function POST(request: Request) {
         notesMode: modules.customNote ? "custom" : "remove",
         notesText: modules.customNote && typeof input.notesText === "string" ? input.notesText : "",
         modules: modules ?? invoiceModulesOff,
+        scopeArea: typeof input.scopeArea === "string" ? input.scopeArea : "",
         amountEx: carried.amountEx,
         token,
         query: opened?.query ?? null,

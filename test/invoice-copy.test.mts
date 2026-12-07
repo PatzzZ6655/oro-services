@@ -10,7 +10,10 @@ import {
   generalInvoiceTemplate,
   invoiceCarryBrief,
   invoiceFillRequests,
+  invoiceTemplateId,
+  invoiceTypeChoice,
   nextInvoiceNumber,
+  priorStageHint,
   withoutMoney,
 } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
@@ -174,6 +177,8 @@ test("unticked modules are removed from the copy and the fixed rows stay", () =>
           ["Other / Variation: {{variation_desc}}", "$ {{variation_amount}}"],
           ["Less: Call-out Fee Deduction (if proceeding)", "-$ {{callout_deduction}}"],
           ["Subtotal (excl. GST):", "$ subtotal_ex_gst"],
+          ["Less: Deposit Previously Paid (Excl. GST):", "–$ {{deposit_paid_ex_gst}}"],
+          ["Balance Due (Excl. GST):", "$ {{balance_ex_gst}}"],
           ["GST (10%):", "$ gst_amount"],
           ["TOTAL (incl. GST) — AMOUNT DUE:", "$ total_inc_gst"],
         ]),
@@ -186,6 +191,8 @@ test("unticked modules are removed from the copy and the fixed rows stay", () =>
   const edits = invoiceModuleDeletes(doc, invoiceModulesOff);
   const rows = edits.flatMap((edit) => "deleteTableRow" in edit ? [edit.deleteTableRow.tableCellLocation.rowIndex] : []);
   assert.deepEqual(rows.sort((left, right) => left - right), [2, 3, 4, 5]);
+  assert.equal(rows.includes(7), false);
+  assert.equal(rows.includes(8), false);
   const ranges = edits.flatMap((edit) => "deleteContentRange" in edit ? [edit.deleteContentRange.range] : []);
   assert.equal(ranges.some((range) => range.startIndex === 230 && range.endIndex === 260), true);
   assert.equal(ranges.some((range) => range.startIndex === 270 && range.endIndex === 320), true);
@@ -268,14 +275,48 @@ test("Create copies the General template into Draft and does not edit the origin
   assert.equal(refused.status, 403);
   assert.equal(calls.length, 0);
 
-  const other = await createTestGeneralInvoice({
+  calls.length = 0;
+  const deposit = await createTestGeneralInvoice({
     business: "emporo",
+    jobId: "job-1",
+    title: "TEST",
+    address: "TEST",
+    customerName: "Test Agency",
+    invoiceNumber: "TEST_INV_S008",
+    type: "deposit",
+    primaryObjective: "",
+    tasks: [],
+    recommendation: "",
+    notesMode: "remove",
+    notesText: "",
+    scopeArea: "bathroom",
+    amountEx: "400",
+    token: "access",
+    query,
+    branchId: "br-soft-paper-a7pdzxfd",
+    env: {},
+    fetchImpl,
+    now: new Date("2026-12-07T00:00:00Z"),
+  });
+  assert.equal(deposit.body.status, "created");
+  const depositCopy = calls.find((call) => call.url.includes("/copy"));
+  assert.equal(depositCopy?.url.includes(invoiceTemplateId("emporo", "deposit")), true);
+  assert.equal(depositCopy?.url.includes(generalInvoiceTemplate.emporo), false);
+  assert.equal(depositCopy?.body.includes("\"parents\":[\"1UiiKRytfOz31cMduyT-4IG5sNjBrxsTd\"]") || depositCopy?.body.includes(draftInvoiceFolder.emporo), true);
+  const depositWrite = calls.find((call) => call.url.includes(":batchUpdate"));
+  assert.equal(depositWrite?.body.includes("project_total_excl"), false);
+  assert.equal(depositWrite?.body.includes("deposit_excl"), false);
+  assert.equal(depositWrite?.body.includes("{{scope_area}}"), true);
+
+  calls.length = 0;
+  const missing = await createTestGeneralInvoice({
+    business: "emoro",
     jobId: "job-1",
     title: "TEST",
     address: "TEST",
     customerName: "",
     invoiceNumber: "TEST_INV_S008",
-    type: "deposit",
+    type: "fence",
     primaryObjective: "",
     tasks: [],
     recommendation: "",
@@ -288,6 +329,63 @@ test("Create copies the General template into Draft and does not edit the origin
     env: {},
     fetchImpl,
   });
-  assert.equal(other.body.status, "skipped");
+  assert.equal(missing.body.status, "skipped");
+  assert.match(String(missing.body.message), /not found/);
   assert.equal(calls.length, 0);
+});
+
+test("each invoice type copies its own template and leaves the money tokens", () => {
+  assert.equal(invoiceTemplateId("emoro", "deposit"), "1edNrMt3jONP0bP1BlZFfjnVSd_Wug6tuULLLw20-N-U");
+  assert.equal(invoiceTemplateId("emoro", "stage1"), "1F9Sptc3dFBDDhVOwy6-HzLVnXXx7cFiI1sl4F101TDU");
+  assert.equal(invoiceTemplateId("emoro", "stage2"), "1aG7FFShkONxCqHjn5p_96w-qO6W-JzkAJKYt1Ha7w-8");
+  assert.equal(invoiceTemplateId("emoro", "final"), "1H1y1axDGKBd7YI14ys8vRiDhuuh67GuF6xORPrEtJX4");
+  assert.equal(invoiceTemplateId("emporo", "deposit"), "1KMuRBBFq1hMaJOsIXljVymfZALabFfXYDRq39gIXwmI");
+  assert.equal(invoiceTemplateId("emporo", "stage1"), "1POgTFzoVl2yBpww23iAYZUl5ze0T90VOXnS9SZ6-tV4");
+  assert.equal(invoiceTemplateId("emporo", "stage2"), "1h0PLjjgpS9cHBHkdZDOyLqv-C1I6HGsSDOm_iUrQgiA");
+  assert.equal(invoiceTemplateId("emporo", "final"), "1jZt4U4RCFtwjvpJS08UWIgaEJ78xSobLdvDk0MAtIrw");
+  assert.equal(invoiceTypeChoice("deposit", null).available, false);
+  assert.match(invoiceTypeChoice("stage1", { id: "x", name: "General Tax Invoice" }).note, /not found/);
+  assert.equal(invoiceTypeChoice("stage2", { id: "1aG7FFShkONxCqHjn5p_96w-qO6W-JzkAJKYt1Ha7w-8", name: "Emoro Stage 2 Payment_Tax Invoice" }).available, true);
+  const deposit = invoiceFillRequests({
+    customerName: "Test Agency",
+    address: "TEST 1 Test Street",
+    invoiceNumber: "TEST_INV_S008",
+    issueDate: "2026-12-07",
+    dueDate: "2027-01-06",
+    primaryObjective: "Mobilise the bathroom.",
+    tasks: [],
+    recommendation: "",
+    notesMode: "remove",
+    notesText: "",
+    kind: "deposit",
+    business: "emoro",
+    scopeArea: "bathroom",
+  });
+  const depositText = deposit.map((request) => `${request.replaceAllText.containsText.text}=${request.replaceAllText.replaceText}`);
+  assert.equal(depositText.some((line) => line.startsWith("client_name=")), true);
+  assert.equal(depositText.some((line) => line.startsWith("invoice_no=TEST_INV_S008")), true);
+  assert.equal(depositText.some((line) => line.includes("TEST_INV_S008_D")), false);
+  assert.equal(depositText.some((line) => line.startsWith("{{scope_area}}=bathroom")), true);
+  assert.equal(depositText.some((line) => line.startsWith("deposit_due_date=")), true);
+  assert.equal(deposit.some((request) => /project_total|deposit_excl|gst_on_deposit|balance_incl/.test(request.replaceAllText.containsText.text)), false);
+  const stage = invoiceFillRequests({
+    customerName: "Test Agency",
+    address: "TEST 1 Test Street",
+    invoiceNumber: "TEST_INV_S008",
+    issueDate: "2026-12-07",
+    dueDate: "2026-12-14",
+    primaryObjective: "Rough-in complete.",
+    tasks: [],
+    recommendation: "",
+    notesMode: "remove",
+    notesText: "",
+    kind: "stage1",
+    business: "emoro",
+  });
+  const stageNames = stage.map((request) => request.replaceAllText.containsText.text);
+  assert.equal(stageNames.includes("due_date"), false);
+  assert.equal(stageNames.includes("{{job_description}}"), true);
+  assert.equal(stage.some((request) => /stage1_ex_gst|amount_due_now/.test(request.replaceAllText.containsText.text)), false);
+  assert.equal(fillWritesMoney(stage), false);
+  assert.deepEqual(priorStageHint([{ number: "TEST_INV_S001", type: "deposit" }, { number: "TEST_INV_S002", type: "general" }, { number: "TEST_INV_S003", type: "stage1" }]), ["Deposit TEST_INV_S001", "Stage 1 TEST_INV_S003"]);
 });
