@@ -26,6 +26,12 @@ export function invoiceMailDate(iso: string, now = new Date()): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
 }
 
+/** Pat's drafts are Complete and Non-complete only. Deposit, Stage, and Final use that same email. */
+export function invoiceEmailDraft(type: string): "shared" {
+  if (type === "general" || type === "deposit" || type === "stage1" || type === "stage2" || type === "final") return "shared";
+  return "shared";
+}
+
 export function invoiceMailSubject(input: { address: string; date: string; company: string }): string {
   const address = input.address.replace(/\s+/g, " ").trim() || "the property";
   const company = input.company.replace(/\s+/g, " ").trim() || "Emoro Building";

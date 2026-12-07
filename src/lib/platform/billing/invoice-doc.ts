@@ -163,8 +163,22 @@ export async function refreshInvoiceRecord(input: {
     number,
     note: number,
     createdBy: "invoice-update",
+    invoiceType: textOf(input.wording?.invoiceType),
   }, input.query, input.branchId);
   return { updated: saved.recorded, created: saved.recorded, invoiceNumber: number, pdfUrl: input.pdfUrl ?? "" };
+}
+
+/** Invoice types already stored on the job. Used as a read-only hint on a Final invoice. */
+export async function listStoredInvoiceTypes(query: Query, jobId: string): Promise<{ number: string; type: string }[]> {
+  const rows = await query<{ number: string | null; note: string | null; sections: unknown }>(
+    `SELECT number, note, sections FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at`,
+    [jobId],
+  );
+  return rows.map((row) => {
+    const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
+    const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim();
+    return { number, type: textOf(sections.invoiceType) };
+  });
 }
 
 /** Reads whether this TEST invoice was already sent. It does not write. */

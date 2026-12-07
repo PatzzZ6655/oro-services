@@ -26,7 +26,7 @@ import {
 } from "@/lib/jobs-app/invoice";
 import { readInvoiceHandoff } from "@/lib/jobs-app/leave-draft";
 import type { Business } from "@/lib/jobs-app/types";
-import { invoiceModulesOff, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
+import { invoiceKeptNote, invoiceModulesOff, optionalModulesFor, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
@@ -63,6 +63,7 @@ type ContextBody = {
   reuseExistingPage: boolean;
   photoNotes?: string;
   photoOptions?: string[];
+  priorInvoices?: string[];
 };
 
 type DraftBody = {
@@ -136,6 +137,7 @@ type Saved = {
   isTest: boolean;
   amountSuggestion: string;
   modules: InvoiceModules;
+  priorInvoices: string[];
 };
 
 function blank(jobId: string, clientName: string, address: string): Saved {
@@ -177,6 +179,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     isTest: false,
     amountSuggestion: "",
     modules: { ...invoiceModulesOff },
+    priorInvoices: [],
   };
 }
 
@@ -202,6 +205,7 @@ function readSaved(jobId: string, clientName: string, address: string): Saved {
       clauses: Array.isArray(value.clauses) ? value.clauses.slice(0, 12) : [],
       missing: Array.isArray(value.missing) ? value.missing.slice(0, 12) : [],
       questions: Array.isArray(value.questions) ? value.questions.slice(0, 12) : [],
+      priorInvoices: Array.isArray(value.priorInvoices) ? value.priorInvoices.filter((item) => typeof item === "string").slice(0, 12) : [],
       modules: {
         ...invoiceModulesOff,
         ...(value.modules && typeof value.modules === "object"
@@ -251,6 +255,7 @@ export function InvoiceWizard({
   const pending = useRef(false);
   const invoiceUpdateLock = useRef({ held: false });
   const [emailOpen, setEmailOpen] = useState(false);
+  const [typeChoices, setTypeChoices] = useState<{ type: string; available: boolean; note: string }[]>([]);
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
 
   useEffect(() => {
@@ -260,6 +265,19 @@ export function InvoiceWizard({
       // A blocked store must not stop the invoice.
     }
   }, [form]);
+
+  useEffect(() => {
+    if (!testJob) return;
+    let cancel = false;
+    postJobs<{ types?: { type: string; available: boolean; note: string }[] }>("/jobs/api/invoice", {
+      mode: "invoiceTemplates",
+      business,
+      jobId,
+      title: clientName,
+      address,
+    }).then((result) => { if (!cancel) setTypeChoices(result.types ?? []); }).catch(() => undefined);
+    return () => { cancel = true; };
+  }, [address, business, clientName, jobId, testJob]);
 
   useEffect(() => {
     postJobs<{ accepted: boolean; quote: EmailQuote | null }>("/jobs/api/quote", { mode: "quoteCheck", business, jobId, title: clientName, address })
@@ -311,6 +329,7 @@ export function InvoiceWizard({
         existingWarning: existing,
         dictation: form.dictation || carried,
         photoOptions: form.photoOptions.length > 0 ? form.photoOptions : options,
+        priorInvoices: context.priorInvoices ?? [],
       });
     } catch (reason) {
       fail(reason);
@@ -549,17 +568,24 @@ export function InvoiceWizard({
       {form.step === "type" && !busy ? (
         <div className="flex flex-col gap-3">
           <p className="text-base">What kind of invoice is this?</p>
-          {invoiceTypes.map((type) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => patch({ invoiceType: type })}
-              className={`min-h-14 rounded-2xl border border-black text-lg font-semibold ${form.invoiceType === type ? "bg-black text-white" : "bg-white text-black"}`}
-            >
-              {invoiceTypeLabel(type)}
-            </button>
-          ))}
-          <JobsButton type="button" onClick={loadContext}>
+          {invoiceTypes.map((type) => {
+            const choice = typeChoices.find((item) => item.type === type);
+            const off = testJob && choice ? !choice.available : false;
+            return (
+              <div key={type} className="flex flex-col gap-1">
+                <button
+                  type="button"
+                  disabled={off}
+                  onClick={() => { if (!off) patch({ invoiceType: type }); }}
+                  className={`min-h-14 rounded-2xl border border-black text-lg font-semibold ${off ? "border-neutral-300 text-neutral-500" : form.invoiceType === type ? "bg-black text-white" : "bg-white text-black"}`}
+                >
+                  {invoiceTypeLabel(type)}
+                </button>
+                {off && choice?.note ? <p className="text-base">{choice.note}</p> : null}
+              </div>
+            );
+          })}
+          <JobsButton type="button" onClick={loadContext} disabled={typeChoices.some((item) => item.type === form.invoiceType && !item.available)}>
             Continue
           </JobsButton>
         </div>
@@ -757,25 +783,26 @@ export function InvoiceWizard({
             </div>
           ) : null}
           <ReviseBox busy={busy !== ""} rounds={form.rounds} onRevise={(message) => void revise(message)} />
+          {form.invoiceType === "final" && form.priorInvoices.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <p className="text-base font-semibold">Earlier invoices on this job</p>
+              {form.priorInvoices.map((item) => <p key={item} className="text-base">{item}</p>)}
+              <p className="text-base">These are a hint only. They are not written into the Doc.</p>
+            </div>
+          ) : null}
           {testJob ? (
             <div className="flex flex-col gap-2">
               <p className="text-base font-semibold">Keep in the Doc</p>
-              <p className="text-base">Unticked parts are removed from the copy. The template is left as it is. Amounts stay blank.</p>
-              {([
-                ["materials", "Materials row"],
-                ["callout", "Call-out Fee row"],
-                ["variation", "Other / Variation row"],
-                ["deduction", "Call-out deduction row"],
-                ["qa", "QA box"],
-                ["notesTerms", "NOTES terms"],
-                ["investigative", "Investigative Repairs"],
-                ["customNote", "Custom note"],
-              ] as const).map(([key, label]) => (
+              <p className="text-base">{invoiceKeptNote(form.invoiceType)}</p>
+              {optionalModulesFor(form.invoiceType).map((key) => {
+                const label = key === "materials" ? "Materials row" : key === "callout" ? "Call-out Fee row" : key === "variation" ? "Other / Variation row" : key === "deduction" ? "Call-out deduction row" : key === "qa" ? "QA box" : key === "notesTerms" ? "NOTES terms" : key === "investigative" ? "Investigative Repairs" : "Custom note";
+                return (
                 <label key={key} className="flex min-h-14 items-center gap-3 text-base">
                   <input type="checkbox" className="h-6 w-6 accent-black" checked={form.modules[key]} onChange={(event) => patch({ modules: { ...form.modules, [key]: event.target.checked } })} />
                   {label}
                 </label>
-              ))}
+                );
+              })}
               {form.modules.customNote ? <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} placeholder="Custom note" /> : null}
               {form.photoOptions.map((item, index) => (
                 <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
@@ -796,7 +823,7 @@ export function InvoiceWizard({
           {form.isTest ? <p className="text-base">Test document.</p> : null}
           {form.templateCheck ? <p className="text-base">{form.templateCheck}</p> : null}
           {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
-          {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose General and Create. That copies the template. Other invoice types are not copied yet.</p> : null}
+          {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose a type and Create. That copies the template.</p> : null}
           {form.isTest && googleDocId(form.docUrl) ? (
             <>
               <a href={form.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a>

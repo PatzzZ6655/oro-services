@@ -1,13 +1,75 @@
 import { stripAmounts } from "@/lib/jobs-app/draft-copy";
-import type { InvoiceTask } from "@/lib/jobs-app/invoice";
-import { invoiceDueDate as dueThirtyDays } from "@/lib/platform/invoices/tokens";
+import { invoiceTypeLabel, type InvoiceTask, type InvoiceType } from "@/lib/jobs-app/invoice";
+import { invoiceDueDate as dueThirtyDays, numberTokenValue } from "@/lib/platform/invoices/tokens";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
 
 /** Copies only. These template files are never edited. */
-export const generalInvoiceTemplate = {
-  emoro: "1LqJU2VfEnTKiqV46s577DKRezEKwuXxB1kvMrTRURiI",
-  emporo: "19FrhDZqbyQVWGYfpfYwCQG7d9S41chupgIce3BXwU0U",
+export const invoiceTemplates = {
+  emoro: {
+    general: "1LqJU2VfEnTKiqV46s577DKRezEKwuXxB1kvMrTRURiI",
+    deposit: "1edNrMt3jONP0bP1BlZFfjnVSd_Wug6tuULLLw20-N-U",
+    stage1: "1F9Sptc3dFBDDhVOwy6-HzLVnXXx7cFiI1sl4F101TDU",
+    stage2: "1aG7FFShkONxCqHjn5p_96w-qO6W-JzkAJKYt1Ha7w-8",
+    final: "1H1y1axDGKBd7YI14ys8vRiDhuuh67GuF6xORPrEtJX4",
+  },
+  emporo: {
+    general: "19FrhDZqbyQVWGYfpfYwCQG7d9S41chupgIce3BXwU0U",
+    deposit: "1KMuRBBFq1hMaJOsIXljVymfZALabFfXYDRq39gIXwmI",
+    stage1: "1POgTFzoVl2yBpww23iAYZUl5ze0T90VOXnS9SZ6-tV4",
+    stage2: "1h0PLjjgpS9cHBHkdZDOyLqv-C1I6HGsSDOm_iUrQgiA",
+    final: "1jZt4U4RCFtwjvpJS08UWIgaEJ78xSobLdvDk0MAtIrw",
+  },
 } as const;
+
+export const generalInvoiceTemplate = {
+  emoro: invoiceTemplates.emoro.general,
+  emporo: invoiceTemplates.emporo.general,
+} as const;
+
+export function invoiceTemplateId(business: BillingBusiness, type: string): string {
+  const row = invoiceTemplates[business] as Record<string, string>;
+  return row[type] ?? "";
+}
+
+/** A file counts only when its name is that type. Another Doc in the folder is not used. */
+export function templateNameMatches(type: string, name: string): boolean {
+  const text = name.toLowerCase();
+  if (type === "deposit") return text.includes("deposit");
+  if (type === "stage1") return text.includes("stage 1");
+  if (type === "stage2") return text.includes("stage 2");
+  if (type === "final") return text.includes("final");
+  if (type === "general") return text.includes("general");
+  return false;
+}
+
+export function invoiceTypeChoice(type: string, file: { id: string; name: string } | null): { type: string; available: boolean; note: string } {
+  const label = type === "general" || type === "deposit" || type === "final" || type === "stage1" || type === "stage2" ? invoiceTypeLabel(type as InvoiceType) : "Invoice";
+  if (!file?.id || !templateNameMatches(type, file.name)) {
+    return { type, available: false, note: `The ${label} template was not found. This type is off.` };
+  }
+  return { type, available: true, note: "" };
+}
+
+export function optionalModulesFor(type: string): (keyof InvoiceModules)[] {
+  if (type === "general" || type === "final") return ["materials", "callout", "variation", "deduction", "qa", "notesTerms", "investigative", "customNote"];
+  return [];
+}
+
+export function invoiceKeptNote(type: string): string {
+  if (type === "deposit") return "The Scheduling Hold Note and the condition bullets stay in the copy. Amounts stay blank.";
+  if (type === "stage1" || type === "stage2") return "The 30/30/30/10 schedule and the 7-day terms stay in the copy. Amounts stay blank.";
+  if (type === "final") return "The deposit already paid and the balance rows stay in the copy. Amounts stay blank.";
+  return "Unticked parts are removed from the copy. The template is left as it is. Amounts stay blank.";
+}
+
+/** Earlier deposit and stage invoices, for the Final screen. Amounts are not copied into the Doc. */
+export function priorStageHint(rows: readonly { number: string; type: string }[]): string[] {
+  return rows.flatMap((row) => {
+    if (row.type !== "deposit" && row.type !== "stage1" && row.type !== "stage2") return [];
+    const number = row.number.trim();
+    return [`${invoiceTypeLabel(row.type)} ${number}`.trim()];
+  });
+}
 
 /** Make's Draft folders. The copy is created here. The folders are not moved. */
 export const draftInvoiceFolder = {
@@ -94,9 +156,23 @@ export function melbourneIssueDate(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-/** General invoices are due 30 days after the issue date. */
+/** General, Final, and Deposit use 30 days. Stage 1 and Stage 2 use the 7-day terms printed in those templates. */
 export function generalDueDate(issueDate: string): string {
   return dueThirtyDays(issueDate, "current") ?? "";
+}
+
+export function addCalendarDays(issueDate: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(issueDate.trim());
+  if (!match) return "";
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  date.setUTCDate(date.getUTCDate() + days);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+export function invoiceRecordDueDate(type: string, issueDate: string): string {
+  if (type === "stage1" || type === "stage2") return addCalendarDays(issueDate, 7);
+  return generalDueDate(issueDate);
 }
 
 export function generalInvoiceFileName(input: { number: string; address: string; issueDate: string; business: BillingBusiness }): string {
@@ -157,7 +233,12 @@ export function invoiceFillRequests(input: {
   notesText: string;
   keepRecommendation?: boolean;
   keepCustomNote?: boolean;
+  kind?: string;
+  business?: BillingBusiness;
+  scopeArea?: string;
 }): TextReplace[] {
+  const kind = input.kind || "general";
+  const business = input.business ?? "emoro";
   const objective = clip(withoutMoney(input.primaryObjective));
   const taskLines = input.tasks
     .map((task) => [clip(withoutMoney(task.label), 120), clip(withoutMoney(task.text))].filter(Boolean).join(": "))
@@ -165,19 +246,28 @@ export function invoiceFillRequests(input: {
   const custom = input.keepCustomNote ? clip(withoutMoney(input.notesText)) : input.keepCustomNote === undefined && input.notesMode !== "remove" ? clip(withoutMoney(input.notesText)) : "";
   const tasks = [...taskLines, custom].filter(Boolean).join("\n");
   const recommendation = input.keepRecommendation === false ? "" : clip(withoutMoney(input.recommendation));
+  const scope = clip(withoutMoney(input.scopeArea ?? ""));
   const requests: TextReplace[] = [];
   const token = (name: string, value: string) => {
     const next = clip(value, 300);
     if (next) requests.push(replace(name, next));
   };
-  token("customer_name", input.customerName);
+  const staged = kind === "stage1" || kind === "stage2";
+  const written = kind === "general" || kind === "final";
+  if (kind === "deposit") token("client_name", input.customerName);
+  else token("customer_name", input.customerName);
   token("property_address", input.address);
-  token("invoice_number", input.invoiceNumber);
+  if (kind === "deposit") token("invoice_no", numberTokenValue(business, "deposit", input.invoiceNumber));
+  else token("invoice_number", numberTokenValue(business, kind === "final" || staged ? kind : "general", input.invoiceNumber));
   token("invoice_date", input.issueDate);
-  token("due_date", input.dueDate);
-  if (objective) requests.push(replace("Primary Objective", `Primary Objective\n${objective}`));
-  if (tasks) requests.push(replace("Tasks Completed", `Tasks Completed\n${tasks}`));
-  if (input.keepRecommendation !== false && recommendation) {
+  if (kind === "deposit" && business === "emoro") token("deposit_due_date", input.dueDate);
+  if (!staged && kind !== "deposit") token("due_date", input.dueDate);
+  if (objective && kind === "general") requests.push(replace("Primary Objective", `Primary Objective\n${objective}`));
+  if (tasks && kind === "general") requests.push(replace("Tasks Completed", `Tasks Completed\n${tasks}`));
+  if ((staged || kind === "final") && objective) requests.push(replace("{{job_description}}", objective));
+  if (kind === "final" && tasks) requests.push(replace("{{tasks_completed}}", tasks));
+  if (kind === "deposit" && scope) requests.push(replace("{{scope_area}}", scope));
+  if (written && input.keepRecommendation !== false && recommendation) {
     workPlaceholderSentences.forEach((sentence, index) => {
       requests.push(replace(sentence, index === 0 ? recommendation : ""));
     });

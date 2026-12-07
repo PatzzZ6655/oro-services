@@ -4,10 +4,11 @@ import { refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
 import {
   amountSuggestion,
   draftInvoiceFolder,
-  generalDueDate,
   generalInvoiceFileName,
-  generalInvoiceTemplate,
   invoiceFillRequests,
+  invoiceRecordDueDate,
+  invoiceTemplateId,
+  invoiceTypeChoice,
   nextInvoiceNumber,
   invoiceModuleDeletes,
   invoiceModulesOff,
@@ -19,14 +20,15 @@ import {
 } from "@/lib/platform/billing/invoice-copy";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
 
-/** Copies the General template into Draft. The original file is not updated. */
+/** Copies one template into Draft. The original file is not updated. */
 export async function copyGeneralTemplate(input: {
   token: string;
   business: BillingBusiness;
   name: string;
   fetchImpl: typeof fetch;
+  templateId?: string;
 }): Promise<{ id: string; name: string }> {
-  const templateId = generalInvoiceTemplate[input.business];
+  const templateId = input.templateId || invoiceTemplateId(input.business, "general");
   const response = await input.fetchImpl(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(templateId)}/copy?supportsAllDrives=true&fields=id,name`,
     {
@@ -82,6 +84,7 @@ export async function createTestGeneralInvoice(input: {
   notesMode: string;
   notesText: string;
   modules?: InvoiceModules;
+  scopeArea?: string;
   amountEx: string;
   token: string | null;
   query: Query | null;
@@ -92,7 +95,9 @@ export async function createTestGeneralInvoice(input: {
   allocate?: (query: Query) => Promise<string | null>;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const suggestion = amountSuggestion(input.amountEx);
-  if (input.type !== "general") {
+  const templateId = invoiceTemplateId(input.business, input.type);
+  const label = input.type === "stage1" ? "Stage 1" : input.type === "stage2" ? "Stage 2" : input.type === "final" ? "Final" : input.type === "deposit" ? "Deposit" : "General";
+  if (!invoiceTypeChoice(input.type, templateId ? { id: templateId, name: `${label} Tax Invoice` } : null).available) {
     return {
       status: 200,
       body: {
@@ -105,7 +110,7 @@ export async function createTestGeneralInvoice(input: {
         templateCheck: "",
         isTest: true,
         amountSuggestion: suggestion,
-        message: "A TEST job copies the General template only. Make was not called.",
+        message: `The ${label} template was not found. Nothing was copied.`,
       },
     };
   }
@@ -131,9 +136,9 @@ export async function createTestGeneralInvoice(input: {
     return { status: 503, body: { ok: false, message: "Drive is not connected. The template was not copied." } };
   }
   const issueDate = melbourneIssueDate(input.now ?? new Date());
-  const dueDate = generalDueDate(issueDate);
+  const dueDate = invoiceRecordDueDate(input.type, issueDate);
   const name = generalInvoiceFileName({ number: invoiceNumber, address: input.address, issueDate, business: input.business });
-  const copied = await copyGeneralTemplate({ token: input.token, business: input.business, name, fetchImpl: input.fetchImpl });
+  const copied = await copyGeneralTemplate({ token: input.token, business: input.business, name, templateId, fetchImpl: input.fetchImpl });
   const modules = input.modules ?? invoiceModulesOff;
   const requests = invoiceFillRequests({
     customerName: input.customerName,
@@ -148,6 +153,9 @@ export async function createTestGeneralInvoice(input: {
     notesText: input.notesText,
     keepRecommendation: modules.recommendation,
     keepCustomNote: modules.customNote,
+    kind: input.type,
+    business: input.business,
+    scopeArea: input.scopeArea ?? "",
   });
   let written = true;
   try {
@@ -177,6 +185,7 @@ export async function createTestGeneralInvoice(input: {
         notesText: input.notesMode === "remove" ? "" : withoutMoney(input.notesText),
         amountSuggestion: suggestion,
         customerName: input.customerName,
+        invoiceType: input.type,
         docUrl,
       },
     }).catch(() => undefined);
@@ -196,8 +205,8 @@ export async function createTestGeneralInvoice(input: {
       isTest: true,
       amountSuggestion: suggestion,
       message: written
-        ? `Copied the General template into Draft as ${name}. Amounts are left blank.${suggestionNote}`
-        : `Copied the General template into Draft as ${name}. The wording was not written. Amounts are left blank.${suggestionNote}`,
+        ? `Copied the ${label} template into Draft as ${name}. Amounts are left blank.${suggestionNote}`
+        : `Copied the ${label} template into Draft as ${name}. The wording was not written. Amounts are left blank.${suggestionNote}`,
     },
   };
 }
