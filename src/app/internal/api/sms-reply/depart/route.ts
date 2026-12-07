@@ -1,5 +1,6 @@
 import { SESSION_COOKIE, readSession } from "@/lib/auth/session";
 import { departJob } from "@/lib/jobs-app/webhooks";
+import { departKind } from "@/lib/platform/depart/plan";
 import { nativeDepartResult } from "@/lib/platform/depart/run";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { publicOrigin } from "@/lib/jobs-app/origin";
@@ -38,7 +39,7 @@ export async function POST(request: Request): Promise<Response> {
   if (origin && origin !== publicOrigin(request)) return json({ ok: false, message: "That request came from the wrong site." }, 403);
   const session = await readSession(sessionCookie(request));
   if (!session) return json({ ok: false, message: "Sign in again." }, 401);
-  const body = (await request.json().catch(() => null)) as { business?: unknown; jobId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { business?: unknown; jobId?: unknown; kind?: unknown } | null;
   const requested = typeof body?.jobId === "string" ? body.jobId.trim() : "";
   if (!requested) return json({ ok: false, message: "Choose a job." }, 400);
   const hinted = isBusiness(body?.business) ? body.business : "";
@@ -55,7 +56,7 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
   const business: Business = job.business;
-  const native = await nativeDepartResult(business, job.jobId);
+  const native = await nativeDepartResult(business, job.jobId, departKind(body?.kind));
   if (native) return json(native.body, native.status);
   const result = await departJob(business, job.jobId);
   return json(result.body, result.status);

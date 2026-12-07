@@ -169,6 +169,7 @@ export function SmsReplyForm({
   const [shotPhone, setShotPhone] = useState("");
   const [draftEdited, setDraftEdited] = useState(false);
   const [departing, setDeparting] = useState(false);
+  const [departAsk, setDepartAsk] = useState(false);
   const [departed, setDeparted] = useState<Departed | null>(null);
   const [departChoice, setDepartChoice] = useState<"company" | OnTheWayVariant["id"]>("company");
   const [wayChoices, setWayChoices] = useState<number[]>([]);
@@ -260,7 +261,7 @@ export function SmsReplyForm({
     if (found) void chooseJob(found);
   }, [jobs, initialJobId]);
 
-  async function recordDeparture(job: { business: SmsReplyBrand | ""; jobId: string; title: string; address: string }) {
+  async function recordDeparture(job: { business: SmsReplyBrand | ""; jobId: string; title: string; address: string }, kind?: "repair" | "quote") {
     setDeparting(true);
     setJobsNote("");
     setError("");
@@ -268,10 +269,11 @@ export function SmsReplyForm({
       const response = await fetch("/internal/api/sms-reply/depart", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ business: job.business, jobId: job.jobId }),
+        body: JSON.stringify({ business: job.business, jobId: job.jobId, ...(kind ? { kind } : {}) }),
       });
       const body = (await response.json().catch(() => null)) as {
         ok?: boolean;
+        error?: string;
         message?: string;
         business?: string;
         brand?: string;
@@ -282,10 +284,15 @@ export function SmsReplyForm({
         departedAt?: string;
         contacts?: Array<{ name?: string; phone?: string }>;
       } | null;
+      if (body?.error === "need_depart_kind") {
+        setDepartAsk(true);
+        return;
+      }
       if (!response.ok || !body?.ok) {
         setJobsNote(body?.message || "The departure was not recorded.");
         return;
       }
+      setDepartAsk(false);
       const company: SmsReplyBrand = body.business === "emporo" || job.business === "emporo" ? "emporo" : "emoro";
       const testDepart = isSmsTestJob(job.title) || isSmsTestJob(job.address);
       const contact = body.contacts?.find((item) => item.phone) ?? body.contacts?.[0];
@@ -844,7 +851,18 @@ export function SmsReplyForm({
             </div>
           </div>
         ) : null}
-        {departTarget ? (
+        {departTarget && departAsk ? (
+          <div className="mt-3 flex flex-col gap-2" role="group" aria-label="First visit">
+            <p className="text-sm text-slate-700">First visit. Choose one. Nothing is recorded until you do.</p>
+            <button type="button" disabled={departing} onClick={() => void recordDeparture(departTarget, "repair")} className="min-h-11 rounded-xl border border-black px-4 text-left text-base font-semibold disabled:opacity-60">
+              维修 Repair
+            </button>
+            <button type="button" disabled={departing} onClick={() => void recordDeparture(departTarget, "quote")} className="min-h-11 rounded-xl border border-black px-4 text-left text-base font-semibold disabled:opacity-60">
+              看现场报价 Inspect & quote
+            </button>
+          </div>
+        ) : null}
+        {departTarget && !departAsk ? (
           <button
             type="button"
             disabled={departing}

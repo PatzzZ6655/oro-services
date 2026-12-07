@@ -10,10 +10,13 @@ import { productionBranchId, testBranchId } from "@/lib/platform/automations/typ
 import {
   departBrand,
   departContacts,
+  departAsksKind,
+  departKind,
   departNextStatus,
   departPhone,
   departRepeat,
   departSms,
+  type DepartKind,
   melbourneDepartStamp,
   nativeDepartAllowed,
   nativeDepartEnabled,
@@ -95,6 +98,7 @@ export function departResult(input: {
   visit: number;
   departedAt: string;
   people: readonly DepartPerson[];
+  kind?: DepartKind | "";
 }): DepartResult {
   const brand = departBrand(input.business);
   const chosen = departContacts(input.people);
@@ -104,11 +108,11 @@ export function departResult(input: {
     return [{
       name: person.name,
       phone,
-      sms: departSms({ name: person.name, brand, address: input.address, visit: input.visit, status: input.status }),
+      sms: departSms({ name: person.name, brand, address: input.address, visit: input.visit, status: input.status, kind: input.kind }),
     }];
   }).slice(0, 3);
   const named = chosen[0];
-  const sms = ready[0]?.sms ?? departSms({ name: named?.name ?? "", brand, address: input.address, visit: input.visit, status: input.status });
+  const sms = ready[0]?.sms ?? departSms({ name: named?.name ?? "", brand, address: input.address, visit: input.visit, status: input.status, kind: input.kind });
   const tenant = ready[0]?.name || named?.name || "";
   return {
     ok: true,
@@ -256,6 +260,7 @@ export async function runNativeDepart(input: {
   phones: readonly string[];
   env?: object;
   facts: DepartFacts;
+  kind?: DepartKind | "";
   now?: Date;
   query: Query;
   writeVisit: (properties: Record<string, unknown>) => Promise<string | null>;
@@ -279,13 +284,17 @@ export async function runNativeDepart(input: {
     };
   }
   const visit = (input.facts.latest?.number ?? 0) + 1;
+  const kind = departKind(input.kind);
+  if (departAsksKind(visit, input.facts.status) && !kind) {
+    return { status: 409, body: { ok: false, error: "need_depart_kind", message: "Choose repair or inspect and quote." } };
+  }
   const claim = await claimDeparture(input.query, notionId(input.jobId), visit, stamp);
   if (claim === "held") {
     const stored = await readDeparture(input.query, notionId(input.jobId));
     if (stored) return { status: 200, body: stored };
     return fail(409, "Depart was just pressed. Nothing else was created.");
   }
-  const nextStatus = departNextStatus(visit, input.facts.status);
+  const nextStatus = departNextStatus(visit, input.facts.status, kind);
   const createdId = await input.writeVisit({
     Visit: { title: [{ type: "text", text: { content: visitTitle(input.facts.title, visit) } }] },
     Job: { relation: [{ id: notionId(input.jobId) }] },
@@ -312,13 +321,14 @@ export async function runNativeDepart(input: {
     visit,
     departedAt: stamp,
     people: input.facts.people,
+    kind,
   });
   await saveDeparture(input.query, notionId(input.jobId), createdId, body);
   return { status: 200, body };
 }
 
 /** Null means this press still belongs to Make. */
-export async function nativeDepartResult(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<JobsResult<DepartResult> | null> {
+export async function nativeDepartResult(business: Business, jobId: string, kind: DepartKind | "" = "", fetchImpl?: FetchLike): Promise<JobsResult<DepartResult> | null> {
   if (!nativeDepartEnabled()) return null;
   const loaded = await loadJob(business, jobId, fetchImpl).catch(() => null);
   const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
@@ -337,6 +347,7 @@ export async function nativeDepartResult(business: Business, jobId: string, fetc
     jobId,
     phones,
     facts,
+    kind,
     query: opened.query,
     writeVisit: async (properties) => {
       const response = await call("https://api.notion.com/v1/pages", {

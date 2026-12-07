@@ -36,31 +36,53 @@ export function departFirstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "";
 }
 
+/** The existing Notion Status option. Not created or renamed here. */
+export const quotingStatusName = "Quoting";
+
+export type DepartKind = "repair" | "quote";
+
+export function departKind(value: unknown): DepartKind | "" {
+  return value === "repair" || value === "quote" ? value : "";
+}
+
+/** First visit, and the status is not already Quoting, In Progress, or Aftercare. */
+export function departAsksKind(visit: number, status: string): boolean {
+  if (visit !== 1) return false;
+  if (status.startsWith("Quoting")) return false;
+  if (status.startsWith("In Progress")) return false;
+  if (status.startsWith("Aftercare")) return false;
+  return true;
+}
+
+export function departQuoteSentence(visit: number, status: string, kind: DepartKind | ""): boolean {
+  if (visit !== 1) return false;
+  if (status.startsWith("Quoting")) return true;
+  return kind === "quote";
+}
+
 /**
  * Make's stored Depart sentence. The wording is not edited.
- * First visit, status starting with Quoting: inspect and quote.
- * First visit otherwise: repair, up next.
+ * First visit for a quote: inspect and quote.
+ * First visit for a repair: up next.
  * A later visit: back to continue the work.
  */
-export function departSms(input: { name: string; brand: string; address: string; visit: number; status: string }): string {
+export function departSms(input: { name: string; brand: string; address: string; visit: number; status: string; kind?: DepartKind | "" }): string {
   const first = departFirstName(input.name);
   const hello = first ? `Hi ${first}` : "Hi";
-  const quoting = input.status.slice(0, 7) === "Quoting";
-  const middle = input.visit === 1
-    ? quoting
-      ? `We're heading to ${input.address} next to inspect and quote the job, and we'll be with you shortly.`
-      : `Your repair job at ${input.address} is up next on our schedule today, and we'll visit you shortly.`
-    : `Your job at ${input.address} is up next on our schedule today, and we'll be back shortly to continue the work.`;
+  const middle = departQuoteSentence(input.visit, input.status, input.kind ?? "")
+    ? `We're heading to ${input.address} next to inspect and quote the job, and we'll be with you shortly.`
+    : input.visit === 1
+      ? `Your repair job at ${input.address} is up next on our schedule today, and we'll visit you shortly.`
+      : `Your job at ${input.address} is up next on our schedule today, and we'll be back shortly to continue the work.`;
   return `${hello}, this is ${input.brand}. ${middle} Thank you. - ${input.brand}`;
 }
 
-/** First visit only. Quoting, Aftercare, and anything already In Progress stay as they are. */
-export function departNextStatus(visit: number, status: string): "In Progress" | null {
-  if (visit !== 1) return null;
-  if (status.includes("In Progress")) return null;
-  if (status.slice(0, 7) === "Quoting") return null;
-  if (status.slice(0, 9) === "Aftercare") return null;
-  return "In Progress";
+/** Quoting, In Progress, and Aftercare stay as they are. A first visit otherwise follows the choice. */
+export function departNextStatus(visit: number, status: string, kind: DepartKind | "" = ""): "In Progress" | typeof quotingStatusName | null {
+  if (!departAsksKind(visit, status)) return null;
+  if (kind === "quote") return quotingStatusName;
+  if (kind === "repair") return "In Progress";
+  return null;
 }
 
 export function departContacts(people: readonly DepartPerson[]): DepartPerson[] {

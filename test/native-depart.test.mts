@@ -70,11 +70,14 @@ test("the stored Depart sentences are unchanged", () => {
   assert.equal(quoting, "Hi Sam, this is Emoro Building. We're heading to 1 Native St, Testville next to inspect and quote the job, and we'll be with you shortly. Thank you. - Emoro Building");
   assert.equal(again, "Hi Sam, this is Emoro Building. Your job at 1 Native St, Testville is up next on our schedule today, and we'll be back shortly to continue the work. Thank you. - Emoro Building");
   assert.equal(repair.toLowerCase().includes("on the way"), false);
-  assert.equal(departNextStatus(1, "New Work Order"), "In Progress");
+  assert.equal(departNextStatus(1, "New Work Order"), null);
+  assert.equal(departNextStatus(1, "New Work Order", "repair"), "In Progress");
+  assert.equal(departNextStatus(1, "New Work Order", "quote"), "Quoting");
   assert.equal(departNextStatus(1, "Quoting"), null);
   assert.equal(departNextStatus(1, "Aftercare (Scheduled)"), null);
   assert.equal(departNextStatus(1, "In Progress (Scheduled)"), null);
-  assert.equal(departNextStatus(1, "Quote (Approved)"), "In Progress");
+  assert.equal(departNextStatus(1, "Quote (Approved)"), null);
+  assert.equal(departNextStatus(1, "Quote (Approved)", "quote"), "Quoting");
   assert.equal(departNextStatus(2, "New Work Order"), null);
 });
 
@@ -86,6 +89,7 @@ test("a TEST repair depart writes the visit and In Progress, and does not text o
     jobId: "42f91037f9ca8100a6aad3485b787543",
     phones: ["0430016655"],
     env: { PLATFORM_NATIVE_DEPART: "1" },
+    kind: "repair",
     facts: facts("Contacting Tenant 1"),
     now,
     query: memoryQuery(),
@@ -137,6 +141,7 @@ test("a second press inside two minutes does not create another visit", async ()
     jobId: "job-repeat",
     phones: ["+61430016655"],
     env: { PLATFORM_NATIVE_DEPART: "1" },
+    kind: "repair",
     facts: facts("New Work Order"),
     now,
     query,
@@ -165,6 +170,50 @@ test("a second press inside two minutes does not create another visit", async ()
   assert.equal(writes, 1);
   assert.equal(second.body.ok && second.body.visit, "1");
   assert.equal(departRepeat(stamp, new Date(now.getTime() + 30_000)), true);
+});
+
+test("a first visit waits for repair or inspect and quote", async () => {
+  let wrote = false;
+  const waiting = await runNativeDepart({
+    business: "emoro",
+    jobId: "job-ask",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_DEPART: "1" },
+    facts: facts("New Work Order"),
+    now,
+    query: memoryQuery(),
+    writeVisit: async () => {
+      wrote = true;
+      return "x";
+    },
+    patchJob: async () => {
+      wrote = true;
+      return true;
+    },
+  });
+  assert.equal(waiting.status, 409);
+  assert.equal(waiting.body.ok, false);
+  if (waiting.body.ok) return;
+  assert.equal(waiting.body.error, "need_depart_kind");
+  assert.equal(wrote, false);
+  const patched: Record<string, unknown>[] = [];
+  const quoted = await runNativeDepart({
+    business: "emoro",
+    jobId: "job-ask",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_DEPART: "1" },
+    kind: "quote",
+    facts: facts("Scheduled"),
+    now,
+    query: memoryQuery(),
+    writeVisit: async () => "visit-quote",
+    patchJob: async (properties) => {
+      patched.push(properties);
+      return true;
+    },
+  });
+  assert.equal(quoted.body.ok && quoted.body.sms.includes("next to inspect and quote the job"), true);
+  assert.deepEqual(patched[0]?.Status, { select: { name: "Quoting" } });
 });
 
 test("a real phone is refused before any write", async () => {
