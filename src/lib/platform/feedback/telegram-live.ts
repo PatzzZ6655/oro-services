@@ -2,11 +2,11 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
-import { productionBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
+import { productionBranchId, assertShadowBranch, testBranchId } from "@/lib/platform/automations/types";
 import { siteUrl } from "@/lib/content";
 import type { FeedbackBusiness } from "@/lib/platform/feedback/copy";
 import { ensureFollowColumns, restoreFollowUp } from "@/lib/platform/feedback/job-status";
-import { resolveOpenFeedback } from "@/lib/platform/feedback/store";
+import { ensureFeedbackTable, resolveOpenFeedback } from "@/lib/platform/feedback/store";
 import {
   alertCredentials,
   alertSkippedLog,
@@ -50,7 +50,7 @@ async function telegram(method: string, token: string, body: unknown, fetchImpl:
 }
 
 export async function sendFollowAlert(
-  input: { jobId: string; business: FeedbackBusiness; address: string; stars: number; comment: string; receivedAt: string; nag?: boolean },
+  input: { jobId: string; business: FeedbackBusiness; address: string; stars: number; score?: number | null; comment: string; receivedAt: string; nag?: boolean },
   query: Query,
   branchId: string,
   fetchImpl: FetchLike = fetch,
@@ -87,16 +87,23 @@ export async function nagFollowAlerts(query: Query, branchId: string, now = new 
   if (!alertsEnabled(env())) return { sent: 0, reason: "disabled" };
   if (!nagWindow(melbourneHour(now))) return { sent: 0, reason: "quiet" };
   await ensureFollowColumns(query);
+  if (branchId === testBranchId) await ensureFeedbackTable(query);
   const rows = await query<{
     job_id: string;
     business: string;
     address: string | null;
     follow_alert_at: string | Date | null;
     stars: number | null;
+    score?: number | null;
     comment: string | null;
     received_at: string | Date | null;
   }>(
-    `SELECT j.notion_id AS job_id, j.business, j.address, j.follow_alert_at, f.stars, f.comment, f.received_at
+    branchId === testBranchId
+      ? `SELECT j.notion_id AS job_id, j.business, j.address, j.follow_alert_at, f.stars, f.score, f.comment, f.received_at
+     FROM platform.jobs j
+     LEFT JOIN platform.feedback f ON f.job_id = j.notion_id AND f.follow_state = 'open'
+     WHERE j.needs_follow_up = true`
+      : `SELECT j.notion_id AS job_id, j.business, j.address, j.follow_alert_at, f.stars, f.comment, f.received_at
      FROM platform.jobs j
      LEFT JOIN platform.feedback f ON f.job_id = j.notion_id AND f.follow_state = 'open'
      WHERE j.needs_follow_up = true`,
@@ -114,6 +121,7 @@ export async function nagFollowAlerts(query: Query, branchId: string, now = new 
       business,
       address: row.address ?? "",
       stars: Number(row.stars) || 0,
+      score: row.score == null ? null : Number(row.score),
       comment: row.comment ?? "",
       receivedAt: row.received_at instanceof Date ? row.received_at.toISOString() : row.received_at || now.toISOString(),
       nag: true,

@@ -2,8 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 
+const scores = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
 export function RateForm({ token, company, tone }: { token: string; company: string; tone: "orange" | "blue" }) {
-  const [stars, setStars] = useState(0);
+  const [score, setScore] = useState<number | null>(null);
   const [comment, setComment] = useState("");
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
@@ -13,8 +15,8 @@ export function RateForm({ token, company, tone }: { token: string; company: str
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (stars < 1) {
-      setError("Tap a star first.");
+    if (score == null) {
+      setError("Tap a score first.");
       return;
     }
     setPending(true);
@@ -23,7 +25,7 @@ export function RateForm({ token, company, tone }: { token: string; company: str
       const response = await fetch("/api/rate", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token, stars, comment }),
+        body: JSON.stringify({ token, score, comment }),
       });
       const body = (await response.json().catch(() => null)) as { message?: string } | null;
       if (!response.ok) {
@@ -52,19 +54,25 @@ export function RateForm({ token, company, tone }: { token: string; company: str
       <p className={`text-sm font-semibold ${ink}`}>{company}</p>
       <h1 className="mt-3 text-2xl font-semibold text-brand-navy">How did we go?</h1>
       <form onSubmit={(event) => void submit(event)} className="mt-8">
-        <div className="flex justify-between gap-2" role="group" aria-label="Stars">
-          {[1, 2, 3, 4, 5].map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-label={value === 1 ? "1 star" : `${value} stars`}
-              aria-pressed={stars === value}
-              onClick={() => setStars(value)}
-              className={`flex h-14 flex-1 items-center justify-center rounded-2xl text-2xl ${stars >= value ? `${accent} text-white` : "border border-slate-300 bg-white text-slate-400"}`}
-            >
-              ★
-            </button>
-          ))}
+        <div role="group" aria-label="Score from 0 to 10">
+          <div className="grid grid-cols-6 gap-2">
+            {scores.map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={String(value)}
+                aria-pressed={score === value}
+                onClick={() => setScore(value)}
+                className={`flex h-12 items-center justify-center rounded-2xl text-lg font-semibold ${score === value ? `${accent} text-white` : "border border-slate-300 bg-white text-slate-800"}`}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 flex justify-between text-xs text-slate-500">
+            <span>Poor</span>
+            <span>Excellent</span>
+          </div>
         </div>
         <label className="mt-6 block text-sm text-slate-600" htmlFor="feedback-comment">
           Anything else you'd like to tell us? (optional)

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { feedbackKind, followUpLetter, leaveFeedbackCopy, quietHours, quoteLine, replySubject, slackPreview, testFeedbackJob } from "@/lib/platform/feedback/copy";
+import { feedbackAverages, feedbackKind, followUpLetter, leaveFeedbackCopy, lowScoreMax, quietHours, quoteLine, replySubject, scoreKind, slackPreview, testFeedbackJob } from "@/lib/platform/feedback/copy";
 import { planFollowUp, restoreFollowUp } from "@/lib/platform/feedback/job-status";
 import { applyFollowFlags } from "@/lib/platform-jobs/follow-up";
 import { feedbackMatches, markFeedbackQuoted, markFeedbackResolved, saveFeedback } from "@/lib/platform/feedback/store";
@@ -36,6 +36,14 @@ test("four and five stars can be quoted, three is stored only, and one or two ne
   assert.equal(feedbackKind(3), "mid");
   assert.equal(feedbackKind(2), "follow-up");
   assert.equal(feedbackKind(1), "follow-up");
+  assert.equal(lowScoreMax, 6);
+  assert.equal(scoreKind(0), "follow-up");
+  assert.equal(scoreKind(6), "follow-up");
+  assert.equal(scoreKind(7), "mid");
+  assert.equal(scoreKind(8), "mid");
+  assert.equal(scoreKind(9), "good");
+  assert.equal(scoreKind(10), "good");
+  assert.equal(quoteLine(5, "Quick and tidy.", 9), 'Tenant feedback: "Quick and tidy." (9/10)');
   assert.equal(quoteLine(5, "Quick and tidy."), 'Tenant feedback: "Quick and tidy." (5 stars)');
   assert.equal(quoteLine(4, "  "), "Tenant feedback: (4 stars)");
   const slack = slackPreview({ business: "emoro", address: testFeedbackJob.address, stars: 2, comment: "Still leaking" });
@@ -72,6 +80,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
         follow_state: params[6],
         address: params[7],
         token_hash: params[8],
+        score: params[9] ?? null,
         received_at: "2026-12-01T03:00:00.000Z",
       };
       saved.push(row);
@@ -148,6 +157,43 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   );
   assert.equal(again.ok && again.already, true);
   if (again.ok) assert.equal(again.row.comment, "Quick and tidy.");
+
+  const lowScore = await saveFeedback(
+    { id: "s6", jobId: testFeedbackJob.id, business: "emoro", score: 6, comment: "Not great", address: testFeedbackJob.address, tokenHash: "hash-s6" },
+    query,
+    testBranchId,
+  );
+  assert.equal(lowScore.ok && lowScore.row.followState, "open");
+  assert.equal(lowScore.ok && lowScore.row.score, 6);
+  assert.equal(lowScore.ok && feedbackMatches(lowScore.row, "follow-up"), true);
+  const highScore = await saveFeedback(
+    { id: "s10", jobId: testFeedbackJob.id, business: "emoro", score: 10, comment: "Excellent", address: testFeedbackJob.address, tokenHash: "hash-s10" },
+    query,
+    testBranchId,
+  );
+  assert.equal(highScore.ok && highScore.row.quoteState, "unquoted");
+  assert.equal(highScore.ok && feedbackMatches(highScore.row, "good"), true);
+  const averages = feedbackAverages([
+    { stars: 5, score: null },
+    { stars: 6, score: 6 },
+    { stars: 10, score: 10 },
+  ]);
+  assert.equal(averages.starCount, 1);
+  assert.equal(averages.starMean, 5);
+  assert.equal(averages.scoreCount, 2);
+  assert.equal(averages.scoreMean, 8);
+  const zero = await saveFeedback(
+    { id: "s0", jobId: testFeedbackJob.id, business: "emoro", score: 0, comment: "", address: testFeedbackJob.address, tokenHash: "hash-s0" },
+    query,
+    testBranchId,
+  );
+  assert.equal(zero.ok && zero.row.followState, "open");
+  const rejected = await saveFeedback(
+    { id: "s11", jobId: testFeedbackJob.id, business: "emoro", score: 11, comment: "", address: "", tokenHash: "hash-s11" },
+    query,
+    testBranchId,
+  );
+  assert.equal(rejected.ok, false);
 });
 
 test("a low score plans one company reply and a flag, without changing the invoice status", async () => {
@@ -218,6 +264,13 @@ test("Leave keeps the personal SMS and shows the company preview beside it", () 
   assert.match(rate, /How did we go\?/);
   assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
   assert.match(rate, /Submit/);
+  assert.match(rate, /Thanks\. We've got it\./);
+  assert.match(rate, /Poor/);
+  assert.match(rate, /Excellent/);
+  assert.equal(rate.includes("Not likely"), false);
+  assert.equal(rate.includes("Very likely"), false);
+  assert.match(rate, /const scores = \[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10\]/);
+  assert.equal(rate.includes("★"), false);
   assert.equal(rate.includes("Google"), false);
   assert.equal(rate.includes("voucher"), false);
   assert.equal(rate.includes("within"), false);

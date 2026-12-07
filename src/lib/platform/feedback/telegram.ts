@@ -46,7 +46,7 @@ export function shouldNag(lastAlertAt: string | null, now = new Date()): boolean
   return nagWindow(melbourneHour(now)) && nagDue(lastAlertAt, now);
 }
 
-export function alertText(input: { business: FeedbackBusiness; address: string; stars: number; comment: string; receivedAt: string; reviewUrl: string; nag?: boolean }): string {
+export function alertText(input: { business: FeedbackBusiness; address: string; stars: number; score?: number | null; comment: string; receivedAt: string; reviewUrl: string; nag?: boolean }): string {
   const when = new Date(input.receivedAt);
   const clock = Number.isNaN(when.getTime())
     ? input.receivedAt
@@ -56,7 +56,7 @@ export function alertText(input: { business: FeedbackBusiness; address: string; 
     input.nag ? "仍未解决" : "需要跟进",
     companyName(input.business),
     place ? `地址：${mapsUrl(place)}` : "地址：（没有地址）",
-    `星级：${input.stars}`,
+    input.score == null ? `星级：${input.stars}` : `评分：${input.score}/10`,
     `评论：${input.comment.trim() || "（无）"}`,
     `时间：${clock}`,
     `评价：${input.reviewUrl}`,

@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { companyName, followUpLetter, quietHours, quoteLine, replySubject, slackPreview, testFeedbackJob, threadSubject, type FeedbackCopy } from "@/lib/platform/feedback/copy";
+import { companyName, feedbackAverages, followUpLetter, quietHours, quoteLine, replySubject, rowKind, scoreLabel, slackPreview, testFeedbackJob, threadSubject, type FeedbackCopy } from "@/lib/platform/feedback/copy";
 import { feedbackMatches, type FeedbackFilter, type FeedbackRow } from "@/lib/platform/feedback/store";
 
 const filters: { id: FeedbackFilter; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "good", label: "好评" },
-  { id: "mid", label: "3星/中评" },
+  { id: "mid", label: "中评" },
   { id: "follow-up", label: "需要跟进" },
   { id: "resolved", label: "已解决" },
   { id: "unquoted", label: "未引用" },
@@ -26,6 +26,8 @@ export function FeedbackScreen({ rows, note, preview }: { rows: FeedbackRow[]; n
   const [items, setItems] = useState(rows);
   const [status, setStatus] = useState("");
   const shown = items.filter((row) => feedbackMatches(row, filter));
+  const averages = feedbackAverages(items);
+  const mean = (value: number | null) => (value == null ? "" : value.toFixed(1));
 
   async function resolve(id: string) {
     const response = await fetch("/internal/platform/feedback/resolve", {
@@ -67,6 +69,10 @@ export function FeedbackScreen({ rows, note, preview }: { rows: FeedbackRow[]; n
           <p className="mt-3">{preview.link}</p>
         )}
       </section>
+      <p className="mt-4 text-sm text-slate-700">
+        {averages.scoreCount > 0 ? `平均 0–10：${mean(averages.scoreMean)}（${averages.scoreCount}）` : "还没有 0–10 的评价。"}
+        {averages.starCount > 0 ? ` 旧星级：${mean(averages.starMean)} / 5（${averages.starCount}）` : ""}
+      </p>
       <div className="mt-4 flex flex-wrap gap-2">
         {filters.map((item) => (
           <button
@@ -84,18 +90,18 @@ export function FeedbackScreen({ rows, note, preview }: { rows: FeedbackRow[]; n
         {shown.map((row) => (
           <li key={row.id} className="rounded-md border border-slate-200 p-3 text-sm">
             <p className="font-semibold text-brand-navy">
-              {companyName(row.business)} · {row.stars} stars
+              {companyName(row.business)} · {scoreLabel(row)}
             </p>
             <p className="text-slate-600">
               {row.address || row.jobId} · {when(row.receivedAt)}
-              {row.stars === 3 ? " · 中评" : ""}
+              {rowKind(row) === "mid" ? " · 中评" : ""}
               {row.quoteState === "unquoted" ? " · 未引用" : ""}
               {row.quoteState === "quoted" ? " · 已引用" : ""}
               {row.followState === "open" ? " · 需要跟进" : ""}
               {row.followState === "resolved" ? " · 已解决" : ""}
             </p>
             {row.comment ? <p className="mt-2 whitespace-pre-wrap">{row.comment}</p> : null}
-            {row.stars <= 2 ? <FollowUpPreview row={row} /> : null}
+            {rowKind(row) === "follow-up" ? <FollowUpPreview row={row} /> : null}
             {row.followState === "open" ? (
               <button type="button" onClick={() => void resolve(row.id)} className="mt-2 h-10 rounded-md border border-brand-navy px-3 font-semibold text-brand-navy">
                 已解决
@@ -128,7 +134,7 @@ export function ReviewCopyButton({ row }: { row: FeedbackRow }) {
   const [label, setLabel] = useState(row.quoteState === "quoted" ? "已引用" : "复制好评");
 
   async function copy() {
-    const line = quoteLine(row.stars, row.comment);
+    const line = quoteLine(row.stars, row.comment, row.score);
     try {
       await navigator.clipboard.writeText(line);
     } catch {
