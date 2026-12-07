@@ -10,7 +10,6 @@ CREATE TABLE IF NOT EXISTS platform.pm_review_emails (
   subject text NOT NULL DEFAULT '',
   body text NOT NULL DEFAULT '',
   reply_to text NOT NULL DEFAULT '',
-  callback_id text NOT NULL DEFAULT '',
   queued_at timestamptz,
   sent_at timestamptz
 );

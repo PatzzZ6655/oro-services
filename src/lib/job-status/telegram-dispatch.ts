@@ -3,9 +3,8 @@ import { collectedStatus, resumeKeyboard, resumeWorkStatus, waitingStatus, type 
 import { signedCallback } from "@/lib/job-status/chase";
 import { finishStatus } from "@/lib/job-status/map";
 
-export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | "opportunity" | "handled" | "pm-review" | "unknown" {
+export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | "opportunity" | "handled" | "unknown" {
   if (data.startsWith("hd.")) return "handled";
-  if (data.startsWith("ps.")) return "pm-review";
   if (data.startsWith("ok.")) return "ok";
   if (data.startsWith("cb.") || data.startsWith("cn.") || data.startsWith("cr.")) return "chase";
   if (data.startsWith("kc.") || data.startsWith("kl.") || data.startsWith("ky.") || data.startsWith("kn.") || data.startsWith("kt.")) return "key";
