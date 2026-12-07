@@ -1,7 +1,7 @@
 import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { companySignOff, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
-/** Make's Reminder Date is the issue date plus 45 days. A Final invoice is due 30 days after issue, so the reminder is 15 days after the due date. It is sent once, the day after that date. */
+/** Make's Reminder Date is the issue date plus 45 days. A Final invoice is due 30 days after issue, so the reminder is due on the due date plus 15 days. */
 export const reminderDaysAfterDue = 15;
 
 function parts(iso: string): [number, number, number] | null {
@@ -34,7 +34,40 @@ export function overdueLabel(input: { dueDate: string; today: string; sent: bool
  */
 export function reminderIsDue(input: { type: string; dueDate: string; today: string; sent: boolean; paid: boolean; reminded: boolean }): boolean {
   if (input.type !== "final" || !input.sent || input.paid || input.reminded) return false;
-  return daysAfterDue(input.dueDate, input.today) > reminderDaysAfterDue;
+  return daysAfterDue(input.dueDate, input.today) >= reminderDaysAfterDue;
+}
+
+export function maskEmail(email: string): string {
+  const [user, host] = email.split("@");
+  if (!user || !host) return "***";
+  return `${user.slice(0, 1)}***@${host.slice(0, 1)}***`;
+}
+
+export type ReminderCandidate = {
+  id: string;
+  number: string;
+  business: QuoteCompany;
+  jobId: string;
+  address: string;
+  dueDate: string;
+  type: string;
+  sent: boolean;
+  paid: boolean;
+  reminded: boolean;
+  testJob: boolean;
+};
+
+/** Final, sent, unpaid, and at least 15 days past the due date. A real job is skipped while the invoice switch is off. */
+export function classifyReminder(row: ReminderCandidate, today: string, live: boolean): { action: "send" } | { action: "skip"; reason: string } {
+  if (row.paid) return { action: "skip", reason: "paid" };
+  if (row.reminded) return { action: "skip", reason: "already reminded" };
+  if (!row.sent) return { action: "skip", reason: "not sent" };
+  if (row.type !== "final") return { action: "skip", reason: "not a final invoice" };
+  if (!reminderIsDue({ type: row.type, dueDate: row.dueDate, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
+    return { action: "skip", reason: "not due yet" };
+  }
+  if (!row.testJob && !live) return { action: "skip", reason: "real invoices are off" };
+  return { action: "send" };
 }
 
 /** The live reminder text. Emoro says "Hi there,". Emporo says "Dear Team,". The unused Gmail draft is not used. */

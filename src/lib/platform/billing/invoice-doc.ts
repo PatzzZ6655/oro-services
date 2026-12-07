@@ -267,12 +267,42 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
   };
 }
 
-/** Records one reminder. A second call is refused by the route. Notion is not written. */
-export async function saveInvoiceReminder(input: { query: Query; id: string; sentAt: string }): Promise<void> {
-  await input.query(
-    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; sent: boolean | string | null }[]> {
+  return query(
+    `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+     FROM platform.billing_docs d
+     WHERE d.kind = 'invoice'
+       AND (coalesce(d.invoice_type, '') = 'final' OR coalesce(d.sections->>'invoiceType', '') = 'final')
+       AND coalesce(d.sections->>'paidAt', '') = ''`,
+  );
+}
+
+/** Claims the one reminder. A second claim, including a concurrent one, changes nothing. Notion is not written. */
+export async function claimInvoiceReminder(input: { query: Query; id: string; sentAt: string }): Promise<boolean> {
+  const rows = await input.query<{ id: string }>(
+    `UPDATE platform.billing_docs
+     SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb
+     WHERE id = $1::uuid
+       AND coalesce(sections->>'reminderSentAt', '') = ''
+       AND coalesce(sections->>'paidAt', '') = ''
+     RETURNING id::text AS id`,
     [input.id, JSON.stringify({ reminderSentAt: input.sentAt, overdue: true })],
   );
+  return Boolean(rows[0]?.id);
+}
+
+/** Gives the reminder back when the email was not sent. */
+export async function releaseInvoiceReminder(input: { query: Query; id: string; sentAt: string }): Promise<void> {
+  await input.query(
+    `UPDATE platform.billing_docs
+     SET sections = coalesce(sections, '{}'::jsonb) || '{"reminderSentAt":"","overdue":false}'::jsonb
+     WHERE id = $1::uuid AND sections->>'reminderSentAt' = $2`,
+    [input.id, input.sentAt],
+  );
+}
+
+export async function recordInvoiceReminder(input: { query: Query; id: string; sentAt: string }): Promise<void> {
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'reminded', $2::jsonb)`,
     [input.id, JSON.stringify({ sentAt: input.sentAt })],

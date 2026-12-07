@@ -23,8 +23,8 @@ test("a reminder follows Make: one Final reminder, 15 days after the due date, a
   assert.equal(overdueLabel({ dueDate: due, today: "2026-12-01", sent: true, paid: false }), "");
   assert.equal(overdueLabel({ dueDate: due, today: "2026-12-04", sent: true, paid: false }), "Overdue 3 days");
   assert.equal(overdueLabel({ dueDate: due, today: "2026-12-20", sent: true, paid: true }), "");
-  assert.equal(reminderIsDue({ type: "final", dueDate: due, today: "2026-12-16", sent: true, paid: false, reminded: false }), false);
-  assert.equal(reminderIsDue({ type: "final", dueDate: due, today: "2026-12-17", sent: true, paid: false, reminded: false }), true);
+  assert.equal(reminderIsDue({ type: "final", dueDate: due, today: "2026-12-15", sent: true, paid: false, reminded: false }), false);
+  assert.equal(reminderIsDue({ type: "final", dueDate: due, today: "2026-12-16", sent: true, paid: false, reminded: false }), true);
   assert.equal(reminderIsDue({ type: "final", dueDate: due, today: "2026-12-20", sent: true, paid: false, reminded: true }), false);
   assert.equal(reminderIsDue({ type: "final", dueDate: due, today: "2026-12-20", sent: true, paid: true, reminded: false }), false);
   assert.equal(reminderIsDue({ type: "deposit", dueDate: due, today: "2026-12-20", sent: true, paid: false, reminded: false }), false);

@@ -1,0 +1,113 @@
+import { siteUrl } from "@/lib/content";
+import type { Query } from "@/lib/jobs/queries";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { listFinalUnpaidInvoices, claimInvoiceReminder, recordInvoiceReminder, releaseInvoiceReminder, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
+import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
+import { classifyReminder, reminderEmail, reminderSendTarget, type ReminderCandidate } from "@/lib/platform/billing/invoice-reminder";
+import { invoiceLive } from "@/lib/platform/test-job";
+import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
+
+/** Not added to vercel.json. The VM calls this once a day. */
+export const invoiceReminderCron = {
+  path: "/api/platform/invoice-reminders",
+  method: "POST",
+  header: "Authorization: Bearer $CRON_SECRET",
+  schedule: "0 9 * * *",
+  timezone: "Australia/Melbourne",
+  dryRun: "POST the same URL with JSON {\"dry_run\":true}. Nothing is sent.",
+  openClaw: `TZ=Australia/Melbourne cron '0 9 * * *' curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" -H "content-type: application/json" -d '{"dry_run":false}' ${siteUrl}/api/platform/invoice-reminders`,
+};
+
+export type ReminderSummary = {
+  today: string;
+  dryRun: boolean;
+  sent: number;
+  skipped: number;
+  failed: number;
+  invoices: { number: string; result: "sent" | "would send" | "skipped" | "failed"; reason?: string }[];
+};
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function asBusiness(value: string): QuoteCompany | "" {
+  return value === "emoro" || value === "emporo" ? value : "";
+}
+
+export async function runInvoiceReminders(input: {
+  query: Query;
+  env: object;
+  today: string;
+  dryRun: boolean;
+  loadPm: (business: QuoteCompany, jobId: string) => Promise<string>;
+  send: (message: { to: string; cc: string; subject: string; text: string }) => Promise<boolean>;
+}): Promise<ReminderSummary> {
+  const live = invoiceLive(input.env);
+  const rows = await listFinalUnpaidInvoices(input.query);
+  const summary: ReminderSummary = { today: input.today, dryRun: input.dryRun, sent: 0, skipped: 0, failed: 0, invoices: [] };
+  for (const raw of rows) {
+    const sections = raw.sections && typeof raw.sections === "object" ? raw.sections as Record<string, unknown> : {};
+    const business = asBusiness(raw.business);
+    const number = (raw.number ?? "").trim() || textOf(sections.invoiceNumber);
+    if (!business || !number) continue;
+    const address = (raw.property_address ?? "").trim() || textOf(sections.address);
+    const testJob = raw.is_test === true || raw.is_test === "t" || raw.is_test === "true" || /^TEST_INV_/.test(number) || isDepartStyleTestJob({ title: address, address, phones: [] });
+    const candidate: ReminderCandidate = {
+      id: raw.id,
+      number,
+      business,
+      jobId: raw.job_id,
+      address,
+      dueDate: textOf(sections.dueDate),
+      type: textOf(sections.invoiceType) || "final",
+      sent: invoiceSentSeen(raw.sent),
+      paid: Boolean(textOf(sections.paidAt)),
+      reminded: Boolean(textOf(sections.reminderSentAt)),
+      testJob,
+    };
+    const decision = classifyReminder(candidate, input.today, live);
+    if (decision.action === "skip") {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: decision.reason });
+      console.info("invoice reminder skipped", number, decision.reason);
+      continue;
+    }
+    const pmEmail = candidate.testJob ? "" : await input.loadPm(business, candidate.jobId).catch(() => "");
+    const who = reminderSendTarget({ testJob: candidate.testJob, live, business, pmEmail });
+    if ("blocked" in who) {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: who.blocked.startsWith("This job has no") ? "no property manager email" : "not sent" });
+      console.info("invoice reminder skipped", number, "no property manager email");
+      continue;
+    }
+    if (candidate.testJob && (who.to !== "zhuyubskl@gmail.com" || who.cc !== "")) {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "test recipient refused" });
+      continue;
+    }
+    if (input.dryRun) {
+      summary.invoices.push({ number, result: "would send" });
+      continue;
+    }
+    const claimed = await claimInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => false);
+    if (!claimed) {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "already reminded" });
+      continue;
+    }
+    const mail = reminderEmail({ business, number, address: candidate.address });
+    const sent = await input.send({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text }).catch(() => false);
+    if (!sent) {
+      await releaseInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
+      summary.failed += 1;
+      summary.invoices.push({ number, result: "failed", reason: "the email was not sent" });
+      continue;
+    }
+    await recordInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
+    await setPlatformJobStatus({ query: input.query, jobId: candidate.jobId, business, title: candidate.address || number, status: "Overdued" }).catch(() => "");
+    summary.sent += 1;
+    summary.invoices.push({ number, result: "sent" });
+  }
+  return summary;
+}
