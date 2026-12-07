@@ -34,17 +34,27 @@ export function leaveOneLine(value: string, max: number): string {
 }
 
 /**
- * Make's stored Leave sentences. The voucher clause and the Google review link are not added:
- * this path does not create a voucher and does not have Make's review link.
+ * Make's review URL for this company. Blank, or any value containing PASTE, is left out.
+ * EMORO_REVIEW_LINK and EMPORO_REVIEW_LINK are the public Google review URLs.
  */
-export function leaveSms(input: { name: string; brand: string; address: string; outcome: "complete" | "return" }): string {
+export function leaveReviewLink(business: Business, env: object = process.env): string {
+  const record = env as { EMORO_REVIEW_LINK?: string; EMPORO_REVIEW_LINK?: string };
+  const raw = business === "emporo" ? record.EMPORO_REVIEW_LINK : record.EMORO_REVIEW_LINK;
+  const value = (raw ?? "").trim();
+  if (!value || value.includes("PASTE")) return "";
+  return value;
+}
+
+/** Make's stored Leave sentences. The voucher clause is not added. The review clause is added only when a real link is configured. */
+export function leaveSms(input: { name: string; brand: string; address: string; outcome: "complete" | "return"; reviewLink?: string }): string {
   const first = leaveFirstName(input.name);
+  const hello = first ? `Hi ${first}` : "Hi";
   if (input.outcome === "return") {
-    const hello = first ? `Hi ${first}` : "Hi";
     return `${hello}, ${input.brand} here. Today's work at ${input.address} is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - ${input.brand}`;
   }
-  const hello = first ? `Hi ${first}` : "Hi";
-  return `${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best! - ${input.brand}`;
+  const link = (input.reviewLink ?? "").trim();
+  const review = link && !link.includes("PASTE") ? ` If you were happy with our work, we'd really appreciate a Google review: ${link}` : "";
+  return `${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best!${review} - ${input.brand}`;
 }
 
 export function leaveSummary(input: { visit: number; outcome: "complete" | "return"; checklist: string; issues: string }): string {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { jobFinishStatus, leaveSms, leaveSummary, nativeLeaveAllowed, nativeLeaveEnabled } from "@/lib/platform/leave/plan";
+import { jobFinishStatus, leaveReviewLink, leaveSms, leaveSummary, nativeLeaveAllowed, nativeLeaveEnabled } from "@/lib/platform/leave/plan";
 import { runNativeLeave, type LeaveFacts } from "@/lib/platform/leave/run";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -52,7 +52,28 @@ test("the stored Leave sentences do not add a voucher or a review link", () => {
   assert.equal(done, "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! - Emoro Building");
   assert.equal(back, "Hi Sam, Emoro Building here. Today's work at 1 Native St, Testville VIC 3108 is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - Emoro Building");
   assert.equal(done.includes("voucher"), false);
+  assert.equal(done.includes("Google review"), false);
   assert.equal(done.includes("Dear Jean"), false);
+  assert.equal(leaveReviewLink("emoro", { EMORO_REVIEW_LINK: "PASTE_EMORO_GOOGLE_REVIEW_LINK_HERE" }), "");
+  assert.equal(leaveReviewLink("emporo", { EMPORO_REVIEW_LINK: "PASTE_EMPORO_GOOGLE_REVIEW_LINK_HERE" }), "");
+  const linked = leaveSms({
+    name: "Sam Tenant",
+    brand: "Emoro Building",
+    address: "1 Native St, Testville VIC 3108",
+    outcome: "complete",
+    reviewLink: "https://g.page/r/emoro-example",
+  });
+  assert.equal(linked, "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! If you were happy with our work, we'd really appreciate a Google review: https://g.page/r/emoro-example - Emoro Building");
+  const returning = leaveSms({
+    name: "Sam Tenant",
+    brand: "Emporo Plumbing",
+    address: "1 Native St, Testville VIC 3108",
+    outcome: "return",
+    reviewLink: "https://g.page/r/emporo-example",
+  });
+  assert.equal(returning.includes("Google review"), false);
+  assert.equal(linked.includes("/rate/"), false);
+  assert.equal(linked.includes("voucher"), false);
 });
 
 test("a complete TEST leave marks the visit and the job, and does not email", async () => {
@@ -88,6 +109,8 @@ test("a complete TEST leave marks the visit and the job, and does not email", as
   assert.equal(result.body.ok && result.body.testLeave, true);
   assert.equal(result.body.ok && result.body.pmEmailedTo, "");
   assert.equal(result.body.ok && result.body.voucherCode, "");
+  assert.equal(result.body.ok && result.body.reviewLinkConfigured, false);
+  assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Job complete" } });
   assert.deepEqual(jobs[0]?.Status, { select: { name: jobFinishStatus } });
   assert.deepEqual(jobs[0]?.["Completion Emailed"], { checkbox: true });
@@ -121,6 +144,7 @@ test("a return visit does not finish the job", async () => {
     comment: async () => true,
   });
   assert.equal(result.body.ok && result.body.outcome, "return");
+  assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Return visit needed" } });
   assert.equal(jobPatched, false);
 });
@@ -180,4 +204,29 @@ test("no open visit writes nothing", async () => {
   });
   assert.equal(result.status, 409);
   assert.equal(wrote, false);
+});
+
+test("a complete TEST leave adds the Google review clause only when the company link is real", async () => {
+  const result = await runNativeLeave({
+    business: "emporo",
+    jobId: "job-review",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_LEAVE: "1", EMPORO_REVIEW_LINK: "https://g.page/r/emporo-example" },
+    outcome: "complete",
+    notes: "",
+    checklist: "",
+    issues: "",
+    facts: facts(),
+    now,
+    query: memoryQuery(),
+    patchVisit: async () => true,
+    patchJob: async () => true,
+    comment: async () => true,
+  });
+  assert.equal(result.body.ok && result.body.reviewLinkConfigured, true);
+  assert.equal(
+    result.body.ok && result.body.sms,
+    "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! If you were happy with our work, we'd really appreciate a Google review: https://g.page/r/emporo-example - Emporo Plumbing",
+  );
+  assert.equal(result.body.ok && result.body.pmEmailedTo, "");
 });

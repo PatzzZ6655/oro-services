@@ -15,6 +15,7 @@ import {
   leaveBrand,
   leaveIssueComment,
   leaveOneLine,
+  leaveReviewLink,
   leaveSms,
   leaveSummary,
   melbourneLeaveDate,
@@ -236,7 +237,8 @@ export async function runNativeLeave(input: {
   }
   const brand = leaveBrand(input.business);
   const person = input.facts.people[0];
-  const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome });
+  const reviewLink = leaveReviewLink(input.business, input.env);
+  const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome, reviewLink });
   const contactsOut: Contact[] = person?.phone
     ? [{ name: person.name, phone: person.phone, sms }]
     : [];
@@ -255,7 +257,7 @@ export async function runNativeLeave(input: {
     checklist,
     issues,
     summary: leaveSummary({ visit: visit.number, outcome: input.outcome, checklist, issues }),
-    reviewLinkConfigured: false,
+    reviewLinkConfigured: input.outcome === "complete" && reviewLink.length > 0,
     pmEmailedTo: "",
     voucherCode: "",
     voucherExpiry: "",
