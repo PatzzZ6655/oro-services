@@ -1,4 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { siteUrl } from "@/lib/content";
+import { feedbackSecret, readFeedbackToken, signFeedbackToken } from "@/lib/platform/feedback/token";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Every other job still calls Make. */
@@ -33,19 +35,15 @@ export function leaveOneLine(value: string, max: number): string {
   return value.replace(/[\u0000-\u001F]+/g, " ").replace(/\\/g, "/").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-/**
- * Make's review URL for this company. Blank, or any value containing PASTE, is left out.
- * EMORO_REVIEW_LINK and EMPORO_REVIEW_LINK are the public Google review URLs.
- */
-export function leaveReviewLink(business: Business, env: object = process.env): string {
-  const record = env as { EMORO_REVIEW_LINK?: string; EMPORO_REVIEW_LINK?: string };
-  const raw = business === "emporo" ? record.EMPORO_REVIEW_LINK : record.EMORO_REVIEW_LINK;
-  const value = (raw ?? "").trim();
-  if (!value || value.includes("PASTE")) return "";
-  return value;
+/** The existing per-job /rate/ page. Empty when that link cannot be signed. */
+export function leaveReviewLink(input: { business: Business; jobId: string; address: string }, env: object = process.env): string {
+  const secret = feedbackSecret(env as NodeJS.ProcessEnv);
+  const token = signFeedbackToken({ jobId: input.jobId, business: input.business, address: input.address }, secret);
+  if (!token || !readFeedbackToken(token, secret)) return "";
+  return `${siteUrl}/rate/${token}`;
 }
 
-/** Make's stored Leave sentences. The voucher clause is not added. The review clause is added only when a real link is configured. */
+/** Make's stored Leave sentences. The voucher clause is not added. A complete visit can add the /rate/ clause. */
 export function leaveSms(input: { name: string; brand: string; address: string; outcome: "complete" | "return"; reviewLink?: string }): string {
   const first = leaveFirstName(input.name);
   const hello = first ? `Hi ${first}` : "Hi";
@@ -53,7 +51,7 @@ export function leaveSms(input: { name: string; brand: string; address: string; 
     return `${hello}, ${input.brand} here. Today's work at ${input.address} is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - ${input.brand}`;
   }
   const link = (input.reviewLink ?? "").trim();
-  const review = link && !link.includes("PASTE") ? ` If you were happy with our work, we'd really appreciate a Google review: ${link}` : "";
+  const review = link ? ` If you were happy with our work, we'd really appreciate a review: ${link}` : "";
   return `${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best!${review} - ${input.brand}`;
 }
 

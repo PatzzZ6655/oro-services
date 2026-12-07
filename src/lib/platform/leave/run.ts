@@ -237,7 +237,7 @@ export async function runNativeLeave(input: {
   }
   const brand = leaveBrand(input.business);
   const person = input.facts.people[0];
-  const reviewLink = leaveReviewLink(input.business, input.env);
+  const reviewLink = leaveReviewLink({ business: input.business, jobId: input.jobId, address: input.facts.address }, input.env);
   const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome, reviewLink });
   const contactsOut: Contact[] = person?.phone
     ? [{ name: person.name, phone: person.phone, sms }]
