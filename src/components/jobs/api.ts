@@ -29,6 +29,16 @@ async function read<T>(response: Response, path: string): Promise<T> {
   return data as T;
 }
 
+export async function getJobs<T>(path: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { headers: { accept: "application/json" }, cache: "no-store" });
+  } catch {
+    throw new JobsClientError(0, "network", "The network failed. Try again.");
+  }
+  return read<T>(response, path);
+}
+
 export async function postJobs<T>(path: string, body: unknown): Promise<T> {
   let response: Response;
   try {

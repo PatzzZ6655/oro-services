@@ -90,6 +90,9 @@ export function HomeScreen() {
         <Link href="/jobs/schedule" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Schedule
         </Link>
+        <Link href="/jobs/calendar" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+          Calendar
+        </Link>
         <Link href="/internal/sms-reply" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           SMS reply
         </Link>
