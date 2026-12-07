@@ -24,6 +24,7 @@ import {
 } from "@/lib/jobs-app/invoice";
 import { readInvoiceHandoff } from "@/lib/jobs-app/leave-draft";
 import type { Business } from "@/lib/jobs-app/types";
+import { invoiceModulesOff, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
@@ -59,6 +60,7 @@ type ContextBody = {
   existingInvoice: { number: string; status: string; url: string };
   reuseExistingPage: boolean;
   photoNotes?: string;
+  photoOptions?: string[];
 };
 
 type DraftBody = {
@@ -104,6 +106,7 @@ type Saved = {
   numberNote: string;
   existingWarning: string;
   dictation: string;
+  photoOptions: { label: string; on: boolean }[];
   primaryObjective: string;
   tasks: InvoiceTask[];
   recommendationOn: boolean;
@@ -130,6 +133,7 @@ type Saved = {
   templateCheck: string;
   isTest: boolean;
   amountSuggestion: string;
+  modules: InvoiceModules;
 };
 
 function blank(jobId: string, clientName: string, address: string): Saved {
@@ -143,6 +147,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     numberNote: "",
     existingWarning: "",
     dictation: "",
+    photoOptions: [],
     primaryObjective: "",
     tasks: [{ label: "", text: "" }],
     recommendationOn: false,
@@ -169,6 +174,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     templateCheck: "",
     isTest: false,
     amountSuggestion: "",
+    modules: { ...invoiceModulesOff },
   };
 }
 
@@ -194,6 +200,19 @@ function readSaved(jobId: string, clientName: string, address: string): Saved {
       clauses: Array.isArray(value.clauses) ? value.clauses.slice(0, 12) : [],
       missing: Array.isArray(value.missing) ? value.missing.slice(0, 12) : [],
       questions: Array.isArray(value.questions) ? value.questions.slice(0, 12) : [],
+      modules: {
+        ...invoiceModulesOff,
+        ...(value.modules && typeof value.modules === "object"
+          ? Object.fromEntries(Object.keys(invoiceModulesOff).map((key) => [key, (value.modules as Record<string, unknown>)[key] === true]))
+          : {}),
+      },
+      photoOptions: Array.isArray(value.photoOptions)
+        ? value.photoOptions.flatMap((item) => {
+            if (!item || typeof item !== "object") return [];
+            const row = item as { label?: unknown; on?: unknown };
+            return typeof row.label === "string" && row.label.trim() ? [{ label: row.label, on: row.on === true }] : [];
+          }).slice(0, 24)
+        : [],
     };
   } catch {
     return fresh;
@@ -205,6 +224,7 @@ export function InvoiceWizard({
   jobId,
   clientName,
   address,
+  testJob = false,
   onBack,
   onDone,
 }: {
@@ -212,6 +232,7 @@ export function InvoiceWizard({
   jobId: string;
   clientName: string;
   address: string;
+  testJob?: boolean;
   onBack: () => void;
   onDone: () => void;
 }) {
@@ -268,7 +289,12 @@ export function InvoiceWizard({
         ? `An invoice is already on this job: ${context.existingInvoice.number}${context.existingInvoice.status ? ` (${context.existingInvoice.status})` : ""}.${context.reuseExistingPage ? " Generating again reuses that page." : ""}`
         : "";
       const handoff = readInvoiceHandoff(jobId);
-      const carried = [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
+      const carried = testJob
+        ? [handoff?.notes, handoff?.issues].filter((item) => item && item.trim()).join("\n\n")
+        : [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
+      const options = testJob
+        ? (context.photoOptions ?? []).filter((label) => label.trim()).slice(0, 24).map((label) => ({ label, on: false }))
+        : [];
       patch({
         step: "context",
         invoiceNumber: invoiceNumberToShow(context.existingInvoice?.number ?? "", form.invoiceNumber, context.suggestedNumber),
@@ -277,6 +303,7 @@ export function InvoiceWizard({
         numberNote: context.numberNote,
         existingWarning: existing,
         dictation: form.dictation || carried,
+        photoOptions: form.photoOptions.length > 0 ? form.photoOptions : options,
       });
     } catch (reason) {
       fail(reason);
@@ -306,6 +333,7 @@ export function InvoiceWizard({
         title: clientName,
         address,
         dictation: form.dictation,
+        selectedPhotoNotes: testJob ? form.photoOptions.filter((item) => item.on).map((item) => item.label) : [],
         leaveNotes: handoff?.notes ?? "",
         leaveIssues: handoff?.issues ?? "",
         leaveOutcome: handoff?.outcome ?? "",
@@ -362,6 +390,10 @@ export function InvoiceWizard({
       scopeArea: form.invoiceType === "deposit" ? form.scopeArea : "",
       depositObjective: form.invoiceType === "deposit" ? form.depositObjective : "",
       conditions: form.invoiceType === "deposit" ? form.conditions.filter((item) => item.on).map((item) => item.text) : [],
+      ...(testJob ? {
+        modules: { ...form.modules, recommendation: form.recommendationOn },
+        selectedPhotoNotes: form.photoOptions.filter((item) => item.on).map((item) => item.label),
+      } : {}),
     };
   }
 
@@ -531,7 +563,23 @@ export function InvoiceWizard({
         <div className="flex flex-col gap-4">
           <p className="text-base">{hint.english}</p>
           <p className="text-base">{hint.chinese}</p>
-          <p className="text-base">The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it.</p>
+          <p className="text-base">{testJob ? "The job and leave notes are in the box. Photo notes stay out until you tick them." : "The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it."}</p>
+          {testJob && form.photoOptions.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-base font-semibold">Photo notes</p>
+              {form.photoOptions.map((item, index) => (
+                <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
+                  <input
+                    type="checkbox"
+                    className="h-6 w-6 accent-black"
+                    checked={item.on}
+                    onChange={(event) => patch({ photoOptions: form.photoOptions.map((row, itemIndex) => (itemIndex === index ? { ...row, on: event.target.checked } : row)) })}
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
           <label className="flex flex-col gap-2 text-base">
             Work done
             <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${fieldClass} min-h-48 py-3`} />
@@ -579,7 +627,7 @@ export function InvoiceWizard({
           {form.recommendationOn ? (
             <textarea value={form.recommendation} onChange={(event) => patch({ recommendation: event.target.value })} rows={3} className={`${fieldClass} py-3`} />
           ) : null}
-          <label className="flex flex-col gap-2 text-base">
+          {testJob ? null : <label className="flex flex-col gap-2 text-base">
             Notes
             <select value={form.notesMode} onChange={(event) => patch({ notesMode: event.target.value as NotesMode })} className={fieldClass}>
               <option value="remove">Remove</option>
@@ -587,7 +635,7 @@ export function InvoiceWizard({
               <option value="append">Append</option>
               <option value="keep">Keep</option>
             </select>
-          </label>
+          </label>}
           {form.suggestions.length > 0 ? (
             <div className="flex flex-col gap-2">
               <p className="text-lg font-semibold">Suggested additions</p>
@@ -607,14 +655,14 @@ export function InvoiceWizard({
               ))}
             </div>
           ) : null}
-          <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} />
-          <label className="flex flex-col gap-2 text-base">
+          {testJob ? null : <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} />}
+          {testJob ? null : <label className="flex flex-col gap-2 text-base">
             QA box
             <select value={form.qaBox} onChange={(event) => patch({ qaBox: event.target.value as QaChoice })} className={fieldClass}>
               <option value="keep">Keep</option>
               <option value="remove">Remove</option>
             </select>
-          </label>
+          </label>}
           {form.missing.length > 0 ? (
             <div className="flex flex-col gap-2">
               <p className="text-lg font-semibold">Might be missing</p>
@@ -683,6 +731,34 @@ export function InvoiceWizard({
             </div>
           ) : null}
           <ReviseBox busy={busy !== ""} rounds={form.rounds} onRevise={(message) => void revise(message)} />
+          {testJob ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-base font-semibold">Keep in the Doc</p>
+              <p className="text-base">Unticked parts are removed from the copy. The template is left as it is. Amounts stay blank.</p>
+              {([
+                ["materials", "Materials row"],
+                ["callout", "Call-out Fee row"],
+                ["variation", "Other / Variation row"],
+                ["deduction", "Call-out deduction row"],
+                ["qa", "QA box"],
+                ["notesTerms", "NOTES terms"],
+                ["investigative", "Investigative Repairs"],
+                ["customNote", "Custom note"],
+              ] as const).map(([key, label]) => (
+                <label key={key} className="flex min-h-14 items-center gap-3 text-base">
+                  <input type="checkbox" className="h-6 w-6 accent-black" checked={form.modules[key]} onChange={(event) => patch({ modules: { ...form.modules, [key]: event.target.checked } })} />
+                  {label}
+                </label>
+              ))}
+              {form.modules.customNote ? <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} placeholder="Custom note" /> : null}
+              {form.photoOptions.map((item, index) => (
+                <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
+                  <input type="checkbox" className="h-6 w-6 accent-black" checked={item.on} onChange={(event) => patch({ photoOptions: form.photoOptions.map((row, itemIndex) => (itemIndex === index ? { ...row, on: event.target.checked } : row)) })} />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
           <JobsButton type="button" onClick={generate} disabled={busy !== ""}>
             Create
           </JobsButton>

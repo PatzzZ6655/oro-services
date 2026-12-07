@@ -36,6 +36,26 @@ export function photoFactsText(facts: readonly PhotoFact[]): string {
   return ["Site photo record:", ...facts.map((fact) => `${fact.label}: ${fact.text}`)].join("\n");
 }
 
+/** One checkbox line: place, then Before/After, then the note. Unticked notes stay out of the invoice. */
+export function invoicePhotoOptionLabel(fact: Pick<PhotoFact, "label" | "before" | "after" | "note">): string {
+  const place = fact.label.replace(/\s+/g, " ").trim();
+  const sides = fact.before && fact.after ? "Before/After" : fact.before ? "Before" : fact.after ? "After" : "";
+  const note = (fact.note ?? "").replace(/\s+/g, " ").trim();
+  return [place, sides, note].filter(Boolean).join(" ");
+}
+
+export function invoicePhotoOptions(facts: readonly PhotoFact[]): string[] {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const fact of facts) {
+    const label = invoicePhotoOptionLabel(fact);
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    labels.push(label);
+  }
+  return labels;
+}
+
 /** Before notes plus the After photo status, one block per floor and area. Empty when there are no notes. */
 export function invoicePhotoDictation(facts: readonly PhotoFact[]): string {
   return facts

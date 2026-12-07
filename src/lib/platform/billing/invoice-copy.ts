@@ -27,6 +27,34 @@ export const workPlaceholderSentences = [
 
 export type TextReplace = { replaceAllText: { containsText: { text: string; matchCase: boolean }; replaceText: string } };
 
+export type InvoiceModules = {
+  recommendation: boolean;
+  materials: boolean;
+  callout: boolean;
+  variation: boolean;
+  deduction: boolean;
+  qa: boolean;
+  notesTerms: boolean;
+  investigative: boolean;
+  customNote: boolean;
+};
+
+export const invoiceModulesOff: InvoiceModules = {
+  recommendation: false,
+  materials: false,
+  callout: false,
+  variation: false,
+  deduction: false,
+  qa: false,
+  notesTerms: false,
+  investigative: false,
+  customNote: false,
+};
+
+export type InvoiceDocEdit =
+  | { deleteContentRange: { range: { startIndex: number; endIndex: number } } }
+  | { deleteTableRow: { tableCellLocation: { tableStartLocation: { index: number }; rowIndex: number; columnIndex: number } } };
+
 function clip(value: string, max = 2000): string {
   return value.replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -117,14 +145,16 @@ export function invoiceFillRequests(input: {
   recommendation: string;
   notesMode: string;
   notesText: string;
+  keepRecommendation?: boolean;
+  keepCustomNote?: boolean;
 }): TextReplace[] {
   const objective = clip(withoutMoney(input.primaryObjective));
-  const tasks = input.tasks
+  const taskLines = input.tasks
     .map((task) => [clip(withoutMoney(task.label), 120), clip(withoutMoney(task.text))].filter(Boolean).join(": "))
-    .filter(Boolean)
-    .join("\n");
-  const notes = input.notesMode === "remove" ? "" : clip(withoutMoney(input.notesText));
-  const recommendation = [clip(withoutMoney(input.recommendation)), notes].filter(Boolean).join("\n");
+    .filter(Boolean);
+  const custom = input.keepCustomNote ? clip(withoutMoney(input.notesText)) : input.keepCustomNote === undefined && input.notesMode !== "remove" ? clip(withoutMoney(input.notesText)) : "";
+  const tasks = [...taskLines, custom].filter(Boolean).join("\n");
+  const recommendation = input.keepRecommendation === false ? "" : clip(withoutMoney(input.recommendation));
   const requests: TextReplace[] = [];
   const token = (name: string, value: string) => {
     const next = clip(value, 300);
@@ -137,12 +167,125 @@ export function invoiceFillRequests(input: {
   token("due_date", input.dueDate);
   if (objective) requests.push(replace("Primary Objective", `Primary Objective\n${objective}`));
   if (tasks) requests.push(replace("Tasks Completed", `Tasks Completed\n${tasks}`));
-  workPlaceholderSentences.forEach((sentence, index) => {
-    requests.push(replace(sentence, index === 0 ? recommendation : ""));
-  });
+  if (input.keepRecommendation !== false && recommendation) {
+    workPlaceholderSentences.forEach((sentence, index) => {
+      requests.push(replace(sentence, index === 0 ? recommendation : ""));
+    });
+  }
   return requests;
 }
 
 export function fillWritesMoney(requests: readonly TextReplace[]): boolean {
   return requests.some((request) => moneyToken.test(request.replaceAllText.containsText.text) || /\$\s?\d/.test(request.replaceAllText.replaceText));
+}
+
+type DocParagraph = { text: string; start: number; end: number };
+type DocCell = { paragraphs: DocParagraph[]; text: string };
+type DocRow = { cells: DocCell[] };
+type DocTable = { start: number; end: number; rows: DocRow[]; text: string };
+
+function paragraphText(paragraph: { elements?: { textRun?: { content?: unknown } }[] }): string {
+  return (paragraph.elements ?? []).map((element) => (typeof element.textRun?.content === "string" ? element.textRun.content : "")).join("");
+}
+
+function cellOf(cell: { content?: unknown[] }): DocCell {
+  const content = Array.isArray(cell.content) ? cell.content : [];
+  const paragraphs = content.flatMap((element) => {
+    if (!element || typeof element !== "object") return [];
+    const row = element as { startIndex?: unknown; endIndex?: unknown; paragraph?: { elements?: { textRun?: { content?: unknown } }[] } };
+    if (!row.paragraph || typeof row.startIndex !== "number" || typeof row.endIndex !== "number" || row.endIndex <= row.startIndex) return [];
+    return [{ text: paragraphText(row.paragraph), start: row.startIndex, end: row.endIndex }];
+  });
+  return { paragraphs, text: paragraphs.map((item) => item.text).join("") };
+}
+
+function tablesOf(doc: unknown): DocTable[] {
+  const body = doc && typeof doc === "object" ? (doc as { body?: { content?: unknown[] } }).body : undefined;
+  if (!Array.isArray(body?.content)) return [];
+  return body.content.flatMap((element) => {
+    if (!element || typeof element !== "object") return [];
+    const table = element as { startIndex?: unknown; endIndex?: unknown; table?: { tableRows?: { tableCells?: { content?: unknown[] }[] }[] } };
+    if (!table.table?.tableRows || typeof table.startIndex !== "number" || typeof table.endIndex !== "number") return [];
+    const rows = table.table.tableRows.map((row) => ({ cells: (row.tableCells ?? []).map((cell) => cellOf(cell)) }));
+    return [{ start: table.startIndex, end: table.endIndex, rows, text: rows.map((row) => row.cells.map((cell) => cell.text).join(" ")).join("\n") }];
+  });
+}
+
+function shown(text: string): string {
+  return text.replace(/\n+$/g, "").trim();
+}
+
+function paragraphDelete(paragraph: DocParagraph, cellEnd: number): InvoiceDocEdit | null {
+  const end = paragraph.end === cellEnd && paragraph.end - paragraph.start > 1 ? paragraph.end - 1 : paragraph.end;
+  if (end <= paragraph.start) return null;
+  return { deleteContentRange: { range: { startIndex: paragraph.start, endIndex: end } } };
+}
+
+const keptAmountRow = /^(description|amount \(aud\)|labour|subtotal \(excl\. gst\):|gst \(10%\):|total \(incl\. gst\).*amount due:)$/i;
+
+function amountRowKind(label: string): keyof Pick<InvoiceModules, "materials" | "callout" | "variation" | "deduction"> | "" {
+  if (/^materials$/i.test(label)) return "materials";
+  if (/^call-out fee$/i.test(label)) return "callout";
+  if (/other\s*\/\s*variation/i.test(label)) return "variation";
+  if (/call-out fee deduction/i.test(label)) return "deduction";
+  return "";
+}
+
+/** Deletes unticked modules from a copied Doc. Header, invoice details, the work headings, the total rows, and payment terms stay. */
+export function invoiceModuleDeletes(doc: unknown, modules: InvoiceModules): InvoiceDocEdit[] {
+  const ranked: { at: number; request: InvoiceDocEdit }[] = [];
+  for (const table of tablesOf(doc)) {
+    if (/QUALITY ASSURANCE/i.test(table.text) && !modules.qa && !/PAYMENT TERMS/i.test(table.text)) {
+      ranked.push({ at: table.start, request: { deleteContentRange: { range: { startIndex: table.start, endIndex: table.end } } } });
+      continue;
+    }
+    const notesTable = /INVESTIGATIVE REPAIRS|standard terms/i.test(table.text);
+    if (notesTable && !/PAYMENT TERMS/i.test(table.text)) {
+      if (!modules.notesTerms && !modules.investigative) {
+        ranked.push({ at: table.start, request: { deleteContentRange: { range: { startIndex: table.start, endIndex: table.end } } } });
+        continue;
+      }
+      for (const row of table.rows) {
+        for (const cell of row.cells) {
+          const cellEnd = cell.paragraphs.at(-1)?.end ?? 0;
+          for (const paragraph of cell.paragraphs) {
+            const text = shown(paragraph.text);
+            const terms = /standard terms/i.test(text);
+            const investigative = /INVESTIGATIVE REPAIRS|Some faults, such as leaks/i.test(text);
+            if ((terms && !modules.notesTerms) || (investigative && !modules.investigative)) {
+              const request = paragraphDelete(paragraph, cellEnd);
+              if (request && "deleteContentRange" in request) ranked.push({ at: request.deleteContentRange.range.startIndex, request });
+            }
+          }
+        }
+      }
+    }
+    if (/Subtotal \(excl\. GST\)/i.test(table.text) && /Materials/i.test(table.text)) {
+      table.rows.forEach((row, rowIndex) => {
+        const label = shown(row.cells[0]?.text ?? "");
+        if (keptAmountRow.test(label)) return;
+        const kind = amountRowKind(label);
+        if (!kind || modules[kind]) return;
+        ranked.push({
+          at: table.start + rowIndex / 1000,
+          request: { deleteTableRow: { tableCellLocation: { tableStartLocation: { index: table.start }, rowIndex, columnIndex: 0 } } },
+        });
+      });
+    }
+    if (/Primary Objective/.test(table.text) && /Recommendation/.test(table.text) && !modules.recommendation) {
+      for (const row of table.rows) {
+        for (const cell of row.cells) {
+          const cellEnd = cell.paragraphs.at(-1)?.end ?? 0;
+          for (const paragraph of cell.paragraphs) {
+            const text = shown(paragraph.text);
+            const recommendation = text === "Recommendation" || workPlaceholderSentences.some((sentence) => text.includes(sentence.slice(0, 24)));
+            if (!recommendation || text === "Primary Objective" || text.startsWith("Tasks Completed")) continue;
+            const request = paragraphDelete(paragraph, cellEnd);
+            if (request && "deleteContentRange" in request) ranked.push({ at: request.deleteContentRange.range.startIndex, request });
+          }
+        }
+      }
+    }
+  }
+  return ranked.sort((left, right) => right.at - left.at).map((item) => item.request);
 }

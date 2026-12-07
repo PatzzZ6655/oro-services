@@ -177,6 +177,25 @@ export function invoicePrefillFromQuote(quote: EmailQuote, additions: string): {
   return { primaryObjective: scope, tasks, recommendation: "", notesText: "" };
 }
 
+/** Price as quoted stays. Only ticked photo notes are added, as one Additional work task. */
+export function invoiceDraftTasks(input: {
+  tasks: readonly { label: string; text: string }[];
+  quote: EmailQuote | null;
+  selectedPhotoNotes: readonly string[];
+}): { label: string; text: string }[] {
+  const kept = input.tasks
+    .filter((task) => task.label.trim().toLowerCase() !== "additional work")
+    .map((task) => ({ label: task.label, text: task.text }));
+  const quoted = input.quote && (input.quote.scope.trim() || input.quote.amount.trim())
+    ? invoicePrefillFromQuote(input.quote, "").tasks[0]
+    : undefined;
+  const withoutQuoted = quoted ? kept.filter((task) => task.label.trim().toLowerCase() !== "price as quoted") : kept;
+  const next = quoted ? [quoted, ...withoutQuoted] : withoutQuoted;
+  const notes = input.selectedPhotoNotes.map((note) => note.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (notes.length === 0) return next;
+  return [...next, { label: "Additional work", text: notes.join("\n") }];
+}
+
 export function quoteInvoiceDiff(quote: readonly QuoteLine[], invoiceText: string): { label: string; quote: string; invoice: string }[] {
   const haystack = invoiceText.toLowerCase();
   return quote.flatMap((line) => {
