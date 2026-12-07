@@ -1,7 +1,7 @@
 import { invoiceNumberForJob, invoiceTypeLabel, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
-import { draftFormalInvoice, reviseInvoiceSections } from "@/lib/jobs-app/draft-ai";
+import { draftFormalInvoice, reviseInvoiceSections, suggestInvoiceEmailLine } from "@/lib/jobs-app/draft-ai";
 import { englishInvoiceDictation, invoicePhotoDictation, invoicePhotoOptions, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
 import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
@@ -15,7 +15,10 @@ import { invoiceCarryBrief, invoiceModulesOff, type InvoiceModules } from "@/lib
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
-import { invoiceFiguresFromText, invoiceUpdateAllowed, listJobInvoices, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, listJobInvoices, markInvoiceSent, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { buildInvoiceEmail, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
+import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
+import { sendGmailMessage } from "@/lib/gmail";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { allocateShadowNumber, openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
@@ -99,6 +102,21 @@ async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, add
   };
 }
 
+function mailTicks(variant: InvoiceMailVariant, value: unknown): InvoiceMailTicks {
+  const ticks = invoiceMailDefaults(variant);
+  const row = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  (Object.keys(ticks) as (keyof InvoiceMailTicks)[]).forEach((key) => {
+    const item = row[key];
+    if (!item || typeof item !== "object") return;
+    const text = (item as { text?: unknown }).text;
+    ticks[key] = {
+      on: (item as { on?: unknown }).on === true,
+      text: typeof text === "string" ? text : ticks[key].text,
+    };
+  });
+  return ticks;
+}
+
 function phonesOf(input: Record<string, unknown>): string[] {
   if (Array.isArray(input.phones)) return input.phones.filter((item): item is string => typeof item === "string" && item.trim() !== "");
   if (typeof input.phones === "string") return input.phones.split(",").map((item) => item.trim()).filter(Boolean);
@@ -120,7 +138,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -129,6 +147,63 @@ export async function POST(request: Request) {
     if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
     const job = { title, address, phones };
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
+    if (mode === "invoiceEmailSuggest") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode: "invoiceEmailSuggest", message: "A suggestion is only for a TEST job." }, 403);
+      try {
+        const text = await suggestInvoiceEmailLine({
+          label: typeof input.label === "string" ? input.label : "note",
+          facts: typeof input.facts === "string" ? input.facts : "",
+        });
+        return jobsJson({ ok: true, mode: "invoiceEmailSuggest", text });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The line could not be written.";
+        return jobsJson({ ok: false, mode: "invoiceEmailSuggest", message }, 502);
+      }
+    }
+    if (mode === "invoiceSend") {
+      if (!isDepartStyleTestJob(job)) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "Real-job invoice email is off. Nothing was sent." }, 403);
+      const variant: InvoiceMailVariant = isInvoiceMailVariant(input.variant) ? input.variant : "complete";
+      const mail = buildInvoiceEmail({
+        company: business,
+        variant,
+        greetingName: invoiceFirstName(typeof input.greetingName === "string" ? input.greetingName : title),
+        address,
+        date: invoiceMailDate(typeof input.date === "string" ? input.date : ""),
+        ticks: mailTicks(variant, input.ticks),
+      });
+      const opened = await openBillingQuery();
+      if (!opened) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "The invoice record could not be read. Nothing was sent." }, 503);
+      const number = typeof input.number === "string" ? input.number.trim() : "";
+      const existing = await invoiceSendState({ query: opened.query, jobId, number }).catch(() => null);
+      if (!existing) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "The invoice record could not be read. Nothing was sent." }, 404);
+      if (existing.sent) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "This invoice was already sent. Nothing was sent again." }, 409);
+      const pdfUrl = typeof input.pdfUrl === "string" ? input.pdfUrl : "";
+      const pdfId = invoicePdfFileId(pdfUrl);
+      const token = pdfId ? await driveFullAccessToken(fetch).catch(() => null) : null;
+      let pdf: Uint8Array | undefined;
+      if (token && pdfId) {
+        const downloaded = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(pdfId)}?alt=media&supportsAllDrives=true`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (downloaded.ok) pdf = new Uint8Array(await downloaded.arrayBuffer());
+      }
+      const result = await deliverInvoiceEmail({
+        testJob: true,
+        confirm: input.confirm === true,
+        alreadySent: false,
+        subject: mail.subject,
+        text: mail.text,
+        pdf,
+        filename: invoicePdfName(number),
+        send: (message) => sendGmailMessage(message),
+      });
+      if (!result.sent) {
+        return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: result.message, subject: mail.subject, text: mail.text, to: result.to }, result.message.startsWith("Confirm") ? 400 : 502);
+      }
+      await markInvoiceSent({ query: opened.query, id: existing.id, number }).catch(() => undefined);
+      return jobsJson({ ok: true, mode: "invoiceSend", sent: true, message: result.message, to: result.to, subject: mail.subject });
+    }
     if (mode === "invoiceList") {
       if (!isDepartStyleTestJob(job)) return jobsJson({ ok: true, mode: "invoiceList", invoices: [] });
       const opened = await openBillingQuery();

@@ -71,6 +71,7 @@ export type ListedInvoice = {
   amountEx: string;
   amountInc: string;
   dueDate: string;
+  sent: boolean;
 };
 
 function textOf(value: unknown): string {
@@ -78,8 +79,10 @@ function textOf(value: unknown): string {
 }
 
 export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
-  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null }>(
-    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
+  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; sent?: boolean }>(
+    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent
+     FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
     [jobId],
   );
   return rows.map((row) => {
@@ -96,6 +99,7 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       amountEx: textOf(sections.amountEx),
       amountInc: textOf(sections.amountInc),
       dueDate: due,
+      sent: row.sent === true,
     };
   });
 }
@@ -157,4 +161,26 @@ export async function refreshInvoiceRecord(input: {
     createdBy: "invoice-update",
   }, input.query, input.branchId);
   return { updated: saved.recorded, created: saved.recorded, invoiceNumber: number, pdfUrl: input.pdfUrl ?? "" };
+}
+
+/** Reads whether this TEST invoice was already sent. It does not write. */
+export async function invoiceSendState(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean } | null> {
+  const found = await input.query<{ id: string; sent: boolean }>(
+    `SELECT d.id::text AS id, EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
+     FROM platform.billing_docs d
+     WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'invoice' AND ($2 = '' OR d.number = $2 OR d.note = $2)
+     ORDER BY d.created_at DESC LIMIT 1`,
+    [input.jobId, input.number.trim()],
+  );
+  const row = found[0];
+  if (!row?.id) return null;
+  return { id: row.id, sent: row.sent === true };
+}
+
+/** Records Sent after the test inbox accepted the email. Notion is not written. */
+export async function markInvoiceSent(input: { query: Query; id: string; number: string }): Promise<void> {
+  await input.query(
+    `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
+    [input.id, JSON.stringify({ number: input.number.trim() })],
+  );
 }

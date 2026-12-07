@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
@@ -247,6 +248,7 @@ export function InvoiceWizard({
   const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
   const pending = useRef(false);
   const invoiceUpdateLock = useRef({ held: false });
+  const [emailOpen, setEmailOpen] = useState(false);
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
 
   useEffect(() => {
@@ -500,6 +502,24 @@ export function InvoiceWizard({
   function addClause(clause: string) {
     const notes = form.notesText.includes(clause) ? form.notesText : `${form.notesText}${form.notesText ? "\n" : ""}${clause}`;
     patch({ notesText: notes, notesMode: form.notesMode === "remove" ? "custom" : form.notesMode });
+  }
+
+  if (emailOpen && testJob && form.pdfUrl) {
+    const completed = form.tasks.map((task) => [task.label, task.text].filter(Boolean).join(": ")).filter(Boolean).join("\n");
+    return (
+      <InvoiceEmailReview
+        business={business}
+        jobId={jobId}
+        title={clientName}
+        address={address}
+        testJob
+        invoiceNumber={form.invoiceNumber}
+        pdfUrl={form.pdfUrl}
+        greetingName={clientName}
+        prefill={{ completed, additional: form.tasks.find((task) => task.label.trim().toLowerCase() === "additional work")?.text ?? "" }}
+        onBack={() => setEmailOpen(false)}
+      />
+    );
   }
 
   const hint = invoiceDictationHint(form.invoiceType);
@@ -780,6 +800,7 @@ export function InvoiceWizard({
               {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               <p className="text-base">Update reads the Doc and replaces the PDF. It does not change the Doc.</p>
               <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton>
+              {form.pdfUrl ? <JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton> : null}
             </>
           ) : null}
           {!form.isTest && form.docUrl ? (
