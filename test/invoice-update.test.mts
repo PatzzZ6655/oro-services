@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { invoiceLeavePrompt } from "@/lib/jobs-app/invoice";
 import { invoiceDueDate, invoiceFiguresFromText, invoiceUpdateAllowed, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
 import { quotePdfFileName, recentInvoiceFolder, recentQuoteFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import type { Query } from "@/lib/jobs/queries";
 
 const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+
+test("a created invoice does not warn when the page closes", () => {
+  assert.equal(invoiceLeavePrompt({ step: "ready", docUrl: "https://docs.google.com/document/d/abc", dictation: "note", primaryObjective: "done" }), false);
+  assert.equal(invoiceLeavePrompt({ step: "edit", docUrl: "https://docs.google.com/document/d/abc", dictation: "note", primaryObjective: "done" }), false);
+  assert.equal(invoiceLeavePrompt({ step: "edit", docUrl: "", dictation: "note", primaryObjective: "done" }), true);
+  assert.equal(invoiceLeavePrompt({ step: "type", docUrl: "", dictation: "", primaryObjective: "" }), false);
+});
 
 test("invoice figures are read from the Doc and a real number is refused", () => {
   const figures = invoiceFiguresFromText([
@@ -117,11 +125,14 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   assert.equal(invoices.includes(">Doc</a>"), true);
   assert.equal(invoices.includes("setInvoiceOpen(true)"), true);
   assert.equal(screen.includes("fresh"), true);
+  assert.equal(screen.includes("visibilitychange"), true);
+  assert.equal(screen.includes("refreshInvoices"), true);
   const template = readFileSync(new URL("../src/lib/platform/drive/invoice-template.ts", import.meta.url), "utf8");
   assert.equal(template.includes("second copy was not made"), false);
   assert.equal(template.includes("nextInvoiceNumber"), true);
   assert.equal(screen.includes("<InvoiceWizard"), true);
   const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
+  assert.equal(wizard.includes("invoiceLeavePrompt"), true);
   assert.equal(wizard.includes("It does not change the Doc."), true);
   assert.equal(wizard.includes("Choose General and Create. That copies the template."), true);
   assert.equal(wizard.includes("Photo notes stay out until you tick them."), true);

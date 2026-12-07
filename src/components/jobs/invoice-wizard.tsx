@@ -10,6 +10,7 @@ import {
   amountLayouts,
   invoiceDictationHint,
   invoiceDraftKey,
+  invoiceLeavePrompt,
   invoiceNumberToShow,
   invoiceTypeLabel,
   invoiceTypes,
@@ -263,14 +264,14 @@ export function InvoiceWizard({
   }, [address, business, clientName, jobId]);
 
   useEffect(() => {
-    if (!form.dictation && !form.primaryObjective && form.step === "type") return;
+    if (!invoiceLeavePrompt({ step: form.step, docUrl: form.docUrl, dictation: form.dictation, primaryObjective: form.primaryObjective })) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [form.dictation, form.primaryObjective, form.step]);
+  }, [form.dictation, form.docUrl, form.primaryObjective, form.step]);
 
   function fail(reason: unknown) {
     if (reason instanceof JobsClientError && reason.status === 401) {

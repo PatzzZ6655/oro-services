@@ -14,6 +14,13 @@ export type AmountLayout = (typeof amountLayouts)[number];
 
 export type InvoiceTask = { label: string; text: string };
 
+/** A created invoice should not warn when the page is closed. */
+export function invoiceLeavePrompt(input: { step: string; docUrl: string; dictation: string; primaryObjective: string }): boolean {
+  if (input.step === "ready" || input.docUrl.trim() !== "") return false;
+  if (input.step === "type" && input.dictation.trim() === "" && input.primaryObjective.trim() === "") return false;
+  return true;
+}
+
 export function isInvoiceType(value: unknown): value is InvoiceType {
   return invoiceTypes.includes(value as InvoiceType);
 }
