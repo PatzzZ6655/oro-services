@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import {
   buildInvoiceEmail,
@@ -197,6 +198,7 @@ export function InvoiceEmailReview({
         <label className="flex flex-col gap-2 text-base">
           Email
           <textarea readOnly value={preview.text} rows={16} className={`${fieldClass} py-3`} />
+          <EmailHtmlPreview text={preview.text} company={business} />
         </label>
         {error ? <p className="text-base">{error}</p> : null}
         {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}

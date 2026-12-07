@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ReviseBox } from "@/components/jobs/revise-box";
+import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
@@ -592,6 +593,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
           <p className="text-base">Read it first. You send it yourself. Nothing is emailed from here.</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
+          <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
           {bricks ? (
             <div className="flex flex-col gap-2">
@@ -605,6 +607,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         <div className="flex flex-col gap-4">
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
           {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
+          <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} />
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}

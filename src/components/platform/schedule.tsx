@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import type { SchedulePreview } from "@/lib/platform/schedule/preview";
 
 export function ScheduleShadowScreen({ rows }: { rows: SchedulePreview[] }) {
@@ -15,8 +16,10 @@ export function ScheduleShadowScreen({ rows }: { rows: SchedulePreview[] }) {
             <p className="text-slate-600">{row.business === "emoro" ? "Emoro" : "Emporo"} · {row.when}</p>
             <h2 className="mt-3 font-semibold">预约邮件 Booking email</h2>
             <pre className="mt-1 whitespace-pre-wrap font-sans">{row.booking}</pre>
+            <EmailHtmlPreview text={row.booking} company={row.business} />
             <h2 className="mt-3 font-semibold">改期邮件 Schedule updated</h2>
             <pre className="mt-1 whitespace-pre-wrap font-sans">{row.update}</pre>
+            <EmailHtmlPreview text={row.update} company={row.business} />
             <h2 className="mt-3 font-semibold">日历 Calendar</h2>
             <p className="mt-1">{row.calendarTitle}</p>
             <p>{row.calendarTime}</p>

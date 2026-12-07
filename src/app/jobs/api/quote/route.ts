@@ -29,6 +29,7 @@ import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
+import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
@@ -386,7 +387,7 @@ export async function POST(request: Request) {
         priceLine,
         bricks,
         pdf,
-        send: (message) => sendGmailMessage(message),
+        send: (message) => sendGmailMessage({ ...message, html: emailBodyHtml(message.text, business) }),
       });
       if (result.sent) {
         const opened = await openBillingQuery();

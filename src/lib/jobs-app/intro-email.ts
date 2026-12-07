@@ -1,3 +1,4 @@
+import { emailSignatureHtml, mailCompany, stripTextSignature } from "@/lib/email-signature";
 import { jobDetailsBlock, type JobDetails } from "@/lib/jobs-app/job-details";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { bookingChangeLine, bookingDayNotice, type NoticeVisit } from "@/lib/platform/schedule/notice";
@@ -193,6 +194,7 @@ export function introBodyToHtml(plainBody: string, brand: string): string {
   const described: string[] = [];
   let describing = false;
   let listing = false;
+  let signed = false;
   const closeList = () => {
     if (!listing) return;
     parts.push("</ul>");
@@ -223,8 +225,11 @@ export function introBodyToHtml(plainBody: string, brand: string): string {
     if (/^Kind regards,/i.test(trimmed)) {
       flushBox();
       closeList();
-      parts.push(`<div style="margin-top:8px">${introInline(blocks.slice(index).join("\n\n"))}</div>`);
+      const kept = stripTextSignature(blocks.slice(index).join("\n\n")).trim();
+      if (kept) parts.push(`<div style="margin-top:8px">${introInline(kept)}</div>`);
+      parts.push(emailSignatureHtml(mailCompany(brand)));
       describing = false;
+      signed = true;
       break;
     }
     const notes = introNoteItems(trimmed);
@@ -247,6 +252,7 @@ export function introBodyToHtml(plainBody: string, brand: string): string {
   }
   flushBox();
   closeList();
+  if (!signed) parts.push(emailSignatureHtml(mailCompany(brand)));
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1f2937">${parts.join("")}</div>`;
 }
 

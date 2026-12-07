@@ -41,7 +41,7 @@ export async function runInvoiceReminders(input: {
   today: string;
   dryRun: boolean;
   loadPm: (business: QuoteCompany, jobId: string) => Promise<string>;
-  send: (message: { to: string; cc: string; subject: string; text: string }) => Promise<boolean>;
+  send: (message: { to: string; cc: string; subject: string; text: string; company: QuoteCompany }) => Promise<boolean>;
 }): Promise<ReminderSummary> {
   const live = invoiceLive(input.env);
   const rows = await listFinalUnpaidInvoices(input.query);
@@ -98,7 +98,7 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     const mail = reminderEmail({ business, number, address: candidate.address });
-    const sent = await input.send({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text }).catch(() => false);
+    const sent = await input.send({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text, company: business }).catch(() => false);
     if (!sent) {
       await releaseInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
       summary.failed += 1;
