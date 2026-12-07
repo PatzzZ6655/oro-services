@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
-import { quotePdfHref } from "@/lib/platform/billing/quote-link";
+import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 
@@ -54,6 +54,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [rounds, setRounds] = useState(0);
   const [emailText, setEmailText] = useState("");
   const [pdfUrl, setPdfUrl] = useState("");
+  const quoteUpdateLock = useRef({ held: false });
   const [offer, setOffer] = useState<"email" | "formal" | "">("");
   const [threadId, setThreadId] = useState("");
   const [subject, setSubject] = useState("");
@@ -212,28 +213,26 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     session.start();
   }
 
-  async function updateFromDoc() {
-    if (!docId) return;
+  function updateFromDoc() {
+    if (!quoteUpdateShouldSend(docId, quoteUpdateLock.current)) return;
     setBusy("Reading the doc");
     setError("");
-    try {
-      const result = await postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", {
-        mode: "quoteRefresh",
-        business,
-        jobId,
-        title,
-        address,
-        docId,
-        number: quoteId,
-      });
+    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", {
+      mode: "quoteRefresh",
+      business,
+      jobId,
+      title,
+      address,
+      docId,
+      number: quoteId,
+    }).then((result) => {
       setMessage(result.message);
       const href = quotePdfHref(result);
       if (href) setPdfUrl(href);
-    } catch (reason) {
-      fail(reason);
-    } finally {
+    }).catch((reason) => fail(reason)).finally(() => {
+      quoteUpdateLock.current.held = false;
       setBusy("");
-    }
+    });
   }
 
   async function searchPm() {
@@ -610,7 +609,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
           {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}
           {pdfUrl ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
-          {docUrl ? <JobsButton type="button" variant="outline" onClick={() => void updateFromDoc()}>Update</JobsButton> : null}
+          {docUrl ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
           {offer === "email" && quoteId ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton> : null}
           {showsQuotePdfCheck(title, address) ? (
             accepted ? (

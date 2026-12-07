@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
-import { applyQuotePdfUpdate } from "@/lib/platform/billing/quote-link";
+import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
@@ -43,6 +43,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [email, setEmail] = useState("");
   const [pickup, setPickup] = useState("");
   const [busy, setBusy] = useState("");
+  const quoteUpdateLock = useRef({ held: false });
   const [failed, setFailed] = useState("");
   const [acceptPrompt, setAcceptPrompt] = useState(false);
   const [pmApproval, setPmApproval] = useState("");
@@ -128,7 +129,26 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   if (!job && !error) return <Screen title="Job"><Spinner label="Opening" /></Screen>;
   if (!job) return <Screen title="Job" back={<BackLink href="/jobs" />}><ErrorBanner message={error || "That job could not be read."} /></Screen>;
 
-  const guide = guidedNext(job.status, job.vacant);
+  const loaded = job;
+  function sendQuoteUpdate(quote: ListedQuote) {
+    if (!quoteUpdateShouldSend(quote.docId, quoteUpdateLock.current)) return;
+    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", {
+      mode: "quoteRefresh",
+      business,
+      jobId: id,
+      title: loaded.title,
+      address: loaded.address,
+      docId: quote.docId,
+      number: quote.quoteId,
+    }).then((result) => {
+      setNote(result.message);
+      setQuotes((current) => applyQuotePdfUpdate(current, { pageId: quote.pageId, quoteId: quote.quoteId }, result));
+    }).catch(() => setError("The quote record was not updated. The PDF was not changed.")).finally(() => {
+      quoteUpdateLock.current.held = false;
+    });
+  }
+
+  const guide = guidedNext(loaded.status, loaded.vacant);
   const nextNeighbour = nextNeighbourProgress(job.neighbour);
 
   return (
@@ -159,8 +179,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
-              {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quote.docId ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", { mode: "quoteRefresh", business, jobId: id, title: job.title, address: job.address, docId: quote.docId, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => applyQuotePdfUpdate(current, { pageId: quote.pageId, quoteId: quote.quoteId }, result)); }).catch(() => setError("The quote record was not updated. The PDF was not changed."))}>Update</JobsButton> : null}
+              {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              {quote.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton> : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
                   {quote.status === "accepted" ? (
