@@ -97,7 +97,10 @@ test("bands and the two letters stay on the test phone", () => {
   assert.equal(plain.text.includes("Google"), false);
   assert.equal(plain.text.includes("within"), false);
   const pm = pmReviewLetter({ address: facts.address, score: 8, comment: "The tap is fixed.", link: "https://www.orosvc.com/review/token", business: "emoro" });
-  assert.equal(pm.text, "Hi,\n\nThe tenant at 99 Native Test St, Testville scored 8/10.\n\nThe tap is fixed.\n\nYou can read it here:\nhttps://www.orosvc.com/review/token\n\nKind regards,\nEmoro Building");
+  assert.equal(pm.text, "Hi,\n\nJust a quick note to share some great feedback. The tenant at 99 Native Test St, Testville rated our recent work 8/10, and we're really pleased the job went well for them.\n\nTenant's comment: \"The tap is fixed.\"\n\nYou can view the feedback here, and you're welcome to pass it on to the owner:\nhttps://www.orosvc.com/review/token\n\nThanks again for trusting us with this job. We look forward to helping with the next one.\n\nKind regards,\nEmoro Building");
+  const noComment = pmReviewLetter({ address: facts.address, score: 9, comment: "  ", link: "https://www.orosvc.com/review/token", business: "emporo" });
+  assert.equal(noComment.text.includes("Tenant's comment"), false);
+  assert.match(noComment.text, /Kind regards,\nEmporo Plumbing$/);
   assert.equal(pmReviewSubject(facts.address, "<sched@mail>"), "Re: 99 Native Test St, Testville_Schedule Created");
 });
 
@@ -150,7 +153,7 @@ test("a 6 thanks the tenant, and an 8 outside the window queues one property-man
   await flushPmReviewEmails({ dryRun: false, query, mail });
   assert.equal(sent[1]?.to, "zhuyubskl@gmail.com");
   assert.equal(sent[1]?.subject, "Re: 99 Native Test St, Testville_Schedule Created");
-  assert.match(sent[1]?.text ?? "", /scored 8\/10/);
+  assert.match(sent[1]?.text ?? "", /rated our recent work 8\/10/);
   const page = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
   assert.equal(page.includes("pm-review-flush"), false);
   const source = readFileSync(new URL("../src/lib/platform/pm-review/run.ts", import.meta.url), "utf8");

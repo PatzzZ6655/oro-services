@@ -74,19 +74,21 @@ export function pmReviewLink(input: { jobId: string; business: Business; address
   return `${siteUrl}/review/${token}`;
 }
 
-/** Short letter. No sales line. The comment is omitted when the tenant left none. */
+/** Warm letter to the property manager. The comment line is left out when the tenant wrote nothing. */
 export function pmReviewLetter(input: { address: string; score: number; comment: string; link: string; business: Business }): { text: string; html: string } {
   const brand = completionBrand(input.business).name;
   const place = input.address.trim() || "the job";
   const comment = input.comment.trim();
+  const commentLine = comment ? `\n\nTenant's comment: "${comment}"` : "";
   const lines = [
     "Hi,",
     "",
-    `The tenant at ${place} scored ${input.score}/10.`,
+    `Just a quick note to share some great feedback. The tenant at ${place} rated our recent work ${input.score}/10, and we're really pleased the job went well for them.${commentLine}`,
     "",
-    ...(comment ? [comment, ""] : []),
-    "You can read it here:",
+    "You can view the feedback here, and you're welcome to pass it on to the owner:",
     input.link,
+    "",
+    "Thanks again for trusting us with this job. We look forward to helping with the next one.",
     "",
     "Kind regards,",
     brand,
