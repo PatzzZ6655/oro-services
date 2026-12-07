@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS platform.pm_review_emails (
   subject text NOT NULL DEFAULT '',
   body text NOT NULL DEFAULT '',
   reply_to text NOT NULL DEFAULT '',
+  kind text NOT NULL DEFAULT 'pm',
+  phone text NOT NULL DEFAULT '',
+  handled_at timestamptz,
+  reminded_at timestamptz,
   queued_at timestamptz,
   sent_at timestamptz
 );

@@ -86,7 +86,7 @@ export async function recordPublicFeedback(input: {
         }
       }
     }
-    if (!saved.already && saved.row.score != null && saved.row.score >= 6) {
+    if (!saved.already && saved.row.score != null) {
       try {
         const { offerPmReview } = await import("@/lib/platform/pm-review/run");
         await offerPmReview({

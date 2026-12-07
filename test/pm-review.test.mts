@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import type { Query } from "@/lib/jobs/queries";
-import { nativePmReviewAllowed, pmReviewBand, pmReviewLetter, pmReviewSubject, tenantThanksLetter } from "@/lib/platform/pm-review/plan";
+import { lowScoreAlert, lowScoreButton, nativePmReviewAllowed, pmReviewBand, pmReviewLetter, pmReviewSubject, tenantThanksLetter } from "@/lib/platform/pm-review/plan";
 import { flushPmReviewEmails, placePmReview, type PmReviewMail } from "@/lib/platform/pm-review/run";
 
 const evening = new Date("2026-12-07T07:00:00.000Z");
@@ -18,17 +18,30 @@ function memoryQuery(): Query {
     if (text.startsWith("INSERT")) {
       const id = String(params[0]);
       if (rows.has(id)) return [];
-      rows.set(id, {
-        job_id: id,
-        business: params[1],
-        status: "queued",
-        score: params[2],
-        comment: params[3],
-        subject: params[4],
-        body: params[5],
-        reply_to: params[6],
-      });
+      if (text.includes("'low'")) {
+        rows.set(id, {
+          job_id: id, business: params[1], status: "pending", score: params[2], comment: params[3],
+          body: params[4], phone: params[5], kind: "low", subject: "", reply_to: "",
+          queued_at: "2026-12-06T12:00:00.000Z", reminded_at: null, handled_at: null,
+        });
+      } else {
+        rows.set(id, {
+          job_id: id, business: params[1], status: "queued", score: params[2], comment: params[3],
+          subject: params[4], body: params[5], reply_to: params[6], kind: params[7], phone: "",
+          queued_at: "2026-12-06T12:00:00.000Z", reminded_at: null, handled_at: null,
+        });
+      }
       return [{ job_id: id }];
+    }
+    if (text.includes("SET status = 'alerted'")) {
+      const row = rows.get(String(params[0]));
+      if (row && row.status === "pending") row.status = "alerted";
+      return [];
+    }
+    if (text.includes("SET reminded_at")) {
+      const row = rows.get(String(params[0]));
+      if (row && !row.reminded_at) row.reminded_at = "2026-12-07T21:05:00.000Z";
+      return [];
     }
     if (text.includes("SET status = 'sending'")) {
       const row = rows.get(String(params[0]));
@@ -46,6 +59,7 @@ function memoryQuery(): Query {
       if (row) row.status = "sent";
       return [];
     }
+    if (text.includes("kind = 'low'")) return [...rows.values()].filter((row) => row.kind === "low" && (row.status === "pending" || row.status === "alerted") && !row.handled_at);
     if (text.includes("status = 'queued'")) return [...rows.values()].filter((row) => row.status === "queued");
     if (text.startsWith("SELECT")) {
       const row = rows.get(String(params[0]));
@@ -139,9 +153,34 @@ test("a 6 thanks the tenant, and an 8 outside the window queues one property-man
   assert.match(sent[1]?.text ?? "", /scored 8\/10/);
   const page = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
   assert.equal(page.includes("pm-review-flush"), false);
-  const telegram = readFileSync(new URL("../src/lib/platform/pm-review/run.ts", import.meta.url), "utf8");
-  assert.equal(telegram.includes("telegram"), false);
-  assert.equal(telegram.includes("Send to PM"), false);
+  const source = readFileSync(new URL("../src/lib/platform/pm-review/run.ts", import.meta.url), "utf8");
+  assert.equal(source.includes("Send to PM"), false);
+});
+
+test("a score of 4 alerts Pat with sound and reminds once the next morning", async () => {
+  const query = memoryQuery();
+  const alerts: { text: string; sound: true; preview: false; button: string }[] = [];
+  const alert = async (message: { text: string; sound: true; preview: false; button: string }) => {
+    alerts.push(message);
+    return true;
+  };
+  const first = await placePmReview({ ...facts, score: 4, comment: "Still leaking", phones: ["0430016655"], env, now: morning, query, alert });
+  assert.equal(first.status, "alerted");
+  assert.equal(alerts[0]?.sound, true);
+  assert.equal(alerts[0]?.preview, false);
+  assert.equal(alerts[0]?.button, lowScoreButton(facts.jobId));
+  assert.equal(alerts[0]?.text, lowScoreAlert({ address: facts.address, score: 4, comment: "Still leaking", phone: "0430016655" }));
+  assert.equal(alerts[0]?.text.split("\n").length, 3);
+  assert.match(alerts[0]?.text ?? "", /<b>Low score<\/b>/);
+  assert.match(alerts[0]?.text ?? "", /<a href="sms:\+61430016655">💬短信<\/a>/);
+  assert.equal((alerts[0]?.text ?? "").includes("https://"), true);
+  const morningAfter = new Date("2026-12-07T21:05:00.000Z");
+  const reminded = await flushPmReviewEmails({ dryRun: false, now: morningAfter, query, alert });
+  assert.equal(reminded.reminded, 1);
+  assert.match(alerts[1]?.text ?? "", /Low score still open/);
+  const twice = await flushPmReviewEmails({ dryRun: false, now: morningAfter, query, alert });
+  assert.equal(twice.reminded, 0);
+  assert.equal(alerts.length, 2);
 });
 
 test("a score of 6 with no tenant email, a vacant 8, and a real phone are not mailed", async () => {

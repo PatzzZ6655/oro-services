@@ -4,11 +4,15 @@ import { join } from "node:path";
 import type { Business } from "@/lib/jobs-app/types";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { sendIntroFromCompany } from "@/lib/gmail";
+import { postTelegram } from "@/lib/job-status/chase";
 import { checked, emailText, notionId, phoneText, plain, rollupEmail } from "@/lib/platform/fields";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { completionBrand } from "@/lib/platform/completion/plan";
 import {
+  lowScoreAlert,
+  lowScoreButton,
+  lowScoreReminderDue,
   nativePmReviewAllowed,
   pmReviewBand,
   pmReviewInWindow,
@@ -44,7 +48,14 @@ type Row = {
   subject: string | null;
   body: string | null;
   reply_to: string | null;
+  kind?: string | null;
+  phone?: string | null;
+  queued_at?: string | Date | null;
+  reminded_at?: string | Date | null;
+  handled_at?: string | Date | null;
 };
+
+export type LowAlert = { text: string; sound: true; preview: false; button: string };
 
 function ensureSql(): string[] {
   return sqlStatements(readFileSync(join(process.cwd(), "db/migrations/033_pm_review_emails.sql"), "utf8"));
@@ -115,17 +126,34 @@ export async function placePmReview(input: {
   now?: Date;
   query: Query;
   mail?: (message: PmReviewMail) => Promise<{ sent: boolean; messageId: string }>;
-}): Promise<{ status: "refused" | "skipped" | "already" | "queued" | "sent" }> {
+  alert?: (message: LowAlert) => Promise<boolean>;
+}): Promise<{ status: "refused" | "skipped" | "already" | "queued" | "sent" | "alerted" }> {
   const env = input.env ?? process.env;
   if (!nativePmReviewAllowed(input.phones, env)) return { status: "refused" };
   const band = pmReviewBand(input.score);
-  if (band === "none") return { status: "skipped" };
   if (band === "tenant" && !input.tenantEmail.includes("@")) return { status: "skipped" };
   if (band === "pm" && (input.vacant || !input.pmEmail.includes("@"))) return { status: "skipped" };
   await ensurePmReviewTable(input.query);
   const jobId = input.jobId.trim();
   const existing = await input.query<Row>(`SELECT job_id, status FROM platform.pm_review_emails WHERE job_id = $1`, [jobId]);
   if (existing[0]) return { status: "already" };
+  const now = input.now ?? new Date();
+  if (band === "none") {
+    const phone = input.phones.find((item) => item.trim()) ?? "";
+    const text = lowScoreAlert({ address: input.address, score: input.score, comment: input.comment, phone });
+    const inserted = await input.query<Row>(
+      `INSERT INTO platform.pm_review_emails (job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at)
+       VALUES ($1, $2, 'pending', $3, $4, '', $5, '', 'low', $6, now())
+       ON CONFLICT (job_id) DO NOTHING
+       RETURNING job_id`,
+      [jobId, input.business, input.score, input.comment.trim().slice(0, 500), text, phone],
+    );
+    if (!inserted[0]) return { status: "already" };
+    const told = input.alert ? await input.alert({ text, sound: true, preview: false, button: lowScoreButton(jobId) }) : false;
+    if (!told) return { status: "queued" };
+    await input.query(`UPDATE platform.pm_review_emails SET status = 'alerted' WHERE job_id = $1 AND status = 'pending'`, [jobId]);
+    return { status: "alerted" };
+  }
   const replyTo = scheduleMessageId(band === "tenant" ? input.tenantReply : input.scheduleReply);
   const letter = band === "tenant"
     ? tenantThanksLetter({ name: input.tenantName, address: input.address, comment: input.comment, business: input.business })
@@ -139,13 +167,12 @@ export async function placePmReview(input: {
   const subject = band === "tenant"
     ? tenantThanksSubject(input.address, input.business, replyTo)
     : pmReviewSubject(input.address, replyTo);
-  const now = input.now ?? new Date();
   const inserted = await input.query<Row>(
-    `INSERT INTO platform.pm_review_emails (job_id, business, status, score, comment, subject, body, reply_to, queued_at)
-     VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7, now())
+    `INSERT INTO platform.pm_review_emails (job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at)
+     VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7, $8, '', now())
      ON CONFLICT (job_id) DO NOTHING
      RETURNING job_id`,
-    [jobId, input.business, input.score, input.comment.trim().slice(0, 500), subject, letter.text, replyTo],
+    [jobId, input.business, input.score, input.comment.trim().slice(0, 500), subject, letter.text, replyTo, band],
   );
   if (!inserted[0]) return { status: "already" };
   if (!pmReviewInWindow(now)) return { status: "queued" };
@@ -154,19 +181,69 @@ export async function placePmReview(input: {
   return { status: sent ? "sent" : "queued" };
 }
 
+async function pushLowScore(input: {
+  row: Row;
+  reminder: boolean;
+  query: Query;
+  alert?: (message: LowAlert) => Promise<boolean>;
+}): Promise<boolean> {
+  const stored = input.row.body ?? "";
+  const text = stored || lowScoreAlert({ address: "", score: Number(input.row.score), comment: input.row.comment ?? "", phone: input.row.phone ?? "" });
+  const message = input.reminder ? text.replace("😟 <b>Low score</b>", "🔔 <b>Low score still open</b>") : text;
+  const button = lowScoreButton(input.row.job_id);
+  const told = input.alert ? await input.alert({ text: message, sound: true, preview: false, button }) : false;
+  if (!told) return false;
+  if (input.reminder) {
+    await input.query(`UPDATE platform.pm_review_emails SET reminded_at = now() WHERE job_id = $1 AND reminded_at IS NULL`, [input.row.job_id]);
+  } else {
+    await input.query(`UPDATE platform.pm_review_emails SET status = 'alerted' WHERE job_id = $1 AND status = 'pending'`, [input.row.job_id]);
+  }
+  return true;
+}
+
 export async function flushPmReviewEmails(input: {
   dryRun?: boolean;
+  now?: Date;
   query: Query;
   mail?: (message: PmReviewMail) => Promise<{ sent: boolean; messageId: string }>;
-}): Promise<{ dryRun: boolean; queued: number; sent: number }> {
-  const rows = await input.query<Row>(`SELECT job_id, business, status, score, comment, subject, body, reply_to FROM platform.pm_review_emails WHERE status = 'queued' ORDER BY queued_at`);
-  if (input.dryRun) return { dryRun: true, queued: rows.length, sent: 0 };
+  alert?: (message: LowAlert) => Promise<boolean>;
+}): Promise<{ dryRun: boolean; queued: number; sent: number; reminded: number }> {
+  const now = input.now ?? new Date();
+  const rows = await input.query<Row>(`SELECT job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at, reminded_at, handled_at FROM platform.pm_review_emails WHERE status = 'queued' ORDER BY queued_at`);
+  const lows = await input.query<Row>(`SELECT job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at, reminded_at, handled_at FROM platform.pm_review_emails WHERE kind = 'low' AND status IN ('pending', 'alerted') AND handled_at IS NULL`);
+  const due = lows.filter((row) => {
+    if (row.status === "pending") return true;
+    if (row.reminded_at) return false;
+    const queued = row.queued_at instanceof Date ? row.queued_at : new Date(String(row.queued_at ?? ""));
+    return Number.isFinite(queued.getTime()) && lowScoreReminderDue(queued, now);
+  });
+  if (input.dryRun) return { dryRun: true, queued: rows.length, sent: 0, reminded: due.length };
   const mail = input.mail ?? sendIntroFromCompany;
   let sent = 0;
   for (const row of rows) {
     if (await claimAndSend(row.job_id, input.query, mail)) sent += 1;
   }
-  return { dryRun: false, queued: rows.length, sent };
+  let reminded = 0;
+  for (const row of due) {
+    if (await pushLowScore({ row, reminder: row.status === "alerted", query: input.query, alert: input.alert })) reminded += 1;
+  }
+  return { dryRun: false, queued: rows.length, sent, reminded };
+}
+
+export async function markLowScoreHandled(data: string): Promise<void> {
+  const match = /^hd\.low\.([0-9a-f]{32})$/.exec(data.trim());
+  if (!match) return;
+  const opened = await openPmReviewQuery();
+  if ("refused" in opened) return;
+  await opened.query(
+    `UPDATE platform.pm_review_emails SET status = 'handled', handled_at = now() WHERE replace(job_id, '-', '') = $1 AND kind = 'low' AND handled_at IS NULL`,
+    [match[1]],
+  );
+}
+
+export async function listLowScores(query: Query): Promise<Row[]> {
+  await ensurePmReviewTable(query);
+  return query<Row>(`SELECT job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at, reminded_at, handled_at FROM platform.pm_review_emails WHERE kind = 'low' ORDER BY queued_at DESC`);
 }
 
 const notionVersion = "2025-09-03";
@@ -265,5 +342,23 @@ export async function offerPmReview(input: {
     scheduleReply: facts.scheduleReply,
     env,
     query: opened.query,
+    alert: defaultLowAlert(env),
   });
+}
+
+export function defaultLowAlert(env: object = process.env): (message: LowAlert) => Promise<boolean> {
+  const record = env as { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string };
+  const token = record.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+  const chatId = record.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+  return async (message) => {
+    if (!token || !chatId) return false;
+    return postTelegram(token, "sendMessage", {
+      chat_id: chatId,
+      text: message.text,
+      parse_mode: "HTML",
+      disable_notification: false,
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[{ text: "✅ 已处理", callback_data: message.button }]] },
+    }, fetch);
+  };
 }

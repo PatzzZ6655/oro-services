@@ -7,6 +7,7 @@ import { flushPmReviewEmails, openPmReviewQuery } from "@/lib/platform/pm-review
  * Not a Vercel cron. A VM can curl this with Authorization: Bearer $CRON_SECRET.
  * {"dry_run":true} lists the queue and does not send.
  * Suggested VM cron, not installed: 08:05 Australia/Melbourne, same slot as completion_flush.sh.
+ * That one call also sends one reminder for a 0–5 alert that is still unhandled.
  */
 export async function POST(request: Request): Promise<Response> {
   await connection();

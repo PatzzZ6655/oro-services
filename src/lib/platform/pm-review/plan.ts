@@ -1,5 +1,7 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { siteUrl } from "@/lib/content";
+import { mapsHref } from "@/lib/jobs-app/address";
+import { australianSmsNumber } from "@/lib/sms-link";
 import { introInWindow, introTestInbox } from "@/lib/platform/intro/plan";
 import { completionBrand } from "@/lib/platform/completion/plan";
 import { signFeedbackToken } from "@/lib/platform/feedback/token";
@@ -92,5 +94,39 @@ export function pmReviewLetter(input: { address: string; score: number; comment:
   const text = lines.join("\n");
   const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>");
   return { text, html };
+}
+
+function esc(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Title plus two lines. The address and the SMS action are links, not raw URLs. */
+export function lowScoreAlert(input: { address: string; score: number; comment: string; phone: string; reminder?: boolean }): string {
+  const place = input.address.trim() || "No address";
+  const address = `<a href="${esc(mapsHref(place))}">${esc(place)}</a>`;
+  const number = australianSmsNumber(input.phone);
+  const sms = number ? `<a href="sms:${number}">💬短信</a>` : "";
+  const comment = esc(input.comment.trim() || "No comment");
+  const title = input.reminder ? "🔔 <b>Low score still open</b>" : "😟 <b>Low score</b>";
+  return [title, `${address} · ${input.score}/10`, [comment, sms].filter(Boolean).join(" · ")].join("\n");
+}
+
+export function lowScoreButton(jobId: string): string {
+  return `hd.low.${jobId.replace(/-/g, "").toLowerCase().slice(0, 32)}`;
+}
+
+/** True when the alert was created before 08:00 Melbourne on the morning of `now`. */
+export function lowScoreReminderDue(queuedAt: Date, now: Date): boolean {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Australia/Melbourne",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZoneName: "longOffset",
+  }).formatToParts(now);
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  const offset = pick("timeZoneName").replace("GMT", "") || "+00:00";
+  const morning = new Date(`${pick("year")}-${pick("month")}-${pick("day")}T08:00:00${offset}`);
+  return queuedAt.getTime() < morning.getTime();
 }
 
