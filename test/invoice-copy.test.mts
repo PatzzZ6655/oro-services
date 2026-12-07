@@ -15,6 +15,7 @@ import {
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { invoicePhotoOptionLabel } from "@/lib/jobs-app/photo-facts";
 import { invoiceDraftTasks } from "@/lib/platform/billing/quote-flow";
+import { invoiceModuleDeletes, invoiceModulesOff } from "@/lib/platform/billing/invoice-copy";
 
 const carried = invoiceCarryBrief({
   address: "TEST 1 Test Street, Testville",
@@ -103,9 +104,10 @@ test("a General copy fills the header and the work, and leaves the money tokens"
     dueDate: "2027-01-06",
     primaryObjective: "Replaced the kitchen mixer. $200 ex GST.",
     tasks: [{ label: "Mixer", text: "Supply and install." }],
-    recommendation: "",
+    recommendation: "Monitor the area after rain.",
     notesMode: "remove",
     notesText: "Do not write this.",
+    keepRecommendation: true,
   });
   const texts = requests.map((request) => request.replaceAllText.containsText.text);
   assert.equal(texts.includes("customer_name"), true);
@@ -125,6 +127,66 @@ test("a General copy fills the header and the work, and leaves the money tokens"
   assert.equal(requests.filter((request) => request.replaceAllText.containsText.text.startsWith("The existing")).length, 1);
 });
 
+function paragraph(start: number, end: number, text: string) {
+  return { startIndex: start, endIndex: end, paragraph: { elements: [{ textRun: { content: `${text}\n` } }] } };
+}
+
+function docTable(start: number, end: number, rows: string[][]) {
+  let cursor = start + 1;
+  return {
+    startIndex: start,
+    endIndex: end,
+    table: {
+      tableRows: rows.map((cells) => ({
+        tableCells: cells.map((text) => {
+          const item = paragraph(cursor, cursor + text.length + 1, text);
+          cursor += text.length + 2;
+          return { content: [item] };
+        }),
+      })),
+    },
+  };
+}
+
+test("unticked modules are removed from the copy and the fixed rows stay", () => {
+  const doc = {
+    body: {
+      content: [
+        docTable(20, 80, [
+          ["Primary Objective"],
+          ["Tasks Completed"],
+          ["Recommendation"],
+          ["The existing [item] is [worn / deteriorated / damaged] and will eventually require [repair / replacement]."],
+        ]),
+        docTable(100, 220, [
+          ["Description", "Amount (AUD)"],
+          ["Labour", "$ {{labour_amount}}"],
+          ["Materials", "$ {{materials_amount}}"],
+          ["Call-out Fee", "$ {{callout_fee}}"],
+          ["Other / Variation: {{variation_desc}}", "$ {{variation_amount}}"],
+          ["Less: Call-out Fee Deduction (if proceeding)", "-$ {{callout_deduction}}"],
+          ["Subtotal (excl. GST):", "$ subtotal_ex_gst"],
+          ["GST (10%):", "$ gst_amount"],
+          ["TOTAL (incl. GST) — AMOUNT DUE:", "$ total_inc_gst"],
+        ]),
+        docTable(230, 260, [["QUALITY ASSURANCE"], ["Compliance: Works completed in accordance with relevant Australian Standards."]]),
+        docTable(270, 320, [["NOTES"], ["All work is subject to our standard terms (see QR code below)."], ["INVESTIGATIVE REPAIRS"], ["Some faults, such as leaks, require monitoring."]]),
+        docTable(330, 360, [["PAYMENT TERMS"], ["Please arrange payment by the due date."]]),
+      ],
+    },
+  };
+  const edits = invoiceModuleDeletes(doc, invoiceModulesOff);
+  const rows = edits.flatMap((edit) => "deleteTableRow" in edit ? [edit.deleteTableRow.tableCellLocation.rowIndex] : []);
+  assert.deepEqual(rows.sort((left, right) => left - right), [2, 3, 4, 5]);
+  const ranges = edits.flatMap((edit) => "deleteContentRange" in edit ? [edit.deleteContentRange.range] : []);
+  assert.equal(ranges.some((range) => range.startIndex === 230 && range.endIndex === 260), true);
+  assert.equal(ranges.some((range) => range.startIndex === 270 && range.endIndex === 320), true);
+  assert.equal(ranges.some((range) => range.startIndex === 330), false);
+  assert.equal(ranges.some((range) => range.startIndex === 20), false);
+  const kept = invoiceModuleDeletes(doc, { ...invoiceModulesOff, recommendation: true, materials: true, callout: true, variation: true, deduction: true, qa: true, notesTerms: true, investigative: true });
+  assert.equal(kept.length, 0);
+});
+
 test("Create copies the General template into Draft and does not edit the original", async () => {
   const calls: { url: string; method: string; body: string }[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -133,6 +195,7 @@ test("Create copies the General template into Draft and does not edit the origin
     const body = typeof init?.body === "string" ? init.body : "";
     calls.push({ url, method, body });
     if (url.includes("/copy")) return Response.json({ id: "copied-doc", name: "TEST_INV_S008_TEST 1 Test Street, Testville_2026-12-07_Emoro Building" });
+    if (url.includes("/documents/copied-doc") && !url.includes(":batchUpdate")) return Response.json({ body: { content: [] } });
     if (url.includes(":batchUpdate")) return Response.json({ ok: true });
     return Response.json({}, { status: 404 });
   };

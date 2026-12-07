@@ -11,7 +11,7 @@ import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { isBillingTestJob } from "@/lib/platform/billing/gate";
 import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
 import { loadJob } from "@/lib/jobs-app/job-record";
-import { invoiceCarryBrief } from "@/lib/platform/billing/invoice-copy";
+import { invoiceCarryBrief, invoiceModulesOff, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -42,6 +42,25 @@ function tasks(value: unknown): InvoiceTask[] {
 function strings(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
+}
+
+function flag(value: unknown): boolean {
+  return value === true;
+}
+
+function invoiceModules(input: Record<string, unknown>): InvoiceModules {
+  const row = input.modules && typeof input.modules === "object" ? input.modules as Record<string, unknown> : {};
+  return {
+    recommendation: flag(row.recommendation),
+    materials: flag(row.materials),
+    callout: flag(row.callout),
+    variation: flag(row.variation),
+    deduction: flag(row.deduction),
+    qa: flag(row.qa),
+    notesTerms: flag(row.notesTerms),
+    investigative: flag(row.investigative),
+    customNote: flag(row.customNote),
+  };
 }
 
 function selectedPhotoNotes(value: unknown): string[] {
@@ -276,6 +295,7 @@ export async function POST(request: Request) {
       const carried = await testInvoiceCarry(business, jobId, shadowJob.address, typeof input.dictation === "string" ? input.dictation : "", input);
       const opened = await openBillingQuery();
       const token = await driveFullAccessToken(fetch).catch(() => null);
+      const modules = invoiceModules(input);
       const created = await createTestGeneralInvoice({
         business,
         jobId,
@@ -285,10 +305,11 @@ export async function POST(request: Request) {
         invoiceNumber: typeof input.invoiceNumber === "string" ? input.invoiceNumber : "",
         type,
         primaryObjective: typeof input.primaryObjective === "string" ? input.primaryObjective : "",
-        tasks: tasks(input.tasks),
-        recommendation: typeof input.recommendation === "string" ? input.recommendation : "",
-        notesMode: isNotesMode(input.notesMode) ? input.notesMode : "remove",
-        notesText: typeof input.notesText === "string" ? input.notesText : "",
+        tasks: invoiceDraftTasks({ tasks: tasks(input.tasks), quote: carried.quote, selectedPhotoNotes: selectedPhotoNotes(input.selectedPhotoNotes) }),
+        recommendation: modules.recommendation && typeof input.recommendation === "string" ? input.recommendation : "",
+        notesMode: modules.customNote ? "custom" : "remove",
+        notesText: modules.customNote && typeof input.notesText === "string" ? input.notesText : "",
+        modules: modules ?? invoiceModulesOff,
         amountEx: carried.amountEx,
         token,
         query: opened?.query ?? null,

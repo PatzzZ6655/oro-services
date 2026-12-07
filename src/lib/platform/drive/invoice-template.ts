@@ -8,8 +8,12 @@ import {
   generalInvoiceFileName,
   generalInvoiceTemplate,
   invoiceFillRequests,
+  invoiceModuleDeletes,
+  invoiceModulesOff,
   melbourneIssueDate,
   withoutMoney,
+  type InvoiceDocEdit,
+  type InvoiceModules,
   type TextReplace,
 } from "@/lib/platform/billing/invoice-copy";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
@@ -37,16 +41,30 @@ export async function copyGeneralTemplate(input: {
   return { id: saved.id, name: typeof saved.name === "string" ? saved.name : input.name };
 }
 
-/** One Docs batch on the copy. Money tokens are not in the requests. */
-export async function writeInvoiceCopy(input: { token: string; docId: string; requests: readonly TextReplace[]; fetchImpl: typeof fetch }): Promise<void> {
-  if (input.requests.length === 0) return;
-  const response = await input.fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(input.docId)}:batchUpdate`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ requests: input.requests }),
+async function invoiceDocJson(token: string, docId: string, fetchImpl: typeof fetch): Promise<unknown> {
+  const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`, {
+    headers: { authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error("The invoice wording was not written.");
+  if (!response.ok) throw new Error("The invoice copy could not be read.");
+  return response.json();
+}
+
+async function invoiceDocBatch(token: string, docId: string, requests: readonly unknown[], fetchImpl: typeof fetch): Promise<void> {
+  if (requests.length === 0) return;
+  const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ requests }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error("The invoice copy could not be updated.");
+}
+
+/** Deletes unticked modules, then fills the copy. The template file is not updated. */
+export async function writeInvoiceCopy(input: { token: string; docId: string; requests: readonly TextReplace[]; deletes: readonly InvoiceDocEdit[]; fetchImpl: typeof fetch }): Promise<void> {
+  await invoiceDocBatch(input.token, input.docId, input.deletes, input.fetchImpl);
+  await invoiceDocBatch(input.token, input.docId, input.requests, input.fetchImpl);
 }
 
 export async function createTestGeneralInvoice(input: {
@@ -62,6 +80,7 @@ export async function createTestGeneralInvoice(input: {
   recommendation: string;
   notesMode: string;
   notesText: string;
+  modules?: InvoiceModules;
   amountEx: string;
   token: string | null;
   query: Query | null;
@@ -130,6 +149,7 @@ export async function createTestGeneralInvoice(input: {
   const dueDate = generalDueDate(issueDate);
   const name = generalInvoiceFileName({ number: invoiceNumber, address: input.address, issueDate, business: input.business });
   const copied = await copyGeneralTemplate({ token: input.token, business: input.business, name, fetchImpl: input.fetchImpl });
+  const modules = input.modules ?? invoiceModulesOff;
   const requests = invoiceFillRequests({
     customerName: input.customerName,
     address: input.address,
@@ -138,13 +158,17 @@ export async function createTestGeneralInvoice(input: {
     dueDate,
     primaryObjective: input.primaryObjective,
     tasks: input.tasks,
-    recommendation: input.recommendation,
+    recommendation: modules.recommendation ? input.recommendation : "",
     notesMode: input.notesMode,
     notesText: input.notesText,
+    keepRecommendation: modules.recommendation,
+    keepCustomNote: modules.customNote,
   });
   let written = true;
   try {
-    await writeInvoiceCopy({ token: input.token, docId: copied.id, requests, fetchImpl: input.fetchImpl });
+    const doc = await invoiceDocJson(input.token, copied.id, input.fetchImpl);
+    const deletes = invoiceModuleDeletes(doc, modules);
+    await writeInvoiceCopy({ token: input.token, docId: copied.id, requests, deletes, fetchImpl: input.fetchImpl });
   } catch {
     written = false;
   }
