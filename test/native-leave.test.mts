@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { jobFinishStatus, leaveSms, leaveSummary, nativeLeaveAllowed, nativeLeaveEnabled } from "@/lib/platform/leave/plan";
+import { siteUrl } from "@/lib/content";
+import { thankYouVoucherSentence } from "@/lib/jobs-app/sms";
+import { jobFinishStatus, leaveReviewLink, leaveSms, leaveSummary, leaveVoucherCode, leaveVoucherExpiryText, nativeLeaveAllowed, nativeLeaveEnabled } from "@/lib/platform/leave/plan";
 import { runNativeLeave, type LeaveFacts } from "@/lib/platform/leave/run";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -52,7 +55,32 @@ test("the stored Leave sentences do not add a voucher or a review link", () => {
   assert.equal(done, "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! - Emoro Building");
   assert.equal(back, "Hi Sam, Emoro Building here. Today's work at 1 Native St, Testville VIC 3108 is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - Emoro Building");
   assert.equal(done.includes("voucher"), false);
+  assert.equal(done.includes("review:"), false);
   assert.equal(done.includes("Dear Jean"), false);
+  assert.equal(leaveReviewLink({ business: "emoro", jobId: "42f91037f9ca8100a6aad3485b787543", address: "1 Native St" }, {}), "");
+  const link = leaveReviewLink(
+    { business: "emoro", jobId: "42f91037f9ca8100a6aad3485b787543", address: "1 Native St, Testville VIC 3108" },
+    { INTERNAL_SESSION_SECRET: "0123456789abcdef" },
+  );
+  assert.match(link, new RegExp(`^${siteUrl}/rate/.+\\..+$`));
+  const linked = leaveSms({
+    name: "Sam Tenant",
+    brand: "Emoro Building",
+    address: "1 Native St, Testville VIC 3108",
+    outcome: "complete",
+    reviewLink: link,
+  });
+  assert.equal(linked, `Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! If you were happy with our work, we'd really appreciate a review: ${link} - Emoro Building`);
+  const returning = leaveSms({
+    name: "Sam Tenant",
+    brand: "Emporo Plumbing",
+    address: "1 Native St, Testville VIC 3108",
+    outcome: "return",
+    reviewLink: link,
+  });
+  assert.equal(returning.includes("/rate/"), false);
+  assert.equal(linked.includes("Google"), false);
+  assert.equal(linked.includes("voucher"), false);
 });
 
 test("a complete TEST leave marks the visit and the job, and does not email", async () => {
@@ -88,6 +116,8 @@ test("a complete TEST leave marks the visit and the job, and does not email", as
   assert.equal(result.body.ok && result.body.testLeave, true);
   assert.equal(result.body.ok && result.body.pmEmailedTo, "");
   assert.equal(result.body.ok && result.body.voucherCode, "");
+  assert.equal(result.body.ok && result.body.reviewLinkConfigured, false);
+  assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Job complete" } });
   assert.deepEqual(jobs[0]?.Status, { select: { name: jobFinishStatus } });
   assert.deepEqual(jobs[0]?.["Completion Emailed"], { checkbox: true });
@@ -121,6 +151,7 @@ test("a return visit does not finish the job", async () => {
     comment: async () => true,
   });
   assert.equal(result.body.ok && result.body.outcome, "return");
+  assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Return visit needed" } });
   assert.equal(jobPatched, false);
 });
@@ -180,4 +211,52 @@ test("no open visit writes nothing", async () => {
   });
   assert.equal(result.status, 409);
   assert.equal(wrote, false);
+});
+
+test("review and voucher ticks are independent and both start off", async () => {
+  const jobId = "42f91037f9ca8100a6aad3485b787543";
+  const env = { PLATFORM_NATIVE_LEAVE: "1", INTERNAL_SESSION_SECRET: "0123456789abcdef" };
+  const link = leaveReviewLink({ business: "emoro", jobId, address: "1 Native St, Testville VIC 3108" }, env);
+  const voucher = thankYouVoucherSentence(leaveVoucherCode("emoro", jobId), leaveVoucherExpiryText(now));
+  const base = "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best!";
+  const sign = " - Emoro Building";
+  const review = ` If you were happy with our work, we'd really appreciate a review: ${link}`;
+  const run = (includeReview: boolean, includeVoucher: boolean) => runNativeLeave({
+    business: "emoro",
+    jobId,
+    phones: ["0430016655"],
+    env,
+    outcome: "complete",
+    includeReview,
+    includeVoucher,
+    notes: "",
+    checklist: "",
+    issues: "",
+    facts: { ...facts(), openVisit: { id: `visit-${includeReview}-${includeVoucher}`, number: 1, photos: "" } },
+    now,
+    query: memoryQuery(),
+    patchVisit: async () => true,
+    patchJob: async () => true,
+    comment: async () => true,
+  });
+  const neither = await run(false, false);
+  const reviewOnly = await run(true, false);
+  const voucherOnly = await run(false, true);
+  const both = await run(true, true);
+  assert.equal(neither.body.ok && neither.body.sms, `${base}${sign}`);
+  assert.equal(reviewOnly.body.ok && reviewOnly.body.sms, `${base}${review}${sign}`);
+  assert.equal(voucherOnly.body.ok && voucherOnly.body.sms, `${base} ${voucher}${sign}`);
+  assert.equal(both.body.ok && both.body.sms, `${base}${review} ${voucher}${sign}`);
+  assert.equal(neither.body.ok && neither.body.reviewLinkConfigured, false);
+  assert.equal(reviewOnly.body.ok && reviewOnly.body.reviewLinkConfigured, true);
+  assert.equal(voucherOnly.body.ok && voucherOnly.body.voucherCode, "EMB-787543");
+  assert.equal(both.body.ok && both.body.voucherCode, "EMB-787543");
+  assert.equal(voucher, "As a thank-you, here's a $60 voucher just for you: EMB-787543 (min. spend $150, valid until 7 Mar 2027, T&Cs apply). Mention it when you book your own job with us and we'll take $60 off.");
+  const returning = leaveSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St", outcome: "return", reviewLink: link, voucher });
+  assert.equal(returning.includes("/rate/"), false);
+  assert.equal(returning.includes("voucher"), false);
+  const page = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
+  assert.match(page, /outcome === "complete" \? \([\s\S]*Include \$60 voucher[\s\S]*Include review link/);
+  assert.equal(page.includes('defaultChecked'), false);
+  assert.equal((page.match(/useState\(false\)/g) ?? []).length >= 2, true);
 });

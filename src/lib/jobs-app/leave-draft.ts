@@ -14,6 +14,7 @@ export type LeaveDraft = {
   issues: string;
   photoCount: number;
   includeVoucher: boolean;
+  includeReview: boolean;
 };
 
 function clip(value: unknown, max: number): string {
@@ -46,6 +47,7 @@ export function parseLeaveDraft(raw: string | null): LeaveDraft | null {
       issues: clip(value.issues, noteLimit),
       photoCount: Number.isFinite(count) ? Math.max(0, Math.min(20, Math.floor(count))) : 0,
       includeVoucher: value.includeVoucher === true || value.includeVoucher === "1",
+      includeReview: value.includeReview === true || value.includeReview === "1",
     };
     return leaveDraftDirty(draft) ? draft : null;
   } catch {

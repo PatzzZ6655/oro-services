@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { loadJob } from "@/lib/jobs-app/job-record";
+import { thankYouVoucherSentence } from "@/lib/jobs-app/sms";
 import type { Business, Contact, JobsResult, LeaveResult } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { notionId } from "@/lib/platform/fields";
@@ -15,8 +16,11 @@ import {
   leaveBrand,
   leaveIssueComment,
   leaveOneLine,
+  leaveReviewLink,
   leaveSms,
   leaveSummary,
+  leaveVoucherCode,
+  leaveVoucherExpiryText,
   melbourneLeaveDate,
   melbourneLeaveStamp,
   nativeLeaveAllowed,
@@ -178,6 +182,8 @@ export async function runNativeLeave(input: {
   phones: readonly string[];
   env?: object;
   outcome: "complete" | "return";
+  includeReview?: boolean;
+  includeVoucher?: boolean;
   notes: string;
   checklist: string;
   issues: string;
@@ -236,7 +242,13 @@ export async function runNativeLeave(input: {
   }
   const brand = leaveBrand(input.business);
   const person = input.facts.people[0];
-  const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome });
+  const reviewOn = input.outcome === "complete" && input.includeReview === true;
+  const voucherOn = input.outcome === "complete" && input.includeVoucher === true;
+  const reviewLink = reviewOn ? leaveReviewLink({ business: input.business, jobId: input.jobId, address: input.facts.address }, input.env) : "";
+  const voucherCode = voucherOn ? leaveVoucherCode(input.business, input.jobId) : "";
+  const voucherExpiry = voucherCode ? leaveVoucherExpiryText(now) : "";
+  const voucher = voucherCode ? thankYouVoucherSentence(voucherCode, voucherExpiry) : "";
+  const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome, reviewLink, voucher });
   const contactsOut: Contact[] = person?.phone
     ? [{ name: person.name, phone: person.phone, sms }]
     : [];
@@ -255,10 +267,10 @@ export async function runNativeLeave(input: {
     checklist,
     issues,
     summary: leaveSummary({ visit: visit.number, outcome: input.outcome, checklist, issues }),
-    reviewLinkConfigured: false,
+    reviewLinkConfigured: input.outcome === "complete" && reviewLink.length > 0,
     pmEmailedTo: "",
-    voucherCode: "",
-    voucherExpiry: "",
+    voucherCode,
+    voucherExpiry,
     leftAt: stamp,
     testLeave: true,
   };
@@ -294,6 +306,8 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     jobId,
     phones,
     outcome,
+    includeReview: outcome === "complete" && form.get("includeReview") === "1",
+    includeVoucher: outcome === "complete" && form.get("includeVoucher") === "1",
     notes: text("notes", 4000),
     checklist: text("checklist", 4000),
     issues: text("issues", 4000),
