@@ -1,6 +1,6 @@
 import { introBodyToHtml, introEmailAddress, introStatusText } from "@/lib/jobs-app/intro-email";
 import type { Business } from "@/lib/jobs-app/types";
-import { melbourneHour } from "@/lib/job-status/chase";
+import { emailSendWindow } from "@/lib/platform/email-window";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Real jobs stay on Make even when this is on. */
@@ -16,10 +16,9 @@ export function nativeIntroAllowed(phones: readonly string[], env: object = proc
 /** Make sends a test intro here, and never to the address on the preview. */
 export const introTestInbox = "zhuyubskl@gmail.com";
 
-/** 08:00 through 16:59 Melbourne, including weekends. 17:00 waits until the next morning. */
+/** 07:30 through 17:29 Melbourne, including weekends. 17:30 waits until the next 07:30. */
 export function introInWindow(now = new Date()): boolean {
-  const hour = melbourneHour(now);
-  return hour >= 8 && hour < 17;
+  return emailSendWindow(now);
 }
 
 export function melbourneIntroStamp(now = new Date()): string {

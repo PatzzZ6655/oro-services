@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { completionTick, flushCompletionEmails, openCompletionQuery } from "@/lib/platform/completion/run";
 
 /**
- * Flushes completion emails queued for 08:00 Melbourne.
+ * Flushes completion emails queued until 07:30 Melbourne.
  * Not a Vercel cron. OpenClaw curls this with Authorization: Bearer $CRON_SECRET.
  * {"dry_run":true} lists the queue and does not send.
  */

@@ -2,6 +2,7 @@ import type { Business } from "@/lib/jobs-app/types";
 import { siteUrl } from "@/lib/content";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { australianSmsNumber } from "@/lib/sms-link";
+import { melbourneEmailOpen } from "@/lib/platform/email-window";
 import { introInWindow, introTestInbox } from "@/lib/platform/intro/plan";
 import { completionBrand } from "@/lib/platform/completion/plan";
 import { signFeedbackToken } from "@/lib/platform/feedback/token";
@@ -117,18 +118,8 @@ export function lowScoreButton(jobId: string): string {
   return `hd.low.${jobId.replace(/-/g, "").toLowerCase().slice(0, 32)}`;
 }
 
-/** True when the alert was created before 08:00 Melbourne on the morning of `now`. */
+/** True when the alert was created before 07:30 Melbourne on the morning of `now`. */
 export function lowScoreReminderDue(queuedAt: Date, now: Date): boolean {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Australia/Melbourne",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZoneName: "longOffset",
-  }).formatToParts(now);
-  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  const offset = pick("timeZoneName").replace("GMT", "") || "+00:00";
-  const morning = new Date(`${pick("year")}-${pick("month")}-${pick("day")}T08:00:00${offset}`);
-  return queuedAt.getTime() < morning.getTime();
+  return queuedAt.getTime() < melbourneEmailOpen(now).getTime();
 }
 
