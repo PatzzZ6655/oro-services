@@ -165,8 +165,8 @@ export function DepartScreen() {
                 {pendingId === job.jobId ? <span className="mt-2 block text-sm">Recording departure</span> : null}
               </button>
               {asking ? (
-                <div className="flex flex-col gap-2" role="group" aria-label="First visit">
-                  <p className="text-base">First visit. Choose one. Nothing is recorded until you do.</p>
+                <div className="flex flex-col gap-2" role="group" aria-label="Choose one">
+                  <p className="text-base">Choose one. Nothing is recorded until you do.</p>
                   <button type="button" disabled={pendingId !== ""} onClick={() => depart(job, "repair")} className="min-h-11 rounded-2xl border border-black px-4 text-left text-base font-semibold disabled:opacity-50">
                     维修 Repair
                   </button>

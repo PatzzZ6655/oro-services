@@ -46,6 +46,8 @@ type FetchLike = typeof fetch;
 export type LeaveFacts = {
   title: string;
   address: string;
+  vacant?: boolean;
+  replyTo?: string;
   people: { name: string; phone: string; role: string }[];
   openVisit: { id: string; number: number; photos: string } | null;
 };
@@ -145,9 +147,15 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
   if (!visitRows) return null;
   const visit = visitRows[0] as { id?: unknown; properties?: Record<string, unknown> } | undefined;
   const number = visit?.properties && typeof visit.properties["Visit #"] === "object" ? (visit.properties["Visit #"] as { number?: unknown }).number : null;
+  const message = job.properties["Email Msg ID"];
+  const replyTo = message && typeof message === "object" && Array.isArray((message as { rich_text?: { plain_text?: string }[] }).rich_text)
+    ? (message as { rich_text: { plain_text?: string }[] }).rich_text.map((part) => part.plain_text ?? "").join("").trim()
+    : "";
   return {
     title: titleText(job.properties.Job),
     address: rollupTitle(job.properties[addressName[business]]),
+    vacant: Boolean(job.properties["Vacant Collect Keys"] && typeof job.properties["Vacant Collect Keys"] === "object" && (job.properties["Vacant Collect Keys"] as { checkbox?: unknown }).checkbox === true),
+    replyTo,
     people: rows.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
       const props = (item as { properties?: Record<string, unknown> }).properties ?? {};
@@ -321,5 +329,28 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       });
       return response.ok;
     },
+  }).then(async (result) => {
+    if (result.body.ok && result.body.outcome === "complete") {
+      const { nativeCompletionEnabled } = await import("@/lib/platform/completion/plan");
+      if (!nativeCompletionEnabled()) return result;
+      const { openCompletionQuery, queueCompletionEmail } = await import("@/lib/platform/completion/run");
+      const database = await openCompletionQuery().catch(() => null);
+      if (database && !("refused" in database)) {
+        await queueCompletionEmail({
+          phones,
+          letter: {
+            jobId: notionId(jobId),
+            business,
+            address: facts.address,
+            names: facts.people.map((person) => person.name),
+            vacant: facts.vacant === true,
+            replyTo: facts.replyTo ?? "",
+          },
+          query: database.query,
+          markEmailed: async () => true,
+        }).catch(() => undefined);
+      }
+    }
+    return result;
   });
 }
