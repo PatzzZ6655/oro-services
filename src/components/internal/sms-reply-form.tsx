@@ -11,6 +11,16 @@ import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
+import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booking";
+import {
+  defaultSmsTenants,
+  orderedSmsTenants,
+  replaceSmsGreeting,
+  smsGroupOpenHref,
+  smsReplyGreetingName,
+  toggleSmsTenant,
+  visibleSmsTenants,
+} from "@/lib/sms-reply-tenants";
 import {
   dateFromChip,
   defaultVariant,
@@ -147,7 +157,7 @@ export function SmsReplyForm({
   const [jobsNote, setJobsNote] = useState("");
   const [jobKey, setJobKey] = useState("");
   const [contacts, setContacts] = useState<SmsJobContact[]>([]);
-  const [contactPhone, setContactPhone] = useState("");
+  const [selectedPhones, setSelectedPhones] = useState<string[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [variant, setVariant] = useState("");
   const [dateKey, setDateKey] = useState("");
@@ -180,6 +190,8 @@ export function SmsReplyForm({
   );
   const jobKeyRef = useRef("");
   const shotPhoneRef = useRef("");
+  const introRef = useRef({ description: "", area: "", time: "", visits: "" });
+  const selectedRef = useRef<SmsJobContact[]>([]);
   const fields = useRef({
     name: "",
     pmName: "",
@@ -196,17 +208,45 @@ export function SmsReplyForm({
   });
 
   const phone = normalizePhone(mobile);
-  const sendHref = phone && draft.trim() ? smsHref([phone], draft.trim())?.href ?? "" : "";
-  const messagesHref = draft.trim() ? smsBodyHref(draft.trim()) : "";
+  const selectedTenants = orderedSmsTenants(contacts, selectedPhones);
+  const text = draft.trim();
+  const sendHref = text
+    ? selectedTenants.length >= 2
+      ? smsGroupOpenHref(selectedTenants.map((contact) => contact.phone), text)
+      : selectedTenants.length === 1
+        ? smsHref([phone || selectedTenants[0]!.phone], text)?.href ?? ""
+        : phone
+          ? smsHref([phone], text)?.href ?? ""
+          : ""
+    : "";
+  const messagesHref = text ? (selectedTenants.length >= 2 ? smsGroupOpenHref(selectedTenants.map((contact) => contact.phone), text) : smsBodyHref(text)) : "";
 
   function paintTemplate(next: Partial<typeof fields.current>) {
     Object.assign(fields.current, next);
     const template = smsTemplateById(fields.current.templateId);
     if (!template) return;
     const current = fields.current;
+    const greetingName = current.templateId === "first-visit"
+      ? firstBookingGreetingName(selectedRef.current.length > 0 ? selectedRef.current : [{ name: current.name, phone: "" }])
+      : current.name;
+    if (current.templateId === "first-visit" && greetingName) current.name = greetingName;
+    if (current.templateId === "first-visit") {
+      const quoted = firstBookingSms({
+        greetingName,
+        brand: current.brand ? smsReplyBrands[current.brand] : "",
+        address: current.address,
+        description: introRef.current.description,
+        details: introRef.current,
+      });
+      if (quoted) {
+        setDraft(quoted);
+        setReady(true);
+        return;
+      }
+    }
     setDraft(
       fillSmsTemplate(templateEnglish(template, current.variant), {
-        name: current.name,
+        name: greetingName,
         pmName: current.pmName,
         brand: current.brand ? smsReplyBrands[current.brand] : "",
         agency: current.agency,
@@ -221,14 +261,26 @@ export function SmsReplyForm({
     setReady(true);
   }
 
-  function applyContact(contact: SmsJobContact, business: SmsReplyBrand) {
+  function applyTenants(list: SmsJobContact[], phones: string[], business: SmsReplyBrand) {
+    const chosen = orderedSmsTenants(list, phones);
+    selectedRef.current = chosen;
+    const greeting = fields.current.templateId === "first-visit" ? firstBookingGreetingName(chosen) : smsReplyGreetingName(chosen);
+    const primary = chosen[0];
+    setSelectedPhones(chosen.map((contact) => contact.phone));
+    if (chosen.length > 0) setJobsNote((current) => (current === "Choose the tenant." ? "" : current));
     setBrand(business);
-    setMobile(contact.phone);
-    setCustomerName(contact.name);
-    fields.current.name = contact.name;
     fields.current.brand = business;
-    setContactPhone(contact.phone);
-    if (fields.current.templateId && !draftEdited) paintTemplate({ name: contact.name, brand: business });
+    if (chosen.length === 1 && primary) {
+      setMobile(primary.phone);
+      setCustomerName(primary.name);
+      fields.current.name = primary.name;
+    } else if (chosen.length > 1) {
+      setMobile(primary?.phone ?? "");
+      setCustomerName(greeting);
+      fields.current.name = greeting;
+    }
+    if (fields.current.templateId && !draftEdited) paintTemplate({ name: fields.current.name, brand: business });
+    else if (draftEdited && greeting) setDraft((current) => replaceSmsGreeting(current, greeting));
   }
 
   async function loadJobs() {
@@ -334,7 +386,9 @@ export function SmsReplyForm({
     setJobKey("");
     setJobStatus("");
     setContacts([]);
-    setContactPhone("");
+    setSelectedPhones([]);
+    selectedRef.current = [];
+    introRef.current = { description: "", area: "", time: "", visits: "" };
     setPhoneWarning(false);
     setSaveConfirm(false);
     setMatchNote("");
@@ -370,7 +424,9 @@ export function SmsReplyForm({
     jobKeyRef.current = key;
     setJobKey(key);
     setContacts([]);
-    setContactPhone("");
+    setSelectedPhones([]);
+    selectedRef.current = [];
+    introRef.current = { description: job.description ?? "", area: "", time: "", visits: "" };
     setBrand(job.business);
     setJobStatus(job.status);
     setMobile("");
@@ -407,6 +463,8 @@ export function SmsReplyForm({
       setMobile("");
       setCustomerName("");
       setContacts([]);
+      setSelectedPhones([]);
+      introRef.current = { description: "", area: "", time: "", visits: "" };
       setJobsNote("TEST job. Departure can be recorded here. No text will be sent.");
       return;
     }
@@ -416,39 +474,50 @@ export function SmsReplyForm({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ business: job.business, jobId: job.jobId }),
       });
-      const payload = (await response.json().catch(() => null)) as { ok?: boolean; contacts?: SmsJobContact[]; message?: string } | null;
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        contacts?: SmsJobContact[];
+        message?: string;
+        description?: string;
+        area?: string;
+        time?: string;
+        visits?: string;
+      } | null;
       if (!response.ok || !payload?.ok || !Array.isArray(payload.contacts)) {
         setJobsNote(payload?.message || "The tenant number could not be read. Type it below.");
         return;
       }
-      setContacts(payload.contacts);
+      introRef.current = {
+        description: typeof payload.description === "string" && payload.description.trim() ? payload.description : introRef.current.description,
+        area: typeof payload.area === "string" ? payload.area : "",
+        time: typeof payload.time === "string" ? payload.time : "",
+        visits: typeof payload.visits === "string" ? payload.visits : "",
+      };
+      const visible = visibleSmsTenants(payload.contacts);
+      setContacts(visible);
+      if (fields.current.templateId === "first-visit" && !draftEdited) paintTemplate({});
       const wanted = normalizePhone(fromShot || shotPhoneRef.current);
-      const hit = wanted ? payload.contacts.find((contact) => contact.phone === wanted) : undefined;
-      if (hit) {
-        applyContact(hit, job.business);
+      const defaults = defaultSmsTenants(visible, wanted ?? "");
+      if (defaults.length > 0 && (!wanted || defaults[0] === wanted)) {
+        applyTenants(visible, defaults, job.business);
         setPhoneWarning(false);
-        setJobsNote(payload.contacts.length > 1 ? "Choose the tenant." : "");
+        setJobsNote("");
         return;
       }
       if (wanted) {
         setMobile(wanted);
         setPhoneWarning(true);
-        const named = payload.contacts.find((contact) => contact.name);
-        if (payload.contacts.length === 1 && named) {
+        const named = visible.find((contact) => contact.name);
+        if (visible.length === 1 && named) {
           setCustomerName(named.name);
           fields.current.name = named.name;
+          setSelectedPhones([named.phone]);
           if (fields.current.templateId && !draftEdited) paintTemplate({ name: named.name, brand: job.business });
         }
-        setJobsNote(payload.contacts.length > 1 ? "Choose the tenant." : "");
+        setJobsNote(visible.length > 1 ? "Choose the tenant." : "");
         return;
       }
-      if (payload.contacts.length === 1) {
-        const only = payload.contacts[0];
-        if (only) applyContact(only, job.business);
-        setJobsNote("");
-        return;
-      }
-      if (payload.contacts.length === 0) {
+      if (visible.length === 0) {
         setCustomerName("");
         setJobsNote("No tenant mobile on this job. Type the number below.");
         return;
@@ -547,7 +616,12 @@ export function SmsReplyForm({
       setSaveConfirm(false);
       setSaveNote(payload.action === "created" ? "Saved a new tenant contact on this job." : "Saved the number on this job's tenant.");
       if (payload.phone && !contacts.some((contact) => contact.phone === payload.phone)) {
-        setContacts((current) => [...current, { name: customerName, phone: payload.phone || number }]);
+        const added = visibleSmsTenants([{ name: customerName, phone: payload.phone || number }]);
+        if (added[0]) {
+          const next = [...contacts, added[0]];
+          setContacts(next);
+          applyTenants(next, [...selectedPhones, added[0].phone], job.business);
+        }
       }
     } catch {
       setSaveNote("The tenant contact could not be saved.");
@@ -660,6 +734,7 @@ export function SmsReplyForm({
           intent,
           brand,
           customerName,
+          tenants: selectedTenants.map((contact) => contact.name).filter(Boolean),
           image: shot ? { mimeType: shot.mimeType, data: shot.data } : null,
           draft: nextRevision ? draft : "",
           revision: nextRevision,
@@ -705,7 +780,9 @@ export function SmsReplyForm({
     jobKeyRef.current = "";
     setJobKey("");
     setContacts([]);
-    setContactPhone("");
+    setSelectedPhones([]);
+    selectedRef.current = [];
+    introRef.current = { description: "", area: "", time: "", visits: "" };
     setTemplateId("");
     setVariant("");
     setDateKey("");
@@ -1000,19 +1077,23 @@ export function SmsReplyForm({
         {contacts.length > 1 ? (
           <fieldset className="mt-3">
             <legend className="text-sm font-medium text-slate-800">Tenant contact</legend>
+            <p className="mt-1 text-sm text-slate-600">Tap a name to add them. Tap again to remove them.</p>
             <div className="mt-1 space-y-2">
-              {contacts.map((contact) => (
-                <button
-                  key={contact.phone}
-                  type="button"
-                  aria-pressed={contactPhone === contact.phone}
-                  onClick={() => applyContact(contact, jobKey.startsWith("emporo:") ? "emporo" : "emoro")}
-                  className={`flex min-h-12 w-full items-center justify-between rounded-xl border px-3 text-left text-sm ${contactPhone === contact.phone ? "border-brand-navy bg-slate-50" : "border-slate-300 bg-white"}`}
-                >
-                  <span className="font-semibold text-slate-900">{contact.name || "Tenant"}</span>
-                  <span className="text-slate-600">{contact.phone}</span>
-                </button>
-              ))}
+              {contacts.map((contact) => {
+                const on = selectedPhones.includes(contact.phone);
+                return (
+                  <button
+                    key={contact.phone}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => applyTenants(contacts, toggleSmsTenant(contacts, selectedPhones, contact.phone), jobKey.startsWith("emporo:") ? "emporo" : "emoro")}
+                    className={`flex min-h-12 w-full items-center justify-between rounded-xl border px-3 text-left text-sm ${on ? "border-brand-navy bg-slate-50" : "border-slate-300 bg-white"}`}
+                  >
+                    <span className="font-semibold text-slate-900">{contact.name || "Tenant"}</span>
+                    <span className="text-slate-600">{contact.phone}{on ? " · Selected" : ""}</span>
+                  </button>
+                );
+              })}
             </div>
           </fieldset>
         ) : null}
@@ -1323,7 +1404,7 @@ export function SmsReplyForm({
           <label htmlFor="english-draft" className="block text-sm font-medium text-slate-800">
             English SMS
           </label>
-          <p className="rounded-xl bg-slate-50 px-3 py-3 text-base leading-relaxed text-slate-900">
+          <p className="whitespace-pre-wrap rounded-xl bg-slate-50 px-3 py-3 text-base leading-relaxed text-slate-900">
             {highlightSchedule(draft).map((part, index) =>
               part.mark ? (
                 <mark key={index} className="rounded bg-amber-200 px-0.5 text-slate-900">

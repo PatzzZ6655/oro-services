@@ -38,6 +38,7 @@ export type SmsReplyInput = {
   revision?: string;
   base?: string;
   address?: string;
+  tenants?: string[];
 };
 
 export type SmsReplyPrompt = {
@@ -113,8 +114,21 @@ export function parseSmsReply(body: unknown): { ok: true; value: SmsReplyInput }
       revision,
       base,
       address,
+      tenants: tenantList(row.tenants),
     },
   };
+}
+
+function tenantList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const item of value) {
+    const name = cleanField(item, maxName);
+    if (!name || names.includes(name)) continue;
+    names.push(name);
+    if (names.length >= 10) break;
+  }
+  return names;
 }
 
 export function smsReplyPrompt(input: SmsReplyInput): SmsReplyPrompt {
@@ -132,6 +146,11 @@ export function smsReplyPrompt(input: SmsReplyInput): SmsReplyPrompt {
     `Brand: ${brand}`,
     `Customer name: ${name}`,
   ];
+  const tenants = (input.tenants ?? []).map((tenant) => tenant.trim()).filter(Boolean);
+  if (tenants.length > 1) {
+    lines.push(`Selected tenants: ${tenants.join(", ")}`);
+    lines.push("Write one message for every selected tenant.");
+  }
   const address = input.address?.trim() ?? "";
   if (address) lines.push(`Job address: ${address}`);
   if (input.image) lines.unshift("A screenshot of the text conversation is attached.");

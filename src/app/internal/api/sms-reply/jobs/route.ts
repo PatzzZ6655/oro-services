@@ -4,6 +4,9 @@ import { publicOrigin } from "@/lib/jobs-app/origin";
 import { allowSmsReply, extractSmsAddress, parseSmsImage } from "@/lib/sms-reply";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { findSmsPhones, listSmsJobs, matchActiveSmsJobs, matchJobsByPhone, saveTenantPhone, smsJobContacts } from "@/lib/sms-reply-jobs";
+import { cleanJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { testBranchId } from "@/lib/platform/automations/types";
 
 export const maxDuration = 30;
 
@@ -84,5 +87,39 @@ export async function POST(request: Request): Promise<Response> {
   if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
   const contacts = await smsJobContacts(row.business, jobId);
   if (!contacts.body.ok) return json({ ok: false, message: contacts.body.message }, contacts.status);
-  return json({ ok: true, business: contacts.body.business, jobId: contacts.body.jobId, contacts: contacts.body.contacts });
+  const loaded = contacts.body;
+  const listed = await listSmsJobs(undefined, true);
+  const job = listed.body.ok ? listed.body.jobs.find((item) => item.business === row.business && item.jobId === loaded.jobId) : undefined;
+  const details = await introDetails(loaded.jobId);
+  return json({
+    ok: true,
+    business: loaded.business,
+    jobId: loaded.jobId,
+    contacts: loaded.contacts,
+    description: job?.description ?? "",
+    area: details.area,
+    time: details.time,
+    visits: details.visits,
+  });
+}
+
+/** The intro chips saved on the copy branch. A missing row or another database leaves them blank. */
+async function introDetails(jobId: string): Promise<{ area: string; time: string; visits: string }> {
+  const empty = { area: "", time: "", visits: "" };
+  try {
+    const opened = await openBillingQuery();
+    if (!opened || opened.branch !== testBranchId) return empty;
+    const rows = await opened.query<{ detail_area: string | null; detail_time: string | null; detail_visits: string | null }>(
+      `SELECT detail_area, detail_time, detail_visits FROM platform.jobs WHERE replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [jobId],
+    );
+    const row = rows[0];
+    return cleanJobDetails({
+      area: (row?.detail_area ?? "") as JobDetails["area"],
+      time: (row?.detail_time ?? "") as JobDetails["time"],
+      visits: (row?.detail_visits ?? "") as JobDetails["visits"],
+    });
+  } catch {
+    return empty;
+  }
 }
