@@ -26,6 +26,11 @@ export function realCalendarEventId(value: string): string {
 export function googleEventResource(payload: Record<string, string>): Record<string, unknown> {
   const allDay = payload.allDay === "true";
   const minutes = Number(payload.reminderMinutes || "60");
+  const depart = Number(payload.departMinutes || "");
+  const overrides = [{ method: payload.reminderMethod || "popup", minutes: Number.isFinite(minutes) ? minutes : 60 }];
+  if (Number.isFinite(depart) && depart > 0 && !overrides.some((item) => item.minutes === depart)) {
+    overrides.push({ method: "popup", minutes: depart });
+  }
   return {
     summary: payload.summary,
     location: payload.location,
@@ -33,7 +38,7 @@ export function googleEventResource(payload: Record<string, string>): Record<str
     start: allDay ? { date: payload.start } : { dateTime: payload.start, timeZone: "Australia/Melbourne" },
     end: allDay ? { date: payload.end } : { dateTime: payload.end, timeZone: "Australia/Melbourne" },
     colorId: payload.colorId,
-    reminders: { useDefault: false, overrides: [{ method: payload.reminderMethod || "popup", minutes: Number.isFinite(minutes) ? minutes : 60 }] },
+    reminders: { useDefault: false, overrides },
   };
 }
 
