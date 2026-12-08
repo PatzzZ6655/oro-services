@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { normalizePhone } from "@/lib/jobs-app/phones";
 
 export type VoucherStatus = "none" | "redeemed" | "notFound" | "alreadyRedeemed" | "expired" | "error";
 
@@ -40,6 +41,37 @@ export function notionPageId(input: string): string | null {
   let last: string | null = null;
   for (const match of cut.matchAll(pattern)) last = match[0].replace(/-/g, "").toLowerCase();
   return last && /^[0-9a-f]{32}$/.test(last) ? last : null;
+}
+
+export type NativeVoucherCheck = {
+  status: string;
+  expiresAt: Date | string | null;
+  phone: string;
+};
+
+/** Unknown, expired, used, or void codes are refused. A different phone warns and still applies. */
+export function decideNativeVoucher(
+  row: NativeVoucherCheck | null,
+  jobPhones: readonly string[],
+  now = new Date(),
+): { ok: false; message: string } | { ok: true; warning: string } {
+  if (!row) return { ok: false, message: "This voucher code was not found." };
+  const status = row.status.trim().toLowerCase();
+  if (status === "redeemed") return { ok: false, message: "This voucher was already used." };
+  if (status === "void") return { ok: false, message: "This voucher was voided." };
+  if (status !== "issued") return { ok: false, message: "This voucher cannot be used." };
+  if (row.expiresAt) {
+    const when = new Date(row.expiresAt);
+    if (!Number.isNaN(when.getTime()) && when.getTime() < now.getTime()) {
+      return { ok: false, message: "This voucher has expired." };
+    }
+  }
+  const voucherPhone = normalizePhone(row.phone);
+  const phones = jobPhones.map((phone) => normalizePhone(phone)).filter((phone): phone is string => Boolean(phone));
+  if (voucherPhone && !phones.includes(voucherPhone)) {
+    return { ok: true, warning: "The phone on this job does not match the voucher. It was still applied." };
+  }
+  return { ok: true, warning: "" };
 }
 
 export function canApplyVoucher(input: { hasJob: boolean; code: string; pending: boolean; redeemed: boolean }): boolean {

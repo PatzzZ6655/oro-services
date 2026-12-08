@@ -1,6 +1,7 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { applyVoucher } from "@/lib/jobs-app/webhooks";
+import { redeemNativeVoucher } from "@/lib/platform/vouchers/run";
 
 export const maxDuration = 30;
 
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
   if (typeof jobRef !== "string" || typeof code !== "string" || !isBusiness(business)) {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
-  const result = await applyVoucher(jobRef, code, business);
+  const native = await redeemNativeVoucher({ jobRef, code, business }).catch(() => null);
+  const result = native ?? await applyVoucher(jobRef, code, business);
   return jobsJson(result.body, result.status);
 }

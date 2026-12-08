@@ -9,6 +9,7 @@ import { notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { recordIssuedVoucher } from "@/lib/platform/vouchers/run";
 import { isBusiness } from "@/lib/jobs-app/types";
 import {
   jobCompleteOutcome,
@@ -248,6 +249,17 @@ export async function runNativeLeave(input: {
   const voucherCode = voucherOn ? leaveVoucherCode(input.business, input.jobId) : "";
   const voucherExpiry = voucherCode ? leaveVoucherExpiryText(now) : "";
   const voucher = voucherCode ? thankYouVoucherSentence(voucherCode, voucherExpiry) : "";
+  if (voucherCode) {
+    await recordIssuedVoucher({
+      code: voucherCode,
+      jobId: input.jobId,
+      business: input.business,
+      phones: input.phones,
+      address: input.facts.address,
+      now,
+      env: input.env,
+    }).catch(() => undefined);
+  }
   const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome, reviewLink, voucher });
   const contactsOut: Contact[] = person?.phone
     ? [{ name: person.name, phone: person.phone, sms }]
