@@ -10,7 +10,7 @@ import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { nextSmsTone, smsToneAt } from "@/lib/sms-reply";
-import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
+import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, smsTestComposeHref, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { firstBookingSms } from "@/lib/sms-first-booking";
 import {
@@ -213,16 +213,27 @@ export function SmsReplyForm({
   const phone = normalizePhone(mobile);
   const selectedTenants = orderedSmsTenants(contacts, selectedPhones);
   const text = draft.trim();
-  const sendHref = text
-    ? selectedTenants.length >= 2
-      ? smsGroupOpenHref(selectedTenants.map((contact) => contact.phone), text)
-      : selectedTenants.length === 1
-        ? smsHref([phone || selectedTenants[0]!.phone], text)?.href ?? ""
-        : phone
-          ? smsHref([phone], text)?.href ?? ""
-          : ""
-    : "";
-  const messagesHref = text ? (selectedTenants.length >= 2 ? smsGroupOpenHref(selectedTenants.map((contact) => contact.phone), text) : smsBodyHref(text)) : "";
+  const chosenJob = jobs?.find((job) => `${job.business}:${job.jobId}` === jobKey) ?? null;
+  const testCompose = Boolean(chosenJob && (isSmsTestJob(chosenJob.title) || isSmsTestJob(chosenJob.address)));
+  const sendPhones = selectedTenants.length > 0 ? selectedTenants.map((contact) => contact.phone) : phone ? [phone] : [];
+  const sendHref = smsTestComposeHref(
+    testCompose,
+    text
+      ? selectedTenants.length >= 2
+        ? smsGroupOpenHref(selectedTenants.map((contact) => contact.phone), text)
+        : selectedTenants.length === 1
+          ? smsHref([phone || selectedTenants[0]!.phone], text)?.href ?? ""
+          : phone
+            ? smsHref([phone], text)?.href ?? ""
+            : ""
+      : "",
+    sendPhones,
+  );
+  const messagesHref = smsTestComposeHref(
+    testCompose,
+    text ? (selectedTenants.length >= 2 ? smsGroupOpenHref(selectedTenants.map((contact) => contact.phone), text) : smsBodyHref(text)) : "",
+    selectedTenants.length >= 2 ? sendPhones : [],
+  );
 
   function paintTemplate(next: Partial<typeof fields.current>) {
     Object.assign(fields.current, next);
@@ -462,15 +473,9 @@ export function SmsReplyForm({
       fields.current.address = job.address;
       fields.current.brand = job.business;
     }
-    if (isSmsTestJob(job.title) || isSmsTestJob(job.address)) {
-      setMobile("");
-      setCustomerName("");
-      setContacts([]);
-      setSelectedPhones([]);
-      introRef.current = { description: "", area: "", time: "", visits: "" };
-      setJobsNote("TEST job. Departure can be recorded here. No text will be sent.");
-      return;
-    }
+    const testJob = isSmsTestJob(job.title) || isSmsTestJob(job.address);
+    const testNote = "TEST job. Departure can be recorded here. No text will be sent.";
+    const note = (specific: string) => setJobsNote(testJob ? testNote : specific);
     try {
       const response = await fetch("/internal/api/sms-reply/jobs", {
         method: "POST",
@@ -504,7 +509,7 @@ export function SmsReplyForm({
       if (defaults.length > 0 && (!wanted || defaults[0] === wanted)) {
         applyTenants(visible, defaults, job.business);
         setPhoneWarning(false);
-        setJobsNote("");
+        note("");
         return;
       }
       if (wanted) {
@@ -517,15 +522,15 @@ export function SmsReplyForm({
           setSelectedPhones([named.phone]);
           if (fields.current.templateId && !draftEdited) paintTemplate({ name: named.name, brand: job.business });
         }
-        setJobsNote(visible.length > 1 ? "Choose the tenant." : "");
+        note(visible.length > 1 ? "Choose the tenant." : "");
         return;
       }
       if (visible.length === 0) {
         setCustomerName("");
-        setJobsNote("No tenant mobile on this job. Type the number below.");
+        note("No tenant mobile on this job. Type the number below.");
         return;
       }
-      setJobsNote("Choose the tenant.");
+      note("Choose the tenant.");
     } catch {
       setJobsNote("The tenant number could not be read. Type it below.");
     }

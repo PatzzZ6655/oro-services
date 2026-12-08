@@ -4,12 +4,14 @@ import test from "node:test";
 import { SESSION_COOKIE, signSession } from "@/lib/auth/session";
 import { smsAddressKey } from "@/lib/sms-address";
 import { readGeminiShot } from "@/lib/sms-reply";
+import { smsTestComposeHref } from "@/lib/sms-reply-client";
 import { isSmsTestJob, smsIncludeTestJobs, smsJobStage } from "@/lib/sms-job-statuses";
 import {
   formatNotionError,
   jobsFromNotion,
   jobsQuery,
   listSmsJobs,
+  smsJobContacts,
   keepActiveSmsJobs,
   smsJobPickerLabel,
   matchActiveSmsJobs,
@@ -420,4 +422,47 @@ test("the job route reads active jobs and writes a tenant number only when asked
     delete process.env.NOTION_TOKEN;
     delete process.env.GEMINI_SMS_API_KEY;
   }
+});
+
+test("a production contact read can load a TEST job, and only the test mobile keeps an sms link", async () => {
+  useEnv();
+  process.env.VERCEL_ENV = "production";
+  const id = "42f91037-f9ca-8100-a6aa-d3485b787543";
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/e2a99c4d-87e9-4f3d-a99f-35d777781c32/")) {
+      return Response.json({
+        results: [{
+          id,
+          properties: {
+            Job: { title: [{ plain_text: "Test_ 99 Native Test St, Testville" }] },
+            Status: { select: { name: "In Progress" } },
+            "Property Address (rollup)": { rollup: { array: [{ title: [{ plain_text: "99 Native Test St, Testville" }] }] } },
+            "Job Description": { rich_text: [{ plain_text: "Bathroom vanity tap leaking" }] },
+          },
+        }],
+      });
+    }
+    if (url.includes("/8df4fd74-0cdb-426e-8c42-d45038551b7d/")) {
+      return Response.json({ results: [notionPage("TEST Lumi Contact", "+61430016655", "Tenant")] });
+    }
+    return Response.json({ results: [] });
+  };
+  const hidden = await smsJobContacts("emoro", id, fetchImpl);
+  assert.equal(hidden.body.ok, false);
+  if (!hidden.body.ok) assert.equal(hidden.body.message, "That job is not an active job.");
+  const shown = await smsJobContacts("emoro", id, fetchImpl, true);
+  assert.equal(shown.body.ok, true);
+  if (shown.body.ok) assert.equal(shown.body.contacts[0]?.name, "TEST Lumi Contact");
+  const testLink = "sms:+61430016655&body=Hi%20TEST";
+  const otherLink = "sms:+61411111111&body=Hi";
+  assert.equal(smsTestComposeHref(true, testLink, ["0430016655"]), testLink);
+  assert.equal(smsTestComposeHref(true, otherLink, ["0411111111"]), "");
+  assert.equal(smsTestComposeHref(true, "sms:&body=Hi", []), "sms:&body=Hi");
+  assert.equal(smsTestComposeHref(false, otherLink, ["0411111111"]), otherLink);
+  const form = readFileSync(new URL("../src/components/internal/sms-reply-form.tsx", import.meta.url), "utf8");
+  const load = form.slice(form.indexOf("const testJob = isSmsTestJob(job.title)"));
+  assert.match(load, /internal\/api\/sms-reply\/jobs/);
+  assert.match(load, /TEST job\. Departure can be recorded here\. No text will be sent\./);
+  delete process.env.VERCEL_ENV;
 });

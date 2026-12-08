@@ -480,12 +480,13 @@ export async function smsJobContacts(
   business: Business,
   jobId: string,
   fetchImpl?: FetchLike,
+  includeTest = false,
 ): Promise<{ status: number; body: { ok: true; business: Business; jobId: string; contacts: SmsJobContact[] } | JobsError }> {
   const id = cleanJobId(jobId);
   if (!id || !isBusiness(business)) {
     return { status: 400, body: { ok: false, error: "bad_request", message: "That job was not recognised." } };
   }
-  const listed = await listSmsJobs(fetchImpl);
+  const listed = await listSmsJobs(fetchImpl, includeTest);
   if (!listed.body.ok) return { status: listed.status, body: listed.body };
   const job = listed.body.jobs.find((item) => item.business === business && item.jobId === id);
   if (!job) return { status: 404, body: { ok: false, error: "not_found", message: "That job is not an active job." } };
