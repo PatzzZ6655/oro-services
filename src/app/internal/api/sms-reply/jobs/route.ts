@@ -85,7 +85,7 @@ export async function POST(request: Request): Promise<Response> {
     return json({ ok: true, jobs: listed.body.jobs });
   }
   if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
-  const contacts = await smsJobContacts(row.business, jobId);
+  const contacts = await smsJobContacts(row.business, jobId, undefined, true);
   if (!contacts.body.ok) return json({ ok: false, message: contacts.body.message }, contacts.status);
   const loaded = contacts.body;
   const listed = await listSmsJobs(undefined, true);
