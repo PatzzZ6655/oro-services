@@ -1,5 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
-import type { Business, TodayJob } from "@/lib/jobs-app/types";
+import type { Business, JobsError, JobsResult, TodayJob } from "@/lib/jobs-app/types";
+import { listToday } from "@/lib/jobs-app/webhooks";
 import { isTestJob } from "@/lib/platform/test-job";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
@@ -93,8 +94,24 @@ export async function loadTodayRows(query: Query): Promise<TodayRow[]> {
   return query<TodayRow>(todaySql);
 }
 
+/** A Make row is a test job when its title or address starts with test. Phones are not on that payload. */
+export function makeJobIsTest(job: TodayJob): boolean {
+  return isJobsTodayTest({ title: job.title, address: job.address, phones: [] });
+}
+
+/** Real jobs from Make, test jobs from the copy database. Matching ids and test-titled Make rows are dropped. */
+export function combineTodayLists(makeJobs: readonly TodayJob[], nativeJobs: readonly TodayJob[]): TodayJob[] {
+  const nativeKeys = new Set(nativeJobs.map((job) => `${job.business}:${job.jobId}`));
+  const real = makeJobs.filter((job) => !makeJobIsTest(job) && !nativeKeys.has(`${job.business}:${job.jobId}`));
+  return orderTodayJobs([...real, ...nativeJobs]);
+}
+
+export type TodayList = { ok: true; date: string; jobs: TodayJob[]; message?: string };
+
+const makeDown: JobsError = { ok: false, error: "upstream", message: "The server did not reply. Try again." };
+
 /** The copy-database list. Does not call Make and does not send anything. */
-export async function listNativeJobsToday(now = new Date()): Promise<{ status: number; body: { ok: true; date: string; jobs: TodayJob[] } | { ok: false; error: string; message: string } }> {
+export async function listNativeJobsToday(now = new Date()): Promise<{ status: number; body: { ok: true; date: string; jobs: TodayJob[] } | JobsError }> {
   const today = melbourneToday(now);
   const opened = await openBillingQuery();
   if (!opened) {
@@ -111,4 +128,31 @@ export async function listNativeJobsToday(now = new Date()): Promise<{ status: n
   } catch {
     return { status: 502, body: { ok: false, error: "upstream", message: "Today's jobs could not be read." } };
   }
+}
+
+/** Flag-on list: Make keeps the real jobs, the copy database supplies the test jobs. A Make failure still returns the test jobs. */
+export async function listJobsToday(
+  now = new Date(),
+  load: {
+    native?: () => Promise<{ status: number; body: { ok: true; date: string; jobs: TodayJob[] } | JobsError }>;
+    make?: () => Promise<JobsResult<{ ok: true; date: string; jobs: TodayJob[] }>>;
+  } = {},
+): Promise<{ status: number; body: TodayList | JobsError }> {
+  const [native, make] = await Promise.all([
+    (load.native ?? (() => listNativeJobsToday(now)))().catch(() => ({ status: 502, body: { ok: false as const, error: "upstream", message: "Today's jobs could not be read." } })),
+    (load.make ?? (() => listToday()))().catch(() => ({ status: 502, body: makeDown })),
+  ]);
+  if (native.body.ok && make.body.ok) {
+    const date = make.body.date || native.body.date;
+    return { status: 200, body: { ok: true, date, jobs: combineTodayLists(make.body.jobs, native.body.jobs) } };
+  }
+  if (native.body.ok) {
+    const message = make.body.ok ? "" : make.body.message;
+    return { status: 200, body: { ok: true, date: native.body.date, jobs: native.body.jobs, ...(message ? { message } : {}) } };
+  }
+  if (make.body.ok) {
+    const message = native.body.ok ? "" : native.body.message;
+    return { status: 200, body: { ok: true, date: make.body.date || melbourneToday(now), jobs: combineTodayLists(make.body.jobs, []), ...(message ? { message } : {}) } };
+  }
+  return { status: make.status || 502, body: make.body };
 }
