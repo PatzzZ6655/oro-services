@@ -13,7 +13,7 @@ import { parseDepartArrival, readDepartArrival, writeDepartArrival } from "@/lib
 import { businessLabel, type DepartResult, type TodayJob } from "@/lib/jobs-app/types";
 import { loadVisit, saveVisit } from "@/lib/jobs-app/visit";
 
-type TodayResponse = { ok: true; date: string; jobs: TodayJob[] };
+type TodayResponse = { ok: true; date: string; jobs: TodayJob[]; message?: string };
 
 export function DepartScreen() {
   const [jobs, setJobs] = useState<TodayJob[] | null>(null);
@@ -40,7 +40,9 @@ export function DepartScreen() {
     let cancel = false;
     postJobs<TodayResponse>("/jobs/api/today", {})
       .then((data) => {
-        if (!cancel) setJobs(data.jobs);
+        if (cancel) return;
+        setJobs(data.jobs);
+        if (data.message) setError(data.message);
       })
       .catch((reason: unknown) => {
         if (cancel) return;

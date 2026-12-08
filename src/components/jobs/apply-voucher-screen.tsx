@@ -7,7 +7,7 @@ import { BackLink, JobsButton, Screen, Spinner, fieldClass } from "@/components/
 import { canApplyVoucher, notionPageId, voucherSmsTemplates } from "@/lib/jobs-app/voucher";
 import { businessLabel, type ApplyVoucherResult, type Business, type TodayJob } from "@/lib/jobs-app/types";
 
-type TodayResponse = { ok: true; date: string; jobs: TodayJob[] };
+type TodayResponse = { ok: true; date: string; jobs: TodayJob[]; message?: string };
 
 function issuerLine(voucherBusiness: string, business: Business): string | null {
   const raw = voucherBusiness.trim().toLowerCase();
@@ -36,7 +36,9 @@ export function ApplyVoucherScreen() {
     let cancel = false;
     postJobs<TodayResponse>("/jobs/api/today", {})
       .then((data) => {
-        if (!cancel) setJobs(data.jobs);
+        if (cancel) return;
+        setJobs(data.jobs);
+        if (data.message) setListError(data.message);
       })
       .catch((reason: unknown) => {
         if (cancel) return;
