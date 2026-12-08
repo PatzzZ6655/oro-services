@@ -91,6 +91,16 @@ test("the first booking text quotes the intro work list and drops a missing deta
   assert.match(outside, /You won't need to be home\. It should take about 1–2 hours\. When suits you/);
   assert.equal(outside.includes("visit"), false);
   assert.equal(firstBookingSms({ greetingName: "Sam", brand: "Emoro Building", address: "1 Test St", description: "", details: {} }), "");
+  const look = firstBookingSms({
+    greetingName: "Awais",
+    brand: "Emoro Building",
+    address: "Unit 2/55 Thea Gr, Doncaster East",
+    description: "Kitchen sink tap - the tap is loose.",
+    details: { area: "inside", time: "inspect", visits: "1" },
+  });
+  assert.match(look, /We'll need someone home to let us in\. We'll need to take a look first to confirm how long it'll take\./);
+  assert.equal(look.includes("one visit"), false);
+  assert.equal(look.includes("half a day"), false);
   assert.equal(firstBookingGreetingName([{ name: "Awais Khan" }, { name: "Sam Lee" }, { name: "Jo Park" }]), "all");
 });
 

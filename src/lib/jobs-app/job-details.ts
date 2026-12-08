@@ -1,6 +1,9 @@
 export type WorkArea = "" | "inside" | "outside" | "roof" | "both";
-export type WorkSpan = "" | "hours" | "half" | "day" | "days";
-export type WorkVisits = "" | "1" | "2" | "3";
+export type WorkSpan = "" | "hours" | "half" | "day" | "days" | "inspect";
+export type WorkVisits = "" | "1" | "2" | "3" | "inspect";
+
+/** Stored and mirrored text for the new chip. Existing option ids stay as they are. */
+export const inspectFirstLabel = "Inspect first";
 
 export type JobDetails = {
   area: WorkArea;
@@ -17,37 +20,63 @@ const areaLine: Record<Exclude<WorkArea, "">, string> = {
   both: "We'll be working both inside and outside, so we'll need someone home for the inside part.",
 };
 
-const timeLine: Record<Exclude<WorkSpan, "">, string> = {
+const timeLine: Record<Exclude<WorkSpan, "" | "inspect">, string> = {
   hours: "1–2 hours",
   half: "half a day",
   day: "1 day",
   days: "a few days",
 };
 
-const visitsLine: Record<Exclude<WorkVisits, "">, string> = {
+const visitsLine: Record<Exclude<WorkVisits, "" | "inspect">, string> = {
   "1": "It should only need one visit.",
   "2": "It'll likely need 2 visits, and we'll confirm each one with you.",
   "3": "It'll likely need 3 or more visits, and we'll confirm each one with you.",
 };
 
-export function cleanJobDetails(value: Partial<JobDetails> | null | undefined): JobDetails {
+export const inspectFirstSentence = "We'll need to take a look on site first before we can confirm how long the work will take and how many visits it will need. Our team will talk it through with you on the day.";
+
+function cleanSpan(value: unknown): WorkSpan {
+  if (value === "hours" || value === "half" || value === "day" || value === "days" || value === "inspect") return value;
+  if (typeof value === "string" && value.trim().toLowerCase() === inspectFirstLabel.toLowerCase()) return "inspect";
+  return "";
+}
+
+function cleanVisits(value: unknown): WorkVisits {
+  if (value === "1" || value === "2" || value === "3" || value === "inspect") return value;
+  if (typeof value === "string" && value.trim().toLowerCase() === inspectFirstLabel.toLowerCase()) return "inspect";
+  return "";
+}
+
+export function cleanJobDetails(value: { area?: string; time?: string; visits?: string } | null | undefined): JobDetails {
   const area = value?.area;
-  const time = value?.time;
-  const visits = value?.visits;
   return {
     area: area === "inside" || area === "outside" || area === "roof" || area === "both" ? area : "",
-    time: time === "hours" || time === "half" || time === "day" || time === "days" ? time : "",
-    visits: visits === "1" || visits === "2" || visits === "3" ? visits : "",
+    time: cleanSpan(value?.time),
+    visits: cleanVisits(value?.visits),
   };
 }
 
+/** Text stored for a chip. Existing ids are unchanged. Inspect first is the words, not a new code. */
+export function jobDetailStoredText(value: string): string {
+  return value === "inspect" ? inspectFirstLabel : value;
+}
+
+export function needsInspectFirst(details: { area?: string; time?: string; visits?: string } | null | undefined): boolean {
+  const chosen = cleanJobDetails(details);
+  return chosen.time === "inspect" || chosen.visits === "inspect";
+}
+
 /** Empty when nothing is picked. Each unpicked line is left out. */
-export function jobDetailsBlock(details: Partial<JobDetails> | null | undefined): string {
+export function jobDetailsBlock(details: { area?: string; time?: string; visits?: string } | null | undefined): string {
   const chosen = cleanJobDetails(details);
   const lines: string[] = [];
   if (chosen.area) lines.push(`• ${areaLine[chosen.area]}`);
-  if (chosen.time) lines.push(`• The work should take about ${timeLine[chosen.time]}.`);
-  if (chosen.visits) lines.push(`• ${visitsLine[chosen.visits]}`);
+  if (chosen.time === "inspect" || chosen.visits === "inspect") {
+    lines.push(`• ${inspectFirstSentence}`);
+  } else {
+    if (chosen.time) lines.push(`• The work should take about ${timeLine[chosen.time]}.`);
+    if (chosen.visits) lines.push(`• ${visitsLine[chosen.visits]}`);
+  }
   if (lines.length === 0) return "";
   return ["To give you a better idea of what's involved:", "", ...lines].join("\n");
 }

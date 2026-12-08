@@ -9,7 +9,9 @@ const accessSentence: Record<Exclude<JobDetails["area"], "">, string> = {
   both: "We'll need someone home for the inside part.",
 };
 
-const durationPhrase: Record<Exclude<WorkSpan, "">, string> = {
+const inspectSms = "We'll need to take a look first to confirm how long it'll take.";
+
+const durationPhrase: Record<Exclude<WorkSpan, "" | "inspect">, string> = {
   hours: "about 1–2 hours",
   half: "about half a day",
   day: "about 1 day",
@@ -55,6 +57,7 @@ export function firstBookingEffort(details: { area?: string; time?: string; visi
     visits: details?.visits as JobDetails["visits"],
   });
   const access = chosen.area ? accessSentence[chosen.area] : "";
+  if (chosen.time === "inspect" || chosen.visits === "inspect") return [access, inspectSms].filter(Boolean).join(" ");
   const duration = chosen.time ? durationPhrase[chosen.time] : "";
   const visit = visitPhrase(chosen.visits);
   const effort = duration && visit ? `It should take ${duration}, ${visit}.` : duration ? `It should take ${duration}.` : visitSentence(chosen.visits);

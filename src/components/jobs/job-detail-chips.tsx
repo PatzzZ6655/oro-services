@@ -45,6 +45,7 @@ export function JobDetailChips({ value = emptyJobDetails, onChange }: { value?: 
           { id: "half", label: "Half a day" },
           { id: "day", label: "1 day" },
           { id: "days", label: "A few days" },
+          { id: "inspect", label: "Inspect first" },
         ]}
         onPick={(id) => pick("time", id)}
       />
@@ -55,6 +56,7 @@ export function JobDetailChips({ value = emptyJobDetails, onChange }: { value?: 
           { id: "1", label: "1" },
           { id: "2", label: "2" },
           { id: "3", label: "3+" },
+          { id: "inspect", label: "Inspect first" },
         ]}
         onPick={(id) => pick("visits", id)}
       />
