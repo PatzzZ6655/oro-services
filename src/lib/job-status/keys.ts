@@ -1,3 +1,5 @@
+import { calendarViewEnabled } from "@/lib/jobs-app/calendar-feed";
+import { departReminderMinutes } from "@/lib/jobs-app/calendar-phase2";
 import { planAction } from "@/lib/platform/automations/actions";
 import { addHours, calendarEventAction, scheduleEventBody } from "@/lib/platform/automations/flows";
 import { chaseWindow, melbourneHour } from "@/lib/job-status/chase";
@@ -180,6 +182,9 @@ export function shadowVisitPlan(input: {
     description,
     allDay,
   }));
+  const depart = departReminderMinutes(input.eventId ?? "", calendarViewEnabled());
+  if (depart) planned.payload.departMinutes = depart;
+  if (!planned.payload.location) planned.payload.location = input.address.trim();
   return { created: false, executed: planned.executed, allDay, summary: planned.payload.summary ?? "", payload: planned.payload };
 }
 

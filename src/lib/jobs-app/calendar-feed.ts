@@ -4,6 +4,7 @@ import { dedupeCalendar, googleTone, type GoogleMatch, type VisitMatch } from "@
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
 import { boardGroup } from "@/lib/job-status/map";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
+import { unscheduledJob, visitIcon, visitIconMark } from "@/lib/jobs-app/calendar-phase2";
 
 export function calendarViewEnabled(env: object = process.env): boolean {
   return (env as { PLATFORM_NATIVE_CALENDAR_VIEW?: string }).PLATFORM_NATIVE_CALENDAR_VIEW === "1";
@@ -24,6 +25,7 @@ export type CalendarCard = {
   smsHref: string;
   jobHref: string;
   mapsHref: string;
+  icon: string;
 };
 
 export type CalendarVisitRow = {
@@ -142,6 +144,7 @@ export function cardsFromRows(rows: readonly CalendarVisitRow[], testOnly: boole
       }),
       jobHref: `/jobs/job/${row.job_id}?business=${business}`,
       mapsHref: address ? mapsHref(address) : "",
+      icon: visitIconMark(visitIcon(row.status ?? "", `${row.title ?? ""} ${address}`)),
     });
   }
   return { visits, cards };
@@ -177,6 +180,7 @@ export function googleCards(visits: readonly VisitMatch[], events: readonly Goog
       smsHref: "",
       jobHref: "",
       mapsHref: address ? mapsHref(address) : "",
+      icon: "",
     };
   });
 }
@@ -202,6 +206,40 @@ const visitSql = `SELECT v.id AS visit_id, v.job_id, v.visit_date, v.visit_time,
     FROM platform.jobs j
     WHERE substring(j.scheduled_at from 1 for 10) >= $1 AND substring(j.scheduled_at from 1 for 10) <= $2
       AND NOT EXISTS (SELECT 1 FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')`;
+
+export type UnscheduledJob = {
+  id: string;
+  business: "emoro" | "emporo";
+  address: string;
+  title: string;
+  status: string;
+  phone: string;
+};
+
+const unscheduledSql = `SELECT j.notion_id AS id, j.business, COALESCE(j.address, '') AS address, COALESCE(j.title, '') AS title,
+      COALESCE(NULLIF(j.status_raw, ''), NULLIF(j.status, ''), '') AS status, COALESCE(j.scheduled_at, '') AS scheduled,
+      COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones,
+      (SELECT count(*) FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')::text AS visits
+    FROM platform.jobs j
+    WHERE COALESCE(j.scheduled_at, '') = ''`;
+
+export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<UnscheduledJob[]> {
+  const rows = await query<{ id: string; business: string; address: string; title: string; status: string; scheduled: string; phones: string; visits: string }>(unscheduledSql);
+  return rows.flatMap((row) => {
+    const phones = (row.phones ?? "").split(",").map((phone) => phone.trim()).filter(Boolean);
+    if (testOnly && !isTestJob(phones)) return [];
+    if (!unscheduledJob(row.status ?? "", row.scheduled ?? "", Number(row.visits ?? "0"))) return [];
+    if (row.business !== "emoro" && row.business !== "emporo") return [];
+    return [{
+      id: row.id,
+      business: row.business,
+      address: (row.address ?? "").trim(),
+      title: (row.title ?? "").trim(),
+      status: row.status ?? "",
+      phone: phones[0] ?? "",
+    }];
+  });
+}
 
 export async function loadVisitRows(query: Query, fromDay: string, toDay: string): Promise<CalendarVisitRow[]> {
   return query<CalendarVisitRow>(visitSql, [fromDay, toDay]);
