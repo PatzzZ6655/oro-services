@@ -335,7 +335,7 @@ export function introLandingNotice(status: string, message: string): string {
 export function introStatusText(status: string, message: string): string {
   if (status === "sent") return "Sent.";
   if (status === "queued") {
-    return "Queued for the next 08:00 Melbourne time. Intro emails go out from 08:00 to 17:00 Melbourne time, including weekends.";
+    return "Queued for the next 07:30 Melbourne time. Intro emails go out from 07:30 to 17:30 Melbourne time, including weekends.";
   }
   if (status === "skipped") return "Skipped.";
   if (status === "alreadySent") return "Already sent.";

@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { flushPmReviewEmails, openPmReviewQuery } from "@/lib/platform/pm-review/run";
 
 /**
- * Flushes property-manager review emails queued for 08:00 Melbourne.
+ * Flushes property-manager review emails queued until 07:30 Melbourne.
  * Not a Vercel cron. A VM can curl this with Authorization: Bearer $CRON_SECRET.
  * {"dry_run":true} lists the queue and does not send.
  * Suggested VM cron, not installed: 08:05 Australia/Melbourne, same slot as completion_flush.sh.

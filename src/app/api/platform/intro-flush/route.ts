@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { flushNativeIntros } from "@/lib/platform/intro/flush";
 
 /**
- * Flushes intro emails the platform queued for 08:00 Melbourne.
+ * Flushes intro emails the platform queued until 07:30 Melbourne.
  * Not a Vercel cron. OpenClaw curls this with Authorization: Bearer $CRON_SECRET.
  * {"dry_run":true} lists the queue and does not send.
  */

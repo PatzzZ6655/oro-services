@@ -23,7 +23,7 @@ function box(html: string): string {
 
 test("a queued intro is not described as sent", () => {
   assert.equal(introLandingNotice("sent", "Sent."), "");
-  assert.match(introLandingNotice("queued", "queued for the daily flush"), /Queued for the next 08:00 Melbourne time/);
+  assert.match(introLandingNotice("queued", "queued for the daily flush"), /Queued for the next 07:30 Melbourne time/);
   assert.match(introLandingNotice("failed", "The mailbox refused it."), /mailbox refused/);
 });
 
