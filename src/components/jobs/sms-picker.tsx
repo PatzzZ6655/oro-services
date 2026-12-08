@@ -7,7 +7,7 @@ import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
 import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
-import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
+import { onTheWayChoices, onTheWayGreetingName, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { fillSmsTemplate, smsDraftNeeds, smsTimeChips } from "@/lib/sms-templates";
 import { browserSmsMemory, rememberSelection, tickedFromMemory } from "@/lib/jobs-app/sms-memory";
 import type { Contact } from "@/lib/jobs-app/types";
@@ -135,7 +135,7 @@ export function SmsPicker({
   const wayNeeds = smsDraftNeeds(waySource);
   const wayText = waySource
     ? fillSmsTemplate(waySource, {
-        name: selected[0]?.name ?? "",
+        name: onTheWayGreetingName(selected[0]?.name ?? ""),
         pmName: "",
         brand: arrival?.brand ?? "",
         agency: "",

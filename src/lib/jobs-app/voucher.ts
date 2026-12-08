@@ -1,3 +1,5 @@
+import { firstName } from "@/lib/jobs-app/contact-groups";
+
 export type VoucherStatus = "none" | "redeemed" | "notFound" | "alreadyRedeemed" | "expired" | "error";
 
 export type ApplyVoucherStatus = VoucherStatus | "jobNotFound" | "invoiceIssued" | "jobHasVoucher";
@@ -44,11 +46,12 @@ export function canApplyVoucher(input: { hasJob: boolean; code: string; pending:
   return input.hasJob && input.code.trim().length > 0 && !input.pending && !input.redeemed;
 }
 
-export function voucherSmsTemplates(code: string): [string, string] {
+export function voucherSmsTemplates(code: string, name = ""): [string, string] {
   const token = code.trim() || "[CODE]";
+  const who = firstName(name) || "[Name]";
   return [
-    `Thanks [Name], your job is approved. Voucher ${token} has been applied (-$60). Final price: $[X] incl GST.`,
-    `Hi [Name], as discussed we've reduced the price to $[X] incl GST. As vouchers can't be combined with other discounts, voucher ${token} is no longer valid.`,
+    `Thanks ${who}, your job is approved. Voucher ${token} has been applied (-$60). Final price: $[X] incl GST.`,
+    `Hi ${who}, as discussed we've reduced the price to $[X] incl GST. As vouchers can't be combined with other discounts, voucher ${token} is no longer valid.`,
   ];
 }
 

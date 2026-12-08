@@ -2,6 +2,7 @@
  * Email drafts for the chase. Tenant SMS uses the approved templates in sms-templates.ts.
  */
 
+import { firstName } from "@/lib/jobs-app/contact-groups";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 
 export type ThreadDraft = {
@@ -40,7 +41,7 @@ function thread(input: { subject: string; threadId: string; pmEmail: string; to:
 export function tenantChaseSms(step: 1 | 2, input: { name: string; brand: string; address: string; agency?: string }): string {
   const template = smsTemplateById(step === 1 ? "first-visit" : "follow-up");
   return fillSmsTemplate(template?.english ?? "", {
-    name: input.name,
+    name: firstName(input.name),
     pmName: "",
     brand: input.brand,
     agency: input.agency ?? "",

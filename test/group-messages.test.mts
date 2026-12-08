@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contactCardName, contactRole, primaryContacts, primarySelectFilter } from "@/lib/jobs-app/contact-groups";
 import { contactCreateBody, contactUpdateProperties } from "@/lib/jobs-app/job-record";
-import { contactSyncPayload, groupEmailPayload, keyPickupBody, keyPickupPayload, keyPickupSubject, neighbourImpactLines, neighbourIntro, ownerIntro, fieldsFor } from "@/lib/jobs-app/group-messages";
+import { contactSyncPayload, groupEmailPayload, keyPickupBody, keyPickupPayload, keyPickupSubject, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro, fieldsFor } from "@/lib/jobs-app/group-messages";
 import { smsMessageBody } from "@/lib/sms-link";
 
 test("a contact card uses the name, short address, and role", () => {
@@ -42,6 +42,10 @@ test("neighbour and owner texts keep Pat's wording", () => {
     ownerIntro(fields),
     "Hi Daniel, it's Pat from Emoro Building. Barry Plant has asked us to repair the fence at your property at 2/57 Summit Dr, Bulleen. It should take about half a day. What day and time suits you for access this week? Thanks!",
   );
+  const named = ownerIntro({ ...fields, agency: "Barry Plant - Jane Gao" });
+  assert.match(named, /Barry Plant has asked us/);
+  assert.equal(named.includes("Jane Gao"), false);
+  assert.equal(ownerFollowUp({ ...fields, agency: "Barry Plant - Jane Gao" }).includes("Jane Gao"), false);
   assert.equal(keyPickupSubject(fields.address, fields.brand), "Key pickup – 2/57 Summit Dr, Bulleen – Emoro Building");
   assert.match(keyPickupBody("Sarah", fields.address, "Monday", fields.brand), /Hi Sarah,/);
   assert.equal(smsMessageBody("a".repeat(301)), null);
