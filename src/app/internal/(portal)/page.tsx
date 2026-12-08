@@ -57,6 +57,9 @@ async function Hub() {
           <Link href="/internal/platform/low-scores" className="text-sm font-semibold text-brand-navy underline">
             Low scores
           </Link>
+          <Link href="/internal/platform/vouchers" className="text-sm font-semibold text-brand-navy underline">
+            Vouchers
+          </Link>
           <Link href="/internal/platform/schedule" className="text-sm font-semibold text-brand-navy underline">
             Schedule
           </Link>
