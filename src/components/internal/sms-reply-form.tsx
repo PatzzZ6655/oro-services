@@ -9,14 +9,16 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
+import { nextSmsTone, smsToneAt } from "@/lib/sms-reply";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
-import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booking";
+import { firstBookingSms } from "@/lib/sms-first-booking";
 import {
   defaultSmsTenants,
   orderedSmsTenants,
   replaceSmsGreeting,
   smsGroupOpenHref,
+  smsAgencyName,
   smsReplyGreetingName,
   toggleSmsTenant,
   visibleSmsTenants,
@@ -138,6 +140,7 @@ export function SmsReplyForm({
   const [mobile, setMobile] = useState("");
   const [draft, setDraft] = useState("");
   const [revision, setRevision] = useState("");
+  const [toneStep, setToneStep] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -226,15 +229,15 @@ export function SmsReplyForm({
     const template = smsTemplateById(fields.current.templateId);
     if (!template) return;
     const current = fields.current;
-    const greetingName = current.templateId === "first-visit"
-      ? firstBookingGreetingName(selectedRef.current.length > 0 ? selectedRef.current : [{ name: current.name, phone: "" }])
-      : current.name;
-    if (current.templateId === "first-visit" && greetingName) current.name = greetingName;
+    const greetingName = smsReplyGreetingName(selectedRef.current.length > 0 ? selectedRef.current : [{ name: current.name, phone: "" }]);
+    if (greetingName) current.name = greetingName;
+    const agency = smsAgencyName(current.agency) || smsAgencyName(current.pmName);
     if (current.templateId === "first-visit") {
       const quoted = firstBookingSms({
         greetingName,
         brand: current.brand ? smsReplyBrands[current.brand] : "",
         address: current.address,
+        agency,
         description: introRef.current.description,
         details: introRef.current,
       });
@@ -247,9 +250,9 @@ export function SmsReplyForm({
     setDraft(
       fillSmsTemplate(templateEnglish(template, current.variant), {
         name: greetingName,
-        pmName: current.pmName,
+        pmName: agency,
         brand: current.brand ? smsReplyBrands[current.brand] : "",
-        agency: current.agency,
+        agency,
         address: current.address,
         day: current.day,
         time: current.time,
@@ -264,7 +267,7 @@ export function SmsReplyForm({
   function applyTenants(list: SmsJobContact[], phones: string[], business: SmsReplyBrand) {
     const chosen = orderedSmsTenants(list, phones);
     selectedRef.current = chosen;
-    const greeting = fields.current.templateId === "first-visit" ? firstBookingGreetingName(chosen) : smsReplyGreetingName(chosen);
+    const greeting = smsReplyGreetingName(chosen);
     const primary = chosen[0];
     setSelectedPhones(chosen.map((contact) => contact.phone));
     if (chosen.length > 0) setJobsNote((current) => (current === "Choose the tenant." ? "" : current));
@@ -672,7 +675,7 @@ export function SmsReplyForm({
     paintTemplate({ templateId: id, variant: chosen });
   }
 
-  async function ask(nextRevision: string) {
+  async function ask(nextRevision: string, tone: number | null = null) {
     setError("");
     setCopied(false);
     if (!intent.trim()) {
@@ -733,8 +736,9 @@ export function SmsReplyForm({
           customerMessage,
           intent,
           brand,
-          customerName,
+          customerName: smsReplyGreetingName(selectedTenants.length > 0 ? selectedTenants : [{ name: customerName, phone: "" }]) || customerName,
           tenants: selectedTenants.map((contact) => contact.name).filter(Boolean),
+          agency: fields.current.agency || agency,
           image: shot ? { mimeType: shot.mimeType, data: shot.data } : null,
           draft: nextRevision ? draft : "",
           revision: nextRevision,
@@ -750,6 +754,7 @@ export function SmsReplyForm({
       setDraft(payload.sms);
       setDraftEdited(true);
       setReady(true);
+      if (tone !== null) setToneStep(tone);
       if (nextRevision) setRevision("");
     } catch {
       setError("The English text couldn't be written. Try again.");
@@ -1440,9 +1445,21 @@ export function SmsReplyForm({
             placeholder="Dictate a change, for example shorter, or mention Tuesday"
             className={fieldClass}
           />
+          {toneStep !== null ? <p className="text-xs font-medium text-slate-500">{smsToneAt(toneStep).label}</p> : null}
           <button
             type="button"
-            onClick={() => void ask(revision.trim())}
+            onClick={() => {
+              if (revision.trim()) {
+                void ask(revision.trim());
+                return;
+              }
+              if (!draft.trim()) {
+                setError("There is no draft to revise.");
+                return;
+              }
+              const tone = nextSmsTone("", toneStep);
+              void ask(tone.revision, tone.tone);
+            }}
             disabled={pending !== ""}
             className="flex min-h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 disabled:opacity-60"
           >

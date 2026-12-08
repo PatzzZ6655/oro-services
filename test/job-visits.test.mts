@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { introBody, introBookedBody } from "@/lib/jobs-app/intro-email";
-import { jobDetailsBlock } from "@/lib/jobs-app/job-details";
+import { jobDetailStoredText, jobDetailsBlock } from "@/lib/jobs-app/job-details";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import {
   bookedVisitsParagraph,
@@ -166,6 +166,18 @@ test("each visit gets its own calendar event and a removed visit is deleted", as
   assert.equal(jobDetailsBlock({}), "");
   assert.equal(jobDetailsBlock({ area: "outside" }).includes("The work should take about"), false);
   assert.equal(jobDetailsBlock({ time: "half" }), "To give you a better idea of what's involved:\n\n• The work should take about half a day.");
+  const inspectTime = jobDetailsBlock({ area: "inside", time: "inspect", visits: "2" });
+  assert.match(inspectTime, /We'll be working inside the home/);
+  assert.match(inspectTime, /We'll need to take a look on site first before we can confirm how long the work will take and how many visits it will need\. Our team will talk it through with you on the day\./);
+  assert.equal(inspectTime.includes("2 visits"), false);
+  assert.equal(inspectTime.includes("The work should take about"), false);
+  const inspectVisits = jobDetailsBlock({ area: "outside", time: "half", visits: "Inspect first" });
+  assert.match(inspectVisits, /We'll mainly be working outside/);
+  assert.match(inspectVisits, /We'll need to take a look on site first/);
+  assert.equal(inspectVisits.includes("half a day"), false);
+  assert.equal(jobDetailStoredText("half"), "half");
+  assert.equal(jobDetailStoredText("1"), "1");
+  assert.equal(jobDetailStoredText("inspect"), "Inspect first");
   const preview = { business: "emoro" as const, brand: "Emoro Building", address: "1 Test Street", pmAgency: "Test Agency", desc: "The kitchen tap is dripping.", tenants: [{ name: "Jean", email: "jean@example.com" }] };
   const plain = introBody(preview, "Jean");
   assert.equal(plain.includes("To give you a better idea"), false);

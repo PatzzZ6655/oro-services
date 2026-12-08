@@ -1,6 +1,6 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { cleanJobDetails, type JobDetails, type WorkSpan, type WorkVisits } from "@/lib/jobs-app/job-details";
-import { smsReplyGreetingName } from "@/lib/sms-reply-tenants";
+import { smsAgencyName, smsReplyGreetingName } from "@/lib/sms-reply-tenants";
 
 const accessSentence: Record<Exclude<JobDetails["area"], "">, string> = {
   inside: "We'll need someone home to let us in.",
@@ -9,7 +9,9 @@ const accessSentence: Record<Exclude<JobDetails["area"], "">, string> = {
   both: "We'll need someone home for the inside part.",
 };
 
-const durationPhrase: Record<Exclude<WorkSpan, "">, string> = {
+const inspectSms = "We'll need to take a look first to confirm how long it'll take.";
+
+const durationPhrase: Record<Exclude<WorkSpan, "" | "inspect">, string> = {
   hours: "about 1–2 hours",
   half: "about half a day",
   day: "about 1 day",
@@ -55,6 +57,7 @@ export function firstBookingEffort(details: { area?: string; time?: string; visi
     visits: details?.visits as JobDetails["visits"],
   });
   const access = chosen.area ? accessSentence[chosen.area] : "";
+  if (chosen.time === "inspect" || chosen.visits === "inspect") return [access, inspectSms].filter(Boolean).join(" ");
   const duration = chosen.time ? durationPhrase[chosen.time] : "";
   const visit = visitPhrase(chosen.visits);
   const effort = duration && visit ? `It should take ${duration}, ${visit}.` : duration ? `It should take ${duration}.` : visitSentence(chosen.visits);
@@ -70,6 +73,7 @@ export function firstBookingSms(input: {
   brand: string;
   address: string;
   description: string;
+  agency?: string;
   details?: { area?: string; time?: string; visits?: string } | null;
 }): string {
   const lines = firstBookingWorkLines(input.description);
@@ -78,10 +82,12 @@ export function firstBookingSms(input: {
   const name = input.greetingName.trim() || "there";
   const brand = input.brand.trim();
   const address = input.address.trim();
+  const agency = smsAgencyName(input.agency ?? "");
   const who = brand ? `Pat from ${brand} here. ` : "Pat here. ";
   const place = address ? ` for ${address}` : "";
+  const order = agency ? `We've got a work order from ${agency}${place}` : `We've got a work order${place}`;
   const closing = "When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!";
   const tail = effort ? `${effort} ${closing}` : closing;
-  const lead = `Hi ${name}, ${who}We've got a work order${place}${lines.length > 0 ? ":" : "."}`;
+  const lead = `Hi ${name}, ${who}${order}${lines.length > 0 ? ":" : "."}`;
   return [lead, ...lines, tail].join("\n");
 }

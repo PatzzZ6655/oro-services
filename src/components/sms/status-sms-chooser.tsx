@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
+import { firstName } from "@/lib/jobs-app/contact-groups";
 import { chaseSmsKind } from "@/lib/job-status/chase";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { smsComposeHref } from "@/lib/sms-link";
+import { smsAgencyName } from "@/lib/sms-reply-tenants";
 import type { SmsChooserFields } from "@/lib/sms-chooser";
 import {
   dateFromChip,
@@ -72,11 +74,12 @@ export function StatusSmsChooser({
   const template = picked ? smsTemplateById(picked.id) : null;
   const audience = template?.audience ?? "tenant";
   const phone = audience === "pm" ? job.pmPhone : job.tenantPhone;
+  const company = smsAgencyName(agency.trim() || job.agency.trim() || job.pmName.trim());
   const fields: SmsTemplateFields = {
-    name: job.name.trim(),
-    pmName: job.pmName.trim(),
+    name: firstName(job.name) || job.name.trim(),
+    pmName: company,
     brand: job.brand.trim(),
-    agency: agency.trim() || job.agency.trim() || job.pmName.trim(),
+    agency: company,
     address: job.address.trim(),
     day: dayLabel,
     time: time.trim() || clock.trim(),

@@ -4,7 +4,9 @@
  */
 
 import { smsAddressKey } from "@/lib/sms-address";
+import { firstName } from "@/lib/jobs-app/contact-groups";
 import { normalizePhone } from "@/lib/jobs-app/phones";
+import { smsAgencyName, smsReplyGreetingName } from "@/lib/sms-reply-tenants";
 import { smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 
 export { smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
@@ -39,6 +41,7 @@ export type SmsReplyInput = {
   base?: string;
   address?: string;
   tenants?: string[];
+  agency?: string;
 };
 
 export type SmsReplyPrompt = {
@@ -56,7 +59,8 @@ const systemPrompt = [
   "- Do not promise a response time, an arrival time, or a finish time unless Pat's intent states that time.",
   "- Do not mention a price, quote, discount, or voucher unless Pat's intent states it.",
   "- Add a sign-off only if Pat's intent asks for one.",
-  '- If a customer name is given, start with Hi and that name. If no customer name is given, start with exactly "Hi tenant,". Do not invent a person\'s name.',
+  '- Greet a tenant by first name only. Never write a surname. Two tenants: "Hi First and Second,". Three or more: "Hi all,". If no name is given, start with exactly "Hi tenant,". Do not invent a person\'s name.',
+  "- If you mention a property manager or agency, use the company name only. Never include a person's name that follows a hyphen in an agency name.",
   "- If a brand is given, speak as that company only.",
   "- When a current draft and a revision are given, rewrite that draft. Keep facts the revision does not change.",
   "- Output only the SMS text. No label, no quotes, and no explanation.",
@@ -115,6 +119,7 @@ export function parseSmsReply(body: unknown): { ok: true; value: SmsReplyInput }
       base,
       address,
       tenants: tenantList(row.tenants),
+      agency: cleanField(row.agency, maxName),
     },
   };
 }
@@ -133,7 +138,9 @@ function tenantList(value: unknown): string[] {
 
 export function smsReplyPrompt(input: SmsReplyInput): SmsReplyPrompt {
   const brand = input.brand ? smsReplyBrands[input.brand] : "not specified";
-  const name = input.customerName.trim() || "tenant";
+  const people = (input.tenants ?? []).map((tenant) => tenant.trim()).filter(Boolean);
+  const greeting = smsReplyGreetingName(people.length ? people.map((name) => ({ name })) : [{ name: input.customerName }]);
+  const name = greeting || "tenant";
   const typed = input.customerMessage.trim();
   const message = typed || (input.image ? "(see the attached screenshot)" : "(none pasted)");
   const lines = [
@@ -145,12 +152,15 @@ export function smsReplyPrompt(input: SmsReplyInput): SmsReplyPrompt {
     "",
     `Brand: ${brand}`,
     `Customer name: ${name}`,
+    "Greet by first name only. Do not write a surname.",
   ];
-  const tenants = (input.tenants ?? []).map((tenant) => tenant.trim()).filter(Boolean);
+  const tenants = people;
   if (tenants.length > 1) {
     lines.push(`Selected tenants: ${tenants.join(", ")}`);
     lines.push("Write one message for every selected tenant.");
   }
+  const company = smsAgencyName(input.agency ?? "");
+  if (company) lines.push(`Agency company: ${company}. If you mention the agency, write only this company name.`);
   const address = input.address?.trim() ?? "";
   if (address) lines.push(`Job address: ${address}`);
   if (input.image) lines.unshift("A screenshot of the text conversation is attached.");
@@ -454,5 +464,78 @@ export async function writeEnglishSms(input: SmsReplyInput, fetchImpl: typeof fe
   }
   const sms = readGeminiSms(payload);
   if (!sms) return { ok: false, status: 502, message: writeFailed };
-  return { ok: true, sms: greetTenant(sms, input.customerName) };
+  return { ok: true, sms: polishSmsDraft(greetTenant(sms, input.customerName), input) };
+}
+
+export const smsToneCycle = [
+  {
+    label: "Friendly",
+    instruction: "Rewrite this draft so it sounds warmer and more friendly, the way Pat would text: softer wording, a little more ease, contractions are fine. Keep every fact, time, date, address, name, and promise identical. Do not add new information. Make the wording noticeably warmer than the draft.",
+  },
+  {
+    label: "Professional",
+    instruction: "Rewrite this draft so it sounds more professional and composed, still a soft Australian tradie and not a corporate email. Use cleaner sentences. Avoid 'just', 'no worries', and exclamation marks. Keep every fact, time, date, address, name, and promise identical. Do not add new information. Make the tone noticeably more polished than the draft.",
+  },
+  {
+    label: "Concise",
+    instruction: "Rewrite this draft so it is shorter and more concise. Use as few words as you can while keeping every fact, time, date, address, name, and promise. One short sentence if it still fits. Cut filler. Do not add new information. Make it noticeably shorter than the draft.",
+  },
+] as const;
+
+export function smsToneAt(step: number): (typeof smsToneCycle)[number] {
+  const index = ((step % smsToneCycle.length) + smsToneCycle.length) % smsToneCycle.length;
+  return smsToneCycle[index]!;
+}
+
+/** Empty Revise box: next tone. Typed Revise text: that change, and the tone stays put. */
+export function nextSmsTone(revision: string, toneStep: number | null): { revision: string; tone: number | null } {
+  if (revision.trim()) return { revision: revision.trim(), tone: toneStep };
+  const tone = toneStep == null ? 0 : (toneStep + 1) % smsToneCycle.length;
+  return { revision: smsToneAt(tone).instruction, tone };
+}
+
+function restAfterGreeting(text: string, matched: string): string {
+  const rest = text.slice(matched.length).trim();
+  return rest ? ` ${rest}` : "";
+}
+
+/** Turn a full-name greeting into the first-name rule. Other greetings stay. */
+export function polishSmsGreeting(sms: string, tenants: readonly string[]): string {
+  const text = sms.trim();
+  const match = /^(?:hi|hello|hey)\s+([^,\n!.?]{1,80})\s*([,!]?)/i.exec(text);
+  if (!match) return text;
+  const spoken = match[1]?.trim() ?? "";
+  const known = tenants.map((tenant) => tenant.trim()).filter(Boolean);
+  if (!spoken || known.length === 0 || /^tenant$/i.test(spoken)) return text;
+  const rest = restAfterGreeting(text, match[0]);
+  if (known.length >= 3) return /^all$/i.test(spoken) ? text : `Hi all,${rest}`;
+  if (known.length === 2) {
+    const wanted = smsReplyGreetingName(known.map((name) => ({ name })));
+    if (spoken.toLowerCase() === wanted.toLowerCase()) return text;
+    const blob = spoken.toLowerCase();
+    const mentions = known.some((name) => blob.includes(name.toLowerCase()) || blob.includes(firstName(name).toLowerCase()));
+    return mentions ? `Hi ${wanted},${rest}` : text;
+  }
+  const full = known[0] ?? "";
+  const first = firstName(full);
+  if (!first || spoken.toLowerCase() === first.toLowerCase()) return text;
+  if (spoken.toLowerCase() === full.toLowerCase()) return `Hi ${first},${rest}`;
+  return text;
+}
+
+function polishAgency(sms: string, agency: string): string {
+  const raw = agency.trim();
+  const company = smsAgencyName(raw);
+  if (!raw || !company || raw.toLowerCase() === company.toLowerCase()) return sms;
+  const person = raw.split(/\s+[-–—]\s+/).slice(1).join(" - ").trim();
+  let text = sms.split(raw).join(company);
+  if (person) text = text.split(person).join(company);
+  return text.replace(/[ \t]{2,}/g, " ").replace(/\s+([,.!?])/g, "$1").trim();
+}
+
+/** First names in the greeting, and the agency company only. */
+export function polishSmsDraft(sms: string, input: { customerName?: string; tenants?: string[]; agency?: string }): string {
+  const people = (input.tenants ?? []).map((tenant) => tenant.trim()).filter(Boolean);
+  const known = people.length > 0 ? people : input.customerName?.trim() ? [input.customerName.trim()] : [];
+  return polishAgency(polishSmsGreeting(sms, known), input.agency ?? "");
 }

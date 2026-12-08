@@ -9,6 +9,7 @@ import {
   defaultSmsTenants,
   replaceSmsGreeting,
   smsGroupOpenHref,
+  smsAgencyName,
   smsReplyGreetingName,
   toggleSmsTenant,
   visibleSmsTenants,
@@ -51,7 +52,19 @@ test("two tenants share a greeting and one group message, and one tenant keeps t
   assert.equal(fillSmsTemplate(english, { ...fields, name: smsReplyGreetingName(pair) }), "Hi Sam and Alex, confirming we'll be at 12 Test St on Tue 9/12 around 9am. Please reply YES, or let me know if another time suits better. Thanks, Pat – Emoro Building");
   assert.equal(smsReplyGreetingName([...pair, { name: "Jo Park" }]), "all");
   assert.match(fillSmsTemplate(english, { ...fields, name: "all" }), /^Hi all,/);
-  assert.equal(smsReplyGreetingName([{ name: "Sam Lee" }]), "Sam Lee");
+  assert.equal(smsReplyGreetingName([{ name: "Caroline Bennetts" }]), "Caroline");
+  assert.equal(smsAgencyName("Barry Plant - Jane Gao"), "Barry Plant");
+  assert.equal(smsAgencyName("Barry Plant"), "Barry Plant");
+  const fromAgency = firstBookingSms({
+    greetingName: "Caroline",
+    brand: "Emoro Building",
+    address: "Unit 3/46 Brougham St, Kew",
+    agency: "Barry Plant - Jane Gao",
+    description: "Kitchen sink tap - the tap is loose.",
+    details: { area: "inside", time: "half", visits: "1" },
+  });
+  assert.match(fromAgency, /^Hi Caroline, Pat from Emoro Building here\. We've got a work order from Barry Plant for Unit 3\/46 Brougham St, Kew:/);
+  assert.equal(fromAgency.includes("Jane"), false);
   const body = "Hi Sam and Alex, see you Tuesday.";
   const group = smsGroupOpenHref(["0412345678", "0412345679"], body);
   assert.equal(group, `sms://open?addresses=+61412345678,+61412345679&body=${encodeURIComponent(body)}`);
@@ -91,6 +104,16 @@ test("the first booking text quotes the intro work list and drops a missing deta
   assert.match(outside, /You won't need to be home\. It should take about 1–2 hours\. When suits you/);
   assert.equal(outside.includes("visit"), false);
   assert.equal(firstBookingSms({ greetingName: "Sam", brand: "Emoro Building", address: "1 Test St", description: "", details: {} }), "");
+  const look = firstBookingSms({
+    greetingName: "Awais",
+    brand: "Emoro Building",
+    address: "Unit 2/55 Thea Gr, Doncaster East",
+    description: "Kitchen sink tap - the tap is loose.",
+    details: { area: "inside", time: "inspect", visits: "1" },
+  });
+  assert.match(look, /We'll need someone home to let us in\. We'll need to take a look first to confirm how long it'll take\./);
+  assert.equal(look.includes("one visit"), false);
+  assert.equal(look.includes("half a day"), false);
   assert.equal(firstBookingGreetingName([{ name: "Awais Khan" }, { name: "Sam Lee" }, { name: "Jo Park" }]), "all");
 });
 

@@ -1,6 +1,6 @@
 import { mapStatus } from "@/lib/job-status/map";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
-import type { JobDetails } from "@/lib/jobs-app/job-details";
+import { jobDetailStoredText, type JobDetails } from "@/lib/jobs-app/job-details";
 import { planVisitMail, planVisitSteps, cleanVisitPlace, type JobVisit, type VisitMail } from "@/lib/platform/jobs/visits";
 import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -289,7 +289,7 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
   if (row.details) {
     await guarded.query(
       `UPDATE platform.jobs SET detail_area = $2, detail_time = $3, detail_visits = $4 WHERE notion_id = $1`,
-      [row.jobId, row.details.area, row.details.time, row.details.visits],
+      [row.jobId, row.details.area, jobDetailStoredText(row.details.time), jobDetailStoredText(row.details.visits)],
     ).catch(() => []);
   }
   const mail = row.visits ? await saveJobVisits(guarded.query, row, previous, drafts) : null;
