@@ -24,7 +24,14 @@ export type MissedJob = {
   completedDate: string;
   hasInvoice: boolean;
   invoiceIssueDate: string;
+  /** True when Paid Date is set. A Paid status also counts, even with an empty date. */
   invoicePaid: boolean;
+  /** Status of the invoice used for the unpaid check. Bad Debt is skipped. */
+  invoiceStatus?: string;
+  /** Latest booked visit. The leave rule uses this, not an earlier visit. */
+  latestVisitDate?: string;
+  /** Leave or Departed At is already on that latest visit. */
+  visitRecorded?: boolean;
 };
 
 export type MissedAlert = {
@@ -78,6 +85,28 @@ export function missedStepButton(jobId: string, business: "emoro" | "emporo"): {
   return { text: "Open job", url: `${origin}/jobs/job/${jobId}?business=${business}` };
 }
 
+/** Paid (Final) and the other Paid statuses count even when Paid Date is empty. */
+export function invoiceCountsAsPaid(status: string, paidDate: string): boolean {
+  if (/^paid\b/i.test(status.trim())) return true;
+  return paidDate.trim().length > 0;
+}
+
+/** The invoice's own status. A Bad Debt job status is not required. */
+export function invoiceIsBadDebt(status: string): boolean {
+  return /bad debt/i.test(status);
+}
+
+/** Still collectable. Age is the issue date, not the paid date. */
+export function invoiceIsOpen(status: string, paidDate: string): boolean {
+  if (invoiceIsBadDebt(status) || invoiceCountsAsPaid(status, paidDate)) return false;
+  return true;
+}
+
+/** Waiting and Variation stay in progress on purpose. */
+export function leaveStatusSkipped(status: string): boolean {
+  return /waiting|variation/i.test(status);
+}
+
 function consider(job: MissedJob, today: string, thresholds = missedStepThresholds): { kind: MissedKind; days: number } | null {
   const mapped = mapStatus(job.status);
   const found: { kind: MissedKind; days: number }[] = [];
@@ -85,15 +114,16 @@ function consider(job: MissedJob, today: string, thresholds = missedStepThreshol
     const days = daysSince(job.since, today);
     if (days !== null && days >= thresholds.contactingNoBookingDays) found.push({ kind: "booking", days });
   }
-  if (mapped?.main === "in_progress" && job.scheduledDate.trim()) {
-    const days = daysSince(job.scheduledDate, today);
+  const visitDate = (job.latestVisitDate || job.scheduledDate).trim();
+  if (mapped?.main === "in_progress" && !leaveStatusSkipped(job.status) && visitDate && job.visitRecorded !== true) {
+    const days = daysSince(visitDate, today);
     if (days !== null && days >= thresholds.inProgressNoLeaveDays) found.push({ kind: "leave", days });
   }
   if (job.status.trim() === "Mark as Job Finish" && !job.hasInvoice) {
     const days = daysSince(job.completedDate, today);
     if (days !== null && days >= thresholds.finishedNoInvoiceDays) found.push({ kind: "invoice", days });
   }
-  if (job.invoiceIssueDate.trim() && !job.invoicePaid) {
+  if (job.invoiceIssueDate.trim() && invoiceIsOpen(job.invoiceStatus ?? "", job.invoicePaid ? job.invoiceIssueDate : "")) {
     const days = daysSince(job.invoiceIssueDate, today);
     if (days !== null && days >= thresholds.invoiceUnpaidDays) found.push({ kind: "unpaid", days });
   }
