@@ -746,6 +746,19 @@ export async function updateQuotePage(
   if (!response.ok) throw new Error("The quote page could not be updated.");
 }
 
+export async function writeQuoteDocId(pageId: string, docId: string, fetchImpl: typeof fetch): Promise<void> {
+  const token = notionToken();
+  if (!token) throw new Error("Quotes aren't set up yet.");
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
+    method: "PATCH",
+    headers: notionHeaders(token),
+    body: JSON.stringify({ properties: { "Google Doc ID": { rich_text: [{ text: { content: docId } }] } } }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error("The quote document id could not be saved.");
+}
+
 export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): Promise<string> {
   const token = notionToken();
   if (!token) return "";

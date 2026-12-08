@@ -24,6 +24,7 @@ import {
   readJobQuoteContext,
   updateQuotePage,
   waitForQuoteDocId,
+  writeQuoteDocId,
 } from "@/lib/jobs-app/quote-doc";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -34,6 +35,8 @@ import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { copyQuoteWord, nativeQuoteWordAllowed, quoteWordBlocked, quoteWordFileName, quoteWordReplacements, writeQuoteWordTokens } from "@/lib/platform/drive/quote-word";
+import { smsJobContacts } from "@/lib/sms-reply-jobs";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient, bricksQuoteBody, isBricksAgentAddress, parseBricksAgent } from "@/lib/platform/billing/bricks";
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, simpleQuoteEmail, type MailNote } from "@/lib/platform/billing/quote-mail";
@@ -715,6 +718,9 @@ export async function POST(request: Request) {
         realNext,
         shadowNumber,
       });
+      if (quoteWordBlocked(quoteId)) {
+        return jobsJson({ ok: false, mode: "quoteCreate", message: "That quote document is left unchanged." }, 403);
+      }
       pendingRecord = {
         business,
         jobId,
@@ -775,6 +781,52 @@ export async function POST(request: Request) {
           ...quoteLinks({ pageId, quoteId, docId }),
           message: "Quote wording was written on the existing document.",
         });
+      }
+      if (process.env.PLATFORM_NATIVE_QUOTE_WORD === "1") {
+        const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
+        const phones = listed?.body.ok ? listed.body.contacts.map((contact) => contact.phone) : [];
+        if (nativeQuoteWordAllowed(process.env, phones)) {
+          const token = await driveFullAccessToken(fetch).catch(() => null);
+          if (!token) return kept("The quote copy was not made.", { pageId, quoteId, docId });
+          const copied = await copyQuoteWord({
+            token,
+            business,
+            pricing,
+            name: quoteWordFileName(business, quoteId, quoteAddress, issueDate),
+            fetchImpl: fetch,
+          });
+          await writeQuoteDocId(pageId, copied.id, fetch);
+          await writeQuoteWordTokens({
+            token,
+            docId: copied.id,
+            replacements: quoteWordReplacements({
+              customer: addressee,
+              address: quoteAddress,
+              quoteId,
+              issueDate,
+              validUntil: quoteValidUntil(issueDate),
+              quotedAmount: pricing === "two" ? optionA : quotedAmount,
+            }),
+            fetchImpl: fetch,
+          });
+          docId = copied.id;
+          await fillQuotePlaceholders(docId, sections(input.sections), fetch, {
+            today: issueDate,
+            validUntil: quoteValidUntil(issueDate),
+            addressee,
+            quoteId,
+            address: quoteAddress,
+            amountEx,
+          });
+          recordOnce();
+          return jobsJson({
+            ok: true,
+            mode: "quoteCreate",
+            status: "created",
+            ...quoteLinks({ pageId, quoteId, docId }),
+            message: "Quote draft is ready.",
+          });
+        }
       }
       const posted = await fetch(hook, {
         method: "POST",
