@@ -1,3 +1,5 @@
+import { firstName } from "@/lib/jobs-app/contact-groups";
+
 export const leaveNextKey = "oro.jobs.leave.next";
 
 export type LeaveNext = {
@@ -59,7 +61,7 @@ export function nextVisitBody(input: { brand: string; address: string; date: str
 export function nextVisitSms(input: { name: string; brand: string; address: string; date: string; time: string }): string | null {
   const body = nextVisitBody(input);
   if (!body) return null;
-  const name = input.name.trim();
+  const name = firstName(input.name);
   return `${name ? `Hi ${name},` : "Hi,"} ${body}`;
 }
 
@@ -145,7 +147,7 @@ export function arrivalBody(input: { brand: string; address: string; visit: stri
 export function arrivalSms(input: { name: string; brand: string; address: string; visit: string; time: string }): string | null {
   const body = arrivalBody(input);
   if (!body) return null;
-  const name = input.name.trim();
+  const name = firstName(input.name);
   return `${name ? `Hi ${name},` : "Hi,"} ${body}`;
 }
 

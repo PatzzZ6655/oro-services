@@ -5,7 +5,14 @@
  * Variants 1–5 are unchanged. 6–9 were added later.
  */
 
+import { firstName } from "@/lib/jobs-app/contact-groups";
+
 export type SmsBit = { kind: "text"; text: string } | { kind: "choice"; options: readonly [string, string] };
+
+/** The name all nine variants put in [Name]. A blank name stays blank so the filler keeps its fallback. */
+export function onTheWayGreetingName(name: string): string {
+  return firstName(name);
+}
 
 export type OnTheWayVariant = {
   id: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";

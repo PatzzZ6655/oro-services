@@ -1,3 +1,4 @@
+import { firstName } from "@/lib/jobs-app/contact-groups";
 import { introBookedWhen } from "@/lib/jobs-app/intro-email";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 
@@ -18,8 +19,8 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
  *
  * The shared body keeps the Make wording after the greeting. A leading
  * single-person greeting is replaced:
- * - 1 name: "Hi Sam,"
- * - 2 names: "Hi Sam and Lee,"
+ * - 1 name: "Hi Caroline," from "Caroline Bennetts"
+ * - 2 names: "Hi Caroline and Sam,"
  * - 3 or more distinct names: "Hi all,"
  * - several people with no name: "Hi all,"
  * - one person and no name: "Hi,"
@@ -33,7 +34,8 @@ export function groupGreeting(names: string[], recipientCount: number): string {
     const key = trimmed.toLocaleLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    clean.push(trimmed);
+    const spoken = firstName(trimmed);
+    if (spoken) clean.push(spoken);
   }
   if (clean.length === 0) return recipientCount > 1 ? "Hi all," : "Hi,";
   if (clean.length === 1) return `Hi ${clean[0]},`;

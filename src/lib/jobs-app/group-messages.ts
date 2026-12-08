@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { smsAgencyName } from "@/lib/sms-reply-tenants";
 import { groupSmsTemplates, neighbourImpactLines } from "@/lib/sms-templates";
 
 export { neighbourImpactLines };
@@ -21,7 +22,7 @@ function fill(template: string, fields: GroupMessageFields): string {
   return template
     .replaceAll("[First]", fields.first.trim() || "there")
     .replaceAll("[Brand]", fields.brand.trim())
-    .replaceAll("[Agency]", fields.agency.trim())
+    .replaceAll("[Agency]", smsAgencyName(fields.agency))
     .replaceAll("[Summary]", fields.summary.trim())
     .replaceAll("[Address]", fields.address.trim())
     .replaceAll("[Duration]", fields.duration.trim())

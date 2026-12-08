@@ -87,8 +87,8 @@ test("a group message names the ticked tenants and uses the iOS group link", () 
   const one = smsHref(["0412111111"], "Hi Sam, we're on the way.");
   assert.equal(one?.href, `sms:+61412111111&body=${encodeURIComponent("Hi Sam, we're on the way.")}`);
   assert.equal(one?.fallback, null);
-  assert.equal(groupGreeting(["Yi Zhang"], 1), "Hi Yi Zhang,");
-  assert.equal(groupGreeting(["Yi Zhang", "Jason Delderfield"], 2), "Hi Yi Zhang and Jason Delderfield,");
+  assert.equal(groupGreeting(["Yi Zhang"], 1), "Hi Yi,");
+  assert.equal(groupGreeting(["Yi Zhang", "Jason Delderfield"], 2), "Hi Yi and Jason,");
   assert.equal(groupGreeting(["Yi Zhang", "Jason Delderfield", "Amanda Delderfield"], 3), "Hi all,");
   assert.equal(groupGreeting(["Sam", "Lee", "Jo", "Amy", "Pat"], 5), "Hi all,");
   assert.equal(groupGreeting([], 3), "Hi all,");
