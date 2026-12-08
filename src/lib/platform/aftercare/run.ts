@@ -5,6 +5,8 @@ import { postTelegram } from "@/lib/job-status/chase";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { findMissedSteps, missedStepThresholds, type MissedAlert, type MissedJob } from "@/lib/platform/aftercare/monitor";
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
+import { platformSources } from "@/lib/platform/catalog";
+import type { Business } from "@/lib/jobs-app/types";
 
 export const missedStepCron = {
   path: "/api/platform/missed-steps",
@@ -24,7 +26,10 @@ type Row = {
   created_at: string | null;
   has_invoice: boolean | string | null;
   issue_date: string | null;
+  invoice_status: string | null;
   paid: boolean | string | null;
+  latest_visit: string | null;
+  visit_state: string | null;
 };
 
 function yes(value: boolean | string | null): boolean {
@@ -41,8 +46,32 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
         COALESCE(j.scheduled_at, '') AS scheduled_at, COALESCE(j.completed_at, '') AS completed_at,
         COALESCE(j.notion_created_at::text, '') AS created_at,
         EXISTS (SELECT 1 FROM platform.invoices i WHERE i.job_id = j.notion_id) AS has_invoice,
-        COALESCE((SELECT i.issue_date FROM platform.invoices i WHERE i.job_id = j.notion_id AND COALESCE(i.paid_date, '') = '' ORDER BY i.issue_date LIMIT 1), '') AS issue_date,
-        EXISTS (SELECT 1 FROM platform.invoices i WHERE i.job_id = j.notion_id AND COALESCE(i.paid_date, '') <> '') AS paid
+        COALESCE((SELECT i.issue_date FROM platform.invoices i
+          WHERE i.job_id = j.notion_id
+            AND COALESCE(i.paid_date, '') = ''
+            AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
+            AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
+          ORDER BY i.issue_date LIMIT 1), '') AS issue_date,
+        COALESCE((SELECT i.status FROM platform.invoices i
+          WHERE i.job_id = j.notion_id
+            AND COALESCE(i.paid_date, '') = ''
+            AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
+            AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
+          ORDER BY i.issue_date LIMIT 1), '') AS invoice_status,
+        EXISTS (SELECT 1 FROM platform.invoices i
+          WHERE i.job_id = j.notion_id
+            AND (COALESCE(i.paid_date, '') <> '' OR lower(COALESCE(i.status, '')) LIKE 'paid%')) AS paid,
+        COALESCE((SELECT v.visit_date FROM platform.job_visits v
+          WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> ''
+          ORDER BY v.visit_date DESC, COALESCE(v.visit_time, '') DESC LIMIT 1), '') AS latest_visit,
+        COALESCE((SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM platform.leaves l WHERE l.visit_id = v.id) THEN 'recorded'
+            WHEN COALESCE(j.departed_at, '') <> '' AND left(j.departed_at, 10) >= left(v.visit_date, 10) THEN 'recorded'
+            ELSE 'open' END
+          FROM platform.job_visits v
+          WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> ''
+          ORDER BY v.visit_date DESC, COALESCE(v.visit_time, '') DESC LIMIT 1),
+          CASE WHEN COALESCE(j.scheduled_at, '') <> '' AND COALESCE(j.departed_at, '') <> '' AND left(j.departed_at, 10) >= left(j.scheduled_at, 10) THEN 'recorded' ELSE '' END) AS visit_state
       FROM platform.jobs j
       WHERE COALESCE(j.status, '') NOT IN ('Cancelled', 'Complete', 'Bad Debt', 'Refund', 'Combined', 'Draft')`,
   );
@@ -59,8 +88,86 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
       hasInvoice: yes(row.has_invoice),
       invoiceIssueDate: dateOf(row.issue_date),
       invoicePaid: yes(row.paid),
+      invoiceStatus: row.invoice_status ?? "",
+      latestVisitDate: dateOf(row.latest_visit),
+      visitRecorded: row.visit_state === "recorded",
     }];
   });
+}
+
+const notionVersion = "2025-09-03";
+
+function notionText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const row = value as { title?: { plain_text?: string }[]; select?: { name?: string }; date?: { start?: string } };
+  if (Array.isArray(row.title)) return row.title.map((part) => part.plain_text ?? "").join("").trim();
+  if (typeof row.select?.name === "string") return row.select.name;
+  if (typeof row.date?.start === "string") return row.date.start.slice(0, 10);
+  return "";
+}
+
+/** Mark as Job Finish from Notion. The copy database can lag these two fields. */
+export async function readFinishedJobs(fetchImpl: typeof fetch, env: object = process.env): Promise<MissedJob[]> {
+  const token = (env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
+  if (!token) return [];
+  const jobs: MissedJob[] = [];
+  for (const business of ["emoro", "emporo"] as const satisfies readonly Business[]) {
+    let cursor = "";
+    for (let page = 0; page < 5; page += 1) {
+      const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${platformSources[business].jobs}/query`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+        body: JSON.stringify({
+          page_size: 100,
+          ...(cursor ? { start_cursor: cursor } : {}),
+          filter: { property: "Status", select: { equals: "Mark as Job Finish" } },
+        }),
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => null);
+      if (!response?.ok) break;
+      const json = (await response.json()) as { results?: { id?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null };
+      for (const item of json.results ?? []) {
+        const id = (item.id ?? "").trim();
+        if (!id) continue;
+        const properties = item.properties ?? {};
+        jobs.push({
+          id,
+          business,
+          address: notionText(properties.Job),
+          status: "Mark as Job Finish",
+          scheduledDate: "",
+          since: "",
+          completedDate: notionText(properties["Completed At"]),
+          hasInvoice: false,
+          invoiceIssueDate: "",
+          invoicePaid: false,
+        });
+      }
+      if (!json.has_more || !json.next_cursor) break;
+      cursor = json.next_cursor;
+    }
+  }
+  return jobs;
+}
+
+function sameId(left: string, right: string): boolean {
+  return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();
+}
+
+/** Notion wins for status and completed date when the copy is behind. */
+export function mergeFinishedJobs(copy: readonly MissedJob[], notion: readonly MissedJob[]): MissedJob[] {
+  const merged = copy.map((job) => ({ ...job }));
+  for (const job of notion) {
+    const current = merged.find((item) => sameId(item.id, job.id));
+    if (!current) {
+      merged.push(job);
+      continue;
+    }
+    current.status = job.status;
+    if (job.completedDate) current.completedDate = job.completedDate;
+    if (!current.address && job.address) current.address = job.address;
+  }
+  return merged;
 }
 
 async function ensure(query: Query): Promise<void> {
@@ -85,7 +192,7 @@ export async function runMissedSteps(input: {
 }): Promise<{ ok: true; dryRun: boolean; flag: boolean; skipped?: string; thresholds: typeof missedStepThresholds; alerts: MissedAlert[]; sent: number }> {
   const env = input.env ?? process.env;
   const flag = nativeAftercareEnabled(env);
-  const jobs = await loadMissedJobs(input.query);
+  const jobs = mergeFinishedJobs(await loadMissedJobs(input.query), await readFinishedJobs(fetch).catch(() => []));
   const alerts = findMissedSteps(jobs, input.today);
   if (input.dryRun) {
     return { ok: true, dryRun: true, flag, thresholds: missedStepThresholds, alerts, sent: 0 };

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findMissedSteps, missedStepDryRun, missedStepText, missedStepThresholds, type MissedJob } from "@/lib/platform/aftercare/monitor";
+import { findMissedSteps, invoiceIsOpen, leaveStatusSkipped, missedStepDryRun, missedStepText, missedStepThresholds, type MissedJob } from "@/lib/platform/aftercare/monitor";
+import { mergeFinishedJobs } from "@/lib/platform/aftercare/run";
 import { runMissedSteps } from "@/lib/platform/aftercare/run";
 import { aftercareFileName, aftercareQuoteBlocked, aftercareReplacements, copyAftercareQuote, nativeAftercareAllowed, aftercareDraftFolder, aftercareTemplateId } from "@/lib/platform/drive/aftercare-quote";
 import type { Query } from "@/lib/jobs/queries";
@@ -111,6 +112,58 @@ test("each stuck job gets one two-line silent alert, and a dry run does not send
   assert.equal(result.sent, 0);
   assert.deepEqual(sent, []);
   assert.equal(result.alerts[0]?.text, missedStepText("booking", "99 Native Test St, Testville", 4));
+});
+
+test("paid status, bad debt, waiting, and a recorded latest visit are not alerts", () => {
+  const today = "2026-12-09";
+  const base = { business: "emoro" as const, scheduledDate: "", since: "2026-10-01", completedDate: "", hasInvoice: true, invoicePaid: false };
+  const alerts = findMissedSteps([
+    { ...base, id: "morello", address: "59 Morello Cir, Templestowe", status: "Invoicing (final)", invoiceIssueDate: "2026-06-11", invoiceStatus: "Paid (Final)" },
+    { ...base, id: "bad-emoro", address: "Bad debt Emoro", status: "Invoicing (final)", invoiceIssueDate: "2026-08-10", invoiceStatus: "Bad Debt" },
+    { ...base, id: "bad-emporo", address: "Bad debt Emporo", status: "Invoicing (final)", invoiceIssueDate: "2026-10-15", invoiceStatus: "Bad Debt" },
+    { ...base, id: "waiting", address: "Waiting St", status: "In Progress (Waiting)", scheduledDate: "2026-12-01", latestVisitDate: "2026-12-01", hasInvoice: false, invoiceIssueDate: "" },
+    { ...base, id: "variation", address: "Variation St", status: "Variation 1", scheduledDate: "2026-12-01", latestVisitDate: "2026-12-01", hasInvoice: false, invoiceIssueDate: "" },
+    { ...base, id: "left", address: "Left St", status: "In Progress", scheduledDate: "2026-11-01", latestVisitDate: "2026-12-08", visitRecorded: true, hasInvoice: false, invoiceIssueDate: "" },
+    { ...base, id: "open-visit", address: "Open St", status: "In Progress", scheduledDate: "2026-11-01", latestVisitDate: "2026-12-08", visitRecorded: false, hasInvoice: false, invoiceIssueDate: "" },
+  ], today);
+  assert.deepEqual(alerts.map((alert) => alert.jobId), ["open-visit"]);
+  assert.equal(invoiceIsOpen("Paid (Final)", ""), false);
+  assert.equal(invoiceIsOpen("Bad Debt", ""), false);
+  assert.equal(invoiceIsOpen("Overdue", ""), true);
+  assert.equal(leaveStatusSkipped("In Progress (Waiting)"), true);
+  assert.equal(leaveStatusSkipped("Variation 2"), true);
+});
+
+test("finished test jobs are read from Notion when the copy is behind", () => {
+  const copy: MissedJob[] = [{
+    id: "42f91037-f9ca-8133-a29b-c8b10e7d8856",
+    business: "emoro",
+    address: "98 Native Intro St, Testville",
+    status: "In Progress",
+    scheduledDate: "2026-12-07",
+    since: "2026-12-07",
+    completedDate: "",
+    hasInvoice: false,
+    invoiceIssueDate: "",
+    invoicePaid: false,
+  }];
+  const notion: MissedJob[] = [
+    { ...copy[0], status: "Mark as Job Finish", completedDate: "2026-12-07" },
+    {
+      id: "42f91037-f9ca-81c4-b7ec-ffc20a70a4aa",
+      business: "emoro",
+      address: "Test_ 97 Native Complete St, Testville",
+      status: "Mark as Job Finish",
+      scheduledDate: "",
+      since: "",
+      completedDate: "2026-12-07",
+      hasInvoice: false,
+      invoiceIssueDate: "",
+      invoicePaid: false,
+    },
+  ];
+  const alerts = findMissedSteps(mergeFinishedJobs(copy, notion), "2026-12-09");
+  assert.deepEqual(alerts.map((alert) => [alert.kind, alert.days]), [["invoice", 2], ["invoice", 2]]);
 });
 
 function sampleRows() {
