@@ -9,6 +9,9 @@ import { notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { leavePhotoNote, nativeLeavePhotosAllowed, saveLeavePhotos, type LeavePhotoFile } from "@/lib/platform/drive/leave-photos";
+import { driveFullAccessToken } from "@/lib/platform/drive/token";
+import { LEAVE_MAX_PHOTOS } from "@/lib/jobs-app/photos";
 import { recordIssuedVoucher } from "@/lib/platform/vouchers/run";
 import { isBusiness } from "@/lib/jobs-app/types";
 import {
@@ -56,6 +59,16 @@ export type LeaveFacts = {
   people: { name: string; phone: string; role: string }[];
   openVisit: { id: string; number: number; photos: string } | null;
 };
+
+async function readLeavePhotos(form: FormData): Promise<LeavePhotoFile[]> {
+  const files = form.getAll("photos").filter((item): item is File => item instanceof File && item.size > 0 && item.type.startsWith("image/"));
+  const chosen = files.slice(0, LEAVE_MAX_PHOTOS);
+  const photos: LeavePhotoFile[] = [];
+  for (const file of chosen) {
+    photos.push({ name: file.name || "photo.jpg", mime: file.type || "image/jpeg", bytes: new Uint8Array(await file.arrayBuffer()) });
+  }
+  return photos;
+}
 
 function fail(status: number, error: string, message: string): JobsResult<LeaveResult> {
   return { status, body: { ok: false, error, message } };
@@ -173,8 +186,10 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
 }
 
 async function ensure(query: Query): Promise<void> {
-  const source = readFileSync(join(process.cwd(), "db/migrations/030_leaves.sql"), "utf8");
-  for (const statement of sqlStatements(source)) await query(statement);
+  for (const file of ["030_leaves.sql", "035_leave_photo_links.sql"]) {
+    const source = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
+    for (const statement of sqlStatements(source)) await query(statement);
+  }
 }
 
 export async function runNativeLeave(input: {
@@ -194,6 +209,13 @@ export async function runNativeLeave(input: {
   patchVisit: (visitId: string, properties: Record<string, unknown>) => Promise<boolean>;
   patchJob: (properties: Record<string, unknown>) => Promise<boolean>;
   comment: (text: string) => Promise<boolean>;
+  photos?: readonly LeavePhotoFile[];
+  savePhotos?: (input: {
+    visit: number;
+    existingFolderUrl: string;
+    files: readonly LeavePhotoFile[];
+    now: Date;
+  }) => Promise<{ folderUrl: string; links: string[] } | null>;
 }): Promise<JobsResult<LeaveResult>> {
   if (!nativeLeaveAllowed(input.phones, input.env)) return fail(403, "not_test", "Native Leave is only for a TEST job, and only when it is switched on.");
   const visit = input.facts.openVisit;
@@ -260,6 +282,19 @@ export async function runNativeLeave(input: {
       env: input.env,
     }).catch(() => undefined);
   }
+  let folderUrl = visit.photos;
+  const photoFiles = input.photos ?? [];
+  if (nativeLeavePhotosAllowed(input.env ?? process.env, input.phones) && photoFiles.length > 0 && input.savePhotos) {
+    const saved = await input.savePhotos({ visit: visit.number, existingFolderUrl: visit.photos, files: photoFiles, now }).catch(() => null);
+    if (saved && saved.links.length > 0) {
+      folderUrl = saved.folderUrl || folderUrl;
+      await input.query(`UPDATE platform.leaves SET photo_links = $2 WHERE visit_id = $1`, [visit.id, saved.links.join("\n")]).catch(() => undefined);
+      await input.comment(leavePhotoNote(visit.number, saved.links)).catch(() => false);
+      if (!visit.photos && saved.folderUrl) {
+        await input.patchVisit(visit.id, { Photos: { url: saved.folderUrl } });
+      }
+    }
+  }
   const sms = leaveSms({ name: person?.name ?? "", brand, address: input.facts.address, outcome: input.outcome, reviewLink, voucher });
   const contactsOut: Contact[] = person?.phone
     ? [{ name: person.name, phone: person.phone, sms }]
@@ -275,7 +310,7 @@ export async function runNativeLeave(input: {
     tenant: person?.name ?? "",
     contacts: contactsOut,
     sms,
-    driveLink: visit.photos,
+    driveLink: folderUrl,
     checklist,
     issues,
     summary: leaveSummary({ visit: visit.number, outcome: input.outcome, checklist, issues }),
@@ -313,6 +348,7 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     const value = form.get(key);
     return typeof value === "string" ? value.slice(0, max) : "";
   };
+  const photos = nativeLeavePhotosAllowed(process.env, phones) ? await readLeavePhotos(form) : [];
   return runNativeLeave({
     business,
     jobId,
@@ -323,6 +359,23 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     notes: text("notes", 4000),
     checklist: text("checklist", 4000),
     issues: text("issues", 4000),
+    photos,
+    savePhotos: photos.length === 0 ? undefined : async (details) => {
+      const token = await driveFullAccessToken(call).catch(() => null);
+      if (!token || !facts) return null;
+      const saved = await saveLeavePhotos({
+        token,
+        business,
+        jobId,
+        title: facts.title,
+        visit: details.visit,
+        existingFolderUrl: details.existingFolderUrl,
+        files: details.files,
+        now: details.now,
+        fetchImpl: call,
+      });
+      return saved.links.length > 0 ? { folderUrl: saved.folderUrl, links: saved.links } : null;
+    },
     facts,
     query: opened.query,
     patchVisit: async (visitId, properties) => {
