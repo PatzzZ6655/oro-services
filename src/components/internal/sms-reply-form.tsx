@@ -9,6 +9,7 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
+import { nextSmsTone, smsToneAt } from "@/lib/sms-reply";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { firstBookingSms } from "@/lib/sms-first-booking";
@@ -139,6 +140,7 @@ export function SmsReplyForm({
   const [mobile, setMobile] = useState("");
   const [draft, setDraft] = useState("");
   const [revision, setRevision] = useState("");
+  const [toneStep, setToneStep] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -673,7 +675,7 @@ export function SmsReplyForm({
     paintTemplate({ templateId: id, variant: chosen });
   }
 
-  async function ask(nextRevision: string) {
+  async function ask(nextRevision: string, tone: number | null = null) {
     setError("");
     setCopied(false);
     if (!intent.trim()) {
@@ -734,8 +736,9 @@ export function SmsReplyForm({
           customerMessage,
           intent,
           brand,
-          customerName,
+          customerName: smsReplyGreetingName(selectedTenants.length > 0 ? selectedTenants : [{ name: customerName, phone: "" }]) || customerName,
           tenants: selectedTenants.map((contact) => contact.name).filter(Boolean),
+          agency: fields.current.agency || agency,
           image: shot ? { mimeType: shot.mimeType, data: shot.data } : null,
           draft: nextRevision ? draft : "",
           revision: nextRevision,
@@ -751,6 +754,7 @@ export function SmsReplyForm({
       setDraft(payload.sms);
       setDraftEdited(true);
       setReady(true);
+      if (tone !== null) setToneStep(tone);
       if (nextRevision) setRevision("");
     } catch {
       setError("The English text couldn't be written. Try again.");
@@ -1441,9 +1445,21 @@ export function SmsReplyForm({
             placeholder="Dictate a change, for example shorter, or mention Tuesday"
             className={fieldClass}
           />
+          {toneStep !== null ? <p className="text-xs font-medium text-slate-500">{smsToneAt(toneStep).label}</p> : null}
           <button
             type="button"
-            onClick={() => void ask(revision.trim())}
+            onClick={() => {
+              if (revision.trim()) {
+                void ask(revision.trim());
+                return;
+              }
+              if (!draft.trim()) {
+                setError("There is no draft to revise.");
+                return;
+              }
+              const tone = nextSmsTone("", toneStep);
+              void ask(tone.revision, tone.tone);
+            }}
             disabled={pending !== ""}
             className="flex min-h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 disabled:opacity-60"
           >

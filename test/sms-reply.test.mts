@@ -16,7 +16,10 @@ import {
   readGeminiSms,
   resetSmsReplyLimits,
   smsBodyHref,
+  nextSmsTone,
+  polishSmsDraft,
   smsReplyPrompt,
+  smsToneAt,
   writeEnglishSms,
 } from "@/lib/sms-reply";
 
@@ -63,6 +66,8 @@ test("the prompt keeps the tradie rules and only the facts Pat gave", () => {
   assert.equal(greetTenant("Tuesday afternoon works.", ""), "Hi tenant, Tuesday afternoon works.");
   assert.equal(greetTenant("Hi Sam, Tuesday afternoon works.", ""), "Hi tenant, Tuesday afternoon works.");
   assert.equal(greetTenant("Hi tenant, Tuesday afternoon works.", ""), "Hi tenant, Tuesday afternoon works.");
+  assert.match(prompt.system, /first name only/);
+  assert.match(prompt.system, /company name only/);
   assert.equal(greetTenant("Hi Sam, Tuesday afternoon works.", "Sam"), "Hi Sam, Tuesday afternoon works.");
 
   const revised = smsReplyPrompt({
@@ -305,6 +310,42 @@ test("New message clears a saved SMS draft and does not call the server", () => 
   clearSmsReplyStorage([store, null]);
   assert.deepEqual(removed, ["oro.sms-reply.draft"]);
   assert.deepEqual(store.keys, ["oro.jobs.visit", "note"]);
+});
+
+test("an empty revise box cycles tone, and a full name greeting becomes the first name", async () => {
+  assert.equal(nextSmsTone("", null).tone, 0);
+  assert.equal(smsToneAt(0).label, "Friendly");
+  assert.equal(nextSmsTone("", 0).tone, 1);
+  assert.equal(smsToneAt(1).label, "Professional");
+  assert.equal(nextSmsTone("", 1).tone, 2);
+  assert.equal(smsToneAt(2).label, "Concise");
+  assert.equal(nextSmsTone("", 2).tone, 0);
+  const kept = nextSmsTone("更短一点", 1);
+  assert.equal(kept.revision, "更短一点");
+  assert.equal(kept.tone, 1);
+  assert.equal(
+    polishSmsDraft("Hi Caroline Bennetts, we've got a work order from Barry Plant - Jane Gao for Unit 3/46 Brougham St, Kew.", {
+      tenants: ["Caroline Bennetts"],
+      agency: "Barry Plant - Jane Gao",
+    }),
+    "Hi Caroline, we've got a work order from Barry Plant for Unit 3/46 Brougham St, Kew.",
+  );
+  assert.equal(
+    polishSmsDraft("Hi Caroline Bennetts and Sam Lee, see you at 9am.", { tenants: ["Caroline Bennetts", "Sam Lee"] }),
+    "Hi Caroline and Sam, see you at 9am.",
+  );
+  assert.match(polishSmsDraft("Hi Caroline Bennetts, Sam Lee and Jo Park, see you.", { tenants: ["Caroline Bennetts", "Sam Lee", "Jo Park"] }), /^Hi all,/);
+  process.env.GEMINI_SMS_API_KEY = KEY;
+  const written = await writeEnglishSms(
+    { customerMessage: "When?", intent: "回他", brand: "emoro", customerName: "Caroline Bennetts", tenants: ["Caroline Bennetts"], agency: "Barry Plant - Jane Gao" },
+    async () => Response.json({ candidates: [{ content: { parts: [{ text: "Hi Caroline Bennetts, we've got a work order from Jane Gao." }] } }] }),
+  );
+  assert.equal(written.ok, true);
+  if (written.ok) {
+    assert.match(written.sms, /^Hi Caroline,/);
+    assert.equal(written.sms.includes("Bennetts"), false);
+    assert.equal(written.sms.includes("Jane Gao"), false);
+  }
 });
 
 test("a Gemini miss does not echo the key", async () => {
