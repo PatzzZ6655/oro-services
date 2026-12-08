@@ -11,12 +11,13 @@ import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
 import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
-import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booking";
+import { firstBookingSms } from "@/lib/sms-first-booking";
 import {
   defaultSmsTenants,
   orderedSmsTenants,
   replaceSmsGreeting,
   smsGroupOpenHref,
+  smsAgencyName,
   smsReplyGreetingName,
   toggleSmsTenant,
   visibleSmsTenants,
@@ -226,15 +227,15 @@ export function SmsReplyForm({
     const template = smsTemplateById(fields.current.templateId);
     if (!template) return;
     const current = fields.current;
-    const greetingName = current.templateId === "first-visit"
-      ? firstBookingGreetingName(selectedRef.current.length > 0 ? selectedRef.current : [{ name: current.name, phone: "" }])
-      : current.name;
-    if (current.templateId === "first-visit" && greetingName) current.name = greetingName;
+    const greetingName = smsReplyGreetingName(selectedRef.current.length > 0 ? selectedRef.current : [{ name: current.name, phone: "" }]);
+    if (greetingName) current.name = greetingName;
+    const agency = smsAgencyName(current.agency) || smsAgencyName(current.pmName);
     if (current.templateId === "first-visit") {
       const quoted = firstBookingSms({
         greetingName,
         brand: current.brand ? smsReplyBrands[current.brand] : "",
         address: current.address,
+        agency,
         description: introRef.current.description,
         details: introRef.current,
       });
@@ -247,9 +248,9 @@ export function SmsReplyForm({
     setDraft(
       fillSmsTemplate(templateEnglish(template, current.variant), {
         name: greetingName,
-        pmName: current.pmName,
+        pmName: agency,
         brand: current.brand ? smsReplyBrands[current.brand] : "",
-        agency: current.agency,
+        agency,
         address: current.address,
         day: current.day,
         time: current.time,
@@ -264,7 +265,7 @@ export function SmsReplyForm({
   function applyTenants(list: SmsJobContact[], phones: string[], business: SmsReplyBrand) {
     const chosen = orderedSmsTenants(list, phones);
     selectedRef.current = chosen;
-    const greeting = fields.current.templateId === "first-visit" ? firstBookingGreetingName(chosen) : smsReplyGreetingName(chosen);
+    const greeting = smsReplyGreetingName(chosen);
     const primary = chosen[0];
     setSelectedPhones(chosen.map((contact) => contact.phone));
     if (chosen.length > 0) setJobsNote((current) => (current === "Choose the tenant." ? "" : current));

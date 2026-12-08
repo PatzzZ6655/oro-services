@@ -49,15 +49,19 @@ export function toggleSmsTenant(contacts: readonly SmsJobContact[], selected: re
 
 /**
  * The word that replaces [Name] in "Hi [Name],".
- * One tenant keeps the full name. Two use first names. Three or more say all.
+ * One tenant uses a first name. Two use both first names. Three or more say all.
  */
 export function smsReplyGreetingName(contacts: readonly { name: string }[]): string {
-  if (contacts.length <= 1) return contacts[0]?.name.trim() ?? "";
   if (contacts.length >= 3) return "all";
   const firsts = contacts.map((contact) => firstName(contact.name)).filter(Boolean);
   if (firsts.length >= 2) return `${firsts[0]} and ${firsts[1]}`;
   if (firsts.length === 1) return firsts[0]!;
-  return "all";
+  return contacts.length > 1 ? "all" : "";
+}
+
+/** Company only. "Barry Plant - Jane Gao" becomes "Barry Plant". */
+export function smsAgencyName(value: string): string {
+  return value.trim().split(/\s+[-–—]\s+/)[0]?.trim() ?? "";
 }
 
 /** Keep a hand-edited draft, and only change the opening Hi line. */

@@ -4,6 +4,7 @@
  * Anything else that cannot be filled is removed, and brackets never stay in the text.
  */
 
+import { smsAgencyName } from "@/lib/sms-reply-tenants";
 import { smsStageSuggestions, smsStatusHasMessage } from "@/lib/sms-job-statuses";
 import { onTheWayDefault, onTheWayVariant, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
 
@@ -502,9 +503,9 @@ function tidy(text: string): string {
 /** Fill one template. Empty optional details are removed so no brackets remain. */
 export function fillSmsTemplate(english: string, fields: SmsTemplateFields): string {
   const name = fields.name.trim() || "tenant";
-  const pm = fields.pmName.trim();
+  const pm = smsAgencyName(fields.pmName);
   const brand = fields.brand.trim();
-  const agency = fields.agency.trim();
+  const agency = smsAgencyName(fields.agency);
   const address = fields.address.trim();
   const day = fields.day.trim();
   const time = fields.time.trim();
