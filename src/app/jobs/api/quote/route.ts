@@ -32,7 +32,7 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { claimRealQuoteNumber } from "@/lib/platform/billing/quote-number";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { assertShadowBranch, productionBranchId } from "@/lib/platform/automations/types";
-import { existingQuoteDriveNames } from "@/lib/platform/drive/quote-names";
+import { existingQuoteDriveNames, quoteScanFailure } from "@/lib/platform/drive/quote-names";
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
@@ -771,10 +771,16 @@ export async function POST(request: Request) {
         }
         if (!openedForNumber || !branchOk) return jobsJson({ ok: false, mode: "quoteCreate", message: "The quote number could not be reserved. Nothing was copied." }, 503);
         const driveToken = await driveFullAccessToken(fetch).catch(() => null);
-        const [notionIds, driveNames] = await Promise.all([
-          listQuoteIds(business, fetch).catch(() => [] as string[]),
-          existingQuoteDriveNames({ business, driveToken, fetchImpl: fetch }).catch(() => [] as string[]),
-        ]);
+        let notionIds: string[];
+        let driveNames: string[];
+        try {
+          [notionIds, driveNames] = await Promise.all([
+            listQuoteIds(business, fetch),
+            existingQuoteDriveNames({ business, driveToken, fetchImpl: fetch }),
+          ]);
+        } catch {
+          return jobsJson({ ok: false, mode: "quoteCreate", message: quoteScanFailure }, 503);
+        }
         realNext = (await claimRealQuoteNumber({
           query: openedForNumber.query,
           business,

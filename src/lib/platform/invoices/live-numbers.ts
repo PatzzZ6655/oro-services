@@ -2,6 +2,8 @@ import { draftInvoiceFolder } from "@/lib/platform/billing/invoice-copy";
 import { receivedInvoiceFolder, recentInvoiceFolder } from "@/lib/platform/drive/quote-pdf";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 
+export const invoiceScanFailure = "Couldn't check existing invoice numbers. Nothing was copied. Try again.";
+
 const notionVersion = "2025-09-03";
 const invoices = {
   emoro: "51b12b54-f7c5-4609-9448-536d94d98780",
@@ -36,7 +38,7 @@ async function driveNames(token: string, folderId: string, fetchImpl: typeof fet
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) return names;
+    if (!response.ok) throw new Error(invoiceScanFailure);
     const json = (await response.json()) as { files?: { name?: unknown }[]; nextPageToken?: unknown };
     for (const file of json.files ?? []) {
       if (typeof file.name === "string") names.push(file.name);
@@ -57,7 +59,7 @@ async function notionNames(secret: string, source: string, fetchImpl: typeof fet
       body: JSON.stringify({ page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) return names;
+    if (!response.ok) throw new Error(invoiceScanFailure);
     const json = (await response.json()) as { results?: { properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
     for (const row of json.results ?? []) names.push(titleOf(row.properties));
     if (json.has_more !== true || typeof json.next_cursor !== "string") break;
@@ -66,15 +68,12 @@ async function notionNames(secret: string, source: string, fetchImpl: typeof fet
   return names;
 }
 
-/** Read-only names from Notion invoices and the Draft, Recently, and Received folders. Nothing is created or moved. */
+/** Read-only names from Notion invoices and the Draft, Recently, and Received folders. A missing token or any read error refuses the scan. Nothing is created or moved. */
 export async function existingInvoiceNames(input: { business: InvoiceBusiness; driveToken?: string | null; fetchImpl?: typeof fetch }): Promise<string[]> {
   const fetchImpl = input.fetchImpl ?? fetch;
-  const names: string[] = [];
   const notion = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (notion) names.push(...await notionNames(notion, invoices[input.business], fetchImpl).catch(() => []));
-  if (input.driveToken) {
-    const listed = await Promise.all(folders(input.business).map((folder) => driveNames(input.driveToken as string, folder, fetchImpl).catch(() => [] as string[])));
-    for (const group of listed) names.push(...group);
-  }
-  return names.filter(Boolean);
+  if (!notion || !input.driveToken) throw new Error(invoiceScanFailure);
+  const names = await notionNames(notion, invoices[input.business], fetchImpl);
+  const listed = await Promise.all(folders(input.business).map((folder) => driveNames(input.driveToken as string, folder, fetchImpl)));
+  return [...names, ...listed.flat()].filter(Boolean);
 }
