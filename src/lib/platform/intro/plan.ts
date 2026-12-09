@@ -126,8 +126,22 @@ export function introNotionProperties(input: {
   };
   if (input.clearFlag) properties["Email Flag"] = { rich_text: [] };
   else if (input.emailFlag) properties["Email Flag"] = rich(input.emailFlag);
-  if (input.messageId) properties["Email Msg ID"] = rich(input.messageId);
+  if (input.messageId) {
+    properties["Email Msg ID"] = rich(input.messageId);
+    properties["Email Thread ID"] = rich(input.messageId);
+  }
   return properties;
+}
+
+/** Make's morning flush sends any queued intro whose payload still has a description. A platform queue keeps the letter in its own store and clears that description here. */
+export function introHoldForMake(payload: string): string {
+  try {
+    const parsed = JSON.parse(payload) as { desc?: unknown };
+    parsed.desc = "";
+    return JSON.stringify(parsed);
+  } catch {
+    return payload;
+  }
 }
 
 export function introHtml(body: string, business: Business): string {

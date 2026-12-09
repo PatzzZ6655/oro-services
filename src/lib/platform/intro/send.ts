@@ -1,4 +1,4 @@
-import { introBody } from "@/lib/jobs-app/intro-email";
+import { introBody, introSubject } from "@/lib/jobs-app/intro-email";
 import type { IntroEmailOutcome } from "@/lib/jobs-app/webhooks";
 import type { Business, JobsResult } from "@/lib/jobs-app/types";
 import { sendIntroFromCompany } from "@/lib/gmail";
@@ -11,6 +11,7 @@ import type { Query } from "@/lib/jobs/queries";
 import {
   chosenIntroEmails,
   introFrom,
+  introHoldForMake,
   introHtml,
   introInWindow,
   introMail,
@@ -29,7 +30,7 @@ const notionVersion = "2025-09-03";
 
 type FetchLike = typeof fetch;
 
-export type IntroPage = { status: string; payload: string };
+export type IntroPage = { status: string; payload: string; threadId?: string; messageId?: string };
 
 export type IntroNotion = {
   read(jobId: string): Promise<IntroPage | null>;
@@ -90,7 +91,12 @@ export function notionIntro(fetchImpl: FetchLike = fetch): IntroNotion {
       const json = (await response.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
       const properties = json?.properties;
       if (!properties) return null;
-      return { status: selectName(properties["Intro Email status"]), payload: plain(properties["Intro Email payload"]) };
+      return {
+        status: selectName(properties["Intro Email status"]),
+        payload: plain(properties["Intro Email payload"]),
+        threadId: plain(properties["Email Thread ID"]),
+        messageId: plain(properties["Email Msg ID"]),
+      };
     },
     async write(jobId, properties) {
       if (!secret) return false;
@@ -149,15 +155,17 @@ export async function sendNativeIntro(
   const stamp = melbourneIntroStamp(now);
   const page = await notion.read(jobId);
   if (!page) return fail(404, "That job was not found.");
-  if (page.status === "sent") return done("alreadySent");
+  if (page.status === "sent" || page.threadId?.trim() || page.messageId?.trim()) return done("alreadySent");
   if (page.status === "queued" && payloadSender(page.payload) !== "platform") return done("queued");
 
   const name = input.tenants.find((tenant) => tenant.name.trim())?.name ?? "";
+  const from = introFrom(input.business);
   const mail = introMail({ testJob: isTestJob(input.phones), real: realIntro, emails: chosenIntroEmails(input.tenants) });
   const body = mail.testMode
     ? input.body
-    : introBody({ business: input.business, brand: introFrom(input.business).brand, address: input.address, pmAgency: input.pmAgency, desc: input.desc, tenants: input.tenants }, name);
-  const draft = letter({ ...input, body, jobId, name, stamp, toAddress: mail.toAddress, testMode: mail.testMode });
+    : introBody({ business: input.business, brand: from.brand, address: input.address, pmAgency: input.pmAgency, desc: input.desc, tenants: input.tenants }, name);
+  const subject = mail.testMode ? input.subject : introSubject(input.address, from.brand);
+  const draft = letter({ ...input, subject, body, jobId, name, stamp, toAddress: mail.toAddress, testMode: mail.testMode });
 
   if (input.action === "skip") {
     const wrote = await notion.write(jobId, introNotionProperties({ status: "skipped", payload: draft.payload, stamp, clearFlag: true }));
@@ -180,7 +188,7 @@ export async function sendNativeIntro(
     if (existing?.status === "sending") return done("queued", draft.toAddress, stamp);
     if (!existing) await store.insert({ jobId, business: input.business, status: "queued", messageId: "", ...draft });
     else await store.update(jobId, { status: "queued", subject: draft.subject, body: draft.body, html: draft.html, payload: draft.payload });
-    const wrote = await notion.write(jobId, introNotionProperties({ status: "queued", payload: draft.payload, stamp }));
+    const wrote = await notion.write(jobId, introNotionProperties({ status: "queued", payload: introHoldForMake(draft.payload), stamp }));
     if (!wrote) return fail(502, "The intro was not queued.");
     return done("queued", draft.toAddress, stamp);
   }
