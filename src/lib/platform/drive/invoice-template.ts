@@ -94,6 +94,7 @@ export async function createTestGeneralInvoice(input: {
   now?: Date;
   allocate?: (query: Query) => Promise<string | null>;
   liveNumber?: string;
+  existingDocId?: string;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const suggestion = amountSuggestion(input.amountEx);
   const templateId = invoiceTemplateId(input.business, input.type);
@@ -137,13 +138,18 @@ export async function createTestGeneralInvoice(input: {
   if (!liveNumber && !/^TEST_INV_S\d+$/.test(invoiceNumber)) {
     return { status: 503, body: { ok: false, message: "A TEST invoice number was not available. The template was not copied." } };
   }
-  if (!input.token) {
+  const keptEarly = (input.existingDocId ?? "").trim();
+  const token = input.token ?? "";
+  if (!token && !keptEarly) {
     return { status: 503, body: { ok: false, message: "Drive is not connected. The template was not copied." } };
   }
   const issueDate = melbourneIssueDate(input.now ?? new Date());
   const dueDate = invoiceRecordDueDate(input.type, issueDate);
   const name = generalInvoiceFileName({ number: invoiceNumber, address: input.address, issueDate, business: input.business });
-  const copied = await copyGeneralTemplate({ token: input.token, business: input.business, name, templateId, fetchImpl: input.fetchImpl });
+  const kept = (input.existingDocId ?? "").trim();
+  const copied = kept
+    ? { id: kept }
+    : await copyGeneralTemplate({ token, business: input.business, name, templateId, fetchImpl: input.fetchImpl });
   const modules = input.modules ?? invoiceModulesOff;
   const requests = invoiceFillRequests({
     customerName: input.customerName,
@@ -163,12 +169,14 @@ export async function createTestGeneralInvoice(input: {
     scopeArea: input.scopeArea ?? "",
   });
   let written = true;
-  try {
-    const doc = await invoiceDocJson(input.token, copied.id, input.fetchImpl);
-    const deletes = invoiceModuleDeletes(doc, modules);
-    await writeInvoiceCopy({ token: input.token, docId: copied.id, requests, deletes, fetchImpl: input.fetchImpl });
-  } catch {
-    written = false;
+  if (!kept) {
+    try {
+      const doc = await invoiceDocJson(token, copied.id, input.fetchImpl);
+      const deletes = invoiceModuleDeletes(doc, modules);
+      await writeInvoiceCopy({ token, docId: copied.id, requests, deletes, fetchImpl: input.fetchImpl });
+    } catch {
+      written = false;
+    }
   }
   const docUrl = `https://docs.google.com/document/d/${copied.id}`;
   if (input.query) {
@@ -211,7 +219,9 @@ export async function createTestGeneralInvoice(input: {
       isTest: !liveNumber,
       amountSuggestion: suggestion,
       message: written
-        ? `Copied the ${label} template into Draft as ${name}. Amounts are left blank.${suggestionNote}`
+        ? kept
+          ? `The ${label} document is already saved. A new copy was not made.`
+          : `Copied the ${label} template into Draft as ${name}. Amounts are left blank.${suggestionNote}`
         : `Copied the ${label} template into Draft as ${name}. The wording was not written. Amounts are left blank.${suggestionNote}`,
     },
   };

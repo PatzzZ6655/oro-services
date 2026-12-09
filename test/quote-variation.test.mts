@@ -95,7 +95,11 @@ test("variation 1 copies the Emoro template into Draft and does not email", asyn
       const target = String(url);
       calls.push(`${init?.method ?? "GET"} ${target}`);
       assert.equal(target.includes("gmail"), false);
-      if (target.includes("api.notion.com") && (init?.method ?? "GET") === "GET" && target.includes(quoteId)) return page(quotePage());
+      if (target.includes("api.notion.com") && (init?.method ?? "GET") === "GET" && target.includes(quoteId)) {
+        const properties = quotePage();
+        properties["Doc ID (Variation 1)"] = { rich_text: [] };
+        return page(properties);
+      }
       if (target.includes("api.notion.com") && (init?.method ?? "GET") === "GET") return page(jobPage());
       if (target.includes(`/files/${variationTemplate.emoro.variation1}/copy`)) {
         const body = JSON.parse(String(init?.body)) as { name: string; parents: string[] };
@@ -189,6 +193,28 @@ test("variation 1 PDF is exported into Recently and a filed PDF moves to Approve
   });
   assert.equal(moved.ok, true);
   assert.match(moved.message, /Emoro Approved/);
+});
+
+test("a variation doc already on the quote is not copied again", async () => {
+  let copied = false;
+  const result = await runVariation({
+    action: "copy1",
+    business: "emoro",
+    jobId,
+    pageId: quoteId,
+    driveToken: "drive-token",
+    notionToken: "notion-token",
+    fetchImpl: (async (url: string, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes("/copy")) copied = true;
+      if (target.includes("api.notion.com") && (init?.method ?? "GET") === "GET" && target.includes(quoteId)) return page(quotePage());
+      if (target.includes("api.notion.com") && (init?.method ?? "GET") === "GET") return page(jobPage());
+      return Response.json({ ok: true });
+    }) as typeof fetch,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(copied, false);
+  assert.match(result.message, /not made/);
 });
 
 test("Emporo fence and a real job are refused", async () => {

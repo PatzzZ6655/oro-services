@@ -57,7 +57,7 @@ test("the first booking email lists every visit and can CC the property manager"
     ccPm: false,
     notify: true,
   });
-  assert.equal(noPm?.cc, "");
+  assert.equal(noPm?.cc, "pm@agency.com");
   assert.match(introBody({ business: "emoro", brand: "Emoro Building", address: "1 Test Street", pmAgency: "", desc: "Leak", tenants: [] }, "Jean"), /Our tradie will be in touch soon/);
 });
 

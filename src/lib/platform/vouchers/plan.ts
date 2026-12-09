@@ -1,3 +1,4 @@
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. */
@@ -7,7 +8,7 @@ export function nativeVouchersEnabled(env: object = process.env): boolean {
 
 /** The library runs only for the TEST mobile 0430016655, and only when the flag is on. */
 export function nativeVouchersAllowed(phones: readonly string[], env: object = process.env): boolean {
-  return nativeVouchersEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativeVouchersEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "vouchers") });
 }
 
 /** Three months after the Melbourne date, at the end of that day. */

@@ -1,4 +1,5 @@
 import { escapeDriveQuery } from "@/lib/reports/paths";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. The test phone is checked separately. */
@@ -8,7 +9,7 @@ export function nativeLeavePhotosEnabled(env: object = process.env): boolean {
 
 /** The flag is on and one phone is the test mobile. Real jobs stay on Make. */
 export function nativeLeavePhotosAllowed(env: object, phones: readonly string[]): boolean {
-  return nativeLeavePhotosEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativeLeavePhotosEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "leave") });
 }
 
 /**

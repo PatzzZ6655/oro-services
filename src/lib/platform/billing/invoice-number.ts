@@ -1,7 +1,11 @@
 import { formatInvoiceNumber, sequenceSeeds, type InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 
-/** The highest EMB_INV_ or EMP_INV_ sequence in these texts. The recorded next number is the floor when nothing higher is found. */
-export function highestInvoiceSequence(business: InvoiceBusiness, texts: readonly string[]): number {
+/**
+ * Highest sequence already used. Drive names, Notion titles, and the copy counter are all candidates.
+ * The copy counter is never used on its own: a stale next of 170 cannot pull the next number backwards.
+ * sequenceNext is the next number that counter would hand out.
+ */
+export function highestInvoiceSequence(business: InvoiceBusiness, texts: readonly string[], sequenceNext = 0): number {
   const pattern = business === "emoro" ? /EMB_INV_(\d+)/gi : /EMP_INV_(\d+)/gi;
   let highest = sequenceSeeds[business] - 1;
   for (const text of texts) {
@@ -10,14 +14,16 @@ export function highestInvoiceSequence(business: InvoiceBusiness, texts: readonl
       if (Number.isInteger(value) && value > highest) highest = value;
     }
   }
+  const fromSequence = Math.floor(sequenceNext) - 1;
+  if (Number.isInteger(fromSequence) && fromSequence > highest) highest = fromSequence;
   return highest;
 }
 
 /** The next real number after the highest one seen. Nothing is reserved or written. */
-export function nextRealInvoiceNumber(business: InvoiceBusiness, texts: readonly string[]): string {
-  return formatInvoiceNumber(business, highestInvoiceSequence(business, texts) + 1);
+export function nextRealInvoiceNumber(business: InvoiceBusiness, texts: readonly string[], sequenceNext = 0): string {
+  return formatInvoiceNumber(business, highestInvoiceSequence(business, texts, sequenceNext) + 1);
 }
 
-export function realNumberHint(business: InvoiceBusiness, texts: readonly string[]): string {
-  return `Next real number would be ${nextRealInvoiceNumber(business, texts)}. It is not used.`;
+export function realNumberHint(business: InvoiceBusiness, texts: readonly string[], sequenceNext = 0): string {
+  return `Next real number would be ${nextRealInvoiceNumber(business, texts, sequenceNext)}. It is not used.`;
 }

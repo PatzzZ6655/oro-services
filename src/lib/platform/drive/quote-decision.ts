@@ -3,6 +3,7 @@ import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { jobAddressKey } from "@/lib/jobs-app/quote-doc";
 import { readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { notionId, rollupText } from "@/lib/platform/fields";
+import { realSwitchOn } from "@/lib/platform/real-switch";
 
 /** Off unless the env is exactly 1. Notion buttons keep calling Make. */
 export function quoteDecisionEnabled(env: object = process.env): boolean {
@@ -175,7 +176,7 @@ export async function runQuoteDecision(input: {
   const jobProps = await readNotionPage(facts.jobPageId, input.notionToken, input.fetchImpl);
   if (!jobProps) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
   const job = jobPageFacts(input.business, jobProps);
-  if (!quoteDecisionTestJob(job)) {
+  if (!quoteDecisionTestJob(job) && !realSwitchOn(process.env, "quoteDecision")) {
     return { ok: false, changed: false, status: "", message: "Only a TEST job can approve or reject a quote here. Nothing was moved.", http: 403 };
   }
   if (input.decision === "approve" && facts.fileMoved) {

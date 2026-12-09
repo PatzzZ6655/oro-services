@@ -1,6 +1,7 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { siteUrl } from "@/lib/content";
 import { feedbackSecret, readFeedbackToken, signFeedbackToken } from "@/lib/platform/feedback/token";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Every other job still calls Make. */
@@ -10,7 +11,7 @@ export function nativeLeaveEnabled(env: object = process.env): boolean {
 
 /** Native Leave only when the flag is on and a contact phone is 0430016655. */
 export function nativeLeaveAllowed(phones: readonly string[], env: object = process.env): boolean {
-  return nativeLeaveEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativeLeaveEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "leave") });
 }
 
 export const jobCompleteOutcome = "Job complete";

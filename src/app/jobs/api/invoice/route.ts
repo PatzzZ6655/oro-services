@@ -29,6 +29,9 @@ import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/plat
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { invoicePaidJobStatus, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
 import { highestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
+import { readSequenceNext } from "@/lib/platform/invoices/sequence";
+import { readNotionInvoiceDoc, writeNotionInvoiceDoc } from "@/lib/platform/invoices/doc-source";
+import { docIdToUse } from "@/lib/platform/real-switch";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
 import { existingInvoiceNames } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
@@ -393,7 +396,8 @@ export async function POST(request: Request) {
     if (nativeJob || invoiceLive()) {
       const opened = await openBillingQuery();
       const names = await existingInvoiceNames({ business, driveToken: await driveFullAccessToken(fetch).catch(() => null) }).catch(() => []);
-      const number = nativeJob ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice") : nextRealInvoiceNumber(business, names);
+      const sequenceNext = opened ? await readSequenceNext(opened.query, business) : 0;
+      const number = nativeJob ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice") : nextRealInvoiceNumber(business, names, sequenceNext);
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
       const stored = opened ? await listStoredInvoiceTypes(opened.query, jobId).catch(() => []) : [];
       return jobsJson({
@@ -415,8 +419,8 @@ export async function POST(request: Request) {
         photoNotes: invoicePhotoDictation(facts),
         photoOptions: invoicePhotoOptions(facts),
         priorInvoices: priorStageHint(stored),
-        nextRealNumber: nextRealInvoiceNumber(business, names),
-        numberHint: realNumberHint(business, names),
+        nextRealNumber: nextRealInvoiceNumber(business, names, sequenceNext),
+        numberHint: realNumberHint(business, names, sequenceNext),
       });
     }
     const result = await invoiceContext({ business, type, jobId });
@@ -488,11 +492,18 @@ export async function POST(request: Request) {
       const opened = await openBillingQuery();
       const token = await driveFullAccessToken(fetch).catch(() => null);
       let liveNumber = "";
+      let existingDocId = "";
+      let notionPageId = "";
       if (!creatingTest) {
         const names = await existingInvoiceNames({ business, driveToken: token }).catch(() => []);
-        liveNumber = opened ? await claimRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, externalHighest: highestInvoiceSequence(business, names) }) ?? "" : "";
+        const sequenceNext = opened ? await readSequenceNext(opened.query, business) : 0;
+        liveNumber = opened ? await claimRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, externalHighest: highestInvoiceSequence(business, names, sequenceNext) }) ?? "" : "";
         if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
       }
+      const copyDoc = opened ? (await listJobInvoices(opened.query, jobId).catch(() => [])).find((row) => row.invoiceType === type && row.docId)?.docId ?? "" : "";
+      const notionDoc = await readNotionInvoiceDoc({ business, jobId, type, token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => ({ pageId: "", docId: "" }));
+      existingDocId = docIdToUse(copyDoc, notionDoc.docId);
+      notionPageId = notionDoc.pageId;
       const modules = invoiceModules(input);
       const created = await createTestGeneralInvoice({
         business,
@@ -517,7 +528,12 @@ export async function POST(request: Request) {
         fetchImpl: fetch,
         allocate: (query) => allocateShadowNumber(query, "invoice"),
         liveNumber,
+        existingDocId,
       });
+      const made = typeof created.body.docId === "string" ? created.body.docId : "";
+      if (!creatingTest && notionPageId && made && !notionDoc.docId) {
+        await writeNotionInvoiceDoc({ pageId: notionPageId, type, docId: made, token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => undefined);
+      }
       return jobsJson(created.body, created.status);
     }
     let invoiceNumber = typeof input.invoiceNumber === "string" ? input.invoiceNumber : "";

@@ -1,5 +1,8 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { productionBranchId } from "@/lib/platform/automations/types";
+import { docIdToUse, realSwitchOn } from "@/lib/platform/real-switch";
 import { jobPageFacts, quoteDecisionFolders, quoteParentMove, sameNotionPage } from "@/lib/platform/drive/quote-decision";
 import { readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { recentQuoteFolder } from "@/lib/platform/drive/quote-pdf";
@@ -217,6 +220,7 @@ type QuoteFacts = {
   gst: string;
   amountInc: string;
   jobPageId: string;
+  googleDoc: string;
   doc1: string;
   doc2: string;
   pdf1: string;
@@ -236,6 +240,7 @@ function quoteFacts(business: Business, properties: Record<string, unknown>): Qu
     gst: numberText(properties["Quoted Amount GST"]),
     amountInc: numberText(properties["Quoted Amount (inc GST)"]),
     jobPageId: relationId(properties.Job),
+    googleDoc: richText(properties["Google Doc ID"]),
     doc1: richText(properties["Doc ID (Variation 1)"]),
     doc2: richText(properties["Doc ID (Variation 2)"]),
     pdf1: richText(properties["PDF ID (Variation 1)"]),
@@ -317,10 +322,23 @@ async function loadJob(input: { pageId: string; jobId: string; business: Busines
   const jobProps = await readNotionPage(facts.jobPageId, input.notionToken, input.fetchImpl);
   if (!jobProps) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
   const job = jobPageFacts(input.business, jobProps);
-  if (!isJobsTodayTest(job)) {
+  if (!isJobsTodayTest(job) && !realSwitchOn(process.env, "variation")) {
     return { ok: false, changed: false, status: "", message: "Only a TEST job can file a variation here. Nothing was changed.", http: 403 };
   }
   return { facts };
+}
+
+/** Stores a Doc ID the copy is missing. The Neon production branch is never written. A missing database is ignored. */
+async function rememberDoc(jobId: string, docId: string): Promise<void> {
+  if (!jobId.trim() || !docId.trim()) return;
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened || opened.branch === productionBranchId || opened.branch.includes(productionBranchId)) return;
+  await opened.query(
+    `UPDATE platform.billing_docs
+     SET sections = jsonb_set(coalesce(sections, '{}'::jsonb), '{docId}', to_jsonb($2::text), true)
+     WHERE replace(job_id, '-', '') = replace($1, '-', '') AND coalesce(sections->>'docId', '') = ''`,
+    [jobId, docId],
+  ).catch(() => undefined);
 }
 
 /** Copies a variation or fence doc, exports a variation PDF, or moves that PDF. Nothing is emailed or texted. */
@@ -355,6 +373,11 @@ export async function runVariation(input: {
   if (!input.driveToken) return { ok: false, changed: false, status: "", message: "Drive is not connected. Nothing was changed.", http: 503 };
 
   if (input.action === "copy1" || input.action === "copy2" || input.action === "fence") {
+    const already = docIdToUse("", kind === "fence" ? facts.googleDoc : kind === "variation1" ? facts.doc1 : facts.doc2);
+    if (already) {
+      await rememberDoc(input.jobId, already);
+      return { ok: true, changed: false, status: "", message: "The document is already on the quote. A new copy was not made.", http: 200 };
+    }
     const templateId = kind === "fence" ? variationTemplate.emoro.fence : variationTemplate[input.business][kind];
     const name = variationFileName({ business: input.business, kind, quoteId: facts.quoteId, address: facts.address, issueDate: facts.issueDate });
     const copied = await copyTemplate({ token: input.driveToken, templateId, name, folderId: quoteWordFolder[input.business], fetchImpl: input.fetchImpl });
@@ -380,6 +403,7 @@ export async function runVariation(input: {
       if (!jobSaved) return { ok: false, changed: true, status: saves.status, message: "The copy was saved. The job status was not.", http: 502 };
     }
     const label = kind === "fence" ? "Fence" : kind === "variation1" ? "Variation 1" : "Variation 2";
+    await rememberDoc(input.jobId, copied);
     return { ok: true, changed: true, status: saves.status, message: `${label} is in Draft.`, http: 200 };
   }
 

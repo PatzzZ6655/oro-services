@@ -3,6 +3,7 @@ import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { readNewJobText, readTenantsField, tenantHasDetail, type JobTenant } from "@/lib/jobs-app/new-job-text";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { cleanVoucherCode, type VoucherStatus } from "@/lib/jobs-app/voucher";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Real jobs stay on Make even when this is on. */
@@ -19,7 +20,7 @@ export function formPhones(form: FormData): string[] {
 
 /** The native path runs only for a TEST job, and only when the flag is exactly on. */
 export function nativeNewJobAllowed(form: FormData, env: object = process.env): boolean {
-  return nativeNewJobEnabled(env) && isTestJob(formPhones(form));
+  return nativePathOpen({ enabled: nativeNewJobEnabled(env), testJob: isTestJob(formPhones(form)), real: realSwitchOn(env, "newJob") });
 }
 
 export type NativeTenant = JobTenant & { role: "Tenant" };
