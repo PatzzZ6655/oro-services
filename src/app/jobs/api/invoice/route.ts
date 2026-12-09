@@ -33,7 +33,7 @@ import { readSequenceNext } from "@/lib/platform/invoices/sequence";
 import { readNotionInvoiceDoc, writeNotionInvoiceDoc } from "@/lib/platform/invoices/doc-source";
 import { docIdToUse } from "@/lib/platform/real-switch";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
-import { existingInvoiceNames } from "@/lib/platform/invoices/live-numbers";
+import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 
@@ -395,7 +395,15 @@ export async function POST(request: Request) {
     const nativeJob = isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) });
     if (nativeJob || invoiceLive()) {
       const opened = await openBillingQuery();
-      const names = await existingInvoiceNames({ business, driveToken: await driveFullAccessToken(fetch).catch(() => null) }).catch(() => []);
+      const driveToken = await driveFullAccessToken(fetch).catch(() => null);
+      let names: string[] = [];
+      if (!nativeJob) {
+        try {
+          names = await existingInvoiceNames({ business, driveToken });
+        } catch {
+          return jobsJson({ ok: false, message: invoiceScanFailure }, 503);
+        }
+      }
       const sequenceNext = opened ? await readSequenceNext(opened.query, business) : 0;
       const number = nativeJob ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice") : nextRealInvoiceNumber(business, names, sequenceNext);
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
@@ -495,7 +503,12 @@ export async function POST(request: Request) {
       let existingDocId = "";
       let notionPageId = "";
       if (!creatingTest) {
-        const names = await existingInvoiceNames({ business, driveToken: token }).catch(() => []);
+        let names: string[];
+        try {
+          names = await existingInvoiceNames({ business, driveToken: token });
+        } catch {
+          return jobsJson({ ok: false, message: invoiceScanFailure }, 503);
+        }
         const sequenceNext = opened ? await readSequenceNext(opened.query, business) : 0;
         liveNumber = opened ? await claimRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, externalHighest: highestInvoiceSequence(business, names, sequenceNext) }) ?? "" : "";
         if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
