@@ -89,17 +89,24 @@ export function quoteIdForCreate(input: { testJob: boolean; action: "fill" | "re
  */
 export const quoteNumberFloors = { emoro: 89, emporo: 72 } as const;
 
-export function nextQuoteId(ids: readonly string[], business: Business): string {
-  const prefix = quoteIdPrefix(business);
-  const pattern = new RegExp(`^${prefix}(\\d+)$`);
-  let max: number = quoteNumberFloors[business];
-  for (const id of ids) {
-    const match = pattern.exec(id.trim());
-    if (!match) continue;
-    const value = Number(match[1]);
-    if (Number.isFinite(value)) max = Math.max(max, value);
+/** Highest EMB_Q_ or EMP_Q_ number already used in titles, file names, or a reserved counter. The floor is included. */
+export function highestQuoteSequence(business: Business, texts: readonly string[], sequenceNext = 0): number {
+  const pattern = business === "emoro" ? /EMB_Q_(\d+)/gi : /EMP_Q_(\d+)/gi;
+  let highest: number = quoteNumberFloors[business];
+  for (const text of texts) {
+    for (const match of text.matchAll(pattern)) {
+      const value = Number(match[1]);
+      if (Number.isInteger(value) && value > highest) highest = value;
+    }
   }
-  return `${prefix}${String(max + 1).padStart(4, "0")}`;
+  const fromSequence = Math.floor(sequenceNext) - 1;
+  if (Number.isInteger(fromSequence) && fromSequence > highest) highest = fromSequence;
+  return highest;
+}
+
+export function nextQuoteId(ids: readonly string[], business: Business, sequenceNext = 0): string {
+  const prefix = quoteIdPrefix(business);
+  return `${prefix}${String(highestQuoteSequence(business, ids, sequenceNext) + 1).padStart(4, "0")}`;
 }
 
 export function notionPageUrl(pageId: string): string {
