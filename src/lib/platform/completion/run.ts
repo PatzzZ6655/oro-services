@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { Business } from "@/lib/jobs-app/types";
 import { sendIntroFromCompany } from "@/lib/gmail";
-import { notionId } from "@/lib/platform/fields";
+import { checked, notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -13,7 +13,8 @@ import {
   completionInWindow,
   completionSubject,
   completionTestInbox,
-  completionText,
+  completionPlain,
+  signedCompletionHtml,
   nativeCompletionAllowed,
 } from "@/lib/platform/completion/plan";
 import { realMailTo, realSwitchOn } from "@/lib/platform/real-switch";
@@ -74,37 +75,57 @@ export async function queueCompletionEmail(input: {
   query: Query;
   mail?: (message: CompletionMail) => Promise<{ sent: boolean; messageId: string }>;
   markEmailed?: () => Promise<boolean>;
+  clearEmailed?: () => Promise<boolean>;
+  alreadyEmailed?: () => Promise<"yes" | "no" | "unknown">;
 }): Promise<{ status: "sent" | "queued" | "skipped" | "refused"; to: string }> {
   if (!nativeCompletionAllowed(input.phones, input.env)) return { status: "refused", to: "" };
   const to = completionRecipient(input.phones, input.letter.emails, input.env);
   if (!to) return { status: "skipped", to: "" };
+  const realJob = !input.phones.some((phone) => isTestJob(phone));
   const now = input.now ?? new Date();
   const brand = completionBrand(input.letter.business);
   const subject = completionSubject(input.letter.address, input.letter.business);
   const html = completionHtml(input.letter);
+  if (realJob) {
+    const state = await (input.alreadyEmailed ?? (() => completionWasEmailed(input.letter.jobId)))();
+    if (state !== "no") {
+      console.info(`completion email skipped; Completion Emailed ${state === "yes" ? "is already ticked" : "could not be read"} for ${input.letter.jobId}`);
+      return { status: "skipped", to: "" };
+    }
+  }
   const existing = await input.query<Row>(`SELECT job_id, business, status, subject, html, message_id FROM platform.completion_emails WHERE job_id = $1`, [input.letter.jobId]);
-  if (existing[0]?.status === "sent") return { status: "skipped", to };
+  if (existing[0]?.status === "sent" || (realJob && existing[0]?.status === "queued")) {
+    console.info(`completion email skipped; a native email is already ${existing[0]?.status} for ${input.letter.jobId}`);
+    return { status: "skipped", to };
+  }
   if (!existing[0]) {
     await input.query(
       `INSERT INTO platform.completion_emails (job_id, business, status, subject, html, message_id, to_address, queued_at) VALUES ($1, $2, 'queued', $3, $4, $5, $6, now()) ON CONFLICT (job_id) DO NOTHING`,
       [input.letter.jobId, input.letter.business, subject, html, input.letter.replyTo, to],
     );
   }
+  const mark = input.markEmailed ?? completionTick(input.letter.jobId);
+  const clear = input.clearEmailed ?? completionUntick(input.letter.jobId);
+  if (realJob) await mark().catch(() => false);
   if (!completionInWindow(now)) return { status: "queued", to };
   return sendQueued({
     jobId: input.letter.jobId,
+    business: input.letter.business,
     query: input.query,
     mail: input.mail ?? sendIntroFromCompany,
-    markEmailed: input.markEmailed ?? (async () => true),
+    markEmailed: realJob ? (async () => true) : mark,
+    clearEmailed: realJob ? clear : undefined,
     fallback: { subject, html, replyTo: input.letter.replyTo, fromName: brand.name, alias: brand.alias },
   });
 }
 
 async function sendQueued(input: {
   jobId: string;
+  business: Business;
   query: Query;
   mail: (message: CompletionMail) => Promise<{ sent: boolean; messageId: string }>;
   markEmailed: () => Promise<boolean>;
+  clearEmailed?: () => Promise<boolean>;
   fallback: { subject: string; html: string; replyTo: string; fromName: string; alias: string };
 }): Promise<{ status: "sent" | "queued" | "skipped"; to: string }> {
   const claimed = await input.query<Row>(
@@ -115,18 +136,21 @@ async function sendQueued(input: {
   if (!row) return { status: "skipped", to: completionTestInbox };
   const to = row.to_address || completionTestInbox;
   const reply = row.message_id || input.fallback.replyTo;
+  const text = completionPlain(row.html || input.fallback.html);
   const mailed = await input.mail({
     to,
     subject: row.subject || input.fallback.subject,
-    text: completionText(row.html || input.fallback.html),
-    html: row.html || input.fallback.html,
+    text,
+    html: signedCompletionHtml(text, input.business),
     fromName: input.fallback.fromName,
     alias: input.fallback.alias,
     inReplyTo: reply || undefined,
     references: reply || undefined,
   });
   if (!mailed.sent) {
-    await input.query(`UPDATE platform.completion_emails SET status = 'queued' WHERE job_id = $1 AND status = 'sending'`, [input.jobId]);
+    await input.query(`UPDATE platform.completion_emails SET status = 'failed' WHERE job_id = $1 AND status = 'sending'`, [input.jobId]);
+    await input.clearEmailed?.().catch(() => false);
+    console.info(`completion email was not sent; Completion Emailed was cleared for ${input.jobId}`);
     return { status: "queued", to };
   }
   await input.markEmailed();
@@ -149,9 +173,11 @@ export async function flushCompletionEmails(input: {
     const brand = completionBrand(business);
     const result = await sendQueued({
       jobId: row.job_id,
+      business,
       query: input.query,
       mail: input.mail ?? sendIntroFromCompany,
       markEmailed: () => (input.markEmailed ? input.markEmailed(row.job_id) : Promise.resolve(true)),
+      clearEmailed: completionUntick(row.job_id),
       fallback: { subject: row.subject ?? "", html: row.html ?? "", replyTo: row.message_id ?? "", fromName: brand.name, alias: brand.alias },
     });
     if (result.status === "sent") sent += 1;
@@ -168,17 +194,44 @@ export async function openCompletionQuery(): Promise<{ query: Query; branch: str
   return opened;
 }
 
-export function completionTick(jobId: string, fetchImpl: FetchLike = fetch): () => Promise<boolean> {
+function completionBox(jobId: string, ticked: boolean, fetchImpl: FetchLike): () => Promise<boolean> {
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   return async () => {
     if (!secret) return false;
     const response = await fetchImpl(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
       method: "PATCH",
-      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion },
-      body: JSON.stringify({ properties: { "Completion Emailed": { checkbox: true } } }),
+      headers: headers(secret),
+      body: JSON.stringify({ properties: { "Completion Emailed": { checkbox: ticked } } }),
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     });
     return response.ok;
   };
+}
+
+export function completionTick(jobId: string, fetchImpl: FetchLike = fetch): () => Promise<boolean> {
+  return completionBox(jobId, true, fetchImpl);
+}
+
+export function completionUntick(jobId: string, fetchImpl: FetchLike = fetch): () => Promise<boolean> {
+  return completionBox(jobId, false, fetchImpl);
+}
+
+/** yes when Make or this app already ticked the job. unknown when Notion could not be read. */
+export async function completionWasEmailed(jobId: string, fetchImpl: FetchLike = fetch): Promise<"yes" | "no" | "unknown"> {
+  const secret = process.env.NOTION_TOKEN?.trim() ?? "";
+  const id = notionId(jobId);
+  if (!secret || !id) return "unknown";
+  try {
+    const response = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+      headers: headers(secret),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) return "unknown";
+    const json = (await response.json()) as { properties?: Record<string, unknown> };
+    return checked(json.properties?.["Completion Emailed"]) ? "yes" : "no";
+  } catch {
+    return "unknown";
+  }
 }

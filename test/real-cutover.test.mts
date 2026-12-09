@@ -127,6 +127,7 @@ test("a real completion email is tenant-only, and a real property-manager letter
       sent.push(message);
       return { sent: true, messageId: "<x>" };
     },
+    alreadyEmailed: async () => "no",
     letter: { jobId: "job-real", business: "emoro", address: "1 Hopetoun St", names: ["Ada"], vacant: false, replyTo: "", emails: ["ada@example.com"] },
   });
   assert.equal(queued.status, "sent");
