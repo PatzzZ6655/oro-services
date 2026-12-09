@@ -258,6 +258,8 @@ export async function createNativeJob(
     voucherCode: input.voucherCode,
     voucherStatus,
   });
+  // The job page matches Make 8699662. Tenants go on the job only. No Drive folder is created here:
+  // that scenario does not create one, and a later visit uses the existing Job Photos parent without moving it.
   const title = makeJobTitle(input.tenants[0]?.name ?? "", input.address, input.description);
   const properties: Record<string, unknown> = {
     Job: textProp(title),
