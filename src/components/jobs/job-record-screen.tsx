@@ -13,7 +13,7 @@ import { overdueLabel, reminderIsDue } from "@/lib/platform/billing/invoice-remi
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
-import { listPlaceholder } from "@/lib/jobs-app/invoice";
+import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
@@ -282,6 +282,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         pmEmail={job.pmEmail}
         testJob={testInvoice}
         liveInvoice={invoiceLive && !testInvoice}
+        showFinal={jobHasInstalment(invoices.map((invoice) => invoice.invoiceType ?? ""))}
         fresh
         onBack={() => setInvoiceOpen(false)}
         onDone={() => setInvoiceOpen(false)}

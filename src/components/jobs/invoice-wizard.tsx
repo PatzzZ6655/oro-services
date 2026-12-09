@@ -15,7 +15,8 @@ import {
   invoiceNumberToShow,
   invoiceTypeLabel,
   invoiceTypes,
-  nativeInvoiceTypes,
+  nativeInvoiceChoiceLabel,
+  nativeInvoiceTypeList,
   isAmountLayout,
   isNotesMode,
   isQaChoice,
@@ -238,6 +239,7 @@ export function InvoiceWizard({
   testJob = false,
   liveInvoice = false,
   fresh = false,
+  showFinal = false,
   onBack,
   onDone,
   onEmailed,
@@ -250,6 +252,7 @@ export function InvoiceWizard({
   testJob?: boolean;
   liveInvoice?: boolean;
   fresh?: boolean;
+  showFinal?: boolean;
   onBack: () => void;
   onDone: () => void;
   onEmailed?: () => void;
@@ -600,7 +603,7 @@ export function InvoiceWizard({
       {form.step === "type" && !busy ? (
         <div className="flex flex-col gap-3">
           <p className="text-base">What kind of invoice is this?</p>
-          {(native ? nativeInvoiceTypes : invoiceTypes).map((type) => {
+          {(native ? nativeInvoiceTypeList(showFinal) : invoiceTypes).map((type) => {
             const choice = typeChoices.find((item) => item.type === type);
             const off = native && choice ? !choice.available : false;
             return (
@@ -611,7 +614,7 @@ export function InvoiceWizard({
                   onClick={() => { if (!off) patch({ invoiceType: type }); }}
                   className={`min-h-14 rounded-2xl border border-black text-lg font-semibold ${off ? "border-neutral-300 text-neutral-500" : form.invoiceType === type ? "bg-black text-white" : "bg-white text-black"}`}
                 >
-                  {invoiceTypeLabel(type)}
+                  {native ? nativeInvoiceChoiceLabel(type) : invoiceTypeLabel(type)}
                 </button>
                 {off && choice?.note ? <p className="text-base">{choice.note}</p> : null}
               </div>

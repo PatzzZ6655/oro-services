@@ -3,8 +3,22 @@ export const invoiceDraftKey = "oro.jobs.invoice";
 export const invoiceTypes = ["general", "final", "deposit", "stage1", "stage2"] as const;
 export type InvoiceType = (typeof invoiceTypes)[number];
 
-/** Native tax invoices. General is the usual one. Final stays off this screen. */
+/** Native tax invoices. General is the usual one. Final is added only for a balance. */
 export const nativeInvoiceTypes = ["general", "deposit", "stage1", "stage2"] as const;
+
+/** Deposit, Stage 1, or Stage 2 already on the job. A General invoice does not count. */
+export function jobHasInstalment(types: readonly string[]): boolean {
+  return types.some((type) => type === "deposit" || type === "stage1" || type === "stage2");
+}
+
+/** Final (balance) appears only after a deposit or stage invoice. General stays first. */
+export function nativeInvoiceTypeList(hasInstalment: boolean): InvoiceType[] {
+  return hasInstalment ? [...nativeInvoiceTypes, "final"] : [...nativeInvoiceTypes];
+}
+
+export function nativeInvoiceChoiceLabel(type: InvoiceType): string {
+  return type === "final" ? "Final (balance)" : invoiceTypeLabel(type);
+}
 
 export const notesModes = ["remove", "custom", "append", "keep"] as const;
 export type NotesMode = (typeof notesModes)[number];
