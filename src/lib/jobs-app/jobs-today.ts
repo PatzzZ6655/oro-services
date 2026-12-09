@@ -1,5 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { Business, JobsError, JobsResult, TodayJob } from "@/lib/jobs-app/types";
+import { saveTodayDiffs, todayDiffs, type TodayDiff } from "@/lib/jobs-app/today-diff";
 import { listToday } from "@/lib/jobs-app/webhooks";
 import { platformSources } from "@/lib/platform/catalog";
 import { dateEnd, dateStart, plain, rollupText, selectName } from "@/lib/platform/fields";
@@ -125,16 +126,20 @@ export function mergeTodayRows(copyRows: readonly TodayRow[], notionRows: readon
   return [...byId.values()];
 }
 
+/** Six pages of 100. A seventh page is not read; the caller logs that the cap was hit. */
+export const notionTodayPageCap = 6;
+
 /** Jobs whose schedule starts in the last 30 days. Read only. No page is created or updated. */
-export async function notionTodayRows(today: string, fetchImpl: typeof fetch = fetch, env: object = process.env): Promise<TodayRow[]> {
+export async function notionTodayRows(today: string, fetchImpl: typeof fetch = fetch, env: object = process.env): Promise<{ rows: TodayRow[]; capped: boolean }> {
   const secret = (env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
-  if (!secret) return [];
+  if (!secret) return { rows: [], capped: false };
   const start = shiftDay(today, -30);
   const rows: TodayRow[] = [];
+  let capped = false;
   for (const business of ["emoro", "emporo"] as const) {
     const addressName = business === "emoro" ? "Property Address (rollup)" : "Address Rollup";
     let cursor = "";
-    for (let page = 0; page < 6; page += 1) {
+    for (let page = 0; page < notionTodayPageCap; page += 1) {
       const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${platformSources[business].jobs}/query`, {
         method: "POST",
         headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": "2025-09-03" },
@@ -163,9 +168,13 @@ export async function notionTodayRows(today: string, fetchImpl: typeof fetch = f
       }
       cursor = json.has_more === true && typeof json.next_cursor === "string" ? json.next_cursor : "";
       if (!cursor) break;
+      if (page === notionTodayPageCap - 1) {
+        capped = true;
+        console.warn(`Notion today list hit the page cap (${notionTodayPageCap} pages) for ${business}. Some jobs were not read.`);
+      }
     }
   }
-  return rows;
+  return { rows, capped };
 }
 
 /** A Make row is a test job when its title or address starts with test. Phones are not on that payload. */
@@ -188,7 +197,7 @@ const makeDown: JobsError = { ok: false, error: "upstream", message: "The server
 export async function listNativeJobsToday(
   now = new Date(),
   testOnly = true,
-  notion: (today: string) => Promise<TodayRow[]> = (today) => notionTodayRows(today),
+  notion: (today: string) => Promise<{ rows: TodayRow[]; capped: boolean }> = (today) => notionTodayRows(today),
 ): Promise<{ status: number; body: TodayList | JobsError }> {
   const today = melbourneToday(now);
   const opened = await openBillingQuery();
@@ -207,7 +216,8 @@ export async function listNativeJobsToday(
   if (testOnly && refused) return { status: 503, body: { ok: false, error: "upstream", message: "Refusing to read this database." } };
   if (testOnly && !opened) return { status: 503, body: { ok: false, error: "upstream", message: "The test database is not connected." } };
   if (testOnly && copyFailed) return { status: 502, body: { ok: false, error: "upstream", message: "Today's jobs could not be read." } };
-  const live = testOnly ? [] : await notion(today).catch(() => [] as TodayRow[]);
+  const read = testOnly ? { rows: [] as TodayRow[], capped: false } : await notion(today).catch(() => ({ rows: [] as TodayRow[], capped: false }));
+  const live = read.rows;
   if (copyFailed && live.length === 0) {
     return { status: 503, body: { ok: false, error: "upstream", message: refused ? "Refusing to read this database." : "Today's jobs could not be read." } };
   }
@@ -225,11 +235,26 @@ export async function listJobsToday(
     native?: () => Promise<{ status: number; body: { ok: true; date: string; jobs: TodayJob[] } | JobsError }>;
     make?: () => Promise<JobsResult<{ ok: true; date: string; jobs: TodayJob[] }>>;
     includeReal?: boolean;
+    record?: (day: string, diffs: TodayDiff[]) => Promise<void>;
   } = {},
 ): Promise<{ status: number; body: TodayList | JobsError }> {
   const includeReal = load.includeReal === true || realSwitchOn(process.env, "jobsToday");
   if (includeReal) {
-    const native = await (load.native ?? (() => listNativeJobsToday(now, false)))().catch(() => ({ status: 502, body: { ok: false as const, error: "upstream", message: "Today's jobs could not be read." } }));
+    const [native, make] = await Promise.all([
+      (load.native ?? (() => listNativeJobsToday(now, false)))().catch(() => ({ status: 502, body: { ok: false as const, error: "upstream" as const, message: "Today's jobs could not be read." } })),
+      (load.make ?? (() => listToday()))().catch(() => ({ status: 502, body: makeDown })),
+    ]);
+    const nativeJobs = native.body.ok ? native.body.jobs : [];
+    const makeJobs = make.body.ok ? make.body.jobs : [];
+    const day = (native.body.ok ? native.body.date : "") || (make.body.ok ? make.body.date : "") || melbourneToday(now);
+    const diffs = make.body.ok ? todayDiffs(nativeJobs, makeJobs) : [];
+    const fallback = nativeJobs.length === 0 && makeJobs.length > 0;
+    if (fallback) diffs.push({ kind: "fallback", business: "", jobId: "", address: "", nativeValue: native.body.ok ? "empty" : native.body.message, makeValue: String(makeJobs.length) });
+    if (!make.body.ok) diffs.push({ kind: "shadow-failed", business: "", jobId: "", address: "", nativeValue: "", makeValue: make.body.message });
+    await (load.record ?? ((date, rows) => saveTodayDiffs(date, rows)))(day, diffs).catch(() => undefined);
+    if (fallback && make.body.ok) {
+      return { status: 200, body: { ok: true, date: day, jobs: makeJobs, message: "The native list was empty, so today's jobs came from the existing list." } };
+    }
     return native.body.ok ? { status: 200, body: native.body } : { status: native.status, body: native.body };
   }
   const [native, make] = await Promise.all([
