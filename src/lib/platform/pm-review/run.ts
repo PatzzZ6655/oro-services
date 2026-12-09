@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import type { Business } from "@/lib/jobs-app/types";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { emailBodyHtml } from "@/lib/email-signature";
 import { sendIntroFromCompany } from "@/lib/gmail";
 import { postTelegram } from "@/lib/job-status/chase";
 import { checked, emailText, notionId, phoneText, plain, rollupEmail } from "@/lib/platform/fields";
@@ -16,6 +17,7 @@ import {
   lowScoreButton,
   lowScoreReminderDue,
   nativePmReviewAllowed,
+  nativePmReviewEnabled,
   pmReviewBand,
   pmReviewInWindow,
   pmReviewLetter,
@@ -89,7 +91,7 @@ async function deliver(input: {
     to: input.row.to_address || pmReviewTestInbox,
     subject: input.row.subject ?? "",
     text: input.row.body ?? "",
-    html: (input.row.body ?? "").replace(/\n/g, "<br>"),
+    html: emailBodyHtml(input.row.body ?? "", business),
     fromName: brand.name,
     alias: brand.alias,
     inReplyTo: input.row.reply_to || undefined,
@@ -133,8 +135,10 @@ export async function placePmReview(input: {
   alert?: (message: LowAlert) => Promise<boolean>;
 }): Promise<{ status: "refused" | "skipped" | "already" | "queued" | "sent" | "alerted" }> {
   const env = input.env ?? process.env;
-  if (!nativePmReviewAllowed(input.phones, env)) return { status: "refused" };
   const band = pmReviewBand(input.score);
+  const emails = nativePmReviewAllowed(input.phones, env);
+  const lowScore = band === "none" && nativePmReviewEnabled(env);
+  if (!emails && !lowScore) return { status: "refused" };
   if (band === "tenant" && !input.tenantEmail.includes("@")) return { status: "skipped" };
   if (band === "pm" && (input.vacant || !input.pmEmail.includes("@"))) return { status: "skipped" };
   await ensurePmReviewTable(input.query);
@@ -334,7 +338,8 @@ export async function offerPmReview(input: {
   const env = input.env ?? process.env;
   if ((env as { PLATFORM_NATIVE_PM_REVIEW_EMAIL?: string }).PLATFORM_NATIVE_PM_REVIEW_EMAIL !== "1") return { status: "refused" };
   const facts = await loadPmReviewFacts(input.business, input.jobId, input.fetchImpl ?? fetch);
-  if (!facts || !nativePmReviewAllowed(facts.phones, env)) return { status: "refused" };
+  if (!facts) return { status: "refused" };
+  if (pmReviewBand(input.score) !== "none" && !nativePmReviewAllowed(facts.phones, env)) return { status: "refused" };
   const opened = await openPmReviewQuery();
   if ("refused" in opened) return { status: "refused" };
   return placePmReview({

@@ -1,4 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { emailBodyHtml } from "@/lib/email-signature";
 import { introInWindow, introTestInbox } from "@/lib/platform/intro/plan";
 import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
@@ -45,6 +46,16 @@ export function completionHtml(input: { business: Business; address: string; nam
   return `Hi ${completionGreeting(input.names)},<br><br>The works at ${place} are now complete. Thank you very much for your patience and cooperation. If you notice anything or have any questions, just reply to this email.<br><br>Kind regards,<br>${brand}`;
 }
 
+/** The letter as plain text. Make's HTML entities are turned back into characters. */
+export function completionPlain(html: string): string {
+  return completionText(html).replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
+}
+
+/** The letter plus the company logo signature. The words of the letter stay as they are. */
+export function signedCompletionHtml(text: string, business: Business): string {
+  return emailBodyHtml(text, business);
+}
+
 export function completionText(html: string): string {
   return html
     .replace(/<br><br>/g, "\n\n")
@@ -53,6 +64,17 @@ export function completionText(html: string): string {
 }
 
 /** Re: plus the intro subject. An existing Re: is not doubled. */
+/** Jobs finished in the last 3 days that Make would still email. This does not send anything. */
+export function completionCatchUpNote(jobs: readonly { jobId: string; completedAt: string; emailed: boolean; threadId: string }[], now = new Date()): string {
+  const cutoff = now.getTime() - 3 * 24 * 60 * 60 * 1000;
+  const waiting = jobs.filter((job) => {
+    const completed = Date.parse(job.completedAt);
+    return !job.emailed && job.threadId.trim().length > 0 && Number.isFinite(completed) && completed >= cutoff && completed <= now.getTime();
+  });
+  if (waiting.length === 0) return "No completion emails are waiting from the last 3 days. Nothing was sent.";
+  return `Not emailed yet (last 3 days): ${waiting.map((job) => job.jobId).join(", ")}. Nothing was sent.`;
+}
+
 export function completionSubject(address: string, business: Business): string {
   const brand = completionBrand(business).name;
   return `Re: Repair Request At ${address} – ${brand}`;
