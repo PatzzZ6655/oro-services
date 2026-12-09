@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
-import { listTodayDiffs } from "@/lib/jobs-app/today-diff";
+import { diffFailureText, listTodayDiffs } from "@/lib/jobs-app/today-diff";
 import { assertShadowBranch, platformDatabaseDecision } from "@/lib/platform/automations/types";
 
 export const maxDuration = 10;
@@ -11,7 +11,7 @@ function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
 }
 
-/** Read-only log of native and Make today-list differences. Nothing is sent or written. */
+/** Reads the difference log. Creates the empty table if this is the first read. Nothing is sent. */
 export async function GET(request: Request): Promise<Response> {
   await connection();
   const secret = process.env.CRON_SECRET?.trim() ?? "";
@@ -29,7 +29,8 @@ export async function GET(request: Request): Promise<Response> {
     assertShadowBranch(branch);
     const rows = await listTodayDiffs(query, Number.isFinite(days) ? days : 7);
     return json({ ok: true, days: Math.min(31, Math.max(1, Math.floor(days) || 7)), rows });
-  } catch {
+  } catch (error) {
+    console.error(diffFailureText(error));
     return json({ ok: false, message: "The difference log could not be read." }, 503);
   }
 }
