@@ -15,6 +15,8 @@ import {
   invoiceNumberToShow,
   invoiceTypeLabel,
   invoiceTypes,
+  nativeInvoiceChoiceLabel,
+  nativeInvoiceTypeList,
   isAmountLayout,
   isNotesMode,
   isQaChoice,
@@ -237,6 +239,7 @@ export function InvoiceWizard({
   testJob = false,
   liveInvoice = false,
   fresh = false,
+  showFinal = false,
   onBack,
   onDone,
   onEmailed,
@@ -249,6 +252,7 @@ export function InvoiceWizard({
   testJob?: boolean;
   liveInvoice?: boolean;
   fresh?: boolean;
+  showFinal?: boolean;
   onBack: () => void;
   onDone: () => void;
   onEmailed?: () => void;
@@ -476,11 +480,31 @@ export function InvoiceWizard({
           await new Promise((resolve) => setTimeout(resolve, 2000));
           continue;
         }
+        const docId = googleDocId(created.docUrl);
+        let pdfUrl = "";
+        let createdMessage = created.message;
+        if (native && docId) {
+          setBusy("Saving the PDF");
+          const filed = await postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/invoice", {
+            mode: "invoiceRefresh",
+            business,
+            jobId,
+            title: clientName,
+            address,
+            docId,
+            number: created.invoiceNumber || form.invoiceNumber,
+          }).catch(() => null);
+          if (filed) {
+            pdfUrl = quoteFileLink(filed.pdfId ?? "", filed.pdfUrl ?? "");
+            createdMessage = `${created.message} ${filed.message}`.trim();
+          }
+        }
         patch({
           step: "ready",
           docUrl: created.docUrl,
+          pdfUrl,
           notionUrl: created.notionUrl,
-          createdMessage: created.message,
+          createdMessage,
           templateCheck: created.templateCheck,
           isTest: created.isTest,
           invoiceNumber: created.invoiceNumber || form.invoiceNumber,
@@ -579,7 +603,7 @@ export function InvoiceWizard({
       {form.step === "type" && !busy ? (
         <div className="flex flex-col gap-3">
           <p className="text-base">What kind of invoice is this?</p>
-          {invoiceTypes.map((type) => {
+          {(native ? nativeInvoiceTypeList(showFinal) : invoiceTypes).map((type) => {
             const choice = typeChoices.find((item) => item.type === type);
             const off = native && choice ? !choice.available : false;
             return (
@@ -590,7 +614,7 @@ export function InvoiceWizard({
                   onClick={() => { if (!off) patch({ invoiceType: type }); }}
                   className={`min-h-14 rounded-2xl border border-black text-lg font-semibold ${off ? "border-neutral-300 text-neutral-500" : form.invoiceType === type ? "bg-black text-white" : "bg-white text-black"}`}
                 >
-                  {invoiceTypeLabel(type)}
+                  {native ? nativeInvoiceChoiceLabel(type) : invoiceTypeLabel(type)}
                 </button>
                 {off && choice?.note ? <p className="text-base">{choice.note}</p> : null}
               </div>

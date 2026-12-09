@@ -127,7 +127,7 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   assert.equal(screen.includes("sendInvoiceUpdate"), true);
   assert.equal(screen.includes("quoteUpdateTap"), true);
   const invoices = screen.slice(screen.indexOf(">Invoices</h2>"));
-  assert.equal(invoices.includes("New Tax Invoice"), true);
+  assert.equal(invoices.includes(">Tax Invoice<"), true);
   assert.equal(invoices.includes(">Doc</a>"), true);
   assert.equal(invoices.includes("setInvoiceOpen(true)"), true);
   assert.equal(screen.includes("fresh"), true);
