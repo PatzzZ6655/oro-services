@@ -11,6 +11,7 @@ export const realSwitches = {
   pmReview: "PLATFORM_REAL_PM_REVIEW_EMAIL",
   newJob: "PLATFORM_REAL_NEW_JOB",
   vouchers: "PLATFORM_REAL_VOUCHERS",
+  calendar: "PLATFORM_REAL_CALENDAR",
 } as const;
 
 export type RealSwitch = keyof typeof realSwitches;

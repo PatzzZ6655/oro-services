@@ -213,13 +213,13 @@ export function calendarEventAction(input: {
   };
 }
 
-const scheduleCalendars = {
+export const scheduleCalendars = {
   emoro: "c_b4565175fe1c131942f0c08d05f4520023ca4a55886bf25f0a371754ba515ae0@group.calendar.google.com",
   emporo: "c_07c83fe3717a456f6c0bcc881ed4f4583d4ece64faadf992026db9c5df28c10d@group.calendar.google.com",
 } as const;
 
 /** Google Calendar colour ids. 6 is Tangerine. 9 is Blueberry, closest to the Emporo blue. */
-const scheduleColors = { emoro: "6", emporo: "9" } as const;
+export const scheduleColors = { emoro: "6", emporo: "9" } as const;
 
 /** No free origin-to-site travel time is available, so the popup is a fixed 60 minutes. */
 export const scheduleReminderMinutes = "60";

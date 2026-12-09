@@ -1,4 +1,5 @@
 import { shadowVisitPlan } from "@/lib/job-status/keys";
+import { melbourneOffset } from "@/lib/platform/calendar/zone";
 import type { Query } from "@/lib/jobs/queries";
 import { calendarSyncRealJobs, isTestJob } from "@/lib/platform/test-job";
 
@@ -127,7 +128,8 @@ export function claimSearchWindow(start: string, allDay: boolean): { timeMin: st
   if (allDay) {
     const date = start.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-    return { timeMin: `${date}T00:00:00+11:00`, timeMax: `${addCalendarDays(date, 1)}T00:00:00+11:00` };
+    const next = addCalendarDays(date, 1);
+    return { timeMin: `${date}T00:00:00${melbourneOffset(date)}`, timeMax: `${next}T00:00:00${melbourneOffset(next)}` };
   }
   const ms = Date.parse(start);
   if (!Number.isFinite(ms)) return null;

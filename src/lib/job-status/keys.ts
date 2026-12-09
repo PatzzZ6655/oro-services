@@ -1,5 +1,6 @@
 import { calendarViewEnabled } from "@/lib/jobs-app/calendar-feed";
 import { departReminderMinutes } from "@/lib/jobs-app/calendar-phase2";
+import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { planAction } from "@/lib/platform/automations/actions";
 import { addHours, calendarEventAction, scheduleEventBody } from "@/lib/platform/automations/flows";
 import { chaseWindow, melbourneHour } from "@/lib/job-status/chase";
@@ -162,7 +163,7 @@ export function shadowVisitPlan(input: {
   contactPhone?: string;
 }): VisitPlan {
   const allDay = !input.time.trim();
-  const start = allDay ? input.date.trim() : `${input.date.trim()}T${input.time.trim().padStart(5, "0")}:00+11:00`;
+  const start = allDay ? input.date.trim() : melbourneDateTime(input.date, input.time.trim().padStart(5, "0"));
   const end = allDay ? nextCalendarDate(input.date) : addHours(start, 1);
   const description = scheduleEventBody({
     id: input.id,

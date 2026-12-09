@@ -1,4 +1,5 @@
 import { resolveClaim } from "@/lib/platform/calendar/claim";
+import { realSwitchOn } from "@/lib/platform/real-switch";
 import { calendarSyncRealJobs, logSkippedNotTest, passesTestJobGate, skippedNotTest } from "@/lib/platform/test-job";
 
 export const calendarEventsScope = "https://www.googleapis.com/auth/calendar.events";
@@ -31,15 +32,18 @@ export function googleEventResource(payload: Record<string, string>): Record<str
   if (Number.isFinite(depart) && depart > 0 && !overrides.some((item) => item.minutes === depart)) {
     overrides.push({ method: "popup", minutes: depart });
   }
-  return {
+  const resource: Record<string, unknown> = {
     summary: payload.summary,
     location: payload.location,
-    description: payload.description,
     start: allDay ? { date: payload.start } : { dateTime: payload.start, timeZone: "Australia/Melbourne" },
     end: allDay ? { date: payload.end } : { dateTime: payload.end, timeZone: "Australia/Melbourne" },
-    colorId: payload.colorId,
     reminders: { useDefault: false, overrides },
   };
+  if (payload.keepStyle !== "1") {
+    resource.description = payload.description;
+    resource.colorId = payload.colorId;
+  }
+  return resource;
 }
 
 type CalendarEnv = {
@@ -90,7 +94,7 @@ async function accessToken(creds: { clientId: string; clientSecret: string; refr
 export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; CALENDAR_SYNC_REAL_JOBS?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env): Promise<CalendarWrite> {
   const eventId = realCalendarEventId(payload?.event ?? "");
   if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
-  const realJobs = calendarSyncRealJobs(env);
+  const realJobs = calendarSyncRealJobs(env) || realSwitchOn(env, "calendar");
   if (!passesTestJobGate(payload?.phone ?? "", env) && !realJobs) {
     logSkippedNotTest();
     return { action: "skipped", created: false, eventId, reason: skippedNotTest };
