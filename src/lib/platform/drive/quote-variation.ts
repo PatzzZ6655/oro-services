@@ -33,7 +33,14 @@ const templateIds = new Set<string>([
 ]);
 
 export type VariationKind = "variation1" | "variation2" | "fence";
-export type VariationAction = "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2";
+export type VariationAction = "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2" | "next";
+
+/** V1 when that doc id is empty, otherwise V2. Both filled means there is no next variation. */
+export function nextVariationStep(doc1: string, doc2: string): "copy1" | "copy2" | "" {
+  if (!doc1.trim()) return "copy1";
+  if (!doc2.trim()) return "copy2";
+  return "";
+}
 
 export function variationKind(action: VariationAction): VariationKind {
   if (action === "copy2" || action === "export2" || action === "move2") return "variation2";
@@ -326,6 +333,18 @@ export async function runVariation(input: {
   driveToken: string | null;
   notionToken: string;
 }): Promise<VariationResult> {
+  if (input.action === "next") {
+    const loaded = await loadJob(input);
+    if ("ok" in loaded) return loaded;
+    const step = nextVariationStep(loaded.facts.doc1, loaded.facts.doc2);
+    if (!step) return { ok: true, changed: false, status: "", message: "Both variations are already on this quote. Nothing was copied.", http: 200 };
+    const copied = await runVariation({ ...input, action: step });
+    if (!copied.ok || !copied.changed) return copied;
+    const exported = await runVariation({ ...input, action: step === "copy1" ? "export1" : "export2" });
+    const which = step === "copy1" ? "1" : "2";
+    if (!exported.ok) return { ...exported, changed: true, message: `Variation ${which} is in Draft. ${exported.message}` };
+    return { ok: true, changed: true, status: exported.status, message: `Variation ${which} is in Draft and the PDF is in Recently.`, http: 200 };
+  }
   const kind = variationKind(input.action);
   if (kind === "fence" && input.business !== "emoro") {
     return { ok: false, changed: false, status: "", message: "Fence is Emoro only. Nothing was copied.", http: 400 };

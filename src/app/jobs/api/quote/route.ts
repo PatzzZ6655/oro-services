@@ -55,7 +55,7 @@ import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 export const maxDuration = 120;
 
 function variationAction(value: unknown): VariationAction | "" {
-  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2") return value;
+  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "next") return value;
   return "";
 }
 
