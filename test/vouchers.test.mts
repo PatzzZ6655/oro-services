@@ -5,6 +5,7 @@ import { decideNativeVoucher } from "@/lib/jobs-app/voucher";
 import { thankYouVoucherSentence } from "@/lib/jobs-app/sms";
 import { leaveSms } from "@/lib/platform/leave/plan";
 import { nativeVouchersAllowed, nativeVouchersEnabled, voucherNoteText } from "@/lib/platform/vouchers/plan";
+import { notionVoucherBody } from "@/lib/platform/vouchers/run";
 
 const now = new Date("2026-12-09T00:00:00.000Z");
 
@@ -15,6 +16,13 @@ test("the voucher flag is off unless it is exactly 1, and only the test phone is
   assert.equal(nativeVouchersAllowed(["0411111111"], { PLATFORM_NATIVE_VOUCHERS: "1" }), false);
   assert.equal(nativeVouchersAllowed(["0430016655"], { PLATFORM_NATIVE_VOUCHERS: "1" }), true);
   assert.equal(nativeVouchersAllowed(["0430016655"], {}), false);
+  const body = notionVoucherBody({ code: "EMB-787543", business: "emoro", jobId: "42f91037f9ca8100a6aad3485b787543", address: "1 Native St", names: "Sam", phones: "0411111111", issued: "2026-12-09", expiry: "2027-03-09" });
+  const properties = (body.properties ?? {}) as Record<string, { title?: { text: { content: string } }[]; number?: number; select?: { name: string }; date?: { start: string } }>;
+  assert.equal(properties.Code?.title?.[0]?.text.content, "EMB-787543");
+  assert.equal(properties.Value?.number, 60);
+  assert.equal(properties.Status?.select?.name, "Active");
+  assert.equal(properties.Issued?.date?.start, "2026-12-09");
+  assert.equal(properties.Expiry?.date?.start, "2027-03-09");
 });
 
 test("an unknown, used, expired, or void voucher is refused, and a different phone only warns", () => {

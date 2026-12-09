@@ -4,6 +4,16 @@ import { feedbackSecret, readFeedbackToken, signFeedbackToken } from "@/lib/plat
 import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
+/** A real job shows the tap-to-send SMS link. A test phone keeps the test note. */
+export function leaveIsTest(phones: readonly string[]): boolean {
+  return phones.some((phone) => isTestJob(phone));
+}
+
+/** Make creates a voucher only on a finished job, with the box ticked, no voucher yet, and not a rework. */
+export function shouldIssueLeaveVoucher(input: { outcome: "complete" | "return"; includeVoucher: boolean; rework: boolean; hasVoucher: boolean }): boolean {
+  return input.outcome === "complete" && input.includeVoucher && !input.rework && !input.hasVoucher;
+}
+
 /** Off unless the env is exactly 1. Every other job still calls Make. */
 export function nativeLeaveEnabled(env: object = process.env): boolean {
   return (env as { PLATFORM_NATIVE_LEAVE?: string }).PLATFORM_NATIVE_LEAVE === "1";

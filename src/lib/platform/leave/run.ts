@@ -12,7 +12,7 @@ import { productionBranchId, testBranchId } from "@/lib/platform/automations/typ
 import { leavePhotoNote, nativeLeavePhotosAllowed, saveLeavePhotos, type LeavePhotoFile } from "@/lib/platform/drive/leave-photos";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 import { LEAVE_MAX_PHOTOS } from "@/lib/jobs-app/photos";
-import { recordIssuedVoucher } from "@/lib/platform/vouchers/run";
+import { jobHasVoucher, recordIssuedVoucher } from "@/lib/platform/vouchers/run";
 import { isBusiness } from "@/lib/jobs-app/types";
 import {
   jobCompleteOutcome,
@@ -21,8 +21,10 @@ import {
   leaveIssueComment,
   leaveOneLine,
   leaveReviewLink,
+  leaveIsTest,
   leaveSms,
   leaveSummary,
+  shouldIssueLeaveVoucher,
   leaveVoucherCode,
   leaveVoucherExpiryText,
   melbourneLeaveDate,
@@ -58,6 +60,8 @@ export type LeaveFacts = {
   replyTo?: string;
   people: { name: string; phone: string; role: string }[];
   openVisit: { id: string; number: number; photos: string } | null;
+  rework?: boolean;
+  hasVoucher?: boolean;
 };
 
 async function readLeavePhotos(form: FormData): Promise<LeavePhotoFile[]> {
@@ -174,6 +178,7 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
     address: rollupTitle(job.properties[addressName[business]]),
     vacant: Boolean(job.properties["Vacant Collect Keys"] && typeof job.properties["Vacant Collect Keys"] === "object" && (job.properties["Vacant Collect Keys"] as { checkbox?: unknown }).checkbox === true),
     replyTo,
+    rework: Boolean(job.properties.Rework && typeof job.properties.Rework === "object" && (job.properties.Rework as { checkbox?: unknown }).checkbox === true),
     people: rows.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
       const props = (item as { properties?: Record<string, unknown> }).properties ?? {};
@@ -209,6 +214,7 @@ export async function runNativeLeave(input: {
   patchVisit: (visitId: string, properties: Record<string, unknown>) => Promise<boolean>;
   patchJob: (properties: Record<string, unknown>) => Promise<boolean>;
   comment: (text: string) => Promise<boolean>;
+  queueCompletion?: () => Promise<boolean>;
   photos?: readonly LeavePhotoFile[];
   savePhotos?: (input: {
     visit: number;
@@ -255,7 +261,6 @@ export async function runNativeLeave(input: {
     const patchedJob = await input.patchJob({
       Status: { select: { name: jobFinishStatus } },
       "Completed At": { date: { start: stamp } },
-      "Completion Emailed": { checkbox: true },
     });
     if (!patchedJob) return fail(502, "upstream", "The job could not be updated. Nothing was sent.");
   }
@@ -266,12 +271,18 @@ export async function runNativeLeave(input: {
   const brand = leaveBrand(input.business);
   const person = input.facts.people[0];
   const reviewOn = input.outcome === "complete" && input.includeReview === true;
-  const voucherOn = input.outcome === "complete" && input.includeVoucher === true;
+  const voucherOn = shouldIssueLeaveVoucher({
+    outcome: input.outcome,
+    includeVoucher: input.includeVoucher === true,
+    rework: input.facts.rework === true,
+    hasVoucher: input.facts.hasVoucher === true,
+  });
   const reviewLink = reviewOn ? leaveReviewLink({ business: input.business, jobId: input.jobId, address: input.facts.address }, input.env) : "";
   const voucherCode = voucherOn ? leaveVoucherCode(input.business, input.jobId) : "";
   const voucherExpiry = voucherCode ? leaveVoucherExpiryText(now) : "";
   const voucher = voucherCode ? thankYouVoucherSentence(voucherCode, voucherExpiry) : "";
   if (voucherCode) {
+    const realJob = !leaveIsTest(input.phones);
     await recordIssuedVoucher({
       code: voucherCode,
       jobId: input.jobId,
@@ -280,6 +291,8 @@ export async function runNativeLeave(input: {
       address: input.facts.address,
       now,
       env: input.env,
+      recordCopy: realJob,
+      names: input.facts.people.map((person) => person.name).filter(Boolean).join(", "),
     }).catch(() => undefined);
   }
   let folderUrl = visit.photos;
@@ -319,8 +332,12 @@ export async function runNativeLeave(input: {
     voucherCode,
     voucherExpiry,
     leftAt: stamp,
-    testLeave: true,
+    testLeave: leaveIsTest(input.phones),
   };
+  if (input.outcome === "complete" && input.queueCompletion) {
+    const emailed = await input.queueCompletion().catch(() => false);
+    if (emailed) await input.patchJob({ "Completion Emailed": { checkbox: true } });
+  }
   await input.query(`UPDATE platform.leaves SET result_text = $2 WHERE visit_id = $1`, [visit.id, JSON.stringify(body)]);
   return { status: 200, body };
 }
@@ -376,8 +393,29 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       });
       return saved.links.length > 0 ? { folderUrl: saved.folderUrl, links: saved.links } : null;
     },
-    facts,
+    facts: { ...facts, hasVoucher: facts.hasVoucher === true || await jobHasVoucher(business, jobId, call) },
     query: opened.query,
+    queueCompletion: async () => {
+      const { nativeCompletionAllowed } = await import("@/lib/platform/completion/plan");
+      if (!nativeCompletionAllowed(phones)) return false;
+      const { openCompletionQuery, queueCompletionEmail } = await import("@/lib/platform/completion/run");
+      const database = await openCompletionQuery().catch(() => null);
+      if (!database || "refused" in database) return false;
+      const queued = await queueCompletionEmail({
+        phones,
+        letter: {
+          jobId: notionId(jobId),
+          business,
+          address: facts.address,
+          names: facts.people.map((person) => person.name),
+          vacant: facts.vacant === true,
+          replyTo: facts.replyTo ?? "",
+        },
+        query: database.query,
+        markEmailed: async () => true,
+      }).catch(() => null);
+      return queued?.status === "queued" || queued?.status === "sent";
+    },
     patchVisit: async (visitId, properties) => {
       const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
         method: "PATCH",
@@ -408,28 +446,5 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       });
       return response.ok;
     },
-  }).then(async (result) => {
-    if (result.body.ok && result.body.outcome === "complete") {
-      const { nativeCompletionEnabled } = await import("@/lib/platform/completion/plan");
-      if (!nativeCompletionEnabled()) return result;
-      const { openCompletionQuery, queueCompletionEmail } = await import("@/lib/platform/completion/run");
-      const database = await openCompletionQuery().catch(() => null);
-      if (database && !("refused" in database)) {
-        await queueCompletionEmail({
-          phones,
-          letter: {
-            jobId: notionId(jobId),
-            business,
-            address: facts.address,
-            names: facts.people.map((person) => person.name),
-            vacant: facts.vacant === true,
-            replyTo: facts.replyTo ?? "",
-          },
-          query: database.query,
-          markEmailed: async () => true,
-        }).catch(() => undefined);
-      }
-    }
-    return result;
   });
 }
