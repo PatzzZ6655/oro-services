@@ -94,6 +94,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteDecision, setQuoteDecision] = useState(false);
+  const [quoteVariation, setQuoteVariation] = useState(false);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
   const invoiceWasOpen = useRef(false);
@@ -113,7 +114,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       setInvoiceLive(listed.live === true);
       return listed.invoices ?? [];
     }).catch(() => [] as ListedInvoice[]);
-    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean; decision?: boolean }>("/jobs/api/quote", {
+    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean; decision?: boolean; variation?: boolean }>("/jobs/api/quote", {
       mode: "quoteList",
       business,
       jobId: id,
@@ -128,6 +129,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         setQuotes(quoteList.quotes ?? []);
         setDriveConnected(quoteList.driveConnected === true);
         setQuoteDecision(quoteList.decision === true);
+        setQuoteVariation(quoteList.variation === true);
       }
       setQuotesLoaded(true);
     });
@@ -336,6 +338,33 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     }
   }
 
+  async function varyQuote(quote: ListedQuote, action: "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2") {
+    setBusy("Filing");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string; changed: boolean; status?: string }>("/jobs/api/quote", {
+        mode: "quoteVariation",
+        action,
+        business,
+        jobId: id,
+        pageId: quote.pageId,
+        title: loaded.title,
+        address: loaded.address,
+        phones: loaded.contacts.map((contact) => contact.phone),
+      });
+      setNote(result.message);
+      if (result.changed && result.status) {
+        setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status ?? item.status } : item));
+        const next = await load();
+        if (next) setJob(next);
+      }
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The variation was not filed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   function sendInvoiceUpdate(invoice: ListedInvoice) {
     if (!quoteUpdateShouldSend(invoice.docId, invoiceUpdateLock.current)) return;
     void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string; docUrl?: string }>("/jobs/api/invoice", {
@@ -398,6 +427,17 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {quote.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton> : null}
+              {quoteVariation && quote.source === "formal" ? (
+                <div className="flex flex-col gap-2">
+                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "copy1")}>Variation 1</JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "copy2")}>Variation 2</JobsButton>
+                  {business === "emoro" ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "fence")}>Fence</JobsButton> : null}
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "export1")}>Variation 1 PDF</JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "export2")}>Variation 2 PDF</JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "move1")}>File variation 1</JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "move2")}>File variation 2</JobsButton>
+                </div>
+              ) : null}
               {quoteDecision && quote.source === "formal" ? (
                 <div className="flex flex-col gap-2">
                   <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void decideQuote(quote, "approve")}>Approve quote</JobsButton>

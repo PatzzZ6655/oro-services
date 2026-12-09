@@ -34,6 +34,7 @@ import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { quoteDecisionEnabled, runQuoteDecision, type QuoteDecision } from "@/lib/platform/drive/quote-decision";
+import { runVariation, variationEnabled, type VariationAction } from "@/lib/platform/drive/quote-variation";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
@@ -52,6 +53,11 @@ import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
 export const maxDuration = 120;
+
+function variationAction(value: unknown): VariationAction | "" {
+  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2") return value;
+  return "";
+}
 
 function sections(value: unknown): QuoteSections {
   const row = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -219,6 +225,26 @@ export async function POST(request: Request) {
       notionToken: process.env.NOTION_TOKEN?.trim() ?? "",
     });
     return jobsJson({ ok: result.ok, mode: "quoteDecision", changed: result.changed, status: result.status, message: result.message, sent: false }, result.http);
+  }
+
+  if (input.mode === "quoteVariation") {
+    if (!variationEnabled()) {
+      return jobsJson({ ok: false, error: "disabled", message: "Variation is off. Nothing was copied.", changed: false, sent: false }, 403);
+    }
+    const action = variationAction(input.action);
+    const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
+    if (!action || !pageId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a variation.", changed: false, sent: false }, 400);
+    const driveToken = await driveFullAccessToken().catch(() => null);
+    const result = await runVariation({
+      action,
+      business,
+      jobId,
+      pageId,
+      fetchImpl: fetch,
+      driveToken,
+      notionToken: process.env.NOTION_TOKEN?.trim() ?? "",
+    });
+    return jobsJson({ ok: result.ok, mode: "quoteVariation", changed: result.changed, status: result.status, message: result.message, sent: false }, result.http);
   }
 
   if (input.mode === "quotePmSearch" || input.mode === "quoteApproval") {
@@ -483,9 +509,10 @@ export async function POST(request: Request) {
         sent: false,
         driveConnected: await driveIsConnected().catch(() => false),
         decision: quoteDecisionEnabled() && isJobsTodayTest({ title, address, phones }),
+        variation: variationEnabled() && isJobsTodayTest({ title, address, phones }),
       });
     } catch {
-      return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false, driveConnected: await driveIsConnected().catch(() => false), decision: false });
+      return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false, driveConnected: await driveIsConnected().catch(() => false), decision: false, variation: false });
     }
   }
 
