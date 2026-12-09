@@ -471,7 +471,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <h2 className="text-lg font-semibold">Invoices</h2>
           {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
           {listPlaceholder(invoicesLoaded, invoices.length) === "empty" ? <p className="text-sm">No invoice yet.</p> : null}
-          <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>New Tax Invoice</JobsButton>
+          <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>Tax Invoice</JobsButton>
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>

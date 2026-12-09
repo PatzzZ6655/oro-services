@@ -3,6 +3,9 @@ export const invoiceDraftKey = "oro.jobs.invoice";
 export const invoiceTypes = ["general", "final", "deposit", "stage1", "stage2"] as const;
 export type InvoiceType = (typeof invoiceTypes)[number];
 
+/** Native tax invoices. General is the usual one. Final stays off this screen. */
+export const nativeInvoiceTypes = ["general", "deposit", "stage1", "stage2"] as const;
+
 export const notesModes = ["remove", "custom", "append", "keep"] as const;
 export type NotesMode = (typeof notesModes)[number];
 
