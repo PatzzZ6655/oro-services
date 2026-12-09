@@ -11,6 +11,7 @@ import {
   variationExportProperties,
   variationFileName,
   variationMoveProperties,
+  nextVariationStep,
   variationPdfName,
   variationTemplate,
   variationTokens,
@@ -18,6 +19,12 @@ import {
 
 const jobId = "42f91037-f9ca-8100-a6aa-d3485b787543";
 const quoteId = "42f91037-f9ca-8111-b6aa-d3485b787543";
+
+test("the next variation is V1 until that doc exists, then V2", () => {
+  assert.equal(nextVariationStep("", ""), "copy1");
+  assert.equal(nextVariationStep("doc-v1", ""), "copy2");
+  assert.equal(nextVariationStep("doc-v1", "doc-v2"), "");
+});
 
 test("variation stays off unless the flag is exactly 1", () => {
   assert.equal(variationEnabled({}), false);

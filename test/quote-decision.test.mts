@@ -5,6 +5,7 @@ import {
   jobPageFacts,
   quoteDecisionEnabled,
   quoteDecisionFolder,
+  quoteDecisionMark,
   quoteDecisionProperties,
   quoteDecisionTestJob,
   quotePageFacts,
@@ -17,6 +18,13 @@ const jobId = "42f91037-f9ca-8100-a6aa-d3485b787543";
 const quoteId = "42f91037-f9ca-8111-b6aa-d3485b787543";
 const pdfId = "1pdfQuoteFileId0000000000001";
 const recent = "12zY7D4gfCerHOrEMzmdSSHBbEQz43eHt";
+
+test("the accepted or rejected mark follows the quote status", () => {
+  assert.equal(quoteDecisionMark(""), "");
+  assert.equal(quoteDecisionMark("Quote Pending Approve"), "");
+  assert.equal(quoteDecisionMark("Quote Approved_Webhook"), "approve");
+  assert.equal(quoteDecisionMark("Quote Rejected_Webhook"), "reject");
+});
 
 test("quote approve stays off unless the flag is exactly 1", () => {
   assert.equal(quoteDecisionEnabled({}), false);

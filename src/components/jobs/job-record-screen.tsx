@@ -15,6 +15,7 @@ import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
 import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
@@ -338,7 +339,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     }
   }
 
-  async function varyQuote(quote: ListedQuote, action: "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2") {
+  async function varyQuote(quote: ListedQuote, action: "next" | "fence") {
     setBusy("Filing");
     setError("");
     try {
@@ -429,20 +430,27 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton> : null}
               {quoteVariation && quote.source === "formal" ? (
                 <div className="flex flex-col gap-2">
-                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "copy1")}>Variation 1</JobsButton>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "copy2")}>Variation 2</JobsButton>
+                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "next")}>Variation</JobsButton>
                   {business === "emoro" ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "fence")}>Fence</JobsButton> : null}
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "export1")}>Variation 1 PDF</JobsButton>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "export2")}>Variation 2 PDF</JobsButton>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "move1")}>File variation 1</JobsButton>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "move2")}>File variation 2</JobsButton>
                 </div>
               ) : null}
               {quoteDecision && quote.source === "formal" ? (
-                <div className="flex flex-col gap-2">
-                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void decideQuote(quote, "approve")}>Approve quote</JobsButton>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void decideQuote(quote, "reject")}>Reject quote</JobsButton>
-                </div>
+                <label className="flex flex-col gap-1 text-base">
+                  Accepted / Rejected
+                  <select
+                    value={quoteDecisionMark(quote.status)}
+                    disabled={Boolean(busy)}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value === "approve" || value === "reject") void decideQuote(quote, value);
+                    }}
+                    className={fieldClass}
+                  >
+                    <option value="">Not marked</option>
+                    <option value="approve">Accepted</option>
+                    <option value="reject">Rejected</option>
+                  </select>
+                </label>
               ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
