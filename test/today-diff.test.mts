@@ -64,6 +64,31 @@ test("the real today list stays native, records the shadow, and falls back when 
   assert.equal(down.status, 503);
   assert.equal(recorded.at(-1)?.some((item) => item.kind === "shadow-failed"), true);
   assert.equal(recorded.at(-1)?.some((item) => item.kind === "only-native"), false);
+
+  const partial = await listJobsToday(new Date("2026-12-09T00:00:00+11:00"), {
+    includeReal: true,
+    record,
+    native: async () => ({ status: 200, body: { ok: true, date: "2026-12-09", jobs: [job({ jobId: "kept", address: "1 Hopetoun St" })] } }),
+    make: async () => ({
+      status: 200,
+      body: {
+        ok: true,
+        date: "2026-12-09",
+        jobs: [
+          job({ jobId: "kept", address: "1 Hopetoun St" }),
+          job({ jobId: "make-real", address: "Unit 4/69 Normanby Rd" }),
+          job({ jobId: "same-door", address: "1 Hopetoun St" }),
+          job({ jobId: "make-test", title: "Test_ leftover", address: "99 Test St" }),
+        ],
+      },
+    }),
+  });
+  assert.equal(partial.body.ok, true);
+  if (!partial.body.ok) return;
+  assert.deepEqual(partial.body.jobs.map((item) => item.jobId), ["kept", "make-real"]);
+  assert.equal(partial.body.jobs.find((item) => item.jobId === "make-real")?.source, "make");
+  assert.equal(partial.body.jobs.some((item) => item.jobId === "make-test" || item.jobId === "same-door"), false);
+  assert.equal(recorded.at(-1)?.some((item) => item.kind === "only-make" && item.jobId === "make-real"), true);
 });
 
 test("hitting the Notion page cap is logged and the diff route only reads", async () => {
@@ -85,14 +110,18 @@ test("hitting the Notion page cap is logged and the diff route only reads", asyn
   } finally {
     console.warn = original;
   }
+  const texts: string[] = [];
   const rows = await listTodayDiffs((async (text: string) => {
-    assert.equal(text.startsWith("SELECT"), true);
-    assert.equal(/insert|update|delete/i.test(text), false);
+    texts.push(text);
+    if (text.startsWith("CREATE")) return [];
     return [{ day: "2026-12-09", kind: "status", business: "emoro", job_id: "job", address: "1 Hopetoun St", native_value: "In Progress", make_value: "Scheduled", at: "2026-12-09T01:00:00.000Z" }];
   }) as Query, 7);
+  assert.match(texts[0] ?? "", /CREATE TABLE IF NOT EXISTS platform\.today_diffs/);
+  assert.match(texts[1] ?? "", /^SELECT/);
   assert.equal(rows[0]?.kind, "status");
   const route = readFileSync(new URL("../src/app/api/platform/today-diff/route.ts", import.meta.url), "utf8");
   assert.match(route, /Bearer/);
+  assert.match(route, /console\.error/);
   assert.equal(/gmail|telegram|sms|make\.com/i.test(route), false);
   assert.equal(route.includes("INSERT"), false);
 });

@@ -182,6 +182,19 @@ export function makeJobIsTest(job: TodayJob): boolean {
   return isJobsTodayTest({ title: job.title, address: job.address, phones: [] });
 }
 
+/** Real Make jobs the native list does not already have, by id or by the same address. Test jobs are left out. */
+export function addMissingMakeJobs(nativeJobs: readonly TodayJob[], makeJobs: readonly TodayJob[]): TodayJob[] {
+  const ids = new Set(nativeJobs.map((job) => `${job.business}:${sameJob(job.jobId)}`));
+  const addresses = new Set(nativeJobs.map((job) => `${job.business}:${job.address.trim().toLowerCase()}`).filter((item) => !item.endsWith(":")));
+  const extra = makeJobs.filter((job) => {
+    if (makeJobIsTest(job)) return false;
+    if (ids.has(`${job.business}:${sameJob(job.jobId)}`)) return false;
+    const address = `${job.business}:${job.address.trim().toLowerCase()}`;
+    return !addresses.has(address);
+  }).map((job) => ({ ...job, source: "make" as const }));
+  return orderTodayJobs([...nativeJobs, ...extra]);
+}
+
 /** Real jobs from Make, test jobs from the copy database. Matching ids and test-titled Make rows are dropped. */
 export function combineTodayLists(makeJobs: readonly TodayJob[], nativeJobs: readonly TodayJob[]): TodayJob[] {
   const nativeKeys = new Set(nativeJobs.map((job) => `${job.business}:${job.jobId}`));
@@ -253,9 +266,12 @@ export async function listJobsToday(
     if (!make.body.ok) diffs.push({ kind: "shadow-failed", business: "", jobId: "", address: "", nativeValue: "", makeValue: make.body.message });
     await (load.record ?? ((date, rows) => saveTodayDiffs(date, rows)))(day, diffs).catch(() => undefined);
     if (fallback && make.body.ok) {
-      return { status: 200, body: { ok: true, date: day, jobs: makeJobs, message: "The native list was empty, so today's jobs came from the existing list." } };
+      return { status: 200, body: { ok: true, date: day, jobs: makeJobs.map((job) => ({ ...job, source: "make" as const })), message: "The native list was empty, so today's jobs came from the existing list." } };
     }
-    return native.body.ok ? { status: 200, body: native.body } : { status: native.status, body: native.body };
+    if (native.body.ok) {
+      return { status: 200, body: { ...native.body, jobs: addMissingMakeJobs(nativeJobs, makeJobs) } };
+    }
+    return { status: native.status, body: native.body };
   }
   const [native, make] = await Promise.all([
     (load.native ?? (() => listNativeJobsToday(now)))().catch(() => ({ status: 502, body: { ok: false as const, error: "upstream", message: "Today's jobs could not be read." } })),

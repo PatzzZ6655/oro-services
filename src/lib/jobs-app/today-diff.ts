@@ -91,8 +91,13 @@ export async function saveTodayDiffs(day: string, diffs: readonly TodayDiff[], q
   }
 }
 
-/** Read-only. The last few Melbourne days, newest first. */
+export function diffFailureText(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : "The difference log could not be read.";
+}
+
+/** Creates the log table when it is missing, then reads. The last few Melbourne days, newest first. */
 export async function listTodayDiffs(query: Query, days: number): Promise<TodayDiffRow[]> {
+  await query(ensureSql);
   const span = Math.min(31, Math.max(1, Math.floor(days) || 7));
   const rows = await query<{ day: string | Date; kind: string; business: string; job_id: string; address: string; native_value: string; make_value: string; at: string | Date }>(
     `SELECT day::text AS day, kind, business, job_id, address, native_value, make_value, at

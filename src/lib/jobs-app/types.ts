@@ -17,6 +17,8 @@ export type TodayJob = {
   address: string;
   status: string;
   scheduled: string;
+  /** Set when this row was added from Make because the native list did not have it. */
+  source?: "native" | "make";
 };
 
 export type Contact = {
