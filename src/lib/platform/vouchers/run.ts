@@ -67,34 +67,118 @@ function testPhone(phones: readonly string[]): string {
   return phones.map((phone) => normalizePhone(phone)).find((phone) => phone && isTestJob(phone)) ?? "";
 }
 
-/** Records the Leave voucher. Does nothing when the flag is off or the phone is not the test mobile. */
+export const voucherDatabaseId = "41e91037-f9ca-8187-aecb-e1fb149c2e1c";
+
+export function notionVoucherBody(input: { code: string; business: Business; jobId: string; address: string; names: string; phones: string; issued: string; expiry: string }): Record<string, unknown> {
+  const jobId = input.jobId.replace(/-/g, "");
+  return {
+    parent: { database_id: voucherDatabaseId },
+    properties: {
+      Code: { title: [{ text: { content: input.code } }] },
+      Business: { select: { name: input.business === "emporo" ? "Emporo" : "Emoro" } },
+      "Job URL": { url: `https://www.notion.so/${jobId}` },
+      "Job ID": { rich_text: [{ text: { content: input.jobId } }] },
+      ...(input.business === "emoro" ? { "Job (Emoro)": { relation: [{ id: input.jobId }] } } : {}),
+      Address: { rich_text: [{ text: { content: input.address } }] },
+      "Tenant names": { rich_text: [{ text: { content: input.names } }] },
+      "Tenant phones": { rich_text: [{ text: { content: input.phones } }] },
+      Value: { number: 60 },
+      Issued: { date: { start: input.issued } },
+      Expiry: { date: { start: input.expiry } },
+      Status: { select: { name: "Active" } },
+    },
+  };
+}
+
+export function voucherIsoDay(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+/** True when this job already has a voucher row. A failed read counts as existing so a second row is not created. */
+export async function jobHasVoucher(business: Business, jobId: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const headers = notionHeaders();
+  if (!headers) return true;
+  const filter = business === "emoro"
+    ? { property: "Job (Emoro)", relation: { contains: jobId.replace(/-/g, "") } }
+    : { property: "Job ID", rich_text: { equals: jobId } };
+  const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${voucherDatabaseId}/query`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ page_size: 1, filter }),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) return true;
+  const json = (await response.json().catch(() => null)) as { results?: unknown[] } | null;
+  return (json?.results?.length ?? 0) > 0;
+}
+
+export async function createNotionVoucher(input: { code: string; business: Business; jobId: string; address: string; names: string; phones: string; now?: Date; fetchImpl?: typeof fetch }): Promise<boolean> {
+  const headers = notionHeaders();
+  if (!headers) return false;
+  const now = input.now ?? new Date();
+  const response = await (input.fetchImpl ?? fetch)("https://api.notion.com/v1/pages", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(notionVoucherBody({
+      code: input.code,
+      business: input.business,
+      jobId: input.jobId,
+      address: input.address,
+      names: input.names,
+      phones: input.phones,
+      issued: voucherIsoDay(now),
+      expiry: voucherIsoDay(voucherExpiresAt(now)),
+    })),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  return Boolean(response?.ok);
+}
+
+/** Records the Leave voucher. A real leave writes the copy even when the voucher flag is off, and also writes Notion. */
 export async function recordIssuedVoucher(input: {
   code: string;
   jobId: string;
   business: Business;
   phones: readonly string[];
   address: string;
+  names?: string;
   now?: Date;
   env?: object;
+  recordCopy?: boolean;
+  fetchImpl?: typeof fetch;
 }): Promise<{ saved: boolean }> {
   const code = cleanVoucherCode(input.code);
-  if (!code || !nativeVouchersAllowed(input.phones, input.env)) return { saved: false };
+  const realLeave = input.recordCopy === true;
+  if (!code || (!realLeave && !nativeVouchersAllowed(input.phones, input.env))) return { saved: false };
   const opened = await openVoucherQuery();
-  if ("refused" in opened) return { saved: false };
   const now = input.now ?? new Date();
   const expires = voucherExpiresAt(now);
-  const phone = testPhone(input.phones);
-  const inserted = await opened.query<{ code: string }>(
-    `INSERT INTO platform.vouchers (code, job_id, business, phone, address, amount, issued_at, expires_at, status, notes)
-     VALUES ($1, $2, $3, $4, $5, 60, $6, $7, 'issued', '')
-     ON CONFLICT (code) DO NOTHING
-     RETURNING code`,
-    [code, input.jobId, input.business, phone, input.address.slice(0, 300), now.toISOString(), expires.toISOString()],
-  );
-  if (inserted[0]) {
-    await noteJob(input.jobId, voucherNoteText({ code, amount: 60, expiresAt: expires, status: "issued" }));
+  let saved = false;
+  if (!("refused" in opened)) {
+    const phone = testPhone(input.phones) || input.phones.find((phone) => phone.trim()) || "";
+    const inserted = await opened.query<{ code: string }>(
+      `INSERT INTO platform.vouchers (code, job_id, business, phone, address, amount, issued_at, expires_at, status, notes)
+       VALUES ($1, $2, $3, $4, $5, 60, $6, $7, 'issued', '')
+       ON CONFLICT (code) DO NOTHING
+       RETURNING code`,
+      [code, input.jobId, input.business, phone, input.address.slice(0, 300), now.toISOString(), expires.toISOString()],
+    );
+    saved = Boolean(inserted[0]);
+    if (saved) await noteJob(input.jobId, voucherNoteText({ code, amount: 60, expiresAt: expires, status: "issued" }), input.fetchImpl);
   }
-  return { saved: Boolean(inserted[0]) };
+  if (realLeave) {
+    await createNotionVoucher({
+      code,
+      business: input.business,
+      jobId: input.jobId,
+      address: input.address,
+      names: input.names ?? "",
+      phones: input.phones.filter((phone) => phone.trim()).join(", "),
+      now,
+      fetchImpl: input.fetchImpl,
+    });
+  }
+  return { saved };
 }
 
 export async function listVouchers(): Promise<{ rows: VoucherRow[]; note: string }> {

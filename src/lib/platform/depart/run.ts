@@ -7,6 +7,8 @@ import { notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { createLeavePhotoFolder, findLeavePhotoFolder, leavePhotoFolderName, leavePhotoFolderUrl, leavePhotoRoot } from "@/lib/platform/drive/leave-photos";
+import { driveFullAccessToken } from "@/lib/platform/drive/token";
 import {
   departBrand,
   departContacts,
@@ -265,6 +267,8 @@ export async function runNativeDepart(input: {
   query: Query;
   writeVisit: (properties: Record<string, unknown>) => Promise<string | null>;
   patchJob: (properties: Record<string, unknown>) => Promise<boolean>;
+  patchVisit?: (visitId: string, properties: Record<string, unknown>) => Promise<boolean>;
+  ensurePhotoFolder?: () => Promise<string>;
 }): Promise<JobsResult<DepartResult>> {
   if (!nativeDepartAllowed(input.phones, input.env)) return fail(403, "Native Depart is only for a TEST job, and only when it is switched on.");
   const now = input.now ?? new Date();
@@ -305,6 +309,10 @@ export async function runNativeDepart(input: {
   if (!createdId) {
     await releaseDeparture(input.query, notionId(input.jobId));
     return fail(502, "The visit could not be saved. Nothing was sent.");
+  }
+  if (visit === 1 && input.ensurePhotoFolder && input.patchVisit) {
+    const folderUrl = await input.ensurePhotoFolder().catch(() => "");
+    if (folderUrl) await input.patchVisit(createdId, { Photos: { url: folderUrl } });
   }
   const jobProperties: Record<string, unknown> = { "Departed At": { date: { start: stamp } } };
   if (nextStatus) jobProperties.Status = { select: { name: nextStatus } };
@@ -370,6 +378,25 @@ export async function nativeDepartResult(business: Business, jobId: string, kind
         signal: AbortSignal.timeout(20_000),
       });
       return response.ok;
+    },
+    patchVisit: async (visitId, properties) => {
+      const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
+        method: "PATCH",
+        headers: headers(secret),
+        body: JSON.stringify({ properties }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return response.ok;
+    },
+    ensurePhotoFolder: async () => {
+      const token = await driveFullAccessToken(call).catch(() => null);
+      if (!token) return "";
+      const parentId = leavePhotoRoot[business];
+      const name = leavePhotoFolderName(jobId, facts.title);
+      const existing = await findLeavePhotoFolder({ token, parentId, name, fetchImpl: call });
+      const folderId = existing || await createLeavePhotoFolder({ token, parentId, name, fetchImpl: call });
+      return folderId ? leavePhotoFolderUrl(folderId) : "";
     },
   });
 }

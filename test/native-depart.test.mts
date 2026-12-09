@@ -182,6 +182,29 @@ test("a quoting job asks on a later visit, and repair moves it to In Progress", 
   assert.equal("Status" in (kept[0] ?? {}), false);
 });
 
+test("the first visit creates the photo folder and stores its link", async () => {
+  const visits: Record<string, unknown>[] = [];
+  const result = await runNativeDepart({
+    business: "emoro",
+    jobId: "42f91037-f9ca-8100-a6aa-d3485b787543",
+    phones: ["0411111111"],
+    env: { PLATFORM_NATIVE_DEPART: "1", PLATFORM_REAL_DEPART: "1" },
+    kind: "repair",
+    facts: facts("New Work Order"),
+    now,
+    query: memoryQuery(),
+    writeVisit: async () => "visit-1",
+    patchJob: async () => true,
+    patchVisit: async (_id, properties) => {
+      visits.push(properties);
+      return true;
+    },
+    ensurePhotoFolder: async () => "https://drive.google.com/drive/folders/folder-1",
+  });
+  assert.equal(result.body.ok && result.body.visit, "1");
+  assert.deepEqual(visits[0]?.Photos, { url: "https://drive.google.com/drive/folders/folder-1" });
+});
+
 test("a second press inside two minutes does not create another visit", async () => {
   let writes = 0;
   const query = memoryQuery();

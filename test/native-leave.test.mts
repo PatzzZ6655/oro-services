@@ -120,9 +120,59 @@ test("a complete TEST leave marks the visit and the job, and does not email", as
   assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Job complete" } });
   assert.deepEqual(jobs[0]?.Status, { select: { name: jobFinishStatus } });
-  assert.deepEqual(jobs[0]?.["Completion Emailed"], { checkbox: true });
+  assert.equal(jobs[0]?.["Completion Emailed"], undefined);
   assert.match(comments[0] ?? "", /Issues found on visit 1/);
   assert.equal(leaveSummary({ visit: 1, outcome: "complete", checklist: "Locked", issues: "Damp ceiling" }).includes("Job complete."), true);
+});
+
+test("a real leave shows the SMS link and ticks completion only after the email is queued", async () => {
+  const jobs: Record<string, unknown>[] = [];
+  const real = await runNativeLeave({
+    business: "emoro",
+    jobId: "42f91037f9ca8100a6aad3485b787543",
+    phones: ["0411111111"],
+    env: { PLATFORM_NATIVE_LEAVE: "1", PLATFORM_REAL_LEAVE: "1" },
+    outcome: "complete",
+    includeVoucher: true,
+    notes: "",
+    checklist: "",
+    issues: "",
+    facts: { ...facts(), rework: true },
+    now,
+    query: memoryQuery(),
+    patchVisit: async () => true,
+    patchJob: async (properties) => {
+      jobs.push(properties);
+      return true;
+    },
+    comment: async () => true,
+    queueCompletion: async () => false,
+  });
+  assert.equal(real.body.ok && real.body.testLeave, false);
+  assert.equal(real.body.ok && real.body.voucherCode, "");
+  assert.equal(jobs.some((row) => row["Completion Emailed"]), false);
+  const queued = await runNativeLeave({
+    business: "emoro",
+    jobId: "42f91037f9ca8100a6aad3485b787544",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_LEAVE: "1", PLATFORM_NATIVE_COMPLETION_EMAIL: "1" },
+    outcome: "complete",
+    notes: "",
+    checklist: "",
+    issues: "",
+    facts: facts(),
+    now,
+    query: memoryQuery(),
+    patchVisit: async () => true,
+    patchJob: async (properties) => {
+      jobs.push(properties);
+      return true;
+    },
+    comment: async () => true,
+    queueCompletion: async () => true,
+  });
+  assert.equal(queued.body.ok && queued.body.testLeave, true);
+  assert.deepEqual(jobs.at(-1)?.["Completion Emailed"], { checkbox: true });
 });
 
 test("a return visit does not finish the job", async () => {
