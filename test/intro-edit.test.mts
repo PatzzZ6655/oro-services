@@ -110,6 +110,7 @@ Access: Where possible, please make sure our tradie can reach the work area. It 
 Pets and children: For everyone's safety, we'd appreciate it if pets could be secured and children kept clear of the work area while we're working.
 Missed appointments: If we're unable to get access at the agreed time, we may need to rebook, and your property manager may be advised.
 Safety first: If our technician finds anything unsafe, we may need to isolate the gas, water or power, or postpone and reschedule the visit until it's made safe. Urgent safety repairs may extend the attendance time. Your safety and the property's safety come first, so we may use fixtures and fittings on site (such as taps and appliances) for safety checks and testing without prior notice.
+Cleaning and dust: We always tidy up and clean the work area before we leave. Some repairs use materials such as plaster, sealant, paint or grout that need time to cure and dry, and tasks like cutting or sanding can leave fine dust in the air that takes a little while to settle, so the area may not be completely spotless straight away. Opening a window or two for a few hours helps. We appreciate your understanding. If anything has clearly been left untidy, please take a photo and reply to this email, and we'll sort it out promptly.
 Photos: We may take before and after photos of the work area for your property manager's records.
 
 Our full terms are available at https://orosvc.com/terms.
@@ -130,7 +131,7 @@ test("the default intro body stays byte-identical", () => {
   assert.equal(introSubject(preview.address, preview.brand), "Repair Request At 1 Test Street – Emoro Building");
 });
 
-test("the booked intro includes the same six notes as the default", () => {
+test("the booked intro includes the same notes as the default", () => {
   const booked = introBookedBody(preview, "Test Tenant", introBookedWhen(""));
   const notes = [
     "Timing: We always do our best to arrive on time. Occasionally, Melbourne traffic, an earlier job running over, or an urgent safety call such as a gas leak may mean we need to adjust the time. If so, we'll let you know as early as we can and rearrange at no extra cost. We really appreciate your flexibility.",
@@ -138,6 +139,7 @@ test("the booked intro includes the same six notes as the default", () => {
     "Pets and children: For everyone's safety, we'd appreciate it if pets could be secured and children kept clear of the work area while we're working.",
     "Missed appointments: If we're unable to get access at the agreed time, we may need to rebook, and your property manager may be advised.",
     "Safety first: If our technician finds anything unsafe, we may need to isolate the gas, water or power, or postpone and reschedule the visit until it's made safe. Urgent safety repairs may extend the attendance time. Your safety and the property's safety come first, so we may use fixtures and fittings on site (such as taps and appliances) for safety checks and testing without prior notice.",
+    "Cleaning and dust: We always tidy up and clean the work area before we leave. Some repairs use materials such as plaster, sealant, paint or grout that need time to cure and dry, and tasks like cutting or sanding can leave fine dust in the air that takes a little while to settle, so the area may not be completely spotless straight away. Opening a window or two for a few hours helps. We appreciate your understanding. If anything has clearly been left untidy, please take a photo and reply to this email, and we'll sort it out promptly.",
     "Photos: We may take before and after photos of the work area for your property manager's records.",
   ];
   const bookedAt = booked.indexOf("As discussed, we've booked the repair in for [date] [time].");

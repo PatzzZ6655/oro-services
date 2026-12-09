@@ -13,7 +13,7 @@ const preview = {
   tenants: [{ name: "Test Tenant", email: "test.tenant@example.com" }],
 };
 
-const labels = ["Timing", "Access", "Pets and children", "Missed appointments", "Safety first", "Photos"];
+const labels = ["Timing", "Access", "Pets and children", "Missed appointments", "Safety first", "Cleaning and dust", "Photos"];
 
 function box(html: string): string {
   const match = /<div style="background:#f4f4f5;border-left:3px solid [^"]+">([\s\S]*?)<\/div>/.exec(html);
@@ -42,6 +42,11 @@ test("emoro default intro html keeps the words and the grey box", () => {
   for (const label of labels) assert.match(html, new RegExp(`<li style="margin:0 0 8px"><b>${label}:</b> `));
   assert.match(html, /<a href="https:\/\/orosvc.com\/terms">https:\/\/orosvc.com\/terms<\/a>/);
   assert.match(html, /Kind regards,<br>Emoro Building/);
+  assert.match(html, /margin-top:24px"><table/);
+  assert.match(plain, /Kind regards,\nEmoro Building\n\nEmoro Building Pty Ltd/);
+  const cleaningAt = html.indexOf("<b>Cleaning and dust:</b>");
+  const photosAt = html.indexOf("<b>Photos:</b>");
+  assert.equal(cleaningAt > 0 && photosAt > cleaningAt, true);
   assert.equal(html.includes("P  0430 016 655"), false);
   assert.match(html, /alt="Emoro Building logo"/);
   assert.match(html, /border-right:1px solid rgb\(202,53,0\)/);
