@@ -5,16 +5,17 @@ import { overdueLabel, reminderDaysAfterIssue, reminderEmail, reminderIsDue, rem
 import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 
 test("the next real invoice number is one past the highest Make or Drive number, and a TEST number is not used", () => {
-  assert.equal(nextRealInvoiceNumber("emoro", []), "EMB_INV_0176");
-  assert.equal(nextRealInvoiceNumber("emporo", []), "EMP_INV_0138");
+  assert.equal(nextRealInvoiceNumber("emoro", []), "EMB_INV_0200");
+  assert.equal(nextRealInvoiceNumber("emporo", []), "EMP_INV_0160");
   assert.equal(nextRealInvoiceNumber("emoro", [
     "EMB_INV_0169_old",
     "Tax Invoice EMB_INV_0250_F",
     "EMP_INV_0400",
     "TEST_INV_S008",
   ]), "EMB_INV_0251");
-  assert.equal(nextRealInvoiceNumber("emporo", ["EMP_INV_0137 something", "EMB_INV_0999"]), "EMP_INV_0138");
-  assert.equal(realNumberHint("emoro", ["EMB_INV_0180"]), "Next real number would be EMB_INV_0181. It is not used.");
+  assert.equal(nextRealInvoiceNumber("emporo", ["EMP_INV_0137 something", "EMB_INV_0999"]), "EMP_INV_0160");
+  assert.equal(realNumberHint("emoro", ["EMB_INV_0180"]), "Next real number would be EMB_INV_0200. It is not used.");
+  assert.equal(realNumberHint("emoro", ["EMB_INV_0212"]), "Next real number would be EMB_INV_0213. It is not used.");
 });
 
 test("a reminder follows Make: one Final reminder, 45 days after the issue date, and paid stops it", () => {

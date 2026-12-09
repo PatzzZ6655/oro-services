@@ -81,10 +81,18 @@ export function quoteIdForCreate(input: { testJob: boolean; action: "fill" | "re
   return input.realNext;
 }
 
+/**
+ * Last number treated as already used. Make may still issue a few real quotes.
+ * Emoro's next native quote is never below EMB_Q_0090.
+ * Emporo uses EMP_Q_. Twenty past the highest EMP_Q_ number recorded in this app (EMP_Q_0053) is EMP_Q_0073.
+ * A higher number already in Notion or Drive still wins.
+ */
+export const quoteNumberFloors = { emoro: 89, emporo: 72 } as const;
+
 export function nextQuoteId(ids: readonly string[], business: Business): string {
   const prefix = quoteIdPrefix(business);
   const pattern = new RegExp(`^${prefix}(\\d+)$`);
-  let max = 0;
+  let max: number = quoteNumberFloors[business];
   for (const id of ids) {
     const match = pattern.exec(id.trim());
     if (!match) continue;

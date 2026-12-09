@@ -179,13 +179,13 @@ test("a real completion email is tenant-only, and a real property-manager letter
   assert.equal(reviewSent.length, 1);
 });
 
-test("the next Emoro invoice is never below 0176, and a stale copy counter of 170 cannot lower it", () => {
-  assert.equal(nextRealInvoiceNumber("emoro", [], 170), "EMB_INV_0176");
-  assert.equal(nextRealInvoiceNumber("emoro", ["EMB_INV_0175_Unit 2/746 Elgar Rd, Doncaster_2026-12-07"], 170), "EMB_INV_0176");
-  assert.equal(highestInvoiceSequence("emoro", ["EMB_INV_0174", "EMB_INV_0175"], 170), 175);
-  assert.equal(nextRealInvoiceNumber("emoro", ["EMB_INV_0175"], 190), "EMB_INV_0190");
-  assert.equal(nextRealInvoiceNumber("emporo", [], 138), "EMP_INV_0138");
-  assert.equal(nextRealInvoiceNumber("emporo", ["EMP_INV_0137"], 138), "EMP_INV_0138");
+test("the next native invoice leaves a gap and a stale copy counter cannot lower it", () => {
+  assert.equal(nextRealInvoiceNumber("emoro", [], 170), "EMB_INV_0200");
+  assert.equal(nextRealInvoiceNumber("emoro", ["EMB_INV_0175_Unit 2/746 Elgar Rd, Doncaster_2026-12-07"], 170), "EMB_INV_0200");
+  assert.equal(highestInvoiceSequence("emoro", ["EMB_INV_0174", "EMB_INV_0175"], 170), 199);
+  assert.equal(nextRealInvoiceNumber("emoro", ["EMB_INV_0210"], 190), "EMB_INV_0211");
+  assert.equal(nextRealInvoiceNumber("emporo", [], 138), "EMP_INV_0160");
+  assert.equal(nextRealInvoiceNumber("emporo", ["EMP_INV_0137"], 138), "EMP_INV_0160");
 });
 
 test("an empty copy uses the Notion doc id, and a saved copy id is not replaced", async () => {

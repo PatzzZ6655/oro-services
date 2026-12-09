@@ -1,0 +1,340 @@
+import type { Business } from "@/lib/jobs-app/types";
+import type { Query } from "@/lib/jobs/queries";
+import { platformSources } from "@/lib/platform/catalog";
+import { dateStart, notionId, plain, relationIds, selectName, type NotionPage } from "@/lib/platform/fields";
+import { mapInvoice, mapJob, mapQuote } from "@/lib/platform/map";
+import { importWindow } from "@/lib/platform/parallel/report";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+
+const notionVersion = "2025-09-03";
+
+export const syncBudgetMs = 8_000;
+export const syncPageSize = 20;
+
+export type SyncKind = "job" | "invoice" | "quote" | "visit";
+
+export type SyncSource = { kind: SyncKind; business: Business; id: string };
+
+/** Emoro and Plumbing jobs, invoices, quotes, then visit rows. One pass, resumed across calls. */
+export const syncSources: readonly SyncSource[] = [
+  { kind: "job", business: "emoro", id: platformSources.emoro.jobs },
+  { kind: "job", business: "emporo", id: platformSources.emporo.jobs },
+  { kind: "invoice", business: "emoro", id: platformSources.emoro.invoices },
+  { kind: "invoice", business: "emporo", id: platformSources.emporo.invoices },
+  { kind: "quote", business: "emoro", id: platformSources.emoro.quotes },
+  { kind: "quote", business: "emporo", id: platformSources.emporo.quotes },
+  { kind: "visit", business: "emoro", id: "41e91037-f9ca-8149-a2af-000bdea154a6" },
+  { kind: "visit", business: "emporo", id: "41e91037-f9ca-8122-bd4c-000bef5afe1a" },
+];
+
+export type SyncState = { watermark: string; source: number; cursor: string; cycleStart: string };
+
+export type SyncCounts = Record<SyncKind, number> & { inactive: number };
+
+export type SyncReport = {
+  ok: true;
+  skipped?: boolean;
+  dryRun: boolean;
+  wrote: boolean;
+  resumed: boolean;
+  done: boolean;
+  counts: SyncCounts;
+  source: string;
+  watermark: string;
+};
+
+const emptyCounts = (): SyncCounts => ({ job: 0, invoice: 0, quote: 0, visit: 0, inactive: 0 });
+
+export function pageIsInactive(page: { archived?: unknown; in_trash?: unknown }): boolean {
+  return page.archived === true || page.in_trash === true;
+}
+
+export function freshSyncState(now: Date): SyncState {
+  const stamp = now.toISOString();
+  return { watermark: "1970-01-01T00:00:00.000Z", source: 0, cursor: "", cycleStart: stamp };
+}
+
+const ensureSql = [
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_raw text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS scheduled_end text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS address text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS edited_at timestamptz`,
+  `ALTER TABLE platform.invoices ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE platform.quotes ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE platform.job_visits ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`,
+  `CREATE TABLE IF NOT EXISTS platform.sync_state (
+      id text PRIMARY KEY,
+      watermark timestamptz NOT NULL,
+      source_index integer NOT NULL,
+      start_cursor text NOT NULL DEFAULT '',
+      cycle_start timestamptz NOT NULL
+    )`,
+];
+
+function money(value: string): string | null {
+  const number = Number(value.trim());
+  return value.trim() && Number.isFinite(number) ? number.toFixed(2) : null;
+}
+
+function stamp(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" && value ? value : "";
+}
+
+async function readState(query: Query, now: Date): Promise<SyncState> {
+  const rows = await query<{ watermark: string | Date; source_index: number; start_cursor: string; cycle_start: string | Date }>(
+    `SELECT watermark, source_index, start_cursor, cycle_start FROM platform.sync_state WHERE id = 'notion'`,
+  );
+  const row = rows[0];
+  if (!row) return freshSyncState(now);
+  return {
+    watermark: stamp(row.watermark) || "1970-01-01T00:00:00.000Z",
+    source: Number(row.source_index) || 0,
+    cursor: row.start_cursor ?? "",
+    cycleStart: stamp(row.cycle_start) || now.toISOString(),
+  };
+}
+
+async function saveState(query: Query, state: SyncState): Promise<void> {
+  await query(
+    `INSERT INTO platform.sync_state (id, watermark, source_index, start_cursor, cycle_start)
+     VALUES ('notion', $1, $2, $3, $4)
+     ON CONFLICT (id) DO UPDATE SET
+       watermark = EXCLUDED.watermark,
+       source_index = EXCLUDED.source_index,
+       start_cursor = EXCLUDED.start_cursor,
+       cycle_start = EXCLUDED.cycle_start`,
+    [state.watermark, state.source, state.cursor, state.cycleStart],
+  );
+}
+
+async function queryNotion(input: { source: SyncSource; watermark: string; cursor: string; token: string; fetchImpl: typeof fetch }): Promise<{ pages: NotionPage[]; cursor: string } | null> {
+  const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${input.source.id}/query`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({
+      page_size: syncPageSize,
+      sorts: [{ timestamp: "last_edited_time", direction: "ascending" }],
+      filter: { timestamp: "last_edited_time", last_edited_time: { on_or_after: input.watermark } },
+      ...(input.cursor ? { start_cursor: input.cursor } : {}),
+    }),
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) return null;
+  const json = (await response.json()) as { results?: NotionPage[]; has_more?: unknown; next_cursor?: unknown };
+  return {
+    pages: json.results ?? [],
+    cursor: json.has_more === true && typeof json.next_cursor === "string" ? json.next_cursor : "",
+  };
+}
+
+async function writeJob(query: Query, business: Business, page: NotionPage): Promise<void> {
+  const mapped = mapJob(business, page, []);
+  const raw = selectName(page.properties?.Status);
+  const inactive = pageIsInactive(page);
+  await query(
+    `INSERT INTO platform.jobs (
+       notion_id, business, title, description, status, status_raw, priority, contact_state,
+       scheduled_at, scheduled_end, address, inactive
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     ON CONFLICT (notion_id) DO UPDATE SET
+       status = EXCLUDED.status,
+       status_raw = EXCLUDED.status_raw,
+       scheduled_at = EXCLUDED.scheduled_at,
+       scheduled_end = EXCLUDED.scheduled_end,
+       address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END,
+       inactive = EXCLUDED.inactive,
+       copied_at = now(),
+       title = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.title ELSE platform.jobs.title END,
+       description = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.description ELSE platform.jobs.description END`,
+    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive],
+  );
+}
+
+async function writeDocuments(query: Query, business: Business, parentKind: "quote" | "invoice", parentId: string, documents: { id: string; label: string; externalId: string; url: string }[]): Promise<void> {
+  await query(`DELETE FROM platform.documents WHERE parent_kind = $1 AND parent_id = $2`, [parentKind, parentId]);
+  for (const document of documents) {
+    if (!document.externalId && !document.url) continue;
+    await query(
+      `INSERT INTO platform.documents (id, business, parent_kind, parent_id, label, external_id, url)
+       VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''))
+       ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()`,
+      [document.id, business, parentKind, parentId, document.label, document.externalId, document.url],
+    );
+  }
+}
+
+async function writeInvoice(query: Query, business: Business, page: NotionPage): Promise<void> {
+  const mapped = mapInvoice(business, page);
+  await query(
+    `INSERT INTO platform.invoices (
+       notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, paid_date, amount_ex_gst, inactive
+     ) VALUES (
+       $1, $2, $3, (SELECT notion_id FROM platform.jobs WHERE notion_id = $4), $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10
+     )
+     ON CONFLICT (notion_id) DO UPDATE SET
+       invoice_number = EXCLUDED.invoice_number,
+       job_id = EXCLUDED.job_id,
+       status = EXCLUDED.status,
+       invoice_type = EXCLUDED.invoice_type,
+       issue_date = EXCLUDED.issue_date,
+       paid_date = EXCLUDED.paid_date,
+       amount_ex_gst = EXCLUDED.amount_ex_gst,
+       inactive = EXCLUDED.inactive,
+       copied_at = now()`,
+    [mapped.notionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, money(mapped.amountExGst), pageIsInactive(page)],
+  );
+  await writeDocuments(query, business, "invoice", mapped.notionId, mapped.documents);
+}
+
+async function writeQuote(query: Query, business: Business, page: NotionPage): Promise<void> {
+  const mapped = mapQuote(business, page);
+  await query(
+    `INSERT INTO platform.quotes (
+       notion_id, business, quote_number, job_id, status, pricing_type, issue_date, quoted_amount_ex_gst, inactive
+     ) VALUES (
+       $1, $2, $3, (SELECT notion_id FROM platform.jobs WHERE notion_id = $4), $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9
+     )
+     ON CONFLICT (notion_id) DO UPDATE SET
+       quote_number = EXCLUDED.quote_number,
+       job_id = EXCLUDED.job_id,
+       status = EXCLUDED.status,
+       pricing_type = EXCLUDED.pricing_type,
+       issue_date = EXCLUDED.issue_date,
+       quoted_amount_ex_gst = EXCLUDED.quoted_amount_ex_gst,
+       inactive = EXCLUDED.inactive,
+       copied_at = now()`,
+    [mapped.notionId, business, mapped.quoteNumber, mapped.jobId, mapped.status, mapped.pricingType, mapped.issueDate, money(mapped.quotedAmountExGst), pageIsInactive(page)],
+  );
+  await writeDocuments(query, business, "quote", mapped.notionId, mapped.documents);
+}
+
+function visitFields(page: NotionPage): { id: string; jobId: string; position: number; date: string; time: string; place: string } | null {
+  const properties = page.properties ?? {};
+  const jobId = relationIds(properties.Job)[0] ?? "";
+  if (!jobId) return null;
+  const number = properties["Visit #"] && typeof properties["Visit #"] === "object" ? (properties["Visit #"] as { number?: unknown }).number : null;
+  const raw = dateStart(properties["Visit Date"]) || dateStart(properties.Date) || dateStart(properties["Scheduled Date"]) || dateStart(properties["Left At"]);
+  const time = /T(\d{2}:\d{2})/.exec(raw)?.[1] ?? "";
+  return {
+    id: notionId(page.id),
+    jobId,
+    position: typeof number === "number" ? number : 0,
+    date: /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "",
+    time,
+    place: plain(properties.Place) || selectName(properties.Place),
+  };
+}
+
+async function writeVisit(query: Query, page: NotionPage): Promise<boolean> {
+  const visit = visitFields(page);
+  if (!visit) return false;
+  await query(
+    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id, inactive)
+     VALUES ($1, $2, $3, $4, $5, $6, '', $7)
+     ON CONFLICT (id) DO UPDATE SET
+       job_id = EXCLUDED.job_id,
+       position = EXCLUDED.position,
+       visit_date = EXCLUDED.visit_date,
+       visit_time = EXCLUDED.visit_time,
+       place = EXCLUDED.place,
+       inactive = EXCLUDED.inactive`,
+    [visit.id, visit.jobId, visit.position, visit.date, visit.time, visit.place, pageIsInactive(page)],
+  );
+  return true;
+}
+
+async function writePage(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
+  if (source.kind === "job") {
+    await writeJob(query, source.business, page);
+    return true;
+  }
+  if (source.kind === "invoice") {
+    await writeInvoice(query, source.business, page);
+    return true;
+  }
+  if (source.kind === "quote") {
+    await writeQuote(query, source.business, page);
+    return true;
+  }
+  return writeVisit(query, page);
+}
+
+/** Copies pages edited since the last finished pass. One call stops inside the time budget and the next call continues. */
+export async function runCopySync(input: {
+  dryRun: boolean;
+  branch: string;
+  query: Query;
+  fetchImpl: typeof fetch;
+  token: string;
+  now?: Date;
+  hour?: number;
+  budgetMs?: number;
+  sources?: readonly SyncSource[];
+}): Promise<{ status: number; body: SyncReport | { ok: false; message: string } }> {
+  const now = input.now ?? new Date();
+  const hour = input.hour ?? Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hourCycle: "h23" }).format(now));
+  if (!importWindow(hour)) {
+    return { status: 200, body: { ok: true, skipped: true, dryRun: input.dryRun, wrote: false, resumed: false, done: false, counts: emptyCounts(), source: "", watermark: "" } };
+  }
+  if (input.branch === productionBranchId || input.branch.includes(productionBranchId) || input.branch !== testBranchId) {
+    return { status: 503, body: { ok: false, message: "Refusing to write this database." } };
+  }
+  if (!input.token.trim()) return { status: 503, body: { ok: false, message: "Notion is not connected. Nothing was copied." } };
+  const sources = input.sources ?? syncSources;
+  const budget = input.budgetMs ?? syncBudgetMs;
+  const started = Date.now();
+  if (!input.dryRun) {
+    for (const statement of ensureSql) await input.query(statement);
+  }
+  let state = await readState(input.query, now).catch(() => freshSyncState(now));
+  if (state.source === 0 && !state.cursor) state = { ...state, cycleStart: now.toISOString() };
+  const counts = emptyCounts();
+  let resumed = false;
+  while (state.source < sources.length) {
+    const source = sources[state.source] as SyncSource;
+    const page = await queryNotion({ source, watermark: state.watermark, cursor: state.cursor, token: input.token, fetchImpl: input.fetchImpl });
+    if (!page) return { status: 502, body: { ok: false, message: "Notion did not answer. Nothing more was copied." } };
+    for (const item of page.pages) {
+      if (!input.dryRun) {
+        const wrote = await writePage(input.query, source, item);
+        if (!wrote) continue;
+      } else if (source.kind === "visit" && !visitFields(item)) {
+        continue;
+      }
+      counts[source.kind] += 1;
+      if (pageIsInactive(item)) counts.inactive += 1;
+    }
+    if (page.cursor) {
+      state = { ...state, cursor: page.cursor };
+      if (Date.now() - started >= budget) {
+        resumed = true;
+        break;
+      }
+      continue;
+    }
+    state = { ...state, source: state.source + 1, cursor: "" };
+    if (Date.now() - started >= budget) {
+      resumed = state.source < sources.length;
+      break;
+    }
+  }
+  const done = state.source >= sources.length;
+  if (done) state = { watermark: state.cycleStart, source: 0, cursor: "", cycleStart: state.cycleStart };
+  if (!input.dryRun) await saveState(input.query, state);
+  const current = sources[Math.min(state.source, sources.length - 1)];
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      dryRun: input.dryRun,
+      wrote: !input.dryRun,
+      resumed,
+      done,
+      counts,
+      source: current ? `${current.business} ${current.kind}` : "",
+      watermark: state.watermark,
+    },
+  };
+}

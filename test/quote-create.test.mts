@@ -27,9 +27,11 @@ import {
 } from "@/lib/jobs-app/quote-doc";
 
 test("quote numbers follow EMB_Q and EMP_Q, and valid until is 14 days after the Melbourne issue date", () => {
-  assert.equal(nextQuoteId(["EMB_Q_0062", "EMB_QW_0004", "Jane_34 Darwin Rd"], "emoro"), "EMB_Q_0063");
-  assert.equal(nextQuoteId(["EMP_Q_0053"], "emporo"), "EMP_Q_0054");
-  assert.equal(nextQuoteId([], "emporo"), "EMP_Q_0001");
+  assert.equal(nextQuoteId(["EMB_Q_0062", "EMB_QW_0004", "Jane_34 Darwin Rd"], "emoro"), "EMB_Q_0090");
+  assert.equal(nextQuoteId(["EMB_Q_0104"], "emoro"), "EMB_Q_0105");
+  assert.equal(nextQuoteId(["EMP_Q_0053"], "emporo"), "EMP_Q_0073");
+  assert.equal(nextQuoteId([], "emporo"), "EMP_Q_0073");
+  assert.equal(nextQuoteId(["EMP_Q_0090"], "emporo"), "EMP_Q_0091");
   assert.equal(quoteIdForCreate({ testJob: true, action: "create", existingQuoteId: "", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S001" }), "TEST_Q_S001");
   assert.equal(quoteIdForCreate({ testJob: true, action: "reuse", existingQuoteId: "EMB_Q_0064", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S002" }), "EMB_Q_0064");
   assert.equal(quoteIdForCreate({ testJob: true, action: "reuse", existingQuoteId: "Kitchen tap", business: "emoro", realNext: "EMB_Q_0065", shadowNumber: "TEST_Q_S003" }), "TEST_Q_S003");
