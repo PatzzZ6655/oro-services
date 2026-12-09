@@ -3,7 +3,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { platformSources } from "@/lib/platform/catalog";
 import { dateStart, notionId, plain, relationIds, selectName, type NotionPage } from "@/lib/platform/fields";
 import { mapInvoice, mapJob, mapQuote } from "@/lib/platform/map";
-import { importWindow } from "@/lib/platform/parallel/report";
+import { syncAllowed } from "@/lib/platform/parallel/report";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 
 const notionVersion = "2025-09-03";
@@ -279,7 +279,7 @@ export async function runCopySync(input: {
 }): Promise<{ status: number; body: SyncReport | { ok: false; message: string } }> {
   const now = input.now ?? new Date();
   const hour = input.hour ?? Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hourCycle: "h23" }).format(now));
-  if (!importWindow(hour)) {
+  if (!syncAllowed(input.dryRun, hour)) {
     return { status: 200, body: { ok: true, skipped: true, dryRun: input.dryRun, wrote: false, resumed: false, done: false, counts: emptyCounts(), source: "", watermark: "" } };
   }
   if (input.branch === productionBranchId || input.branch.includes(productionBranchId) || input.branch !== testBranchId) {

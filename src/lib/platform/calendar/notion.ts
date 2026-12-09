@@ -1,4 +1,43 @@
+import { postTelegram } from "@/lib/job-status/chase";
+
 const notionVersion = "2025-09-03";
+
+export type CalendarNotionFailure = { jobId: string; address: string; eventId: string; reason: string };
+
+/** Posts on the Jobs topic. Returns false when Telegram is not configured. */
+export async function alertCalendarNotion(text: string, env: object = process.env, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const record = env as { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string };
+  const token = record.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+  const chatId = record.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
+  if (!token || !chatId) return false;
+  return postTelegram(token, "sendMessage", { chat_id: chatId, text, disable_web_page_preview: true }, fetchImpl);
+}
+
+export async function saveCalendarNotion(input: {
+  jobId: string;
+  address: string;
+  eventId?: string;
+  start?: string;
+  end?: string;
+  clear?: boolean;
+  fetchImpl?: typeof fetch;
+  token?: string;
+  alert?: (text: string) => Promise<boolean>;
+}): Promise<{ ok: boolean; failure?: CalendarNotionFailure }> {
+  const reason = "Notion did not store the calendar event.";
+  let ok = false;
+  try {
+    ok = await writeCalendarNotion(input);
+  } catch {
+    ok = false;
+  }
+  if (ok) return { ok: true };
+  const failure: CalendarNotionFailure = { jobId: input.jobId, address: input.address, eventId: input.eventId ?? "", reason };
+  console.info(`Notion did not store the calendar event for ${input.address || input.jobId}.`);
+  const tell = input.alert ?? ((text: string) => alertCalendarNotion(text));
+  await tell(`${reason} ${input.address || input.jobId}. The event id stays in the copy and will be tried again.`).catch(() => false);
+  return { ok: false, failure };
+}
 
 function rich(content: string): { rich_text: { type: "text"; text: { content: string } }[] } {
   const text = content.trim().slice(0, 1900);

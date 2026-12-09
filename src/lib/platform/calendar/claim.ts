@@ -187,20 +187,20 @@ export async function resolveClaim(input: {
   allDay: boolean;
   token: string;
   fetchImpl: typeof fetch;
-}): Promise<{ eventId: string; claimed: boolean } | "error"> {
+}): Promise<{ eventId: string; claimed: boolean; title: string } | "error"> {
   let eventId = storedGoogleId(input.eventId);
   if (eventId) {
     const state = await readStoredEvent(input.calendarId, eventId, input.token, input.fetchImpl);
     if (state === "error") return "error";
-    if (state === "ok") return { eventId, claimed: false };
+    if (state === "ok") return { eventId, claimed: false, title: "" };
     console.info("Calendar event is cancelled or missing. Looking for an existing event.");
     eventId = "";
   }
   const listed = await listClaimEvents(input.calendarId, input.start, input.allDay, input.token, input.fetchImpl);
   if (listed === "error") return "error";
   const found = pickClaim(listed, input.address, input.start, input.allDay);
-  if (!found) return { eventId: "", claimed: false };
-  return { eventId: found.id, claimed: true };
+  if (!found) return { eventId: "", claimed: false, title: "" };
+  return { eventId: found.id, claimed: true, title: found.summary };
 }
 
 export type CalendarPreview = {

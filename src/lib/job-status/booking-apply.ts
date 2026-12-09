@@ -3,7 +3,7 @@ import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction
 import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { mapStatus } from "@/lib/job-status/map";
-import { makeCalendarDescription, writeCalendarNotion } from "@/lib/platform/calendar/notion";
+import { makeCalendarDescription, saveCalendarNotion } from "@/lib/platform/calendar/notion";
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
 import { realSwitchOn } from "@/lib/platform/real-switch";
@@ -198,7 +198,8 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
   const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
   if (first) {
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, written.eventId]);
-    await writeCalendarNotion({ jobId, eventId: written.eventId }).catch(() => false);
+    const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId });
+    if (!saved.ok) return { ok: true, ...quiet, message: "Calendar updated. Notion was not updated. Nothing was sent." };
   }
   return { ok: true, ...quiet, message: "Calendar updated. Nothing was sent." };
 }
@@ -221,8 +222,9 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
     }
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '', scheduled_at = '' WHERE notion_id = $1`, [jobId]);
     await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
-    await writeCalendarNotion({ jobId, clear: true }).catch(() => false);
-    return { ok: true, ...quiet, message: "The booking was cancelled. Nothing was sent." };
+    const cleared = await saveCalendarNotion({ jobId, address, clear: true });
+    const notionNote = cleared.ok ? "" : " Notion was not updated.";
+    return { ok: true, ...quiet, message: `The booking was cancelled.${notionNote} Nothing was sent.` };
   }
   const start = melbourneDateTime(input.date, clock(input.time));
   const plan = shadowVisitPlan({
@@ -259,8 +261,9 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
     `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, 1, $3, $4, '', $5)`,
     [`${jobId}-visit-1`, jobId, input.date, clock(input.time), written.eventId],
   );
-  await writeCalendarNotion({ jobId, eventId: written.eventId, start, end }).catch(() => false);
-  return { ok: true, ...quiet, stamp: start, message: "The time was saved. Nothing was sent." };
+  const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end });
+  const notionNote = saved.ok ? "" : " Notion was not updated.";
+  return { ok: true, ...quiet, stamp: start, message: `The time was saved.${notionNote} Nothing was sent.` };
 }
 
 /** A time is agreed. Stop the chase and leave the status until the visit is saved. */

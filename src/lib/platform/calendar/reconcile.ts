@@ -1,11 +1,23 @@
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { melbourneDate, resolveClaim, visitInWindow } from "@/lib/platform/calendar/claim";
-import { makeCalendarDescription, writeCalendarNotion } from "@/lib/platform/calendar/notion";
+import { addCalendarDays, melbourneDate, resolveClaim, visitInWindow } from "@/lib/platform/calendar/claim";
+import { makeCalendarDescription, saveCalendarNotion, type CalendarNotionFailure } from "@/lib/platform/calendar/notion";
 import { applyCalendarPlan, calendarOAuthClient, realCalendarEventId } from "@/lib/platform/calendar/write";
 import { addHours, scheduleCalendars, scheduleColors } from "@/lib/platform/automations/flows";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
+
+export type CalendarPlanItem = {
+  jobId: string;
+  address: string;
+  company: string;
+  scheduled: string;
+  action: "would_create" | "would_update" | "would_claim";
+  eventId: string;
+  title: string;
+  reason: string;
+  test: boolean;
+};
 
 export type CalendarReconcile = {
   dryRun: boolean;
@@ -16,6 +28,9 @@ export type CalendarReconcile = {
   created: number;
   updated: number;
   claimed: number;
+  items: CalendarPlanItem[];
+  testJobs: CalendarPlanItem[];
+  notionFailures: CalendarNotionFailure[];
 };
 
 type JobRow = {
@@ -29,13 +44,16 @@ type JobRow = {
   names: string | null;
 };
 
+const pageSize = 20;
+
 const jobSql = `SELECT j.notion_id, j.business, j.address, j.scheduled_at, j.priority, j.google_calendar_event_id,
       COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones,
       COALESCE((SELECT string_agg(COALESCE(t.name, ''), ', ') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS names
     FROM platform.jobs j
-    WHERE COALESCE(j.scheduled_at, '') <> ''
-    ORDER BY j.scheduled_at
-    LIMIT 20`;
+    WHERE substring(COALESCE(j.scheduled_at, '') from 1 for 10) >= $1
+      AND substring(COALESCE(j.scheduled_at, '') from 1 for 10) <= $2
+    ORDER BY j.scheduled_at, j.notion_id
+    LIMIT $3 OFFSET $4`;
 
 async function calendarToken(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<string> {
   const { clientId, clientSecret } = calendarOAuthClient(env);
@@ -54,7 +72,11 @@ async function calendarToken(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): P
 }
 
 function empty(dryRun: boolean): CalendarReconcile {
-  return { dryRun, wrote: false, wouldCreate: 0, wouldUpdate: 0, wouldClaim: 0, created: 0, updated: 0, claimed: 0 };
+  return { dryRun, wrote: false, wouldCreate: 0, wouldUpdate: 0, wouldClaim: 0, created: 0, updated: 0, claimed: 0, items: [], testJobs: [], notionFailures: [] };
+}
+
+function companyName(business: string): string {
+  return business === "emporo" ? "Emporo Plumbing" : "Emoro Building";
 }
 
 /** Creates or updates real-job events from the copied Scheduled Date. A dry run only counts. */
@@ -65,28 +87,36 @@ export async function reconcileRealCalendars(input: {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   now?: Date;
+  alert?: (text: string) => Promise<boolean>;
 }): Promise<CalendarReconcile> {
   const report = empty(input.dryRun);
   if (input.branch === productionBranchId || input.branch.includes(productionBranchId) || input.branch !== testBranchId) return report;
   const env = input.env ?? process.env;
   const fetchImpl = input.fetchImpl ?? fetch;
   const today = melbourneDate(input.now);
-  const rows = await input.query<JobRow>(jobSql).catch(() => []);
-  const due = rows.filter((row) => {
-    const day = (row.scheduled_at ?? "").slice(0, 10);
-    return visitInWindow(day, today) && !isTestJob(row.phones ?? "");
-  });
-  const token = due.some((row) => !realCalendarEventId(row.google_calendar_event_id ?? "")) ? await calendarToken(env, fetchImpl) : "";
+  const until = addCalendarDays(today, 14);
+  const rows: JobRow[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await input.query<JobRow>(jobSql, [today, until, pageSize, offset]).catch(() => []);
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  const due = rows.filter((row) => visitInWindow((row.scheduled_at ?? "").slice(0, 10), today));
+  const real = due.filter((row) => !isTestJob(row.phones ?? ""));
+  const token = real.some((row) => !realCalendarEventId(row.google_calendar_event_id ?? "")) ? await calendarToken(env, fetchImpl) : "";
   const writes = !input.dryRun && realSwitchOn(env, "calendar");
   for (const row of due) {
+    const testJob = isTestJob(row.phones ?? "");
     const business = row.business === "emporo" ? "emporo" : "emoro";
     const calendar = business === "emporo" ? scheduleCalendars.emporo : scheduleCalendars.emoro;
     const start = row.scheduled_at ?? "";
     const stored = realCalendarEventId(row.google_calendar_event_id ?? "");
-    let decision: "would_update" | "would_claim" | "would_create" = stored ? "would_update" : "would_create";
+    let decision: CalendarPlanItem["action"] = stored ? "would_update" : "would_create";
     let eventId = stored;
+    let title = "";
     let claimed = false;
-    if (!stored && token) {
+    let reason = stored ? "This job already has a calendar event." : "No matching event was found.";
+    if (!stored && token && !testJob) {
       const resolved = await resolveClaim({
         calendarId: calendar,
         eventId: "",
@@ -99,9 +129,28 @@ export async function reconcileRealCalendars(input: {
       if (resolved !== "error" && resolved.eventId) {
         decision = "would_claim";
         eventId = resolved.eventId;
+        title = resolved.title;
         claimed = true;
+        reason = "An event at this address starts within 15 minutes.";
       }
     }
+    if (testJob) reason = "Test job. Shown on the dry run only.";
+    const item: CalendarPlanItem = {
+      jobId: row.notion_id,
+      address: row.address ?? "",
+      company: companyName(business),
+      scheduled: start,
+      action: decision,
+      eventId,
+      title,
+      reason,
+      test: testJob,
+    };
+    if (testJob) {
+      if (input.dryRun) report.testJobs.push(item);
+      continue;
+    }
+    if (input.dryRun) report.items.push(item);
     if (decision === "would_update") report.wouldUpdate += 1;
     else if (decision === "would_claim") report.wouldClaim += 1;
     else report.wouldCreate += 1;
@@ -125,9 +174,23 @@ export async function reconcileRealCalendars(input: {
     if (written.action === "insert") report.created += 1;
     else if (claimed) report.claimed += 1;
     else report.updated += 1;
-    await input.query(`UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [row.notion_id, written.eventId]).catch(() => []);
-    await input.query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [row.notion_id, written.eventId]).catch(() => []);
-    await writeCalendarNotion({ jobId: row.notion_id, eventId: written.eventId, fetchImpl }).catch(() => false);
+    try {
+      await input.query(`UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [row.notion_id, written.eventId]);
+      await input.query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [row.notion_id, written.eventId]);
+    } catch {
+      console.info(`The copy did not store the calendar event for ${row.address ?? row.notion_id}.`);
+      report.notionFailures.push({ jobId: row.notion_id, address: row.address ?? "", eventId: written.eventId, reason: "The copy did not store the calendar event." });
+      continue;
+    }
+    const saved = await saveCalendarNotion({
+      jobId: row.notion_id,
+      address: row.address ?? "",
+      eventId: written.eventId,
+      fetchImpl,
+      token: env.NOTION_TOKEN,
+      alert: input.alert,
+    });
+    if (saved.failure) report.notionFailures.push(saved.failure);
   }
   return report;
 }
