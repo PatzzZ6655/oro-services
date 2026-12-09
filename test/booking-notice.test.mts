@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { planVisitMail, scheduleUpdatedBody } from "@/lib/platform/jobs/visits";
 import { schedulePreview } from "@/lib/platform/schedule/preview";
-import { bookingChangeLine, bookingDayNotice, bookingSoonNotice, melbourneWallTime } from "@/lib/platform/schedule/notice";
+import { bookingChangeLine, bookingDayNotice, bookingSoonNotice, melbourneWallTime, scheduleUpdatedNotice } from "@/lib/platform/schedule/notice";
 
 const morning = new Date(melbourneWallTime(2026, 12, 6, 8, 0));
 const laterMorning = new Date(melbourneWallTime(2026, 12, 6, 9, 0));
@@ -55,7 +55,8 @@ test("both companies render the same notice in the first email and in Schedule U
     });
     assert.match(created.booking, /Schedule|scheduled/);
     assert.equal(created.booking.includes(bookingDayNotice), true);
-    assert.equal(created.update.includes(bookingDayNotice), true);
+    assert.equal(created.update.includes(scheduleUpdatedNotice), true);
+    assert.equal(created.update.includes(bookingDayNotice), false);
     assert.equal(rushed.booking.includes(bookingSoonNotice), true);
     assert.equal(rushed.update.includes(bookingSoonNotice), true);
     assert.equal(created.booking.includes("Please make sure we can reach the work area."), true);

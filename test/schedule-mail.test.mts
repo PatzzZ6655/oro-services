@@ -22,7 +22,8 @@ test("a booked visit previews the tenant emails and the calendar event", () => {
   assert.equal(row.booking.includes("Sorry for any inconvenience"), false);
   assert.match(row.update, /Just a quick update/);
   assert.match(row.update, /Sorry for any inconvenience/);
-  assert.match(row.update, /at least 24 hours beforehand/);
+  assert.match(row.update, /If the new time doesn't suit you, just reply to this email and we'll happily find another time that works\./);
+  assert.equal(row.update.includes("at least 24 hours beforehand"), false);
   assert.equal(row.calendarTitle, "6 Maple Gr, MITCHAM_Schedule Created");
   assert.match(row.thread, /one email thread/);
   const updated = schedulePreview({ ...{

@@ -1,6 +1,9 @@
 export const bookingDayNotice =
   "If you need to change this time, please let us know at least 24 hours beforehand by replying to this email, and we'll arrange another time.";
 
+export const scheduleUpdatedNotice =
+  "If the new time doesn't suit you, just reply to this email and we'll happily find another time that works.";
+
 export const bookingSoonNotice =
   "If anything changes, just give us a call or reply to this email and we'll sort it out.";
 
@@ -54,4 +57,10 @@ export function bookingChangeLine(visits: readonly (NoticeVisit | string)[], now
     .filter((instant): instant is number => instant !== null && instant >= now.getTime());
   if (upcoming.length === 0) return bookingDayNotice;
   return Math.min(...upcoming) - now.getTime() < noticeMs ? bookingSoonNotice : bookingDayNotice;
+}
+
+/** Schedule Updated uses its own closing. A visit under 36 hours still uses the short sentence. */
+export function scheduleUpdateChangeLine(visits: readonly (NoticeVisit | string)[], now = new Date()): string {
+  const line = bookingChangeLine(visits, now);
+  return line === bookingDayNotice ? scheduleUpdatedNotice : line;
 }

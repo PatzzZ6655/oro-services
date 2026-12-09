@@ -43,7 +43,8 @@ export function scheduleCopyCheck(): { ok: boolean; missing: string[] } {
   const missing: string[] = [];
   if (!row.booking.includes("at least 24 hours beforehand")) missing.push("booking 24 hours");
   if (!row.update.includes("Sorry for any inconvenience.")) missing.push("update apology");
-  if (!row.update.includes("at least 24 hours beforehand")) missing.push("update 24 hours");
+  if (!row.update.includes("If the new time doesn't suit you")) missing.push("update reply line");
+  if (row.update.includes("at least 24 hours beforehand")) missing.push("update still has the booking sentence");
   return { ok: missing.length === 0, missing };
 }
 

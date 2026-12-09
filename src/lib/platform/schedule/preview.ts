@@ -1,6 +1,6 @@
 import type { BoardLoad } from "@/lib/platform-jobs/read";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
-import { bookingChangeLine } from "@/lib/platform/schedule/notice";
+import { bookingChangeLine, scheduleUpdateChangeLine } from "@/lib/platform/schedule/notice";
 
 export type ScheduleBusiness = "emoro" | "emporo";
 
@@ -88,13 +88,14 @@ export function schedulePreview(input: {
   const greeting = scheduleGreeting(input.names);
   const updating = Boolean(input.calendarEventId.trim());
   const changeLine = bookingChangeLine([input.start], input.now);
+  const updateLine = scheduleUpdateChangeLine([input.start], input.now);
   return {
     id: input.id,
     business: input.business,
     address,
     when,
     booking: letter("booking", input.business, greeting, address, when, changeLine),
-    update: letter("update", input.business, greeting, address, when, changeLine),
+    update: letter("update", input.business, greeting, address, when, updateLine),
     calendarTitle: `${address}_${updating ? "Schedule Updated" : "Schedule Created"}`,
     calendarTime: when,
     calendarAddress: address,

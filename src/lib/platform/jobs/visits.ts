@@ -1,6 +1,6 @@
 import { introBookedBody, introBookedWhen } from "@/lib/jobs-app/intro-email";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
-import { bookingChangeLine } from "@/lib/platform/schedule/notice";
+import { scheduleUpdateChangeLine } from "@/lib/platform/schedule/notice";
 
 export type VisitPlace = "" | "outdoor" | "roof";
 
@@ -175,7 +175,7 @@ export function scheduleUpdatedBody(input: { greeting: string; address: string; 
     lead ? "" : schedule,
     lead ? schedule : "",
     "",
-    bookingChangeLine(rows, input.now),
+    scheduleUpdateChangeLine(rows, input.now),
     "",
     "Kind regards,",
     brand(input.business),
