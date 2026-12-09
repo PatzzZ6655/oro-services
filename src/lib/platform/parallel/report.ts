@@ -10,6 +10,20 @@ export function importWindow(hour: number): boolean {
   return hour >= 7 && hour <= 19;
 }
 
+/**
+ * The only Notion-to-copy writer on a schedule is the Vercel cron at 07:00 UTC, once a day.
+ * In December that is 18:00 Melbourne, inside the 07:00–19:00 window. It copies unedited jobs and does not refresh invoices.
+ * A 15-minute writer is not enabled. Lists that must be current read Notion at the moment they are opened.
+ */
+export function copySyncSchedule(): { cron: string; when: string; whatItWrites: string; readThrough: string } {
+  return {
+    cron: "0 7 * * *",
+    when: "Once a day at 07:00 UTC, which is 18:00 Melbourne in December. The import only runs between 07:00 and 19:00 Melbourne.",
+    whatItWrites: "Unedited jobs on the platform copy. Invoices are not refreshed, and a job already edited on the platform is left as it is.",
+    readThrough: "Jobs today, when its real switch is on, reads Notion as well as the copy. Opening a job already reads that job from Notion. Invoice numbers use Drive, Notion, the copy counter, and the floor.",
+  };
+}
+
 export function scheduleCopyCheck(): { ok: boolean; missing: string[] } {
   const row = schedulePreview({
     id: "check",

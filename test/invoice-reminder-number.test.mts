@@ -5,7 +5,7 @@ import { overdueLabel, reminderDaysAfterIssue, reminderEmail, reminderIsDue, rem
 import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 
 test("the next real invoice number is one past the highest Make or Drive number, and a TEST number is not used", () => {
-  assert.equal(nextRealInvoiceNumber("emoro", []), "EMB_INV_0170");
+  assert.equal(nextRealInvoiceNumber("emoro", []), "EMB_INV_0176");
   assert.equal(nextRealInvoiceNumber("emporo", []), "EMP_INV_0138");
   assert.equal(nextRealInvoiceNumber("emoro", [
     "EMB_INV_0169_old",

@@ -1,5 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { introInWindow, introTestInbox } from "@/lib/platform/intro/plan";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Real jobs are never emailed by this path. */
@@ -8,7 +9,7 @@ export function nativeCompletionEnabled(env: object = process.env): boolean {
 }
 
 export function nativeCompletionAllowed(phones: readonly string[], env: object = process.env): boolean {
-  return nativeCompletionEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativeCompletionEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "completion") });
 }
 
 export { introInWindow as completionInWindow, introTestInbox as completionTestInbox };

@@ -37,6 +37,7 @@ import { quoteDecisionEnabled, runQuoteDecision, type QuoteDecision } from "@/li
 import { runVariation, variationEnabled, type VariationAction } from "@/lib/platform/drive/quote-variation";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
+import { realSwitchOn } from "@/lib/platform/real-switch";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { copyQuoteWord, nativeQuoteWordAllowed, quoteWordBlocked, quoteWordFileName, quoteWordReplacements, writeQuoteWordTokens } from "@/lib/platform/drive/quote-word";
 import { smsJobContacts } from "@/lib/sms-reply-jobs";
@@ -508,8 +509,8 @@ export async function POST(request: Request) {
         ],
         sent: false,
         driveConnected: await driveIsConnected().catch(() => false),
-        decision: quoteDecisionEnabled() && isJobsTodayTest({ title, address, phones }),
-        variation: variationEnabled() && isJobsTodayTest({ title, address, phones }),
+        decision: quoteDecisionEnabled() && (isJobsTodayTest({ title, address, phones }) || realSwitchOn(process.env, "quoteDecision")),
+        variation: variationEnabled() && (isJobsTodayTest({ title, address, phones }) || realSwitchOn(process.env, "variation")),
       });
     } catch {
       return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false, driveConnected: await driveIsConnected().catch(() => false), decision: false, variation: false });
@@ -837,6 +838,15 @@ export async function POST(request: Request) {
         const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
         const phones = listed?.body.ok ? listed.body.contacts.map((contact) => contact.phone) : [];
         if (nativeQuoteWordAllowed(process.env, phones)) {
+          if (docId.trim()) {
+            return jobsJson({
+              ok: true,
+              mode: "quoteCreate",
+              status: "exists",
+              ...quoteLinks({ pageId, quoteId, docId }),
+              message: "This job already has a quote document. A new copy was not made.",
+            });
+          }
           const token = await driveFullAccessToken(fetch).catch(() => null);
           if (!token) return kept("The quote copy was not made.", { pageId, quoteId, docId });
           const copied = await copyQuoteWord({

@@ -1,6 +1,9 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { Business, JobsError, JobsResult, TodayJob } from "@/lib/jobs-app/types";
 import { listToday } from "@/lib/jobs-app/webhooks";
+import { platformSources } from "@/lib/platform/catalog";
+import { dateEnd, dateStart, plain, rollupText, selectName } from "@/lib/platform/fields";
+import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
@@ -55,7 +58,7 @@ export function orderTodayJobs(jobs: readonly TodayJob[]): TodayJob[] {
   return [...jobs].sort((left, right) => rank(left.business) - rank(right.business) || left.scheduled.localeCompare(right.scheduled) || left.jobId.localeCompare(right.jobId));
 }
 
-export function todayJobsFromRows(rows: readonly TodayRow[], today: string): TodayJob[] {
+export function todayJobsFromRows(rows: readonly TodayRow[], today: string, testOnly = true): TodayJob[] {
   const jobs: TodayJob[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
@@ -67,7 +70,7 @@ export function todayJobsFromRows(rows: readonly TodayRow[], today: string): Tod
     const phones = (row.phones ?? "").split(",").map((phone) => phone.trim()).filter(Boolean);
     const title = (row.title ?? "").trim();
     const address = (row.address ?? "").trim();
-    if (!isJobsTodayTest({ title, address, phones })) continue;
+    if (testOnly && !isJobsTodayTest({ title, address, phones })) continue;
     const key = `${row.business}:${row.id}`;
     if (seen.has(key) || !row.id || !title) continue;
     seen.add(key);
@@ -94,6 +97,77 @@ export async function loadTodayRows(query: Query): Promise<TodayRow[]> {
   return query<TodayRow>(todaySql);
 }
 
+function sameJob(id: string): string {
+  return id.replace(/-/g, "").toLowerCase();
+}
+
+/** Notion fills a missing job and replaces a stale status or time. The copy keeps a phone the Notion row does not have. Nothing is written. */
+export function mergeTodayRows(copyRows: readonly TodayRow[], notionRows: readonly TodayRow[]): TodayRow[] {
+  const byId = new Map<string, TodayRow>();
+  for (const row of copyRows) byId.set(sameJob(row.id), row);
+  for (const row of notionRows) {
+    const key = sameJob(row.id);
+    const existing = byId.get(key);
+    if (!existing) {
+      byId.set(key, row);
+      continue;
+    }
+    byId.set(key, {
+      ...existing,
+      title: (row.title ?? "").trim() || existing.title,
+      address: (row.address ?? "").trim() || existing.address,
+      status: (row.status ?? "").trim() || existing.status,
+      scheduled_at: (row.scheduled_at ?? "").trim() || existing.scheduled_at,
+      scheduled_end: (row.scheduled_end ?? "").trim() || existing.scheduled_end,
+      phones: (existing.phones ?? "").replace(/,/g, "").trim() ? existing.phones : row.phones,
+    });
+  }
+  return [...byId.values()];
+}
+
+/** Jobs whose schedule starts in the last 30 days. Read only. No page is created or updated. */
+export async function notionTodayRows(today: string, fetchImpl: typeof fetch = fetch, env: object = process.env): Promise<TodayRow[]> {
+  const secret = (env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
+  if (!secret) return [];
+  const start = shiftDay(today, -30);
+  const rows: TodayRow[] = [];
+  for (const business of ["emoro", "emporo"] as const) {
+    const addressName = business === "emoro" ? "Property Address (rollup)" : "Address Rollup";
+    let cursor = "";
+    for (let page = 0; page < 6; page += 1) {
+      const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${platformSources[business].jobs}/query`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+        body: JSON.stringify({
+          page_size: 100,
+          filter: { property: "Scheduled Date", date: { on_or_after: start } },
+          ...(cursor ? { start_cursor: cursor } : {}),
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) break;
+      const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
+      for (const item of json.results ?? []) {
+        if (typeof item.id !== "string") continue;
+        const properties = item.properties ?? {};
+        rows.push({
+          id: item.id,
+          business,
+          title: plain(properties.Job),
+          address: rollupText(properties[addressName]),
+          status: selectName(properties.Status),
+          scheduled_at: dateStart(properties["Scheduled Date"]),
+          scheduled_end: dateEnd(properties["Scheduled Date"]),
+          phones: rollupText(properties["Contact Phone"]),
+        });
+      }
+      cursor = json.has_more === true && typeof json.next_cursor === "string" ? json.next_cursor : "";
+      if (!cursor) break;
+    }
+  }
+  return rows;
+}
+
 /** A Make row is a test job when its title or address starts with test. Phones are not on that payload. */
 export function makeJobIsTest(job: TodayJob): boolean {
   return isJobsTodayTest({ title: job.title, address: job.address, phones: [] });
@@ -110,24 +184,38 @@ export type TodayList = { ok: true; date: string; jobs: TodayJob[]; message?: st
 
 const makeDown: JobsError = { ok: false, error: "upstream", message: "The server did not reply. Try again." };
 
-/** The copy-database list. Does not call Make and does not send anything. */
-export async function listNativeJobsToday(now = new Date()): Promise<{ status: number; body: { ok: true; date: string; jobs: TodayJob[] } | JobsError }> {
+/** The copy-database list. A real list also reads Notion and does not write either one. It does not call Make. */
+export async function listNativeJobsToday(
+  now = new Date(),
+  testOnly = true,
+  notion: (today: string) => Promise<TodayRow[]> = (today) => notionTodayRows(today),
+): Promise<{ status: number; body: TodayList | JobsError }> {
   const today = melbourneToday(now);
   const opened = await openBillingQuery();
-  if (!opened) {
-    return { status: 503, body: { ok: false, error: "upstream", message: "The test database is not connected." } };
+  let rows: TodayRow[] = [];
+  let copyFailed = !opened;
+  let refused = false;
+  if (opened) {
+    try {
+      assertShadowBranch(opened.branch);
+      rows = await loadTodayRows(opened.query);
+    } catch (error) {
+      copyFailed = true;
+      refused = error instanceof Error && /refus/i.test(error.message);
+    }
   }
-  try {
-    assertShadowBranch(opened.branch);
-  } catch {
-    return { status: 503, body: { ok: false, error: "upstream", message: "Refusing to read this database." } };
+  if (testOnly && refused) return { status: 503, body: { ok: false, error: "upstream", message: "Refusing to read this database." } };
+  if (testOnly && !opened) return { status: 503, body: { ok: false, error: "upstream", message: "The test database is not connected." } };
+  if (testOnly && copyFailed) return { status: 502, body: { ok: false, error: "upstream", message: "Today's jobs could not be read." } };
+  const live = testOnly ? [] : await notion(today).catch(() => [] as TodayRow[]);
+  if (copyFailed && live.length === 0) {
+    return { status: 503, body: { ok: false, error: "upstream", message: refused ? "Refusing to read this database." : "Today's jobs could not be read." } };
   }
-  try {
-    const rows = await loadTodayRows(opened.query);
-    return { status: 200, body: { ok: true, date: today, jobs: todayJobsFromRows(rows, today) } };
-  } catch {
-    return { status: 502, body: { ok: false, error: "upstream", message: "Today's jobs could not be read." } };
-  }
+  const copyJobs = todayJobsFromRows(rows, today, testOnly);
+  const jobs = todayJobsFromRows(mergeTodayRows(rows, live), today, testOnly);
+  const added = jobs.some((job) => !copyJobs.some((item) => sameJob(item.jobId) === sameJob(job.jobId)));
+  const message = copyFailed ? "The copy database could not be read. These jobs were read from Notion." : added ? "Some of today's jobs were read from Notion because the copy is behind." : "";
+  return { status: 200, body: { ok: true, date: today, jobs, ...(message ? { message } : {}) } };
 }
 
 /** Flag-on list: Make keeps the real jobs, the copy database supplies the test jobs. A Make failure still returns the test jobs. */
@@ -136,8 +224,14 @@ export async function listJobsToday(
   load: {
     native?: () => Promise<{ status: number; body: { ok: true; date: string; jobs: TodayJob[] } | JobsError }>;
     make?: () => Promise<JobsResult<{ ok: true; date: string; jobs: TodayJob[] }>>;
+    includeReal?: boolean;
   } = {},
 ): Promise<{ status: number; body: TodayList | JobsError }> {
+  const includeReal = load.includeReal === true || realSwitchOn(process.env, "jobsToday");
+  if (includeReal) {
+    const native = await (load.native ?? (() => listNativeJobsToday(now, false)))().catch(() => ({ status: 502, body: { ok: false as const, error: "upstream", message: "Today's jobs could not be read." } }));
+    return native.body.ok ? { status: 200, body: native.body } : { status: native.status, body: native.body };
+  }
   const [native, make] = await Promise.all([
     (load.native ?? (() => listNativeJobsToday(now)))().catch(() => ({ status: 502, body: { ok: false as const, error: "upstream", message: "Today's jobs could not be read." } })),
     (load.make ?? (() => listToday()))().catch(() => ({ status: 502, body: makeDown })),

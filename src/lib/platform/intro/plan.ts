@@ -1,6 +1,7 @@
 import { introBodyToHtml, introEmailAddress, introStatusText } from "@/lib/jobs-app/intro-email";
 import type { Business } from "@/lib/jobs-app/types";
 import { emailSendWindow } from "@/lib/platform/email-window";
+import { nativePathOpen, realMailTo, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Real jobs stay on Make even when this is on. */
@@ -10,7 +11,7 @@ export function nativeIntroEnabled(env: object = process.env): boolean {
 
 /** The native intro runs only for a TEST job, and only when the flag is exactly on. */
 export function nativeIntroAllowed(phones: readonly string[], env: object = process.env): boolean {
-  return nativeIntroEnabled(env) && isTestJob(phones);
+  return nativePathOpen({ enabled: nativeIntroEnabled(env), testJob: isTestJob(phones), real: realSwitchOn(env, "intro") });
 }
 
 /** Make sends a test intro here, and never to the address on the preview. */
@@ -50,7 +51,13 @@ export function chosenIntroEmails(tenants: readonly { email: string }[]): string
   return [...found];
 }
 
-/** Make's flush reads this payload. The only address in it is the test inbox. */
+/** A test job, or a real switch that is off, stays on the test inbox. A real job goes to the tenants only. */
+export function introMail(input: { testJob: boolean; real: boolean; emails: readonly string[] }): { toAddress: string; testMode: boolean } {
+  if (input.testJob || !input.real) return { toAddress: introTestInbox, testMode: true };
+  return { toAddress: realMailTo({ testJob: false, real: true, addresses: input.emails, testInbox: introTestInbox }), testMode: false };
+}
+
+/** Make's flush reads this payload. The PM is never copied. */
 export function introNotionPayload(input: {
   business: Business;
   jobId: string;
@@ -61,12 +68,15 @@ export function introNotionPayload(input: {
   body: string;
   name: string;
   stamp: string;
+  toAddress?: string;
+  testMode?: boolean;
 }): string {
   const from = introFrom(input.business);
+  const to = input.toAddress || introTestInbox;
   return JSON.stringify({
     v: 1,
     sender: "platform",
-    testMode: true,
+    testMode: input.testMode !== false,
     business: input.business,
     brand: from.brand,
     from: `${from.fromName} <${from.alias}>`,
@@ -74,7 +84,7 @@ export function introNotionPayload(input: {
     address: input.address,
     pmAgency: input.pmAgency,
     desc: input.desc,
-    tenants: [{ name: input.name.trim() || "Tenant", email: introTestInbox }],
+    tenants: [{ name: input.name.trim() || "Tenant", email: to }],
     confirmedAt: input.stamp,
     ccPm: "0",
     pmEmail: "",

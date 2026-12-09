@@ -16,6 +16,8 @@ import {
   completionText,
   nativeCompletionAllowed,
 } from "@/lib/platform/completion/plan";
+import { realMailTo, realSwitchOn } from "@/lib/platform/real-switch";
+import { isTestJob } from "@/lib/platform/test-job";
 
 const notionVersion = "2025-09-03";
 
@@ -28,6 +30,7 @@ export type CompletionLetter = {
   names: string[];
   vacant: boolean;
   replyTo: string;
+  emails?: readonly string[];
 };
 
 export type CompletionMail = {
@@ -42,7 +45,16 @@ export type CompletionMail = {
   references?: string;
 };
 
-type Row = { job_id: string; business: string; status: string; subject: string | null; html: string | null; message_id: string | null };
+type Row = { job_id: string; business: string; status: string; subject: string | null; html: string | null; message_id: string | null; to_address?: string | null };
+
+function completionRecipient(phones: readonly string[], emails: readonly string[] | undefined, env: object | undefined): string {
+  return realMailTo({
+    testJob: phones.some((phone) => isTestJob(phone)),
+    real: realSwitchOn(env ?? process.env, "completion"),
+    addresses: emails ?? [],
+    testInbox: completionTestInbox,
+  });
+}
 
 function headers(secret: string): Record<string, string> {
   return { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion };
@@ -51,6 +63,7 @@ function headers(secret: string): Record<string, string> {
 async function ensure(query: Query): Promise<void> {
   const source = readFileSync(join(process.cwd(), "db/migrations/031_completion_emails.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
+  await query(`ALTER TABLE platform.completion_emails ADD COLUMN IF NOT EXISTS to_address text NOT NULL DEFAULT ''`);
 }
 
 export async function queueCompletionEmail(input: {
@@ -63,19 +76,21 @@ export async function queueCompletionEmail(input: {
   markEmailed?: () => Promise<boolean>;
 }): Promise<{ status: "sent" | "queued" | "skipped" | "refused"; to: string }> {
   if (!nativeCompletionAllowed(input.phones, input.env)) return { status: "refused", to: "" };
+  const to = completionRecipient(input.phones, input.letter.emails, input.env);
+  if (!to) return { status: "skipped", to: "" };
   const now = input.now ?? new Date();
   const brand = completionBrand(input.letter.business);
   const subject = completionSubject(input.letter.address, input.letter.business);
   const html = completionHtml(input.letter);
   const existing = await input.query<Row>(`SELECT job_id, business, status, subject, html, message_id FROM platform.completion_emails WHERE job_id = $1`, [input.letter.jobId]);
-  if (existing[0]?.status === "sent") return { status: "skipped", to: completionTestInbox };
+  if (existing[0]?.status === "sent") return { status: "skipped", to };
   if (!existing[0]) {
     await input.query(
-      `INSERT INTO platform.completion_emails (job_id, business, status, subject, html, message_id, queued_at) VALUES ($1, $2, 'queued', $3, $4, $5, now()) ON CONFLICT (job_id) DO NOTHING`,
-      [input.letter.jobId, input.letter.business, subject, html, input.letter.replyTo],
+      `INSERT INTO platform.completion_emails (job_id, business, status, subject, html, message_id, to_address, queued_at) VALUES ($1, $2, 'queued', $3, $4, $5, $6, now()) ON CONFLICT (job_id) DO NOTHING`,
+      [input.letter.jobId, input.letter.business, subject, html, input.letter.replyTo, to],
     );
   }
-  if (!completionInWindow(now)) return { status: "queued", to: completionTestInbox };
+  if (!completionInWindow(now)) return { status: "queued", to };
   return sendQueued({
     jobId: input.letter.jobId,
     query: input.query,
@@ -93,14 +108,15 @@ async function sendQueued(input: {
   fallback: { subject: string; html: string; replyTo: string; fromName: string; alias: string };
 }): Promise<{ status: "sent" | "queued" | "skipped"; to: string }> {
   const claimed = await input.query<Row>(
-    `UPDATE platform.completion_emails SET status = 'sending' WHERE job_id = $1 AND status = 'queued' RETURNING job_id, business, status, subject, html, message_id`,
+    `UPDATE platform.completion_emails SET status = 'sending' WHERE job_id = $1 AND status = 'queued' RETURNING job_id, business, status, subject, html, message_id, to_address`,
     [input.jobId],
   );
   const row = claimed[0];
   if (!row) return { status: "skipped", to: completionTestInbox };
+  const to = row.to_address || completionTestInbox;
   const reply = row.message_id || input.fallback.replyTo;
   const mailed = await input.mail({
-    to: completionTestInbox,
+    to,
     subject: row.subject || input.fallback.subject,
     text: completionText(row.html || input.fallback.html),
     html: row.html || input.fallback.html,
@@ -111,11 +127,11 @@ async function sendQueued(input: {
   });
   if (!mailed.sent) {
     await input.query(`UPDATE platform.completion_emails SET status = 'queued' WHERE job_id = $1 AND status = 'sending'`, [input.jobId]);
-    return { status: "queued", to: completionTestInbox };
+    return { status: "queued", to };
   }
   await input.markEmailed();
   await input.query(`UPDATE platform.completion_emails SET status = 'sent', sent_at = now() WHERE job_id = $1`, [input.jobId]);
-  return { status: "sent", to: completionTestInbox };
+  return { status: "sent", to };
 }
 
 export async function flushCompletionEmails(input: {

@@ -49,8 +49,8 @@ test("issuing a draft uses the company counter and does not call another system"
   const issued = issueDraft(emptyLedger(), { job: exampleIssueJobs[0]!, kind: "general", amountEx: "1000", who: "Pat", when: "2026-12-01T00:00:00.000Z" });
   assert.equal(issued.ok, true);
   if (!issued.ok) return;
-  assert.equal(issued.number, "EMB_INV_0170");
-  assert.equal(issued.printed, "EMB_INV_0170");
+  assert.equal(issued.number, "EMB_INV_0176");
+  assert.equal(issued.printed, "EMB_INV_0176");
   assert.equal(issued.external, "none");
   assert.equal(issued.reminderDue, "2027-01-15");
   const plumbing = issueDraft(issued.ledger, { job: { id: "example-emporo", business: "emporo", title: "Example", customer: "Test Client", address: "2 Test St", description: "Leak" }, kind: "deposit", amountEx: "1000", who: "Pat", when: "2026-12-01T00:00:00.000Z" });
@@ -71,7 +71,7 @@ test("an unpaid change keeps the number, and a paid or BAS-reported change becom
   const paid = { ...unpaid.ledger, versions: unpaid.ledger.versions.map((item) => item.revision === 2 ? { ...item, paid: true } : item) };
   const credited = editAmountPlan(paid, { business: "emoro", jobId: "example-emoro", number: issued.number, newAmount: "900.00", reason: "Paid", who: "Pat", when: "2026-12-01T02:00:00.000Z", reminderSent: false });
   assert.equal(credited.plan.creditNumber, "EMB_CN_0001");
-  assert.equal(credited.plan.replacementNumber, "EMB_INV_0171");
+  assert.equal(credited.plan.replacementNumber, "EMB_INV_0177");
   const bas = editAmountPlan(unpaid.ledger, { business: "emoro", jobId: "example-emoro", number: issued.number, newAmount: "800.00", reason: "BAS", who: "Pat", when: "2026-12-01T03:00:00.000Z", reminderSent: false, basReported: true });
   assert.equal(bas.plan.creditNumber, "EMB_CN_0001");
 });

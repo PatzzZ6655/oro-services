@@ -6,6 +6,7 @@ import { melbourneEmailOpen } from "@/lib/platform/email-window";
 import { introInWindow, introTestInbox } from "@/lib/platform/intro/plan";
 import { completionBrand } from "@/lib/platform/completion/plan";
 import { signFeedbackToken } from "@/lib/platform/feedback/token";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Real jobs are never emailed by this path. */
@@ -14,7 +15,7 @@ export function nativePmReviewEnabled(env: object = process.env): boolean {
 }
 
 export function nativePmReviewAllowed(phones: readonly string[], env: object = process.env): boolean {
-  return nativePmReviewEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativePmReviewEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "pmReview") });
 }
 
 export { introInWindow as pmReviewInWindow, introTestInbox as pmReviewTestInbox };

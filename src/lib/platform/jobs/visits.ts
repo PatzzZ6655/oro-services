@@ -206,7 +206,7 @@ export function planVisitMail(input: {
   const changed = planVisitSteps({ before: input.before, next, business: input.business, address: input.address, jobId: "", phone: "" }).some((step) => step.change !== "keep");
   if (!first && (!input.notify || !changed)) return null;
   const pm = input.pmEmail.trim();
-  const cc = first && input.ccPm && pm.includes("@") ? pm : "";
+  const cc = first && pm.includes("@") ? pm : "";
   if (first) {
     const when = visitLabel(next[0]!);
     return {

@@ -8,6 +8,8 @@ import { postTelegram } from "@/lib/job-status/chase";
 import { checked, emailText, notionId, phoneText, plain, rollupEmail } from "@/lib/platform/fields";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { realSwitchOn } from "@/lib/platform/real-switch";
+import { isTestJob } from "@/lib/platform/test-job";
 import { completionBrand } from "@/lib/platform/completion/plan";
 import {
   lowScoreAlert,
@@ -50,6 +52,7 @@ type Row = {
   reply_to: string | null;
   kind?: string | null;
   phone?: string | null;
+  to_address?: string | null;
   queued_at?: string | Date | null;
   reminded_at?: string | Date | null;
   handled_at?: string | Date | null;
@@ -63,6 +66,7 @@ function ensureSql(): string[] {
 
 export async function ensurePmReviewTable(query: Query): Promise<void> {
   for (const statement of ensureSql()) await query(statement);
+  await query(`ALTER TABLE platform.pm_review_emails ADD COLUMN IF NOT EXISTS to_address text NOT NULL DEFAULT ''`);
 }
 
 export async function openPmReviewQuery(): Promise<{ query: Query; branch: string } | { refused: string }> {
@@ -82,7 +86,7 @@ async function deliver(input: {
   const business: Business = input.row.business === "emporo" ? "emporo" : "emoro";
   const brand = completionBrand(business);
   const mailed = await input.mail({
-    to: pmReviewTestInbox,
+    to: input.row.to_address || pmReviewTestInbox,
     subject: input.row.subject ?? "",
     text: input.row.body ?? "",
     html: (input.row.body ?? "").replace(/\n/g, "<br>"),
@@ -101,7 +105,7 @@ async function deliver(input: {
 
 async function claimAndSend(jobId: string, query: Query, mail: (message: PmReviewMail) => Promise<{ sent: boolean; messageId: string }>): Promise<boolean> {
   const claimed = await query<Row>(
-    `UPDATE platform.pm_review_emails SET status = 'sending' WHERE job_id = $1 AND status = 'queued' RETURNING job_id, business, status, score, comment, subject, body, reply_to`,
+    `UPDATE platform.pm_review_emails SET status = 'sending' WHERE job_id = $1 AND status = 'queued' RETURNING job_id, business, status, score, comment, subject, body, reply_to, kind, phone, to_address`,
     [jobId],
   );
   const row = claimed[0];
@@ -167,12 +171,14 @@ export async function placePmReview(input: {
   const subject = band === "tenant"
     ? tenantThanksSubject(input.address, input.business, replyTo)
     : pmReviewSubject(input.address, replyTo);
+  const real = realSwitchOn(env, "pmReview") && !input.phones.some((phone) => isTestJob(phone));
+  const toAddress = real ? (band === "pm" ? input.pmEmail.trim() : input.tenantEmail.trim()) : pmReviewTestInbox;
   const inserted = await input.query<Row>(
-    `INSERT INTO platform.pm_review_emails (job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at)
-     VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7, $8, '', now())
+    `INSERT INTO platform.pm_review_emails (job_id, business, status, score, comment, subject, body, reply_to, kind, phone, to_address, queued_at)
+     VALUES ($1, $2, 'queued', $3, $4, $5, $6, $7, $8, '', $9, now())
      ON CONFLICT (job_id) DO NOTHING
      RETURNING job_id`,
-    [jobId, input.business, input.score, input.comment.trim().slice(0, 500), subject, letter.text, replyTo, band],
+    [jobId, input.business, input.score, input.comment.trim().slice(0, 500), subject, letter.text, replyTo, band, toAddress],
   );
   if (!inserted[0]) return { status: "already" };
   if (!pmReviewInWindow(now)) return { status: "queued" };

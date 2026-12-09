@@ -1,4 +1,5 @@
 import { quoteMoneyFields } from "@/lib/platform/billing/money";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. The test phone is checked separately. */
@@ -8,7 +9,7 @@ export function nativeQuoteWordEnabled(env: object = process.env): boolean {
 
 /** The flag is on and one phone is the test mobile. Real jobs stay on Make. */
 export function nativeQuoteWordAllowed(env: object, phones: readonly string[]): boolean {
-  return nativeQuoteWordEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativeQuoteWordEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "quoteWord") });
 }
 
 /** These two documents are never copied, renamed, or edited. */

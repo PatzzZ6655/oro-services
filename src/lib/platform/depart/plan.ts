@@ -1,4 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Every other job still calls Make. */
@@ -8,7 +9,7 @@ export function nativeDepartEnabled(env: object = process.env): boolean {
 
 /** Native Depart only when the flag is on and a contact phone is 0430016655. */
 export function nativeDepartAllowed(phones: readonly string[], env: object = process.env): boolean {
-  return nativeDepartEnabled(env) && phones.some((phone) => isTestJob(phone));
+  return nativePathOpen({ enabled: nativeDepartEnabled(env), testJob: phones.some((phone) => isTestJob(phone)), real: realSwitchOn(env, "depart") });
 }
 
 /** A second press, or Make and the platform together, inside this window does not create another visit. */

@@ -33,9 +33,10 @@ export type NumberLedger = {
 
 /**
  * Pat decided on 30 Nov 2026: each company has its own counter.
- * Emoro's next number is EMB_INV_0170. Emporo's next number is EMP_INV_0138.
+ * Emoro's last used number is EMB_INV_0175 (Drive and Notion, 7 Dec 2026), so the next one is never below EMB_INV_0176.
+ * Emporo's last used number is EMP_INV_0137, so the next one is never below EMP_INV_0138.
  */
-export const sequenceSeeds = { emoro: 170, emporo: 138 } as const;
+export const sequenceSeeds = { emoro: 176, emporo: 138 } as const;
 
 /** Shadow credit notes use this format. */
 export const creditNumberPending = "Credit notes use EMB_CN_0001 and EMP_CN_0001.";
