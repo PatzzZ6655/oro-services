@@ -7,6 +7,7 @@ import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { Screen } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
+import { melbourneOffset } from "@/lib/platform/calendar/zone";
 
 type View = "agenda" | "month" | "week" | "3" | "2" | "1";
 
@@ -20,11 +21,6 @@ const views: { id: View; label: string; days: number }[] = [
 ];
 
 const companyFill = { emoro: "#ea580c", emporo: "#2563eb", personal: "#94a3b8" } as const;
-
-function melbourneOffset(day: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", timeZoneName: "longOffset" }).formatToParts(new Date(`${day}T02:00:00.000Z`));
-  return (parts.find((part) => part.type === "timeZoneName")?.value ?? "GMT+11:00").replace("GMT", "") || "+11:00";
-}
 
 function melbourneDay(ms: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));

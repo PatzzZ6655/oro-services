@@ -136,20 +136,24 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
   await query(
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, status_raw, priority, contact_state,
-       scheduled_at, scheduled_end, address, inactive
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       scheduled_at, scheduled_end, address, inactive, google_calendar_event_id
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
      ON CONFLICT (notion_id) DO UPDATE SET
        status = EXCLUDED.status,
        status_raw = EXCLUDED.status_raw,
        scheduled_at = EXCLUDED.scheduled_at,
        scheduled_end = EXCLUDED.scheduled_end,
        address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END,
+       google_calendar_event_id = CASE WHEN $13 <> '' THEN $13 ELSE platform.jobs.google_calendar_event_id END,
        inactive = EXCLUDED.inactive,
        copied_at = now(),
        title = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.title ELSE platform.jobs.title END,
        description = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.description ELSE platform.jobs.description END`,
-    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive],
+    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive, mapped.googleCalendarEventId],
   );
+  if (mapped.googleCalendarEventId) {
+    await query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [mapped.notionId, mapped.googleCalendarEventId]);
+  }
 }
 
 async function writeDocuments(query: Query, business: Business, parentKind: "quote" | "invoice", parentId: string, documents: { id: string; label: string; externalId: string; url: string }[]): Promise<void> {

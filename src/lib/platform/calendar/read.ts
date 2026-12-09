@@ -1,3 +1,4 @@
+import { melbourneOffset } from "@/lib/platform/calendar/zone";
 import { calendarOAuthClient } from "@/lib/platform/calendar/write";
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -60,7 +61,7 @@ function whenOf(value: unknown): { ms: number; allDay: boolean } | null {
     return Number.isFinite(ms) ? { ms, allDay: false } : null;
   }
   if (typeof row.date === "string") {
-    const ms = Date.parse(`${row.date}T00:00:00+11:00`);
+    const ms = Date.parse(`${row.date}T00:00:00${melbourneOffset(row.date)}`);
     return Number.isFinite(ms) ? { ms, allDay: true } : null;
   }
   return null;

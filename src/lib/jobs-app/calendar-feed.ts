@@ -5,6 +5,7 @@ import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/
 import { boardGroup } from "@/lib/job-status/map";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { unscheduledJob, visitIcon, visitIconMark } from "@/lib/jobs-app/calendar-phase2";
+import { melbourneOffset } from "@/lib/platform/calendar/zone";
 
 export function calendarViewEnabled(env: object = process.env): boolean {
   return (env as { PLATFORM_NATIVE_CALENDAR_VIEW?: string }).PLATFORM_NATIVE_CALENDAR_VIEW === "1";
@@ -46,12 +47,6 @@ export type CalendarVisitRow = {
   visit_event: string | null;
   position: string | null;
 };
-
-function melbourneOffset(date: string): string {
-  const noon = new Date(`${date}T02:00:00.000Z`);
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", timeZoneName: "longOffset" }).formatToParts(noon);
-  return (parts.find((part) => part.type === "timeZoneName")?.value ?? "GMT+11:00").replace("GMT", "") || "+11:00";
-}
 
 export function visitInstant(date: string, time: string): number {
   const day = date.slice(0, 10);

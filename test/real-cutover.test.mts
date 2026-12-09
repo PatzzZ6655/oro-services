@@ -47,6 +47,7 @@ test("every real switch is off unless it is exactly 1, and the live automation f
     "PLATFORM_REAL_PM_REVIEW_EMAIL",
     "PLATFORM_REAL_NEW_JOB",
     "PLATFORM_REAL_VOUCHERS",
+    "PLATFORM_REAL_CALENDAR",
   ]);
   for (const name of Object.keys(realSwitches) as (keyof typeof realSwitches)[]) {
     assert.equal(realSwitchOn({}, name), false);

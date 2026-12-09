@@ -3,7 +3,10 @@ import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction
 import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { mapStatus } from "@/lib/job-status/map";
+import { makeCalendarDescription, writeCalendarNotion } from "@/lib/platform/calendar/notion";
+import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
+import { realSwitchOn } from "@/lib/platform/real-switch";
 import { calendarSyncRealJobs } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
@@ -177,11 +180,14 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
     date: input.date,
     time: clock(input.time),
     eventId,
+    contactName: input.tenantName,
+    contactPhone: phone,
   });
+  plan.payload.description = makeCalendarDescription(input.tenantName, phone, "");
   const written = await applyCalendarPlan({
     ...plan.payload,
     phone,
-    ...(eventId ? { event: eventId, action: "update" } : { action: "create" }),
+    ...(eventId ? { event: eventId, action: "update", keepStyle: "1" } : { action: "create" }),
   });
   if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
     return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
@@ -192,8 +198,69 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
   const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
   if (first) {
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, written.eventId]);
+    await writeCalendarNotion({ jobId, eventId: written.eventId }).catch(() => false);
   }
   return { ok: true, ...quiet, message: "Calendar updated. Nothing was sent." };
+}
+
+/** Saves the visit and the Notion date for a real job. Status and email stay unchanged. */
+async function saveRealCalendarBooking(input: BookingWrite, phone: string): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
+  const jobId = input.jobId.trim();
+  const quiet = { mailed: false, stamp: "", status: "" };
+  const existing = await rows<{ google_calendar_event_id: string | null; address: string | null; priority: string | null }>(
+    input.query,
+    `SELECT google_calendar_event_id, address, priority FROM platform.jobs WHERE notion_id = $1`,
+    [jobId],
+  );
+  const eventId = realCalendarEventId(existing[0]?.google_calendar_event_id ?? "");
+  const address = existing[0]?.address || input.address;
+  if (input.action === "cancel") {
+    if (eventId) {
+      const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: input.date || "2026-01-01", time: clock(input.time), eventId });
+      await applyCalendarPlan({ ...plan.payload, action: "delete", event: eventId, phone });
+    }
+    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '', scheduled_at = '' WHERE notion_id = $1`, [jobId]);
+    await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
+    await writeCalendarNotion({ jobId, clear: true }).catch(() => false);
+    return { ok: true, ...quiet, message: "The booking was cancelled. Nothing was sent." };
+  }
+  const start = melbourneDateTime(input.date, clock(input.time));
+  const plan = shadowVisitPlan({
+    id: jobId,
+    business: input.business,
+    address,
+    date: input.date,
+    time: clock(input.time),
+    eventId,
+    contactName: input.tenantName,
+    contactPhone: phone,
+  });
+  plan.payload.description = makeCalendarDescription(input.tenantName, phone, existing[0]?.priority ?? "");
+  if (eventId) plan.payload.keepStyle = "1";
+  const written = await applyCalendarPlan({
+    ...plan.payload,
+    phone,
+    ...(eventId ? { event: eventId, action: "update" } : { action: "create" }),
+  });
+  if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
+    return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
+  }
+  const end = plan.payload.end;
+  await rows(
+    input.query,
+    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, google_calendar_event_id)
+     VALUES ($1, $2, $3, '', 'has_contact', $4, $5, $6)
+     ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END`,
+    [jobId, input.business, address || "Untitled job", start, address, written.eventId],
+  );
+  await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
+  await rows(
+    input.query,
+    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, 1, $3, $4, '', $5)`,
+    [`${jobId}-visit-1`, jobId, input.date, clock(input.time), written.eventId],
+  );
+  await writeCalendarNotion({ jobId, eventId: written.eventId, start, end }).catch(() => false);
+  return { ok: true, ...quiet, stamp: start, message: "The time was saved. Nothing was sent." };
 }
 
 /** A time is agreed. Stop the chase and leave the status until the visit is saved. */
@@ -216,6 +283,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
   const gate = bookingConfirmAllowed(phone);
   if (!gate.allowed) {
+    if (realSwitchOn(process.env, "calendar") && calendarSyncEnabled()) return saveRealCalendarBooking(input, phone);
     if (input.action === "cancel" || !calendarSyncRealJobs() || !calendarSyncEnabled()) {
       return { ok: false, message: gate.note, mailed: false, stamp: "", status: "" };
     }

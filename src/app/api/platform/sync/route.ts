@@ -4,6 +4,7 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { importWindow, melbourneHour } from "@/lib/platform/parallel/report";
+import { reconcileRealCalendars } from "@/lib/platform/calendar/reconcile";
 import { runCopySync } from "@/lib/platform/sync/copy";
 
 export const maxDuration = 10;
@@ -39,7 +40,9 @@ export async function POST(request: Request): Promise<Response> {
     const branch = found[0]?.branch ?? "";
     const token = process.env.NOTION_TOKEN?.trim() ?? "";
     const result = await runCopySync({ dryRun, branch, query, fetchImpl: fetch, token, hour: melbourneHour() });
-    return json(result.body, result.status);
+    if (result.status !== 200 || !("ok" in result.body) || result.body.ok !== true || result.body.skipped) return json(result.body, result.status);
+    const calendar = await reconcileRealCalendars({ dryRun, branch, query, env: process.env, fetchImpl: fetch }).catch(() => null);
+    return json({ ...result.body, calendar });
   } catch {
     return json({ ok: false, message: "The copy sync did not finish. Nothing was sent." }, 500);
   }
