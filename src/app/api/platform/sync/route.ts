@@ -3,7 +3,7 @@ import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
-import { importWindow, melbourneHour } from "@/lib/platform/parallel/report";
+import { melbourneHour, syncAllowed } from "@/lib/platform/parallel/report";
 import { reconcileRealCalendars } from "@/lib/platform/calendar/reconcile";
 import { runCopySync } from "@/lib/platform/sync/copy";
 
@@ -30,7 +30,7 @@ export async function POST(request: Request): Promise<Response> {
       return json({ ok: false, message: "That request was not valid." }, 400);
     }
   }
-  if (!importWindow(melbourneHour())) return json({ ok: true, skipped: true, dryRun, wrote: false });
+  if (!syncAllowed(dryRun, melbourneHour())) return json({ ok: true, skipped: true, dryRun, wrote: false });
   const database = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
   if (platformDatabaseDecision(database) !== "check") return json({ ok: false, message: "The test database is not connected." }, 503);
   try {

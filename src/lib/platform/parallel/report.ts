@@ -10,6 +10,11 @@ export function importWindow(hour: number): boolean {
   return hour >= 7 && hour <= 19;
 }
 
+/** A dry run can be checked at any hour. A real run stays inside the Melbourne window. */
+export function syncAllowed(dryRun: boolean, hour: number): boolean {
+  return dryRun || importWindow(hour);
+}
+
 /**
  * The only Notion-to-copy writer on a schedule is the Vercel cron at 07:00 UTC, once a day.
  * In December that is 18:00 Melbourne, inside the 07:00–19:00 window. It copies unedited jobs and does not refresh invoices.
