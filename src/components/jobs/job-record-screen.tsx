@@ -93,6 +93,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [reminderFor, setReminderFor] = useState("");
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
+  const [quoteDecision, setQuoteDecision] = useState(false);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
   const invoiceWasOpen = useRef(false);
@@ -112,12 +113,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       setInvoiceLive(listed.live === true);
       return listed.invoices ?? [];
     }).catch(() => [] as ListedInvoice[]);
-    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean }>("/jobs/api/quote", {
+    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean; decision?: boolean }>("/jobs/api/quote", {
       mode: "quoteList",
       business,
       jobId: id,
       title: loaded.title,
       address: loaded.address,
+      phones: loaded.contacts.map((contact) => contact.phone),
     }).then((listed) => listed).catch(() => null);
     void Promise.all([invoicesRequest, quotesRequest]).then(([invoiceRows, quoteList]) => {
       setInvoices(invoiceRows);
@@ -125,6 +127,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       if (quoteList) {
         setQuotes(quoteList.quotes ?? []);
         setDriveConnected(quoteList.driveConnected === true);
+        setQuoteDecision(quoteList.decision === true);
       }
       setQuotesLoaded(true);
     });
@@ -304,6 +307,35 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     });
   }
 
+  async function decideQuote(quote: ListedQuote, decision: "approve" | "reject") {
+    setBusy("Filing");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string; changed: boolean; status?: string }>("/jobs/api/quote", {
+        mode: "quoteDecision",
+        decision,
+        business,
+        jobId: id,
+        pageId: quote.pageId,
+        title: loaded.title,
+        address: loaded.address,
+        phones: loaded.contacts.map((contact) => contact.phone),
+      });
+      setNote(result.message);
+      if (result.changed && result.status) {
+        setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status ?? item.status } : item));
+        if (decision === "approve") {
+          const next = await load();
+          if (next) setJob(next);
+        }
+      }
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The quote was not filed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   function sendInvoiceUpdate(invoice: ListedInvoice) {
     if (!quoteUpdateShouldSend(invoice.docId, invoiceUpdateLock.current)) return;
     void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string; docUrl?: string }>("/jobs/api/invoice", {
@@ -366,6 +398,12 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {quote.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton> : null}
+              {quoteDecision && quote.source === "formal" ? (
+                <div className="flex flex-col gap-2">
+                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void decideQuote(quote, "approve")}>Approve quote</JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void decideQuote(quote, "reject")}>Reject quote</JobsButton>
+                </div>
+              ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
                   {quote.status === "accepted" ? (
