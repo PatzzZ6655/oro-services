@@ -217,4 +217,48 @@ test("a vacant checkbox on a Notion job becomes a key-collect SMS", () => {
   assert.equal(picks[0]?.address, "1 Test Street");
   assert.equal(picks[0]?.tenantPhone, "+61430016655");
   assert.deepEqual(suggestTemplates(picks[0]?.status ?? "", { vacant: picks[0]?.vacant }), [{ id: "keys", variant: "collect" }]);
+  const secondId = "cccccccccccccccccccccccccccccccc";
+  const pair = smsPicksFromPages({
+    business: "emoro",
+    jobs: [
+      {
+        id: jobId,
+        properties: {
+          Job: title("Unit 2/17 Calvin Cr"),
+          Status: { select: { name: "New Work Order" } },
+          Contacts: { relation: [{ id: contactId }, { id: secondId }] },
+          "Job Description": { rich_text: [{ plain_text: "Kitchen tap is dripping.\nDoor lock is loose." }] },
+          "Property Address (rollup)": { rollup: { array: [title("Unit 2/17 Calvin Cr, Doncaster East")] } },
+        },
+      },
+    ],
+    contacts: [
+      {
+        id: contactId,
+        properties: {
+          Name: title("Siavash Jafari"),
+          Phone: { phone_number: "+61452261820" },
+          Select: { select: { name: "Tenant" } },
+        },
+      },
+      {
+        id: secondId,
+        properties: {
+          Name: title("Marzia Safarvandi"),
+          Phone: { phone_number: "0430016655" },
+          Select: { select: { name: "Tenant" } },
+        },
+      },
+    ],
+    customers: [],
+    properties: [],
+  });
+  assert.deepEqual(pair[0]?.tenants, [
+    { name: "Siavash Jafari", phone: "+61452261820" },
+    { name: "Marzia Safarvandi", phone: "+61430016655" },
+  ]);
+  assert.equal(pair[0]?.description, "Kitchen tap is dripping.\nDoor lock is loose.");
+  assert.equal(suggestTemplates("New Work Order", { quoteFirst: true })[0]?.id, "first-visit");
+  assert.equal(suggestTemplates("In Progress", { quoteFirst: true })[0]?.variant, "8");
+  assert.equal(suggestTemplates("In Progress")[0]?.variant, "1");
 });

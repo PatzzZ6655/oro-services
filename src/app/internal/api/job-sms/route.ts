@@ -3,6 +3,7 @@ import { publicOrigin } from "@/lib/auth/google";
 import { currentUser } from "@/lib/auth/current";
 import { findSmsPick, searchSmsPicks, type SmsPick } from "@/lib/sms-job-pick";
 import { loadSmsPicks } from "@/lib/sms-job-pick-live";
+import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 
 export const maxDuration = 60;
 
@@ -23,6 +24,11 @@ function share(job: SmsPick) {
     vacant: job.vacant,
     tenantName: job.tenantName,
     tenantPhone: job.tenantPhone,
+    tenants: job.tenants ?? [],
+    description: job.description ?? "",
+    area: job.area ?? "",
+    time: job.time ?? "",
+    visits: job.visits ?? "",
     pmName: job.pmName,
     pmPhone: job.pmPhone,
     brand: job.brand,
@@ -42,7 +48,8 @@ export async function POST(request: Request): Promise<Response> {
   if (id) {
     const job = findSmsPick(loaded.jobs, id);
     if (!job) return json({ ok: false, message: "That job was not found." }, 404);
-    return json({ ok: true, job: share(job) });
+    const details = await loadIntroDetails(job.id);
+    return json({ ok: true, job: share({ ...job, ...details }) });
   }
   const query = typeof body?.q === "string" ? body.q : "";
   return json({ ok: true, jobs: searchSmsPicks(loaded.jobs, query).map(share) });

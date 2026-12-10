@@ -52,6 +52,33 @@ import { keptCount, NEW_JOB_MAX_EDGE, NEW_JOB_MAX_IMAGES, NEW_JOB_QUALITIES } fr
 import type { AgencyClient } from "@/lib/jobs-app/client-match";
 import { businessLabel, isBusiness, type Business, type Contact, type NewJobResult } from "@/lib/jobs-app/types";
 
+function firstSmsHref(result: NewJobResult, status: string, details: JobDetails): string {
+  const people = (result.tenants.length > 0
+    ? result.tenants
+    : [
+        { name: result.tenant1, phone: result.phone1, email: result.email1 },
+        { name: result.tenant2, phone: result.phone2, email: "" },
+      ]
+  ).filter((row) => row.name.trim() || row.phone.trim());
+  const first = people.find((row) => row.phone.trim()) ?? people[0];
+  return firstContactChooserHref({
+    status,
+    jobId: result.jobId,
+    name: first?.name || result.tenant1,
+    address: result.address,
+    brand: result.brand,
+    phone: first?.phone || result.phone1,
+    pmName: result.pmName,
+    pmPhone: result.pmPhone,
+    agency: result.pmAgency,
+    tenants: people,
+    description: result.desc || result.description,
+    area: details.area,
+    time: details.time,
+    visits: details.visits,
+  });
+}
+
 function created(value: boolean | null): string {
   if (value === true) return "New";
   if (value === false) return "Already there";
@@ -520,16 +547,7 @@ export function NewJobScreen() {
       if (plan.next === "schedule" && created.jobId) {
         router.push(`/jobs/schedule?job=${encodeURIComponent(created.jobId)}`);
       } else if (plan.next === "sms" && created.jobId && isBusiness(business)) {
-        router.push(firstContactChooserHref({
-          status: plan.status || "New Work Order",
-          name: created.tenant1,
-          address: created.address,
-          brand: created.brand || businessLabel(business),
-          phone: created.phone1,
-          pmName: created.pmName,
-          pmPhone: created.pmPhone,
-          agency: created.pmAgency,
-        }));
+        router.push(firstSmsHref({ ...created, brand: created.brand || businessLabel(business) }, plan.status || "New Work Order", jobDetails));
       }
       if (isBusiness(business) && created.jobId) rememberSchedule(business, created.jobId, setIntroScheduled, () => router.push("/jobs/login"));
     } catch (reason) {
@@ -592,6 +610,7 @@ export function NewJobScreen() {
         tenants: action === "send" ? recipients : people,
         ...introCcPayload(ccPm, result.pmEmail),
         ...(action === "send" ? { subject: draft.subject, body: draft.body } : {}),
+        details: jobDetails,
       });
       clearStoredNewJobDraft();
       clearStoredNewJobIntro();
@@ -745,16 +764,7 @@ export function NewJobScreen() {
           <SkipContinueScreen
             message={introStatusText(introStatus.status, introStatus.message)}
             hideTenantSms={skipFacts.hide}
-            smsHref={firstContactChooserHref({
-              status: skipFacts.status,
-              name: result.tenants.find((row) => row.name.trim())?.name || result.tenant1,
-              address: result.address,
-              brand: result.brand || businessLabel(business),
-              phone: result.tenants.find((row) => row.phone.trim())?.phone || result.phone1,
-              pmName: result.pmName,
-              pmPhone: result.pmPhone,
-              agency: result.pmAgency,
-            })}
+            smsHref={firstSmsHref({ ...result, brand: result.brand || businessLabel(business) }, skipFacts.status, jobDetails)}
             jobHref={jobRecordHref(business, result.jobId)}
             onDone={() => setIntroPhase("done")}
           />

@@ -10,6 +10,7 @@ import { JOBS_COOKIE, readJobsSession } from "@/lib/jobs-app/session";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { businessLabel, isBusiness } from "@/lib/jobs-app/types";
 import { placeholderKind } from "@/lib/platform/fields";
+import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { advanceChase, applyBooking, applyReply, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
@@ -149,8 +150,10 @@ async function oneJob(jobId: string, businessRaw: string) {
   const loaded = await loadJob(business, jobId);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   const tenants = loaded.job.contacts.filter((contact) => contact.role === "tenant");
-  const namedTenant = tenants.find((contact) => placeholderKind(contact.name, contact.email) === null) ?? tenants[0] ?? loaded.job.contacts[0];
+  const bookable = tenants.filter((contact) => placeholderKind(contact.name, contact.email) === null && contact.phone.trim());
+  const namedTenant = bookable[0] ?? tenants[0] ?? loaded.job.contacts[0];
   const phone = namedTenant?.phone ?? "";
+  const details = await loadIntroDetails(loaded.job.jobId);
   const smsHref = scheduleSmsHref({
     status: loaded.job.status,
     vacant: loaded.job.vacant,
@@ -161,6 +164,12 @@ async function oneJob(jobId: string, businessRaw: string) {
     pmPhone: loaded.job.pmPhone,
     brand: businessLabel(business),
     address: loaded.job.address,
+    jobId: loaded.job.jobId,
+    description: loaded.job.description,
+    area: details.area,
+    time: details.time,
+    visits: details.visits,
+    tenants: bookable.map((contact) => ({ name: contact.name, phone: contact.phone, email: contact.email })),
   });
   const opened = await openChaseQuery().catch(() => ({ note: "The test database is not connected." }));
   const visits = "query" in opened ? await platformVisits(opened.query, jobId, loaded.job.scheduled) : visitsFromScheduled(loaded.job.scheduled);

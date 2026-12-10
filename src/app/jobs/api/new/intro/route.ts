@@ -1,6 +1,8 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { cleanJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import { loadJob } from "@/lib/jobs-app/job-record";
 import { sendIntroEmail } from "@/lib/jobs-app/webhooks";
+import { saveIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { nativeIntroAllowed, nativeIntroEnabled } from "@/lib/platform/intro/plan";
 import { sendNativeIntro } from "@/lib/platform/intro/send";
@@ -35,6 +37,7 @@ export async function POST(request: Request) {
     return jobsJson({ ok: false, error: "bad_request", message: "Choose send or skip." }, 400);
   }
   const jobId = typeof input.jobId === "string" ? input.jobId : "";
+  await saveIntroDetails(jobId, readIntroDetails(input.details));
   const loaded = nativeIntroEnabled() ? await loadJob(business, jobId).catch(() => null) : null;
   const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
   if (nativeIntroAllowed(phones)) {
@@ -66,4 +69,14 @@ export async function POST(request: Request) {
     body: typeof input.body === "string" ? input.body : "",
   });
   return jobsJson(result.body, result.status);
+}
+
+function readIntroDetails(value: unknown): JobDetails {
+  if (!value || typeof value !== "object") return cleanJobDetails(null);
+  const row = value as Record<string, unknown>;
+  return cleanJobDetails({
+    area: typeof row.area === "string" ? row.area : "",
+    time: typeof row.time === "string" ? row.time : "",
+    visits: typeof row.visits === "string" ? row.visits : "",
+  });
 }

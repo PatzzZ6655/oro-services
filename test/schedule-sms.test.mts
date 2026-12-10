@@ -22,6 +22,31 @@ test("a contacting-tenant text uses the test phone and a placeholder tenant is h
   assert.match(href, /status=Contacting\+Tenant\+0/);
   assert.match(href, /to=0430016655/);
   assert.equal(href.includes("0412"), false);
+  const group = scheduleSmsHref({
+    status: "New Work Order",
+    vacant: false,
+    tenantName: "Siavash Jafari",
+    tenantEmail: "",
+    tenantPhone: "+61452261820",
+    pmName: "Barry Plant - Jane Gao",
+    pmPhone: "",
+    brand: "Emoro Building",
+    address: "Unit 2/17 Calvin Cr, Doncaster East",
+    jobId: "job-1",
+    description: "Kitchen tap is dripping.",
+    area: "inside",
+    time: "quote",
+    visits: "",
+    tenants: [
+      { name: "Siavash Jafari", phone: "+61452261820" },
+      { name: "Marzia Safarvandi", phone: "0430016655" },
+    ],
+  });
+  assert.match(group, /who=Siavash\+Jafari%7C%2B61452261820/);
+  assert.match(group, /who=Marzia\+Safarvandi%7C0430016655/);
+  assert.match(group, /time=quote/);
+  assert.match(group, /job=job-1/);
+  assert.equal(group.includes("Jane"), true);
   const hidden = scheduleSmsHref({
     status: "Contacting Tenant 0",
     vacant: false,

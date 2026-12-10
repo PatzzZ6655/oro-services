@@ -1,9 +1,12 @@
 export type WorkArea = "" | "inside" | "outside" | "roof" | "both";
-export type WorkSpan = "" | "hours" | "half" | "day" | "days" | "inspect";
+export type WorkSpan = "" | "hours" | "half" | "day" | "days" | "inspect" | "quote";
 export type WorkVisits = "" | "1" | "2" | "3" | "inspect";
 
 /** Stored and mirrored text for the new chip. Existing option ids stay as they are. */
 export const inspectFirstLabel = "Inspect first";
+export const quoteFirstLabel = "Quote first";
+
+export const quoteFirstSentence = "We'll first visit to inspect the work and prepare a quote for your property manager to approve. Once it's approved, we'll be in touch to arrange a time for the repair.";
 
 export type JobDetails = {
   area: WorkArea;
@@ -20,7 +23,7 @@ const areaLine: Record<Exclude<WorkArea, "">, string> = {
   both: "We'll be working both inside and outside, so we'll need someone home for the inside part.",
 };
 
-const timeLine: Record<Exclude<WorkSpan, "" | "inspect">, string> = {
+const timeLine: Record<Exclude<WorkSpan, "" | "inspect" | "quote">, string> = {
   hours: "1–2 hours",
   half: "half a day",
   day: "1 day",
@@ -36,8 +39,11 @@ const visitsLine: Record<Exclude<WorkVisits, "" | "inspect">, string> = {
 export const inspectFirstSentence = "We'll need to take a look on site first before we can confirm how long the work will take and how many visits it will need. Our team will talk it through with you on the day.";
 
 function cleanSpan(value: unknown): WorkSpan {
-  if (value === "hours" || value === "half" || value === "day" || value === "days" || value === "inspect") return value;
-  if (typeof value === "string" && value.trim().toLowerCase() === inspectFirstLabel.toLowerCase()) return "inspect";
+  if (value === "hours" || value === "half" || value === "day" || value === "days" || value === "inspect" || value === "quote") return value;
+  if (typeof value !== "string") return "";
+  const text = value.trim().toLowerCase();
+  if (text === inspectFirstLabel.toLowerCase()) return "inspect";
+  if (text === quoteFirstLabel.toLowerCase()) return "quote";
   return "";
 }
 
@@ -58,7 +64,13 @@ export function cleanJobDetails(value: { area?: string; time?: string; visits?: 
 
 /** Text stored for a chip. Existing ids are unchanged. Inspect first is the words, not a new code. */
 export function jobDetailStoredText(value: string): string {
-  return value === "inspect" ? inspectFirstLabel : value;
+  if (value === "inspect") return inspectFirstLabel;
+  if (value === "quote") return quoteFirstLabel;
+  return value;
+}
+
+export function quoteFirstChosen(details: { time?: string } | null | undefined): boolean {
+  return cleanJobDetails(details).time === "quote";
 }
 
 export function needsInspectFirst(details: { area?: string; time?: string; visits?: string } | null | undefined): boolean {
@@ -71,7 +83,9 @@ export function jobDetailsBlock(details: { area?: string; time?: string; visits?
   const chosen = cleanJobDetails(details);
   const lines: string[] = [];
   if (chosen.area) lines.push(`• ${areaLine[chosen.area]}`);
-  if (chosen.time === "inspect" || chosen.visits === "inspect") {
+  if (chosen.time === "quote") {
+    lines.push(`• ${quoteFirstSentence}`);
+  } else if (chosen.time === "inspect" || chosen.visits === "inspect") {
     lines.push(`• ${inspectFirstSentence}`);
   } else {
     if (chosen.time) lines.push(`• The work should take about ${timeLine[chosen.time]}.`);
