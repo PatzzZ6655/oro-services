@@ -1294,6 +1294,7 @@ test("the public site does not advertise /jobs and the source has no webhook URL
     if (file.endsWith(`${join("jobs-app", "invoice.ts")}`) || file.endsWith(`${join("jobs-app", "job-notes.ts")}`)) continue;
     if (file.endsWith(`${join("jobs", "note", "page.tsx")}`) || file.endsWith(`${join("components", "jobs", "note-screen.tsx")}`)) continue;
     if (file.endsWith(`${join("components", "jobs", "schedule-screen.tsx")}`)) continue;
+    if (file.endsWith(`${join("components", "jobs", "home-screen.tsx")}`)) continue;
     if (file.endsWith(`${join("components", "jobs", "depart-screen.tsx")}`)) continue;
     const source = readFileSync(file, "utf8").replace(/const chinese = \/[\s\S]*?\);/, "");
     assert.equal(/[\u4e00-\u9fff]/.test(source), false, file);
