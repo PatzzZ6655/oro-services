@@ -6,6 +6,7 @@ import { JobSmsScreen } from "@/components/internal/job-sms-screen";
 import { PortalFallback, PortalFrame } from "@/components/internal/portal-frame";
 import { findSmsPick } from "@/lib/sms-job-pick";
 import { loadSmsPicks } from "@/lib/sms-job-pick-live";
+import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 
 export const metadata: Metadata = {
   title: "SMS for a job",
@@ -31,8 +32,9 @@ async function JobSms({ searchParams }: { searchParams: Promise<{ job?: string }
     const loaded = await loadSmsPicks();
     if (!loaded.ok) initialNote = loaded.message;
     else {
-      initialJob = findSmsPick(loaded.jobs, initialId);
-      if (!initialJob) initialNote = "That job was not found.";
+      const found = findSmsPick(loaded.jobs, initialId);
+      if (!found) initialNote = "That job was not found.";
+      else initialJob = { ...found, ...(await loadIntroDetails(found.id)) };
     }
   }
   return (

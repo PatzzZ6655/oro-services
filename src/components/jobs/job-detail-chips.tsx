@@ -46,10 +46,17 @@ export function JobDetailChips({ value = emptyJobDetails, onChange }: { value?: 
           { id: "day", label: "1 day" },
           { id: "days", label: "A few days" },
           { id: "inspect", label: "Inspect first" },
+          { id: "quote", label: "Quote first" },
         ]}
-        onPick={(id) => pick("time", id)}
+        onPick={(id) => {
+          if (id === "quote") {
+            onChange({ ...value, time: value.time === "quote" ? "" : "quote", visits: "" });
+            return;
+          }
+          pick("time", id);
+        }}
       />
-      <Group<WorkVisits>
+      {value.time === "quote" ? null : <Group<WorkVisits>
         label="Visits"
         value={value.visits}
         options={[
@@ -59,7 +66,7 @@ export function JobDetailChips({ value = emptyJobDetails, onChange }: { value?: 
           { id: "inspect", label: "Inspect first" },
         ]}
         onPick={(id) => pick("visits", id)}
-      />
+      />}
     </div>
   );
 }

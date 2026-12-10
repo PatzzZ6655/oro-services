@@ -27,6 +27,11 @@ export type SmsPick = {
   pmName: string;
   pmPhone: string;
   brand: string;
+  description?: string;
+  tenants?: { name: string; phone: string }[];
+  area?: string;
+  time?: string;
+  visits?: string;
 };
 
 const businesses: Business[] = ["emoro", "emporo"];
@@ -47,6 +52,19 @@ function rollupPlain(value: unknown): string {
 
 function clip(value: string, max: number): string {
   return value.replace(/[\u0000-\u001F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function descriptionText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const rich = (value as { rich_text?: unknown }).rich_text;
+  if (!Array.isArray(rich)) return "";
+  return rich
+    .map((part) => (part && typeof part === "object" && typeof (part as { plain_text?: unknown }).plain_text === "string" ? (part as { plain_text: string }).plain_text : ""))
+    .join("")
+    .replace(/\u0000/g, "")
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .slice(0, 4000);
 }
 
 /** Jobs, contacts, and customers already read from Notion. No writes. */
@@ -72,8 +90,17 @@ export function smsPicksFromPages(input: {
     const propertyId = relationIds(firstValue(propertiesRow, jobPropertyNames))[0] ?? "";
     const rollup = clip(rollupPlain(firstValue(propertiesRow, jobAddressNames)), 200);
     const address = rollup || clip(properties.get(propertyId)?.address ?? "", 200);
-    const linked = new Set(relationIds(propertiesRow.Contacts));
-    const tenant = contacts.find((contact) => linked.has(contact.notionId) && contact.role === "tenant" && contact.placeholder === null);
+    const linked = relationIds(propertiesRow.Contacts);
+    const byId = new Map(contacts.map((contact) => [contact.notionId, contact]));
+    const tenants: { name: string; phone: string }[] = [];
+    for (const contactId of linked) {
+      const contact = byId.get(contactId);
+      const phone = normalizePhone(contact?.phone ?? "");
+      if (!contact || contact.role !== "tenant" || contact.placeholder !== null || !phone) continue;
+      if (tenants.some((person) => person.phone === phone)) continue;
+      tenants.push({ name: clip(contact.name, 80), phone });
+    }
+    const tenant = tenants[0];
     const customerId = relationIds(propertiesRow.Customer)[0] ?? "";
     const customer = customerId ? customers.get(customerId) : undefined;
     const pmName = customer && customer.name !== "Customer" ? clip(customer.name, 80) : "";
@@ -84,8 +111,10 @@ export function smsPicksFromPages(input: {
       address,
       status: clip(dataStatus(selectName(propertiesRow.Status)), 80),
       vacant: checked(propertiesRow["Vacant Collect Keys"]),
-      tenantName: clip(tenant?.name ?? "", 80),
-      tenantPhone: normalizePhone(tenant?.phone ?? "") ?? "",
+      tenantName: tenant?.name ?? "",
+      tenantPhone: tenant?.phone ?? "",
+      tenants,
+      description: descriptionText(propertiesRow["Job Description"]),
       pmName,
       pmPhone: normalizePhone(customer?.phone ?? "") ?? "",
       brand: businessLabel(input.business),
@@ -111,7 +140,8 @@ export function searchSmsPicks(jobs: readonly SmsPick[], query: string, includeT
   const matches: SmsPick[] = [];
   for (const job of jobs) {
     if (!includeTest && (isSmsTestJob(job.title) || isSmsTestJob(job.address) || isSmsTestJob(job.tenantName))) continue;
-    const hay = `${job.address} ${job.tenantName} ${job.title} ${job.pmName}`.toLowerCase();
+    const names = (job.tenants ?? []).map((person) => person.name).join(" ");
+    const hay = `${job.address} ${job.tenantName} ${names} ${job.title} ${job.pmName}`.toLowerCase();
     if (!hay.includes(needle)) continue;
     matches.push(job);
     if (matches.length >= 20) break;

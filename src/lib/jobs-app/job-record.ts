@@ -78,7 +78,13 @@ function rich(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const text = (value as { rich_text?: unknown }).rich_text;
   if (!Array.isArray(text)) return "";
-  return oneLine(text.map((part) => (part && typeof part === "object" && typeof (part as { plain_text?: unknown }).plain_text === "string" ? (part as { plain_text: string }).plain_text : "")).join(""), 2000);
+  return text
+    .map((part) => (part && typeof part === "object" && typeof (part as { plain_text?: unknown }).plain_text === "string" ? (part as { plain_text: string }).plain_text : ""))
+    .join("")
+    .replace(/\u0000/g, "")
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .slice(0, 4000);
 }
 
 function selectName(value: unknown): string {

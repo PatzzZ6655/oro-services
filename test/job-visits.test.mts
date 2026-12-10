@@ -178,6 +178,16 @@ test("each visit gets its own calendar event and a removed visit is deleted", as
   assert.equal(jobDetailStoredText("half"), "half");
   assert.equal(jobDetailStoredText("1"), "1");
   assert.equal(jobDetailStoredText("inspect"), "Inspect first");
+  assert.equal(jobDetailStoredText("quote"), "Quote first");
+  const quoteFirst = jobDetailsBlock({ area: "inside", time: "quote", visits: "2" });
+  assert.equal(quoteFirst, [
+    "To give you a better idea of what's involved:",
+    "",
+    "• We'll be working inside the home, so we'll need someone there to let us in.",
+    "• We'll first visit to inspect the work and prepare a quote for your property manager to approve. Once it's approved, we'll be in touch to arrange a time for the repair.",
+  ].join("\n"));
+  assert.equal(quoteFirst.includes("2 visits"), false);
+  assert.equal(quoteFirst.includes("take a look on site first"), false);
   const preview = { business: "emoro" as const, brand: "Emoro Building", address: "1 Test Street", pmAgency: "Test Agency", desc: "The kitchen tap is dripping.", tenants: [{ name: "Jean", email: "jean@example.com" }] };
   const plain = introBody(preview, "Jean");
   assert.equal(plain.includes("To give you a better idea"), false);

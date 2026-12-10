@@ -72,7 +72,7 @@ export function JobSmsScreen({ initialJob = null, initialNote = "" }: { initialJ
             <li key={`${job.business}:${job.id}`}>
               <button
                 type="button"
-                onClick={() => setPicked(job)}
+                onClick={() => void load({ id: job.id })}
                 className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-left"
               >
                 <span className="block text-base font-semibold text-slate-900">{job.address || job.title}</span>
@@ -93,7 +93,7 @@ export function JobSmsScreen({ initialJob = null, initialNote = "" }: { initialJ
           </p>
           {picked.vacant ? <p className="mt-1 text-sm font-semibold text-slate-800">Vacant, collect keys</p> : null}
           <div className="mt-4">
-            <StatusSmsChooser key={picked.id} job={{ ...smsPickToChooser(picked), jobId: picked.id }} />
+            <StatusSmsChooser key={picked.id} job={{ ...smsPickToChooser(picked), jobId: picked.id, area: picked.area, time: picked.time, visits: picked.visits }} />
           </div>
         </section>
       ) : null}

@@ -17,6 +17,11 @@ export function visibleSmsTenants(contacts: readonly SmsJobContact[]): SmsJobCon
   return visible;
 }
 
+/** Every visible tenant, in list order. The first booking text is one group message. */
+export function firstBookingTenantPhones(contacts: readonly SmsJobContact[]): string[] {
+  return visibleSmsTenants(contacts).map((contact) => contact.phone);
+}
+
 /** Today's default: the matched number, otherwise the only tenant, otherwise none. */
 export function defaultSmsTenants(contacts: readonly SmsJobContact[], wantedPhone = ""): string[] {
   const visible = visibleSmsTenants(contacts);

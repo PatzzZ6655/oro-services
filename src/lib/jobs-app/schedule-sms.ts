@@ -1,5 +1,6 @@
 import { skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { placeholderKind } from "@/lib/platform/fields";
+import { appendChooserContext, type SmsPerson } from "@/lib/sms-chooser";
 import { australianSmsNumber } from "@/lib/sms-link";
 import { smsTemplateById, suggestTemplates } from "@/lib/sms-templates";
 
@@ -15,6 +16,12 @@ export function scheduleSmsHref(input: {
   brand: string;
   address: string;
   agency?: string;
+  jobId?: string;
+  description?: string;
+  area?: string;
+  time?: string;
+  visits?: string;
+  tenants?: readonly (SmsPerson & { email?: string })[];
 }): string {
   const keyJob = input.vacant || skipHidesTenantSms({ vacant: input.vacant, status: input.status });
   const suggestions = suggestTemplates(input.status, { vacant: keyJob });
@@ -23,7 +30,7 @@ export function scheduleSmsHref(input: {
   const needsPm = keyJob || audience === "pm";
   if (needsPm) {
     if (!australianSmsNumber(input.pmPhone)) return "";
-  } else if (placeholderKind(input.tenantName, input.tenantEmail) || !australianSmsNumber(input.tenantPhone)) {
+  } else if (!bookableTenants(input).length) {
     return "";
   }
   const params = new URLSearchParams();
@@ -38,5 +45,33 @@ export function scheduleSmsHref(input: {
   if (input.pmPhone.trim()) params.set("pmto", input.pmPhone.trim());
   const agency = (input.agency ?? input.pmName).trim();
   if (agency) params.set("agency", agency);
+  const people = bookableTenants(input);
+  appendChooserContext(params, {
+    jobId: input.jobId,
+    description: input.description,
+    area: input.area,
+    time: input.time,
+    visits: input.visits,
+    tenants: people.length > 1 ? people : undefined,
+  });
   return `/sms?${params.toString()}`;
+}
+
+function bookableTenants(input: {
+  tenantName: string;
+  tenantEmail: string;
+  tenantPhone: string;
+  tenants?: readonly (SmsPerson & { email?: string })[];
+}): SmsPerson[] {
+  const listed = input.tenants?.length
+    ? input.tenants
+    : [{ name: input.tenantName, phone: input.tenantPhone, email: input.tenantEmail }];
+  const people: SmsPerson[] = [];
+  for (const person of listed) {
+    if (placeholderKind(person.name, person.email ?? "")) continue;
+    if (!australianSmsNumber(person.phone)) continue;
+    if (people.some((item) => item.phone === person.phone)) continue;
+    people.push({ name: person.name, phone: person.phone });
+  }
+  return people;
 }

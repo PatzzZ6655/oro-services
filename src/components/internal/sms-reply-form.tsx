@@ -15,6 +15,7 @@ import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sm
 import { firstBookingSms } from "@/lib/sms-first-booking";
 import {
   defaultSmsTenants,
+  firstBookingTenantPhones,
   orderedSmsTenants,
   replaceSmsGreeting,
   smsGroupOpenHref,
@@ -505,7 +506,7 @@ export function SmsReplyForm({
       setContacts(visible);
       if (fields.current.templateId === "first-visit" && !draftEdited) paintTemplate({});
       const wanted = normalizePhone(fromShot || shotPhoneRef.current);
-      const defaults = defaultSmsTenants(visible, wanted ?? "");
+      const defaults = wanted ? defaultSmsTenants(visible, wanted) : firstBookingTenantPhones(visible);
       if (defaults.length > 0 && (!wanted || defaults[0] === wanted)) {
         applyTenants(visible, defaults, job.business);
         setPhoneWarning(false);
@@ -677,6 +678,17 @@ export function SmsReplyForm({
     const chosen = nextVariant || defaultVariant(template);
     setVariant(chosen);
     setIntent(template.intent);
+    if (id === "first-visit" && contacts.length >= 2) {
+      const phones = firstBookingTenantPhones(contacts);
+      const group = orderedSmsTenants(contacts, phones);
+      selectedRef.current = group;
+      setSelectedPhones(group.map((contact) => contact.phone));
+      const greeting = smsReplyGreetingName(group);
+      if (greeting) {
+        setCustomerName(greeting);
+        fields.current.name = greeting;
+      }
+    }
     paintTemplate({ templateId: id, variant: chosen });
   }
 

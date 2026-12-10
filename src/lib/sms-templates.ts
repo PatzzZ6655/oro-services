@@ -359,13 +359,27 @@ export function smsDraftNeeds(source: string): { day: boolean; time: boolean; mi
   };
 }
 
+/** A quote-first job offers the quoting-visit text first once the status already has a travel message. */
+export function preferQuoteInspection(suggestions: readonly SmsSuggestion[], quoteFirst: boolean): SmsSuggestion[] {
+  if (!quoteFirst) return [...suggestions];
+  const index = suggestions.findIndex((item) => item.id === "on-the-way" && item.variant === "8");
+  if (index <= 0) return [...suggestions];
+  const quote = suggestions[index];
+  if (!quote) return [...suggestions];
+  return [quote, ...suggestions.filter((_, item) => item !== index)];
+}
+
 /** Templates for this status. A vacant key pickup is the PM collect-keys text only. Closed statuses return none. */
-export function suggestTemplates(status: string, options?: { vacant?: boolean }): SmsSuggestion[] {
+export function suggestTemplates(status: string, options?: { vacant?: boolean; quoteFirst?: boolean }): SmsSuggestion[] {
+  return preferQuoteInspection(templatesForStatus(status, options), Boolean(options?.quoteFirst));
+}
+
+function templatesForStatus(status: string, options?: { vacant?: boolean }): SmsSuggestion[] {
   const exactName = status.trim();
   if (!smsStatusHasMessage(exactName)) return [];
   if (options?.vacant) return [{ id: "keys", variant: "collect" }];
   const exact = smsStageSuggestions[exactName];
-  if (exact) return exact;
+  if (exact) return [...exact];
   if (!exactName) {
     return [
       { id: "first-visit", variant: "" },

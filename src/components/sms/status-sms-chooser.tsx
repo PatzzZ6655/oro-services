@@ -5,8 +5,10 @@ import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { chaseSmsKind } from "@/lib/job-status/chase";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
+import { quoteFirstChosen } from "@/lib/jobs-app/job-details";
+import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booking";
 import { smsComposeHref } from "@/lib/sms-link";
-import { smsAgencyName } from "@/lib/sms-reply-tenants";
+import { smsAgencyName, smsGroupOpenHref } from "@/lib/sms-reply-tenants";
 import type { SmsChooserFields } from "@/lib/sms-chooser";
 import {
   dateFromChip,
@@ -50,7 +52,8 @@ export function StatusSmsChooser({
   clock?: string;
   onDraft?: (draft: string) => void;
 }) {
-  const suggestions = useMemo(() => suggestTemplates(job.status, { vacant: job.vacant }), [job.status, job.vacant]);
+  const quoteFirst = quoteFirstChosen(job);
+  const suggestions = useMemo(() => suggestTemplates(job.status, { vacant: job.vacant, quoteFirst }), [job.status, job.vacant, quoteFirst]);
   const jobKey = `${job.status}\n${job.vacant ? "1" : "0"}`;
   const [seenJob, setSeenJob] = useState(jobKey);
   const [index, setIndex] = useState(0);
@@ -73,10 +76,15 @@ export function StatusSmsChooser({
   const choiceGroups = picked?.id === "on-the-way" ? onTheWayChoices(picked.variant) : [];
   const template = picked ? smsTemplateById(picked.id) : null;
   const audience = template?.audience ?? "tenant";
-  const phone = audience === "pm" ? job.pmPhone : job.tenantPhone;
+  const people = (job.tenants ?? []).filter((person) => person.phone.trim());
+  const tenantPeople = people.length > 0 ? people : job.tenantPhone ? [{ name: job.name, phone: job.tenantPhone }] : [];
+  const booking = picked?.id === "first-visit" && audience !== "pm";
+  const phone = audience === "pm" ? job.pmPhone : tenantPeople[0]?.phone || job.tenantPhone;
+  const phones = audience === "pm" ? (job.pmPhone ? [job.pmPhone] : []) : tenantPeople.map((person) => person.phone);
   const company = smsAgencyName(agency.trim() || job.agency.trim() || job.pmName.trim());
+  const greeting = booking ? firstBookingGreetingName(tenantPeople) : "";
   const fields: SmsTemplateFields = {
-    name: firstName(job.name) || job.name.trim(),
+    name: greeting || firstName(job.name) || job.name.trim(),
     pmName: company,
     brand: job.brand.trim(),
     agency: company,
@@ -87,9 +95,21 @@ export function StatusSmsChooser({
     reason: reason.trim(),
     issue: "",
   };
-  const draft = source ? fillSmsTemplate(source, fields) : "";
+  const plain = source ? fillSmsTemplate(source, fields) : "";
+  const quoted = booking
+    ? firstBookingSms({
+        greetingName: greeting,
+        brand: job.brand.trim(),
+        address: job.address.trim(),
+        agency: company,
+        description: job.description ?? "",
+        details: { area: job.area, time: job.time, visits: job.visits },
+      })
+    : "";
+  const draft = quoted || plain;
   const missingTime = needs.time && !time.trim() && !clock.trim();
-  const href = !missingTime && draft ? smsComposeHref(phone, draft) : "";
+  const href = !missingTime && draft ? (phones.length >= 2 ? smsGroupOpenHref(phones, draft) : smsComposeHref(phone, draft)) : "";
+  const audienceLabel = phones.length >= 2 ? `Text the tenants · ${phones.join(", ")}` : `${audience === "pm" ? "Text the property manager" : "Text the tenant"}${phone ? ` · ${phone}` : " · no number on the job"}`;
   useEffect(() => {
     onDraft?.(draft);
   }, [draft, onDraft]);
@@ -216,7 +236,7 @@ export function StatusSmsChooser({
           <input value={agency} onChange={(event) => setAgency(event.target.value.slice(0, 80))} className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base" />
         </label>
       ) : null}
-      <p className="text-sm text-slate-600">{audience === "pm" ? "Text the property manager" : "Text the tenant"}{phone ? ` · ${phone}` : " · no number on the job"}</p>
+      <p className="text-sm text-slate-600">{audienceLabel}</p>
       {draft && !onDraft ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
       {missingTime ? <p className="text-sm text-slate-700">Choose a time before opening Messages.</p> : null}
       {href && !onDraft ? (

@@ -1,3 +1,5 @@
+export type SmsPerson = { name: string; phone: string };
+
 export type SmsChooserFields = {
   jobId?: string;
   status: string;
@@ -9,6 +11,11 @@ export type SmsChooserFields = {
   address: string;
   tenantPhone: string;
   pmPhone: string;
+  tenants?: SmsPerson[];
+  description?: string;
+  area?: string;
+  time?: string;
+  visits?: string;
 };
 
 /**
@@ -34,23 +41,99 @@ function one(params: URLSearchParams, key: string, max: number): string {
   return (params.get(key) ?? "").replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, max);
 }
 
+function peopleFromParams(params: URLSearchParams): SmsPerson[] {
+  const listed: SmsPerson[] = [];
+  for (const raw of params.getAll("who")) {
+    const [name = "", phone = ""] = raw.split("|");
+    const person = { name: name.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, 80), phone: phone.trim().slice(0, 22) };
+    if (!person.phone || listed.some((item) => item.phone === person.phone)) continue;
+    listed.push(person);
+    if (listed.length >= 8) break;
+  }
+  if (listed.length > 0) return listed;
+  const phone = one(params, "to", 22);
+  const name = one(params, "name", 80);
+  return phone || name ? [{ name, phone }] : [];
+}
+
 export function smsChooserFromParams(params: URLSearchParams): SmsChooserFields {
   const pmName = one(params, "pm", 80);
   const vacant = params.get("vacant");
+  const tenants = peopleFromParams(params);
+  const description = (params.get("desc") ?? "").replace(/\u0000/g, "").trim().slice(0, 4000);
   return {
+    jobId: one(params, "job", 80),
     status: one(params, "status", 80),
     vacant: vacant === "1" || vacant === "true",
-    name: one(params, "name", 80),
+    name: tenants[0]?.name || one(params, "name", 80),
     pmName,
     brand: one(params, "brand", 40),
     agency: one(params, "agency", 80) || pmName,
     address: one(params, "addr", 200) || one(params, "address", 200),
-    tenantPhone: one(params, "to", 22),
+    tenantPhone: tenants[0]?.phone || one(params, "to", 22),
     pmPhone: one(params, "pmto", 22),
+    tenants,
+    description,
+    area: one(params, "area", 20),
+    time: one(params, "time", 20),
+    visits: one(params, "visits", 20),
   };
 }
 
+/** Notion wins when it has at least as many tenants. Stored chips win over the link. */
+export function mergeSmsChooser(fromLink: SmsChooserFields, fromJob: SmsChooserFields, stored: { area?: string; time?: string; visits?: string }): SmsChooserFields {
+  const linkPeople = (fromLink.tenants ?? []).filter((person) => person.phone.trim());
+  const jobPeople = (fromJob.tenants ?? []).filter((person) => person.phone.trim());
+  const tenants = jobPeople.length >= linkPeople.length && jobPeople.length > 0 ? jobPeople : linkPeople.length > 0 ? linkPeople : jobPeople;
+  const primary = tenants[0];
+  const storedChosen = Boolean(stored.area || stored.time || stored.visits);
+  return {
+    ...fromJob,
+    jobId: fromJob.jobId || fromLink.jobId,
+    status: fromJob.status || fromLink.status,
+    vacant: fromJob.vacant,
+    name: primary?.name || fromJob.name || fromLink.name,
+    pmName: fromJob.pmName || fromLink.pmName,
+    brand: fromJob.brand || fromLink.brand,
+    agency: fromJob.agency || fromLink.agency,
+    address: fromJob.address || fromLink.address,
+    tenantPhone: primary?.phone || fromJob.tenantPhone || fromLink.tenantPhone,
+    pmPhone: fromJob.pmPhone || fromLink.pmPhone,
+    tenants,
+    description: (fromJob.description || fromLink.description || "").trim(),
+    area: storedChosen ? stored.area ?? "" : fromLink.area ?? "",
+    time: storedChosen ? stored.time ?? "" : fromLink.time ?? "",
+    visits: storedChosen ? stored.visits ?? "" : fromLink.visits ?? "",
+  };
+}
+
+export function appendChooserContext(
+  params: URLSearchParams,
+  input: {
+    jobId?: string;
+    description?: string;
+    area?: string;
+    time?: string;
+    visits?: string;
+    tenants?: readonly SmsPerson[];
+  },
+): void {
+  const jobId = input.jobId?.trim() ?? "";
+  if (jobId) params.set("job", jobId.slice(0, 80));
+  const description = (input.description ?? "").replace(/\u0000/g, "").trim().slice(0, 2000);
+  if (description) params.set("desc", description);
+  if (input.area?.trim()) params.set("area", input.area.trim().slice(0, 20));
+  if (input.time?.trim()) params.set("time", input.time.trim().slice(0, 20));
+  if (input.visits?.trim()) params.set("visits", input.visits.trim().slice(0, 20));
+  for (const person of input.tenants ?? []) {
+    const phone = person.phone.trim();
+    if (!phone) continue;
+    params.append("who", `${person.name.replace(/[|\u0000-\u001F]+/g, " ").trim().slice(0, 80)}|${phone.slice(0, 22)}`);
+  }
+}
+
 export function smsPickToChooser(job: {
+  id?: string;
   status: string;
   vacant: boolean;
   tenantName: string;
@@ -59,16 +142,22 @@ export function smsPickToChooser(job: {
   address: string;
   tenantPhone: string;
   pmPhone: string;
+  tenants?: SmsPerson[];
+  description?: string;
 }): SmsChooserFields {
+  const tenants = job.tenants?.length ? job.tenants : job.tenantPhone ? [{ name: job.tenantName, phone: job.tenantPhone }] : [];
   return {
+    jobId: job.id,
     status: job.status,
     vacant: job.vacant,
-    name: job.tenantName,
+    name: tenants[0]?.name || job.tenantName,
     pmName: job.pmName,
     brand: job.brand,
     agency: job.pmName,
     address: job.address,
-    tenantPhone: job.tenantPhone,
+    tenantPhone: tenants[0]?.phone || job.tenantPhone,
     pmPhone: job.pmPhone,
+    tenants,
+    description: job.description ?? "",
   };
 }

@@ -7,6 +7,7 @@ import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booki
 import { smsReplyPrompt } from "@/lib/sms-reply";
 import {
   defaultSmsTenants,
+  firstBookingTenantPhones,
   replaceSmsGreeting,
   smsGroupOpenHref,
   smsAgencyName,
@@ -115,6 +116,25 @@ test("the first booking text quotes the intro work list and drops a missing deta
   assert.equal(look.includes("one visit"), false);
   assert.equal(look.includes("half a day"), false);
   assert.equal(firstBookingGreetingName([{ name: "Awais Khan" }, { name: "Sam Lee" }, { name: "Jo Park" }]), "all");
+  const quote = firstBookingSms({
+    greetingName: firstBookingGreetingName([{ name: "Siavash Jafari" }, { name: "Marzia Safarvandi" }]),
+    brand: "Emoro Building",
+    address: "Unit 2/17 Calvin Cr, Doncaster East",
+    agency: "Barry Plant - Jane Gao",
+    description: "Kitchen tap is dripping.",
+    details: { area: "inside", time: "quote", visits: "1" },
+  });
+  assert.equal(quote, [
+    "Hi Siavash and Marzia, Pat from Emoro Building here. We've got a work order from Barry Plant for Unit 2/17 Calvin Cr, Doncaster East:",
+    "1. Kitchen tap is dripping.",
+    "We'll need someone home to let us in. We'll first visit to inspect the work and prepare a quote for your property manager to approve. Once it's approved, we'll be in touch to arrange a time for the repair. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!",
+  ].join("\n"));
+  assert.equal(quote.includes("Jane"), false);
+  assert.equal(quote.includes("one visit"), false);
+  const group = smsGroupOpenHref(["+61452261820", "0430016655"], quote);
+  assert.match(group, /^sms:\/\/open\?addresses=\+61452261820,\+61430016655&body=/);
+  assert.equal(decodeURIComponent(group.split("body=")[1] ?? ""), quote);
+  assert.deepEqual(firstBookingTenantPhones(visibleSmsTenants(tenants).slice(0, 2)), ["+61412345678", "+61412345679"]);
 });
 
 test("the draft prompt names every selected tenant", () => {
