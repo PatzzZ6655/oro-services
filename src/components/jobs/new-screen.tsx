@@ -52,7 +52,7 @@ import { keptCount, NEW_JOB_MAX_EDGE, NEW_JOB_MAX_IMAGES, NEW_JOB_QUALITIES } fr
 import type { AgencyClient } from "@/lib/jobs-app/client-match";
 import { businessLabel, isBusiness, type Business, type Contact, type NewJobResult } from "@/lib/jobs-app/types";
 
-function firstSmsHref(result: NewJobResult, status: string, details: JobDetails): string {
+function firstSmsHref(result: NewJobResult, status: string, details: JobDetails, business: Business): string {
   const people = (result.tenants.length > 0
     ? result.tenants
     : [
@@ -64,6 +64,7 @@ function firstSmsHref(result: NewJobResult, status: string, details: JobDetails)
   return firstContactChooserHref({
     status,
     jobId: result.jobId,
+    business,
     name: first?.name || result.tenant1,
     address: result.address,
     brand: result.brand,
@@ -547,7 +548,7 @@ export function NewJobScreen() {
       if (plan.next === "schedule" && created.jobId) {
         router.push(`/jobs/schedule?job=${encodeURIComponent(created.jobId)}`);
       } else if (plan.next === "sms" && created.jobId && isBusiness(business)) {
-        router.push(firstSmsHref({ ...created, brand: created.brand || businessLabel(business) }, plan.status || "New Work Order", jobDetails));
+        router.push(firstSmsHref({ ...created, brand: created.brand || businessLabel(business) }, plan.status || "New Work Order", jobDetails, business));
       }
       if (isBusiness(business) && created.jobId) rememberSchedule(business, created.jobId, setIntroScheduled, () => router.push("/jobs/login"));
     } catch (reason) {
@@ -764,7 +765,7 @@ export function NewJobScreen() {
           <SkipContinueScreen
             message={introStatusText(introStatus.status, introStatus.message)}
             hideTenantSms={skipFacts.hide}
-            smsHref={firstSmsHref({ ...result, brand: result.brand || businessLabel(business) }, skipFacts.status, jobDetails)}
+            smsHref={firstSmsHref({ ...result, brand: result.brand || businessLabel(business) }, skipFacts.status, jobDetails, business)}
             jobHref={jobRecordHref(business, result.jobId)}
             onDone={() => setIntroPhase("done")}
           />

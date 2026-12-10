@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
 import { cleanJobDetails, quoteFirstSentence, type JobDetails, type WorkSpan, type WorkVisits } from "@/lib/jobs-app/job-details";
 import { smsAgencyName, smsReplyGreetingName } from "@/lib/sms-reply-tenants";
 
@@ -27,7 +28,7 @@ export function firstBookingGreetingName(contacts: readonly { name: string }[]):
 
 /** Number plain description lines. A line that is already numbered stays as written. */
 export function firstBookingWorkLines(description: string): string[] {
-  const lines = description.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const lines = tenantWorkDescription(description).split(/\n+/).map((line) => line.trim()).filter(Boolean);
   return lines.flatMap((line, index) => {
     if (/^\d+[.)]\s+\S/.test(line)) return [line];
     const text = line.replace(/^[-•*]\s+/, "").trim();

@@ -1,3 +1,5 @@
+import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
+
 export type SmsPerson = { name: string; phone: string };
 
 export type SmsChooserFields = {
@@ -60,7 +62,7 @@ export function smsChooserFromParams(params: URLSearchParams): SmsChooserFields 
   const pmName = one(params, "pm", 80);
   const vacant = params.get("vacant");
   const tenants = peopleFromParams(params);
-  const description = (params.get("desc") ?? "").replace(/\u0000/g, "").trim().slice(0, 4000);
+  const description = tenantWorkDescription((params.get("desc") ?? "").replace(/\u0000/g, "")).slice(0, 4000);
   return {
     jobId: one(params, "job", 80),
     status: one(params, "status", 80),
@@ -111,6 +113,7 @@ export function appendChooserContext(
   params: URLSearchParams,
   input: {
     jobId?: string;
+    business?: string;
     description?: string;
     area?: string;
     time?: string;
@@ -120,7 +123,9 @@ export function appendChooserContext(
 ): void {
   const jobId = input.jobId?.trim() ?? "";
   if (jobId) params.set("job", jobId.slice(0, 80));
-  const description = (input.description ?? "").replace(/\u0000/g, "").trim().slice(0, 2000);
+  const business = input.business?.trim() ?? "";
+  if (business === "emoro" || business === "emporo") params.set("business", business);
+  const description = tenantWorkDescription((input.description ?? "").replace(/\u0000/g, "")).slice(0, 2000);
   if (description) params.set("desc", description);
   if (input.area?.trim()) params.set("area", input.area.trim().slice(0, 20));
   if (input.time?.trim()) params.set("time", input.time.trim().slice(0, 20));
@@ -130,6 +135,11 @@ export function appendChooserContext(
     if (!phone) continue;
     params.append("who", `${person.name.replace(/[|\u0000-\u001F]+/g, " ").trim().slice(0, 80)}|${phone.slice(0, 22)}`);
   }
+}
+
+/** A job link that did not resolve must not open a one-tenant draft from the URL. */
+export function smsChooserVisible(jobId: string, found: boolean): boolean {
+  return !jobId.trim() || found;
 }
 
 export function smsPickToChooser(job: {

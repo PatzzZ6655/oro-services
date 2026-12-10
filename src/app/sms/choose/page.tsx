@@ -2,9 +2,8 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { StatusSmsChooser } from "@/components/sms/status-sms-chooser";
-import { mergeSmsChooser, smsChooserFromParams, smsPickToChooser } from "@/lib/sms-chooser";
-import { findSmsPick } from "@/lib/sms-job-pick";
-import { loadSmsPicks } from "@/lib/sms-job-pick-live";
+import { mergeSmsChooser, smsChooserFromParams, smsChooserVisible, smsPickToChooser } from "@/lib/sms-chooser";
+import { resolveSmsPick } from "@/lib/sms-job-pick-live";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 
 export const metadata: Metadata = {
@@ -32,12 +31,14 @@ async function Chooser({ searchParams }: { searchParams: Promise<Record<string, 
   const jobId = params.get("job")?.trim() ?? "";
   let fields = smsChooserFromParams(params);
   let note = "";
+  let found = !jobId;
   if (jobId) {
-    const loaded = await loadSmsPicks();
-    const job = loaded.ok ? findSmsPick(loaded.jobs, jobId) : null;
-    if (!loaded.ok) note = loaded.message;
-    else if (!job) note = "That job was not found.";
-    else fields = mergeSmsChooser(fields, { ...smsPickToChooser(job), jobId: job.id }, await loadIntroDetails(job.id));
+    const resolved = await resolveSmsPick(jobId);
+    if (!resolved.job) note = resolved.message || "That job was not found.";
+    else {
+      found = true;
+      fields = mergeSmsChooser(fields, { ...smsPickToChooser(resolved.job), jobId: resolved.job.id }, await loadIntroDetails(resolved.job.id));
+    }
   }
   return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col gap-4 bg-slate-50 px-4 py-6 text-slate-800">
@@ -45,7 +46,7 @@ async function Chooser({ searchParams }: { searchParams: Promise<Record<string, 
       {fields.address ? <p className="text-base">{fields.address}</p> : null}
       {fields.status ? <p className="text-sm text-slate-600">{fields.status}{fields.brand ? ` · ${fields.brand}` : ""}</p> : null}
       {note ? <p className="text-base text-slate-700">{note}</p> : null}
-      {fields.address || fields.tenantPhone || (fields.tenants ?? []).length > 0 || !note ? <StatusSmsChooser job={fields} /> : null}
+      {smsChooserVisible(jobId, found) ? <StatusSmsChooser job={fields} /> : null}
     </main>
   );
 }

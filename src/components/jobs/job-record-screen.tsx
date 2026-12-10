@@ -769,6 +769,7 @@ function tenantSmsHref(job: JobRecord, business: Business): string {
   return firstContactChooserHref({
     status: job.status,
     jobId: job.jobId,
+    business,
     name: first.name,
     address: job.address,
     brand: businessLabel(business),
