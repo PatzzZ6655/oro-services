@@ -9,6 +9,7 @@ import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 import { smsMessageBody } from "@/lib/sms-link";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
+import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 
@@ -98,9 +99,14 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
             {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone || "no mobile"} · {contactSaved(person.googleStatus) ? "saved" : "saving contact"}</p>)}
             {section.role === "other" ? <textarea value={otherText} onChange={(event) => setOtherText(event.target.value)} rows={3} className={`${fieldClass} py-3`} /> : null}
             {choices.map((choice) => (
-              <JobsButton key={choice.id} type="button" variant="outline" onClick={() => open(section.role, choice.body)}>
-                {choice.label}
-              </JobsButton>
+              <div key={choice.id} className="flex flex-wrap items-center gap-2">
+                <JobsButton type="button" variant="outline" onClick={() => open(section.role, choice.body)}>
+                  {choice.label}
+                </JobsButton>
+                {section.role === "tenant" && choice.id === "t1" ? (
+                  <MessageSentButton language="en" business={business} jobId={id} phone={people[0]?.phone ?? ""} name={people[0]?.name ?? ""} />
+                ) : null}
+              </div>
             ))}
             <JobsButton type="button" onClick={() => open(section.role, choices[0]?.body ?? "")}>
               Text all in {section.title}

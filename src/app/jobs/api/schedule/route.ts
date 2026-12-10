@@ -199,6 +199,8 @@ async function oneJob(jobId: string, businessRaw: string) {
       departedAt: loaded.job.departedAt ?? "",
       completedAt: loaded.job.completedAt ?? "",
       completionEmailed: loaded.job.completionEmailed === true,
+      firstBookingAt: loaded.job.firstBookingAt ?? "",
+      quoteFirst: details.time === "quote",
       description: loaded.job.description,
     },
   };

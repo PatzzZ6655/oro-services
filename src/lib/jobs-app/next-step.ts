@@ -24,6 +24,8 @@ export type JobStepFacts = {
   completionEmailed?: boolean;
   completionAt?: string;
   quoteState?: QuoteProgress;
+  /** Intro chip Quote first. The next action after the text is Quote. */
+  quoteFirst?: boolean;
   invoiceState?: InvoiceProgress;
   bookingAllowed?: boolean;
   hasTenantPhone?: boolean;
@@ -94,6 +96,7 @@ function contactMoved(status: string): boolean {
 }
 
 function smsDone(facts: JobStepFacts): boolean {
+  if (text(facts.smsOpenedAt)) return true;
   if (facts.smsOpened === true) return true;
   if (facts.smsOpened === false) return false;
   return contactMoved(text(facts.status)) || booked(facts);
@@ -172,8 +175,8 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
       });
     }
   }
-  const quoteFirst = facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft";
-  if (quoting(facts) && quoteFirst) steps.push(quoteStep(facts, links));
+  const quoteFirst = facts.quoteFirst === true || facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft";
+  if ((quoting(facts) || facts.quoteFirst === true) && quoteFirst) steps.push(quoteStep(facts, links));
   const canBookHere = facts.bookingAllowed !== false && Boolean(links.book);
   steps.push({
     id: "book",
@@ -183,7 +186,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
     href: canBookHere ? links.book : links.notion,
     button: canBookHere ? "Book a time" : "Book the time in Notion",
   });
-  if (quoting(facts) && !quoteFirst) steps.push(quoteStep(facts, links));
+  if ((quoting(facts) || facts.quoteFirst === true) && !quoteFirst) steps.push(quoteStep(facts, links));
   if (booked(facts) || departed(facts) || left(facts)) {
     steps.push({
       id: "depart",

@@ -98,6 +98,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [reminderFor, setReminderFor] = useState("");
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [bookingAllowed, setBookingAllowed] = useState(false);
+  const [quoteFirst, setQuoteFirst] = useState(false);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteDecision, setQuoteDecision] = useState(false);
   const [quoteVariation, setQuoteVariation] = useState(false);
@@ -142,9 +143,10 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [business, id]);
 
   async function load(): Promise<JobRecord | null> {
-    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
+    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
     setJob(data.job);
     setBookingAllowed(data.bookingAllowed === true);
+    setQuoteFirst(data.quoteFirst === true);
     setPickup(data.job.keyPickupDate.slice(0, 10));
     return data.job;
   }
@@ -421,13 +423,19 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
-      <NextStepCard view={jobNextView(stepFacts(job, {
-        bookingAllowed,
-        quoteState: quoteProgress(job.status, quotes, quoteVariation),
-        invoiceState: invoiceProgress(invoices),
-        invoiceReady: testInvoice || invoiceLive,
-        smsHref: tenantSmsHref(job, business),
-      }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed }))} />
+      <NextStepCard
+        jobId={id}
+        business={business}
+        onSent={() => void load()}
+        view={jobNextView(stepFacts(job, {
+          bookingAllowed,
+          quoteFirst,
+          quoteState: quoteProgress(job.status, quotes, quoteVariation),
+          invoiceState: invoiceProgress(invoices),
+          invoiceReady: testInvoice || invoiceLive,
+          smsHref: tenantSmsHref(job, business),
+        }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed }))}
+      />
       {driveConnected === false ? <p className="text-sm">Drive is not connected. Update reads the Doc and does not replace the PDF. <a className="font-semibold underline" href="/internal/platform/drive-connect">Connect Drive</a></p> : null}
       {driveConnected === true ? <p className="text-sm">Drive is connected. Update replaces the PDF with the same name in Recently.</p> : null}
       {listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
@@ -801,6 +809,7 @@ function invoiceProgress(invoices: ListedInvoice[]): InvoiceProgress {
 function stepFacts(job: JobRecord, extra: {
   bookingAllowed: boolean;
   quoteState: QuoteProgress;
+  quoteFirst?: boolean;
   invoiceState: InvoiceProgress;
   invoiceReady: boolean;
   smsHref: string;
@@ -816,7 +825,9 @@ function stepFacts(job: JobRecord, extra: {
     departedAt: job.departedAt,
     completedAt: job.completedAt,
     completionEmailed: job.completionEmailed,
+    smsOpenedAt: job.firstBookingAt,
     quoteState: extra.quoteState,
+    quoteFirst: extra.quoteFirst,
     invoiceState: extra.invoiceState,
     bookingAllowed: extra.bookingAllowed,
     hasTenantPhone: Boolean(extra.smsHref),
