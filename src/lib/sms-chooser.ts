@@ -4,6 +4,7 @@ export type SmsPerson = { name: string; phone: string };
 
 export type SmsChooserFields = {
   jobId?: string;
+  business?: "emoro" | "emporo";
   status: string;
   vacant: boolean;
   name: string;
@@ -144,6 +145,7 @@ export function smsChooserVisible(jobId: string, found: boolean): boolean {
 
 export function smsPickToChooser(job: {
   id?: string;
+  business?: "emoro" | "emporo";
   status: string;
   vacant: boolean;
   tenantName: string;
@@ -158,6 +160,7 @@ export function smsPickToChooser(job: {
   const tenants = job.tenants?.length ? job.tenants : job.tenantPhone ? [{ name: job.tenantName, phone: job.tenantPhone }] : [];
   return {
     jobId: job.id,
+    business: job.business,
     status: job.status,
     vacant: job.vacant,
     name: tenants[0]?.name || job.tenantName,

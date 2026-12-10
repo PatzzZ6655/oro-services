@@ -30,6 +30,8 @@ type LoadedJob = ScheduleJob & {
   departedAt?: string;
   completedAt?: string;
   completionEmailed?: boolean;
+  firstBookingAt?: string;
+  quoteFirst?: boolean;
   description?: string;
 };
 
@@ -107,26 +109,33 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
   if (picked) {
     return (
       <Screen title="Schedule" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setDismissed(true); setPicked(null); void loadList(query); }}>Jobs</button>}>
-        <NextStepCard view={jobNextView({
-          status: picked.status,
-          createdAt: picked.createdAt,
-          introStatus: picked.introEmailStatus,
-          introAt: picked.introEmailAt,
-          emailThreadId: picked.emailThreadId,
-          emailMsgId: picked.emailMsgId,
-          scheduled: picked.scheduled,
-          departedAt: picked.departedAt,
-          completedAt: picked.completedAt,
-          completionEmailed: picked.completionEmailed,
-          bookingAllowed: !picked.readOnly,
-          hasTenantPhone: Boolean(picked.smsHref || picked.phone),
-          quoteState: /quot|variation/i.test(picked.status) ? "none" : "",
-        }, jobStepLinks({
-          jobId: picked.id,
-          business: picked.business,
-          smsHref: picked.smsHref,
-          bookingAllowed: !picked.readOnly,
-        }))} />
+        <NextStepCard
+          jobId={picked.id}
+          business={picked.business}
+          onSent={() => void openJob(picked.id, picked.business)}
+          view={jobNextView({
+            status: picked.status,
+            createdAt: picked.createdAt,
+            introStatus: picked.introEmailStatus,
+            introAt: picked.introEmailAt,
+            emailThreadId: picked.emailThreadId,
+            emailMsgId: picked.emailMsgId,
+            smsOpenedAt: picked.firstBookingAt,
+            scheduled: picked.scheduled,
+            departedAt: picked.departedAt,
+            completedAt: picked.completedAt,
+            completionEmailed: picked.completionEmailed,
+            bookingAllowed: !picked.readOnly,
+            hasTenantPhone: Boolean(picked.smsHref || picked.phone),
+            quoteFirst: picked.quoteFirst,
+            quoteState: /quot|variation/i.test(picked.status) ? "none" : "",
+          }, jobStepLinks({
+            jobId: picked.id,
+            business: picked.business,
+            smsHref: picked.smsHref,
+            bookingAllowed: !picked.readOnly,
+          }))}
+        />
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>
         <p className="text-base">{picked.tenant || "No tenant"} · {picked.status}</p>
         {picked.smsHref ? <a href={picked.smsHref} className="inline-flex min-h-11 items-center text-base font-semibold underline">💬 短信</a> : null}

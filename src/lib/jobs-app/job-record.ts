@@ -59,6 +59,7 @@ export type JobRecord = {
   departedAt?: string;
   completedAt?: string;
   completionEmailed?: boolean;
+  firstBookingAt?: string;
 };
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -353,6 +354,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     departedAt: dateStart(properties["Departed At"]),
     completedAt: dateStart(properties["Completed At"]),
     completionEmailed: checked(properties["Completion Emailed"]),
+    firstBookingAt: dateStart(properties["Last Contact Attempt At"]),
     pmPhone,
     contacts: people,
   } };

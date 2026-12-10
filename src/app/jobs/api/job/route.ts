@@ -1,6 +1,9 @@
 import { connection } from "next/server";
+import { currentUser } from "@/lib/auth/current";
 import { contactRole, nextNeighbourProgress, type ContactRole, type NeighbourProgress } from "@/lib/jobs-app/contact-groups";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
+import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record";
 import { createJobContact, loadJob, patchJob, sendKeyPickup, sendNeighbourEmail, updateJobContact } from "@/lib/jobs-app/job-record";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
@@ -13,19 +16,34 @@ function roleOf(value: unknown): ContactRole {
 
 export async function POST(request: Request) {
   await connection();
-  const denied = await requireJobsUser(request);
-  if (denied) return denied;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const business = body?.business;
   const jobId = typeof body?.jobId === "string" ? body.jobId : "";
   if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, message: "Choose a job." }, 400);
+  const denied = await requireJobsUser(request);
+  if (denied) {
+    const staff = await currentUser().catch(() => null);
+    if (!staff) return denied;
+  }
   const action = typeof body?.action === "string" ? body.action : "load";
 
   if (action === "load") {
     const loaded = await loadJob(business, jobId);
     if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
     const phone = loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
-    return jobsJson({ ok: true, job: loaded.job, bookingAllowed: bookingConfirmAllowed(phone).allowed });
+    const details = await loadIntroDetails(jobId);
+    return jobsJson({ ok: true, job: loaded.job, bookingAllowed: bookingConfirmAllowed(phone).allowed, quoteFirst: details.time === "quote" });
+  }
+
+  if (action === "firstBookingSent") {
+    const saved = await recordFirstBookingSent({
+      business,
+      jobId,
+      phone: typeof body?.phone === "string" ? body.phone : "",
+      name: typeof body?.name === "string" ? body.name : "",
+    });
+    if (!saved.ok) return jobsJson({ ok: false, message: saved.message }, 502);
+    return jobsJson({ ok: true, at: saved.at, status: saved.status, sends: false });
   }
 
   if (action === "add") {

@@ -22,6 +22,7 @@ const files = [
   "022_job_contact_party.sql",
   "023_visit_alerts.sql",
   "024_pat_alert_seed.sql",
+  "032_first_booking_sms.sql",
 ];
 
 /** Additive platform migrations. Refuses any branch except the test branch. */

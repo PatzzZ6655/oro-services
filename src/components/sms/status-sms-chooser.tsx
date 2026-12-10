@@ -243,6 +243,13 @@ export function StatusSmsChooser({
         <a
           href={href}
           onClick={() => {
+            if (picked?.id === "first-visit" && job.jobId && job.business) {
+              void fetch("/jobs/api/job", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ action: "firstBookingSent", business: job.business, jobId: job.jobId, phone, name: job.name }),
+              });
+            }
             const step = picked ? chaseSmsKind(picked.id) : null;
             if (!step || !job.jobId) return;
             void fetch("/api/platform/chase", {
