@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { chaseSmsKind } from "@/lib/job-status/chase";
+import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { quoteFirstChosen } from "@/lib/jobs-app/job-details";
 import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booking";
@@ -239,29 +240,30 @@ export function StatusSmsChooser({
       <p className="text-sm text-slate-600">{audienceLabel}</p>
       {draft && !onDraft ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
       {missingTime ? <p className="text-sm text-slate-700">Choose a time before opening Messages.</p> : null}
-      {href && !onDraft ? (
+      {href && !onDraft && picked?.id === "first-visit" ? (
+        <a href={href} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+          Open Messages
+        </a>
+      ) : null}
+      {href && !onDraft && picked?.id !== "first-visit" ? (
         <a
           href={href}
           onClick={() => {
-            if (picked?.id === "first-visit" && job.jobId && job.business) {
-              void fetch("/jobs/api/job", {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ action: "firstBookingSent", business: job.business, jobId: job.jobId, phone, name: job.name }),
-              });
-            }
             const step = picked ? chaseSmsKind(picked.id) : null;
-            if (!step || !job.jobId) return;
+            if (step !== 2 || !job.jobId) return;
             void fetch("/api/platform/chase", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ jobId: job.jobId, step, phone: phone, status: job.status, name: job.name, address: job.address, brand: job.brand }),
+              body: JSON.stringify({ jobId: job.jobId, step, phone, status: job.status, name: job.name, address: job.address, brand: job.brand }),
             });
           }}
           className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}
         >
           Open Messages
         </a>
+      ) : null}
+      {picked?.id === "first-visit" && job.jobId && job.business ? (
+        <MessageSentButton language={tone === "jobs" ? "en" : "zh"} business={job.business} jobId={job.jobId} phone={phone} name={job.name} />
       ) : null}
       {job.jobId ? (
         <a href={scheduleHref(job.jobId)} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>

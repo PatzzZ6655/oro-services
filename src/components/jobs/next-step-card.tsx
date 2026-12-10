@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { JobsLink } from "@/components/jobs/ui";
 import type { Business } from "@/lib/jobs-app/types";
 import type { JobNextView } from "@/lib/jobs-app/next-step";
@@ -19,24 +18,8 @@ function whenLabel(value: string): string {
 }
 
 export function NextStepCard({ view, jobId = "", business, onSent }: { view: JobNextView; jobId?: string; business?: Business; onSent?: () => void }) {
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
   if (view.items.length === 0 && !view.action) return null;
   const sms = view.items.find((item) => item.id === "sms" && item.state === "next");
-
-  async function markSent() {
-    if (!jobId || !business || busy) return;
-    setBusy(true);
-    setNote("");
-    try {
-      await postJobs("/jobs/api/job", { action: "firstBookingSent", business, jobId });
-      onSent?.();
-    } catch (reason) {
-      setNote(reason instanceof JobsClientError ? reason.message : "The text was not marked sent.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
@@ -54,15 +37,12 @@ export function NextStepCard({ view, jobId = "", business, onSent }: { view: Job
                 {when ? ` · ${when}` : ""}
               </span>
               {item.id === "sms" && sms && jobId && business ? (
-                <button type="button" onClick={() => void markSent()} disabled={busy} className="min-h-8 rounded-full border border-black px-3 text-sm font-semibold">
-                  {busy ? "Saving" : "✓ Mark as sent"}
-                </button>
+                <MessageSentButton language="en" business={business} jobId={jobId} onSent={onSent} />
               ) : null}
             </li>
           );
         })}
       </ul>
-      {note ? <p className="text-sm">{note}</p> : null}
     </section>
   );
 }

@@ -9,6 +9,7 @@ import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 import { smsMessageBody } from "@/lib/sms-link";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
+import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 
@@ -51,7 +52,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
   const present = sections.filter((section) => job.contacts.some((contact) => contact.role === section.role));
   const hidden = new Set<ContactRole>(job.vacant ? ["tenant", "owner"] : job.contacts.some((contact) => contact.role === "tenant") ? ["owner"] : []);
 
-  function open(role: ContactRole, template: string, choiceId = "") {
+  function open(role: ContactRole, template: string) {
     const people = job!.contacts.filter((contact) => contact.role === role && (override || contactSaved(contact.googleStatus)) && contact.phone);
     if (people.length === 0) {
       setError("No saved contact in this group yet. Tick the override only for a TEST number.");
@@ -65,12 +66,6 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
     const link = smsHref(people.map((person) => person.phone), body);
     if (!link) return;
     setError("");
-    if (role === "tenant" && choiceId === "t1") {
-      void postJobs("/jobs/api/job", { action: "firstBookingSent", business, jobId: id, phone: people[0]?.phone ?? "", name: people[0]?.name ?? "" }).finally(() => {
-        window.location.href = link.href;
-      });
-      return;
-    }
     window.location.href = link.href;
   }
 
@@ -104,11 +99,16 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
             {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone || "no mobile"} · {contactSaved(person.googleStatus) ? "saved" : "saving contact"}</p>)}
             {section.role === "other" ? <textarea value={otherText} onChange={(event) => setOtherText(event.target.value)} rows={3} className={`${fieldClass} py-3`} /> : null}
             {choices.map((choice) => (
-              <JobsButton key={choice.id} type="button" variant="outline" onClick={() => open(section.role, choice.body, choice.id)}>
-                {choice.label}
-              </JobsButton>
+              <div key={choice.id} className="flex flex-wrap items-center gap-2">
+                <JobsButton type="button" variant="outline" onClick={() => open(section.role, choice.body)}>
+                  {choice.label}
+                </JobsButton>
+                {section.role === "tenant" && choice.id === "t1" ? (
+                  <MessageSentButton language="en" business={business} jobId={id} phone={people[0]?.phone ?? ""} name={people[0]?.name ?? ""} />
+                ) : null}
+              </div>
             ))}
-            <JobsButton type="button" onClick={() => open(section.role, choices[0]?.body ?? "", choices[0]?.id ?? "")}>
+            <JobsButton type="button" onClick={() => open(section.role, choices[0]?.body ?? "")}>
               Text all in {section.title}
             </JobsButton>
             {section.role === "neighbour" ? (
