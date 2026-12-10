@@ -10,7 +10,7 @@
   "theme_color": "#ffffff",
   "lang": "en",
   "icons": [
-    { "src": "/jobs/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/jobs/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    { "src": "/jobs/icons/icon-192-jobs.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/jobs/icons/icon-512-jobs.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }

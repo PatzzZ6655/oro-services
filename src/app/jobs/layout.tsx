@@ -14,10 +14,10 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/jobs/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/jobs/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/jobs/icons/icon-192-jobs.png", sizes: "192x192", type: "image/png" },
+      { url: "/jobs/icons/icon-512-jobs.png", sizes: "512x512", type: "image/png" },
     ],
-    apple: [{ url: "/jobs/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: "/jobs/icons/apple-touch-icon-jobs.png", sizes: "180x180", type: "image/png" }],
   },
   other: {
     "apple-mobile-web-app-capable": "yes",

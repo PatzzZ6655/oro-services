@@ -55,7 +55,7 @@ export function HomeScreen() {
       }
     >
       <div className="flex items-center gap-3">
-        <Image src="/jobs/icons/apple-touch-icon.png" alt="" width={48} height={48} preload className="h-12 w-12" />
+        <Image src="/jobs/icons/apple-touch-icon-jobs.png" alt="" width={48} height={48} preload className="h-12 w-12" />
         <p className="text-lg font-semibold">ORO Jobs</p>
       </div>
       {visit ? (

@@ -15,7 +15,7 @@ export function LoginScreen({ error, configured }: { error?: string; configured:
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 px-4 py-8">
       <div className="flex items-center gap-3">
-        <Image src="/jobs/icons/apple-touch-icon.png" alt="" width={48} height={48} preload className="h-12 w-12" />
+        <Image src="/jobs/icons/apple-touch-icon-jobs.png" alt="" width={48} height={48} preload className="h-12 w-12" />
         <h1 className="text-2xl font-semibold">ORO Jobs</h1>
       </div>
       {denied ? (
