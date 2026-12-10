@@ -190,6 +190,15 @@ async function oneJob(jobId: string, businessRaw: string) {
       visits,
       smsHref,
       readOnly: !bookingConfirmAllowed(phone).allowed,
+      createdAt: loaded.job.createdAt ?? "",
+      introEmailStatus: loaded.job.introEmailStatus ?? "",
+      introEmailAt: loaded.job.introEmailAt ?? "",
+      emailThreadId: loaded.job.emailThreadId ?? "",
+      emailMsgId: loaded.job.emailMsgId ?? "",
+      departedAt: loaded.job.departedAt ?? "",
+      completedAt: loaded.job.completedAt ?? "",
+      completionEmailed: loaded.job.completionEmailed === true,
+      description: loaded.job.description,
     },
   };
 }

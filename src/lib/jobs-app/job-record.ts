@@ -51,6 +51,14 @@ export type JobRecord = {
   pmEmail: string;
   pmPhone: string;
   contacts: JobContact[];
+  createdAt?: string;
+  introEmailStatus?: string;
+  introEmailAt?: string;
+  emailThreadId?: string;
+  emailMsgId?: string;
+  departedAt?: string;
+  completedAt?: string;
+  completionEmailed?: boolean;
 };
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -260,7 +268,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
   const page = await notion(`pages/${id}`, { method: "GET" }, fetchImpl);
   if (!page || !page.ok) return { ok: false, status: 404, message: "That job could not be read." };
-  const json = (await page.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
+  const json = (await page.json().catch(() => null)) as { created_time?: unknown; properties?: Record<string, unknown> } | null;
   const properties = json?.properties;
   if (!properties) return { ok: false, status: 404, message: "That job could not be read." };
   const source = jobs[business];
@@ -337,6 +345,14 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     description: rich(properties["Job Description"]),
     customer,
     pmEmail: rollupEmail(properties["PM Email (rollup)"]),
+    createdAt: typeof json.created_time === "string" ? json.created_time : "",
+    introEmailStatus: selectName(properties["Intro Email status"]),
+    introEmailAt: dateStart(properties["Intro Email at"]),
+    emailThreadId: rich(properties["Email Thread ID"]),
+    emailMsgId: rich(properties["Email Msg ID"]),
+    departedAt: dateStart(properties["Departed At"]),
+    completedAt: dateStart(properties["Completed At"]),
+    completionEmailed: checked(properties["Completion Emailed"]),
     pmPhone,
     contacts: people,
   } };

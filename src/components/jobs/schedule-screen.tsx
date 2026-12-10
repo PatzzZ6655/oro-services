@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { BookingPanel, type PanelVisit } from "@/components/jobs/booking-panel";
+import { NextStepCard } from "@/components/jobs/next-step-card";
 import { Alert, BackLink, JobsButton, Screen } from "@/components/jobs/ui";
 import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
+import { jobNextView, jobStepLinks } from "@/lib/jobs-app/next-step";
 import { awaitingTime, scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
 
 function readableWhen(scheduled: string): string {
@@ -20,6 +22,15 @@ type LoadedJob = ScheduleJob & {
   visits: PanelVisit[];
   smsHref?: string;
   readOnly: boolean;
+  createdAt?: string;
+  introEmailStatus?: string;
+  introEmailAt?: string;
+  emailThreadId?: string;
+  emailMsgId?: string;
+  departedAt?: string;
+  completedAt?: string;
+  completionEmailed?: boolean;
+  description?: string;
 };
 
 export function ScheduleScreen({ jobId = "", business = "", token = "", initialJobs }: { jobId?: string; business?: string; token?: string; initialJobs?: ScheduleJob[] }) {
@@ -96,6 +107,26 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
   if (picked) {
     return (
       <Screen title="Schedule" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setDismissed(true); setPicked(null); void loadList(query); }}>Jobs</button>}>
+        <NextStepCard view={jobNextView({
+          status: picked.status,
+          createdAt: picked.createdAt,
+          introStatus: picked.introEmailStatus,
+          introAt: picked.introEmailAt,
+          emailThreadId: picked.emailThreadId,
+          emailMsgId: picked.emailMsgId,
+          scheduled: picked.scheduled,
+          departedAt: picked.departedAt,
+          completedAt: picked.completedAt,
+          completionEmailed: picked.completionEmailed,
+          bookingAllowed: !picked.readOnly,
+          hasTenantPhone: Boolean(picked.smsHref || picked.phone),
+          quoteState: /quot|variation/i.test(picked.status) ? "none" : "",
+        }, jobStepLinks({
+          jobId: picked.id,
+          business: picked.business,
+          smsHref: picked.smsHref,
+          bookingAllowed: !picked.readOnly,
+        }))} />
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>
         <p className="text-base">{picked.tenant || "No tenant"} · {picked.status}</p>
         {picked.smsHref ? <a href={picked.smsHref} className="inline-flex min-h-11 items-center text-base font-semibold underline">💬 短信</a> : null}

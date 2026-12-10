@@ -3,6 +3,7 @@ import { contactRole, nextNeighbourProgress, type ContactRole, type NeighbourPro
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { createJobContact, loadJob, patchJob, sendKeyPickup, sendNeighbourEmail, updateJobContact } from "@/lib/jobs-app/job-record";
 import { isBusiness } from "@/lib/jobs-app/types";
+import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 
 export const maxDuration = 30;
 
@@ -23,7 +24,8 @@ export async function POST(request: Request) {
   if (action === "load") {
     const loaded = await loadJob(business, jobId);
     if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
-    return jobsJson({ ok: true, job: loaded.job });
+    const phone = loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
+    return jobsJson({ ok: true, job: loaded.job, bookingAllowed: bookingConfirmAllowed(phone).allowed });
   }
 
   if (action === "add") {

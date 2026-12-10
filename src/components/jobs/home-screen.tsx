@@ -2,12 +2,15 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
-import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { useEffect, useState } from "react";
+import { postJobs } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { Screen, fieldClass } from "@/components/jobs/ui";
-import { filterJobSearch, type SearchableJob } from "@/lib/jobs-app/job-search";
+import { filterJobSearch } from "@/lib/jobs-app/job-search";
+import { jobsToDo, jobStepLinks, type TodoJob } from "@/lib/jobs-app/next-step";
+import type { NoteJob } from "@/lib/jobs-app/note-groups";
+import { isSmsTestJob } from "@/lib/sms-job-statuses";
 import { clearStoredLeaveDraft } from "@/lib/jobs-app/leave-draft";
 import { businessLabel } from "@/lib/jobs-app/types";
 import { clearVisit, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
@@ -16,9 +19,23 @@ export function HomeScreen() {
   const ready = useClientReady();
   const [gone, setGone] = useState(false);
   const [query, setQuery] = useState("");
-  const [jobs, setJobs] = useState<SearchableJob[] | null>(null);
+  const [jobs, setJobs] = useState<TodoJob[] | null>(null);
   const visit = ready && !gone ? loadVisit() : null;
-  const matches = filterJobSearch(jobs ?? [], query);
+  const matches = filterJobSearch((jobs ?? []).map((job) => ({ ...job, title: job.title ?? "" })), query);
+  const waiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
+    jobId: job.jobId,
+    business: job.business,
+    smsHref: job.hasTenantPhone === false ? "" : "group",
+    bookingAllowed: job.bookingAllowed,
+  }));
+
+  useEffect(() => {
+    let cancel = false;
+    postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {})
+      .then((data) => { if (!cancel) setJobs(data.jobs.map(asTodo)); })
+      .catch(() => { if (!cancel) setJobs([]); });
+    return () => { cancel = true; };
+  }, []);
 
   function clearDeparture() {
     clearVisit();
@@ -55,6 +72,22 @@ export function HomeScreen() {
           </div>
         </section>
       ) : null}
+      <section className="flex flex-col gap-2">
+        <h2 className="text-lg font-semibold">To do 待处理</h2>
+        {jobs === null ? <p className="text-base">Loading</p> : null}
+        {jobs && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
+        <ul className="flex flex-col gap-2">
+          {waiting.slice(0, 12).map((item) => (
+            <li key={`${item.business}-${item.jobId}`}>
+              <Link href={item.href} className="block rounded-2xl border border-black px-4 py-3">
+                <span className="block text-base font-semibold">{item.address}</span>
+                <span className="block text-sm">{item.tenant || "No tenant"}</span>
+                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
       <label className="mt-2 flex flex-col gap-2 text-base">
         Find a job
         <input
@@ -62,9 +95,9 @@ export function HomeScreen() {
           onChange={(event) => setQuery(event.target.value)}
           onFocus={() => {
             if (jobs) return;
-            postJobs<{ jobs: SearchableJob[] }>("/jobs/api/notes/jobs", {})
-              .then((data) => setJobs(data.jobs))
-              .catch((reason: unknown) => setJobs(reason instanceof JobsClientError ? [] : []));
+            postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {})
+              .then((data) => setJobs(data.jobs.map(asTodo)))
+              .catch(() => setJobs([]));
           }}
           placeholder="Address, tenant, or title"
           className={fieldClass}
@@ -108,4 +141,13 @@ export function HomeScreen() {
       </div>
     </Screen>
   );
+}
+
+function asTodo(job: NoteJob): TodoJob {
+  const test = isSmsTestJob(job.title) || isSmsTestJob(job.address) || isSmsTestJob(job.tenant);
+  return {
+    ...job,
+    hasTenantPhone: true,
+    bookingAllowed: test,
+  };
 }

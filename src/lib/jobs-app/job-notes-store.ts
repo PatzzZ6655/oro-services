@@ -102,6 +102,14 @@ function toNoteJob(job: SmsOpenJob, tenant: string): NoteJob {
     customer: job.customer ?? "",
     emergency: job.emergency === true,
     contactParty: job.contactParty || "tenant",
+    createdAt: job.createdAt,
+    introEmailStatus: job.introEmailStatus,
+    introEmailAt: job.introEmailAt,
+    emailThreadId: job.emailThreadId,
+    emailMsgId: job.emailMsgId,
+    departedAt: job.departedAt,
+    completedAt: job.completedAt,
+    completionEmailed: job.completionEmailed,
   };
 }
 
