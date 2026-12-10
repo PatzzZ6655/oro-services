@@ -165,6 +165,7 @@ async function oneJob(jobId: string, businessRaw: string) {
     brand: businessLabel(business),
     address: loaded.job.address,
     jobId: loaded.job.jobId,
+    business,
     description: loaded.job.description,
     area: details.area,
     time: details.time,

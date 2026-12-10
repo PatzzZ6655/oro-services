@@ -17,6 +17,7 @@ export function scheduleSmsHref(input: {
   address: string;
   agency?: string;
   jobId?: string;
+  business?: string;
   description?: string;
   area?: string;
   time?: string;
@@ -48,6 +49,7 @@ export function scheduleSmsHref(input: {
   const people = bookableTenants(input);
   appendChooserContext(params, {
     jobId: input.jobId,
+    business: input.business,
     description: input.description,
     area: input.area,
     time: input.time,

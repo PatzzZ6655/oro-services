@@ -1,3 +1,4 @@
+import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { isSmsTestJob, smsIncludeTestJobs } from "@/lib/sms-job-statuses";
@@ -114,7 +115,7 @@ export function smsPicksFromPages(input: {
       tenantName: tenant?.name ?? "",
       tenantPhone: tenant?.phone ?? "",
       tenants,
-      description: descriptionText(propertiesRow["Job Description"]),
+      description: tenantWorkDescription(descriptionText(propertiesRow["Job Description"])),
       pmName,
       pmPhone: normalizePhone(customer?.phone ?? "") ?? "",
       brand: businessLabel(input.business),
@@ -165,6 +166,64 @@ async function readBrand(business: Business, token: string, fetchImpl: FetchLike
     customers: customers.pages,
     properties: properties.pages,
   });
+}
+
+function parentSourceId(page: NotionPage): string {
+  const parent = (page as { parent?: { data_source_id?: unknown; database_id?: unknown } }).parent;
+  const value = parent?.data_source_id ?? parent?.database_id;
+  return typeof value === "string" ? notionId(value) : "";
+}
+
+function businessForJobPage(page: NotionPage): Business | null {
+  const source = parentSourceId(page);
+  if (source === notionId(platformSources.emoro.jobs)) return "emoro";
+  if (source === notionId(platformSources.emporo.jobs)) return "emporo";
+  const properties = page.properties ?? {};
+  if (properties["Address Rollup"] || properties["Properties (Plumbing)"]) return "emporo";
+  if (properties.Job || properties["Property Address (rollup)"]) return "emoro";
+  return null;
+}
+
+async function readNotionPage(id: string, token: string, fetchImpl: FetchLike): Promise<NotionPage | null> {
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${token}`, "notion-version": "2025-09-03" },
+    cache: "no-store",
+  });
+  if (!response.ok) return null;
+  const body = (await response.json().catch(() => null)) as NotionPage | null;
+  return body && typeof body === "object" ? body : null;
+}
+
+/**
+ * One job by page id, read from Notion itself. Dashes are optional.
+ * This does not use the cached job list or the copy database.
+ */
+export async function readSmsPickById(id: string, token: string, fetchImpl: FetchLike = fetch): Promise<SmsPick | null> {
+  const pageId = notionId(id);
+  const secret = token.trim();
+  if (!pageId || pageId.length !== 32 || !secret) return null;
+  const page = await readNotionPage(pageId, secret, fetchImpl);
+  if (!page) return null;
+  const business = businessForJobPage(page);
+  if (!business) return null;
+  const properties = page.properties ?? {};
+  const contactIds = relationIds(properties.Contacts).slice(0, 8);
+  const customerId = relationIds(properties.Customer)[0] ?? "";
+  const propertyId = relationIds(firstValue(properties, jobPropertyNames))[0] ?? "";
+  const [contacts, customer, property] = await Promise.all([
+    Promise.all(contactIds.map((contactId) => readNotionPage(notionId(contactId), secret, fetchImpl))),
+    customerId ? readNotionPage(notionId(customerId), secret, fetchImpl) : Promise.resolve(null),
+    propertyId ? readNotionPage(notionId(propertyId), secret, fetchImpl) : Promise.resolve(null),
+  ]);
+  const pick = smsPicksFromPages({
+    business,
+    jobs: [{ ...page, id: page.id ?? pageId }],
+    contacts: contacts.filter((item): item is NotionPage => Boolean(item)),
+    customers: customer ? [customer] : [],
+    properties: property ? [property] : [],
+  })[0];
+  return pick ?? null;
 }
 
 export async function readSmsPicks(token: string, fetchImpl: FetchLike = fetch): Promise<SmsPick[]> {
