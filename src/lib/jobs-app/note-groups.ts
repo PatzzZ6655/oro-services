@@ -17,6 +17,14 @@ export type NoteJob = {
   customer: string;
   emergency?: boolean;
   contactParty?: string;
+  createdAt?: string;
+  introEmailStatus?: string;
+  introEmailAt?: string;
+  emailThreadId?: string;
+  emailMsgId?: string;
+  departedAt?: string;
+  completedAt?: string;
+  completionEmailed?: boolean;
 };
 
 export { contactingTenantStatusOrder };

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { InvoiceReminderReview } from "@/components/jobs/invoice-reminder";
@@ -21,7 +21,10 @@ import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type Stored
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
+import { NextStepCard } from "@/components/jobs/next-step-card";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
+import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
+import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
 
 const groups: { role: ContactRole; title: string }[] = [
   { role: "tenant", title: "Tenants" },
@@ -63,6 +66,7 @@ type ListedQuote = {
 
 export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
   const router = useRouter();
+  const invoiceAsked = useSearchParams().get("invoice") === "1";
   const [job, setJob] = useState<JobRecord | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -93,6 +97,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [undoFor, setUndoFor] = useState("");
   const [reminderFor, setReminderFor] = useState("");
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
+  const [bookingAllowed, setBookingAllowed] = useState(false);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteDecision, setQuoteDecision] = useState(false);
   const [quoteVariation, setQuoteVariation] = useState(false);
@@ -137,8 +142,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [business, id]);
 
   async function load(): Promise<JobRecord | null> {
-    const data = await postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id });
+    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
     setJob(data.job);
+    setBookingAllowed(data.bookingAllowed === true);
     setPickup(data.job.keyPickupDate.slice(0, 10));
     return data.job;
   }
@@ -176,6 +182,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       .catch((reason: unknown) => { if (!cancel) setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."); });
     return () => { cancel = true; };
   }, [business, id, refreshInvoices]);
+
+  useEffect(() => {
+    if (!invoiceAsked || invoiceWasOpen.current || !job) return;
+    const ready = invoiceLive || isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
+    if (!ready) return;
+    invoiceWasOpen.current = true;
+    setInvoiceOpen(true);
+  }, [invoiceAsked, invoiceLive, job]);
 
   useEffect(() => {
     if (invoiceOpen) {
@@ -407,6 +421,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
+      <NextStepCard view={jobNextView(stepFacts(job, {
+        bookingAllowed,
+        quoteState: quoteProgress(job.status, quotes, quoteVariation),
+        invoiceState: invoiceProgress(invoices),
+        invoiceReady: testInvoice || invoiceLive,
+        smsHref: tenantSmsHref(job, business),
+      }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed }))} />
       {driveConnected === false ? <p className="text-sm">Drive is not connected. Update reads the Doc and does not replace the PDF. <a className="font-semibold underline" href="/internal/platform/drive-connect">Connect Drive</a></p> : null}
       {driveConnected === true ? <p className="text-sm">Drive is connected. Update replaces the PDF with the same name in Recently.</p> : null}
       {listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
@@ -739,4 +760,67 @@ function ContactRow({
       )}
     </div>
   );
+}
+
+function tenantSmsHref(job: JobRecord, business: Business): string {
+  const people = job.contacts.filter((contact) => contact.role === "tenant" && contact.phone.trim());
+  const first = people[0];
+  if (!first) return "";
+  return firstContactChooserHref({
+    status: job.status,
+    jobId: job.jobId,
+    name: first.name,
+    address: job.address,
+    brand: businessLabel(business),
+    phone: first.phone,
+    pmName: job.customer,
+    pmPhone: job.pmPhone,
+    agency: job.customer,
+    tenants: people,
+    description: job.description,
+  });
+}
+
+function quoteProgress(status: string, quotes: ListedQuote[], variation: boolean): QuoteProgress {
+  if (quotes.some((quote) => quote.status === "accepted")) return "accepted";
+  if (variation || quotes.some((quote) => quote.status === "variation")) return "variation";
+  if (quotes.some((quote) => quote.status === "sent")) return "sent";
+  if (quotes.length > 0) return "draft";
+  if (/quot|variation/i.test(status)) return "none";
+  return "";
+}
+
+function invoiceProgress(invoices: ListedInvoice[]): InvoiceProgress {
+  if (invoices.some((invoice) => invoice.paidAt)) return "paid";
+  if (invoices.some((invoice) => invoice.sent)) return "sent";
+  if (invoices.length > 0) return "draft";
+  return "none";
+}
+
+function stepFacts(job: JobRecord, extra: {
+  bookingAllowed: boolean;
+  quoteState: QuoteProgress;
+  invoiceState: InvoiceProgress;
+  invoiceReady: boolean;
+  smsHref: string;
+}) {
+  return {
+    status: job.status,
+    createdAt: job.createdAt,
+    introStatus: job.introEmailStatus,
+    introAt: job.introEmailAt,
+    emailThreadId: job.emailThreadId,
+    emailMsgId: job.emailMsgId,
+    scheduled: job.scheduled,
+    departedAt: job.departedAt,
+    completedAt: job.completedAt,
+    completionEmailed: job.completionEmailed,
+    quoteState: extra.quoteState,
+    invoiceState: extra.invoiceState,
+    bookingAllowed: extra.bookingAllowed,
+    hasTenantPhone: Boolean(extra.smsHref),
+    hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && contact.email.includes("@")),
+    vacant: job.vacant,
+    invoiceReady: extra.invoiceReady,
+  };
 }
