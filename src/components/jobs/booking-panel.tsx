@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, realBookingTapMessage, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
-import { cleanVisitFor, type VisitFor } from "@/lib/job-status/visit-for";
+import { cleanVisitFor, type VisitFor } from "@/lib/job-status/visit-for-choice";
 import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";

@@ -7,10 +7,11 @@ import { makeCalendarDescription, saveCalendarNotion } from "@/lib/platform/cale
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
 import { realSwitchOn } from "@/lib/platform/real-switch";
-import { calendarSyncRealJobs } from "@/lib/platform/test-job";
+import { calendarSyncRealJobs, nativeScheduleEmail } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
 import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, type VisitFor } from "@/lib/job-status/visit-for";
+import { planNativeScheduleEmail, scheduleKey } from "@/lib/platform/schedule/native-mail";
 
 export type BookingWrite = {
   query: Query;
@@ -32,7 +33,7 @@ export type BookingWrite = {
   visitFor?: VisitFor;
   neighbourEmail?: string;
   mentionTenant?: boolean;
-  sendMail?: (mail: { to: string; cc: string; subject: string; text: string; threadId: string }) => Promise<boolean>;
+  sendMail?: (mail: { to: string; cc: string; bcc?: string; subject: string; text: string; threadId: string }) => Promise<boolean>;
 };
 
 type StoredVisit = { id: string; date: string; time: string; eventId: string; audience: VisitFor; neighbourEmail: string; mentionTenant: boolean };
@@ -270,9 +271,30 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
     neighbourEmail: audience === "neighbour" ? (input.neighbourEmail ?? "").trim() : "",
     mentionTenant: audience === "neighbour" && input.mentionTenant === true,
   }], ready.columns);
-  const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end });
+  const key = nativeScheduleEmail() ? scheduleKey(start, end) : "";
+  const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end, scheduleKey: key });
+  let mailed = false;
+  if (key && input.sendMail) {
+    const plan = planNativeScheduleEmail({
+      audience,
+      business: input.business,
+      address,
+      tenantNames: [input.tenantName],
+      tenantEmails: [input.tenantEmail],
+      pmEmail: input.pmEmail,
+      neighbourEmail: input.neighbourEmail ?? "",
+      mentionTenant: input.mentionTenant === true,
+      start,
+      end,
+      phone,
+    });
+    if (plan.send) {
+      mailed = await input.sendMail({ to: plan.to, cc: plan.cc, bcc: plan.bcc, subject: plan.subject, text: plan.text, threadId: "" }).catch(() => false);
+    }
+  }
   const notionNote = saved.ok ? "" : " Notion was not updated.";
-  return { ok: true, ...quiet, stamp: start, message: `The time was saved.${notionNote} Nothing was sent.` };
+  const emailNote = mailed ? " The schedule email was sent." : " Nothing was sent.";
+  return { ok: true, mailed, stamp: start, status: "", message: `The time was saved.${notionNote}${emailNote}` };
 }
 
 /** A time is agreed. Stop the chase and leave the status until the visit is saved. */
