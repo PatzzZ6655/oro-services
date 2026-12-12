@@ -1,6 +1,8 @@
 import type { InvoiceTask } from "@/lib/jobs-app/invoice";
 import type { Query } from "@/lib/jobs/queries";
+import { billingShadowEnabled } from "@/lib/platform/billing/gate";
 import { refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
+import { reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
 import {
   amountSuggestion,
   draftInvoiceFolder,
@@ -134,6 +136,10 @@ export async function createTestGeneralInvoice(input: {
   const numbers = taken.map((row) => row.number ?? "");
   const reuse = input.reuseNumber ?? "";
   let invoiceNumber = liveNumber || nextInvoiceNumber(requested, numbers, "", reuse);
+  if (!invoiceNumber && input.query) {
+    const gap = await reusableShadowInvoiceNumber(input.query);
+    invoiceNumber = nextInvoiceNumber(requested, numbers, gap, reuse);
+  }
   if (!invoiceNumber && input.query && input.allocate) {
     const allocated = (await input.allocate(input.query)) ?? "";
     invoiceNumber = nextInvoiceNumber(requested, numbers, allocated, reuse);
@@ -183,7 +189,7 @@ export async function createTestGeneralInvoice(input: {
   }
   const docUrl = `https://docs.google.com/document/d/${copied.id}`;
   if (input.query) {
-    await refreshInvoiceRecord({
+    const saved = await refreshInvoiceRecord({
       query: input.query,
       branchId: input.branchId,
       env: input.env,
@@ -205,7 +211,10 @@ export async function createTestGeneralInvoice(input: {
         issueDate,
         docUrl,
       },
-    }).catch(() => undefined);
+    }).catch(() => null);
+    if (billingShadowEnabled(input.env) && (!saved || (!saved.updated && !saved.created))) {
+      return { status: 503, body: { ok: false, message: "The invoice record was not saved. Nothing else was changed.", invoiceNumber: "", docId: "" } };
+    }
   }
   const suggestionNote = suggestion ? ` Quoted ${suggestion} is a suggestion only.` : "";
   return {

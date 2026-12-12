@@ -203,9 +203,9 @@ export async function refreshInvoiceRecord(input: {
   const number = input.figures.invoiceNumber.trim();
   const found = await input.query<{ id: string; number: string | null; sections: unknown }>(
     `SELECT id::text AS id, number, sections FROM platform.billing_docs
-     WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' AND ($2 = '' OR number = $2 OR note = $2 OR sections->>'docId' = $3)
+     WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' AND ($2 = '' OR number = $2 OR note = $2)
      ORDER BY created_at DESC LIMIT 1`,
-    [input.jobId, number, input.docId],
+    [input.jobId, number],
   );
   const patch = {
     invoiceNumber: number,
@@ -221,7 +221,8 @@ export async function refreshInvoiceRecord(input: {
   const issued = textOf(input.wording?.issueDate).slice(0, 10);
   const issue = /^\d{4}-\d{2}-\d{2}$/.test(issued) ? issued : null;
   const row = found[0];
-  if (row?.id) {
+  const rowNumber = (row?.number ?? "").trim();
+  if (row?.id && (!rowNumber || rowNumber === number)) {
     await input.query(
       `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb, due_date = COALESCE($3::date, due_date), issue_date = COALESCE($4::date, issue_date) WHERE id = $1::uuid`,
       [row.id, JSON.stringify(patch), due, issue],
