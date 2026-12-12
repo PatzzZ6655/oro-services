@@ -26,6 +26,7 @@ export const actionHints = {
   quoteUpdate: "用文档金额更新报价。不发邮件",
   quoteMarkSent: "只把报价记为已发，不发邮件",
   quoteEmail: "准备报价邮件，点发送才发出",
+  quoteNativeSend: "点确认后才发。测试只发测试邮箱，不抄送。",
   quoteFormal: "生成正式报价文件，还不发送",
   openDepart: "去记录出发。打开本身不保存",
   depart: "记下出发时间。不自动发短信",

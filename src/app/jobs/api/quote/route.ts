@@ -36,6 +36,7 @@ import { existingQuoteDriveNames, quoteScanFailure } from "@/lib/platform/drive/
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
+import { nativeQuoteSendEnabled, planNativeQuoteSend } from "@/lib/platform/billing/native-quote-send";
 import { quoteDecisionEnabled, runQuoteDecision, type QuoteDecision } from "@/lib/platform/drive/quote-decision";
 import { runVariation, variationEnabled, type VariationAction } from "@/lib/platform/drive/quote-variation";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
@@ -405,6 +406,53 @@ export async function POST(request: Request) {
       reply: thread.reply,
       threadId: thread.threadId,
       attachment: input.kind === "formal" ? "quote.pdf" : "",
+    });
+  }
+
+  if (input.mode === "quoteNativeSend") {
+    if (input.confirm !== true) return jobsJson({ ok: false, mode: "quoteNativeSend", sent: false, message: "Confirm before sending. Nothing was sent." }, 400);
+    const testJob = isBillingTestJob(shadowJob);
+    const requested = typeof input.to === "string" ? input.to : "";
+    const pm = typeof input.pmEmail === "string" ? input.pmEmail : "";
+    const plan = planNativeQuoteSend({ testJob, flagOn: nativeQuoteSendEnabled(), to: testJob ? requested : pm });
+    if (!plan.send) return jobsJson({ ok: false, mode: "quoteNativeSend", sent: false, message: plan.message, to: "" }, 200);
+    const storedThread = await storedQuoteThread(jobId);
+    const thread = quotePreviewThread({
+      clientThread: typeof input.threadId === "string" ? input.threadId : "",
+      storedThread: storedThread.threadId,
+      clientSubject: typeof input.subject === "string" ? input.subject : "",
+      storedSubject: storedThread.subject,
+      fallbackSubject: `Quote for ${address}`,
+    });
+    const mail = quoteReply({
+      company: business,
+      kind: input.kind === "formal" ? "formal" : "email",
+      address,
+      subject: thread.subject,
+      scope: typeof input.scope === "string" ? input.scope : "",
+      lines: quoteLines(input.lines),
+      amount: typeof input.amount === "string" ? input.amount : "",
+      priceLine: inclusivePriceLine(typeof input.amount === "string" ? input.amount : "", typeof input.optionB === "string" ? input.optionB : ""),
+    });
+    const sent = await sendGmailMessage({
+      to: plan.to,
+      cc: "",
+      bcc: "",
+      subject: mail.subject,
+      text: mail.text,
+      html: emailBodyHtml(mail.text, business),
+      inReplyTo: testJob ? "" : thread.threadId,
+      references: testJob ? "" : thread.threadId,
+    });
+    return jobsJson({
+      ok: sent,
+      mode: "quoteNativeSend",
+      sent,
+      to: plan.to,
+      cc: "",
+      bcc: "",
+      writeNotion: false,
+      message: sent ? (testJob ? "Sent to the test inbox only. Nothing was copied." : "The quote email was sent.") : "No email was sent.",
     });
   }
 
