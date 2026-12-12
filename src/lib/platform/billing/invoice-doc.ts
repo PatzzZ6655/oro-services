@@ -333,15 +333,72 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
   };
 }
 
-export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null }[]> {
+export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null }[]> {
   return query(
     `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
-      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at
+      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at,
+      coalesce(i.status, '') AS notion_status,
+      coalesce(i.paid_date, '') AS notion_paid_date,
+      coalesce(j.status, '') AS job_status
      FROM platform.billing_docs d
+     LEFT JOIN platform.invoices i
+       ON i.business = d.business
+      AND replace(coalesce(i.invoice_number, ''), ' ', '') = replace(coalesce(d.number, ''), ' ', '')
+     LEFT JOIN platform.jobs j
+       ON replace(j.notion_id, '-', '') = replace(d.job_id, '-', '')
      WHERE d.kind = 'invoice'
-       AND (coalesce(d.invoice_type, '') = 'final' OR coalesce(d.sections->>'invoiceType', '') = 'final')
+       AND (
+         coalesce(d.invoice_type, '') IN ('final', 'stage1', 'stage2')
+         OR coalesce(d.sections->>'invoiceType', '') IN ('final', 'stage1', 'stage2')
+       )
        AND coalesce(d.sections->>'paidAt', '') = ''`,
+  );
+}
+
+/** Stage invoices copied from Notion that have no platform billing row yet. */
+export async function listSyncedStageInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; property_address: string | null; title: string | null; issue_date: string | null; notion_status: string | null; notion_paid_date: string | null; job_status: string | null; invoice_type: string | null; pm_email: string | null; reminded: boolean | string | null }[]> {
+  return query(
+    `SELECT i.notion_id AS id, i.invoice_number AS number, i.business, coalesce(i.job_id, '') AS job_id,
+      coalesce(j.address, '') AS property_address, coalesce(j.title, '') AS title,
+      i.issue_date, coalesce(i.status, '') AS notion_status, coalesce(i.paid_date, '') AS notion_paid_date,
+      coalesce(j.status, '') AS job_status, i.invoice_type, coalesce(i.pm_email, '') AS pm_email,
+      EXISTS (
+        SELECT 1 FROM platform.billing_events e
+        WHERE e.action = 'reminded' AND e.detail->>'notionId' = i.notion_id
+      ) AS reminded
+     FROM platform.invoices i
+     LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
+     WHERE i.invoice_type IN ('Stage 1', 'Stage 2')
+       AND NOT EXISTS (
+         SELECT 1 FROM platform.billing_docs billed
+         WHERE billed.kind = 'invoice'
+           AND replace(coalesce(billed.number, ''), ' ', '') = replace(coalesce(i.invoice_number, ''), ' ', '')
+       )`,
+  );
+}
+
+/** One reminder for a Notion invoice that has no billing row. A second claim changes nothing. */
+export async function claimSyncedStageReminder(input: { query: Query; notionId: string; number: string; sentAt: string }): Promise<boolean> {
+  const rows = await input.query<{ id: string }>(
+    `INSERT INTO platform.billing_events (doc_id, actor, action, detail)
+     SELECT NULL, 'billing-shadow', 'reminded', $1::jsonb
+     WHERE NOT EXISTS (
+       SELECT 1 FROM platform.billing_events e
+       WHERE e.action = 'reminded' AND e.detail->>'notionId' = $2
+     )
+     RETURNING id::text AS id`,
+    [JSON.stringify({ notionId: input.notionId, number: input.number, sentAt: input.sentAt }), input.notionId],
+  );
+  return Boolean(rows[0]?.id);
+}
+
+/** Removes that claim when the email was not sent. */
+export async function releaseSyncedStageReminder(input: { query: Query; notionId: string; sentAt: string }): Promise<void> {
+  await input.query(
+    `DELETE FROM platform.billing_events
+     WHERE action = 'reminded' AND detail->>'notionId' = $1 AND detail->>'sentAt' = $2`,
+    [input.notionId, input.sentAt],
   );
 }
 
@@ -434,10 +491,16 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
   return before;
 }
 
-/** Records Sent after the test inbox accepted the email. Notion is not written. */
-export async function markInvoiceSent(input: { query: Query; id: string; number: string }): Promise<void> {
+/** Records Sent after the mailbox accepted the email. Stores the message id so a later reminder can reply on that email. Notion is not written. */
+export async function markInvoiceSent(input: { query: Query; id: string; number: string; messageId?: string; subject?: string }): Promise<void> {
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
-    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true })],
+    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true, messageId: input.messageId?.trim() ?? "" })],
+  );
+  const messageId = input.messageId?.trim() ?? "";
+  if (!messageId) return;
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [input.id, JSON.stringify({ gmailMessageId: messageId, emailSubject: (input.subject ?? "").replace(/[\r\n]+/g, " ").trim() })],
   );
 }

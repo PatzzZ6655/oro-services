@@ -21,7 +21,7 @@ import { claimInvoiceReminder, claimRealInvoiceNumber, clearInvoicePaid, invoice
 import { buildInvoiceEmail, invoiceBodyHtml, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, invoiceShowsCompleteToggle, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { emailBodyHtml } from "@/lib/email-signature";
-import { sendGmailMessage } from "@/lib/gmail";
+import { sendGmailMessage, sendGmailResult } from "@/lib/gmail";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { allocateShadowNumber, openBillingQuery, quoteAcceptance, reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
@@ -325,6 +325,7 @@ export async function POST(request: Request) {
         });
         if (downloaded.ok) pdf = new Uint8Array(await downloaded.arrayBuffer());
       }
+      let invoiceMessageId = "";
       const result = await deliverInvoiceEmail({
         testJob,
         live: invoiceLive(),
@@ -335,12 +336,16 @@ export async function POST(request: Request) {
         text: mail.text,
         pdf,
         filename: invoicePdfName(number),
-        send: (message) => sendGmailMessage({ ...message, html: invoiceBodyHtml(message.text, business) }),
+        send: async (message) => {
+          const mailed = await sendGmailResult({ ...message, html: invoiceBodyHtml(message.text, business) });
+          invoiceMessageId = mailed.messageId;
+          return mailed.sent;
+        },
       });
       if (!result.sent) {
         return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: result.message, subject: mail.subject, text: mail.text, to: result.to }, result.message.startsWith("Confirm") ? 400 : 502);
       }
-      await markInvoiceSent({ query: opened.query, id: existing.id, number }).catch(() => undefined);
+      await markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject }).catch(() => undefined);
       const payment = paymentPreview;
       const listed = await listJobInvoices(opened.query, jobId).catch(() => []);
       const docId = listed.find((row) => row.invoiceNumber === number)?.docId ?? "";

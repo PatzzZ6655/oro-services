@@ -25,8 +25,23 @@ export async function sendGmailMessage(message: {
   html?: string;
   attachments?: GmailAttachment[];
 }): Promise<boolean> {
+  return (await sendGmailResult(message)).sent;
+}
+
+/** Same mailbox as sendGmailMessage, plus the message id when Gmail accepted it. */
+export async function sendGmailResult(message: {
+  to: string | string[];
+  cc?: string;
+  replyTo?: string;
+  inReplyTo?: string;
+  references?: string;
+  subject: string;
+  text: string;
+  html?: string;
+  attachments?: GmailAttachment[];
+}): Promise<{ sent: boolean; messageId: string }> {
   const auth = gmailCredentials();
-  if (!auth) return false;
+  if (!auth) return { sent: false, messageId: "" };
 
   const fromName = process.env.MAIL_FROM_NAME?.replace(/[\r\n]+/g, " ").trim() || "ORO Services";
   const transporter = nodemailer.createTransport({
@@ -39,7 +54,7 @@ export async function sendGmailMessage(message: {
   });
 
   try {
-    await transporter.sendMail({
+    const sent = await transporter.sendMail({
       from: { name: fromName, address: auth.user },
       to: message.to,
       cc: message.cc || undefined,
@@ -55,7 +70,7 @@ export async function sendGmailMessage(message: {
         contentType: attachment.contentType,
       })),
     });
-    return true;
+    return { sent: true, messageId: typeof sent.messageId === "string" ? sent.messageId : "" };
   } finally {
     transporter.close();
   }

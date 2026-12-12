@@ -8,7 +8,7 @@ import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 
 /**
- * Daily payment reminders for Final tax invoices.
+ * Daily payment reminders. Final test invoices stay on the 45-day path. Stage 1 and Stage 2 use 14 days when PLATFORM_STAGE_REMINDERS is 1. Deposit is not reminded.
  * Not a Vercel cron. OpenClaw curls this with Authorization: Bearer $CRON_SECRET.
  * {"dry_run":true} lists what would be sent and does not send.
  */
@@ -34,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
         const loaded = await loadJob(business, jobId).catch(() => null);
         return loaded && loaded.ok ? loaded.job.pmEmail : "";
       },
-      send: (message) => sendGmailMessage({ to: message.to, cc: message.cc, subject: message.subject, text: message.text, html: emailBodyHtml(message.text, message.company) }),
+      send: (message) => sendGmailMessage({ to: message.to, cc: message.cc, subject: message.subject, text: message.text, html: emailBodyHtml(message.text, message.company), inReplyTo: message.inReplyTo, references: message.references }),
     });
     return Response.json({ ok: true, ...summary, cron: invoiceReminderCron });
   } catch {
