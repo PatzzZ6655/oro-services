@@ -174,7 +174,7 @@ export function BookingPanel({
             <input type="checkbox" checked={notify} onChange={(event) => { if (locked) { explainLocked(); return; } setNotify(event.target.checked); }} className={"size-5" + (locked ? " opacity-40" : "")} />
             Notify tenant
           </label>
-          <p className="text-sm text-neutral-500">Off. No email. On sends one email to the tenant only.</p>
+          <ActionHint id="visitNotify" />
         </>
       ) : null}
       {visitFor === "neighbour" ? (
