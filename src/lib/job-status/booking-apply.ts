@@ -7,7 +7,7 @@ import { makeCalendarDescription, saveCalendarNotion } from "@/lib/platform/cale
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
 import { realSwitchOn } from "@/lib/platform/real-switch";
-import { calendarSyncRealJobs, nativeScheduleEmail } from "@/lib/platform/test-job";
+import { calendarSyncRealJobs, isTestJob, nativeScheduleEmail } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
 import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, type VisitFor } from "@/lib/job-status/visit-for";
@@ -425,6 +425,33 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const asVisit = (visit: StoredVisit): JobVisit => ({ id: visit.id, date: visit.date, time: clock(visit.time), place: "", eventId: visit.eventId });
   const slot = { date: (input.action === "cancel" ? target?.date : input.date) || "", time: (input.action === "cancel" ? target?.time : input.time) || "" };
   const forWhom = input.action === "cancel" ? (target?.audience ?? chosen.audience) : chosen.audience;
+  if (isTestJob(phone)) {
+    const start = slot.time ? `${slot.date}T${clock(slot.time)}` : slot.date;
+    const plan = planNativeScheduleEmail({
+      audience: forWhom,
+      business: input.business,
+      address,
+      tenantNames: [input.tenantName],
+      tenantEmails: [input.tenantEmail],
+      pmEmail: input.pmEmail,
+      neighbourEmail: forWhom === "neighbour" ? (input.action === "cancel" ? target?.neighbourEmail : chosen.neighbourEmail) ?? "" : "",
+      mentionTenant: input.action === "cancel" ? target?.mentionTenant === true : chosen.mentionTenant,
+      start,
+      threadId: "",
+      lastScheduleEmailed: introduced ? "sent" : "",
+      phone,
+    });
+    let mailed = false;
+    if (plan.send && input.sendMail) {
+      mailed = await input.sendMail({ to: plan.to, cc: "", bcc: "", subject: plan.subject, text: plan.text, threadId: "" }).catch(() => false);
+    }
+    const saved = input.action === "cancel" ? "The booking was cancelled." : "The time was saved.";
+    const emailNote = mailed
+      ? (forWhom === "neighbour" ? " The neighbour email was sent." : " The tenant email was sent.")
+      : " No email was sent.";
+    const shown = status || currentStatus || "unchanged";
+    return { ok: true, message: `${saved} Status: ${shown}.${emailNote}`, mailed, stamp: scheduled, status: status || "" };
+  }
   const mail = bookingMail({
     action: input.action,
     introduced,

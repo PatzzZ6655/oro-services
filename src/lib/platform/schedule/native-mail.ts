@@ -97,12 +97,13 @@ function emails(values: readonly string[]): string[] {
   return list;
 }
 
-/** A test phone may only use the test inbox and the test copy. A real phone keeps the addresses it was given. */
+/** A test phone may only be mailed at the two test addresses, with no copy. A real phone keeps the addresses it was given. */
 export function nativeScheduleRecipientsAllowed(phone: string, to: string, cc: string, bcc: string): boolean {
   if (!isTestJob(phone)) return true;
+  if (cc.trim() || bcc.trim()) return false;
   const allowed = new Set([scheduleTestInbox, scheduleTestCopy]);
-  const parts = [to, cc, bcc].flatMap((value) => value.split(",")).map((value) => value.trim().toLowerCase()).filter(Boolean);
-  return parts.every((part) => allowed.has(part)) && parts.includes(scheduleTestInbox);
+  const tos = to.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+  return tos.length > 0 && tos.every((part) => allowed.has(part));
 }
 
 /**
@@ -171,10 +172,11 @@ export function planNativeScheduleEmail(input: {
 
 function guardTest(plan: NativeSchedulePlan, phone: string): NativeSchedulePlan {
   if (!plan.send || !isTestJob(phone)) return plan;
-  const next = { ...plan, bcc: "" };
-  if (next.cc && next.cc !== scheduleTestCopy) next.cc = "";
-  if (!nativeScheduleRecipientsAllowed(phone, next.to, next.cc, next.bcc)) {
-    return { ...next, send: false, reason: "test recipient refused" };
+  const next = { ...plan, cc: "", bcc: "" };
+  const allowed = new Set([scheduleTestInbox, scheduleTestCopy]);
+  const tos = next.to.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+  if (tos.length === 0 || tos.some((part) => !allowed.has(part))) {
+    return { ...next, send: false, to: "", reason: "test recipient refused" };
   }
-  return next;
+  return { ...next, to: tos.join(", ") };
 }
