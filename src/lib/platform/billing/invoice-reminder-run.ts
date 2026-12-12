@@ -3,6 +3,8 @@ import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { listFinalUnpaidInvoices, claimInvoiceReminder, recordInvoiceReminder, releaseInvoiceReminder, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
+import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
+import { patchJob } from "@/lib/jobs-app/job-record";
 import { classifyReminder, reminderEmail, reminderSendTarget, type ReminderCandidate } from "@/lib/platform/billing/invoice-reminder";
 import { invoiceLive } from "@/lib/platform/test-job";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
@@ -106,7 +108,10 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     await recordInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
-    await setPlatformJobStatus({ query: input.query, jobId: candidate.jobId, business, title: candidate.address || number, status: "Overdued" }).catch(() => "");
+    const beforeOverdue = await setPlatformJobStatus({ query: input.query, jobId: candidate.jobId, business, title: candidate.address || number, status: "Overdued", protectComplete: true }).catch(() => null);
+    if (beforeOverdue && invoiceStatusWriteAllowed(beforeOverdue, "Overdued") && beforeOverdue !== "Overdued") {
+      await patchJob(candidate.jobId, { Status: { select: { name: "Overdued" } } }).catch(() => false);
+    }
     summary.sent += 1;
     summary.invoices.push({ number, result: "sent" });
   }

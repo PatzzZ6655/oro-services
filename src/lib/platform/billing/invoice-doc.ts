@@ -354,12 +354,13 @@ export async function clearInvoicePaid(input: { query: Query; id: string }): Pro
 }
 
 /** Sets the platform job status. Notion is not written. */
-export async function setPlatformJobStatus(input: { query: Query; jobId: string; business: string; title: string; status: string }): Promise<string> {
+export async function setPlatformJobStatus(input: { query: Query; jobId: string; business: string; title: string; status: string; protectComplete?: boolean }): Promise<string> {
   const previous = await input.query<{ status: string | null }>(
     `SELECT status FROM platform.jobs WHERE replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
     [input.jobId],
   );
   const before = previous[0]?.status ?? "";
+  if (input.protectComplete && /^complete$/i.test(before.trim()) && !/^complete$/i.test(input.status.trim())) return before;
   const mapped = mapStatus(input.status);
   const label = mapped?.label ?? input.status;
   const main = mapped?.main ?? "";

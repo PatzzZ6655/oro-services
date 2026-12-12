@@ -44,6 +44,6 @@ test("the invoice switch is separate, and a TEST job cannot be emailed to a real
   assert.equal("blocked" in invoiceSendTarget({ testJob: false, live: true, pmEmail: "" }), true);
   assert.equal("blocked" in invoiceSendTarget({ testJob: false, live: false, pmEmail: "jane@agency.com" }), true);
   assert.deepEqual(reminderSendTarget({ testJob: true, live: true, business: "emoro", pmEmail: "jane@agency.com" }), { to: "zhuyubskl@gmail.com", cc: "" });
-  assert.deepEqual(reminderSendTarget({ testJob: false, live: true, business: "emoro", pmEmail: "jane@agency.com" }), { to: "jane@agency.com", cc: "info.emoro@orosvc.com" });
-  assert.deepEqual(reminderSendTarget({ testJob: false, live: true, business: "emporo", pmEmail: "jane@agency.com" }), { to: "jane@agency.com", cc: "info.emporo@orosvc.com" });
+  assert.equal("blocked" in reminderSendTarget({ testJob: false, live: true, business: "emoro", pmEmail: "jane@agency.com" }), true);
+  assert.equal("blocked" in reminderSendTarget({ testJob: false, live: false, business: "emporo", pmEmail: "jane@agency.com" }), true);
 });

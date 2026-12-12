@@ -10,7 +10,7 @@ import { isBusiness } from "@/lib/jobs-app/types";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { isBillingTestJob } from "@/lib/platform/billing/gate";
 import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
-import { loadJob } from "@/lib/jobs-app/job-record";
+import { loadJob, patchJob } from "@/lib/jobs-app/job-record";
 import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeChoice, melbourneIssueDate, priorStageHint, templateNameMatches, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
@@ -30,7 +30,8 @@ import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move"
 import { invoicePaidJobStatus, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
 import { highestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
 import { readSequenceNext } from "@/lib/platform/invoices/sequence";
-import { readNotionInvoiceDoc, writeNotionInvoiceDoc } from "@/lib/platform/invoices/doc-source";
+import { readNotionInvoiceDoc, writeNotionInvoiceDoc, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
+import { invoiceStatusWriteAllowed, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { docIdToUse } from "@/lib/platform/real-switch";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
 import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
@@ -207,13 +208,15 @@ export async function POST(request: Request) {
         const detail = await lastPaidDetail({ query: opened.query, id: row.id }).catch(() => ({ changedJob: false, previousStatus: "" }));
         await clearInvoicePaid({ query: opened.query, id: row.id });
         if (detail.changedJob) await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: detail.previousStatus }).catch(() => "");
+        if (detail.changedJob && detail.previousStatus) await patchJob(jobId, { Status: { select: { name: detail.previousStatus } } }).catch(() => false);
         return jobsJson({ ok: true, mode, message: "Paid was removed. The PDF is back in Recently." });
       }
       const paidAt = paidDateOrToday(typeof input.paidOn === "string" ? input.paidOn : "");
       const nextStatus = invoicePaidJobStatus(row.invoiceType, input.completeJob === true);
-      const previous = nextStatus ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: nextStatus }).catch(() => "") : "";
-      const changedJob = Boolean(nextStatus) && previous !== nextStatus;
-      await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous });
+      const previous = nextStatus ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: nextStatus, protectComplete: true }).catch(() => null) : null;
+      const changedJob = Boolean(previous && nextStatus && invoiceStatusWriteAllowed(previous, nextStatus) && previous !== nextStatus);
+      if (previous && nextStatus && changedJob) await patchJob(jobId, { Status: { select: { name: nextStatus } } }).catch(() => false);
+      await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous ?? "" });
       const note = nextStatus ? `Marked paid. The PDF is in Received. The platform job is ${nextStatus}.` : "Marked paid. The PDF is in Received.";
       return jobsJson({ ok: true, mode, paidAt, message: note });
     }
@@ -245,7 +248,10 @@ export async function POST(request: Request) {
         return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
       }
       await recordInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => undefined);
-      await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Overdued" }).catch(() => "");
+      const beforeOverdue = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Overdued", protectComplete: true }).catch(() => null);
+      if (beforeOverdue && invoiceStatusWriteAllowed(beforeOverdue, "Overdued") && beforeOverdue !== "Overdued") {
+        await patchJob(jobId, { Status: { select: { name: "Overdued" } } }).catch(() => false);
+      }
       const message = testJob ? "Sent to the test inbox only. The property manager was not emailed." : `Sent to ${who.to}.`;
       return jobsJson({ ok: true, mode, sent: true, message, sentAt: today });
     }
@@ -288,6 +294,30 @@ export async function POST(request: Request) {
       const existing = await invoiceSendState({ query: opened.query, jobId, number }).catch(() => null);
       if (!existing) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "The invoice record could not be read. Nothing was sent." }, 404);
       if (existing.sent) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "This invoice was already sent. Nothing was sent again." }, 409);
+      if (input.dryRun === true && !testJob) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "A real job is not emailed from a dry run. Nothing was sent." }, 403);
+      if (testJob && input.dryRun === true) {
+        await markInvoiceSent({ query: opened.query, id: existing.id, number }).catch(() => undefined);
+        const payment = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+        const type = payment?.invoiceType || "general";
+        const issueDate = payment?.issueDate || melbourneIssueDate(new Date());
+        const notion = await writeNotionInvoiceSent({
+          business,
+          jobId,
+          type,
+          issueDate,
+          token: process.env.NOTION_TOKEN?.trim() ?? "",
+          fetchImpl: fetch,
+        }).catch(() => false);
+        return jobsJson({
+          ok: true,
+          mode: "invoiceSend",
+          sent: false,
+          dryRun: true,
+          status: notionSentInvoiceStatus(type),
+          notion,
+          message: `Dry run. Nothing was emailed. Notion invoice status is ${notionSentInvoiceStatus(type)}.`,
+        });
+      }
       const pdfUrl = typeof input.pdfUrl === "string" ? input.pdfUrl : "";
       const pdfId = invoicePdfFileId(pdfUrl);
       const token = pdfId ? await driveFullAccessToken(fetch).catch(() => null) : null;
@@ -315,6 +345,15 @@ export async function POST(request: Request) {
         return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: result.message, subject: mail.subject, text: mail.text, to: result.to }, result.message.startsWith("Confirm") ? 400 : 502);
       }
       await markInvoiceSent({ query: opened.query, id: existing.id, number }).catch(() => undefined);
+      const payment = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+      await writeNotionInvoiceSent({
+        business,
+        jobId,
+        type: payment?.invoiceType || "general",
+        issueDate: payment?.issueDate || melbourneIssueDate(new Date()),
+        token: process.env.NOTION_TOKEN?.trim() ?? "",
+        fetchImpl: fetch,
+      }).catch(() => false);
       return jobsJson({ ok: true, mode: "invoiceSend", sent: true, message: result.message, to: result.to, subject: mail.subject });
     }
     if (mode === "invoiceList") {
