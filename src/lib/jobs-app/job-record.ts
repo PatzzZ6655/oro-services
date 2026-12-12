@@ -58,6 +58,10 @@ export type JobRecord = {
   emailMsgId?: string;
   departedAt?: string;
   visitDepartedAt?: string;
+  introSkippedAt?: string;
+  smsSkippedAt?: string;
+  bookSkippedAt?: string;
+  chaseStep?: number;
   completedAt?: string;
   completionEmailed?: boolean;
   firstBookingAt?: string;

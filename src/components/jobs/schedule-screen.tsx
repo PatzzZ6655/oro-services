@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { postJobs } from "@/components/jobs/api";
 import { BookingPanel, type PanelVisit } from "@/components/jobs/booking-panel";
+import { stageLine } from "@/lib/job-status/stage";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { Alert, BackLink, JobsButton, Screen } from "@/components/jobs/ui";
 import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
@@ -29,6 +31,10 @@ type LoadedJob = ScheduleJob & {
   emailMsgId?: string;
   departedAt?: string;
   visitDepartedAt?: string;
+  introSkippedAt?: string;
+  smsSkippedAt?: string;
+  bookSkippedAt?: string;
+  chaseStep?: number;
   completedAt?: string;
   completionEmailed?: boolean;
   firstBookingAt?: string;
@@ -114,6 +120,9 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
           jobId={picked.id}
           business={picked.business}
           onSent={() => void openJob(picked.id, picked.business)}
+          onSkip={(step) => {
+            void postJobs("/jobs/api/job", { action: "skipStep", business: picked.business, jobId: picked.id, step }).then(() => openJob(picked.id, picked.business)).catch(() => setNote("That step was not skipped. Nothing was sent."));
+          }}
           view={jobNextView({
             status: picked.status,
             createdAt: picked.createdAt,
@@ -130,6 +139,10 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             bookingAllowed: !picked.readOnly,
             hasTenantPhone: Boolean(picked.smsHref || picked.phone),
             quoteFirst: picked.quoteFirst,
+            introSkippedAt: picked.introSkippedAt,
+            smsSkippedAt: picked.smsSkippedAt,
+            bookSkippedAt: picked.bookSkippedAt,
+            chaseStep: picked.chaseStep,
             quoteState: /quot|variation/i.test(picked.status) ? "none" : "",
           }, jobStepLinks({
             jobId: picked.id,
@@ -139,7 +152,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
           }))}
         />
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>
-        <p className="text-base">{picked.tenant || "No tenant"} · {picked.status}</p>
+        <p className="text-base">{picked.tenant || "No tenant"} · {stageLine(picked.status, { chaseStep: picked.chaseStep })}</p>
         {picked.smsHref ? <a href={picked.smsHref} className="inline-flex min-h-11 items-center text-base font-semibold underline">💬 短信</a> : null}
         {introNotice ? <Alert>{introNotice}</Alert> : null}
         <BookingPanel

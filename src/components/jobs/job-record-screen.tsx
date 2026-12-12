@@ -25,6 +25,7 @@ import { NextStepCard } from "@/components/jobs/next-step-card";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
+import { stageLine } from "@/lib/job-status/stage";
 
 const groups: { role: ContactRole; title: string }[] = [
   { role: "tenant", title: "Tenants" },
@@ -420,13 +421,16 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       <header className="flex flex-col gap-1">
         <p className="text-sm">{businessLabel(business)}</p>
         <a href={mapsHref(job.address)} className="text-2xl font-semibold underline">{job.address || job.title}</a>
-        <p className="text-base">{job.status}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
+        <p className="text-base">{stageLine(job.status, { chaseStep: job.chaseStep })}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
       </header>
       <NextStepCard
         jobId={id}
         business={business}
         onSent={() => void load()}
+        onSkip={(step) => {
+          void postJobs("/jobs/api/job", { action: "skipStep", business, jobId: id, step }).then(() => load()).catch(() => setError("That step was not skipped. Nothing was sent."));
+        }}
         view={jobNextView(stepFacts(job, {
           bookingAllowed,
           quoteFirst,
@@ -835,5 +839,9 @@ function stepFacts(job: JobRecord, extra: {
     hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && contact.email.includes("@")),
     vacant: job.vacant,
     invoiceReady: extra.invoiceReady,
+    introSkippedAt: job.introSkippedAt,
+    smsSkippedAt: job.smsSkippedAt,
+    bookSkippedAt: job.bookSkippedAt,
+    chaseStep: job.chaseStep,
   };
 }

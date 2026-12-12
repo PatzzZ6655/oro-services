@@ -1,6 +1,6 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
-import { cleanJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
-import { loadJob } from "@/lib/jobs-app/job-record";
+import { cleanJobDetails, quoteFirstChosen, type JobDetails } from "@/lib/jobs-app/job-details";
+import { loadJob, patchJob } from "@/lib/jobs-app/job-record";
 import { sendIntroEmail } from "@/lib/jobs-app/webhooks";
 import { saveIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -37,7 +37,9 @@ export async function POST(request: Request) {
     return jobsJson({ ok: false, error: "bad_request", message: "Choose send or skip." }, 400);
   }
   const jobId = typeof input.jobId === "string" ? input.jobId : "";
-  await saveIntroDetails(jobId, readIntroDetails(input.details));
+  const details = readIntroDetails(input.details);
+  await saveIntroDetails(jobId, details);
+  if (quoteFirstChosen(details)) await placeOnQuotingPath(business, jobId);
   const loaded = nativeIntroEnabled() ? await loadJob(business, jobId).catch(() => null) : null;
   const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
   if (nativeIntroAllowed(phones)) {
@@ -69,6 +71,14 @@ export async function POST(request: Request) {
     body: typeof input.body === "string" ? input.body : "",
   });
   return jobsJson(result.body, result.status);
+}
+
+async function placeOnQuotingPath(business: "emoro" | "emporo", jobId: string): Promise<void> {
+  const loaded = await loadJob(business, jobId).catch(() => null);
+  if (!loaded?.ok) return;
+  const name = loaded.job.status.trim();
+  if (name && name !== "New Work Order" && name !== "Draft") return;
+  await patchJob(jobId, { Status: { select: { name: "Quoting" } } }).catch(() => false);
 }
 
 function readIntroDetails(value: unknown): JobDetails {

@@ -1,3 +1,5 @@
+import { stageLine } from "@/lib/job-status/stage";
+
 /**
  * Where a job is, and the one next action.
  * Chase "no booking" uses the same 24 hour wait as chaseWaitMs. This file
@@ -35,6 +37,11 @@ export type JobStepFacts = {
   vacant?: boolean;
   /** The Tax Invoice wizard can open. A missing flag hides that button. */
   invoiceReady?: boolean;
+  introSkippedAt?: string;
+  smsSkippedAt?: string;
+  bookSkippedAt?: string;
+  chaseStep?: number;
+  language?: "en" | "zh";
 };
 
 export type JobStepLinks = {
@@ -56,6 +63,7 @@ export type JobChecklistItem = {
   state: "done" | "next" | "later";
   when: string;
   href: string;
+  skippable: boolean;
 };
 
 export type JobNextAction = {
@@ -67,6 +75,7 @@ export type JobNextAction = {
 export type JobNextView = {
   action: JobNextAction | null;
   items: JobChecklistItem[];
+  stage: string;
 };
 
 const closedStatus = /^(draft|mark as job finish|complete|refund|overdued|cancelled|combined|bad debt)$/i;
@@ -76,6 +85,7 @@ function text(value: string | undefined): string {
 }
 
 function introDone(facts: JobStepFacts): boolean {
+  if (text(facts.introSkippedAt)) return true;
   const status = text(facts.introStatus).toLowerCase().replace(/\s+/g, "");
   if (status === "sent" || status === "queued" || status === "skipped" || status === "alreadysent") return true;
   if (text(facts.emailThreadId) || text(facts.emailMsgId)) return true;
@@ -84,6 +94,7 @@ function introDone(facts: JobStepFacts): boolean {
 }
 
 function booked(facts: JobStepFacts): boolean {
+  if (text(facts.bookSkippedAt)) return true;
   if (text(facts.scheduled)) return true;
   const status = text(facts.status);
   if (status === "Scheduled" || status.endsWith("(Scheduled)")) return true;
@@ -99,6 +110,7 @@ function contactMoved(status: string): boolean {
 }
 
 function smsDone(facts: JobStepFacts): boolean {
+  if (text(facts.smsSkippedAt)) return true;
   if (text(facts.smsOpenedAt)) return true;
   if (facts.smsOpened === true) return true;
   if (facts.smsOpened === false) return false;
@@ -164,7 +176,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
       id: "intro",
       label: "Intro email",
       done: introDone(facts),
-      when: text(facts.introAt),
+      when: text(facts.introAt) || text(facts.introSkippedAt),
       href: links.intro,
       button: "Send intro email",
     });
@@ -173,7 +185,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
         id: "sms",
         label: "First booking text",
         done: smsDone(facts),
-        when: text(facts.smsOpenedAt),
+        when: text(facts.smsOpenedAt) || text(facts.smsSkippedAt),
         href: links.sms,
         button: "Text tenants to book (group SMS)",
       });
@@ -186,7 +198,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
     id: "book",
     label: "Book a time",
     done: booked(facts),
-    when: text(facts.scheduled),
+    when: text(facts.scheduled) || text(facts.bookSkippedAt),
     href: canBookHere ? links.book : links.notion,
     button: canBookHere ? "Book a time" : "Book the time in Notion",
   });
@@ -239,12 +251,14 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
   const action = pending && pending.href && pending.button ? { id: pending.id, label: pending.button, href: pending.href } : null;
   return {
     action,
+    stage: stageLine(facts.status ?? "", { language: facts.language, chaseStep: facts.chaseStep }),
     items: steps.map((step) => ({
       id: step.id,
       label: step.label,
       state: step.done ? "done" : step.id === pending?.id ? "next" : "later",
       when: step.done ? step.when : "",
       href: step.href,
+      skippable: !step.done && (step.id === "intro" || step.id === "sms" || step.id === "book"),
     })),
   };
 }
@@ -265,6 +279,7 @@ export type TodoRow = {
   label: string;
   href: string;
   createdAt: string;
+  stage: string;
 };
 
 function createdMs(value: string | undefined, now: number): number {
@@ -299,6 +314,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       label: view.action?.label || text(job.status) || "Open job",
       href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
       createdAt: text(job.createdAt),
+      stage: view.stage,
     });
   }
   return rows.sort((left, right) => createdMs(right.createdAt, at) - createdMs(left.createdAt, at));
