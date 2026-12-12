@@ -25,6 +25,7 @@ import {
   updateQuotePage,
   waitForQuoteDocId,
   writeQuoteDocId,
+  saveQuotePdfLink,
 } from "@/lib/jobs-app/quote-doc";
 import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -36,7 +37,7 @@ import { existingQuoteDriveNames, quoteScanFailure } from "@/lib/platform/drive/
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
-import { nativeQuoteSendEnabled, planNativeQuoteSend } from "@/lib/platform/billing/native-quote-send";
+import { nativeQuotePdfEnabled, planQuotePdfReplace } from "@/lib/platform/billing/native-quote-pdf";
 import { quoteDecisionEnabled, runQuoteDecision, type QuoteDecision } from "@/lib/platform/drive/quote-decision";
 import { runVariation, variationEnabled, type VariationAction } from "@/lib/platform/drive/quote-variation";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
@@ -409,53 +410,6 @@ export async function POST(request: Request) {
     });
   }
 
-  if (input.mode === "quoteNativeSend") {
-    if (input.confirm !== true) return jobsJson({ ok: false, mode: "quoteNativeSend", sent: false, message: "Confirm before sending. Nothing was sent." }, 400);
-    const testJob = isBillingTestJob(shadowJob);
-    const requested = typeof input.to === "string" ? input.to : "";
-    const pm = typeof input.pmEmail === "string" ? input.pmEmail : "";
-    const plan = planNativeQuoteSend({ testJob, flagOn: nativeQuoteSendEnabled(), to: testJob ? requested : pm });
-    if (!plan.send) return jobsJson({ ok: false, mode: "quoteNativeSend", sent: false, message: plan.message, to: "" }, 200);
-    const storedThread = await storedQuoteThread(jobId);
-    const thread = quotePreviewThread({
-      clientThread: typeof input.threadId === "string" ? input.threadId : "",
-      storedThread: storedThread.threadId,
-      clientSubject: typeof input.subject === "string" ? input.subject : "",
-      storedSubject: storedThread.subject,
-      fallbackSubject: `Quote for ${address}`,
-    });
-    const mail = quoteReply({
-      company: business,
-      kind: input.kind === "formal" ? "formal" : "email",
-      address,
-      subject: thread.subject,
-      scope: typeof input.scope === "string" ? input.scope : "",
-      lines: quoteLines(input.lines),
-      amount: typeof input.amount === "string" ? input.amount : "",
-      priceLine: inclusivePriceLine(typeof input.amount === "string" ? input.amount : "", typeof input.optionB === "string" ? input.optionB : ""),
-    });
-    const sent = await sendGmailMessage({
-      to: plan.to,
-      cc: "",
-      bcc: "",
-      subject: mail.subject,
-      text: mail.text,
-      html: emailBodyHtml(mail.text, business),
-      inReplyTo: testJob ? "" : thread.threadId,
-      references: testJob ? "" : thread.threadId,
-    });
-    return jobsJson({
-      ok: sent,
-      mode: "quoteNativeSend",
-      sent,
-      to: plan.to,
-      cc: "",
-      bcc: "",
-      writeNotion: false,
-      message: sent ? (testJob ? "Sent to the test inbox only. Nothing was copied." : "The quote email was sent.") : "No email was sent.",
-    });
-  }
-
   if (input.mode === "quoteSend") {
     try {
       let pdf: Uint8Array | undefined;
@@ -653,7 +607,9 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteRefresh") {
-    if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
+    const testJob = isBillingTestJob(shadowJob);
+    const flagOn = nativeQuotePdfEnabled();
+    if ((testJob && !billingShadowEnabled()) || (!testJob && !flagOn)) {
       return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Updating a quote record is only for a TEST job. The PDF was not changed." }, 403);
     }
     const docId = typeof input.docId === "string" ? input.docId.trim() : "";
@@ -665,14 +621,16 @@ export async function POST(request: Request) {
       const openedForAmounts = await openBillingQuery();
       const quoteNumber = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
       const saved = openedForAmounts ? await readQuoteAmounts(openedForAmounts.query, jobId, quoteNumber).catch(() => null) : null;
-      const realQuote = /^EMB_Q_|^EMP_Q_/.test(quoteNumber.trim()) || figures.quoteId.trim() === "EMB_Q_0064";
-      if (realQuote) {
-        return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "A real quote was left unchanged. The PDF was not replaced." }, 403);
+      const plan = planQuotePdfReplace({ testJob, flagOn, quoteId: quoteNumber || figures.quoteId, docTitle: document.title });
+      const realQuote = testJob && (/^EMB_Q_|^EMP_Q_/.test(quoteNumber.trim()) || figures.quoteId.trim() === "EMB_Q_0064");
+      if (realQuote || !plan.replace) {
+        return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: realQuote ? "A real quote was left unchanged. The PDF was not replaced." : plan.message }, 403);
       }
       let pdfId = "";
       let pdfUrl = saved?.pdfUrl ?? "";
       let pdfNote = "The PDF was not replaced. Drive is not connected.";
-      const action = quotePdfAction({ testOnly: testOnlyJobs(), connected: await driveIsConnected() });
+      const connected = await driveIsConnected();
+      const action = testJob ? quotePdfAction({ testOnly: testOnlyJobs(), connected }) : (connected ? "replace" : "not-connected");
       if (action === "test-guard") pdfNote = "The PDF was not replaced. TEST-only jobs are required.";
       else if (action === "replace") {
         try {
@@ -685,6 +643,8 @@ export async function POST(request: Request) {
             pdfNote = replaced.trashed === 0
               ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
+            const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
+            if (pageId) await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch).catch(() => false);
           }
         } catch {
           pdfNote = "The amounts were read. The PDF was not replaced.";

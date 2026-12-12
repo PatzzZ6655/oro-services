@@ -57,6 +57,7 @@ export function HomeScreen() {
       <div className="flex items-center gap-3">
         <Image src="/jobs/icons/apple-touch-icon-jobs.png" alt="" width={48} height={48} preload className="h-12 w-12" />
         <p className="text-lg font-semibold">ORO Jobs</p>
+        <Link href="/jobs/list" className="ml-auto hidden text-base font-semibold underline min-[1100px]:inline">Quotes and invoices</Link>
       </div>
       {visit ? (
         <section className="rounded-2xl border border-black px-4 py-4">

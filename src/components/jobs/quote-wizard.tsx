@@ -51,7 +51,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [brief, setBrief] = useState(initialNotes);
   const [description, setDescription] = useState("");
   const [sections, setSections] = useState<QuoteSections>(empty);
-  const [step, setStep] = useState<"ask" | "edit" | "choose" | "review" | "confirm" | "ready">("ask");
+  const [step, setStep] = useState<"ask" | "edit" | "choose" | "review" | "ready">("ask");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [rounds, setRounds] = useState(0);
   const [emailText, setEmailText] = useState("");
@@ -254,37 +254,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       if (result.subject) setSubject(result.subject);
       if (result.work && !brief.includes(result.work)) setBrief((current) => `${current}${current ? "\n\n" : ""}${result.work}`);
       if (!result.work) setError("No PM email is stored for this job.");
-    } catch (reason) {
-      fail(reason);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function confirmQuoteSend() {
-    setBusy("Sending the quote");
-    setError("");
-    try {
-      const result = await postJobs<{ sent: boolean; message: string }>("/jobs/api/quote", {
-        mode: "quoteNativeSend",
-        confirm: true,
-        business,
-        jobId,
-        title,
-        address,
-        phone: "",
-        to: previewTo,
-        pmEmail: pmText,
-        kind: offer === "formal" ? "formal" : "email",
-        subject,
-        scope: sections.serviceOverview,
-        amount: pricing === "two" ? optionA : totalEx,
-        optionB: pricing === "two" ? optionB : "",
-        threadId,
-      });
-      setMessage(result.message);
-      if (!result.sent) setError(result.message);
-      else setStep("ready");
     } catch (reason) {
       fail(reason);
     } finally {
@@ -625,9 +594,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
           {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
-          <p className="text-base">Read it first. Nothing is emailed until you confirm.</p>
-          <JobsButton type="button" onClick={() => setStep("confirm")}>Send quote</JobsButton>
-          <ActionHint id="quoteNativeSend" />
+          <p className="text-base">Read it first. You send it yourself. Nothing is emailed from here.</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
           <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
@@ -637,16 +604,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
               <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(comment)}>Copy comment</JobsButton>
             </div>
           ) : null}
-        </div>
-      ) : null}
-      {step === "confirm" && !busy ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-lg font-semibold">Send this quote?</p>
-          <p className="text-base">To: {previewTo || "the test inbox"}</p>
-          <p className="text-base">Subject: {subject}</p>
-          <JobsButton type="button" onClick={() => void confirmQuoteSend()}>Confirm send</JobsButton>
-          <ActionHint id="quoteNativeSend" />
-          <JobsButton type="button" variant="outline" onClick={() => setStep("review")}>Back</JobsButton>
         </div>
       ) : null}
       {step === "ready" && !busy ? (

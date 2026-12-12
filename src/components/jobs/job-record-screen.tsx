@@ -16,7 +16,6 @@ import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type Contac
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
-import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
@@ -79,8 +78,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [email, setEmail] = useState("");
   const [pickup, setPickup] = useState("");
   const [busy, setBusy] = useState("");
-  const quoteUpdateLock = useRef({ held: false });
-  const invoiceUpdateLock = useRef({ held: false });
   const [failed, setFailed] = useState("");
   const [acceptPrompt, setAcceptPrompt] = useState(false);
   const [pmApproval, setPmApproval] = useState("");
@@ -315,24 +312,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }
 
   const loaded = job;
-  function sendQuoteUpdate(quote: ListedQuote) {
-    if (!quoteUpdateShouldSend(quote.docId, quoteUpdateLock.current)) return;
-    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", {
-      mode: "quoteRefresh",
-      business,
-      jobId: id,
-      title: loaded.title,
-      address: loaded.address,
-      docId: quote.docId,
-      number: quote.quoteId,
-    }).then((result) => {
-      setNote(result.message);
-      setQuotes((current) => applyQuotePdfUpdate(current, { pageId: quote.pageId, quoteId: quote.quoteId }, result));
-    }).catch(() => setError("The quote record was not updated. The PDF was not changed.")).finally(() => {
-      quoteUpdateLock.current.held = false;
-    });
-  }
-
   async function decideQuote(quote: ListedQuote, decision: "approve" | "reject") {
     setBusy("Filing");
     setError("");
@@ -387,35 +366,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     } finally {
       setBusy("");
     }
-  }
-
-  function sendInvoiceUpdate(invoice: ListedInvoice) {
-    if (!quoteUpdateShouldSend(invoice.docId, invoiceUpdateLock.current)) return;
-    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string; docUrl?: string }>("/jobs/api/invoice", {
-      mode: "invoiceRefresh",
-      business,
-      jobId: id,
-      title: loaded.title,
-      address: loaded.address,
-      phones: loaded.contacts.map((contact) => contact.phone),
-      docId: invoice.docId,
-      number: invoice.invoiceNumber,
-    }).then((result) => {
-      setNote(result.message);
-      const href = result.pdfId ? `https://drive.google.com/file/d/${result.pdfId}/view` : (result.pdfUrl || "");
-      setInvoices((current) => current.map((item) => item.id === invoice.id || (invoice.invoiceNumber !== "" && item.invoiceNumber === invoice.invoiceNumber) ? {
-        ...item,
-        invoiceNumber: result.invoiceNumber || item.invoiceNumber,
-        amountEx: result.amountEx || item.amountEx,
-        amountInc: result.amountInc || item.amountInc,
-        dueDate: result.dueDate || item.dueDate,
-        docUrl: result.docUrl || item.docUrl,
-        pdfUrl: href || item.pdfUrl,
-      } : item));
-      refreshInvoices(loaded);
-    }).catch(() => setError("The invoice record was not updated. The PDF was not changed.")).finally(() => {
-      invoiceUpdateLock.current.held = false;
-    });
   }
 
   const guide = guidedNext(loaded.status, loaded.vacant);
@@ -474,9 +424,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
-              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quote.docId ? <><JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton><ActionHint id="quoteUpdate" /></> : null}
               {quoteVariation && quote.source === "formal" ? (
                 <div className="flex flex-col gap-2">
                   <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "next")}>Variation</JobsButton>
@@ -545,9 +493,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
-              {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
               {invoice.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
               {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? <><JobsButton type="button" variant="outline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</JobsButton><ActionHint id="invoicePaid" /></> : null}
               {reminderIsDue({ type: invoice.invoiceType ?? "", issueDate: invoice.issueDate ?? "", sentAt: invoice.sentAt ?? "", today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt), reminded: Boolean(invoice.reminderSentAt) }) ? <><JobsButton type="button" variant="outline" onClick={() => setReminderFor(invoice.id)}>Prepare reminder</JobsButton><ActionHint id="invoiceReminder" /></> : null}
