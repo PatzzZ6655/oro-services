@@ -2,7 +2,7 @@ import { exactStatus } from "@/lib/job-status/edit";
 import { mapStatus, type BusinessId, type MainStatus } from "@/lib/job-status/map";
 import { bookingSummary, type BookSlot } from "@/lib/job-status/book-slot";
 import { planVisitMail, visitLabel, type JobVisit } from "@/lib/platform/jobs/visits";
-import { cleanVisitFor, neighbourScheduleEmail, type VisitFor } from "@/lib/job-status/visit-for";
+import { cleanVisitFor, neighbourScheduleEmail, type VisitFor } from "@/lib/job-status/visit-for-choice";
 
 export type BookingAction = "book" | "change" | "add" | "cancel";
 

@@ -115,6 +115,7 @@ export async function POST(request: Request): Promise<Response> {
     sendMail: async (mail) => sendGmailMessage({
       to: mail.to,
       cc: mail.cc,
+      bcc: mail.bcc,
       subject: mail.subject,
       text: mail.text,
       html: emailBodyHtml(mail.text, business),

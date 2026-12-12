@@ -17,6 +17,7 @@ export function gmailCredentials(): { user: string; pass: string } | undefined {
 export async function sendGmailMessage(message: {
   to: string | string[];
   cc?: string;
+  bcc?: string;
   replyTo?: string;
   inReplyTo?: string;
   references?: string;
@@ -32,6 +33,7 @@ export async function sendGmailMessage(message: {
 export async function sendGmailResult(message: {
   to: string | string[];
   cc?: string;
+  bcc?: string;
   replyTo?: string;
   inReplyTo?: string;
   references?: string;
@@ -58,6 +60,7 @@ export async function sendGmailResult(message: {
       from: { name: fromName, address: auth.user },
       to: message.to,
       cc: message.cc || undefined,
+      bcc: message.bcc || undefined,
       replyTo: message.replyTo,
       inReplyTo: message.inReplyTo || undefined,
       references: message.references || undefined,

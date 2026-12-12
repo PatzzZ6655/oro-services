@@ -48,6 +48,11 @@ export function stageRemindersLive(env: object = process.env): boolean {
   return (env as { PLATFORM_STAGE_REMINDERS?: string }).PLATFORM_STAGE_REMINDERS === "1";
 }
 
+/** Off unless the env is exactly 1. Real-job schedule emails only. */
+export function nativeScheduleEmail(env: object = process.env): boolean {
+  return (env as { PLATFORM_NATIVE_SCHEDULE_EMAIL?: string }).PLATFORM_NATIVE_SCHEDULE_EMAIL === "1";
+}
+
 /** A TEST job is always in the tax invoice module. A real job is in it only when PLATFORM_INVOICE_LIVE is 1. */
 export function invoiceModuleOpen(testJob: boolean, env: object = process.env): boolean {
   return testJob || invoiceLive(env);
