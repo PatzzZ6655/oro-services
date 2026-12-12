@@ -5,19 +5,16 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
-import { InvoiceReminderReview } from "@/components/jobs/invoice-reminder";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
-import { invoiceCompleteTick, invoicePaidJobStatus, invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
+import { invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
 import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
-import { overdueLabel, reminderIsDue } from "@/lib/platform/billing/invoice-reminder";
+import { overdueLabel } from "@/lib/platform/billing/invoice-reminder";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
-import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
-import { applyQuotePdfUpdate, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
-import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
+import { quotingStatus, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
@@ -79,13 +76,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [email, setEmail] = useState("");
   const [pickup, setPickup] = useState("");
   const [busy, setBusy] = useState("");
-  const quoteUpdateLock = useRef({ held: false });
-  const invoiceUpdateLock = useRef({ held: false });
   const [failed, setFailed] = useState("");
-  const [acceptPrompt, setAcceptPrompt] = useState(false);
-  const [pmApproval, setPmApproval] = useState("");
-  const [bricksNote, setBricksNote] = useState(false);
-  const [quoteCount, setQuoteCount] = useState(0);
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
   const [invoicesLoaded, setInvoicesLoaded] = useState(false);
@@ -94,20 +85,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceKey, setInvoiceKey] = useState(0);
   const [emailFor, setEmailFor] = useState("");
-  const [payFor, setPayFor] = useState("");
-  const [payOn, setPayOn] = useState("");
-  const [payComplete, setPayComplete] = useState(false);
-  const [undoFor, setUndoFor] = useState("");
-  const [reminderFor, setReminderFor] = useState("");
-  const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [bookingAllowed, setBookingAllowed] = useState(false);
   const [quoteFirst, setQuoteFirst] = useState(false);
   const [family, setFamily] = useState<JobFamily | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
-  const [quoteDecision, setQuoteDecision] = useState(false);
   const [quoteVariation, setQuoteVariation] = useState(false);
-  const [emails, setEmails] = useState<StoredEmail[]>([]);
-  const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
   const invoiceWasOpen = useRef(false);
   const jobRef = useRef(job);
   jobRef.current = job;
@@ -138,8 +120,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       setInvoicesLoaded(true);
       if (quoteList) {
         setQuotes(quoteList.quotes ?? []);
-        setDriveConnected(quoteList.driveConnected === true);
-        setQuoteDecision(quoteList.decision === true);
         setQuoteVariation(quoteList.variation === true);
       }
       setQuotesLoaded(true);
@@ -164,27 +144,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       .then((loaded) => {
         if (!loaded || cancel) return;
         refreshInvoices(loaded);
-        return postJobs<{ show: boolean; excerpt: string; autoAccepted?: boolean }>("/jobs/api/quote", {
-          mode: "quoteApproval",
-          business,
-          jobId: id,
-          title: loaded.title,
-          address: loaded.address,
-          description: loaded.description,
-          from: loaded.description,
-          subject: loaded.description,
-        }).then(async (result) => {
-          if (result.autoAccepted) setBricksNote(true);
-          else if (result.show) setPmApproval(result.excerpt);
-          const state = await postJobs<{ quoteCount: number; accepted: boolean }>("/jobs/api/quote", {
-            mode: "quoteCheck",
-            business,
-            jobId: id,
-            title: loaded.title,
-            address: loaded.address,
-          }).catch(() => null);
-          if (state) setQuoteCount(state.quoteCount);
-        });
       })
       .catch((reason: unknown) => { if (!cancel) setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."); });
     return () => { cancel = true; };
@@ -234,10 +193,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       if (result.skipped || result.sync === "skipped") setNote("Saved here. The Make connection is not switched on yet.");
       else if (action === "add") setNote("Contact saved.");
       await load();
-      if (action === "status" && typeof extra.status === "string") {
-        const state = await postJobs<{ quoteCount: number; accepted: boolean }>("/jobs/api/quote", { mode: "quoteCheck", business, jobId: id, title: job?.title ?? "", address: job?.address ?? "" }).catch(() => null);
-        if (state && shouldConfirmAcceptance({ nextStatus: extra.status, quoteCount: state.quoteCount, accepted: state.accepted })) setAcceptPrompt(true);
-      }
       return true;
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
@@ -253,24 +208,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   const testInvoice = isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
   const emailInvoice = emailFor ? invoices.find((invoice) => invoice.id === emailFor) : undefined;
-  const reminderInvoice = reminderFor ? invoices.find((invoice) => invoice.id === reminderFor) : undefined;
-  if (reminderInvoice && testInvoice && !invoiceOpen) {
-    return (
-      <InvoiceReminderReview
-        business={business}
-        jobId={id}
-        title={job.title}
-        address={job.address || job.title}
-        invoiceNumber={reminderInvoice.invoiceNumber}
-        pdfUrl={reminderInvoice.pdfUrl}
-        testJob={testInvoice}
-        pmEmail={job.pmEmail}
-        onSent={() => refreshInvoices(job)}
-        onBack={() => { setReminderFor(""); refreshInvoices(job); }}
-      />
-    );
-  }
-
   if (emailInvoice && testInvoice && !invoiceOpen) {
     const tenant = job.contacts.find((contact) => contact.role === "tenant")?.name || job.customer || job.title;
     return (
@@ -314,111 +251,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     );
   }
 
-  const loaded = job;
-  function sendQuoteUpdate(quote: ListedQuote) {
-    if (!quoteUpdateShouldSend(quote.docId, quoteUpdateLock.current)) return;
-    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/quote", {
-      mode: "quoteRefresh",
-      business,
-      jobId: id,
-      title: loaded.title,
-      address: loaded.address,
-      docId: quote.docId,
-      number: quote.quoteId,
-    }).then((result) => {
-      setNote(result.message);
-      setQuotes((current) => applyQuotePdfUpdate(current, { pageId: quote.pageId, quoteId: quote.quoteId }, result));
-    }).catch(() => setError("The quote record was not updated. The PDF was not changed.")).finally(() => {
-      quoteUpdateLock.current.held = false;
-    });
-  }
-
-  async function decideQuote(quote: ListedQuote, decision: "approve" | "reject") {
-    setBusy("Filing");
-    setError("");
-    try {
-      const result = await postJobs<{ message: string; changed: boolean; status?: string }>("/jobs/api/quote", {
-        mode: "quoteDecision",
-        decision,
-        business,
-        jobId: id,
-        pageId: quote.pageId,
-        title: loaded.title,
-        address: loaded.address,
-        phones: loaded.contacts.map((contact) => contact.phone),
-      });
-      setNote(result.message);
-      if (result.changed && result.status) {
-        setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status ?? item.status } : item));
-        if (decision === "approve") {
-          const next = await load();
-          if (next) setJob(next);
-        }
-      }
-    } catch (reason) {
-      setError(reason instanceof JobsClientError ? reason.message : "The quote was not filed.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function varyQuote(quote: ListedQuote, action: "next" | "fence") {
-    setBusy("Filing");
-    setError("");
-    try {
-      const result = await postJobs<{ message: string; changed: boolean; status?: string }>("/jobs/api/quote", {
-        mode: "quoteVariation",
-        action,
-        business,
-        jobId: id,
-        pageId: quote.pageId,
-        title: loaded.title,
-        address: loaded.address,
-        phones: loaded.contacts.map((contact) => contact.phone),
-      });
-      setNote(result.message);
-      if (result.changed && result.status) {
-        setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status ?? item.status } : item));
-        const next = await load();
-        if (next) setJob(next);
-      }
-    } catch (reason) {
-      setError(reason instanceof JobsClientError ? reason.message : "The variation was not filed.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  function sendInvoiceUpdate(invoice: ListedInvoice) {
-    if (!quoteUpdateShouldSend(invoice.docId, invoiceUpdateLock.current)) return;
-    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string; docUrl?: string }>("/jobs/api/invoice", {
-      mode: "invoiceRefresh",
-      business,
-      jobId: id,
-      title: loaded.title,
-      address: loaded.address,
-      phones: loaded.contacts.map((contact) => contact.phone),
-      docId: invoice.docId,
-      number: invoice.invoiceNumber,
-    }).then((result) => {
-      setNote(result.message);
-      const href = result.pdfId ? `https://drive.google.com/file/d/${result.pdfId}/view` : (result.pdfUrl || "");
-      setInvoices((current) => current.map((item) => item.id === invoice.id || (invoice.invoiceNumber !== "" && item.invoiceNumber === invoice.invoiceNumber) ? {
-        ...item,
-        invoiceNumber: result.invoiceNumber || item.invoiceNumber,
-        amountEx: result.amountEx || item.amountEx,
-        amountInc: result.amountInc || item.amountInc,
-        dueDate: result.dueDate || item.dueDate,
-        docUrl: result.docUrl || item.docUrl,
-        pdfUrl: href || item.pdfUrl,
-      } : item));
-      refreshInvoices(loaded);
-    }).catch(() => setError("The invoice record was not updated. The PDF was not changed.")).finally(() => {
-      invoiceUpdateLock.current.held = false;
-    });
-  }
-
-  const guide = guidedNext(loaded.status, loaded.vacant);
+  const guide = guidedNext(job.status, job.vacant);
   const nextNeighbour = nextNeighbourProgress(job.neighbour);
 
   return (
@@ -455,8 +288,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           neighbour: family?.neighbour === true,
         }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed }))}
       />
-      {driveConnected === false ? <p className="text-sm">Drive is not connected. Update reads the Doc and does not replace the PDF. <a className="font-semibold underline" href="/internal/platform/drive-connect">Connect Drive</a></p> : null}
-      {driveConnected === true ? <p className="text-sm">Drive is connected. Update replaces the PDF with the same name in Recently.</p> : null}
       {listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Quotes</h2>
@@ -474,60 +305,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
-              {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quote.docId ? <><JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton><ActionHint id="quoteUpdate" /></> : null}
-              {quoteVariation && quote.source === "formal" ? (
-                <div className="flex flex-col gap-2">
-                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "next")}>Variation</JobsButton>
-                  <ActionHint id="quoteVariation" />
-                  {business === "emoro" ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "fence")}>Fence</JobsButton> : null}
-                </div>
-              ) : null}
-              {quoteDecision && quote.source === "formal" ? (
-                <label className="flex flex-col gap-1 text-base">
-                  Accepted / Rejected
-                  <select
-                    value={quoteDecisionMark(quote.status)}
-                    disabled={Boolean(busy)}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      if (value === "approve" || value === "reject") void decideQuote(quote, value);
-                    }}
-                    className={fieldClass}
-                  >
-                    <option value="">Not marked</option>
-                    <option value="approve">Accepted</option>
-                    <option value="reject">Rejected</option>
-                  </select>
-                  <ActionHint id="quoteAccept" />
-                </label>
-              ) : null}
-              {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
+              {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status === "draft" ? (
                 <>
-                  {quote.status === "accepted" ? (
-                    <>
-                    <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then(() => { setNote("Acceptance removed."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The acceptance was not removed."))}>
-                      Undo acceptance
-                    </JobsButton>
-                    <ActionHint id="quoteUndo" />
-                    </>
-                  ) : (
-                    <>
-                    <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then(() => { setNote("Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch(() => setError("The quote was not marked accepted."))}>
-                      Mark accepted
-                    </JobsButton>
-                    <ActionHint id="quoteAccept" />
-                    </>
-                  )}
-                  {quote.status === "draft" ? (
-                    <>
-                    <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The shadow quote was not updated."))}>
-                      Mark sent
-                    </JobsButton>
-                    <ActionHint id="quoteMarkSent" />
-                    </>
-                  ) : null}
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The shadow quote was not updated."))}>
+                    Mark sent
+                  </JobsButton>
+                  <ActionHint id="quoteMarkSent" />
                 </>
               ) : null}
             </div>
@@ -545,32 +329,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
-              {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
               {invoice.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
-              {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? <><JobsButton type="button" variant="outline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</JobsButton><ActionHint id="invoicePaid" /></> : null}
-              {reminderIsDue({ type: invoice.invoiceType ?? "", issueDate: invoice.issueDate ?? "", sentAt: invoice.sentAt ?? "", today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt), reminded: Boolean(invoice.reminderSentAt) }) ? <><JobsButton type="button" variant="outline" onClick={() => setReminderFor(invoice.id)}>Prepare reminder</JobsButton><ActionHint id="invoiceReminder" /></> : null}
-              {payFor === invoice.id ? (
-                <div className="flex flex-col gap-2">
-                  <label className="flex flex-col gap-1 text-base">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 rounded-xl border border-black px-3" /></label>
-                  {invoiceCompleteTick(invoice.invoiceType ?? "") ? <label className="flex min-h-11 items-center gap-3 text-base"><input type="checkbox" className="h-6 w-6 accent-black" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
-                  {invoicePaidJobStatus(invoice.invoiceType ?? "", false) ? <p className="text-base">The platform job will be set to {invoicePaidJobStatus(invoice.invoiceType ?? "", false)}.</p> : null}
-                  <p className="text-base">Move this PDF from Recently to Received?</p>
-                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { setNote(result.message); setPayFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid.")).finally(() => setBusy("")); }}>Confirm paid</JobsButton>
-                  <ActionHint id="invoicePaid" />
-                  <JobsButton type="button" variant="outline" onClick={() => setPayFor("")}>Back</JobsButton>
-                </div>
-              ) : null}
-              {invoice.paidAt && undoFor !== invoice.id ? <JobsButton type="button" variant="outline" onClick={() => { setUndoFor(invoice.id); setPayFor(""); }}>Undo paid</JobsButton> : null}
-              {undoFor === invoice.id ? (
-                <div className="flex flex-col gap-2">
-                  <p className="text-base">Move this PDF back to Recently and show Sent again?</p>
-                  <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, confirm: true }).then((result) => { setNote(result.message); setUndoFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "Paid was not removed.")).finally(() => setBusy("")); }}>Confirm undo</JobsButton>
-                  <ActionHint id="invoiceUndoPaid" />
-                  <JobsButton type="button" variant="outline" onClick={() => setUndoFor("")}>Back</JobsButton>
-                </div>
-              ) : null}
             </div>
           ))}
         </section>
@@ -579,54 +339,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         prominent={quotingStatus(job.status)}
         href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}
         busy={Boolean(busy)}
-        emails={emails}
-        imported={importQuote}
-        onImport={async () => {
-          try {
-            const listed = await postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business, jobId: id, title: job.title, address: job.address, description: job.description });
-            setEmails(listed.emails);
-            if (listed.emails.length === 0) setNote("No stored email on this job.");
-          } catch (reason) {
-            setError(reason instanceof JobsClientError ? reason.message : "The email could not be read.");
-          }
-        }}
-        onPick={async (email) => {
-          const split = await postJobs<{ quote: { text: string; lines: { label: string; amount: string }[] } }>("/jobs/api/quote", { mode: "quoteImport", business, jobId: id, title: job.title, address: job.address, email: email.body });
-          setImportQuote({ text: split.quote.text, lines: split.quote.lines });
-        }}
-        onConfirm={async () => {
-          if (!importQuote) return;
-          await postJobs("/jobs/api/quote", { mode: "quoteImportSave", business, jobId: id, title: job.title, address: job.address, email: importQuote.text });
-          setNote("Quote saved from the email. Nothing was sent.");
-          setImportQuote(null);
-        }}
       />
-      {bricksNote ? (
-        <section className="rounded-2xl border border-black p-4">
-          <p className="text-base">Accepted automatically from B+A email</p>
-          <JobsButton type="button" variant="outline" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndoBa", business, jobId: id, title: job.title, address: job.address }).then(() => { setBricksNote(false); setNote("Automatic acceptance removed."); }).catch(() => setError("The acceptance was not removed."))}>
-            Undo
-          </JobsButton>
-        </section>
-      ) : null}
-      {pmApproval ? (
-        <section className="rounded-2xl border border-black p-4">
-          <p className="text-base">The property manager replied: {pmApproval}</p>
-          <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
-            Accepted
-          </JobsButton>
-          <ActionHint id="quoteAccept" />
-        </section>
-      ) : null}
-      {acceptPrompt ? (
-        <section className="rounded-2xl border border-black p-4">
-          <p className="text-base">This job is in progress and the quote is not marked accepted.</p>
-          <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setAcceptPrompt(false); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
-            Accepted
-          </JobsButton>
-          <ActionHint id="quoteAccept" />
-        </section>
-      ) : null}
       {guide ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">{guide.text}</p>
@@ -726,43 +439,10 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   );
 }
 
-function QuoteEntry({
-  prominent,
-  href,
-  busy,
-  emails,
-  imported,
-  onImport,
-  onPick,
-  onConfirm,
-}: {
-  prominent: boolean;
-  href: string;
-  busy: boolean;
-  emails: StoredEmail[];
-  imported: { text: string; lines: { label: string; amount: string }[] } | null;
-  onImport: () => Promise<void>;
-  onPick: (email: StoredEmail) => Promise<void>;
-  onConfirm: () => Promise<void>;
-}) {
+function QuoteEntry({ prominent, href }: { prominent: boolean; href: string; busy: boolean }) {
   const button = <a href={href} className="flex min-h-14 items-center justify-center rounded-2xl bg-black px-4 text-lg font-semibold text-white">Create Quote</a>;
-  const extra = (
-    <div className="flex flex-col gap-2">
-      {prominent ? null : <a href={href} className="text-base font-semibold underline">Create Quote</a>}
-      <JobsButton type="button" variant="outline" disabled={busy} onClick={() => void onImport()}>Import quote from email</JobsButton>
-      {emails.length === 0 ? null : emails.map((email) => (
-        <button key={email.id} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => void onPick(email)}>{email.subject || email.id}</button>
-      ))}
-      {imported ? (
-        <div className="rounded-2xl border border-black p-3 text-sm">
-          <p className="whitespace-pre-wrap">{imported.text}</p>
-          <JobsButton type="button" className="mt-3" onClick={() => void onConfirm()}>Confirm and save</JobsButton>
-        </div>
-      ) : null}
-    </div>
-  );
-  if (prominent) return <div className="flex flex-col gap-3">{button}{extra}</div>;
-  return <details className="rounded-2xl border border-black p-4"><summary className="cursor-pointer text-base font-semibold">More</summary><div className="mt-3">{extra}</div></details>;
+  if (prominent) return button;
+  return <a href={href} className="text-base font-semibold underline">Create Quote</a>;
 }
 
 function contactRoleValue(value: string): ContactRole {

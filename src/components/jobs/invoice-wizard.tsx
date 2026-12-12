@@ -30,7 +30,7 @@ import {
 import { readInvoiceHandoff } from "@/lib/jobs-app/leave-draft";
 import type { Business } from "@/lib/jobs-app/types";
 import { invoiceKeptNote, invoiceModulesOff, optionalModulesFor, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
-import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
+import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
 function googleDocId(url: string): string {
@@ -265,7 +265,6 @@ export function InvoiceWizard({
   const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);
   const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
   const pending = useRef(false);
-  const invoiceUpdateLock = useRef({ held: false });
   const native = testJob || liveInvoice;
   const [emailOpen, setEmailOpen] = useState(false);
   const [typeChoices, setTypeChoices] = useState<{ type: string; available: boolean; note: string }[]>([]);
@@ -435,32 +434,6 @@ export function InvoiceWizard({
         selectedPhotoNotes: form.photoOptions.filter((item) => item.on).map((item) => item.label),
       } : {}),
     };
-  }
-
-  function updateFromDoc() {
-    const docId = googleDocId(form.docUrl);
-    if (!quoteUpdateShouldSend(docId, invoiceUpdateLock.current)) return;
-    setBusy("Reading the doc");
-    setError("");
-    void postJobs<{ message: string; pdfId?: string; pdfUrl?: string; invoiceNumber?: string; amountEx?: string; amountInc?: string; dueDate?: string }>("/jobs/api/invoice", {
-      mode: "invoiceRefresh",
-      business,
-      jobId,
-      title: clientName,
-      address,
-      docId,
-      number: form.invoiceNumber,
-    }).then((result) => {
-      const href = quoteFileLink(result.pdfId ?? "", result.pdfUrl ?? "");
-      patch({
-        createdMessage: result.message,
-        pdfUrl: href || form.pdfUrl,
-        invoiceNumber: result.invoiceNumber || form.invoiceNumber,
-      });
-    }).catch((reason) => fail(reason)).finally(() => {
-      invoiceUpdateLock.current.held = false;
-      setBusy("");
-    });
   }
 
   async function generate() {
@@ -862,20 +835,8 @@ export function InvoiceWizard({
           {form.templateCheck ? <p className="text-base">{form.templateCheck}</p> : null}
           {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
           {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose a type and Create. That copies the template.</p> : null}
-          {form.isTest && googleDocId(form.docUrl) ? (
-            <>
-              <a href={form.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a>
-              {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              <p className="text-base">Update reads the Doc and replaces the PDF. It does not change the Doc.</p>
-              <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton>
-              {form.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
-            </>
-          ) : null}
-          {!form.isTest && form.docUrl ? (
-            <JobsLink href={form.docUrl} variant="outline">
-              Open doc
-            </JobsLink>
-          ) : null}
+          {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+          {form.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
           {form.notionUrl ? (
             <JobsLink href={form.notionUrl} variant="outline">
               Open in Notion

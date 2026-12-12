@@ -1,6 +1,7 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
 import { quoteMoneyFields, quotePriceLine } from "@/lib/platform/billing/money";
+import { quotePdfLinkProperties } from "@/lib/platform/billing/native-quote-pdf";
 
 const notionVersion = "2025-09-03";
 const quoteSources: Record<Business, string> = {
@@ -772,6 +773,29 @@ export async function writeQuoteDocId(pageId: string, docId: string, fetchImpl: 
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error("The quote document id could not be saved.");
+}
+
+/** Stores the new PDF id and link when those fields are already on the page. Status is left as it is. */
+export async function saveQuotePdfLink(pageId: string, fileId: string, url: string, fetchImpl: typeof fetch): Promise<boolean> {
+  const token = notionToken();
+  if (!token || !pageId.trim() || !fileId.trim()) return false;
+  const read = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
+    headers: notionHeaders(token),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!read.ok) return false;
+  const json = (await read.json()) as { properties?: Record<string, unknown> };
+  const patch = quotePdfLinkProperties(json.properties, fileId, url);
+  if (!patch) return false;
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
+    method: "PATCH",
+    headers: notionHeaders(token),
+    body: JSON.stringify({ properties: patch }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  return response.ok;
 }
 
 export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): Promise<string> {
