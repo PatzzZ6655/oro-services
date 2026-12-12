@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
 import { runInvoiceReminders } from "@/lib/platform/billing/invoice-reminder-run";
 
-function row(input: { id: string; number: string; business: "emoro" | "emporo"; test: boolean; due: string; issue?: string; sentAt?: string; reminded?: string; paid?: string; type?: string; messageId?: string; emailSubject?: string }) {
+function row(input: { id: string; number: string; business: "emoro" | "emporo"; test: boolean; due: string; issue?: string; sentAt?: string; reminded?: string; paid?: string; type?: string; messageId?: string; emailSubject?: string; notionStatus?: string; notionPaidDate?: string; jobStatus?: string }) {
   return {
     id: input.id,
     number: input.number,
@@ -12,6 +12,9 @@ function row(input: { id: string; number: string; business: "emoro" | "emporo"; 
     is_test: input.test,
     property_address: input.test ? "TEST 1 Test Street" : "12 Real Street",
     issue_date: null,
+    notion_status: input.notionStatus ?? "",
+    notion_paid_date: input.notionPaidDate ?? "",
+    job_status: input.jobStatus ?? "",
     sections: {
       invoiceType: input.type ?? "final",
       issueDate: input.issue ?? "2026-10-01",
@@ -256,4 +259,56 @@ test("a real stage reminder goes to the property manager only when the stage swi
   });
   assert.equal(sent.length, 1);
   assert.equal(again.invoices[0]?.reason, "already reminded");
+});
+
+test("a stage invoice already 14 days overdue before the cutoff is skipped, and a synced one is reminded after the cutoff", async () => {
+  const sent: { to: string; cc: string; text: string }[] = [];
+  const query = (async (sql: string) => {
+    if (sql.includes("FROM platform.invoices i")) {
+      return [{
+        id: "notion-stage-1",
+        number: "EMB_INV_0401",
+        business: "emoro",
+        job_id: "job-synced",
+        property_address: "9 Synced Street",
+        title: "9 Synced Street",
+        issue_date: "2026-11-30",
+        notion_status: "Send (Stage 1 Tax Invoice)",
+        notion_paid_date: "",
+        job_status: "Invoicing (Stage 1)",
+        invoice_type: "Stage 1",
+        pm_email: "jean@agency.com",
+        reminded: false,
+      }];
+    }
+    if (sql.includes("FROM platform.billing_docs d")) {
+      return [
+        row({ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", number: "EMB_INV_0301", business: "emoro", test: false, type: "stage1", issue: "2026-11-01", due: "2026-11-08" }),
+        row({ id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", number: "EMB_INV_0302", business: "emoro", test: false, type: "stage1", issue: "2026-11-30", due: "2026-12-07", notionStatus: "Paid (Stage 1)" }),
+        row({ id: "cccccccc-cccc-cccc-cccc-cccccccccccc", number: "EMB_INV_0303", business: "emoro", test: false, type: "stage2", issue: "2026-11-30", due: "2026-12-07", jobStatus: "Invoicing (Stage 2)_received" }),
+      ];
+    }
+    if (sql.includes("notionId")) return [{ id: "claimed-synced" }];
+    if (sql.includes("UPDATE") && sql.includes("reminderSentAt")) return [{ id: "claimed" }];
+    return [];
+  }) as Query;
+  const summary = await runInvoiceReminders({
+    query,
+    env: { PLATFORM_STAGE_REMINDERS: "1" },
+    today: "2026-12-20",
+    dryRun: false,
+    loadPm: async () => "other@agency.com",
+    send: async (message) => {
+      sent.push(message);
+      return true;
+    },
+  });
+  assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0301")?.reason, "before the stage reminder cutoff");
+  assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0302")?.reason, "paid");
+  assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0303")?.reason, "paid");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.to, "jean@agency.com");
+  assert.equal(sent[0]?.cc, "");
+  assert.equal(sent[0]?.text.includes("This reminder is for the Stage 1 payment."), true);
+  assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0401")?.result, "sent");
 });

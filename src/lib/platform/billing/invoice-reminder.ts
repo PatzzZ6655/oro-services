@@ -1,12 +1,23 @@
-import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
+import { addCalendarDays, melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
 import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { companySignOff, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
+import { invoiceCountsAsPaid, invoiceIsBadDebt } from "@/lib/platform/aftercare/monitor";
 
 /** Make's Reminder Date is the date printed on the tax invoice plus 45 days. The due date is not used. */
 export const reminderDaysAfterIssue = 45;
 
 /** Stage 1 and Stage 2 get one platform reminder this many days after the issue date. */
 export const stageReminderDaysAfterIssue = 14;
+
+/** Stage reminders start on this day. Issue Date + 14 before this is never reminded. */
+export const stageReminderFromDefault = "2026-12-13";
+
+/** Unset, or anything that is not a calendar day, stays on 2026-12-13. */
+export function stageReminderFrom(env: object = process.env): string {
+  const raw = (env as { PLATFORM_STAGE_REMINDERS_FROM?: string }).PLATFORM_STAGE_REMINDERS_FROM?.trim() ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : stageReminderFromDefault;
+}
 
 function parts(iso: string): [number, number, number] | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
@@ -60,6 +71,39 @@ export function reminderIsDue(input: { type: string; issueDate: string; sentAt?:
   return daysAfterDue(issued, input.today) >= reminderDaysAfterIssue;
 }
 
+/** The day the stage reminder is due: the issue date plus 14 days. */
+export function stageReminderMoment(issueDate: string, sentAt = ""): string {
+  const issued = reminderIssueDate({ issueDate, sentAt });
+  if (!issued) return "";
+  return addCalendarDays(issued, stageReminderDaysAfterIssue);
+}
+
+/** True when that reminder day is on or after the cutoff. Earlier ones are never sent. */
+export function stageReminderOnOrAfterCutoff(issueDate: string, from: string, sentAt = ""): boolean {
+  const moment = stageReminderMoment(issueDate, sentAt);
+  const start = from.trim().slice(0, 10);
+  if (!moment || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return false;
+  return moment >= start;
+}
+
+/** Paid on the platform, paid or written off on the Notion invoice, or the job is already received for this stage. */
+export function stageInvoiceSettled(input: { paidAt: string; notionStatus: string; notionPaidDate: string; jobStatus: string; type: string }): boolean {
+  if (input.paidAt.trim()) return true;
+  const status = input.notionStatus.trim();
+  if (invoiceCountsAsPaid(status, input.notionPaidDate) || invoiceIsBadDebt(status) || /^refund$/i.test(status)) return true;
+  if (input.type !== "stage1" && input.type !== "stage2") return false;
+  const received = invoicePaidJobStatus(input.type, false);
+  return Boolean(received && input.jobStatus.trim() === received);
+}
+
+/** A copied Notion stage invoice counts as sent once it has left Draft. */
+export function notionStageSent(status: string, type: string): boolean {
+  const name = status.trim();
+  if (type === "stage1" && name === "Send (Stage 1 Tax Invoice)") return true;
+  if (type === "stage2" && name === "Send (Stage 2 Tax Invoice)") return true;
+  return /^overdue$/i.test(name);
+}
+
 /** Stage 1 and Stage 2 only. Deposit is never reminded. 14 days after the issue date, once. */
 export function stageReminderIsDue(input: { type: string; issueDate: string; sentAt?: string; today: string; sent: boolean; paid: boolean; reminded: boolean }): boolean {
   if ((input.type !== "stage1" && input.type !== "stage2") || !input.sent || input.paid || input.reminded) return false;
@@ -89,15 +133,20 @@ export type ReminderCandidate = {
   testJob: boolean;
   messageId?: string;
   emailSubject?: string;
+  source?: "doc" | "notion";
+  pmEmail?: string;
 };
 
 /** Final stays with Make for real jobs. Stage 1 and Stage 2 can send when stage reminders are on. Deposit never sends. */
-export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false): { action: "send" } | { action: "skip"; reason: string } {
+export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false, from = stageReminderFromDefault): { action: "send" } | { action: "skip"; reason: string } {
   if (row.paid) return { action: "skip", reason: "paid" };
   if (row.reminded) return { action: "skip", reason: "already reminded" };
   if (!row.sent) return { action: "skip", reason: "not sent" };
   if (row.type === "deposit") return { action: "skip", reason: "deposit is not reminded" };
   if (row.type === "stage1" || row.type === "stage2") {
+    if (!stageReminderOnOrAfterCutoff(row.issueDate, from, row.sentAt)) {
+      return { action: "skip", reason: "before the stage reminder cutoff" };
+    }
     if (!stageReminderIsDue({ type: row.type, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
       return { action: "skip", reason: "not due yet" };
     }
