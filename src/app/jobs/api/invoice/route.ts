@@ -33,7 +33,7 @@ import { readSequenceNext } from "@/lib/platform/invoices/sequence";
 import { ensureNotionInvoiceDraft, findNotionInvoiceDraft, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
 import { notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
 import { invoiceStatusWriteAllowed, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
-import { docIdToUse } from "@/lib/platform/real-switch";
+import { invoiceDraftReuse, invoicePdfReplaceAllowed } from "@/lib/platform/invoices/draft-reuse";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
 import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
@@ -393,6 +393,7 @@ export async function POST(request: Request) {
         try {
           const full = await driveFullAccessToken(fetch);
           if (!full) pdfNote = "The PDF was not replaced. Drive is not connected.";
+          else if (!invoicePdfReplaceAllowed(document.title, number)) pdfNote = "This document belongs to another invoice. Its PDF was not replaced.";
           else {
             const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, folderId: recentInvoiceFolder[business], fetchImpl: fetch });
             pdfId = replaced.fileId;
@@ -547,13 +548,16 @@ export async function POST(request: Request) {
       const token = await driveFullAccessToken(fetch).catch(() => null);
       const notionToken = process.env.NOTION_TOKEN?.trim() ?? "";
       const stored = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
-      const openRow = stored.find((row) => (row.invoiceType || "general") === (type || "general") && !row.sent && !row.paidAt);
       const draft = await findNotionInvoiceDraft({ business, jobId, type, token: notionToken, fetchImpl: fetch }).catch(() => null);
-      const storedNumber = openRow?.invoiceNumber ?? "";
-      const draftNumber = draft?.number ?? "";
+      const plan = invoiceDraftReuse({
+        type,
+        rows: stored.map((row) => ({ invoiceNumber: row.invoiceNumber, invoiceType: row.invoiceType || "general", docId: row.docId, sent: row.sent, paidAt: row.paidAt })),
+        notion: draft,
+      });
+      const openRow = stored.find((row) => row.invoiceNumber === plan.reuseNumber && !row.sent && !row.paidAt);
       const reuseNumber = creatingTest
-        ? (/^TEST_INV_S\d+$/.test(draftNumber) ? draftNumber : /^TEST_INV_S\d+$/.test(storedNumber) ? storedNumber : "")
-        : (realInvoiceNumber(business, draftNumber) ? draftNumber : realInvoiceNumber(business, storedNumber) ? storedNumber : "");
+        ? (/^TEST_INV_S\d+$/.test(plan.reuseNumber) ? plan.reuseNumber : "")
+        : (realInvoiceNumber(business, plan.reuseNumber) ? plan.reuseNumber : "");
       let liveNumber = "";
       if (!creatingTest) {
         if (reuseNumber && openRow) liveNumber = reuseNumber;
@@ -572,9 +576,8 @@ export async function POST(request: Request) {
           if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
         }
       }
-      const copyDoc = stored.find((row) => row.invoiceType === type && row.docId)?.docId ?? "";
-      const existingDocId = docIdToUse(openRow?.docId || copyDoc, draft?.docId ?? "");
-      const notionPageId = draft && draft.number === (reuseNumber || draft.number) ? draft.pageId : "";
+      const existingDocId = plan.existingDocId;
+      const notionPageId = plan.pageId;
       const modules = invoiceModules(input);
       const created = await createTestGeneralInvoice({
         business,

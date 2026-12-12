@@ -98,6 +98,25 @@ export async function acceptFromBricks(input: { env: object; job: BillingJob; jo
   });
 }
 
+/** The last TEST invoice number, when no invoice row stored it. A failed create can use it again. */
+export async function reusableShadowInvoiceNumber(query: Query): Promise<string> {
+  try {
+    const seq = await query<{ next: number | string | null }>(
+      `SELECT next FROM platform.billing_sequences_shadow WHERE key = 'inv'`,
+    );
+    const next = Number(seq[0]?.next);
+    if (!Number.isFinite(next) || next <= 1) return "";
+    const last = `TEST_INV_S${String(next - 1).padStart(3, "0")}`;
+    const used = await query<{ number: string | null }>(
+      `SELECT number FROM platform.billing_docs WHERE kind = 'invoice' AND number = $1 LIMIT 1`,
+      [last],
+    );
+    return used[0]?.number ? "" : last;
+  } catch {
+    return "";
+  }
+}
+
 /** The next shadow number. This does not read EMB_Q_, EMP_Q_, EMB_INV_, or EMP_INV_. */
 export async function allocateShadowNumber(query: Query, kind: "quote" | "invoice" | "credit"): Promise<string | null> {
   const key = kind === "quote" ? "quote" : kind === "credit" ? "credit" : "inv";
