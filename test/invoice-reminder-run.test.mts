@@ -43,12 +43,12 @@ test("automatic reminders send a TEST job only to the test inbox, and send nothi
   });
   assert.deepEqual(sent, [{ to: "zhuyubskl@gmail.com", cc: "" }]);
   assert.equal(summary.sent, 1);
-  assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0171")?.reason, "real invoices are off");
+  assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0171")?.reason, "Make sends payment reminders");
   assert.equal(JSON.stringify(summary).includes("jane@agency.com"), false);
   assert.equal(JSON.stringify(summary).includes("Hi there"), false);
 });
 
-test("a dry run does not send, and a real job sends only when the invoice switch is on", async () => {
+test("a real job is not reminded even when the invoice switch is on", async () => {
   const sent: { to: string; cc: string }[] = [];
   const query = (async (sql: string) => {
     if (sql.includes("FROM platform.billing_docs d")) {
@@ -69,7 +69,8 @@ test("a dry run does not send, and a real job sends only when the invoice switch
     },
   });
   assert.equal(sent.length, 0);
-  assert.equal(preview.invoices[0]?.result, "would send");
+  assert.equal(preview.invoices[0]?.result, "skipped");
+  assert.equal(preview.invoices[0]?.reason, "Make sends payment reminders");
   const live = await runInvoiceReminders({
     query,
     env: { PLATFORM_INVOICE_LIVE: "1" },
@@ -81,8 +82,9 @@ test("a dry run does not send, and a real job sends only when the invoice switch
       return true;
     },
   });
-  assert.deepEqual(sent, [{ to: "jane@agency.com", cc: "info.emoro@orosvc.com" }]);
-  assert.equal(live.sent, 1);
+  assert.equal(sent.length, 0);
+  assert.equal(live.sent, 0);
+  assert.equal(live.invoices[0]?.reason, "Make sends payment reminders");
   const off = await runInvoiceReminders({
     query,
     env: {},
@@ -95,8 +97,8 @@ test("a dry run does not send, and a real job sends only when the invoice switch
     },
   });
   assert.equal(off.sent, 0);
-  assert.equal(off.invoices[0]?.reason, "real invoices are off");
-  assert.equal(sent.length, 1);
+  assert.equal(off.invoices[0]?.reason, "Make sends payment reminders");
+  assert.equal(sent.length, 0);
 });
 
 test("a reminder uses the issue date plus 45 days when the due date is not 30 days after issue", async () => {

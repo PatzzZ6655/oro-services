@@ -1,3 +1,4 @@
+import { notionSentInvoiceProperties } from "@/lib/platform/invoices/sent-status";
 import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 
@@ -51,6 +52,29 @@ export async function writeNotionInvoiceDoc(input: {
     method: "PATCH",
     headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
     body: JSON.stringify({ properties: { [invoiceDocProperty(input.type)]: { rich_text: [{ text: { content: input.docId.trim() } }] } } }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return response.ok;
+}
+
+/**
+ * Writes the sent status and the issue date. Reminder Date is Issue Date plus 45 days
+ * in Notion, so it is not patched. reminder send is left as it is.
+ */
+export async function writeNotionInvoiceSent(input: {
+  business: InvoiceBusiness;
+  jobId: string;
+  type: string;
+  issueDate: string;
+  token: string;
+  fetchImpl: typeof fetch;
+}): Promise<boolean> {
+  const found = await readNotionInvoiceDoc(input);
+  if (!found.pageId) return false;
+  const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${found.pageId}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ properties: notionSentInvoiceProperties(input.type, input.issueDate) }),
     signal: AbortSignal.timeout(20_000),
   });
   return response.ok;

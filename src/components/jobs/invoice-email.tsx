@@ -131,6 +131,34 @@ export function InvoiceEmailReview({
     }
   }
 
+  async function dryRun() {
+    if (!testJob || sent || busy || alreadySent) return;
+    setBusy("Checking");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string }>("/jobs/api/invoice", {
+        mode: "invoiceSend",
+        business,
+        jobId,
+        title,
+        address,
+        number: invoiceNumber,
+        pdfUrl,
+        variant,
+        greetingName,
+        date,
+        ticks,
+        dryRun: true,
+      });
+      setSent(result.message);
+      onSent?.();
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The dry run did not finish. Nothing was emailed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function send() {
     if (!confirm || sent || busy || alreadySent) return;
     setBusy("Sending");
@@ -204,6 +232,7 @@ export function InvoiceEmailReview({
         {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}
         {sent ? <p className="text-base">{sent}</p> : null}
         {!testJob && !pmEmail ? <p className="text-base">This job has no property manager email. Send is off.</p> : null}
+        {testJob && !alreadySent && !sent ? <JobsButton type="button" variant="outline" disabled={busy !== ""} onClick={() => void dryRun()}>Dry run</JobsButton> : null}
         {(testJob || pmEmail) && !alreadySent && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
         {(testJob || pmEmail) && !alreadySent && !sent && confirm ? (
           <>
