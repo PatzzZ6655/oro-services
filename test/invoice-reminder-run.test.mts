@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
 import { runInvoiceReminders } from "@/lib/platform/billing/invoice-reminder-run";
 
-function row(input: { id: string; number: string; business: "emoro" | "emporo"; test: boolean; due: string; issue?: string; sentAt?: string; reminded?: string; paid?: string }) {
+function row(input: { id: string; number: string; business: "emoro" | "emporo"; test: boolean; due: string; issue?: string; sentAt?: string; reminded?: string; paid?: string; type?: string; messageId?: string; emailSubject?: string }) {
   return {
     id: input.id,
     number: input.number,
@@ -12,7 +12,15 @@ function row(input: { id: string; number: string; business: "emoro" | "emporo"; 
     is_test: input.test,
     property_address: input.test ? "TEST 1 Test Street" : "12 Real Street",
     issue_date: null,
-    sections: { invoiceType: "final", issueDate: input.issue ?? "2026-10-01", dueDate: input.due, paidAt: input.paid ?? "", reminderSentAt: input.reminded ?? "" },
+    sections: {
+      invoiceType: input.type ?? "final",
+      issueDate: input.issue ?? "2026-10-01",
+      dueDate: input.due,
+      paidAt: input.paid ?? "",
+      reminderSentAt: input.reminded ?? "",
+      gmailMessageId: input.messageId ?? "",
+      emailSubject: input.emailSubject ?? "",
+    },
     sent: true,
     sent_at: input.sentAt ?? null,
   };
@@ -131,4 +139,121 @@ test("a reminder uses the issue date plus 45 days when the due date is not 30 da
   assert.equal(sent.some((subject) => subject.includes("TEST_INV_S011")), false);
   assert.equal(summary.invoices.find((item) => item.number === "TEST_INV_S011")?.reason, "not due yet");
   assert.equal(summary.invoices.find((item) => item.number === "TEST_INV_S012")?.result, "sent");
+});
+
+test("a stage invoice is reminded once, 14 days after the issue date, and a deposit is never reminded", async () => {
+  const sent: { to: string; cc: string; subject: string; text: string; inReplyTo?: string }[] = [];
+  const stage = row({
+    id: "66666666-6666-6666-6666-666666666666",
+    number: "TEST_INV_S018",
+    business: "emoro",
+    test: true,
+    type: "stage1",
+    issue: "2026-12-12",
+    due: "2026-12-19",
+    messageId: "<stage@mail>",
+    emailSubject: "Stage 1 Tax Invoice for Job 1 Test Street_12 Dec 2026_Emoro Building",
+  });
+  const deposit = row({ id: "77777777-7777-7777-7777-777777777777", number: "TEST_INV_S017", business: "emoro", test: true, type: "deposit", issue: "2026-10-01", due: "2026-10-31" });
+  const query = (async (sql: string) => {
+    if (sql.includes("FROM platform.billing_docs d")) return [stage, deposit];
+    if (sql.includes("UPDATE") && sql.includes("reminderSentAt")) return [{ id: "claimed" }];
+    return [];
+  }) as Query;
+  const early = await runInvoiceReminders({
+    query,
+    env: {},
+    today: "2026-12-25",
+    dryRun: false,
+    loadPm: async () => "jane@agency.com",
+    send: async (message) => {
+      sent.push(message);
+      return true;
+    },
+  });
+  assert.equal(sent.length, 0);
+  assert.equal(early.invoices.find((item) => item.number === "TEST_INV_S018")?.reason, "not due yet");
+  assert.equal(early.invoices.find((item) => item.number === "TEST_INV_S017")?.reason, "deposit is not reminded");
+  const due = await runInvoiceReminders({
+    query,
+    env: {},
+    today: "2026-12-26",
+    dryRun: false,
+    loadPm: async () => "jane@agency.com",
+    send: async (message) => {
+      sent.push(message);
+      return true;
+    },
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.to, "zhuyubskl@gmail.com");
+  assert.equal(sent[0]?.cc, "");
+  assert.equal(sent[0]?.inReplyTo, "<stage@mail>");
+  assert.equal(sent[0]?.subject.startsWith("Re: Stage 1 Tax Invoice"), true);
+  assert.equal(sent[0]?.text.includes("This reminder is for the Stage 1 payment."), true);
+  assert.equal(sent[0]?.text.includes("Dear Jean"), false);
+  assert.equal(due.sent, 1);
+  assert.equal(JSON.stringify(due).includes("jane@agency.com"), false);
+});
+
+test("a real stage reminder goes to the property manager only when the stage switch is on, and a real final stays with Make", async () => {
+  const sent: { to: string; cc: string; text: string }[] = [];
+  const query = (async (sql: string) => {
+    if (sql.includes("FROM platform.billing_docs d")) {
+      return [
+        row({ id: "88888888-8888-8888-8888-888888888888", number: "EMB_INV_S018", business: "emoro", test: false, type: "stage2", issue: "2026-12-01", due: "2026-12-08" }),
+        row({ id: "99999999-9999-9999-9999-999999999999", number: "EMB_INV_0171", business: "emoro", test: false, type: "final", issue: "2026-10-01", due: "2026-10-31" }),
+      ];
+    }
+    if (sql.includes("UPDATE") && sql.includes("reminderSentAt")) return [{ id: "claimed" }];
+    return [];
+  }) as Query;
+  const off = await runInvoiceReminders({
+    query,
+    env: { PLATFORM_INVOICE_LIVE: "1" },
+    today: "2026-12-20",
+    dryRun: false,
+    loadPm: async () => "jane@agency.com",
+    send: async (message) => {
+      sent.push(message);
+      return true;
+    },
+  });
+  assert.equal(sent.length, 0);
+  assert.equal(off.invoices.find((item) => item.number === "EMB_INV_S018")?.reason, "stage reminders are off");
+  assert.equal(off.invoices.find((item) => item.number === "EMB_INV_0171")?.reason, "Make sends payment reminders");
+  const on = await runInvoiceReminders({
+    query,
+    env: { PLATFORM_STAGE_REMINDERS: "1" },
+    today: "2026-12-20",
+    dryRun: false,
+    loadPm: async () => "jane@agency.com",
+    send: async (message) => {
+      sent.push(message);
+      return true;
+    },
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.to, "jane@agency.com");
+  assert.equal(sent[0]?.cc, "");
+  assert.equal(sent[0]?.text.includes("This reminder is for the Stage 2 payment."), true);
+  assert.equal(on.invoices.find((item) => item.number === "EMB_INV_0171")?.reason, "Make sends payment reminders");
+  const again = await runInvoiceReminders({
+    query: (async (sql: string) => {
+      if (sql.includes("FROM platform.billing_docs d")) {
+        return [row({ id: "88888888-8888-8888-8888-888888888888", number: "EMB_INV_S018", business: "emoro", test: false, type: "stage2", issue: "2026-12-01", due: "2026-12-08", reminded: "2026-12-20" })];
+      }
+      return [];
+    }) as Query,
+    env: { PLATFORM_STAGE_REMINDERS: "1" },
+    today: "2026-12-21",
+    dryRun: false,
+    loadPm: async () => "jane@agency.com",
+    send: async (message) => {
+      sent.push(message);
+      return true;
+    },
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(again.invoices[0]?.reason, "already reminded");
 });

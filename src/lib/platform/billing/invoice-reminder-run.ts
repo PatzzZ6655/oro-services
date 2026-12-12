@@ -5,8 +5,8 @@ import { listFinalUnpaidInvoices, claimInvoiceReminder, recordInvoiceReminder, r
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
 import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
 import { patchJob } from "@/lib/jobs-app/job-record";
-import { classifyReminder, reminderEmail, reminderSendTarget, type ReminderCandidate } from "@/lib/platform/billing/invoice-reminder";
-import { invoiceLive } from "@/lib/platform/test-job";
+import { classifyReminder, reminderEmail, reminderSendTarget, stageReminderEmail, stageReminderSubject, type ReminderCandidate } from "@/lib/platform/billing/invoice-reminder";
+import { invoiceLive, stageRemindersLive } from "@/lib/platform/test-job";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
 /** Not added to vercel.json. The VM calls this once a day. */
@@ -43,9 +43,10 @@ export async function runInvoiceReminders(input: {
   today: string;
   dryRun: boolean;
   loadPm: (business: QuoteCompany, jobId: string) => Promise<string>;
-  send: (message: { to: string; cc: string; subject: string; text: string; company: QuoteCompany }) => Promise<boolean>;
+  send: (message: { to: string; cc: string; subject: string; text: string; company: QuoteCompany; inReplyTo?: string; references?: string }) => Promise<boolean>;
 }): Promise<ReminderSummary> {
   const live = invoiceLive(input.env);
+  const stageReminders = stageRemindersLive(input.env);
   const rows = await listFinalUnpaidInvoices(input.query);
   const summary: ReminderSummary = { today: input.today, dryRun: input.dryRun, sent: 0, skipped: 0, failed: 0, invoices: [] };
   for (const raw of rows) {
@@ -68,16 +69,19 @@ export async function runInvoiceReminders(input: {
       paid: Boolean(textOf(sections.paidAt)),
       reminded: Boolean(textOf(sections.reminderSentAt)),
       testJob,
+      messageId: textOf(sections.gmailMessageId),
+      emailSubject: textOf(sections.emailSubject),
     };
-    const decision = classifyReminder(candidate, input.today, live);
+    const decision = classifyReminder(candidate, input.today, live, stageReminders);
     if (decision.action === "skip") {
       summary.skipped += 1;
       summary.invoices.push({ number, result: "skipped", reason: decision.reason });
       console.info("invoice reminder skipped", number, decision.reason);
       continue;
     }
+    const stage = candidate.type === "stage1" || candidate.type === "stage2";
     const pmEmail = candidate.testJob ? "" : await input.loadPm(business, candidate.jobId).catch(() => "");
-    const who = reminderSendTarget({ testJob: candidate.testJob, live, business, pmEmail });
+    const who = reminderSendTarget({ testJob: candidate.testJob, live, business, pmEmail, stage });
     if ("blocked" in who) {
       summary.skipped += 1;
       summary.invoices.push({ number, result: "skipped", reason: who.blocked.startsWith("This job has no") ? "no property manager email" : "not sent" });
@@ -99,8 +103,11 @@ export async function runInvoiceReminders(input: {
       summary.invoices.push({ number, result: "skipped", reason: "already reminded" });
       continue;
     }
-    const mail = reminderEmail({ business, number, address: candidate.address });
-    const sent = await input.send({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text, company: business }).catch(() => false);
+    const mail = stage && (candidate.type === "stage1" || candidate.type === "stage2")
+      ? stageReminderEmail({ business, number, address: candidate.address, stage: candidate.type })
+      : reminderEmail({ business, number, address: candidate.address });
+    const thread = stage ? stageReminderSubject({ fallback: mail.subject, emailSubject: candidate.emailSubject ?? "", messageId: candidate.messageId ?? "" }) : { subject: mail.subject, inReplyTo: "", references: "" };
+    const sent = await input.send({ to: who.to, cc: who.cc, subject: thread.subject, text: mail.text, company: business, inReplyTo: thread.inReplyTo, references: thread.references }).catch(() => false);
     if (!sent) {
       await releaseInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
       summary.failed += 1;
@@ -108,6 +115,11 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     await recordInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
+    if (stage) {
+      summary.sent += 1;
+      summary.invoices.push({ number, result: "sent" });
+      continue;
+    }
     const beforeOverdue = await setPlatformJobStatus({ query: input.query, jobId: candidate.jobId, business, title: candidate.address || number, status: "Overdued", protectComplete: true }).catch(() => null);
     if (beforeOverdue && invoiceStatusWriteAllowed(beforeOverdue, "Overdued") && beforeOverdue !== "Overdued") {
       await patchJob(candidate.jobId, { Status: { select: { name: "Overdued" } } }).catch(() => false);

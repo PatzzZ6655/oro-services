@@ -340,7 +340,10 @@ export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: strin
       (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at
      FROM platform.billing_docs d
      WHERE d.kind = 'invoice'
-       AND (coalesce(d.invoice_type, '') = 'final' OR coalesce(d.sections->>'invoiceType', '') = 'final')
+       AND (
+         coalesce(d.invoice_type, '') IN ('final', 'stage1', 'stage2')
+         OR coalesce(d.sections->>'invoiceType', '') IN ('final', 'stage1', 'stage2')
+       )
        AND coalesce(d.sections->>'paidAt', '') = ''`,
   );
 }
@@ -434,10 +437,16 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
   return before;
 }
 
-/** Records Sent after the test inbox accepted the email. Notion is not written. */
-export async function markInvoiceSent(input: { query: Query; id: string; number: string }): Promise<void> {
+/** Records Sent after the mailbox accepted the email. Stores the message id so a later reminder can reply on that email. Notion is not written. */
+export async function markInvoiceSent(input: { query: Query; id: string; number: string; messageId?: string; subject?: string }): Promise<void> {
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
-    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true })],
+    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true, messageId: input.messageId?.trim() ?? "" })],
+  );
+  const messageId = input.messageId?.trim() ?? "";
+  if (!messageId) return;
+  await input.query(
+    `UPDATE platform.billing_docs SET sections = coalesce(sections, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid`,
+    [input.id, JSON.stringify({ gmailMessageId: messageId, emailSubject: (input.subject ?? "").replace(/[\r\n]+/g, " ").trim() })],
   );
 }

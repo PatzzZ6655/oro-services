@@ -43,6 +43,11 @@ export function invoiceLive(env: object = process.env): boolean {
   return (env as { PLATFORM_INVOICE_LIVE?: string }).PLATFORM_INVOICE_LIVE === "1";
 }
 
+/** Off unless the env is exactly 1. Real Stage 1 and Stage 2 reminders only. Deposit, Final, and General stay off. */
+export function stageRemindersLive(env: object = process.env): boolean {
+  return (env as { PLATFORM_STAGE_REMINDERS?: string }).PLATFORM_STAGE_REMINDERS === "1";
+}
+
 /** A TEST job is always in the tax invoice module. A real job is in it only when PLATFORM_INVOICE_LIVE is 1. */
 export function invoiceModuleOpen(testJob: boolean, env: object = process.env): boolean {
   return testJob || invoiceLive(env);

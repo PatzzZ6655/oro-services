@@ -5,6 +5,9 @@ import { companySignOff, type QuoteCompany } from "@/lib/platform/billing/quote-
 /** Make's Reminder Date is the date printed on the tax invoice plus 45 days. The due date is not used. */
 export const reminderDaysAfterIssue = 45;
 
+/** Stage 1 and Stage 2 get one platform reminder this many days after the issue date. */
+export const stageReminderDaysAfterIssue = 14;
+
 function parts(iso: string): [number, number, number] | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
   if (!match) return null;
@@ -57,6 +60,14 @@ export function reminderIsDue(input: { type: string; issueDate: string; sentAt?:
   return daysAfterDue(issued, input.today) >= reminderDaysAfterIssue;
 }
 
+/** Stage 1 and Stage 2 only. Deposit is never reminded. 14 days after the issue date, once. */
+export function stageReminderIsDue(input: { type: string; issueDate: string; sentAt?: string; today: string; sent: boolean; paid: boolean; reminded: boolean }): boolean {
+  if ((input.type !== "stage1" && input.type !== "stage2") || !input.sent || input.paid || input.reminded) return false;
+  const issued = reminderIssueDate({ issueDate: input.issueDate, sentAt: input.sentAt ?? "" });
+  if (!issued) return false;
+  return daysAfterDue(issued, input.today) >= stageReminderDaysAfterIssue;
+}
+
 export function maskEmail(email: string): string {
   const [user, host] = email.split("@");
   if (!user || !host) return "***";
@@ -76,13 +87,24 @@ export type ReminderCandidate = {
   paid: boolean;
   reminded: boolean;
   testJob: boolean;
+  messageId?: string;
+  emailSubject?: string;
 };
 
-/** Final, sent, unpaid, and on or after the issue date plus 45 days. A real job is skipped while the invoice switch is off. */
-export function classifyReminder(row: ReminderCandidate, today: string, live: boolean): { action: "send" } | { action: "skip"; reason: string } {
+/** Final stays with Make for real jobs. Stage 1 and Stage 2 can send when stage reminders are on. Deposit never sends. */
+export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false): { action: "send" } | { action: "skip"; reason: string } {
   if (row.paid) return { action: "skip", reason: "paid" };
   if (row.reminded) return { action: "skip", reason: "already reminded" };
   if (!row.sent) return { action: "skip", reason: "not sent" };
+  if (row.type === "deposit") return { action: "skip", reason: "deposit is not reminded" };
+  if (row.type === "stage1" || row.type === "stage2") {
+    if (!stageReminderIsDue({ type: row.type, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
+      return { action: "skip", reason: "not due yet" };
+    }
+    if (!row.testJob && !stageReminders) return { action: "skip", reason: "stage reminders are off" };
+    void live;
+    return { action: "send" };
+  }
   if (row.type !== "final") return { action: "skip", reason: "not a final invoice" };
   if (!reminderIsDue({ type: row.type, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
     return { action: "skip", reason: "not due yet" };
@@ -97,9 +119,15 @@ export function reminderCompanyCopy(business: QuoteCompany): string {
   return business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
 }
 
-/** TEST mail stays on the test inbox with no copy. A real reminder goes to the PM and copies the company inbox. */
-export function reminderSendTarget(input: { testJob: boolean; live: boolean; business: QuoteCompany; pmEmail: string }): { to: string; cc: string } | { blocked: string } {
+/** TEST mail stays on the test inbox with no copy. A real stage reminder goes to the same PM as the invoice, with no copy. */
+export function reminderSendTarget(input: { testJob: boolean; live: boolean; business: QuoteCompany; pmEmail: string; stage?: boolean }): { to: string; cc: string } | { blocked: string } {
   if (input.testJob) return { to: invoiceTestRecipient, cc: "" };
+  if (input.stage) {
+    const email = input.pmEmail.replace(/[\s,;]+/g, " ").trim().split(" ").find((part) => part.includes("@")) ?? "";
+    if (!email.includes("@")) return { blocked: "This job has no property manager email. Nothing was sent." };
+    void input.business;
+    return { to: email, cc: "" };
+  }
   void input.live;
   void input.pmEmail;
   void input.business;
@@ -130,4 +158,41 @@ export function reminderEmail(input: { business: QuoteCompany; number: string; a
     subject: `Invoice Payment Overdue ${number}_${place}_${company}`,
     text,
   };
+}
+
+/** Make's overdue letter, adapted so it names the stage. Deposit is not used here. */
+export function stageReminderEmail(input: { business: QuoteCompany; number: string; address: string; stage: "stage1" | "stage2" }): { subject: string; text: string } {
+  const company = companySignOff(input.business);
+  const place = input.address.replace(/\s+/g, " ").trim() || "the property";
+  const number = input.number.trim() || "the invoice";
+  const which = input.stage === "stage2" ? "Stage 2" : "Stage 1";
+  const text = [
+    "Hi there,",
+    "This is a gentle reminder that the following stage invoice has now passed its due date and remains unpaid:",
+    "",
+    "Invoice ID:",
+    number,
+    "Address:",
+    place,
+    "",
+    `This reminder is for the ${which} payment. Later invoices for this job are separate.`,
+    "",
+    "Could you please review this and arrange for payment at your earliest convenience? If you have any questions or need another copy of the invoice, just let us know.",
+    "",
+    "Kind regards,",
+    company,
+  ].join("\n");
+  return {
+    subject: `Stage Invoice Payment Overdue ${number}_${place}_${company}`,
+    text,
+  };
+}
+
+/** Reply on the invoice email when its message id was stored. Otherwise use the stage subject. */
+export function stageReminderSubject(input: { fallback: string; emailSubject: string; messageId: string }): { subject: string; inReplyTo: string; references: string } {
+  const messageId = input.messageId.trim();
+  const original = input.emailSubject.replace(/[\r\n]+/g, " ").trim();
+  if (!messageId || !original) return { subject: input.fallback, inReplyTo: "", references: "" };
+  const subject = /^re:/i.test(original) ? original : `Re: ${original}`;
+  return { subject, inReplyTo: messageId, references: messageId };
 }
