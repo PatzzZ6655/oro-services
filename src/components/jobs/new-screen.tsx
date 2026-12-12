@@ -10,6 +10,7 @@ import { SkipContinueScreen } from "@/components/jobs/skip-continue-screen";
 import { compressFiles } from "@/components/jobs/resize-image";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { clearNewJobLabel } from "@/lib/new-job-clear";
 import {
   clearStoredNewJobDraft,
   clearStoredNewJobIntro,
@@ -327,6 +328,50 @@ export function NewJobScreen() {
       screenshotCount,
     };
   }, [step, business, tenantName, phone, tenants, address, pmAgency, description, notes, workOrderNumber, voucher, readSnapshot, screenshotCount]);
+
+  function resetForm() {
+    clearStoredNewJobDraft();
+    clearStoredNewJobIntro();
+    draftCache.current = "\0";
+    setStep("capture");
+    setBusiness("emoro");
+    setFiles([]);
+    setReadyFiles([]);
+    setTenantName("");
+    setPhone("");
+    setTenants(blankTenants());
+    setAddress("");
+    setJobTitle("");
+    setPmName("");
+    setPmAgency("");
+    setPmEmail("");
+    setPmPhone("");
+    setClientChoices([]);
+    setClientPick("");
+    setClientStatus("idle");
+    setDescription("");
+    setWorkOrderNumber("");
+    setNotes("");
+    setVoucher("");
+    setReadSnapshot(null);
+    setScreenshotCount(0);
+    setScreenshotsCleared(false);
+    setError("");
+    setMarks({});
+    setSummary("");
+    setResult(null);
+    setSituation("tenant");
+    setEmergency(false);
+    setJobDetails(emptyJobDetails);
+    setIntroTemplate("default");
+    setCcPm(false);
+    setSkipFacts({ hide: false, status: "", vacant: false });
+    setIntroPhase("preview");
+    setIntroStatus(null);
+    setIntroEdit(null);
+    setIntroIssue(null);
+    setRewindAsk(false);
+  }
 
   useEffect(() => {
     if (!hydrated || result) return;
@@ -976,6 +1021,9 @@ export function NewJobScreen() {
         <SituationPicker situation={situation} emergency={emergency} onSituation={setSituation} onEmergency={setEmergency} />
         <ErrorBanner message={summary ? "" : error} />
         <ActionNotice message="" busyLabel={busy === "create" ? "Creating the job" : ""} />
+        <JobsButton type="button" variant="outline" onClick={resetForm} disabled={busy !== null}>
+          {clearNewJobLabel()}
+        </JobsButton>
         <JobsButton type="button" onClick={submit} disabled={busy !== null}>
           {busy === "create" ? "Creating" : "Create job"}
         </JobsButton>
@@ -1068,6 +1116,9 @@ export function NewJobScreen() {
       </div>
       <ErrorBanner message={error} />
       <ActionNotice message="" busyLabel={busy === "read" ? "Reading the screenshot, about 10 seconds" : ""} />
+      <JobsButton type="button" variant="outline" onClick={resetForm} disabled={busy !== null}>
+        {clearNewJobLabel()}
+      </JobsButton>
       {files.length === 0 ? (
         <JobsButton type="button" onClick={continueToCheck} disabled={busy !== null}>
           Continue

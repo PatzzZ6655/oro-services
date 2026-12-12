@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { chaseWaitMs } from "@/lib/job-status/chase";
 import {
@@ -9,6 +10,8 @@ import {
   type JobStepFacts,
   type TodoJob,
 } from "@/lib/jobs-app/next-step";
+import { departTickAt } from "@/lib/jobs-app/visit-departed";
+import { clearNewJobLabel } from "@/lib/new-job-clear";
 
 const jobId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const links = jobStepLinks({ jobId, business: "emoro", smsHref: "/sms/choose?who=Siavash", bookingAllowed: true });
@@ -50,11 +53,21 @@ test("after the intro the next step is the group booking text", () => {
   assert.equal(card.items.find((item) => item.id === "sms")?.state, "next");
 });
 
-test("an in progress job asks to leave, and a real job books in Notion", () => {
+test("an in progress job asks to depart until a visit has Departed At, and a real job books in Notion", () => {
   const working = view({ status: "In Progress", hasTenantPhone: true, bookingAllowed: true });
-  assert.equal(working.action?.label, "Leave");
-  assert.equal(working.action?.href, `/jobs/leave?job=${jobId}`);
-  assert.equal(working.items.find((item) => item.id === "depart")?.state, "done");
+  assert.equal(working.action?.label, "Depart");
+  assert.equal(working.action?.href, `/jobs/depart?job=${jobId}&business=emoro`);
+  assert.equal(working.items.find((item) => item.id === "depart")?.state, "next");
+  assert.equal(working.items.find((item) => item.id === "depart")?.href, `/jobs/depart?job=${jobId}&business=emoro`);
+  const departed = view({
+    status: "In Progress",
+    hasTenantPhone: true,
+    bookingAllowed: true,
+    visitDepartedAt: "2026-12-12T01:15:00.000Z",
+  });
+  assert.equal(departed.items.find((item) => item.id === "depart")?.state, "done");
+  assert.equal(departed.items.find((item) => item.id === "depart")?.href, `/jobs/depart?job=${jobId}&business=emoro`);
+  assert.equal(departed.action?.label, "Leave");
   assert.equal(working.items.find((item) => item.id === "intro")?.state, "done");
   const real = view({ status: "New Work Order", introStatus: "skipped", smsOpened: true, bookingAllowed: false }, false);
   assert.equal(real.action?.label, "Book the time in Notion");
@@ -85,7 +98,31 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
   assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "working", "quiet", "chase", "after-intro", "old-new"]);
   assert.equal(rows.find((row) => row.jobId === "fresh")?.label, "Send intro email");
   assert.equal(rows.find((row) => row.jobId === "after-intro")?.label, "Text tenants to book (group SMS)");
-  assert.equal(rows.find((row) => row.jobId === "working")?.label, "Leave");
+  assert.equal(rows.find((row) => row.jobId === "working")?.label, "Depart");
   assert.equal(rows.find((row) => row.jobId === "fresh")?.href, "/jobs/job/fresh?business=emoro");
   assert.equal(rows.some((row) => row.jobId === "done"), false);
+});
+
+test("depart ticks today's visit, or the latest visit when none is today", () => {
+  const now = new Date("2026-12-12T01:00:00.000Z");
+  assert.equal(departTickAt([
+    { number: 1, departedAt: "2026-12-10T01:00:00.000Z", on: "" },
+    { number: 2, departedAt: "", on: "2026-12-12" },
+  ], now), "");
+  assert.equal(departTickAt([
+    { number: 1, departedAt: "2026-12-10T01:00:00.000Z", on: "" },
+    { number: 2, departedAt: "2026-12-12T00:30:00.000Z", on: "" },
+  ], now), "2026-12-12T00:30:00.000Z");
+  assert.equal(departTickAt([
+    { number: 1, departedAt: "", on: "" },
+    { number: 3, departedAt: "2026-12-01T02:00:00.000Z", on: "" },
+  ], now), "2026-12-01T02:00:00.000Z");
+  const card = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
+  assert.match(card, /item\.id === "depart" && item\.href/);
+  const form = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
+  assert.equal(form.includes(clearNewJobLabel()), false);
+  assert.match(form, /clearNewJobLabel\(\)/);
+  assert.match(form, /clearStoredNewJobDraft\(\)/);
+  assert.match(form, /setBusiness\("emoro"\)/);
+  assert.match(form, /setScreenshotsCleared\(false\)/);
 });

@@ -5,6 +5,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record";
 import { createJobContact, loadJob, patchJob, sendKeyPickup, sendNeighbourEmail, updateJobContact } from "@/lib/jobs-app/job-record";
+import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 
@@ -32,7 +33,8 @@ export async function POST(request: Request) {
     if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
     const phone = loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
     const details = await loadIntroDetails(jobId);
-    return jobsJson({ ok: true, job: loaded.job, bookingAllowed: bookingConfirmAllowed(phone).allowed, quoteFirst: details.time === "quote" });
+    const visitDepartedAt = await loadVisitDepartedAt(business, loaded.job.jobId);
+    return jobsJson({ ok: true, job: { ...loaded.job, visitDepartedAt }, bookingAllowed: bookingConfirmAllowed(phone).allowed, quoteFirst: details.time === "quote" });
   }
 
   if (action === "firstBookingSent") {
