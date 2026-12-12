@@ -23,7 +23,7 @@ import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVar
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
-import { allocateShadowNumber, openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
+import { allocateShadowNumber, openBillingQuery, quoteAcceptance, reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
@@ -33,7 +33,7 @@ import { readSequenceNext } from "@/lib/platform/invoices/sequence";
 import { ensureNotionInvoiceDraft, findNotionInvoiceDraft, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
 import { notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
 import { invoiceStatusWriteAllowed, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
-import { invoiceDraftReuse, invoicePdfReplaceAllowed } from "@/lib/platform/invoices/draft-reuse";
+import { invoiceDraftReuse, invoicePdfReplaceAllowed, previewInvoiceNumber } from "@/lib/platform/invoices/draft-reuse";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
 import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
@@ -452,7 +452,21 @@ export async function POST(request: Request) {
         }
       }
       const sequenceNext = opened ? await readSequenceNext(opened.query, business) : 0;
-      const number = nativeJob ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice") : nextRealInvoiceNumber(business, names, sequenceNext);
+      const contextToken = process.env.NOTION_TOKEN?.trim() ?? "";
+      const contextRows = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
+      const contextDraft = await findNotionInvoiceDraft({ business, jobId, type, token: contextToken, fetchImpl: fetch }).catch(() => null);
+      const contextPlan = invoiceDraftReuse({
+        type,
+        rows: contextRows.map((row) => ({ invoiceNumber: row.invoiceNumber, invoiceType: row.invoiceType || "general", docId: row.docId, sent: row.sent, paidAt: row.paidAt })),
+        notion: contextDraft,
+      });
+      const gap = nativeJob && opened && !contextPlan.reuseNumber ? await reusableShadowInvoiceNumber(opened.query) : "";
+      const fresh = contextPlan.reuseNumber || gap
+        ? ""
+        : nativeJob
+          ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice")
+          : nextRealInvoiceNumber(business, names, sequenceNext);
+      const number = previewInvoiceNumber({ reuse: contextPlan.reuseNumber, gap, fresh });
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
       const stored = opened ? await listStoredInvoiceTypes(opened.query, jobId).catch(() => []) : [];
       return jobsJson({
@@ -554,15 +568,21 @@ export async function POST(request: Request) {
         rows: stored.map((row) => ({ invoiceNumber: row.invoiceNumber, invoiceType: row.invoiceType || "general", docId: row.docId, sent: row.sent, paidAt: row.paidAt })),
         notion: draft,
       });
-      const openRow = stored.find((row) => row.invoiceNumber === plan.reuseNumber && !row.sent && !row.paidAt);
+      const requested = typeof input.invoiceNumber === "string" ? input.invoiceNumber.trim() : "";
       const reuseNumber = creatingTest
         ? (/^TEST_INV_S\d+$/.test(plan.reuseNumber) ? plan.reuseNumber : "")
         : (realInvoiceNumber(business, plan.reuseNumber) ? plan.reuseNumber : "");
+      const shownReal = realInvoiceNumber(business, requested) ? requested : "";
       let liveNumber = "";
       if (!creatingTest) {
-        if (reuseNumber && openRow) liveNumber = reuseNumber;
-        else if (reuseNumber && opened) {
-          liveNumber = await keepRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, number: reuseNumber }) ?? "";
+        const wanted = shownReal || reuseNumber;
+        const owner = stored.find((row) => row.invoiceNumber === wanted);
+        const openOwner = Boolean(owner && !owner.sent && !owner.paidAt);
+        if (wanted && owner && (owner.sent || owner.paidAt)) {
+          return jobsJson({ ok: false, message: "That invoice number was already sent. Nothing was copied." }, 409);
+        }
+        if (wanted && opened && (!owner || openOwner)) {
+          liveNumber = owner ? wanted : await keepRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, number: wanted }) ?? "";
           if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
         } else {
           let names: string[];
@@ -576,8 +596,10 @@ export async function POST(request: Request) {
           if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
         }
       }
-      const existingDocId = plan.existingDocId;
-      const notionPageId = plan.pageId;
+      const issuing = creatingTest ? (requested || reuseNumber) : (shownReal || reuseNumber);
+      const sameDraft = Boolean(issuing) && issuing === plan.reuseNumber;
+      const existingDocId = sameDraft ? plan.existingDocId : "";
+      const notionPageId = sameDraft ? plan.pageId : "";
       const modules = invoiceModules(input);
       const created = await createTestGeneralInvoice({
         business,
@@ -585,7 +607,7 @@ export async function POST(request: Request) {
         title: carried.customer || shadowJob.title,
         address: carried.address || shadowJob.address,
         customerName: carried.customer,
-        invoiceNumber: typeof input.invoiceNumber === "string" ? input.invoiceNumber : "",
+        invoiceNumber: requested,
         type,
         primaryObjective: typeof input.primaryObjective === "string" ? input.primaryObjective : "",
         tasks: invoiceDraftTasks({ tasks: tasks(input.tasks), quote: carried.quote, selectedPhotoNotes: selectedPhotoNotes(input.selectedPhotoNotes) }),
@@ -603,7 +625,7 @@ export async function POST(request: Request) {
         allocate: (query) => allocateShadowNumber(query, "invoice"),
         liveNumber,
         existingDocId,
-        reuseNumber: creatingTest ? reuseNumber : "",
+        reuseNumber: creatingTest && (!String(input.invoiceNumber ?? "").trim() || String(input.invoiceNumber).trim() === reuseNumber) ? reuseNumber : "",
       });
       const made = typeof created.body.docId === "string" ? created.body.docId : "";
       const number = typeof created.body.invoiceNumber === "string" ? created.body.invoiceNumber : "";

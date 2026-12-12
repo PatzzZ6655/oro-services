@@ -4,7 +4,7 @@ import test from "node:test";
 import { invoiceSendState, refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
 import { reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
 import { testBranchId } from "@/lib/platform/automations/types";
-import { invoiceDraftReuse, invoicePdfReplaceAllowed } from "@/lib/platform/invoices/draft-reuse";
+import { invoiceDraftReuse, invoicePdfReplaceAllowed, previewInvoiceNumber } from "@/lib/platform/invoices/draft-reuse";
 import type { Query } from "@/lib/jobs/queries";
 
 const sent = { invoiceNumber: "TEST_INV_S011", invoiceType: "general", docId: "sent-doc", sent: true };
@@ -20,6 +20,14 @@ test("a sent invoice is not reused when the same type is created again", () => {
   assert.equal(plan.pageId, "");
   assert.equal(invoicePdfReplaceAllowed("TEST_INV_S011_TEST 97_2026-12-12_Emoro Building", "TEST_INV_S015"), false);
   assert.equal(invoicePdfReplaceAllowed("TEST_INV_S015_TEST 97_2026-12-12_Emoro Building", "TEST_INV_S015"), true);
+});
+
+test("the wizard number is the number that will be issued", () => {
+  assert.equal(previewInvoiceNumber({ reuse: "TEST_INV_S015", gap: "TEST_INV_S019", fresh: "TEST_INV_S020" }), "TEST_INV_S015");
+  assert.equal(previewInvoiceNumber({ reuse: "", gap: "TEST_INV_S019", fresh: "TEST_INV_S020" }), "TEST_INV_S019");
+  assert.equal(previewInvoiceNumber({ reuse: "", gap: "", fresh: "TEST_INV_S020" }), "TEST_INV_S020");
+  assert.equal(previewInvoiceNumber({ reuse: "EMB_INV_0180", gap: "", fresh: "EMB_INV_0181" }), "EMB_INV_0180");
+  assert.equal(previewInvoiceNumber({ reuse: "", gap: "", fresh: "EMP_INV_0042" }), "EMP_INV_0042");
 });
 
 test("an unsent draft of the same type is reused", () => {
