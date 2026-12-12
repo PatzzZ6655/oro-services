@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { postJobs } from "@/components/jobs/api";
 import type { AccessChoice, JobTypeChoice, LinkChoice } from "@/lib/jobs-app/new-job-setup";
 
@@ -56,16 +57,25 @@ export function NewJobSetupFields(props: {
       <div className="flex flex-col gap-2">
         <p className="text-base font-semibold">Job type</p>
         <div className="flex flex-wrap gap-2">
-          {([["quote", "Quote first"], ["direct", "Direct"]] as const).map(([id, label]) => (
-            <button key={id} type="button" className={chip(props.jobType === id)} onClick={() => props.onJobType(id)}>{label}</button>
+          {([["quote", "Quote first", "jobTypeQuote"], ["direct", "Direct", "jobTypeDirect"]] as const).map(([id, label, hint]) => (
+            <span key={id} className="flex flex-col gap-1">
+              <button type="button" className={chip(props.jobType === id)} onClick={() => props.onJobType(id)}>{label}</button>
+              <ActionHint id={hint} />
+            </span>
           ))}
         </div>
       </div>
       <div className="flex flex-col gap-2">
         <p className="text-base font-semibold">Link</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={chip(props.link === "new")} onClick={() => props.onLink("new")}>New job</button>
-          <button type="button" className={chip(props.link === "combine")} onClick={() => props.onLink("combine")}>Combine to other order</button>
+          <span className="flex flex-col gap-1">
+            <button type="button" className={chip(props.link === "new")} onClick={() => props.onLink("new")}>New job</button>
+            <ActionHint id="linkNew" />
+          </span>
+          <span className="flex flex-col gap-1">
+            <button type="button" className={chip(props.link === "combine")} onClick={() => props.onLink("combine")}>Combine to other order</button>
+            <ActionHint id="linkCombine" />
+          </span>
         </div>
         {child ? (
           <div className="flex flex-col gap-2">
@@ -89,14 +99,18 @@ export function NewJobSetupFields(props: {
       <div className="flex flex-col gap-2">
         <p className="text-base font-semibold">Access</p>
         <div className="flex flex-wrap gap-2">
-          {([["tenant", "Tenant"], ["vacant", "Vacant collect key"], ["landlord", "Landlord"]] as const).map(([id, label]) => (
-            <button key={id} type="button" className={chip(props.access === id)} onClick={() => props.onAccess(id)}>{label}</button>
+          {([["tenant", "Tenant", "accessTenant"], ["vacant", "Vacant collect key", "accessVacant"], ["landlord", "Landlord", "accessLandlord"]] as const).map(([id, label, hint]) => (
+            <span key={id} className="flex flex-col gap-1">
+              <button type="button" className={chip(props.access === id)} onClick={() => props.onAccess(id)}>{label}</button>
+              <ActionHint id={hint} />
+            </span>
           ))}
         </div>
         <label className="flex min-h-11 items-center gap-2 text-base">
           <input type="checkbox" checked={props.neighbour} onChange={(event) => props.onNeighbour(event.target.checked)} />
           Neighbour involved
         </label>
+        <ActionHint id="neighbourTick" />
       </div>
       {child ? (
         <div className="flex flex-col gap-2">
@@ -104,10 +118,12 @@ export function NewJobSetupFields(props: {
             <input type="checkbox" checked={props.sendIntro} onChange={(event) => props.onSendIntro(event.target.checked)} />
             Send the intro email
           </label>
+          <ActionHint id="childIntro" />
           <label className="flex min-h-11 items-center gap-2 text-base">
             <input type="checkbox" checked={props.sendFirstSms} onChange={(event) => props.onSendFirstSms(event.target.checked)} />
             Send the first booking text
           </label>
+          <ActionHint id="childSms" />
         </div>
       ) : null}
     </div>

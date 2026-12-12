@@ -13,6 +13,7 @@ import { SmsPicker } from "@/components/jobs/sms-picker";
 import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { OPTIONAL_ITEMS, REQUIRED_ITEMS, checklistText } from "@/lib/jobs-app/checklist";
 import { invoiceDraftKey } from "@/lib/jobs-app/invoice";
@@ -240,6 +241,7 @@ export function LeaveScreen() {
             <JobsButton type="button" variant="outline" onClick={leaveDone}>
               Skip
             </JobsButton>
+            <ActionHint id="leaveSkipInvoice" />
           </>
         ) : (
           <JobsButton type="button" variant="outline" onClick={leaveDone}>
@@ -455,9 +457,11 @@ export function LeaveScreen() {
           <JobsButton type="button" onClick={() => { setOutcome("return"); setStep("details"); }}>
             Coming back
           </JobsButton>
+          <ActionHint id="leaveReturn" />
           <JobsButton type="button" variant="outline" onClick={() => { setOutcome("complete"); setStep("details"); }}>
             Job complete
           </JobsButton>
+          <ActionHint id="leaveComplete" />
           <p className="text-sm">Job complete closes this work order. Coming back leaves it open for another visit.</p>
         </div>
       ) : null}
@@ -514,6 +518,7 @@ export function LeaveScreen() {
           <JobsButton type="button" onClick={() => submit(false)}>
             Submit
           </JobsButton>
+          <ActionHint id="leaveSubmit" />
         </div>
       ) : null}
 

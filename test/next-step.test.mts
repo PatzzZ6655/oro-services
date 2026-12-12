@@ -69,6 +69,9 @@ test("an in progress job asks to depart until a visit has Departed At, and a rea
   assert.equal(departed.items.find((item) => item.id === "depart")?.href, `/jobs/depart?job=${jobId}&business=emoro`);
   assert.equal(departed.action?.label, "Leave");
   assert.equal(working.items.find((item) => item.id === "intro")?.state, "done");
+  const skippedIntro = view({ status: "New Work Order", introStatus: "skipped", introSkippedAt: "2026-12-12T08:30:00.000Z", hasTenantPhone: true });
+  assert.equal(skippedIntro.items.find((item) => item.id === "intro")?.state, "skipped");
+  assert.notEqual(skippedIntro.action?.id, "intro");
   const real = view({ status: "New Work Order", introStatus: "skipped", smsOpened: true, bookingAllowed: false }, false);
   assert.equal(real.action?.label, "Book the time in Notion");
   assert.equal(real.action?.href, `https://www.notion.so/${jobId}`);

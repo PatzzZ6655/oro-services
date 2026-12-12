@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { downloadText } from "@/components/jobs/download";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
@@ -332,9 +333,12 @@ export function SmsPicker({
       {body ? <p className="whitespace-pre-wrap rounded-2xl bg-neutral-100 px-4 py-3 text-base">{body}</p> : null}
       {selected.length > 1 ? <p className="text-base">One message to {selected.length} people, so replies stay in one thread.</p> : null}
       {link ? (
+        <>
         <a href={link.href} onClick={remember} className="flex min-h-14 w-full items-center justify-center rounded-2xl bg-black px-4 text-lg font-semibold text-white">
           Send SMS
         </a>
+        <ActionHint id="openSms" />
+        </>
       ) : (
         <JobsButton type="button" disabled>
           Send SMS

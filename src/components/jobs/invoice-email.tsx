@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import {
   buildInvoiceEmail,
@@ -56,6 +57,7 @@ export function InvoiceEmailReview({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
+  const [dryNote, setDryNote] = useState("");
   const [galleryUrl, setGalleryUrl] = useState("");
   const [galleryChecked, setGalleryChecked] = useState(false);
   const date = invoiceMailDate("");
@@ -126,6 +128,33 @@ export function InvoiceEmailReview({
       setTicks((current) => ({ ...current, [key]: { ...current[key], text: result.text || current[key].text } }));
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The line could not be written.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function dryRun() {
+    if (!testJob || sent || busy || alreadySent) return;
+    setBusy("Checking");
+    setError("");
+    try {
+      const result = await postJobs<{ message: string }>("/jobs/api/invoice", {
+        mode: "invoiceSend",
+        business,
+        jobId,
+        title,
+        address,
+        number: invoiceNumber,
+        pdfUrl,
+        variant,
+        greetingName,
+        date,
+        ticks,
+        dryRun: true,
+      });
+      setDryNote(result.message);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The dry run did not finish. Nothing was emailed.");
     } finally {
       setBusy("");
     }
@@ -202,13 +231,16 @@ export function InvoiceEmailReview({
         </label>
         {error ? <p className="text-base">{error}</p> : null}
         {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}
+        {dryNote ? <p className="text-base">{dryNote}</p> : null}
         {sent ? <p className="text-base">{sent}</p> : null}
         {!testJob && !pmEmail ? <p className="text-base">This job has no property manager email. Send is off.</p> : null}
+        {testJob && !alreadySent && !sent ? <JobsButton type="button" variant="outline" disabled={busy !== ""} onClick={() => void dryRun()}>Dry run</JobsButton> : null}
         {(testJob || pmEmail) && !alreadySent && !sent && !confirm ? <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton> : null}
         {(testJob || pmEmail) && !alreadySent && !sent && confirm ? (
           <>
             <p className="text-base">Send once to {testJob ? invoiceTestRecipient : pmEmail}?</p>
             <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this email</JobsButton>
+            <ActionHint id="invoiceSend" />
             <JobsButton type="button" variant="outline" onClick={() => setConfirm(false)}>Back</JobsButton>
           </>
         ) : null}

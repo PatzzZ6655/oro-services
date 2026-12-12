@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
   amountLayoutLabel,
@@ -866,7 +867,7 @@ export function InvoiceWizard({
               {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               <p className="text-base">Update reads the Doc and replaces the PDF. It does not change the Doc.</p>
               <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton>
-              {form.pdfUrl ? <JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton> : null}
+              {form.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
             </>
           ) : null}
           {!form.isTest && form.docUrl ? (

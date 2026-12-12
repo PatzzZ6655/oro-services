@@ -33,6 +33,8 @@ const clauses = [
   "to cancel your service contract with us; and",
   "to a refund for the unused portion, or to compensation for its reduced value.",
   "Nothing in these terms excludes, restricts or modifies any right or consumer guarantee that cannot legally be excluded under the Australian Consumer Law or other applicable law.",
+  "Make-safe and temporary works",
+  "Where we carry out emergency make-safe, temporary propping or site isolation, these are temporary measures only and are not a permanent repair. The owner or agent must keep the isolated area off-limits and arrange permanent rectification promptly. Our responsibility is limited to the temporary works we installed being fit for their temporary purpose. We are not responsible for further failure of the existing structure, or for loss, damage or injury caused by it, before permanent repairs are completed. Hire charges for temporary equipment apply as stated on the quote or invoice. Nothing in these terms excludes rights you have under the Australian Consumer Law.",
   "Governing law",
   "These terms are governed by the laws of Victoria, Australia. We and the customer submit to the non-exclusive jurisdiction of the courts of Victoria.",
   "Severability",
@@ -72,7 +74,8 @@ test("the terms page keeps the approved wording and stays public", () => {
   const page = readFileSync(new URL("../src/app/terms/page.tsx", import.meta.url), "utf8");
   assert.match(page, /title: "Terms and Conditions"/);
   assert.match(page, /path: "\/terms"/);
-  assert.match(page, /Last updated: 24 November 2026/);
+  assert.match(page, /Last updated: 12 December 2026/);
+  assert.equal(page.includes("Last updated: 24 November 2026"), false);
   assert.equal(page.includes("Last updated: 22 November 2026"), false);
   assert.equal(page.includes("Last updated: 21 November 2026"), false);
   assert.equal(page.includes("Last updated: 20 November 2026"), false);
@@ -82,14 +85,14 @@ test("the terms page keeps the approved wording and stays public", () => {
   assert.match(page, /ORO Services · Emoro Building and Emporo Plumbing/);
   const subtitleAt = page.indexOf("ORO Services · Emoro Building and Emporo Plumbing");
   const clausesAt = page.indexOf('className="mt-10 space-y-10"');
-  const updatedAt = page.indexOf("Last updated: 24 November 2026");
+  const updatedAt = page.indexOf("Last updated: 12 December 2026");
   assert.ok(subtitleAt < clausesAt && clausesAt < updatedAt);
   assert.ok(page.indexOf('heading: "Thank-you vouchers"') < updatedAt);
   assert.ok(page.indexOf('heading: "Confined spaces"') < page.indexOf('heading: "Thank-you vouchers"'));
   assert.ok(page.indexOf('heading: "Thank-you vouchers"') < page.indexOf('heading: "Governing law"'));
   assert.ok(page.indexOf('heading: "Governing law"') < page.indexOf('heading: "Severability"'));
   assert.ok(page.indexOf('heading: "Severability"') < updatedAt);
-  assert.match(page, /text-xs text-slate-500[^>]*>Last updated: 24 November 2026/);
+  assert.match(page, /text-xs text-slate-500[^>]*>Last updated: 12 December 2026/);
   assert.ok(page.indexOf('heading: "Thank-you vouchers"') < page.indexOf('heading: "Complaints"'));
   assert.ok(page.indexOf('heading: "Complaints"') < page.indexOf('heading: "Privacy"'));
   assert.ok(page.indexOf('heading: "Privacy"') < page.indexOf('heading: "Governing law"'));
@@ -109,7 +112,9 @@ test("the terms page keeps the approved wording and stays public", () => {
   assert.equal(page.includes("Terms and Conditions (ORO Services: Emoro Building and Emporo Plumbing)"), false);
   for (const clause of clauses) assert.equal(page.includes(clause), true, clause);
   assert.ok(page.indexOf('heading: "Matching finishes"') < page.indexOf('heading: "Thank-you vouchers"'));
-  assert.equal(/\bMake\b/.test(page), false);
+  assert.equal(/\bMake\b/.test(page.replaceAll("Make-safe", "")), false);
+  assert.ok(page.indexOf('heading: "Workmanship and consumer rights"') < page.indexOf('heading: "Make-safe and temporary works"'));
+  assert.ok(page.indexOf('heading: "Make-safe and temporary works"') < page.indexOf('heading: "Matching finishes"'));
   assert.equal(/DBCA|registered builder|\binsurance\b|\bdeposit\b/i.test(page), false);
   assert.ok(
     page.indexOf('heading: "Pre-existing conditions"') <

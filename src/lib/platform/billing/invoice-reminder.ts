@@ -87,11 +87,12 @@ export function classifyReminder(row: ReminderCandidate, today: string, live: bo
   if (!reminderIsDue({ type: row.type, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
     return { action: "skip", reason: "not due yet" };
   }
-  if (!row.testJob && !live) return { action: "skip", reason: "real invoices are off" };
+  if (!row.testJob) return { action: "skip", reason: "Make sends payment reminders" };
+  void live;
   return { action: "send" };
 }
 
-/** The live reminder text. Emoro says "Hi there,". Emporo says "Dear Team,". The unused Gmail draft is not used. */
+/** Make 5463781 and 7889255 send payment reminders. This sender never emails a real job. */
 export function reminderCompanyCopy(business: QuoteCompany): string {
   return business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
 }
@@ -99,10 +100,10 @@ export function reminderCompanyCopy(business: QuoteCompany): string {
 /** TEST mail stays on the test inbox with no copy. A real reminder goes to the PM and copies the company inbox. */
 export function reminderSendTarget(input: { testJob: boolean; live: boolean; business: QuoteCompany; pmEmail: string }): { to: string; cc: string } | { blocked: string } {
   if (input.testJob) return { to: invoiceTestRecipient, cc: "" };
-  if (!input.live) return { blocked: "A real job is not reminded from here. Nothing was sent." };
-  const email = input.pmEmail.replace(/[\r\n]+/g, " ").trim();
-  if (!email.includes("@")) return { blocked: "This job has no property manager email. Nothing was sent." };
-  return { to: email, cc: reminderCompanyCopy(input.business) };
+  void input.live;
+  void input.pmEmail;
+  void input.business;
+  return { blocked: "Make sends payment reminders. Nothing was sent." };
 }
 
 export function reminderEmail(input: { business: QuoteCompany; number: string; address: string }): { to: string; subject: string; text: string } {

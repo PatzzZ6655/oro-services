@@ -10,6 +10,7 @@ import { SkipContinueScreen } from "@/components/jobs/skip-continue-screen";
 import { compressFiles } from "@/components/jobs/resize-image";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { clearNewJobLabel } from "@/lib/new-job-clear";
 import {
   clearStoredNewJobDraft,
@@ -1107,9 +1108,11 @@ export function NewJobScreen() {
         <JobsButton type="button" variant="outline" onClick={resetForm} disabled={busy !== null}>
           {clearNewJobLabel()}
         </JobsButton>
+        <ActionHint id="clearForm" />
         <JobsButton type="button" onClick={submit} disabled={busy !== null}>
           {busy === "create" ? "Creating" : "Create job"}
         </JobsButton>
+        <ActionHint id="createJob" />
       </Screen>
       </KeepPage>
     );
@@ -1203,10 +1206,14 @@ export function NewJobScreen() {
       <JobsButton type="button" variant="outline" onClick={resetForm} disabled={busy !== null}>
         {clearNewJobLabel()}
       </JobsButton>
+      <ActionHint id="clearForm" />
       {files.length === 0 ? (
-        <JobsButton type="button" onClick={continueToCheck} disabled={busy !== null}>
-          Continue
-        </JobsButton>
+        <>
+          <JobsButton type="button" onClick={continueToCheck} disabled={busy !== null}>
+            Continue
+          </JobsButton>
+          <ActionHint id="continueNewJob" />
+        </>
       ) : null}
     </Screen>
     </KeepPage>

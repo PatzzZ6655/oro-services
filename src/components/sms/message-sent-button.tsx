@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import type { Business } from "@/lib/jobs-app/types";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { messageSentLabel } from "@/lib/sms-message-sent";
 
 export { messageSentLabel };
@@ -54,6 +55,7 @@ export function MessageSentButton({
       >
         {messageSentLabel(language)}
       </button>
+      <ActionHint id="markSmsSent" />
       {note ? <span className="text-sm">{note}</span> : null}
     </span>
   );
