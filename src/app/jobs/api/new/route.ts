@@ -52,6 +52,8 @@ export async function POST(request: Request) {
     const emergency = form.get("emergency") === "1";
     const hasEmail = [...returned, ...named].some((row) => row.email.includes("@"));
     const phone = body.phone1 || returned.find((row) => row.phone)?.phone || "";
+    const plan = situationPlan(situation, emergency, hasEmail);
+    if (form.has("jobType")) plan.status = startingStatus({ jobType: setup.jobType || "direct", access: setup.access });
     await applyNewJobSituation({
       jobId: body.jobId,
       business,
@@ -59,10 +61,10 @@ export async function POST(request: Request) {
       address: body.address,
       name: body.tenant1 || returned.find((row) => row.name)?.name || "",
       pmEmail: body.pmEmail,
-      plan: situationPlan(situation, emergency, hasEmail),
+      plan,
     });
-    if (form.has("jobType") && body.jobId) {
-      await patchJob(body.jobId, { Status: { select: { name: startingStatus({ jobType: setup.jobType || "direct", access: setup.access }) } } }).catch(() => false);
+    if (form.has("jobType") && body.jobId && plan.status) {
+      await patchJob(body.jobId, { Status: { select: { name: plan.status } } }).catch(() => false);
     }
   }
   return jobsJson(result.body, result.status);

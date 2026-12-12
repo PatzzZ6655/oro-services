@@ -280,7 +280,8 @@ export async function createNativeJob(
   const title = makeJobTitle(input.tenants[0]?.name ?? "", input.address, input.description);
   const properties: Record<string, unknown> = {
     Job: textProp(title),
-    Status: { select: { name: startingStatus(input.setup) } },
+    // Created as New Work Order so Notion and Make still see that status, then moved.
+    Status: { select: { name: "New Work Order" } },
     [propertyRelation[business]]: { relation: [{ id: property.id }] },
     Contacts: { relation: contacts.map((row) => ({ id: row.page.id })) },
   };

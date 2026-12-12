@@ -113,6 +113,18 @@ test("a TEST job is written to Notion and the copy database, and Make is not cal
   });
   const jobProps = job?.body?.properties as Record<string, unknown>;
   assert.deepEqual(jobProps.Status, { select: { name: "New Work Order" } });
+  const quoted = await createNativeJob(form({ jobType: "quote", access: "vacant" }), {
+    env: { PLATFORM_NATIVE_NEW_JOB: "1" },
+    fetchImpl,
+    open: async () => ({ query, branch: testBranchId }),
+  });
+  assert.equal(quoted.status, 200);
+  const quotedJob = calls.filter((call) => call.url.endsWith("/v1/pages") && call.body && "parent" in (call.body ?? {})).filter((call) => {
+    const properties = call.body?.properties as Record<string, unknown>;
+    return properties?.Job;
+  }).at(-1);
+  assert.deepEqual((quotedJob?.body?.properties as Record<string, unknown> | undefined)?.Status, { select: { name: "New Work Order" } });
+  assert.equal(sql.some((row) => row.params.includes("Quoting (Collect Key)")), true);
   assert.ok(jobProps.Property);
   assert.ok(jobProps.Contacts);
   assert.ok(jobProps.Customer);
