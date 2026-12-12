@@ -60,10 +60,11 @@ export type JobStepId = "intro" | "sms" | "book" | "quote" | "depart" | "leave" 
 export type JobChecklistItem = {
   id: JobStepId;
   label: string;
-  state: "done" | "next" | "later";
+  state: "done" | "next" | "later" | "skipped";
   when: string;
   href: string;
   skippable: boolean;
+  skipped: boolean;
 };
 
 export type JobNextAction = {
@@ -84,11 +85,25 @@ function text(value: string | undefined): string {
   return (value ?? "").trim();
 }
 
-function introDone(facts: JobStepFacts): boolean {
+function introStatusKey(facts: JobStepFacts): string {
+  return text(facts.introStatus).toLowerCase().replace(/\s+/g, "");
+}
+
+function introWasSent(facts: JobStepFacts): boolean {
+  const status = introStatusKey(facts);
+  if (status === "sent" || status === "queued" || status === "alreadysent") return true;
+  return Boolean(text(facts.emailThreadId) || text(facts.emailMsgId));
+}
+
+/** Skipped is finished, but it is not a sent email. */
+function introSkippedOnly(facts: JobStepFacts): boolean {
+  if (introWasSent(facts)) return false;
   if (text(facts.introSkippedAt)) return true;
-  const status = text(facts.introStatus).toLowerCase().replace(/\s+/g, "");
-  if (status === "sent" || status === "queued" || status === "skipped" || status === "alreadysent") return true;
-  if (text(facts.emailThreadId) || text(facts.emailMsgId)) return true;
+  return introStatusKey(facts) === "skipped";
+}
+
+function introDone(facts: JobStepFacts): boolean {
+  if (introSkippedOnly(facts) || introWasSent(facts)) return true;
   if (text(facts.introStatus)) return false;
   return contactMoved(text(facts.status)) || booked(facts);
 }
@@ -167,6 +182,7 @@ type StepDraft = {
   when: string;
   href: string;
   button: string;
+  skipped?: boolean;
 };
 
 function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
@@ -179,6 +195,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
       when: text(facts.introAt) || text(facts.introSkippedAt),
       href: links.intro,
       button: "Send intro email",
+      skipped: introSkippedOnly(facts),
     });
     if (facts.hasTenantPhone !== false && links.sms) {
       steps.push({
@@ -255,10 +272,11 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
     items: steps.map((step) => ({
       id: step.id,
       label: step.label,
-      state: step.done ? "done" : step.id === pending?.id ? "next" : "later",
-      when: step.done ? step.when : "",
+      state: step.skipped ? "skipped" : step.done ? "done" : step.id === pending?.id ? "next" : "later",
+      when: step.done && !step.skipped ? step.when : "",
       href: step.href,
       skippable: !step.done && (step.id === "intro" || step.id === "sms" || step.id === "book"),
+      skipped: step.skipped === true,
     })),
   };
 }

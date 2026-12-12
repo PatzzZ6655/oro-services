@@ -57,6 +57,7 @@ export function InvoiceEmailReview({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
+  const [dryNote, setDryNote] = useState("");
   const [galleryUrl, setGalleryUrl] = useState("");
   const [galleryChecked, setGalleryChecked] = useState(false);
   const date = invoiceMailDate("");
@@ -151,8 +152,7 @@ export function InvoiceEmailReview({
         ticks,
         dryRun: true,
       });
-      setSent(result.message);
-      onSent?.();
+      setDryNote(result.message);
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The dry run did not finish. Nothing was emailed.");
     } finally {
@@ -231,6 +231,7 @@ export function InvoiceEmailReview({
         </label>
         {error ? <p className="text-base">{error}</p> : null}
         {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}
+        {dryNote ? <p className="text-base">{dryNote}</p> : null}
         {sent ? <p className="text-base">{sent}</p> : null}
         {!testJob && !pmEmail ? <p className="text-base">This job has no property manager email. Send is off.</p> : null}
         {testJob && !alreadySent && !sent ? <JobsButton type="button" variant="outline" disabled={busy !== ""} onClick={() => void dryRun()}>Dry run</JobsButton> : null}

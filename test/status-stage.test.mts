@@ -60,7 +60,7 @@ test("skip records the step and does not send", () => {
     hasTenantPhone: true,
     bookingAllowed: true,
   }, links);
-  assert.equal(card.items.find((item) => item.id === "intro")?.state, "done");
+  assert.equal(card.items.find((item) => item.id === "intro")?.state, "skipped");
   assert.equal(card.items.find((item) => item.id === "sms")?.state, "done");
   assert.equal(card.action?.label, "Depart");
   const quoted = jobNextView({

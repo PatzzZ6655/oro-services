@@ -296,26 +296,17 @@ export async function POST(request: Request) {
       if (existing.sent) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "This invoice was already sent. Nothing was sent again." }, 409);
       if (input.dryRun === true && !testJob) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "A real job is not emailed from a dry run. Nothing was sent." }, 403);
       if (testJob && input.dryRun === true) {
-        await markInvoiceSent({ query: opened.query, id: existing.id, number }).catch(() => undefined);
         const payment = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
         const type = payment?.invoiceType || "general";
-        const issueDate = payment?.issueDate || melbourneIssueDate(new Date());
-        const notion = await writeNotionInvoiceSent({
-          business,
-          jobId,
-          type,
-          issueDate,
-          token: process.env.NOTION_TOKEN?.trim() ?? "",
-          fetchImpl: fetch,
-        }).catch(() => false);
+        const status = notionSentInvoiceStatus(type);
         return jobsJson({
           ok: true,
           mode: "invoiceSend",
           sent: false,
           dryRun: true,
-          status: notionSentInvoiceStatus(type),
-          notion,
-          message: `Dry run. Nothing was emailed. Notion invoice status is ${notionSentInvoiceStatus(type)}.`,
+          status,
+          notion: false,
+          message: `Dry run only. Nothing was emailed, and this invoice is not marked sent. A real send would use ${status}.`,
         });
       }
       const pdfUrl = typeof input.pdfUrl === "string" ? input.pdfUrl : "";
