@@ -10,7 +10,7 @@ import { realSwitchOn } from "@/lib/platform/real-switch";
 import { calendarSyncRealJobs } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
-import { cleanVisitFor, ensureVisitForColumns, scheduleMailAllowed, type VisitFor } from "@/lib/job-status/visit-for";
+import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, type VisitFor } from "@/lib/job-status/visit-for";
 
 export type BookingWrite = {
   query: Query;
@@ -259,13 +259,17 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
      ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END`,
     [jobId, input.business, address || "Untitled job", start, address, written.eventId],
   );
-  await ensureVisitForColumns(input.query);
-  await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
-  await rows(
-    input.query,
-    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id, audience, neighbour_email, mention_tenant) VALUES ($1, $2, 1, $3, $4, '', $5, $6, $7, $8)`,
-    [`${jobId}-visit-1`, jobId, input.date, clock(input.time), written.eventId, cleanVisitFor(input.visitFor), (input.neighbourEmail ?? "").trim(), input.mentionTenant === true],
-  );
+  const ready = await loadStoredVisits(input.query, jobId);
+  const audience = ready.columns ? cleanVisitFor(input.visitFor) : "tenant";
+  await replaceStoredVisits(input.query, jobId, [{
+    id: `${jobId}-visit-1`,
+    date: input.date,
+    time: clock(input.time),
+    eventId: written.eventId,
+    audience,
+    neighbourEmail: audience === "neighbour" ? (input.neighbourEmail ?? "").trim() : "",
+    mentionTenant: audience === "neighbour" && input.mentionTenant === true,
+  }], ready.columns);
   const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end });
   const notionNote = saved.ok ? "" : " Notion was not updated.";
   return { ok: true, ...quiet, stamp: start, message: `The time was saved.${notionNote} Nothing was sent.` };
@@ -303,24 +307,8 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     `SELECT scheduled_at, google_calendar_event_id, address, status FROM platform.jobs WHERE notion_id = $1`,
     [jobId],
   );
-  await ensureVisitForColumns(input.query);
-  const visitRows = await rows<{ id: string; visit_date: string | null; visit_time: string | null; event_id: string | null; position: number | string; audience?: string | null; neighbour_email?: string | null; mention_tenant?: boolean | string | null }>(
-    input.query,
-    `SELECT id, position, visit_date, visit_time, event_id, audience, neighbour_email, mention_tenant FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
-    [jobId],
-  );
-  const audienceOf = (row: { audience?: string | null; neighbour_email?: string | null; mention_tenant?: boolean | string | null }): Pick<StoredVisit, "audience" | "neighbourEmail" | "mentionTenant"> => ({
-    audience: cleanVisitFor(row.audience),
-    neighbourEmail: row.neighbour_email ?? "",
-    mentionTenant: row.mention_tenant === true || row.mention_tenant === "t" || row.mention_tenant === "true",
-  });
-  let visits: StoredVisit[] = visitRows.map((row) => ({
-    id: row.id,
-    date: row.visit_date ?? "",
-    time: row.visit_time ?? "",
-    eventId: row.event_id ?? "",
-    ...audienceOf(row),
-  })).filter((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
+  const loadedVisits = await loadStoredVisits(input.query, jobId);
+  let visits: StoredVisit[] = loadedVisits.visits;
   if (visits.length === 0 && existing[0]?.scheduled_at) {
     const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(existing[0].scheduled_at);
     if (match) visits = [{ id: "visit-1", date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "", audience: "tenant", neighbourEmail: "", mentionTenant: false }];
@@ -331,12 +319,14 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     [jobId],
   )).length > 0;
 
-  const chosen = {
-    audience: cleanVisitFor(input.visitFor),
-    neighbourEmail: (input.neighbourEmail ?? "").trim(),
-    mentionTenant: input.mentionTenant === true,
-  };
-  if (input.action !== "cancel" && chosen.audience === "neighbour" && !chosen.neighbourEmail.includes("@")) {
+  const chosen = loadedVisits.columns
+    ? {
+      audience: cleanVisitFor(input.visitFor),
+      neighbourEmail: (input.neighbourEmail ?? "").trim(),
+      mentionTenant: input.mentionTenant === true,
+    }
+    : { audience: "tenant" as const, neighbourEmail: "", mentionTenant: false };
+  if (loadedVisits.columns && input.action !== "cancel" && chosen.audience === "neighbour" && !chosen.neighbourEmail.includes("@")) {
     return { ok: false, message: "Enter the neighbour email.", mailed: false, stamp: "", status: "" };
   }
   const target = input.visitId ? visits.find((visit) => visit.id === input.visitId) ?? visits[0] : visits[0];
@@ -390,15 +380,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   if (status && mapped) {
     await rows(input.query, `UPDATE platform.jobs SET status_raw = $2, status_main = $3, status_sub = $4 WHERE notion_id = $1`, [jobId, status, mapped.main, mapped.sub]);
   }
-  await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
-  for (let index = 0; index < next.length; index += 1) {
-    const visit = next[index]!;
-    await rows(
-      input.query,
-      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id, audience, neighbour_email, mention_tenant) VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9)`,
-      [visit.id || `visit-${index + 1}`, jobId, index + 1, visit.date, visit.time, visit.eventId, visit.audience, visit.neighbourEmail, visit.mentionTenant],
-    );
-  }
+  await replaceStoredVisits(input.query, jobId, next, loadedVisits.columns);
   if (next.length === 0) {
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '' WHERE notion_id = $1`, [jobId]);
   } else if (first?.eventId) {
