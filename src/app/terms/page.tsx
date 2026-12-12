@@ -145,6 +145,15 @@ const sections: { heading: string; blocks: TermsBlock[] }[] = [
     ],
   },
   {
+    heading: "Make-safe and temporary works",
+    blocks: [
+      {
+        type: "p",
+        text: "Where we carry out emergency make-safe, temporary propping or site isolation, these are temporary measures only and are not a permanent repair. The owner or agent must keep the isolated area off-limits and arrange permanent rectification promptly. Our responsibility is limited to the temporary works we installed being fit for their temporary purpose. We are not responsible for further failure of the existing structure, or for loss, damage or injury caused by it, before permanent repairs are completed. Hire charges for temporary equipment apply as stated on the quote or invoice. Nothing in these terms excludes rights you have under the Australian Consumer Law.",
+      },
+    ],
+  },
+  {
     heading: "Matching finishes",
     blocks: [
       {
@@ -342,7 +351,7 @@ export default function TermsPage() {
             </section>
           ))}
         </div>
-        <p className="mt-16 text-xs text-slate-500 print:text-brand-navy">Last updated: 24 November 2026</p>
+        <p className="mt-16 text-xs text-slate-500 print:text-brand-navy">Last updated: 12 December 2026</p>
       </article>
     </SiteFrame>
   );
