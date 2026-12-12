@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionHint, StepHint } from "@/components/jobs/action-hint";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { JobsLink } from "@/components/jobs/ui";
 import type { Business } from "@/lib/jobs-app/types";
@@ -25,7 +26,12 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
     <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
       <p className="text-sm">Next step</p>
       {view.stage ? <p className="text-base font-semibold">{view.stage}</p> : null}
-      {view.action ? <JobsLink href={view.action.href}>{view.action.label}</JobsLink> : <p className="text-base">Nothing further to do here.</p>}
+      {view.action ? (
+        <div className="flex flex-col gap-1">
+          <JobsLink href={view.action.href}>{view.action.label}</JobsLink>
+          <StepHint stepId={view.action.id} />
+        </div>
+      ) : <p className="text-base">Nothing further to do here.</p>}
       <ul className="flex flex-col gap-2">
         {view.items.map((item) => {
           const when = item.state === "done" ? whenLabel(item.when) : "";
@@ -41,7 +47,10 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
                 <span className={chipClass}>{chipText}</span>
               )}
               {item.skippable && onSkip && (item.id === "intro" || item.id === "sms" || item.id === "book") ? (
-                <button type="button" className="min-h-11 px-2 text-sm font-semibold underline" onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
+                <span className="flex flex-col">
+                  <button type="button" className="min-h-11 px-2 text-sm font-semibold underline" onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
+                  <ActionHint id={item.id === "intro" ? "skipIntro" : item.id === "sms" ? "skipSms" : "skipBook"} />
+                </span>
               ) : null}
               {item.id === "sms" && sms && jobId && business ? (
                 <MessageSentButton language="en" business={business} jobId={jobId} onSent={onSent} />

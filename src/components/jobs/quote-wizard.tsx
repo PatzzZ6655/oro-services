@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
@@ -580,7 +581,9 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         <div className="flex flex-col gap-3">
           <p className="text-base">Send this as an email quote, or as a formal quote with a PDF.</p>
           <JobsButton type="button" onClick={() => void prepareEmail()}>Email quote</JobsButton>
+          <ActionHint id="quoteEmail" />
           <JobsButton type="button" variant="outline" disabled={!createEnabled} onClick={() => void prepareFormal()}>Formal quote</JobsButton>
+          <ActionHint id="quoteFormal" />
           {createEnabled ? null : <p className="text-base">The Word quote is switched off. The email quote can still be prepared.</p>}
         </div>
       ) : null}
@@ -613,12 +616,15 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}
           {pdfUrl ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
           {docUrl ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
-          {offer === "email" && quoteId ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton> : null}
+          {offer === "email" && quoteId ? <><JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton><ActionHint id="quoteMarkSent" /></> : null}
           {showsQuotePdfCheck(title, address) ? (
             accepted ? (
               <JobsButton type="button" variant="outline" onClick={() => void undoAccepted()}>Undo</JobsButton>
             ) : (
+              <>
               <JobsButton type="button" onClick={() => void markAccepted()}>Mark accepted</JobsButton>
+              <ActionHint id="quoteAccept" />
+              </>
             )
           ) : null}
         </div>

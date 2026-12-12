@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
@@ -76,6 +77,7 @@ export function InvoiceReminderReview({
           <>
             <p className="text-base">Send this reminder once to {mail.to}?</p>
             <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this reminder</JobsButton>
+            <ActionHint id="invoiceReminder" />
             <JobsButton type="button" variant="outline" onClick={() => setConfirm(false)}>Back</JobsButton>
           </>
         ) : null}

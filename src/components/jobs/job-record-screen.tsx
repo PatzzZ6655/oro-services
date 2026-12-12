@@ -21,6 +21,7 @@ import { quotingStatus, shouldConfirmAcceptance, showsQuotePdfCheck, type Stored
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
@@ -461,10 +462,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
               {quote.docUrl ? <a href={quote.docUrl} className="min-h-11 text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit</a> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quote.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton> : null}
+              {quote.docId ? <><JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendQuoteUpdate(quote); }} onClick={() => sendQuoteUpdate(quote)}>Update</JobsButton><ActionHint id="quoteUpdate" /></> : null}
               {quoteVariation && quote.source === "formal" ? (
                 <div className="flex flex-col gap-2">
                   <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "next")}>Variation</JobsButton>
+                  <ActionHint id="quoteVariation" />
                   {business === "emoro" ? <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void varyQuote(quote, "fence")}>Fence</JobsButton> : null}
                 </div>
               ) : null}
@@ -484,23 +486,33 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                     <option value="approve">Accepted</option>
                     <option value="reject">Rejected</option>
                   </select>
+                  <ActionHint id="quoteAccept" />
                 </label>
               ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) ? (
                 <>
                   {quote.status === "accepted" ? (
+                    <>
                     <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then(() => { setNote("Acceptance removed."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The acceptance was not removed."))}>
                       Undo acceptance
                     </JobsButton>
+                    <ActionHint id="quoteUndo" />
+                    </>
                   ) : (
+                    <>
                     <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then(() => { setNote("Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch(() => setError("The quote was not marked accepted."))}>
                       Mark accepted
                     </JobsButton>
+                    <ActionHint id="quoteAccept" />
+                    </>
                   )}
                   {quote.status === "draft" ? (
+                    <>
                     <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The shadow quote was not updated."))}>
                       Mark sent
                     </JobsButton>
+                    <ActionHint id="quoteMarkSent" />
+                    </>
                   ) : null}
                 </>
               ) : null}
@@ -514,6 +526,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
           {listPlaceholder(invoicesLoaded, invoices.length) === "empty" ? <p className="text-sm">No invoice yet.</p> : null}
           <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>Tax Invoice</JobsButton>
+          <ActionHint id="openInvoice" />
           {invoices.map((invoice) => (
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : ""}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
@@ -521,9 +534,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {invoice.docUrl ? <a href={invoice.docUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {invoice.docId ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) sendInvoiceUpdate(invoice); }} onClick={() => sendInvoiceUpdate(invoice)}>Update</JobsButton> : null}
-              {invoice.pdfUrl ? <JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton> : null}
-              {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? <JobsButton type="button" variant="outline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</JobsButton> : null}
-              {reminderIsDue({ type: invoice.invoiceType ?? "", issueDate: invoice.issueDate ?? "", sentAt: invoice.sentAt ?? "", today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt), reminded: Boolean(invoice.reminderSentAt) }) ? <JobsButton type="button" variant="outline" onClick={() => setReminderFor(invoice.id)}>Prepare reminder</JobsButton> : null}
+              {invoice.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
+              {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? <><JobsButton type="button" variant="outline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</JobsButton><ActionHint id="invoicePaid" /></> : null}
+              {reminderIsDue({ type: invoice.invoiceType ?? "", issueDate: invoice.issueDate ?? "", sentAt: invoice.sentAt ?? "", today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt), reminded: Boolean(invoice.reminderSentAt) }) ? <><JobsButton type="button" variant="outline" onClick={() => setReminderFor(invoice.id)}>Prepare reminder</JobsButton><ActionHint id="invoiceReminder" /></> : null}
               {payFor === invoice.id ? (
                 <div className="flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-base">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 rounded-xl border border-black px-3" /></label>
@@ -531,6 +544,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                   {invoicePaidJobStatus(invoice.invoiceType ?? "", false) ? <p className="text-base">The platform job will be set to {invoicePaidJobStatus(invoice.invoiceType ?? "", false)}.</p> : null}
                   <p className="text-base">Move this PDF from Recently to Received?</p>
                   <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { setNote(result.message); setPayFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid.")).finally(() => setBusy("")); }}>Confirm paid</JobsButton>
+                  <ActionHint id="invoicePaid" />
                   <JobsButton type="button" variant="outline" onClick={() => setPayFor("")}>Back</JobsButton>
                 </div>
               ) : null}
@@ -539,6 +553,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                 <div className="flex flex-col gap-2">
                   <p className="text-base">Move this PDF back to Recently and show Sent again?</p>
                   <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { setBusy("Saving"); setError(""); void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business, jobId: id, title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), number: invoice.invoiceNumber, confirm: true }).then((result) => { setNote(result.message); setUndoFor(""); refreshInvoices(job); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "Paid was not removed.")).finally(() => setBusy("")); }}>Confirm undo</JobsButton>
+                  <ActionHint id="invoiceUndoPaid" />
                   <JobsButton type="button" variant="outline" onClick={() => setUndoFor("")}>Back</JobsButton>
                 </div>
               ) : null}
@@ -586,6 +601,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setPmApproval(""); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
             Accepted
           </JobsButton>
+          <ActionHint id="quoteAccept" />
         </section>
       ) : null}
       {acceptPrompt ? (
@@ -594,24 +610,31 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address }).then(() => { setAcceptPrompt(false); setNote("Quote marked accepted."); }).catch(() => setError("The quote was not marked accepted."))}>
             Accepted
           </JobsButton>
+          <ActionHint id="quoteAccept" />
         </section>
       ) : null}
       {guide ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">{guide.text}</p>
           {guide.nextStatus ? (
+            <>
             <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void run("status", { status: guide.nextStatus }, "Saving")}>
               Confirm {guide.nextStatus}
             </JobsButton>
+            <ActionHint id="confirmChase" />
+            </>
           ) : null}
         </section>
       ) : null}
       <section className="flex flex-col gap-2">
         <p className="text-sm font-semibold">Neighbour contacted: {job.neighbour}</p>
         {nextNeighbour ? (
+          <>
           <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run("neighbour", { current: job.neighbour }, "Saving")}>
             Confirm {nextNeighbour}
           </JobsButton>
+          <ActionHint id="neighbour" />
+          </>
         ) : null}
       </section>
       {groups.map((group) => {
@@ -654,6 +677,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Mobile" inputMode="tel" className={redBorder(fieldClass, failed === "add")} />
         <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className={redBorder(fieldClass, failed === "add")} />
         <JobsButton type="submit" disabled={Boolean(busy)}>Add</JobsButton>
+        <ActionHint id="addContact" />
         {failed === "add" ? <ErrorBanner message={error} /> : null}
       </form>
       <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
@@ -661,12 +685,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <input type="checkbox" className="h-6 w-6 accent-black" checked={job.vacant} onChange={(event) => void run("vacant", { vacant: event.target.checked, date: pickup }, "Saving")} />
           Vacant, collect keys
         </label>
+        <ActionHint id="vacant" />
         {job.vacant ? (
           <>
             <input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className={dateTimeFieldClass} />
             <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { address: job.address, brand: businessLabel(business), pmFirstName: job.customer.split(" ")[0] ?? "", pickupDate: pickup }, "Sending")}>
               Send key pickup email
             </JobsButton>
+            <ActionHint id="keyEmail" />
             <p className="text-sm">Key email: {job.keyEmailStatus || "none"}</p>
             <label className="flex min-h-14 items-center gap-3 text-base">
               <input type="checkbox" className="h-6 w-6 accent-black" checked={job.keysReturned} onChange={(event) => void run("keys", { returned: event.target.checked }, "Saving")} />
@@ -678,6 +704,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       <Link href={`/jobs/job/${id}/sms?business=${business}`} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
         Text this job
       </Link>
+      <ActionHint id="textJob" />
       {note ? <p className="text-base">{note}</p> : null}
       {failed !== "add" ? <ErrorBanner message={error} /> : null}
       {busy ? <p className="text-base">{busy}</p> : null}

@@ -7,6 +7,7 @@ import { useClientReady } from "@/components/jobs/client-ready";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { SmsPicker } from "@/components/jobs/sms-picker";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner } from "@/components/jobs/ui";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { parseDepartArrival, readDepartArrival, writeDepartArrival } from "@/lib/jobs-app/next-visit";
@@ -166,15 +167,18 @@ export function DepartScreen() {
                 <span className="mt-1 block text-base">{job.address}</span>
                 {pendingId === job.jobId ? <span className="mt-2 block text-sm">Recording departure</span> : null}
               </button>
+              <ActionHint id="depart" />
               {asking ? (
                 <div className="flex flex-col gap-2" role="group" aria-label="Choose one">
                   <p className="text-base">Choose one. Nothing is recorded until you do.</p>
                   <button type="button" disabled={pendingId !== ""} onClick={() => depart(job, "repair")} className="min-h-11 rounded-2xl border border-black px-4 text-left text-base font-semibold disabled:opacity-50">
                     维修 Repair
                   </button>
+                  <ActionHint id="departRepair" />
                   <button type="button" disabled={pendingId !== ""} onClick={() => depart(job, "quote")} className="min-h-11 rounded-2xl border border-black px-4 text-left text-base font-semibold disabled:opacity-50">
                     看现场报价 Inspect & quote
                   </button>
+                  <ActionHint id="departQuote" />
                 </div>
               ) : null}
               {failed ? <FieldReason message={error} /> : null}
