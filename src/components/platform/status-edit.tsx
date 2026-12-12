@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { exactStatus } from "@/lib/job-status/edit";
 import { statusPickerLists } from "@/lib/job-status/common-status";
 import type { BusinessId } from "@/lib/job-status/map";
@@ -85,6 +86,7 @@ export function StatusEditor({
             <button type="button" disabled={pending} onClick={() => void save()} className="min-h-11 rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white disabled:opacity-60">
               {pending ? "Saving…" : "Save status"}
             </button>
+            <ActionHint id="statusSave" />
             <button type="button" disabled={pending} onClick={() => setConfirming(false)} className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800">
               Back
             </button>

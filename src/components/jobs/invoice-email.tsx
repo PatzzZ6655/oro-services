@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import {
   buildInvoiceEmail,
@@ -238,6 +239,7 @@ export function InvoiceEmailReview({
           <>
             <p className="text-base">Send once to {testJob ? invoiceTestRecipient : pmEmail}?</p>
             <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this email</JobsButton>
+            <ActionHint id="invoiceSend" />
             <JobsButton type="button" variant="outline" onClick={() => setConfirm(false)}>Back</JobsButton>
           </>
         ) : null}

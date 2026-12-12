@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { FieldReason, Marked } from "@/components/jobs/field-error";
 import { JobDetailChips } from "@/components/jobs/job-detail-chips";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton } from "@/components/jobs/ui";
 import { introBodyToHtml, introTenantLine, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
@@ -180,9 +181,11 @@ export function IntroEmailForm({
       <JobsButton type="button" onClick={onSend} disabled={busy !== null}>
         {busy === "send" ? "Sending" : "Send"}
       </JobsButton>
+      <ActionHint id="sendIntro" />
       <JobsButton type="button" variant="outline" onClick={onSkip} disabled={busy !== null}>
         {busy === "skip" ? "Skipping" : "Skip"}
       </JobsButton>
+      <ActionHint id="skipIntro" />
     </>
   );
 }

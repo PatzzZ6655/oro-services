@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, realBookingTapMessage, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
 import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
+import { ActionHint } from "@/components/jobs/action-hint";
 import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";
 
 export type PanelVisit = { id: string; date: string; time: string; eventId?: string };
@@ -158,6 +159,7 @@ export function BookingPanel({
           </div>
           <p className="text-lg font-semibold">{bookingSummary(slot)}</p>
           <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
+          <ActionHint id="bookConfirm" />
         </div>
       ) : null}
       {action === "cancel" ? (
@@ -173,6 +175,7 @@ export function BookingPanel({
           ) : null}
           <p className="text-lg font-semibold">Cancel: {scheduleLine(visits.find((visit) => visit.id === visitId) ?? visits[0] ?? { date: "", time: "" }) || "this booking"}</p>
           <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
+          <ActionHint id="bookCancel" />
         </div>
       ) : null}
       {message ? <p className="mt-3 text-base">{message}</p> : null}
