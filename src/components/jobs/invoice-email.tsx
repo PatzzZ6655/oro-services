@@ -7,11 +7,13 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import {
   buildInvoiceEmail,
+  invoiceBodyHtml,
   invoiceGalleryLine,
   invoiceGalleryMissing,
   invoiceMailDate,
   invoiceMailDefaults,
   invoiceSentLabel,
+  invoiceShowsCompleteToggle,
   invoiceTestRecipient,
   type InvoiceMailTicks,
   type InvoiceMailVariant,
@@ -27,6 +29,7 @@ export function InvoiceEmailReview({
   invoiceNumber,
   pdfUrl,
   greetingName,
+  invoiceType = "general",
   pmEmail = "",
   pmName = "",
   alreadySent = false,
@@ -43,6 +46,7 @@ export function InvoiceEmailReview({
   invoiceNumber: string;
   pdfUrl: string;
   greetingName: string;
+  invoiceType?: string;
   pmEmail?: string;
   pmName?: string;
   alreadySent?: boolean;
@@ -51,8 +55,9 @@ export function InvoiceEmailReview({
   onBack: () => void;
   onSent?: () => void;
 }) {
-  const [variant, setVariant] = useState<InvoiceMailVariant>("complete");
-  const [ticks, setTicks] = useState<InvoiceMailTicks>(() => invoiceMailDefaults("complete"));
+  const showToggle = invoiceShowsCompleteToggle(invoiceType);
+  const [variant, setVariant] = useState<InvoiceMailVariant>(showToggle ? "complete" : "non-complete");
+  const [ticks, setTicks] = useState<InvoiceMailTicks>(() => invoiceMailDefaults(showToggle ? "complete" : "non-complete"));
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -68,7 +73,8 @@ export function InvoiceEmailReview({
     address,
     date,
     ticks,
-  }), [address, business, date, greetingName, ticks, variant]);
+    type: invoiceType,
+  }), [address, business, date, greetingName, invoiceType, ticks, variant]);
 
   useEffect(() => {
     let cancel = false;
@@ -150,6 +156,7 @@ export function InvoiceEmailReview({
         greetingName,
         date,
         ticks,
+        type: invoiceType,
         dryRun: true,
       });
       setDryNote(result.message);
@@ -177,6 +184,7 @@ export function InvoiceEmailReview({
         greetingName,
         date,
         ticks,
+        type: invoiceType,
         confirm: true,
       });
       setSent(result.message);
@@ -204,10 +212,10 @@ export function InvoiceEmailReview({
       <div className="flex flex-col gap-4">
         <p className="text-base">To: {testJob ? invoiceTestRecipient : pmEmail || "No property manager email"}</p>
         <p className="text-base">Subject: {preview.subject}</p>
-        <div className="flex gap-2">
+        {showToggle ? <div className="flex gap-2">
           <JobsButton type="button" variant={variant === "complete" ? "solid" : "outline"} onClick={() => choose("complete")}>Complete</JobsButton>
           <JobsButton type="button" variant={variant === "non-complete" ? "solid" : "outline"} onClick={() => choose("non-complete")}>Non-complete</JobsButton>
-        </div>
+        </div> : null}
         {modules.map((item) => (
           <div key={item.key} className="flex flex-col gap-2">
             <label className="flex min-h-14 items-center gap-3 text-base">
@@ -227,7 +235,7 @@ export function InvoiceEmailReview({
         <label className="flex flex-col gap-2 text-base">
           Email
           <textarea readOnly value={preview.text} rows={16} className={`${fieldClass} py-3`} />
-          <EmailHtmlPreview text={preview.text} company={business} />
+          <EmailHtmlPreview text={preview.text} company={business} html={invoiceBodyHtml(preview.text, business)} />
         </label>
         {error ? <p className="text-base">{error}</p> : null}
         {alreadySent ? <p className="text-base">Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}

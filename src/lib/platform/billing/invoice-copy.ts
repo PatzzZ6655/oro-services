@@ -137,8 +137,10 @@ export function quotedExGst(amount: string): string {
   return match?.[1] ?? "";
 }
 
-/** Uses a free TEST_INV_S number. A number already on the job is left as it is. */
-export function nextInvoiceNumber(requested: string, taken: readonly string[], allocated = ""): string {
+/** Uses a free TEST_INV_S number. An unsent draft number is kept even when it is already on the job. */
+export function nextInvoiceNumber(requested: string, taken: readonly string[], allocated = "", reuse = ""): string {
+  const kept = reuse.trim();
+  if (/^TEST_INV_S\d+$/.test(kept)) return kept;
   const used = new Set(taken.map((number) => number.trim()).filter(Boolean));
   const asked = requested.trim();
   if (/^TEST_INV_S\d+$/.test(asked) && !used.has(asked)) return asked;

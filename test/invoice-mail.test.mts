@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildInvoiceEmail, invoiceEmailDraft, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { buildInvoiceEmail, invoiceBodyHtml, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceShowsCompleteToggle, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { listJobInvoices } from "@/lib/platform/billing/invoice-doc";
 import { deliverInvoiceEmail } from "@/lib/platform/billing/invoice-send";
 import { latestVisitPhoto, visitPhotoUrl } from "@/lib/jobs-app/visit-photos";
@@ -26,15 +26,18 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   assert.match(plain.text, /Please find attached our tax invoice for the above-mentioned works\./);
   assert.match(plain.text, /All requested works have been completed\./);
   assert.match(plain.text, /Should you require any further information or if you feel anything needs amendment/);
-  assert.match(plain.text, /Kind regards,\nPatrick Z/);
+  assert.match(plain.text, /Kind regards,\n\n\n\nPatrick Z/);
+  assert.match(invoiceBodyHtml(plain.text, "emoro"), /Kind regards,<br><br><br><br>Patrick Z/);
   assert.match(plain.text, /Emoro Building Pty Ltd\nPhone: 0489 181 188/);
   assert.equal(plain.text.includes("Additional minor items"), false);
   assert.equal(plain.text.includes("Site photos"), false);
   assert.equal(plain.text.includes("photo gallery"), false);
   assert.equal(plain.text.includes("This is the latest version"), false);
-  assert.equal(invoiceEmailDraft("deposit"), "shared");
-  assert.equal(invoiceEmailDraft("stage1"), "shared");
-  assert.equal(invoiceEmailDraft("final"), "shared");
+  assert.equal(invoiceShowsCompleteToggle("deposit"), false);
+  assert.equal(invoiceShowsCompleteToggle("stage1"), false);
+  assert.equal(invoiceShowsCompleteToggle("final"), true);
+  assert.equal(invoiceShowsCompleteToggle("stage2"), true);
+  assert.equal(invoiceShowsCompleteToggle("general"), true);
   ticks.additional.on = true;
   ticks.photos.on = true;
   const withModules = buildInvoiceEmail({ ...plain && {
@@ -58,6 +61,43 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   assert.match(open.text, /not all requested works were able to be completed/);
   assert.match(open.text, /We will contact you\/tenant shortly/);
   assert.match(open.subject, /_Emporo Plumbing$/);
+  const deposit = buildInvoiceEmail({
+    company: "emoro",
+    variant: "complete",
+    type: "deposit",
+    greetingName: "Jean Tenant",
+    address: "TEST 1 Test Street, Testville",
+    date: "07/12/2026",
+    ticks: invoiceMailDefaults("non-complete"),
+  });
+  assert.match(deposit.subject, /^Progress Invoice for Job /);
+  assert.match(deposit.text, /initial deposit tax invoice/);
+  assert.equal(deposit.text.includes("completed"), false);
+  assert.equal(deposit.text.includes("All requested works"), false);
+  const stage = buildInvoiceEmail({
+    company: "emoro",
+    variant: "complete",
+    type: "stage1",
+    greetingName: "Jean",
+    address: "TEST 1 Test Street, Testville",
+    date: "07/12/2026",
+    ticks: invoiceMailDefaults("non-complete"),
+  });
+  assert.match(stage.subject, /^Stage 1 Tax Invoice for Job /);
+  assert.match(stage.text, /works for this stage/);
+  assert.match(stage.text, /Remaining works will follow/);
+  assert.equal(stage.text.includes("All requested works have been completed"), false);
+  const finalMail = buildInvoiceEmail({
+    company: "emoro",
+    variant: "complete",
+    type: "final",
+    greetingName: "Jean",
+    address: "TEST 1 Test Street, Testville",
+    date: "07/12/2026",
+    ticks: invoiceMailDefaults("complete"),
+  });
+  assert.match(finalMail.text, /All requested works have been completed/);
+  assert.match(finalMail.subject, /^Tax Invoice for Job /);
   assert.match(invoiceSignature("emporo"), /Emporo Plumbing Pty Ltd/);
   assert.equal(open.text.includes("The following items have been completed"), false);
 });

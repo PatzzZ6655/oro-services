@@ -573,6 +573,7 @@ export function InvoiceWizard({
         invoiceNumber={form.invoiceNumber}
         pdfUrl={form.pdfUrl}
         greetingName={clientName}
+        invoiceType={form.invoiceType}
         prefill={{ completed, additional: form.tasks.find((task) => task.label.trim().toLowerCase() === "additional work")?.text ?? "" }}
         onSent={onEmailed}
         onBack={() => setEmailOpen(false)}

@@ -1,3 +1,4 @@
+import { emailBodyHtml, type MailCompany } from "@/lib/email-signature";
 import { companySignOff, quoteTestRecipient, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
 export const invoiceTestRecipient = quoteTestRecipient;
@@ -26,16 +27,16 @@ export function invoiceMailDate(iso: string, now = new Date()): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
 }
 
-/** Pat's drafts are Complete and Non-complete only. Deposit, Stage, and Final use that same email. */
-export function invoiceEmailDraft(type: string): "shared" {
-  if (type === "general" || type === "deposit" || type === "stage1" || type === "stage2" || type === "final") return "shared";
-  return "shared";
+/** Deposit and Stage 1 have their own text. Stage 2, Final, and General keep the Complete toggle. */
+export function invoiceShowsCompleteToggle(type: string): boolean {
+  return type !== "deposit" && type !== "stage1";
 }
 
-export function invoiceMailSubject(input: { address: string; date: string; company: string }): string {
+export function invoiceMailSubject(input: { address: string; date: string; company: string; type?: string }): string {
   const address = input.address.replace(/\s+/g, " ").trim() || "the property";
   const company = input.company.replace(/\s+/g, " ").trim() || "Emoro Building";
-  return `Tax Invoice for Job ${address}_${input.date}_${company}`;
+  const prefix = input.type === "deposit" ? "Progress Invoice" : input.type === "stage1" ? "Stage 1 Tax Invoice" : "Tax Invoice";
+  return `${prefix} for Job ${address}_${input.date}_${company}`;
 }
 
 export function invoiceMailDefaults(variant: InvoiceMailVariant): InvoiceMailTicks {
@@ -61,6 +62,35 @@ function line(ticks: InvoiceMailTicks, key: InvoiceMailModule): string {
   return ticks[key].text.replace(/[ \t]+\n/g, "\n").trim();
 }
 
+const depositBody = [
+  "I hope this email finds you well.",
+  "",
+  "Please find attached the initial deposit tax invoice to confirm the booking and secure our team's schedule. We would really appreciate it if you could kindly arrange the payment when convenient.",
+  "",
+  "Once payment is processed, our team will officially kick off the project. If you have any questions at all about the invoice or the upcoming schedule, please don't hesitate to reach out.",
+  "",
+  "Thank you so much for your support and cooperation!",
+].join("\n");
+
+const stageBody = [
+  "Please find attached our tax invoice for the works on this stage.",
+  "",
+  "The works for this stage have been carried out. Remaining works will follow.",
+].join("\n");
+
+function signed(company: QuoteCompany, parts: string[]): string {
+  return [
+    ...parts,
+    "Kind regards,",
+    "",
+    "",
+    "",
+    "Patrick Z",
+    "",
+    invoiceSignature(company),
+  ].join("\n");
+}
+
 /** The review text. Unticked modules are left out. Nothing is sent. */
 export function buildInvoiceEmail(input: {
   company: QuoteCompany;
@@ -69,10 +99,38 @@ export function buildInvoiceEmail(input: {
   address: string;
   date: string;
   ticks: InvoiceMailTicks;
+  type?: string;
 }): { subject: string; text: string; to: string } {
   const name = invoiceFirstName(input.greetingName);
-  const subject = invoiceMailSubject({ address: input.address, date: input.date, company: companySignOff(input.company) });
-  const attached = "Please find attached our tax invoice for the above-mentioned works.";
+  const type = input.type || "general";
+  const subject = invoiceMailSubject({ address: input.address, date: input.date, company: companySignOff(input.company), type });
+  const optional = (input.variant === "non-complete"
+    ? [line(input.ticks, "completed"), line(input.ticks, "outstanding"), line(input.ticks, "additional"), line(input.ticks, "photos"), line(input.ticks, "issues"), line(input.ticks, "custom"), line(input.ticks, "gallery")]
+    : [line(input.ticks, "additional"), line(input.ticks, "photos"), line(input.ticks, "issues"), line(input.ticks, "completed"), line(input.ticks, "outstanding"), line(input.ticks, "custom"), line(input.ticks, "gallery")])
+    .filter(Boolean);
+  const extras = optional.flatMap((part) => [part, ""]);
+  if (type === "deposit") {
+    return {
+      subject,
+      to: invoiceTestRecipient,
+      text: signed(input.company, [`Dear ${name},`, "", depositBody, "", ...extras]),
+    };
+  }
+  if (type === "stage1") {
+    return {
+      subject,
+      to: invoiceTestRecipient,
+      text: signed(input.company, [
+        `Dear ${name},`,
+        "",
+        stageBody,
+        "",
+        ...extras,
+        "Should you require any further information, please do not hesitate to contact us.",
+        "",
+      ]),
+    };
+  }
   const status = input.variant === "complete"
     ? "All requested works have been completed."
     : "Please note that not all requested works were able to be completed during this visit.";
@@ -82,25 +140,33 @@ export function buildInvoiceEmail(input: {
   const closing = input.variant === "complete"
     ? "Should you require any further information or if you feel anything needs amendment, please do not hesitate to contact us."
     : "Should you require any further information, please do not hesitate to contact us.";
-  const optional = input.variant === "non-complete"
+  const open = input.variant === "non-complete"
     ? [line(input.ticks, "completed"), line(input.ticks, "outstanding"), returning, line(input.ticks, "additional"), line(input.ticks, "photos"), line(input.ticks, "issues"), line(input.ticks, "custom"), line(input.ticks, "gallery")]
-    : [line(input.ticks, "additional"), line(input.ticks, "photos"), line(input.ticks, "issues"), line(input.ticks, "completed"), line(input.ticks, "outstanding"), line(input.ticks, "custom"), line(input.ticks, "gallery")];
-  const text = [
-    `Dear ${name},`,
-    "",
-    attached,
-    "",
-    status,
-    "",
-    ...optional.filter(Boolean).flatMap((part) => [part, ""]),
-    closing,
-    "",
-    "Kind regards,",
-    "Patrick Z",
-    "",
-    invoiceSignature(input.company),
-  ].join("\n");
-  return { subject, text, to: invoiceTestRecipient };
+    : optional;
+  return {
+    subject,
+    to: invoiceTestRecipient,
+    text: signed(input.company, [
+      `Dear ${name},`,
+      "",
+      "Please find attached our tax invoice for the above-mentioned works.",
+      "",
+      status,
+      "",
+      ...open.filter(Boolean).flatMap((part) => [part, ""]),
+      closing,
+      "",
+    ]),
+  };
+}
+
+/** Plain text keeps three blank lines. HTML keeps the same gap, which the shared mail HTML would collapse. */
+export function invoiceBodyHtml(plain: string, company: MailCompany): string {
+  const html = emailBodyHtml(plain, company);
+  return html.replace(
+    `<p style="margin:0 0 16px">Kind regards,</p><p style="margin:0 0 16px">Patrick Z</p>`,
+    `<p style="margin:0 0 16px">Kind regards,<br><br><br><br>Patrick Z</p>`,
+  );
 }
 
 export const invoiceGalleryLead = "You can access the full photo gallery via this link:";
