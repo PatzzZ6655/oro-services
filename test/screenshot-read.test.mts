@@ -8,7 +8,9 @@ import {
   nativeScreenshotReadEnabled,
   parseGeminiWorkOrder,
   readScreenshotsNative,
+  screenshotFallbackModel,
   screenshotGeminiUrl,
+  screenshotModel,
   screenshotPrompt,
   screenshotSchema,
   type GeminiWorkOrder,
@@ -137,8 +139,55 @@ test("a native read calls Gemini and never Make, and a failure keeps the typed f
   }) as typeof fetch, env);
   assert.equal(called, false);
   assert.equal(skipped.body.ok && skipped.body.businessGuess, "unclear");
-  const failed = await readScreenshotsNative(form, (async () => new Response("no", { status: 500 })) as typeof fetch, env);
+  const failed = await readScreenshotsNative(form, (async () => new Response("no", { status: 500 })) as typeof fetch, env, 0);
   assert.equal(failed.status, 502);
   assert.equal(failed.body.ok, false);
   if (!failed.body.ok) assert.equal(failed.body.message, screenshotReadFallback);
+});
+
+test("a failed screenshot read retries once, then one other listed Flash model", async () => {
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const original = console.error;
+  const info = console.info;
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  console.info = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  const fetchImpl = (async (url: RequestInfo | URL) => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("/models?") || target.endsWith("/models")) {
+      return Response.json({
+        models: [{ name: `models/${screenshotFallbackModel}`, supportedGenerationMethods: ["generateContent"] }],
+      });
+    }
+    if (target.includes(screenshotModel) && calls.filter((item) => item.includes(screenshotModel)).length < 2) {
+      return Response.json({ error: { status: "UNAVAILABLE", message: "busy" } }, { status: 503 });
+    }
+    if (target.includes(screenshotModel)) {
+      return Response.json({ candidates: [{ content: { parts: [{ text: "not-json" }] } }] });
+    }
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: gemini({ property_address: "2 Fallback St", job_description: "Door", business_guess: "emoro" }) }] } }],
+    });
+  }) as typeof fetch;
+  try {
+    const form = new FormData();
+    form.append("images", shot());
+    const result = await readScreenshotsNative(form, fetchImpl, env, 0);
+    assert.equal(result.status, 200);
+    if (result.body.ok) assert.equal(result.body.description, "Door");
+    assert.equal(calls.filter((url) => url.includes(`${screenshotModel}:generateContent`)).length, 2);
+    assert.equal(calls.filter((url) => url.includes(`${screenshotFallbackModel}:generateContent`)).length, 1);
+    assert.equal(logs.some((line) => line.includes(`model=${screenshotModel}`) && line.includes("http=503") && line.includes("gemini=UNAVAILABLE") && line.includes("busy")), true);
+    assert.equal(logs.some((line) => line.includes("unparseable JSON")), true);
+    assert.equal(logs.some((line) => line.includes(`screenshot read succeeded model=${screenshotFallbackModel}`)), true);
+    assert.equal(logs.some((line) => line.includes("test-gemini-key") || line.includes("order.png")), false);
+  } finally {
+    console.error = original;
+    console.info = info;
+  }
 });

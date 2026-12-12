@@ -20,6 +20,8 @@ export type JobStepFacts = {
   smsOpenedAt?: string;
   scheduled?: string;
   departedAt?: string;
+  /** Departed At on today's visit, or on the latest visit when none is today. */
+  visitDepartedAt?: string;
   completedAt?: string;
   completionEmailed?: boolean;
   completionAt?: string;
@@ -53,6 +55,7 @@ export type JobChecklistItem = {
   label: string;
   state: "done" | "next" | "later";
   when: string;
+  href: string;
 };
 
 export type JobNextAction = {
@@ -84,7 +87,7 @@ function booked(facts: JobStepFacts): boolean {
   if (text(facts.scheduled)) return true;
   const status = text(facts.status);
   if (status === "Scheduled" || status.endsWith("(Scheduled)")) return true;
-  return departed(facts);
+  return onTheTools(status) || left(facts) || Boolean(text(facts.visitDepartedAt));
 }
 
 function contactMoved(status: string): boolean {
@@ -116,9 +119,10 @@ function onTheTools(status: string): boolean {
   return /^in progress/i.test(status) && !/contacting|time confirming|scheduled/i.test(status);
 }
 
+/** A hand-set In Progress status is not a departure. The visit Departed At is. */
 function departed(facts: JobStepFacts): boolean {
-  if (text(facts.departedAt)) return true;
-  return onTheTools(text(facts.status)) || left(facts);
+  if (text(facts.visitDepartedAt)) return true;
+  return left(facts);
 }
 
 function left(facts: JobStepFacts): boolean {
@@ -191,8 +195,8 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
     steps.push({
       id: "depart",
       label: "Depart",
-      done: departed(facts) || left(facts),
-      when: text(facts.departedAt),
+      done: departed(facts),
+      when: text(facts.visitDepartedAt) || text(facts.departedAt),
       href: links.depart,
       button: "Depart",
     });
@@ -240,6 +244,7 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
       label: step.label,
       state: step.done ? "done" : step.id === pending?.id ? "next" : "later",
       when: step.done ? step.when : "",
+      href: step.href,
     })),
   };
 }

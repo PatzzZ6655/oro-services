@@ -823,6 +823,7 @@ function stepFacts(job: JobRecord, extra: {
     emailMsgId: job.emailMsgId,
     scheduled: job.scheduled,
     departedAt: job.departedAt,
+    visitDepartedAt: job.visitDepartedAt,
     completedAt: job.completedAt,
     completionEmailed: job.completionEmailed,
     smsOpenedAt: job.firstBookingAt,
