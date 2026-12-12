@@ -2,6 +2,7 @@ import { exactStatus } from "@/lib/job-status/edit";
 import { mapStatus, type BusinessId, type MainStatus } from "@/lib/job-status/map";
 import { bookingSummary, type BookSlot } from "@/lib/job-status/book-slot";
 import { planVisitMail, visitLabel, type JobVisit } from "@/lib/platform/jobs/visits";
+import { cleanVisitFor, neighbourScheduleEmail, type VisitFor } from "@/lib/job-status/visit-for";
 
 export type BookingAction = "book" | "change" | "add" | "cancel";
 
@@ -184,7 +185,30 @@ export function bookingMail(input: {
   before: readonly JobVisit[];
   next: readonly JobVisit[];
   brand: string;
+  audience?: VisitFor;
+  neighbourEmail?: string;
+  mentionTenant?: boolean;
 }): { to: string; cc: string; subject: string; body: string; send: boolean } | null {
+  const audience = cleanVisitFor(input.audience);
+  if (audience === "none") return { to: "", cc: "", subject: "", body: "", send: false };
+  if (audience === "neighbour") {
+    const to = (input.neighbourEmail ?? "").trim();
+    const cancelled = input.action === "cancel";
+    return {
+      to,
+      cc: "",
+      subject: cancelled ? `Visit cancelled – ${input.address}` : `Visit booked at ${input.address} – ${input.brand}`,
+      body: neighbourScheduleEmail({
+        address: input.address,
+        when: visitWhen(input.slot),
+        tenantName: input.greeting,
+        mention: input.mentionTenant === true,
+        brand: input.brand,
+        cancelled,
+      }),
+      send: to.includes("@"),
+    };
+  }
   if (input.action === "cancel") {
     const body = cancelVisitEmail({ name: input.greeting, when: visitWhen(input.slot), brand: input.brand });
     return { to: input.tenantEmail.trim(), cc: "", subject: `Visit cancelled – ${input.address}`, body, send: input.notify && input.tenantEmail.includes("@") };

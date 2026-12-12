@@ -15,6 +15,7 @@ import { placeholderKind } from "@/lib/platform/fields";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { advanceChase, applyBooking, applyReply, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
+import { cleanVisitFor, loadStoredVisits } from "@/lib/job-status/visit-for";
 import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
 import { orderScheduleJobs, scheduleHref, type BookingAction, type ScheduleJob } from "@/lib/job-status/booking-plan";
 import { readChasePageToken } from "@/lib/job-status/chase";
@@ -100,6 +101,9 @@ export async function POST(request: Request): Promise<Response> {
     time: text(body?.time),
     visitId: text(body?.visitId),
     notify: body?.notify === true,
+    visitFor: cleanVisitFor(body?.visitFor),
+    neighbourEmail: text(body?.neighbourEmail),
+    mentionTenant: body?.mentionTenant === true,
     phone: text(body?.phone),
     currentStatus: text(body?.currentStatus),
     address: text(body?.address),
@@ -223,19 +227,15 @@ function visitsFromScheduled(scheduled: string): { id: string; date: string; tim
 }
 
 async function platformVisits(query: Query, jobId: string, scheduled: string) {
-  try {
-    const rows = await query<{ id: string; visit_date: string | null; visit_time: string | null; event_id: string | null }>(
-      `SELECT id, visit_date, visit_time, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
-      [jobId],
-    );
-    const visits = rows.filter((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.visit_date ?? "")).map((row) => ({
-      id: row.id,
-      date: row.visit_date ?? "",
-      time: row.visit_time ?? "",
-      eventId: row.event_id ?? "",
-    }));
-    return visits.length > 0 ? visits : visitsFromScheduled(scheduled);
-  } catch {
-    return visitsFromScheduled(scheduled);
-  }
+  const loaded = await loadStoredVisits(query, jobId);
+  const visits = loaded.visits.map((visit) => ({
+    id: visit.id,
+    date: visit.date,
+    time: visit.time,
+    eventId: visit.eventId,
+    audience: visit.audience,
+    neighbourEmail: visit.neighbourEmail,
+    mentionTenant: visit.mentionTenant,
+  }));
+  return visits.length > 0 ? visits : visitsFromScheduled(scheduled);
 }
