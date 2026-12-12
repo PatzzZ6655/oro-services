@@ -6,6 +6,8 @@ import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record";
 import { createJobContact, loadJob, patchJob, sendKeyPickup, sendNeighbourEmail, updateJobContact } from "@/lib/jobs-app/job-record";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
+import { loadJobStepMarks, recordStepSkip } from "@/lib/platform/jobs/step-marks";
+import type { SkippableStep } from "@/lib/jobs-app/step-skip";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 
@@ -34,7 +36,22 @@ export async function POST(request: Request) {
     const phone = loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
     const details = await loadIntroDetails(jobId);
     const visitDepartedAt = await loadVisitDepartedAt(business, loaded.job.jobId);
-    return jobsJson({ ok: true, job: { ...loaded.job, visitDepartedAt }, bookingAllowed: bookingConfirmAllowed(phone).allowed, quoteFirst: details.time === "quote" });
+    const marks = await loadJobStepMarks([loaded.job.jobId]);
+    const mark = marks.get(loaded.job.jobId.replace(/-/g, ""));
+    return jobsJson({
+      ok: true,
+      job: { ...loaded.job, visitDepartedAt, ...mark },
+      bookingAllowed: bookingConfirmAllowed(phone).allowed,
+      quoteFirst: details.time === "quote",
+    });
+  }
+
+  if (action === "skipStep") {
+    const step = body?.step === "intro" || body?.step === "sms" || body?.step === "book" ? body.step as SkippableStep : "";
+    if (!step) return jobsJson({ ok: false, message: "Choose a step." }, 400);
+    const saved = await recordStepSkip({ business, jobId, step });
+    if (!saved.ok) return jobsJson({ ok: false, message: saved.message, sends: false }, 502);
+    return jobsJson({ ok: true, at: saved.at, status: saved.status, sends: false });
   }
 
   if (action === "firstBookingSent") {

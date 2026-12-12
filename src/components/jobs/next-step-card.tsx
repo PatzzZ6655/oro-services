@@ -17,13 +17,14 @@ function whenLabel(value: string): string {
   }).format(date);
 }
 
-export function NextStepCard({ view, jobId = "", business, onSent }: { view: JobNextView; jobId?: string; business?: Business; onSent?: () => void }) {
+export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { view: JobNextView; jobId?: string; business?: Business; onSent?: () => void; onSkip?: (step: "intro" | "sms" | "book") => void }) {
   if (view.items.length === 0 && !view.action) return null;
   const sms = view.items.find((item) => item.id === "sms" && item.state === "next");
 
   return (
     <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
       <p className="text-sm">Next step</p>
+      {view.stage ? <p className="text-base font-semibold">{view.stage}</p> : null}
       {view.action ? <JobsLink href={view.action.href}>{view.action.label}</JobsLink> : <p className="text-base">Nothing further to do here.</p>}
       <ul className="flex flex-col gap-2">
         {view.items.map((item) => {
@@ -39,6 +40,9 @@ export function NextStepCard({ view, jobId = "", business, onSent }: { view: Job
               ) : (
                 <span className={chipClass}>{chipText}</span>
               )}
+              {item.skippable && onSkip && (item.id === "intro" || item.id === "sms" || item.id === "book") ? (
+                <button type="button" className="min-h-11 px-2 text-sm font-semibold underline" onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
+              ) : null}
               {item.id === "sms" && sms && jobId && business ? (
                 <MessageSentButton language="en" business={business} jobId={jobId} onSent={onSent} />
               ) : null}

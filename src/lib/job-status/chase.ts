@@ -25,7 +25,11 @@ export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?
 
 const stageChaseStatuses = ["Quoting (Contacting Tenant)", "In Progress (Contacting Tenant)", "Aftercare (Contacting Tenant)"];
 
-/** Numbered chase inside 联系租客. Quoting, In Progress, and Aftercare stay on their own contacting option. */
+/**
+ * Direct jobs move Contacting Tenant 1, then 2, then 3 Cc PM.
+ * Contacting Tenant 0 is only "created, not contacted".
+ * A quote, in-progress, or aftercare contacting label stays put while the step number advances.
+ */
 export function chaseNextStatus(step: ChaseStep, current = ""): string {
   if (stageChaseStatuses.includes(current.trim())) return current.trim();
   if (step === 1) return contactingTenantStatusOrder[1];

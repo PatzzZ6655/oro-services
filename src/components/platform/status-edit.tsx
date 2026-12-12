@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { exactStatus, mainChoices, subChoices } from "@/lib/job-status/edit";
-import { mapStatus, type BusinessId, type MainStatus } from "@/lib/job-status/map";
+import { exactStatus } from "@/lib/job-status/edit";
+import { statusPickerLists } from "@/lib/job-status/common-status";
+import type { BusinessId } from "@/lib/job-status/map";
 
 export function StatusEditor({
   jobId,
@@ -17,30 +18,17 @@ export function StatusEditor({
   phone: string;
   onSaved: (label: string) => void;
 }) {
-  const mapped = mapStatus(status);
-  const mains = mainChoices(business);
-  const [main, setMain] = useState<MainStatus | "">(mapped?.main ?? "");
+  const lists = statusPickerLists(business);
   const [sub, setSub] = useState(exactStatus(business, status) ?? "");
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
-  const subs = main ? subChoices(business, main) : [];
   const chosen = exactStatus(business, sub);
 
   useEffect(() => {
-    const next = mapStatus(status);
-    setMain(next?.main ?? "");
     setSub(exactStatus(business, status) ?? "");
     setConfirming(false);
   }, [status, business]);
-
-  function chooseMain(next: string) {
-    const value = mains.find((item) => item.main === next)?.main ?? "";
-    setMain(value);
-    setConfirming(false);
-    setMessage("");
-    if (!value || !subChoices(business, value).includes(sub)) setSub("");
-  }
 
   async function save() {
     if (!chosen) return;
@@ -73,19 +61,19 @@ export function StatusEditor({
     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
       <p className="text-xs font-semibold text-slate-500">Change status</p>
       <label className="block text-sm font-medium text-slate-700">
-        Main status
-        <select value={main} onChange={(event) => chooseMain(event.target.value)} className="mt-1 min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
+        Status
+        <select value={lists.common.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setConfirming(false); setMessage(""); }} className="mt-1 min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
           <option value="">Choose</option>
-          {mains.map((item) => (
-            <option key={item.main} value={item.main}>{item.label}</option>
+          {lists.common.map((label) => (
+            <option key={label} value={label}>{label}</option>
           ))}
         </select>
       </label>
       <label className="block text-sm font-medium text-slate-700">
-        Status
-        <select value={sub} onChange={(event) => { setSub(event.target.value); setConfirming(false); setMessage(""); }} disabled={!main} className="mt-1 min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
-          <option value="">Choose</option>
-          {subs.map((label) => (
+        More
+        <select value={lists.more.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setConfirming(false); setMessage(""); }} className="mt-1 min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
+          <option value="">More</option>
+          {lists.more.map((label) => (
             <option key={label} value={label}>{label}</option>
           ))}
         </select>

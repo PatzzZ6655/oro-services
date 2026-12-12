@@ -82,6 +82,7 @@ export function HomeScreen() {
               <Link href={item.href} className="block rounded-2xl border border-black px-4 py-3">
                 <span className="block text-base font-semibold">{item.address}</span>
                 <span className="block text-sm">{item.tenant || "No tenant"}</span>
+                <span className="mt-1 block text-sm">{item.stage}</span>
                 <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
               </Link>
             </li>

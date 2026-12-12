@@ -2,6 +2,8 @@ import { revalidateTag } from "next/cache";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { firstBookingNotionProperties } from "@/lib/jobs-app/first-booking-sent";
+import { quoteFirstChosen } from "@/lib/jobs-app/job-details";
+import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { loadJob, patchJob } from "@/lib/jobs-app/job-record";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { saveChase } from "@/lib/job-status/chase-store";
@@ -27,10 +29,12 @@ export async function recordFirstBookingSent(input: {
   const loaded = await loadJob(input.business, input.jobId);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   const now = input.now ?? new Date().toISOString();
+  const details = await loadIntroDetails(input.jobId);
   const plan = firstBookingNotionProperties({
     currentStatus: loaded.job.status,
     existingAt: loaded.job.firstBookingAt ?? "",
     now,
+    quoteFirst: quoteFirstChosen(details),
   });
   if (Object.keys(plan.properties).length > 0) {
     const wrote = await patchJob(input.jobId, plan.properties);
@@ -38,11 +42,13 @@ export async function recordFirstBookingSent(input: {
   }
   const phone = input.phone?.trim() || loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone || "";
   const name = input.name?.trim() || loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.name)?.name || "";
+  const first = !(loaded.job.firstBookingAt ?? "").trim();
   await saveFirstBookingCopy({
     jobId: input.jobId,
     at: plan.at,
     status: plan.status,
     changed: plan.status !== loaded.job.status.trim(),
+    remember: first,
     phone,
     name,
     address: loaded.job.address,
@@ -61,6 +67,7 @@ async function saveFirstBookingCopy(input: {
   at: string;
   status: string;
   changed: boolean;
+  remember: boolean;
   phone: string;
   name: string;
   address: string;
@@ -81,9 +88,9 @@ async function saveFirstBookingCopy(input: {
        WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
       [input.jobId, input.at, input.status],
     );
-    await rememberChase(opened.query, input);
-    return;
   }
+  if (input.remember) await rememberChase(opened.query, input);
+  if (input.changed) return;
   await opened.query(
     `UPDATE platform.jobs
      SET first_booking_sms_at = COALESCE(first_booking_sms_at, $2::timestamptz)

@@ -6,6 +6,7 @@ import { Key, X } from "lucide-react";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { JobShadowEdit } from "@/components/platform/job-edit";
 import { StatusEditor } from "@/components/platform/status-edit";
+import { stageLine } from "@/lib/job-status/stage";
 import { followUpStatus } from "@/lib/platform-jobs/follow-up";
 import { hiddenName, hiddenPhone, savedPanelFields, type JobFields } from "@/lib/platform/jobs/edit";
 import {
@@ -325,7 +326,7 @@ function JobRow({ job, today, open, statusEdit, onOpen }: { job: SampleJob; toda
             <StatusPill scan={job.scan} />
             {job.needsFollowUp ? <FollowBadge /> : null}
           </span>
-          <span className="mt-1 block text-[11px] leading-4 text-slate-500">{job.notionStatus}</span>
+          <span className="mt-1 block text-[11px] leading-4 text-slate-500">{stageLine(job.notionStatus)}</span>
           {statusEdit ? <span className="mt-1 block text-[11px] font-semibold text-brand-navy underline">Change status</span> : null}
         </button>
       </td>
@@ -389,7 +390,7 @@ function JobCard({ job, today, open, statusEdit, onOpen }: { job: SampleJob; tod
             </dd>
           </div>
         </dl>
-        <p className="text-xs text-slate-500">{job.notionStatus}{statusEdit ? " · Change status" : ""}</p>
+        <p className="text-xs text-slate-500">{stageLine(job.notionStatus)}{statusEdit ? " · Change status" : ""}</p>
         <button
           type="button"
           id={`details-card-${job.id}`}

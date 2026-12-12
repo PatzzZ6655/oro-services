@@ -25,6 +25,10 @@ export type NoteJob = {
   departedAt?: string;
   completedAt?: string;
   completionEmailed?: boolean;
+  introSkippedAt?: string;
+  smsSkippedAt?: string;
+  bookSkippedAt?: string;
+  chaseStep?: number;
 };
 
 export { contactingTenantStatusOrder };
