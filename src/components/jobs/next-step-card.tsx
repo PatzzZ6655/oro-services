@@ -32,7 +32,7 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
           const on = item.state === "done" || item.state === "next";
           const chipClass = `inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm ${on ? "bg-black text-white" : "bg-white text-black"}`;
           const chipText = `${item.state === "done" ? "✓ " : ""}${item.label}${when ? ` · ${when}` : ""}`;
-          const departLink = item.id === "depart" && item.href;
+          const departLink = (item.id === "depart" || item.id === "keys" || item.id === "neighbour") && item.href;
           return (
             <li key={item.id} className="flex flex-wrap items-center gap-2">
               {departLink ? (

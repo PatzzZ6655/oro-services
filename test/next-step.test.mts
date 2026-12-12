@@ -118,7 +118,8 @@ test("depart ticks today's visit, or the latest visit when none is today", () =>
     { number: 3, departedAt: "2026-12-01T02:00:00.000Z", on: "" },
   ], now), "2026-12-01T02:00:00.000Z");
   const card = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
-  assert.match(card, /item\.id === "depart" && item\.href/);
+  assert.match(card, /item\.id === "depart"/);
+  assert.match(card, /<a href=\{item\.href\}/);
   const form = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
   assert.equal(form.includes(clearNewJobLabel()), false);
   assert.match(form, /clearNewJobLabel\(\)/);

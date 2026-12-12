@@ -1,6 +1,8 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { setupFromForm, startingStatus } from "@/lib/jobs-app/new-job-setup";
 import { parseSituation, situationPlan } from "@/lib/jobs-app/situation";
 import { applyNewJobSituation } from "@/lib/jobs-app/situation-apply";
+import { patchJob } from "@/lib/jobs-app/job-record";
 import { createJob } from "@/lib/jobs-app/webhooks";
 import { createNativeJob } from "@/lib/platform/native-job/create";
 import { nativeNewJobAllowed } from "@/lib/platform/native-job/plan";
@@ -43,7 +45,10 @@ export async function POST(request: Request) {
         ...named.filter((row) => !seen.has(`${row.name}|${row.phone}|${row.email}`)),
       ],
     }, "new-job");
-    const situation = parseSituation(form.get("situation"));
+    const setup = setupFromForm(form);
+    const situation = form.has("access")
+      ? setup.access === "vacant" ? "vacant" : setup.access === "landlord" ? "landlord" : "tenant"
+      : parseSituation(form.get("situation"));
     const emergency = form.get("emergency") === "1";
     const hasEmail = [...returned, ...named].some((row) => row.email.includes("@"));
     const phone = body.phone1 || returned.find((row) => row.phone)?.phone || "";
@@ -56,6 +61,9 @@ export async function POST(request: Request) {
       pmEmail: body.pmEmail,
       plan: situationPlan(situation, emergency, hasEmail),
     });
+    if (form.has("jobType") && body.jobId) {
+      await patchJob(body.jobId, { Status: { select: { name: startingStatus({ jobType: setup.jobType || "direct", access: setup.access }) } } }).catch(() => false);
+    }
   }
   return jobsJson(result.body, result.status);
 }

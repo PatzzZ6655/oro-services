@@ -6,6 +6,7 @@ import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record";
 import { createJobContact, loadJob, patchJob, sendKeyPickup, sendNeighbourEmail, updateJobContact } from "@/lib/jobs-app/job-record";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
+import { loadJobFamily } from "@/lib/platform/jobs/job-link";
 import { loadJobStepMarks, recordStepSkip } from "@/lib/platform/jobs/step-marks";
 import type { SkippableStep } from "@/lib/jobs-app/step-skip";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -38,11 +39,13 @@ export async function POST(request: Request) {
     const visitDepartedAt = await loadVisitDepartedAt(business, loaded.job.jobId);
     const marks = await loadJobStepMarks([loaded.job.jobId]);
     const mark = marks.get(loaded.job.jobId.replace(/-/g, ""));
+    const family = await loadJobFamily(loaded.job.jobId);
     return jobsJson({
       ok: true,
       job: { ...loaded.job, visitDepartedAt, ...mark },
+      family,
       bookingAllowed: bookingConfirmAllowed(phone).allowed,
-      quoteFirst: details.time === "quote",
+      quoteFirst: details.time === "quote" || family.jobType === "quote",
     });
   }
 
