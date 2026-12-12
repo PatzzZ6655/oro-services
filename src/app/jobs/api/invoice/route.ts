@@ -342,26 +342,25 @@ export async function POST(request: Request) {
       }
       await markInvoiceSent({ query: opened.query, id: existing.id, number }).catch(() => undefined);
       const payment = paymentPreview;
-      const listed = !testJob ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
+      const listed = await listJobInvoices(opened.query, jobId).catch(() => []);
       const docId = listed.find((row) => row.invoiceNumber === number)?.docId ?? "";
       const pdfFile = payment?.pdfId || pdfId;
-      await writeNotionInvoiceSent({
+      const noted = await writeNotionInvoiceSent({
         business,
         jobId,
         type: invoiceType,
+        number,
         issueDate: payment?.issueDate || melbourneIssueDate(new Date()),
         token: process.env.NOTION_TOKEN?.trim() ?? "",
         fetchImpl: fetch,
-        files: testJob ? undefined : { pdfUrl, pdfId: pdfFile, docId },
-      }).catch(() => false);
-      if (!testJob) {
-        const jobStatus = notionInvoicingJobStatus(invoiceType);
-        const previous = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: jobStatus, protectComplete: true }).catch(() => null);
-        if (previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus) {
-          await patchJob(jobId, { Status: { select: { name: jobStatus } } }).catch(() => false);
-        }
-      }
-      return jobsJson({ ok: true, mode: "invoiceSend", sent: true, message: result.message, to: result.to, subject: mail.subject });
+        files: { pdfUrl, pdfId: pdfFile, docId },
+      }).catch(() => ({ ok: false, pageId: "", created: false, message: "The invoice page was not updated." }));
+      const jobStatus = notionInvoicingJobStatus(invoiceType);
+      const previous = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: jobStatus, protectComplete: true }).catch(() => null);
+      const jobWritten = !(previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus) || await patchJob(jobId, { Status: { select: { name: jobStatus } } }).catch(() => false);
+      const notes = [noted.ok ? "" : noted.message, jobWritten ? "" : "The job status was not updated."].filter(Boolean);
+      const message = notes.length > 0 ? `${result.message} ${notes.join(" ")}` : result.message;
+      return jobsJson({ ok: true, mode: "invoiceSend", sent: true, notion: noted.ok, message, to: result.to, subject: mail.subject });
     }
     if (mode === "invoiceList") {
       if (!invoiceModuleOpen(isDepartStyleTestJob(job))) return jobsJson({ ok: true, mode: "invoiceList", invoices: [], live: false });

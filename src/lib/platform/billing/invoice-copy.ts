@@ -161,7 +161,7 @@ export function melbourneIssueDate(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-/** General, Final, and Deposit use 30 days. Stage 1 and Stage 2 use the 7-day terms printed in those templates. */
+/** Deposit, General, and Final use 30 days. */
 export function generalDueDate(issueDate: string): string {
   return dueThirtyDays(issueDate, "current") ?? "";
 }
@@ -175,6 +175,7 @@ export function addCalendarDays(issueDate: string, days: number): string {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
+/** Stage 1 and Stage 2 are due in 7 days. Deposit, General, and Final are due in 30 days. */
 export function invoiceRecordDueDate(type: string, issueDate: string): string {
   if (type === "stage1" || type === "stage2") return addCalendarDays(issueDate, 7);
   return generalDueDate(issueDate);

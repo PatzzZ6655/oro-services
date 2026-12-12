@@ -1,7 +1,7 @@
 import { notionSentInvoiceProperties } from "@/lib/platform/invoices/sent-status";
 import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
-import { invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
+import { invoicePageForNumber, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
 import { platformSources } from "@/lib/platform/catalog";
 
 const notionVersion = "2025-09-03";
@@ -18,27 +18,20 @@ function plain(value: unknown): string {
   return parts.map((part) => (part && typeof part === "object" && typeof (part as { plain_text?: unknown }).plain_text === "string" ? (part as { plain_text: string }).plain_text : "")).join("").trim();
 }
 
-/** The invoice page for this job, and the Doc ID already stored on it. An empty id means a copy is still allowed. */
+/** The Doc ID on the invoice page with this number. A different invoice on the job is ignored. */
 export async function readNotionInvoiceDoc(input: {
   business: InvoiceBusiness;
   jobId: string;
   type: string;
+  number: string;
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<{ pageId: string; docId: string }> {
-  const jobId = input.jobId.replace(/-/g, "");
-  if (!input.token || !jobId) return { pageId: "", docId: "" };
-  const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${invoiceSources[input.business]}/query`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ page_size: 5, filter: { property: "Job", relation: { contains: jobId } } }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) return { pageId: "", docId: "" };
-  const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[] };
-  const page = (json.results ?? []).find((item) => typeof item.id === "string" && item.id);
-  if (!page || typeof page.id !== "string") return { pageId: "", docId: "" };
-  return { pageId: page.id, docId: plain(page.properties?.[invoiceDocProperty(input.type)]) };
+  const rows = await queryNotionInvoicePages(input);
+  if (!rows) return { pageId: "", docId: "" };
+  const found = invoicePageForNumber(rows, input.number);
+  if (!("page" in found)) return { pageId: "", docId: "" };
+  return { pageId: found.page.pageId, docId: found.page.docId };
 }
 
 /** Writes one Doc ID back onto the Notion invoice. It does not copy a template. */
@@ -67,21 +60,43 @@ export async function writeNotionInvoiceSent(input: {
   business: InvoiceBusiness;
   jobId: string;
   type: string;
+  number: string;
   issueDate: string;
   token: string;
   fetchImpl: typeof fetch;
   files?: { pdfUrl?: string; pdfId?: string; docId?: string };
-  pageId?: string;
-}): Promise<boolean> {
-  const pageId = input.pageId || (await readNotionInvoiceDoc(input)).pageId;
-  if (!pageId) return false;
+}): Promise<{ ok: boolean; pageId: string; created: boolean; message: string }> {
+  const failed = (message: string) => ({ ok: false, pageId: "", created: false, message });
+  if (!input.token) return failed("Notion is not connected. The invoice page was not updated.");
+  const rows = await queryNotionInvoicePages(input);
+  if (!rows) return failed("The invoice page could not be read. Nothing else was written.");
+  const found = invoicePageForNumber(rows, input.number);
+  if ("error" in found) return failed(found.error);
+  let pageId = "page" in found ? found.page.pageId : "";
+  let created = false;
+  if (!pageId) {
+    pageId = await ensureNotionInvoiceDraft({
+      business: input.business,
+      jobId: input.jobId,
+      type: input.type,
+      number: input.number,
+      docId: input.files?.docId ?? "",
+      amountEx: "",
+      pageId: "",
+      token: input.token,
+      fetchImpl: input.fetchImpl,
+    });
+    created = true;
+    if (!pageId) return failed("The invoice page could not be created. Nothing else was written.");
+  }
   const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
     body: JSON.stringify({ properties: notionSentInvoiceProperties(input.type, input.issueDate, input.files) }),
     signal: AbortSignal.timeout(20_000),
   });
-  return response.ok;
+  if (!response.ok) return { ok: false, pageId, created, message: "The invoice page was not updated." };
+  return { ok: true, pageId, created, message: "" };
 }
 
 function titleOf(value: unknown): string {
@@ -120,6 +135,40 @@ function rowOf(page: { id?: unknown; properties?: Record<string, unknown> }): No
   };
 }
 
+type InvoicePageQuery = {
+  business: InvoiceBusiness;
+  jobId: string;
+  token: string;
+  fetchImpl: typeof fetch;
+};
+
+/** Every invoice page linked to this job. Null means the read failed, so nothing is guessed. */
+async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionInvoiceRow[] | null> {
+  const jobId = input.jobId.replace(/-/g, "");
+  if (!input.token || !jobId) return [];
+  const pages: NotionInvoiceRow[] = [];
+  let cursor = "";
+  for (let page = 0; page < 5; page += 1) {
+    const body: Record<string, unknown> = { page_size: 100, filter: { property: "Job", relation: { contains: jobId } } };
+    if (cursor) body.start_cursor = cursor;
+    const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${invoiceSources[input.business]}/query`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) return null;
+    const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
+    pages.push(...(json.results ?? []).flatMap((item) => {
+      const row = rowOf(item);
+      return row ? [row] : [];
+    }));
+    if (json.has_more !== true || typeof json.next_cursor !== "string" || !json.next_cursor) break;
+    cursor = json.next_cursor;
+  }
+  return pages;
+}
+
 /** Invoice pages already linked to this job. */
 export async function listNotionInvoicesForJob(input: {
   business: InvoiceBusiness;
@@ -128,20 +177,7 @@ export async function listNotionInvoicesForJob(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<NotionInvoiceRow[]> {
-  const jobId = input.jobId.replace(/-/g, "");
-  if (!input.token || !jobId) return [];
-  const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${invoiceSources[input.business]}/query`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ page_size: 20, filter: { property: "Job", relation: { contains: jobId } } }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) return [];
-  const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[] };
-  return (json.results ?? []).flatMap((page) => {
-    const row = rowOf(page);
-    return row ? [row] : [];
-  });
+  return (await queryNotionInvoicePages(input)) ?? [];
 }
 
 export async function findNotionInvoiceDraft(input: {
