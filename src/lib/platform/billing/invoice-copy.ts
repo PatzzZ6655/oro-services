@@ -137,13 +137,16 @@ export function quotedExGst(amount: string): string {
   return match?.[1] ?? "";
 }
 
-/** Uses a free TEST_INV_S number. An unsent draft number is kept even when it is already on the job. */
+/**
+ * Uses the number the wizard showed. A different reuse or gap number does not replace it.
+ * An unsent draft number is kept when that is the number that was shown.
+ */
 export function nextInvoiceNumber(requested: string, taken: readonly string[], allocated = "", reuse = ""): string {
-  const kept = reuse.trim();
-  if (/^TEST_INV_S\d+$/.test(kept)) return kept;
   const used = new Set(taken.map((number) => number.trim()).filter(Boolean));
   const asked = requested.trim();
-  if (/^TEST_INV_S\d+$/.test(asked) && !used.has(asked)) return asked;
+  const kept = reuse.trim();
+  if (/^TEST_INV_S\d+$/.test(asked) && (!used.has(asked) || asked === kept)) return asked;
+  if (/^TEST_INV_S\d+$/.test(kept)) return kept;
   const fresh = allocated.trim();
   if (/^TEST_INV_S\d+$/.test(fresh) && !used.has(fresh)) return fresh;
   return "";
@@ -158,7 +161,7 @@ export function melbourneIssueDate(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-/** General, Final, and Deposit use 30 days. Stage 1 and Stage 2 use the 7-day terms printed in those templates. */
+/** Deposit, General, and Final use 30 days. */
 export function generalDueDate(issueDate: string): string {
   return dueThirtyDays(issueDate, "current") ?? "";
 }
@@ -172,6 +175,7 @@ export function addCalendarDays(issueDate: string, days: number): string {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
+/** Stage 1 and Stage 2 are due in 7 days. Deposit, General, and Final are due in 30 days. */
 export function invoiceRecordDueDate(type: string, issueDate: string): string {
   if (type === "stage1" || type === "stage2") return addCalendarDays(issueDate, 7);
   return generalDueDate(issueDate);

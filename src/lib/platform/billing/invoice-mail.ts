@@ -82,10 +82,8 @@ function signed(company: QuoteCompany, parts: string[]): string {
   return [
     ...parts,
     "Kind regards,",
-    "",
-    "",
-    "",
     "Patrick Z",
+    "",
     "",
     invoiceSignature(company),
   ].join("\n");
@@ -160,12 +158,12 @@ export function buildInvoiceEmail(input: {
   };
 }
 
-/** Plain text keeps three blank lines. HTML keeps the same gap, which the shared mail HTML would collapse. */
+/** Patrick Z stays on the next line. The logo block sits a little below the name. */
 export function invoiceBodyHtml(plain: string, company: MailCompany): string {
   const html = emailBodyHtml(plain, company);
   return html.replace(
-    `<p style="margin:0 0 16px">Kind regards,</p><p style="margin:0 0 16px">Patrick Z</p>`,
-    `<p style="margin:0 0 16px">Kind regards,<br><br><br><br>Patrick Z</p>`,
+    `<p style="margin:0 0 16px">Kind regards,<br>Patrick Z</p>`,
+    `<p style="margin:0 0 28px">Kind regards,<br>Patrick Z</p>`,
   );
 }
 

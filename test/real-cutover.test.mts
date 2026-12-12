@@ -195,9 +195,12 @@ test("an empty copy uses the Notion doc id, and a saved copy id is not replaced"
   assert.equal(docIdToUse("copy-doc", "notion-doc"), "copy-doc");
   assert.equal(docIdToUse("  ", ""), "");
   const fetchImpl: typeof fetch = async () => Response.json({
-    results: [{ id: "page-1", properties: { "Doc ID (General)": { rich_text: [{ plain_text: "already-there" }] } } }],
+    results: [
+      { id: "page-other", properties: { "Invoice ID": { title: [{ plain_text: "TEST_INV_S011" }] }, "Doc ID (General)": { rich_text: [{ plain_text: "other-doc" }] } } },
+      { id: "page-1", properties: { "Invoice ID": { title: [{ plain_text: "TEST_INV_S015" }] }, "Doc ID (General)": { rich_text: [{ plain_text: "already-there" }] } } },
+    ],
   });
-  const found = await readNotionInvoiceDoc({ business: "emoro", jobId: "job", type: "general", token: "token", fetchImpl });
+  const found = await readNotionInvoiceDoc({ business: "emoro", jobId: "job", type: "general", number: "TEST_INV_S015", token: "token", fetchImpl });
   assert.equal(found.docId, "already-there");
   assert.equal(found.pageId, "page-1");
 });

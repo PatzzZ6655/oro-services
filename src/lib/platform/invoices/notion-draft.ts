@@ -75,6 +75,16 @@ export type NotionInvoiceRow = {
   docId: string;
 };
 
+/** The page whose Invoice ID is this number. Another page on the job is not a match. */
+export function invoicePageForNumber(rows: readonly NotionInvoiceRow[], number: string): { page: NotionInvoiceRow } | { missing: true } | { error: string } {
+  const wanted = number.trim();
+  if (!wanted) return { error: "The invoice has no number. The invoice page was not updated." };
+  const matches = rows.filter((row) => row.number === wanted);
+  if (matches.length > 1) return { error: "More than one invoice page has this number. Nothing else was written." };
+  if (matches.length === 1 && matches[0]) return { page: matches[0] };
+  return { missing: true };
+}
+
 /** The unsent Draft for this job and type. A sent or paid page is not reused. */
 export function matchingUnsentDraft(rows: readonly NotionInvoiceRow[], type: string): NotionInvoiceRow | null {
   const wanted = type || "general";

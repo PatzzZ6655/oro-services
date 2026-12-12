@@ -10,6 +10,7 @@ import {
   generalInvoiceTemplate,
   invoiceCarryBrief,
   invoiceFillRequests,
+  invoiceRecordDueDate,
   invoiceTemplateId,
   invoiceTypeChoice,
   nextInvoiceNumber,
@@ -42,6 +43,14 @@ test("a used TEST invoice number is left alone and the next free number is used"
   assert.equal(nextInvoiceNumber("EMB_INV_0001", ["TEST_INV_S001"], "TEST_INV_S002"), "TEST_INV_S002");
   assert.equal(nextInvoiceNumber("TEST_INV_S001", ["TEST_INV_S001", "TEST_INV_S002"], "TEST_INV_S002"), "");
   assert.equal(nextInvoiceNumber("", ["TEST_INV_S012"], "", "TEST_INV_S012"), "TEST_INV_S012");
+  assert.equal(nextInvoiceNumber("TEST_INV_S020", ["TEST_INV_S011"], "", "TEST_INV_S015"), "TEST_INV_S020");
+  assert.equal(nextInvoiceNumber("TEST_INV_S015", ["TEST_INV_S015"], "TEST_INV_S020", "TEST_INV_S015"), "TEST_INV_S015");
+  assert.equal(nextInvoiceNumber("EMB_INV_0180", [], "TEST_INV_S020", "TEST_INV_S015"), "TEST_INV_S015");
+  assert.equal(invoiceRecordDueDate("deposit", "2026-12-12"), "2027-01-11");
+  assert.equal(invoiceRecordDueDate("stage1", "2026-12-12"), "2026-12-19");
+  assert.equal(invoiceRecordDueDate("stage2", "2026-12-12"), "2026-12-19");
+  assert.equal(invoiceRecordDueDate("general", "2026-12-12"), "2027-01-11");
+  assert.equal(invoiceRecordDueDate("final", "2026-12-12"), "2027-01-11");
 });
 
 test("unticked photo notes stay out, and a ticked note is Additional work", () => {

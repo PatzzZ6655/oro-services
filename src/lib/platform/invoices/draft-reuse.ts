@@ -40,6 +40,15 @@ export function invoiceDraftReuse(input: {
   return { reuseNumber, existingDocId, pageId };
 }
 
+/** The number the wizard should show. A draft that will be reused comes before a fresh number. */
+export function previewInvoiceNumber(input: { reuse: string; gap: string; fresh: string }): string {
+  const reuse = input.reuse.trim();
+  if (/^(?:TEST_INV_S\d+|EMB_INV_\d+|EMP_INV_\d+)$/.test(reuse)) return reuse;
+  const gap = input.gap.trim();
+  if (/^TEST_INV_S\d+$/.test(gap)) return gap;
+  return input.fresh.trim();
+}
+
 /** The PDF name belongs to this invoice. A different invoice number is not replaced or trashed. */
 export function invoicePdfReplaceAllowed(title: string, number: string): boolean {
   const found = title.match(/TEST_INV_S\d+|TEST_CN_S\d+|EMB_INV_\d+|EMP_INV_\d+/);

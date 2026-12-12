@@ -360,7 +360,7 @@ test("a tax invoice uses the new-job webhook and never sends the secret to the p
     assert.match(page, /Create Tax Invoice|Draft with AI/);
     assert.equal(page.includes("patch({ clientName"), false);
     assert.equal(page.includes("patch({ address"), false);
-    assert.match(page, /invoiceNumberToShow\(context\.existingInvoice\?\.number/);
+    assert.match(page, /invoiceNumberToShow\(context\.suggestedNumber/);
     assert.match(page, /Invoice number/);
     assert.match(page, />\s*Create\s*</);
     assert.equal(page.includes("Finish: PDF to Recently"), false);
