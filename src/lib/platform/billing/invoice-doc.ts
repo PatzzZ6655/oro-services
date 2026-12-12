@@ -128,10 +128,9 @@ function textOf(value: unknown): string {
 }
 
 export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
-  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; issue_date: string | Date | null; sent?: unknown; sent_at?: string | Date | null }>(
+  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; issue_date: string | Date | null; any_sent?: unknown; emailed?: unknown; sent_at?: string | Date | null; emailed_at?: string | Date | null }>(
     `SELECT id::text AS id, number, note, sections, due_date::text AS due_date, issue_date::text AS issue_date,
-      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent,
-      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = platform.billing_docs.id AND e.action = 'sent') AS sent_at
+      ${sentFlagsSql("platform.billing_docs.id")}
      FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
     [jobId],
   );
@@ -140,6 +139,9 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
     const docId = textOf(sections.docId);
     const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim();
     const due = textOf(sections.dueDate) || (row.due_date ? String(row.due_date).slice(0, 10) : "");
+    const sent = invoiceCountsAsSent(number, invoiceSentSeen(row.any_sent), invoiceSentSeen(row.emailed));
+    const emailedAt = row.emailed_at instanceof Date ? row.emailed_at.toISOString() : typeof row.emailed_at === "string" ? row.emailed_at : "";
+    const anyAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "";
     return {
       id: row.id,
       invoiceNumber: number,
@@ -150,8 +152,8 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       amountInc: textOf(sections.amountInc),
       dueDate: due,
       issueDate: textOf(sections.issueDate) || (row.issue_date ? String(row.issue_date).slice(0, 10) : ""),
-      sent: invoiceSentSeen(row.sent),
-      sentAt: row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "",
+      sent,
+      sentAt: sent ? (/^TEST_INV_S\d+$/.test(number) ? emailedAt : anyAt || emailedAt) : "",
       paidAt: textOf(sections.paidAt),
       invoiceType: textOf(sections.invoiceType),
       pdfId: textOf(sections.pdfId),
@@ -236,25 +238,23 @@ export async function listStoredInvoiceTypes(query: Query, jobId: string): Promi
   });
 }
 
-/** Reads whether this TEST invoice was already sent. It does not write. */
-export async function invoiceSendState(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean } | null> {
-  const found = await input.query<{ id: string; sent: boolean }>(
-    `SELECT d.id::text AS id, EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
-     FROM platform.billing_docs d
-     WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'invoice' AND ($2 = '' OR d.number = $2 OR d.note = $2)
-     ORDER BY d.created_at DESC LIMIT 1`,
-    [input.jobId, input.number.trim()],
-  );
-  const row = found[0];
-  if (!row?.id) return null;
-  return { id: row.id, sent: invoiceSentSeen(row.sent) };
+/** A TEST_INV_S number counts as sent only after a real email. An older dry run does not. */
+export function invoiceCountsAsSent(number: string, anySent: boolean, emailed: boolean): boolean {
+  if (/^TEST_INV_S\d+$/.test(number.trim())) return emailed;
+  return anySent || emailed;
 }
 
-export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string; dueDate: string; issueDate: string; sentAt: string; reminderSentAt: string } | null> {
-  const found = await input.query<{ id: string; sent: boolean; sections: unknown; issue_date: string | Date | null; sent_at: string | Date | null }>(
-    `SELECT d.id::text AS id, d.sections, d.issue_date::text AS issue_date,
-      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
-      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at
+function sentFlagsSql(docId: string): string {
+  return `EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = ${docId} AND e.action = 'sent') AS any_sent,
+      EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = ${docId} AND e.action = 'sent' AND e.detail->>'emailed' = 'true') AS emailed,
+      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = ${docId} AND e.action = 'sent') AS sent_at,
+      (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = ${docId} AND e.action = 'sent' AND e.detail->>'emailed' = 'true') AS emailed_at`;
+}
+
+/** Reads whether this invoice was already emailed. A dry run is not sent. */
+export async function invoiceSendState(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean } | null> {
+  const found = await input.query<{ id: string; any_sent: boolean; emailed: boolean; number: string | null; note: string | null; sections: unknown }>(
+    `SELECT d.id::text AS id, d.number, d.note, d.sections, ${sentFlagsSql("d.id")}
      FROM platform.billing_docs d
      WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'invoice' AND ($2 = '' OR d.number = $2 OR d.note = $2)
      ORDER BY d.created_at DESC LIMIT 1`,
@@ -263,10 +263,29 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
   const row = found[0];
   if (!row?.id) return null;
   const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
-  const sentAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "";
+  const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim() || input.number.trim();
+  return { id: row.id, sent: invoiceCountsAsSent(number, invoiceSentSeen(row.any_sent), invoiceSentSeen(row.emailed)) };
+}
+
+export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string; dueDate: string; issueDate: string; sentAt: string; reminderSentAt: string } | null> {
+  const found = await input.query<{ id: string; any_sent: boolean; emailed: boolean; number: string | null; note: string | null; sections: unknown; issue_date: string | Date | null; sent_at: string | Date | null; emailed_at: string | Date | null }>(
+    `SELECT d.id::text AS id, d.number, d.note, d.sections, d.issue_date::text AS issue_date, ${sentFlagsSql("d.id")}
+     FROM platform.billing_docs d
+     WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'invoice' AND ($2 = '' OR d.number = $2 OR d.note = $2)
+     ORDER BY d.created_at DESC LIMIT 1`,
+    [input.jobId, input.number.trim()],
+  );
+  const row = found[0];
+  if (!row?.id) return null;
+  const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
+  const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim() || input.number.trim();
+  const sent = invoiceCountsAsSent(number, invoiceSentSeen(row.any_sent), invoiceSentSeen(row.emailed));
+  const emailedAt = row.emailed_at instanceof Date ? row.emailed_at.toISOString() : typeof row.emailed_at === "string" ? row.emailed_at : "";
+  const anyAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "";
+  const sentAt = sent ? (/^TEST_INV_S\d+$/.test(number) ? emailedAt : anyAt || emailedAt) : "";
   return {
     id: row.id,
-    sent: invoiceSentSeen(row.sent),
+    sent,
     paidAt: textOf(sections.paidAt),
     pdfId: textOf(sections.pdfId),
     invoiceType: textOf(sections.invoiceType),
@@ -382,6 +401,6 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
 export async function markInvoiceSent(input: { query: Query; id: string; number: string }): Promise<void> {
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
-    [input.id, JSON.stringify({ number: input.number.trim() })],
+    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true })],
   );
 }
