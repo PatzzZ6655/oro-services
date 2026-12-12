@@ -51,7 +51,7 @@ test("the Notion title, description, and work order match what Make writes", () 
     voucherStatus: "error",
   });
   assert.match(described, /Leaking tap/);
-  assert.match(described, /Created by ORO Jobs from a screenshot - please verify/);
+  assert.equal(described.includes("Created by ORO Jobs"), false);
   assert.match(described, /Voucher EMB-TEST01 entered but NOT applied \(error\)/);
   assert.match(described, /Notes: Dog in the yard/);
   assert.equal(storedWorkOrder("EMB-TEST01", "EMB-TEST01"), "");

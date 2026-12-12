@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { requireUser } from "@/lib/auth/current";
+import { StaffTodo } from "@/components/internal/staff-todo";
 import { PortalFallback, PortalFrame, showFieldJobs } from "@/components/internal/portal-frame";
 import { reportCards } from "@/lib/reports/catalog";
 import { safetyCards } from "@/lib/reports/safety";
@@ -71,6 +72,7 @@ async function Hub() {
           </Link>
         </div>
       </div>
+      <StaffTodo />
       {showFieldJobs(user.email) ? <FieldJobTiles /> : null}
       <ReportsPanel />
     </PortalFrame>

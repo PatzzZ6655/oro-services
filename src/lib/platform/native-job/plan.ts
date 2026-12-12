@@ -83,7 +83,6 @@ export function jobDescriptionText(input: {
   const desc = oneLine(input.description, 1500);
   const notes = input.notes.replace(/\r\n/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, 1800);
   const lines = [desc];
-  if (input.hasImages) lines.push("Created by ORO Jobs from a screenshot - please verify");
   if (input.voucherCode && input.voucherStatus !== "none" && input.voucherStatus !== "redeemed") {
     lines.push(`Voucher ${input.voucherCode} entered but NOT applied (${input.voucherStatus})`);
   }
