@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { loadJob } from "@/lib/jobs-app/job-record";
+import { startingStatus } from "@/lib/jobs-app/new-job-setup";
 import type { JobsResult } from "@/lib/jobs-app/types";
 import type { NewJobResult } from "@/lib/jobs-app/types";
 import type { Business } from "@/lib/jobs-app/types";
@@ -9,6 +11,8 @@ import { jobContactState, notionId } from "@/lib/platform/fields";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { platformSources } from "@/lib/platform/catalog";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { saveJobLink } from "@/lib/platform/jobs/job-link";
+import { recordStepSkip } from "@/lib/platform/jobs/step-marks";
 import { replaceJobContacts, upsertContact, upsertJob, upsertProperty } from "@/lib/platform/store";
 import {
   customerTitle,
@@ -195,6 +199,19 @@ export async function createNativeJob(
   }
   const fetchImpl = deps.fetchImpl ?? fetch;
   const business = input.business;
+  if (input.setup.parentJobId) {
+    const parent = await loadJob(business, input.setup.parentJobId, fetchImpl).catch(() => null);
+    if (parent?.ok) {
+      const people = parent.job.contacts.filter((contact) => contact.role === "tenant");
+      input.address = parent.job.address || input.address;
+      if (people.length > 0) {
+        input.tenants = people.map((person) => ({ name: person.name, phone: person.phone, email: person.email, role: "Tenant" as const }));
+      }
+      input.pmAgency = parent.job.customer || input.pmAgency;
+      input.pmEmail = parent.job.pmEmail || input.pmEmail;
+      input.pmPhone = parent.job.pmPhone || input.pmPhone;
+    }
+  }
 
   let propertyCreated = false;
   const existingProperty = await findProperty(business, input.address, fetchImpl, secret);
@@ -263,6 +280,7 @@ export async function createNativeJob(
   const title = makeJobTitle(input.tenants[0]?.name ?? "", input.address, input.description);
   const properties: Record<string, unknown> = {
     Job: textProp(title),
+    // Created as New Work Order so Notion and Make still see that status, then moved.
     Status: { select: { name: "New Work Order" } },
     [propertyRelation[business]]: { relation: [{ id: property.id }] },
     Contacts: { relation: contacts.map((row) => ({ id: row.page.id })) },
@@ -307,7 +325,7 @@ export async function createNativeJob(
       business,
       title,
       description,
-      status: "New Work Order",
+      status: startingStatus(input.setup),
       priority: "",
       contactState: jobContactState(false, contacts.map((row) => ({ name: row.tenant.name, email: row.tenant.email }))),
       propertyId: property.id,
@@ -335,7 +353,7 @@ export async function createNativeJob(
       createdAt: "",
       contactIds: contacts.map((row) => row.page.id),
       address: input.address,
-      contactParty: "tenant",
+      contactParty: input.setup.access === "landlord" ? "landlord" : "tenant",
       emergency: false,
     });
     await replaceJobContacts(opened.query, job.id, contacts.map((row) => ({ contactId: row.page.id, role: "tenant" as const })));
@@ -343,6 +361,15 @@ export async function createNativeJob(
       `UPDATE platform.jobs SET work_order_number = $2, native_source = 'native', address = $3 WHERE notion_id = $1`,
       [job.id, input.workOrderNumber || null, input.address],
     );
+    await saveJobLink({
+      jobId: job.id,
+      parentJobId: input.setup.parentJobId,
+      jobType: input.setup.jobType,
+      access: input.setup.access,
+      neighbour: input.setup.neighbour,
+    }).catch(() => undefined);
+    if (input.setup.parentJobId && !input.setup.sendIntro) await recordStepSkip({ business, jobId: job.id, step: "intro" }).catch(() => undefined);
+    if (input.setup.parentJobId && !input.setup.sendFirstSms) await recordStepSkip({ business, jobId: job.id, step: "sms" }).catch(() => undefined);
   } catch {
     return fail(502, "The job was written to Notion, but the platform copy did not save. It was not sent to Make.");
   }

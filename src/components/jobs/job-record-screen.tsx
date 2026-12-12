@@ -27,6 +27,7 @@ import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass }
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
 import { stageLine } from "@/lib/job-status/stage";
+import type { JobFamily } from "@/lib/platform/jobs/job-link";
 
 const groups: { role: ContactRole; title: string }[] = [
   { role: "tenant", title: "Tenants" },
@@ -101,6 +102,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [bookingAllowed, setBookingAllowed] = useState(false);
   const [quoteFirst, setQuoteFirst] = useState(false);
+  const [family, setFamily] = useState<JobFamily | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteDecision, setQuoteDecision] = useState(false);
   const [quoteVariation, setQuoteVariation] = useState(false);
@@ -145,10 +147,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [business, id]);
 
   async function load(): Promise<JobRecord | null> {
-    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
+    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean; family?: JobFamily }>("/jobs/api/job", { action: "load", business, jobId: id });
     setJob(data.job);
     setBookingAllowed(data.bookingAllowed === true);
     setQuoteFirst(data.quoteFirst === true);
+    setFamily(data.family ?? null);
     setPickup(data.job.keyPickupDate.slice(0, 10));
     return data.job;
   }
@@ -423,7 +426,15 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         <p className="text-sm">{businessLabel(business)}</p>
         <a href={mapsHref(job.address)} className="text-2xl font-semibold underline">{job.address || job.title}</a>
         <p className="text-base">{stageLine(job.status, { chaseStep: job.chaseStep })}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
-        {job.vacant ? <p className="text-sm font-semibold">Vacant</p> : null}
+        {job.vacant || family?.access === "vacant" ? <p className="text-sm font-semibold">Vacant</p> : null}
+        {family?.parent ? <a className="text-sm font-semibold underline" href={`/jobs/job/${family.parent.jobId}?business=${business}`}>Parent · {family.parent.stage || family.parent.address || "Open"}</a> : null}
+        {family && family.children.length > 0 ? (
+          <ul className="mt-2 flex flex-col gap-1">
+            {family.children.map((child) => (
+              <li key={child.jobId}><a className="text-sm underline" href={`/jobs/job/${child.jobId}?business=${business}`}>{child.address || child.title} · {child.stage}</a></li>
+            ))}
+          </ul>
+        ) : null}
       </header>
       <NextStepCard
         jobId={id}
@@ -439,6 +450,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           invoiceState: invoiceProgress(invoices),
           invoiceReady: testInvoice || invoiceLive,
           smsHref: tenantSmsHref(job, business),
+          vacant: family?.access === "vacant",
+          neighbour: family?.neighbour === true,
         }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed }))}
       />
       {driveConnected === false ? <p className="text-sm">Drive is not connected. Update reads the Doc and does not replace the PDF. <a className="font-semibold underline" href="/internal/platform/drive-connect">Connect Drive</a></p> : null}
@@ -844,6 +857,8 @@ function stepFacts(job: JobRecord, extra: {
   invoiceState: InvoiceProgress;
   invoiceReady: boolean;
   smsHref: string;
+  vacant?: boolean;
+  neighbour?: boolean;
 }) {
   return {
     status: job.status,
@@ -864,7 +879,8 @@ function stepFacts(job: JobRecord, extra: {
     bookingAllowed: extra.bookingAllowed,
     hasTenantPhone: Boolean(extra.smsHref),
     hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && contact.email.includes("@")),
-    vacant: job.vacant,
+    vacant: job.vacant || extra.vacant,
+    neighbourInvolved: extra.neighbour,
     invoiceReady: extra.invoiceReady,
     introSkippedAt: job.introSkippedAt,
     smsSkippedAt: job.smsSkippedAt,

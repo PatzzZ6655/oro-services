@@ -45,9 +45,7 @@ export function situationNotionProperties(plan: SituationPlan): Record<string, u
     "Contact Party": { select: { name: plan.notionParty } },
     Emergency: { checkbox: plan.emergency },
   };
-  if (plan.vacant) {
-    properties["Vacant Collect Keys"] = { checkbox: true };
-    properties.Status = { select: { name: plan.status } };
-  }
+  if (plan.vacant) properties["Vacant Collect Keys"] = { checkbox: true };
+  if (plan.status) properties.Status = { select: { name: plan.status } };
   return properties;
 }

@@ -35,6 +35,7 @@ export type JobStepFacts = {
   hasTenantPhone?: boolean;
   hasTenantEmail?: boolean;
   vacant?: boolean;
+  neighbourInvolved?: boolean;
   /** The Tax Invoice wizard can open. A missing flag hides that button. */
   invoiceReady?: boolean;
   introSkippedAt?: string;
@@ -55,7 +56,7 @@ export type JobStepLinks = {
   invoice: string;
 };
 
-export type JobStepId = "intro" | "sms" | "book" | "quote" | "depart" | "leave" | "completion" | "invoice";
+export type JobStepId = "intro" | "sms" | "book" | "keys" | "neighbour" | "quote" | "depart" | "leave" | "completion" | "invoice";
 
 export type JobChecklistItem = {
   id: JobStepId;
@@ -182,6 +183,7 @@ type StepDraft = {
   when: string;
   href: string;
   button: string;
+  optional?: boolean;
   skipped?: boolean;
 };
 
@@ -220,6 +222,12 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
     button: canBookHere ? "Book a time" : "Book the time in Notion",
   });
   if ((quoting(facts) || facts.quoteFirst === true) && !quoteFirst) steps.push(quoteStep(facts, links));
+  if (facts.vacant) {
+    steps.push({ id: "keys", label: "Collect keys", done: false, when: "", href: links.book || links.notion, button: "", optional: true });
+  }
+  if (facts.neighbourInvolved) {
+    steps.push({ id: "neighbour", label: "Neighbour", done: false, when: "", href: links.notion, button: "", optional: true });
+  }
   if (booked(facts) || departed(facts) || left(facts)) {
     steps.push({
       id: "depart",
@@ -264,7 +272,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
 /** One primary button, then the checklist. A step with no working link is not the button. */
 export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextView {
   const steps = stepsFor(facts, links);
-  const pending = steps.find((step) => !step.done);
+  const pending = steps.find((step) => !step.done && !step.optional);
   const action = pending && pending.href && pending.button ? { id: pending.id, label: pending.button, href: pending.href } : null;
   return {
     action,

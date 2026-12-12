@@ -40,7 +40,7 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
           const on = item.state === "done" || item.state === "next";
           const chipClass = `inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${skipped ? "border-neutral-300 bg-neutral-100 text-neutral-500" : on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
           const chipText = skipped ? skippedIntroLabel : `${item.state === "done" ? "✓ " : ""}${item.label}${when ? ` · ${when}` : ""}`;
-          const departLink = item.id === "depart" && item.href;
+          const departLink = (item.id === "depart" || item.id === "keys" || item.id === "neighbour") && item.href;
           return (
             <li key={item.id} className="flex flex-wrap items-center gap-2">
               {departLink ? (
@@ -54,6 +54,7 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
                   <ActionHint id={item.id === "intro" ? "skipIntro" : item.id === "sms" ? "skipSms" : "skipBook"} />
                 </span>
               ) : null}
+              {item.id === "keys" || item.id === "neighbour" ? <StepHint stepId={item.id} /> : null}
               {item.id === "sms" && sms && jobId && business ? (
                 <MessageSentButton language="en" business={business} jobId={jobId} onSent={onSent} />
               ) : null}

@@ -50,6 +50,18 @@ export const actionHints = {
   situationVacant: "空置取钥匙。提交时才生效",
   situationLandlord: "联系房东。提交时才生效",
   situationEmergency: "紧急：不发介绍邮件，改走短信",
+  jobTypeQuote: "走报价。提交后才改状态",
+  jobTypeDirect: "不走报价。空置才改为取钥匙",
+  linkNew: "单独新单。不复制其他工单",
+  linkCombine: "并入旧单。复制地址、租客、物业一次",
+  accessTenant: "按租客联系。提交时才生效",
+  accessVacant: "空置取钥匙。提交后改状态",
+  accessLandlord: "联系房东。提交时才生效",
+  neighbourTick: "记下有邻居。工单页会出现这一步",
+  childIntro: "默认不发。勾上才发介绍邮件",
+  childSms: "默认不发。勾上才发预约短信",
+  keysChip: "去安排取钥匙。打开本身不保存",
+  neighbourChip: "去记邻居。打开本身不保存",
 } as const;
 
 export type ActionHintId = keyof typeof actionHints;
@@ -63,6 +75,8 @@ const stepHints: Record<string, ActionHintId> = {
   leave: "openLeave",
   invoice: "openInvoice",
   completion: "leaveComplete",
+  keys: "keysChip",
+  neighbour: "neighbourChip",
 };
 
 export function actionHint(id: ActionHintId): string {

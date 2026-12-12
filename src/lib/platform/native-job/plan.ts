@@ -1,4 +1,5 @@
 import { notionSelectName } from "@/lib/jobs-app/contact-groups";
+import { setupFromForm, setupReady, type NewJobSetup } from "@/lib/jobs-app/new-job-setup";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { readNewJobText, readTenantsField, tenantHasDetail, type JobTenant } from "@/lib/jobs-app/new-job-text";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
@@ -39,6 +40,7 @@ export type NativeNewJobInput = {
   pmEmail: string;
   pmPhone: string;
   customerId: string;
+  setup: NewJobSetup;
 };
 
 function oneLine(value: string, max: number): string {
@@ -124,6 +126,9 @@ export function readNativeNewJob(form: FormData): { ok: true; input: NativeNewJo
   if (tenants.length === 0 && images.length === 0) return { ok: false, message: "Enter a name or a phone." };
   if (!text.description && images.length === 0) return { ok: false, message: "Enter a description." };
   const voucherCode = cleanVoucherCode(typeof form.get("voucher") === "string" ? form.get("voucher") as string : "");
+  const setup = setupFromForm(form);
+  const missing = form.has("jobType") ? setupReady(setup) : "";
+  if (missing) return { ok: false, message: missing };
   return {
     ok: true,
     input: {
@@ -140,6 +145,7 @@ export function readNativeNewJob(form: FormData): { ok: true; input: NativeNewJo
       pmEmail: oneLine(typeof form.get("pmEmail") === "string" ? form.get("pmEmail") as string : "", 120),
       pmPhone: oneLine(typeof form.get("pmPhone") === "string" ? form.get("pmPhone") as string : "", 40),
       customerId: oneLine(typeof form.get("customerId") === "string" ? form.get("customerId") as string : "", 40).replace(/-/g, ""),
+      setup: { ...setup, jobType: setup.jobType || "direct" },
     },
   };
 }

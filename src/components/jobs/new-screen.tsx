@@ -44,7 +44,9 @@ import {
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
 import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introLandingNotice, introLandingNoticeKey, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
+import { NewJobSetupFields, type ParentPick } from "@/components/jobs/new-job-setup-fields";
 import { SituationPicker } from "@/components/jobs/situation-picker";
+import type { AccessChoice, JobTypeChoice, LinkChoice } from "@/lib/jobs-app/new-job-setup";
 import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { situationPlan, type Situation } from "@/lib/jobs-app/situation";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
@@ -260,6 +262,13 @@ export function NewJobScreen() {
   const [introBusy, setIntroBusy] = useState<"send" | "skip" | null>(null);
   const [introEdit, setIntroEdit] = useState<{ key: string; subject: string; body: string; picked: boolean[]; extra: string } | null>(null);
   const [introTemplate, setIntroTemplate] = useState<IntroTemplate>("default");
+  const [jobType, setJobType] = useState<JobTypeChoice | "">("");
+  const [linkChoice, setLinkChoice] = useState<LinkChoice>("new");
+  const [parentJobId, setParentJobId] = useState("");
+  const [access, setAccess] = useState<AccessChoice>("tenant");
+  const [neighbourInvolved, setNeighbourInvolved] = useState(false);
+  const [sendIntro, setSendIntro] = useState(true);
+  const [sendFirstSms, setSendFirstSms] = useState(true);
   const [situation, setSituation] = useState<Situation>("tenant");
   const [emergency, setEmergency] = useState(false);
   const [introScheduled, setIntroScheduled] = useState("");
@@ -361,6 +370,13 @@ export function NewJobScreen() {
     setMarks({});
     setSummary("");
     setResult(null);
+    setJobType("");
+    setLinkChoice("new");
+    setParentJobId("");
+    setAccess("tenant");
+    setNeighbourInvolved(false);
+    setSendIntro(true);
+    setSendFirstSms(true);
     setSituation("tenant");
     setEmergency(false);
     setJobDetails(emptyJobDetails);
@@ -580,7 +596,26 @@ export function NewJobScreen() {
       if (pmEmail.trim()) form.set("pmEmail", pmEmail.trim());
       if (pmPhone.trim()) form.set("pmPhone", pmPhone.trim());
       if (clientPick.trim()) form.set("customerId", clientPick.trim());
-      form.set("situation", situation);
+      if (!jobType) {
+        setError("Choose Quote first or Direct.");
+        pending.current = false;
+        setBusy(null);
+        return;
+      }
+      if (linkChoice === "combine" && !parentJobId) {
+        setError("Choose the job to combine with.");
+        pending.current = false;
+        setBusy(null);
+        return;
+      }
+      form.set("jobType", jobType);
+      form.set("link", linkChoice);
+      if (parentJobId) form.set("parentJobId", parentJobId);
+      form.set("access", access);
+      if (neighbourInvolved) form.set("neighbour", "1");
+      if (sendIntro) form.set("sendIntro", "1");
+      if (sendFirstSms) form.set("sendFirstSms", "1");
+      form.set("situation", access === "vacant" ? "vacant" : access === "landlord" ? "landlord" : situation);
       if (emergency) form.set("emergency", "1");
       const code = voucher.trim().toUpperCase().replace(/\s+/g, "");
       if (code) form.set("voucher", code);
@@ -590,7 +625,8 @@ export function NewJobScreen() {
       if (isBusiness(business)) writeStoredNewJobIntro({ business, tenants, result: created });
       setError("");
       setResult(created);
-      const plan = situationPlan(situation, emergency, tenants.some((row) => row.email.includes("@")));
+      if (linkChoice === "combine" && !sendIntro) setIntroPhase(sendFirstSms ? "sms" : "done");
+      const plan = situationPlan(access === "vacant" ? "vacant" : access === "landlord" ? "landlord" : situation, emergency, tenants.some((row) => row.email.includes("@")));
       if (plan.next === "schedule" && created.jobId) {
         router.push(`/jobs/schedule?job=${encodeURIComponent(created.jobId)}`);
       } else if (plan.next === "sms" && created.jobId && isBusiness(business)) {
@@ -779,6 +815,52 @@ export function NewJobScreen() {
     );
   }
 
+  function chooseParent(job: ParentPick) {
+    setParentJobId(job.jobId);
+    if (job.address) setAddress(job.address);
+  }
+
+  function chooseAccess(value: AccessChoice) {
+    setAccess(value);
+    setSituation(value === "vacant" ? "vacant" : value === "landlord" ? "landlord" : "tenant");
+  }
+
+  function chooseLink(value: LinkChoice) {
+    setLinkChoice(value);
+    if (value === "combine") {
+      setSendIntro(false);
+      setSendFirstSms(false);
+    } else {
+      setSendIntro(true);
+      setSendFirstSms(true);
+      setParentJobId("");
+    }
+  }
+
+  const setupFields = (
+    <NewJobSetupFields
+      business={isBusiness(business) ? business : null}
+      address={address}
+      jobType={jobType}
+      link={linkChoice}
+      parentJobId={parentJobId}
+      access={access}
+      neighbour={neighbourInvolved}
+      sendIntro={sendIntro}
+      sendFirstSms={sendFirstSms}
+      onJobType={(value) => {
+        setJobType(value);
+        setJobDetails((current) => ({ ...current, time: value === "quote" ? "quote" : current.time === "quote" ? "" : current.time, visits: value === "quote" ? "" : current.visits }));
+      }}
+      onLink={chooseLink}
+      onParent={chooseParent}
+      onAccess={chooseAccess}
+      onNeighbour={setNeighbourInvolved}
+      onSendIntro={setSendIntro}
+      onSendFirstSms={setSendFirstSms}
+    />
+  );
+
   if (result && isBusiness(business) && introPhase !== "done") {
     const people: IntroTenant[] = (result.tenants.length > 0 ? result.tenants : tenants).map((row) => ({
       name: row.name,
@@ -956,6 +1038,7 @@ export function NewJobScreen() {
       >
         <div className="contents">
           {summary ? <ErrorBanner message={summary} /> : null}
+          {setupFields}
           <p className="text-base text-neutral-700">{businessLabel(business)}</p>
           <p className="text-base text-neutral-700">
             {readyFiles.length > 0
@@ -1040,6 +1123,7 @@ export function NewJobScreen() {
     <Screen title="New job" back={<BackLink href="/jobs" />}>
       <div className="contents">
           {summary ? <ErrorBanner message={summary} /> : null}
+          {setupFields}
           <Marked active={Object.keys(marks)[0] === "company"} className="flex flex-col gap-2">
             <div className="grid grid-cols-1 gap-3">
               {(["emoro", "emporo"] as const).map((id) => (
