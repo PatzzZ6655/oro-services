@@ -5,8 +5,9 @@ import test from "node:test";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
 
 test("a TEST dry run does not count as sent, and a real email does", () => {
-  assert.equal(invoiceCountsAsSent("TEST_INV_S011", true, false), false);
-  assert.equal(invoiceCountsAsSent("TEST_INV_S011", true, true), true);
+  assert.equal(invoiceCountsAsSent("TEST_INV_S011", true, false), true);
+  assert.equal(invoiceCountsAsSent("TEST_INV_S011", false, false), false);
+  assert.equal(invoiceCountsAsSent("TEST_INV_S011", false, true), true);
   assert.equal(invoiceCountsAsSent("EMB_INV_0200", true, false), true);
 });
 

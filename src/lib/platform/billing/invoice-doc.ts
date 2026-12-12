@@ -139,7 +139,8 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
     const docId = textOf(sections.docId);
     const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim();
     const due = textOf(sections.dueDate) || (row.due_date ? String(row.due_date).slice(0, 10) : "");
-    const sent = invoiceCountsAsSent(number, invoiceSentSeen(row.any_sent), invoiceSentSeen(row.emailed));
+    const flags = rowSentFlags(row);
+    const sent = invoiceCountsAsSent(number, flags.anySent, flags.emailed);
     const emailedAt = row.emailed_at instanceof Date ? row.emailed_at.toISOString() : typeof row.emailed_at === "string" ? row.emailed_at : "";
     const anyAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "";
     return {
@@ -153,7 +154,7 @@ export async function listJobInvoices(query: Query, jobId: string): Promise<List
       dueDate: due,
       issueDate: textOf(sections.issueDate) || (row.issue_date ? String(row.issue_date).slice(0, 10) : ""),
       sent,
-      sentAt: sent ? (/^TEST_INV_S\d+$/.test(number) ? emailedAt : anyAt || emailedAt) : "",
+      sentAt: sent ? emailedAt || anyAt : "",
       paidAt: textOf(sections.paidAt),
       invoiceType: textOf(sections.invoiceType),
       pdfId: textOf(sections.pdfId),
@@ -238,10 +239,21 @@ export async function listStoredInvoiceTypes(query: Query, jobId: string): Promi
   });
 }
 
-/** A TEST_INV_S number counts as sent only after a real email. An older dry run does not. */
+/**
+ * Any sent event blocks another email, including an older row whose detail
+ * has no emailed flag and a driver that returns the boolean as "t".
+ * A dry run does not write a sent event, so it does not block.
+ */
 export function invoiceCountsAsSent(number: string, anySent: boolean, emailed: boolean): boolean {
-  if (/^TEST_INV_S\d+$/.test(number.trim())) return emailed;
+  void number;
   return anySent || emailed;
+}
+
+function rowSentFlags(row: { any_sent?: unknown; emailed?: unknown; sent?: unknown }): { anySent: boolean; emailed: boolean } {
+  return {
+    anySent: invoiceSentSeen(row.any_sent) || invoiceSentSeen(row.sent),
+    emailed: invoiceSentSeen(row.emailed),
+  };
 }
 
 function sentFlagsSql(docId: string): string {
@@ -264,7 +276,8 @@ export async function invoiceSendState(input: { query: Query; jobId: string; num
   if (!row?.id) return null;
   const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
   const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim() || input.number.trim();
-  return { id: row.id, sent: invoiceCountsAsSent(number, invoiceSentSeen(row.any_sent), invoiceSentSeen(row.emailed)) };
+  const flags = rowSentFlags(row);
+  return { id: row.id, sent: invoiceCountsAsSent(number, flags.anySent, flags.emailed) };
 }
 
 export async function loadInvoicePayment(input: { query: Query; jobId: string; number: string }): Promise<{ id: string; sent: boolean; paidAt: string; pdfId: string; invoiceType: string; dueDate: string; issueDate: string; sentAt: string; reminderSentAt: string } | null> {
@@ -279,10 +292,11 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
   if (!row?.id) return null;
   const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
   const number = (row.number ?? "").trim() || textOf(sections.invoiceNumber) || (row.note ?? "").trim() || input.number.trim();
-  const sent = invoiceCountsAsSent(number, invoiceSentSeen(row.any_sent), invoiceSentSeen(row.emailed));
+  const flags = rowSentFlags(row);
+  const sent = invoiceCountsAsSent(number, flags.anySent, flags.emailed);
   const emailedAt = row.emailed_at instanceof Date ? row.emailed_at.toISOString() : typeof row.emailed_at === "string" ? row.emailed_at : "";
   const anyAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : typeof row.sent_at === "string" ? row.sent_at : "";
-  const sentAt = sent ? (/^TEST_INV_S\d+$/.test(number) ? emailedAt : anyAt || emailedAt) : "";
+  const sentAt = sent ? emailedAt || anyAt : "";
   return {
     id: row.id,
     sent,
