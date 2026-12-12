@@ -6,6 +6,7 @@ import { thankYouVoucherSentence } from "@/lib/jobs-app/sms";
 import type { Business, Contact, JobsResult, LeaveResult } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { notionId } from "@/lib/platform/fields";
+import { storedSmtpThread } from "@/lib/platform/gmail-ids";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -409,7 +410,7 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
           address: facts.address,
           names: facts.people.map((person) => person.name),
           vacant: facts.vacant === true,
-          replyTo: facts.replyTo ?? "",
+          replyTo: await storedSmtpThread(database.query, notionId(jobId), facts.replyTo ?? ""),
         },
         query: database.query,
         markEmailed: async () => true,

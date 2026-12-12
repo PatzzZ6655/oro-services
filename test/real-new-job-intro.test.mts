@@ -104,6 +104,10 @@ test("a real intro is tenant-only, has no time, and saves the thread id", async 
       sent.push(message);
       return { sent: true, messageId: "<intro@test>" };
     },
+    lookupGmail: async (rfc) => {
+      assert.equal(rfc, "<intro@test>");
+      return { id: "1a25e4c7292b3e01", threadId: "1a25e4c7292b3e02" };
+    },
   });
   assert.equal(result.body.ok && result.body.status, "sent");
   assert.equal(sent.length, 1);
@@ -114,8 +118,8 @@ test("a real intro is tenant-only, has no time, and saves the thread id", async 
   assert.equal((sent[0]?.text ?? "").includes("booked the repair"), false);
   assert.match(sent[0]?.html ?? "", /ci3\.googleusercontent\.com\/mail-sig\//);
   assert.equal((sent[0]?.html ?? "").includes("orosvc.com/email/"), false);
-  assert.equal(richText(notion.patches[0]?.["Email Thread ID"]), "<intro@test>");
-  assert.equal(richText(notion.patches[0]?.["Email Msg ID"]), "<intro@test>");
+  assert.equal(richText(notion.patches[0]?.["Email Msg ID"]), "1a25e4c7292b3e01");
+  assert.equal(richText(notion.patches[0]?.["Email Thread ID"]), "1a25e4c7292b3e02");
   assert.equal("Status" in (notion.patches[0] ?? {}), false);
 });
 
@@ -195,8 +199,18 @@ test("a platform queue is hidden from Make's flush, and an existing thread is no
   assert.equal(posted, false);
   const sample = introHoldForMake(JSON.stringify({ desc: "Leaking tap", sender: "platform" }));
   assert.equal(JSON.parse(sample).desc, "");
-  const marked = introNotionProperties({ status: "sent", payload: "{}", stamp: "2026-12-07T10:00:00", messageId: "<intro@test>" });
-  assert.equal(richText(marked["Email Thread ID"]), "<intro@test>");
+  const marked = introNotionProperties({
+    status: "sent",
+    payload: "{}",
+    stamp: "2026-12-07T10:00:00",
+    gmailMessageId: "1a25e4c7292b3e01",
+    gmailThreadId: "1a25e4c7292b3e02",
+  });
+  assert.equal(richText(marked["Email Msg ID"]), "1a25e4c7292b3e01");
+  assert.equal(richText(marked["Email Thread ID"]), "1a25e4c7292b3e02");
+  const ignored = introNotionProperties({ status: "sent", payload: "{}", stamp: "2026-12-07T10:00:00", gmailMessageId: "<intro@test>", gmailThreadId: "<intro@test>" });
+  assert.equal(ignored["Email Msg ID"], undefined);
+  assert.equal(ignored["Email Thread ID"], undefined);
 });
 
 test("a native job does not create a Drive folder or link a tenant to the property", async () => {

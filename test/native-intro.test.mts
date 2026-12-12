@@ -203,7 +203,7 @@ test("the production database is refused before any send", async () => {
   });
   assert.equal(result.status, 503);
   assert.equal(called, false);
-  const properties = introNotionProperties({ status: "sent", payload: "{}", stamp: "2026-12-07T10:00:00", clearFlag: true, messageId: "abc" });
+  const properties = introNotionProperties({ status: "sent", payload: "{}", stamp: "2026-12-07T10:00:00", clearFlag: true, gmailMessageId: "abc" });
   assert.equal("Status" in properties, false);
   const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
   const route = readFileSync(new URL("../src/app/api/platform/intro-flush/route.ts", import.meta.url), "utf8");

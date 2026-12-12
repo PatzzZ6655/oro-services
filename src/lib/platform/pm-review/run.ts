@@ -5,6 +5,7 @@ import type { Business } from "@/lib/jobs-app/types";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendIntroFromCompany } from "@/lib/gmail";
+import { storedSmtpThread } from "@/lib/platform/gmail-ids";
 import { postTelegram } from "@/lib/job-status/chase";
 import { checked, emailText, notionId, phoneText, plain, rollupEmail } from "@/lib/platform/fields";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
@@ -162,7 +163,8 @@ export async function placePmReview(input: {
     await input.query(`UPDATE platform.pm_review_emails SET status = 'alerted' WHERE job_id = $1 AND status = 'pending'`, [jobId]);
     return { status: "alerted" };
   }
-  const replyTo = scheduleMessageId(band === "tenant" ? input.tenantReply : input.scheduleReply);
+  const chosen = band === "tenant" ? input.tenantReply : input.scheduleReply;
+  const replyTo = scheduleMessageId(await storedSmtpThread(input.query, jobId, chosen));
   const letter = band === "tenant"
     ? tenantThanksLetter({ name: input.tenantName, address: input.address, comment: input.comment, business: input.business })
     : pmReviewLetter({

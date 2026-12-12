@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import type { Business } from "@/lib/jobs-app/types";
 import { sendIntroFromCompany } from "@/lib/gmail";
+import { smtpReplyHeader } from "@/lib/platform/gmail-ids";
 import { checked, notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
@@ -135,7 +136,7 @@ async function sendQueued(input: {
   const row = claimed[0];
   if (!row) return { status: "skipped", to: completionTestInbox };
   const to = row.to_address || completionTestInbox;
-  const reply = row.message_id || input.fallback.replyTo;
+  const reply = smtpReplyHeader(row.message_id || input.fallback.replyTo);
   const text = completionPlain(row.html || input.fallback.html);
   const mailed = await input.mail({
     to,

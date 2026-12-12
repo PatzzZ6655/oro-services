@@ -3,6 +3,7 @@
  */
 
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { smtpReplyHeader } from "@/lib/platform/gmail-ids";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 
 export type ThreadDraft = {
@@ -29,8 +30,8 @@ function thread(input: { subject: string; threadId: string; pmEmail: string; to:
   return {
     to: input.to.trim(),
     subject,
-    inReplyTo: input.threadId.trim(),
-    references: input.threadId.trim(),
+    inReplyTo: smtpReplyHeader(input.threadId),
+    references: smtpReplyHeader(input.threadId),
     cc: input.pmEmail.trim(),
     body: input.body,
     sends: false,
@@ -59,8 +60,8 @@ export function emergencyHelpDraft(input: { brand: string; address: string; pmEm
   return {
     to: input.pmEmail.trim(),
     subject: input.subject.trim() || `Help needed at ${input.address.trim()}`,
-    inReplyTo: input.threadId.trim(),
-    references: input.threadId.trim(),
+    inReplyTo: smtpReplyHeader(input.threadId),
+    references: smtpReplyHeader(input.threadId),
     cc: "",
     body: `Hi,\n\nWe've been trying to reach someone by phone about the emergency at ${input.address.trim()} and haven't got through. Could you help us make contact?\n\nThanks, Pat - ${input.brand.trim()}`,
     sends: false,

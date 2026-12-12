@@ -33,6 +33,7 @@ The form sends through Google Workspace SMTP (`smtp.gmail.com`) when both requir
 | --- | --- | --- |
 | `GMAIL_USER` | Yes | Workspace address that signs in, for example `pat.z@orosvc.com`. This is the From address. |
 | `GMAIL_APP_PASSWORD` | Yes | App password for that account. Spaces are ignored. |
+| `GOOGLE_GMAIL_REFRESH_TOKEN` | No | Offline token for the same mailbox, with `https://www.googleapis.com/auth/gmail.readonly`. After a native intro, the app looks up Gmail's message id and thread id with `rfc822msgid:` and stores those in Notion. The RFC Message-ID stays in the copy database. |
 | `MAIL_FROM_NAME` | No | Display name. Defaults to `ORO Services`. |
 
 The message is delivered to the brand inbox (`info.emoro@`, `info.emporo@`, or `info@`). Reply-To is the person who filled in the form. A photo up to 2 MB is attached when they add one.

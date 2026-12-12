@@ -1,4 +1,5 @@
 import { bricksQuoteBody, bricksSendTarget, isBricksAgentAddress } from "@/lib/platform/billing/bricks";
+import { smtpReplyHeader } from "@/lib/platform/gmail-ids";
 import { billingShadowEnabled, isBillingTestJob } from "@/lib/platform/billing/gate";
 import { quoteRecipient, quoteReply, quoteTestRecipient, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
 import type { QuoteLine } from "@/lib/platform/billing/quote-flow";
@@ -52,8 +53,8 @@ export async function deliverQuoteReply(input: {
     to: who.to,
     subject: mail.subject,
     text: mail.text,
-    inReplyTo: input.threadId.trim(),
-    references: input.threadId.trim(),
+    inReplyTo: smtpReplyHeader(input.threadId),
+    references: smtpReplyHeader(input.threadId),
     cc: "",
     ...(input.kind === "formal" && input.pdf
       ? { attachments: [{ filename: "quote.pdf", content: Buffer.from(input.pdf), contentType: "application/pdf" }] }

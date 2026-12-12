@@ -1,4 +1,5 @@
 import type { ThreadDraft } from "@/lib/job-status/copy";
+import { smtpReplyHeader } from "@/lib/platform/gmail-ids";
 import { collectKeyDraft, shadowVisitPlan, visitWhenLabel, type VisitPlan } from "@/lib/job-status/keys";
 
 /** Platform columns. Work time stays in scheduled_at. Calendar does not write these back. */
@@ -56,8 +57,8 @@ function draft(input: { to: string; cc: string; subject: string; threadId: strin
     to: input.to.trim(),
     cc: input.cc.trim(),
     subject: replySubject(input.subject),
-    inReplyTo: input.threadId.trim(),
-    references: input.threadId.trim(),
+    inReplyTo: smtpReplyHeader(input.threadId),
+    references: smtpReplyHeader(input.threadId),
     body: input.body,
     sends: false,
   };

@@ -92,6 +92,11 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
       row.contactParty || "tenant", row.emergency === true,
     ],
   );
+  await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS email_msg_id text`).catch(() => undefined);
+  await query(
+    `UPDATE platform.jobs SET email_msg_id = CASE WHEN $2 <> '' THEN $2 ELSE email_msg_id END WHERE notion_id = $1`,
+    [row.notionId, row.emailMsgId],
+  ).catch(() => undefined);
 }
 
 export async function replaceJobContacts(query: Query, jobId: string, links: { contactId: string; role: string }[]): Promise<void> {
