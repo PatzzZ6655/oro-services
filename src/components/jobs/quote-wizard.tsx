@@ -10,7 +10,7 @@ import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/comp
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
 import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
-import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { amountsReady, notesWithPrice, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 
 type Heard = {
@@ -77,7 +77,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [docId, setDocId] = useState("");
   const [quoteId, setQuoteId] = useState("");
   const [message, setMessage] = useState("");
-  const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [errorLink, setErrorLink] = useState("");
@@ -396,34 +395,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }
   }
 
-  async function markAccepted() {
-    setBusy("Saving");
-    setError("");
-    try {
-      await postJobs("/jobs/api/quote", { mode: "quoteAccept", business, jobId, title, address });
-      setAccepted(true);
-      setMessage("Quote marked accepted.");
-    } catch (reason) {
-      fail(reason);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function undoAccepted() {
-    setBusy("Saving");
-    setError("");
-    try {
-      await postJobs("/jobs/api/quote", { mode: "quoteUndo", business, jobId, title, address });
-      setAccepted(false);
-      setMessage("Acceptance removed.");
-    } catch (reason) {
-      fail(reason);
-    } finally {
-      setBusy("");
-    }
-  }
-
   async function sendReview() {
     setBusy("Sending");
     setError("");
@@ -617,16 +588,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {pdfUrl ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
           {docUrl ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
           {offer === "email" && quoteId ? <><JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton><ActionHint id="quoteMarkSent" /></> : null}
-          {showsQuotePdfCheck(title, address) ? (
-            accepted ? (
-              <JobsButton type="button" variant="outline" onClick={() => void undoAccepted()}>Undo</JobsButton>
-            ) : (
-              <>
-              <JobsButton type="button" onClick={() => void markAccepted()}>Mark accepted</JobsButton>
-              <ActionHint id="quoteAccept" />
-              </>
-            )
-          ) : null}
         </div>
       ) : null}
     </Screen>

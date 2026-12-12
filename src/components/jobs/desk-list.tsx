@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
+import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
+import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
+import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
+import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import type { DeskDoc, DeskRow } from "@/lib/jobs-app/desk-list";
-import type { Business } from "@/lib/jobs-app/types";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -17,6 +20,7 @@ export function DeskList() {
   const [rows, setRows] = useState<DeskRow[] | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [openId, setOpenId] = useState("");
   const lock = useRef({ held: false });
 
   useEffect(() => {
@@ -108,24 +112,37 @@ export function DeskList() {
                   <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Status</th>
                   <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Quote</th>
                   <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Tax invoice</th>
+                  <th className="sticky top-0 border-b border-black bg-white px-4 py-2">More</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <tr key={row.jobId} className="align-top">
-                    <td className="border-b border-black px-4 py-3">{row.address || row.title}</td>
-                    <td className="border-b border-black px-4 py-3">{row.status}</td>
-                    <td className="border-b border-black px-4 py-3">
-                      {row.quote ? <DocActions label={row.quote.number || "Quote"} doc={row.quote} hint="quoteUpdate" onUpdate={() => updateQuote(row, row.quote as DeskDoc)} /> : null}
-                    </td>
-                    <td className="border-b border-black px-4 py-3">
-                      <div className="flex flex-col gap-3">
-                        {row.invoices.map((invoice) => (
-                          <DocActions key={invoice.pageId} label={invoice.number || "Invoice"} doc={invoice} hint="invoiceUpdate" onUpdate={() => updateInvoice(row, invoice)} />
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
+                  <Fragment key={row.jobId}>
+                    <tr className="align-top">
+                      <td className="border-b border-black px-4 py-3">{row.address || row.title}</td>
+                      <td className="border-b border-black px-4 py-3">{row.status}</td>
+                      <td className="border-b border-black px-4 py-3">
+                        {row.quote ? <DocActions label={row.quote.number || "Quote"} doc={row.quote} hint="quoteUpdate" onUpdate={() => updateQuote(row, row.quote as DeskDoc)} /> : null}
+                      </td>
+                      <td className="border-b border-black px-4 py-3">
+                        <div className="flex flex-col gap-3">
+                          {row.invoices.map((invoice) => (
+                            <DocActions key={invoice.pageId} label={invoice.number || "Invoice"} doc={invoice} hint="invoiceUpdate" onUpdate={() => updateInvoice(row, invoice)} />
+                          ))}
+                        </div>
+                      </td>
+                      <td className="border-b border-black px-4 py-3">
+                        <button type="button" className="font-semibold underline" onClick={() => setOpenId((current) => current === row.jobId ? "" : row.jobId)}>{openId === row.jobId ? "Close" : "Details"}</button>
+                      </td>
+                    </tr>
+                    {openId === row.jobId ? (
+                      <tr key={`${row.jobId}-detail`}>
+                        <td colSpan={5} className="border-b border-black bg-neutral-50 px-4 py-4">
+                          <DeskDetail row={row} onNote={setNote} onError={setError} />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -148,6 +165,155 @@ function DocActions({ label, doc, hint, onUpdate }: { label: string; doc: DeskDo
           <button type="button" className="w-fit underline" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) onUpdate(); }} onClick={onUpdate}>Update</button>
           <ActionHint id={hint} />
         </>
+      ) : null}
+    </div>
+  );
+}
+
+type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string };
+type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; sent?: boolean; paidAt?: string; invoiceType?: string };
+type LoadedJob = { title: string; address: string; customer: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string };
+
+function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void }) {
+  const [quotes, setQuotes] = useState<ListedQuote[]>([]);
+  const [decision, setDecision] = useState(false);
+  const [variation, setVariation] = useState(false);
+  const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
+  const [job, setJob] = useState<LoadedJob | null>(null);
+  const [bricks, setBricks] = useState(false);
+  const [pmReply, setPmReply] = useState("");
+  const [payFor, setPayFor] = useState("");
+  const [payOn, setPayOn] = useState("");
+  const [payComplete, setPayComplete] = useState(false);
+  const [undoFor, setUndoFor] = useState("");
+  const [pickup, setPickup] = useState("");
+  const quoteHref = `/jobs/job/${row.jobId}/quote?business=${row.business}&title=${encodeURIComponent(row.title)}&address=${encodeURIComponent(row.address)}`;
+
+  useEffect(() => {
+    let cancel = false;
+    void Promise.all([
+      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ job: LoadedJob }>("/jobs/api/job", { action: "load", business: row.business, jobId: row.jobId }),
+      postJobs<{ show?: boolean; excerpt?: string; autoAccepted?: boolean }>("/jobs/api/quote", { mode: "quoteApproval", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: row.title, from: row.title, subject: row.title }),
+    ]).then(([quoteList, invoiceList, loaded, approval]) => {
+      if (cancel) return;
+      setQuotes(quoteList.quotes ?? []);
+      setDecision(quoteList.decision === true);
+      setVariation(quoteList.variation === true);
+      setInvoices(invoiceList.invoices ?? []);
+      setJob(loaded.job);
+      setPickup((loaded.job.keyPickupDate || "").slice(0, 10));
+      setBricks(approval.autoAccepted === true);
+      setPmReply(approval.show ? approval.excerpt || "Accepted" : "");
+    }).catch(() => { if (!cancel) onError("The job detail could not be loaded."); });
+    return () => { cancel = true; };
+  }, [onError, row.address, row.business, row.jobId, row.title]);
+
+  function say(message: string) {
+    onError("");
+    onNote(message);
+  }
+
+  return (
+    <div className="flex flex-col gap-4 text-sm">
+      <a href={quoteHref} className="w-fit font-semibold underline">Write quote</a>
+      {quotes.map((quote) => (
+        <div key={quote.pageId} className="flex flex-col gap-2">
+          <p className="font-semibold">{quote.quoteId || "Quote"} · {quote.status || "draft"}</p>
+          {variation && quote.source === "formal" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => say(result.message)).catch(() => onError("The variation was not filed."))}>Variation</button>
+              <ActionHint id="quoteVariation" />
+              {row.business === "emoro" ? <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => say(result.message)).catch(() => onError("The variation was not filed."))}>Fence</button> : null}
+            </div>
+          ) : null}
+          {decision && quote.source === "formal" ? (
+            <label className="flex flex-col gap-1">
+              Accepted / Rejected
+              <select value={quoteDecisionMark(quote.status)} onChange={(event) => {
+                const value = event.target.value;
+                if (value !== "approve" && value !== "reject") return;
+                void postJobs<{ message: string; status?: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => { say(result.message); if (result.status) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status || item.status } : item)); }).catch(() => onError("The quote was not filed."));
+              }} className="min-h-11 max-w-xs rounded-xl border border-black px-3">
+                <option value="">Not marked</option>
+                <option value="approve">Accepted</option>
+                <option value="reject">Rejected</option>
+              </select>
+              <ActionHint id="quoteAccept" />
+            </label>
+          ) : null}
+          {quote.quoteId && showsQuotePdfCheck(row.title, row.address) ? (
+            quote.status === "accepted" ? (
+              <div>
+                <button type="button" className="underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndo", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: quote.quoteId }).then(() => { say("Acceptance removed."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => onError("The acceptance was not removed."))}>Undo acceptance</button>
+                <ActionHint id="quoteUndo" />
+              </div>
+            ) : (
+              <div>
+                <button type="button" className="underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: quote.quoteId }).then(() => { say("Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch(() => onError("The quote was not marked accepted."))}>Mark accepted</button>
+                <ActionHint id="quoteAccept" />
+              </div>
+            )
+          ) : null}
+          {quote.quoteId && showsQuotePdfCheck(row.title, row.address) && quote.status === "draft" ? (
+            <div>
+              <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: quote.quoteId }).then((result) => { say(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => onError("The quote was not marked sent."))}>Mark sent</button>
+              <ActionHint id="quoteMarkSent" />
+            </div>
+          ) : null}
+        </div>
+      ))}
+      {bricks ? (
+        <div>
+          <p>Accepted automatically from B+A email</p>
+          <button type="button" className="underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteUndoBa", business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then(() => { setBricks(false); say("Automatic acceptance removed."); }).catch(() => onError("The acceptance was not removed."))}>Undo</button>
+        </div>
+      ) : null}
+      {pmReply ? (
+        <div>
+          <p>The property manager replied: {pmReply}</p>
+          <button type="button" className="underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then(() => { setPmReply(""); say("Quote marked accepted."); }).catch(() => onError("The quote was not marked accepted."))}>Accepted</button>
+          <ActionHint id="quoteAccept" />
+        </div>
+      ) : null}
+      {invoices.map((invoice) => (
+        <div key={invoice.id} className="flex flex-col gap-2">
+          <p className="font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.paidAt ? " · paid" : ""}</p>
+          {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? (
+            <div>
+              <button type="button" className="underline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</button>
+              <ActionHint id="invoicePaid" />
+            </div>
+          ) : null}
+          {payFor === invoice.id ? (
+            <div className="flex flex-col gap-2">
+              <label className="flex flex-col gap-1">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 max-w-xs rounded-xl border border-black px-3" /></label>
+              {invoiceCompleteTick(invoice.invoiceType ?? "") ? <label className="flex items-center gap-2"><input type="checkbox" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
+              {invoicePaidJobStatus(invoice.invoiceType ?? "", false) ? <p>The platform job will be set to {invoicePaidJobStatus(invoice.invoiceType ?? "", false)}.</p> : null}
+              <p>Move this PDF from Recently to Received?</p>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { say(result.message); setPayFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: payOn } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid."))}>Confirm paid</button>
+              <button type="button" className="w-fit underline" onClick={() => setPayFor("")}>Back</button>
+            </div>
+          ) : null}
+          {invoice.paidAt && undoFor !== invoice.id ? <button type="button" className="w-fit underline" onClick={() => { setUndoFor(invoice.id); setPayFor(""); }}>Undo paid</button> : null}
+          {undoFor === invoice.id ? (
+            <div className="flex flex-col gap-2">
+              <p>Move this PDF back to Recently and show Sent again?</p>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, confirm: true }).then((result) => { say(result.message); setUndoFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: "" } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "Paid was not removed."))}>Confirm undo</button>
+              <ActionHint id="invoiceUndoPaid" />
+              <button type="button" className="w-fit underline" onClick={() => setUndoFor("")}>Back</button>
+            </div>
+          ) : null}
+        </div>
+      ))}
+      {job?.vacant ? (
+        <div className="flex flex-col gap-2">
+          <label className="flex flex-col gap-1">Key pickup date<input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className="min-h-11 max-w-xs rounded-xl border border-black px-3" /></label>
+          <button type="button" className="w-fit underline" onClick={() => void postJobs("/jobs/api/job", { action: "keyEmail", business: row.business, jobId: row.jobId, address: job.address || row.address, brand: businessLabel(row.business), pmFirstName: (job.customer || "").split(" ")[0] ?? "", pickupDate: pickup }).then(() => say("Key email sent.")).catch(() => onError("The key email was not sent."))}>Send key pickup email</button>
+          <ActionHint id="keyEmail" />
+          <p>Key email: {job.keyEmailStatus || "none"}</p>
+        </div>
       ) : null}
     </div>
   );
