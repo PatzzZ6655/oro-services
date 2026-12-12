@@ -20,6 +20,7 @@ export async function saveCalendarNotion(input: {
   start?: string;
   end?: string;
   clear?: boolean;
+  scheduleKey?: string;
   fetchImpl?: typeof fetch;
   token?: string;
   alert?: (text: string) => Promise<boolean>;
@@ -45,7 +46,7 @@ function rich(content: string): { rich_text: { type: "text"; text: { content: st
 }
 
 /** The Notion fields Make writes after it creates a calendar event. The same values can be written again. */
-export function calendarNotionProperties(input: { eventId?: string; start?: string; end?: string; clear?: boolean }): Record<string, unknown> {
+export function calendarNotionProperties(input: { eventId?: string; start?: string; end?: string; clear?: boolean; scheduleKey?: string }): Record<string, unknown> {
   if (input.clear) {
     return {
       "Google Calendar Event ID": { rich_text: [] },
@@ -56,6 +57,8 @@ export function calendarNotionProperties(input: { eventId?: string; start?: stri
     "Google Calendar Event ID": rich(input.eventId ?? ""),
     "Scheduled Email Send": { checkbox: true },
   };
+  const key = input.scheduleKey?.trim().slice(0, 1900) ?? "";
+  if (key) properties["Last Schedule Emailed"] = { rich_text: [{ type: "text", text: { content: key } }] };
   if (input.start) {
     properties["Scheduled Date"] = {
       date: { start: input.start, ...(input.end ? { end: input.end } : {}), time_zone: "Australia/Melbourne" },
@@ -75,6 +78,7 @@ export async function writeCalendarNotion(input: {
   start?: string;
   end?: string;
   clear?: boolean;
+  scheduleKey?: string;
   fetchImpl?: typeof fetch;
   token?: string;
 }): Promise<boolean> {
