@@ -1,3 +1,6 @@
+import { invoiceDocProperty } from "@/lib/platform/real-switch";
+import { invoicePdfFields } from "@/lib/platform/invoices/notion-draft";
+
 /**
  * Status labels Make writes when a tax invoice is sent.
  * Stage 1 and Stage 2 use Make's existing "Send" wording.
@@ -12,12 +15,23 @@ export function notionSentInvoiceStatus(type: string): string {
   return "Sent (Final Tax Invoice)";
 }
 
-export function notionSentInvoiceProperties(type: string, issueDate: string): Record<string, unknown> {
+function rich(content: string): { rich_text: { type: "text"; text: { content: string } }[] } {
+  return { rich_text: [{ type: "text", text: { content: content.slice(0, 2000) } }] };
+}
+
+export function notionSentInvoiceProperties(type: string, issueDate: string, files?: { pdfUrl?: string; pdfId?: string; docId?: string }): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     Status: { select: { name: notionSentInvoiceStatus(type) } },
   };
   const day = issueDate.trim().slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(day)) properties["Issue Date"] = { date: { start: day } };
+  const docId = files?.docId?.trim() ?? "";
+  const pdfId = files?.pdfId?.trim() ?? "";
+  const pdfUrl = files?.pdfUrl?.trim() ?? "";
+  if (docId) properties[invoiceDocProperty(type)] = rich(docId);
+  const pdf = invoicePdfFields(type);
+  if (pdfId) properties[pdf.id] = rich(pdfId);
+  if (pdfUrl) properties[pdf.url] = { url: pdfUrl };
   return properties;
 }
 

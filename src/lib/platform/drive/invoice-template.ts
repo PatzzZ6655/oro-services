@@ -95,6 +95,7 @@ export async function createTestGeneralInvoice(input: {
   allocate?: (query: Query) => Promise<string | null>;
   liveNumber?: string;
   existingDocId?: string;
+  reuseNumber?: string;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const suggestion = amountSuggestion(input.amountEx);
   const templateId = invoiceTemplateId(input.business, input.type);
@@ -130,10 +131,12 @@ export async function createTestGeneralInvoice(input: {
       [input.jobId],
     ).catch(() => [])
     : [];
-  let invoiceNumber = liveNumber || nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""));
+  const numbers = taken.map((row) => row.number ?? "");
+  const reuse = input.reuseNumber ?? "";
+  let invoiceNumber = liveNumber || nextInvoiceNumber(requested, numbers, "", reuse);
   if (!invoiceNumber && input.query && input.allocate) {
     const allocated = (await input.allocate(input.query)) ?? "";
-    invoiceNumber = nextInvoiceNumber(requested, taken.map((row) => row.number ?? ""), allocated);
+    invoiceNumber = nextInvoiceNumber(requested, numbers, allocated, reuse);
   }
   if (!liveNumber && !/^TEST_INV_S\d+$/.test(invoiceNumber)) {
     return { status: 503, body: { ok: false, message: "A TEST invoice number was not available. The template was not copied." } };

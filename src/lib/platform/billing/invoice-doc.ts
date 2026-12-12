@@ -32,6 +32,28 @@ export function invoiceUpdateAllowed(input: { title?: string; address?: string; 
   return "ok";
 }
 
+/** Keeps an unsent draft's real number. A missing row is stored. A new sequence number is not taken. */
+export async function keepRealInvoiceNumber(input: { query: Query; business: BillingBusiness; jobId: string; invoiceType: string; number: string }): Promise<string | null> {
+  const number = input.number.trim();
+  try {
+    const found = await input.query<{ number: string }>(
+      `SELECT number FROM platform.billing_docs WHERE business = $1 AND kind = 'invoice' AND number = $2 LIMIT 1`,
+      [input.business, number],
+    );
+    if (found[0]?.number) return found[0].number;
+    await input.query(
+      `INSERT INTO platform.billing_docs (
+         kind, business, job_id, is_test, shadow, number, suffix, revision, status,
+         invoice_type, make_hook_used, created_by, note, sections
+       ) VALUES ('invoice', $1, $2, false, false, $3, '', 1, 'draft', NULLIF($4, ''), false, 'invoice-live', $3, '{}'::jsonb)`,
+      [input.business, input.jobId, number, input.invoiceType],
+    );
+    return number;
+  } catch {
+    return null;
+  }
+}
+
 /** Reserves the next EMB_INV_ or EMP_INV_ number. The number is kept even if the Doc copy later fails. */
 export async function claimRealInvoiceNumber(input: { query: Query; business: BillingBusiness; jobId: string; invoiceType: string; externalHighest: number }): Promise<string | null> {
   const prefix = input.business === "emoro" ? "EMB_INV_" : "EMP_INV_";

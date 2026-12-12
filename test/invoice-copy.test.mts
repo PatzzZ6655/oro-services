@@ -41,6 +41,7 @@ test("a used TEST invoice number is left alone and the next free number is used"
   assert.equal(nextInvoiceNumber("TEST_INV_S003", ["TEST_INV_S001"], "TEST_INV_S002"), "TEST_INV_S003");
   assert.equal(nextInvoiceNumber("EMB_INV_0001", ["TEST_INV_S001"], "TEST_INV_S002"), "TEST_INV_S002");
   assert.equal(nextInvoiceNumber("TEST_INV_S001", ["TEST_INV_S001", "TEST_INV_S002"], "TEST_INV_S002"), "");
+  assert.equal(nextInvoiceNumber("", ["TEST_INV_S012"], "", "TEST_INV_S012"), "TEST_INV_S012");
 });
 
 test("unticked photo notes stay out, and a ticked note is Additional work", () => {

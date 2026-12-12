@@ -283,6 +283,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         invoiceNumber={emailInvoice.invoiceNumber}
         pdfUrl={emailInvoice.pdfUrl}
         greetingName={testInvoice ? tenant : job.customer || tenant}
+        invoiceType={emailInvoice.invoiceType ?? ""}
         pmEmail={job.pmEmail}
         pmName={job.customer}
         alreadySent={emailInvoice.sent === true}

@@ -43,10 +43,11 @@ test("plain text keeps its signature and the html replaces that block", () => {
       gallery: { on: false, text: "" },
     },
   });
-  assert.match(invoice.text, /Kind regards,\nPatrick Z/);
+  assert.match(invoice.text, /Kind regards,\n\n\n\nPatrick Z/);
   assert.match(invoice.text, /Phone: 0489 181 188/);
   const html = emailBodyHtml(invoice.text, "emoro");
-  assert.match(html, /Kind regards,<br>Patrick Z/);
+  assert.match(html, /Kind regards,/);
+  assert.match(html, /Patrick Z/);
   assert.equal(html.includes("Phone: 0489 181 188"), false);
   assert.match(html, new RegExp(emoroLogo));
   const reminder = reminderEmail({ business: "emporo", number: "TEST_INV_S001", address: "TEST 1 Test Street" });
