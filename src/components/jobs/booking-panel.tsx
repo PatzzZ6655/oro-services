@@ -2,11 +2,18 @@
 
 import { useState } from "react";
 import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, realBookingTapMessage, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
+import { cleanVisitFor, type VisitFor } from "@/lib/job-status/visit-for";
 import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";
 
-export type PanelVisit = { id: string; date: string; time: string; eventId?: string };
+export type PanelVisit = { id: string; date: string; time: string; eventId?: string; audience?: VisitFor; neighbourEmail?: string; mentionTenant?: boolean };
+
+const visitForChoices: { id: VisitFor; label: string }[] = [
+  { id: "tenant", label: "Tenant" },
+  { id: "neighbour", label: "Neighbour" },
+  { id: "none", label: "No email" },
+];
 
 const chip = (on: boolean) =>
   `min-h-12 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
@@ -50,6 +57,9 @@ export function BookingPanel({
   const suggested = suggestBookSlot({ scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : "" });
   const [slot, setSlot] = useState<BookSlot>(action === "add" ? suggestBookSlot({}) : suggested);
   const [notify, setNotify] = useState(false);
+  const [visitFor, setVisitFor] = useState<VisitFor>("tenant");
+  const [neighbourEmail, setNeighbourEmail] = useState("");
+  const [mentionTenant, setMentionTenant] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const days = bookDayChips();
@@ -62,8 +72,17 @@ export function BookingPanel({
     setAction(next);
     setMessage("");
     const current = visits.find((visit) => visit.id === visitId) ?? visits[0];
-    if (next === "add" || !current) setSlot(suggestBookSlot({}));
-    else setSlot({ date: current.date, time: /^\d{2}:\d{2}$/.test(current.time) || current.time === "morning" || current.time === "afternoon" ? current.time : "" });
+    if (next === "add" || !current) {
+      setSlot(suggestBookSlot({}));
+      setVisitFor("tenant");
+      setNeighbourEmail("");
+      setMentionTenant(false);
+    } else {
+      setSlot({ date: current.date, time: /^\d{2}:\d{2}$/.test(current.time) || current.time === "morning" || current.time === "afternoon" ? current.time : "" });
+      setVisitFor(cleanVisitFor(current.audience));
+      setNeighbourEmail(current.neighbourEmail ?? "");
+      setMentionTenant(current.mentionTenant === true);
+    }
   }
 
   async function confirm() {
@@ -73,6 +92,10 @@ export function BookingPanel({
     const time = action === "cancel" ? chosen?.time ?? "" : slot.time;
     if (!date) {
       setMessage("Choose a date.");
+      return;
+    }
+    if (visitFor === "neighbour" && !neighbourEmail.includes("@")) {
+      setMessage("Enter the neighbour email.");
       return;
     }
     setPending(true);
@@ -87,7 +110,10 @@ export function BookingPanel({
           date,
           time,
           visitId: chosen?.id ?? visitId,
-          notify,
+          notify: visitFor === "tenant" && notify,
+          visitFor,
+          neighbourEmail: visitFor === "neighbour" ? neighbourEmail.trim() : "",
+          mentionTenant: visitFor === "neighbour" && mentionTenant,
           phone,
           address,
           tenantName,
@@ -128,11 +154,43 @@ export function BookingPanel({
           </button>
         ))}
       </div>
-      <label className="mt-4 flex min-h-12 items-center gap-3 text-base font-semibold">
-        <input type="checkbox" checked={notify} onChange={(event) => { if (locked) { explainLocked(); return; } setNotify(event.target.checked); }} className={"size-5" + (locked ? " opacity-40" : "")} />
-        Notify tenant
-      </label>
-      <p className="text-sm">Off. No email. On sends one email to the tenant only.</p>
+      <div className="mt-4">
+        <p className="text-sm font-semibold">Visit for</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Visit for">
+          {visitForChoices.map((choice) => (
+            <button key={choice.id} type="button" aria-pressed={visitFor === choice.id} onClick={() => { if (locked) { explainLocked(); return; } setVisitFor(choice.id); }} className={chip(visitFor === choice.id) + (locked ? " opacity-40" : "")}>
+              {choice.label}
+            </button>
+          ))}
+          <button type="button" className={"min-h-11 px-2 text-sm font-semibold underline" + (locked ? " opacity-40" : "")} onClick={() => { if (locked) { explainLocked(); return; } setVisitFor("none"); }}>
+            Skip
+          </button>
+        </div>
+        <ActionHint id={visitFor === "neighbour" ? "visitForNeighbour" : visitFor === "none" ? "visitForNone" : "visitFor"} />
+      </div>
+      {visitFor === "tenant" ? (
+        <>
+          <label className="mt-4 flex min-h-12 items-center gap-3 text-base font-semibold">
+            <input type="checkbox" checked={notify} onChange={(event) => { if (locked) { explainLocked(); return; } setNotify(event.target.checked); }} className={"size-5" + (locked ? " opacity-40" : "")} />
+            Notify tenant
+          </label>
+          <p className="text-sm text-neutral-500">Off. No email. On sends one email to the tenant only.</p>
+        </>
+      ) : null}
+      {visitFor === "neighbour" ? (
+        <div className="mt-4 flex flex-col gap-2">
+          <label className="text-base">
+            Neighbour email
+            <input type="email" value={neighbourEmail} onChange={(event) => setNeighbourEmail(event.target.value)} className={dateTimeFieldClass} />
+          </label>
+          <ActionHint id="visitNeighbourEmail" />
+          <label className="flex min-h-12 items-center gap-3 text-base font-semibold">
+            <input type="checkbox" checked={mentionTenant} onChange={(event) => setMentionTenant(event.target.checked)} className="size-5" />
+            Mention the tenant
+          </label>
+          <ActionHint id="visitMentionTenant" />
+        </div>
+      ) : null}
       {action && action !== "cancel" ? (
         <div className="mt-4 flex min-w-0 flex-col gap-3">
           <label className="min-w-0 text-base">

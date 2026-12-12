@@ -10,6 +10,7 @@ import { realSwitchOn } from "@/lib/platform/real-switch";
 import { calendarSyncRealJobs } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
+import { cleanVisitFor, ensureVisitForColumns, scheduleMailAllowed, type VisitFor } from "@/lib/job-status/visit-for";
 
 export type BookingWrite = {
   query: Query;
@@ -28,10 +29,13 @@ export type BookingWrite = {
   pmEmail: string;
   actor: string;
   threadId?: string;
+  visitFor?: VisitFor;
+  neighbourEmail?: string;
+  mentionTenant?: boolean;
   sendMail?: (mail: { to: string; cc: string; subject: string; text: string; threadId: string }) => Promise<boolean>;
 };
 
-type StoredVisit = { id: string; date: string; time: string; eventId: string };
+type StoredVisit = { id: string; date: string; time: string; eventId: string; audience: VisitFor; neighbourEmail: string; mentionTenant: boolean };
 
 function clock(time: string): string {
   return /^\d{2}:\d{2}$/.test(time) ? time : "";
@@ -255,11 +259,12 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
      ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END`,
     [jobId, input.business, address || "Untitled job", start, address, written.eventId],
   );
+  await ensureVisitForColumns(input.query);
   await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
   await rows(
     input.query,
-    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, 1, $3, $4, '', $5)`,
-    [`${jobId}-visit-1`, jobId, input.date, clock(input.time), written.eventId],
+    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id, audience, neighbour_email, mention_tenant) VALUES ($1, $2, 1, $3, $4, '', $5, $6, $7, $8)`,
+    [`${jobId}-visit-1`, jobId, input.date, clock(input.time), written.eventId, cleanVisitFor(input.visitFor), (input.neighbourEmail ?? "").trim(), input.mentionTenant === true],
   );
   const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end });
   const notionNote = saved.ok ? "" : " Notion was not updated.";
@@ -298,20 +303,27 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     `SELECT scheduled_at, google_calendar_event_id, address, status FROM platform.jobs WHERE notion_id = $1`,
     [jobId],
   );
-  const visitRows = await rows<{ id: string; visit_date: string | null; visit_time: string | null; event_id: string | null; position: number | string }>(
+  await ensureVisitForColumns(input.query);
+  const visitRows = await rows<{ id: string; visit_date: string | null; visit_time: string | null; event_id: string | null; position: number | string; audience?: string | null; neighbour_email?: string | null; mention_tenant?: boolean | string | null }>(
     input.query,
-    `SELECT id, position, visit_date, visit_time, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
+    `SELECT id, position, visit_date, visit_time, event_id, audience, neighbour_email, mention_tenant FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
     [jobId],
   );
+  const audienceOf = (row: { audience?: string | null; neighbour_email?: string | null; mention_tenant?: boolean | string | null }): Pick<StoredVisit, "audience" | "neighbourEmail" | "mentionTenant"> => ({
+    audience: cleanVisitFor(row.audience),
+    neighbourEmail: row.neighbour_email ?? "",
+    mentionTenant: row.mention_tenant === true || row.mention_tenant === "t" || row.mention_tenant === "true",
+  });
   let visits: StoredVisit[] = visitRows.map((row) => ({
     id: row.id,
     date: row.visit_date ?? "",
     time: row.visit_time ?? "",
     eventId: row.event_id ?? "",
+    ...audienceOf(row),
   })).filter((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
   if (visits.length === 0 && existing[0]?.scheduled_at) {
     const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(existing[0].scheduled_at);
-    if (match) visits = [{ id: "visit-1", date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "" }];
+    if (match) visits = [{ id: "visit-1", date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "", audience: "tenant", neighbourEmail: "", mentionTenant: false }];
   }
   const introduced = (await rows<{ action: string }>(
     input.query,
@@ -319,15 +331,23 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     [jobId],
   )).length > 0;
 
+  const chosen = {
+    audience: cleanVisitFor(input.visitFor),
+    neighbourEmail: (input.neighbourEmail ?? "").trim(),
+    mentionTenant: input.mentionTenant === true,
+  };
+  if (input.action !== "cancel" && chosen.audience === "neighbour" && !chosen.neighbourEmail.includes("@")) {
+    return { ok: false, message: "Enter the neighbour email.", mailed: false, stamp: "", status: "" };
+  }
   const target = input.visitId ? visits.find((visit) => visit.id === input.visitId) ?? visits[0] : visits[0];
   let next: StoredVisit[] = visits;
   if (input.action === "book" || input.action === "change") {
-    const current = target ?? { id: "visit-1", date: "", time: "", eventId: existing[0]?.google_calendar_event_id ?? "" };
-    const updated = { ...current, id: current.id || "visit-1", date: input.date, time: input.time || "" };
+    const current = target ?? { id: "visit-1", date: "", time: "", eventId: existing[0]?.google_calendar_event_id ?? "", audience: "tenant" as const, neighbourEmail: "", mentionTenant: false };
+    const updated = { ...current, id: current.id || "visit-1", date: input.date, time: input.time || "", ...chosen };
     next = visits.length === 0 ? [updated] : visits.map((visit) => visit.id === updated.id ? updated : visit);
     if (!next.some((visit) => visit.id === updated.id)) next = [updated, ...visits];
   } else if (input.action === "add") {
-    next = [...visits, { id: `visit-${visits.length + 1}-${crypto.randomUUID().slice(0, 8)}`, date: input.date, time: input.time || "", eventId: "" }];
+    next = [...visits, { id: `visit-${visits.length + 1}-${crypto.randomUUID().slice(0, 8)}`, date: input.date, time: input.time || "", eventId: "", ...chosen }];
   } else {
     const remove = target ?? visits[0];
     next = remove ? visits.filter((visit) => visit.id !== remove.id) : [];
@@ -375,8 +395,8 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     const visit = next[index]!;
     await rows(
       input.query,
-      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, $3, $4, $5, '', $6)`,
-      [visit.id || `visit-${index + 1}`, jobId, index + 1, visit.date, visit.time, visit.eventId],
+      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id, audience, neighbour_email, mention_tenant) VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9)`,
+      [visit.id || `visit-${index + 1}`, jobId, index + 1, visit.date, visit.time, visit.eventId, visit.audience, visit.neighbourEmail, visit.mentionTenant],
     );
   }
   if (next.length === 0) {
@@ -400,6 +420,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const emergencyRow = await rows<{ emergency: boolean | null }>(input.query, `SELECT emergency FROM platform.jobs WHERE notion_id = $1`, [jobId]);
   const asVisit = (visit: StoredVisit): JobVisit => ({ id: visit.id, date: visit.date, time: clock(visit.time), place: "", eventId: visit.eventId });
   const slot = { date: (input.action === "cancel" ? target?.date : input.date) || "", time: (input.action === "cancel" ? target?.time : input.time) || "" };
+  const forWhom = input.action === "cancel" ? (target?.audience ?? chosen.audience) : chosen.audience;
   const mail = bookingMail({
     action: input.action,
     introduced,
@@ -414,13 +435,20 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     brand: input.business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
     before: visits.map(asVisit),
     next: next.map(asVisit),
+    audience: forWhom,
+    neighbourEmail: forWhom === "neighbour" ? (input.action === "cancel" ? target?.neighbourEmail : chosen.neighbourEmail) ?? "" : "",
+    mentionTenant: input.action === "cancel" ? target?.mentionTenant === true : chosen.mentionTenant,
   });
   let mailed = false;
-  if (mail?.send && input.sendMail) {
+  if (mail?.send && input.sendMail && scheduleMailAllowed(phone, mail.to)) {
     mailed = await input.sendMail({ to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.body, threadId: input.threadId ?? "" });
   }
   const saved = input.action === "cancel" ? "The booking was cancelled." : "The time was saved.";
-  const emailNote = input.notify ? (mailed ? " The tenant email was sent." : " No email was sent.") : " No email was sent.";
+  const emailNote = forWhom === "neighbour"
+    ? (mailed ? " The neighbour email was sent." : " No email was sent.")
+    : forWhom === "none" || !input.notify
+      ? " No email was sent."
+      : (mailed ? " The tenant email was sent." : " No email was sent.");
   const shown = status || currentStatus || "unchanged";
   return { ok: true, message: `${saved} Status: ${shown}.${emailNote}`, mailed, stamp: scheduled, status: status || "" };
 }
