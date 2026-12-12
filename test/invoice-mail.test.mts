@@ -26,8 +26,10 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   assert.match(plain.text, /Please find attached our tax invoice for the above-mentioned works\./);
   assert.match(plain.text, /All requested works have been completed\./);
   assert.match(plain.text, /Should you require any further information or if you feel anything needs amendment/);
-  assert.match(plain.text, /Kind regards,\n\n\n\nPatrick Z/);
-  assert.match(invoiceBodyHtml(plain.text, "emoro"), /Kind regards,<br><br><br><br>Patrick Z/);
+  assert.match(plain.text, /Kind regards,\nPatrick Z\n\n\n--/);
+  assert.equal(plain.text.includes("Kind regards,\n\n"), false);
+  assert.match(invoiceBodyHtml(plain.text, "emoro"), /Kind regards,<br>Patrick Z<\/p>/);
+  assert.match(invoiceBodyHtml(plain.text, "emoro"), /margin:0 0 28px">Kind regards,<br>Patrick Z/);
   assert.match(plain.text, /Emoro Building Pty Ltd\nPhone: 0489 181 188/);
   assert.equal(plain.text.includes("Additional minor items"), false);
   assert.equal(plain.text.includes("Site photos"), false);
@@ -98,6 +100,10 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   });
   assert.match(finalMail.text, /All requested works have been completed/);
   assert.match(finalMail.subject, /^Tax Invoice for Job /);
+  for (const mail of [plain, open, deposit, stage, finalMail]) {
+    assert.match(mail.text, /Kind regards,\nPatrick Z\n\n\n--/);
+    assert.match(invoiceBodyHtml(mail.text, "emoro"), /margin:0 0 28px">Kind regards,<br>Patrick Z/);
+  }
   assert.match(invoiceSignature("emporo"), /Emporo Plumbing Pty Ltd/);
   assert.equal(open.text.includes("The following items have been completed"), false);
 });

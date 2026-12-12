@@ -43,7 +43,7 @@ test("plain text keeps its signature and the html replaces that block", () => {
       gallery: { on: false, text: "" },
     },
   });
-  assert.match(invoice.text, /Kind regards,\n\n\n\nPatrick Z/);
+  assert.match(invoice.text, /Kind regards,\nPatrick Z\n\n\n--/);
   assert.match(invoice.text, /Phone: 0489 181 188/);
   const html = emailBodyHtml(invoice.text, "emoro");
   assert.match(html, /Kind regards,/);
