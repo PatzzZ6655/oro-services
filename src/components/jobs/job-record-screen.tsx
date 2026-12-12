@@ -5,17 +5,16 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
-import { InvoiceReminderReview } from "@/components/jobs/invoice-reminder";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
 import { invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
 import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
-import { overdueLabel, reminderIsDue } from "@/lib/platform/billing/invoice-reminder";
+import { overdueLabel } from "@/lib/platform/billing/invoice-reminder";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
-import { quotingStatus, showsQuotePdfCheck, type StoredEmail } from "@/lib/platform/billing/quote-flow";
+import { quotingStatus, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
@@ -86,14 +85,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceKey, setInvoiceKey] = useState(0);
   const [emailFor, setEmailFor] = useState("");
-  const [reminderFor, setReminderFor] = useState("");
   const [bookingAllowed, setBookingAllowed] = useState(false);
   const [quoteFirst, setQuoteFirst] = useState(false);
   const [family, setFamily] = useState<JobFamily | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteVariation, setQuoteVariation] = useState(false);
-  const [emails, setEmails] = useState<StoredEmail[]>([]);
-  const [importQuote, setImportQuote] = useState<{ text: string; lines: { label: string; amount: string }[] } | null>(null);
   const invoiceWasOpen = useRef(false);
   const jobRef = useRef(job);
   jobRef.current = job;
@@ -212,24 +208,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   const testInvoice = isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
   const emailInvoice = emailFor ? invoices.find((invoice) => invoice.id === emailFor) : undefined;
-  const reminderInvoice = reminderFor ? invoices.find((invoice) => invoice.id === reminderFor) : undefined;
-  if (reminderInvoice && testInvoice && !invoiceOpen) {
-    return (
-      <InvoiceReminderReview
-        business={business}
-        jobId={id}
-        title={job.title}
-        address={job.address || job.title}
-        invoiceNumber={reminderInvoice.invoiceNumber}
-        pdfUrl={reminderInvoice.pdfUrl}
-        testJob={testInvoice}
-        pmEmail={job.pmEmail}
-        onSent={() => refreshInvoices(job)}
-        onBack={() => { setReminderFor(""); refreshInvoices(job); }}
-      />
-    );
-  }
-
   if (emailInvoice && testInvoice && !invoiceOpen) {
     const tenant = job.contacts.find((contact) => contact.role === "tenant")?.name || job.customer || job.title;
     return (
@@ -353,7 +331,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {invoice.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
-              {reminderIsDue({ type: invoice.invoiceType ?? "", issueDate: invoice.issueDate ?? "", sentAt: invoice.sentAt ?? "", today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt), reminded: Boolean(invoice.reminderSentAt) }) ? <><JobsButton type="button" variant="outline" onClick={() => setReminderFor(invoice.id)}>Prepare reminder</JobsButton><ActionHint id="invoiceReminder" /></> : null}
             </div>
           ))}
         </section>
@@ -362,27 +339,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         prominent={quotingStatus(job.status)}
         href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}
         busy={Boolean(busy)}
-        emails={emails}
-        imported={importQuote}
-        onImport={async () => {
-          try {
-            const listed = await postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business, jobId: id, title: job.title, address: job.address, description: job.description });
-            setEmails(listed.emails);
-            if (listed.emails.length === 0) setNote("No stored email on this job.");
-          } catch (reason) {
-            setError(reason instanceof JobsClientError ? reason.message : "The email could not be read.");
-          }
-        }}
-        onPick={async (email) => {
-          const split = await postJobs<{ quote: { text: string; lines: { label: string; amount: string }[] } }>("/jobs/api/quote", { mode: "quoteImport", business, jobId: id, title: job.title, address: job.address, email: email.body });
-          setImportQuote({ text: split.quote.text, lines: split.quote.lines });
-        }}
-        onConfirm={async () => {
-          if (!importQuote) return;
-          await postJobs("/jobs/api/quote", { mode: "quoteImportSave", business, jobId: id, title: job.title, address: job.address, email: importQuote.text });
-          setNote("Quote saved from the email. Nothing was sent.");
-          setImportQuote(null);
-        }}
       />
       {guide ? (
         <section className="rounded-2xl border border-black p-4">
@@ -483,43 +439,10 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   );
 }
 
-function QuoteEntry({
-  prominent,
-  href,
-  busy,
-  emails,
-  imported,
-  onImport,
-  onPick,
-  onConfirm,
-}: {
-  prominent: boolean;
-  href: string;
-  busy: boolean;
-  emails: StoredEmail[];
-  imported: { text: string; lines: { label: string; amount: string }[] } | null;
-  onImport: () => Promise<void>;
-  onPick: (email: StoredEmail) => Promise<void>;
-  onConfirm: () => Promise<void>;
-}) {
+function QuoteEntry({ prominent, href }: { prominent: boolean; href: string; busy: boolean }) {
   const button = <a href={href} className="flex min-h-14 items-center justify-center rounded-2xl bg-black px-4 text-lg font-semibold text-white">Create Quote</a>;
-  const extra = (
-    <div className="flex flex-col gap-2">
-      {prominent ? null : <a href={href} className="text-base font-semibold underline">Create Quote</a>}
-      <JobsButton type="button" variant="outline" disabled={busy} onClick={() => void onImport()}>Import quote from email</JobsButton>
-      {emails.length === 0 ? null : emails.map((email) => (
-        <button key={email.id} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => void onPick(email)}>{email.subject || email.id}</button>
-      ))}
-      {imported ? (
-        <div className="rounded-2xl border border-black p-3 text-sm">
-          <p className="whitespace-pre-wrap">{imported.text}</p>
-          <JobsButton type="button" className="mt-3" onClick={() => void onConfirm()}>Confirm and save</JobsButton>
-        </div>
-      ) : null}
-    </div>
-  );
-  if (prominent) return <div className="flex flex-col gap-3">{button}{extra}</div>;
-  return <details className="rounded-2xl border border-black p-4"><summary className="cursor-pointer text-base font-semibold">More</summary><div className="mt-3">{extra}</div></details>;
+  if (prominent) return button;
+  return <a href={href} className="text-base font-semibold underline">Create Quote</a>;
 }
 
 function contactRoleValue(value: string): ContactRole {

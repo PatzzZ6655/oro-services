@@ -48,6 +48,8 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
   assert.equal(screen.includes("keyEmail"), true);
   assert.equal(screen.includes(">Tax Invoice<"), true);
   assert.equal(screen.includes("Prepare email"), true);
+  assert.equal(screen.includes("Import quote from email"), false);
+  assert.equal(screen.includes("Prepare reminder"), false);
   const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
   assert.equal(wizard.includes(">Update<"), false);
   assert.equal(wizard.includes("Prepare email"), true);
@@ -57,6 +59,11 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
   assert.equal(desk.includes("Write quote"), true);
   assert.equal(desk.includes("keyEmail"), true);
   assert.equal(desk.includes("min-[1100px]:hidden"), true);
+  assert.equal(desk.includes("Import quote from email"), true);
+  assert.equal(desk.includes("Reminder preview"), true);
+  assert.equal(desk.includes("invoiceReminderSend"), false);
+  assert.equal(actionHint("invoiceReminder"), "只预览这封催款信。本系统不从这里发送。");
+  assert.equal(/make|notion/i.test(actionHint("quoteImport")), false);
   const hint = actionHint("invoiceUpdate");
   assert.equal(hint.length > 0 && hint.length <= 40, true);
   assert.equal(/make|notion/i.test(hint), false);

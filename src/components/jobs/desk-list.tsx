@@ -8,6 +8,8 @@ import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/plat
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
 import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
+import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
+import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import type { DeskDoc, DeskRow } from "@/lib/jobs-app/desk-list";
 
@@ -172,7 +174,7 @@ function DocActions({ label, doc, hint, onUpdate }: { label: string; doc: DeskDo
 
 type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; sent?: boolean; paidAt?: string; invoiceType?: string };
-type LoadedJob = { title: string; address: string; customer: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string };
+type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string };
 
 function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
@@ -187,6 +189,9 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   const [payComplete, setPayComplete] = useState(false);
   const [undoFor, setUndoFor] = useState("");
   const [pickup, setPickup] = useState("");
+  const [emails, setEmails] = useState<StoredEmail[]>([]);
+  const [imported, setImported] = useState("");
+  const [previewFor, setPreviewFor] = useState("");
   const quoteHref = `/jobs/job/${row.jobId}/quote?business=${row.business}&title=${encodeURIComponent(row.title)}&address=${encodeURIComponent(row.address)}`;
 
   useEffect(() => {
@@ -218,6 +223,20 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   return (
     <div className="flex flex-col gap-4 text-sm">
       <a href={quoteHref} className="w-fit font-semibold underline">Write quote</a>
+      <div className="flex flex-col gap-2">
+        <button type="button" className="w-fit underline" onClick={() => void postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: job?.description ?? "" }).then((listed) => { setEmails(listed.emails); if (listed.emails.length === 0) say("No stored email on this job."); }).catch(() => onError("The email could not be read."))}>Import quote from email</button>
+        <ActionHint id="quoteImport" />
+        {emails.map((email) => (
+          <button key={email.id} type="button" className="w-fit text-left underline" onClick={() => void postJobs<{ quote: { text: string } }>("/jobs/api/quote", { mode: "quoteImport", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: email.body }).then((split) => setImported(split.quote.text)).catch(() => onError("The email could not be read."))}>{email.subject || email.id}</button>
+        ))}
+        {imported ? (
+          <div className="flex flex-col gap-2">
+            <p className="whitespace-pre-wrap">{imported}</p>
+            <button type="button" className="w-fit underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteImportSave", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: imported }).then(() => { setImported(""); say("Quote saved from the email. Nothing was sent."); }).catch(() => onError("The quote was not saved."))}>Confirm and save</button>
+            <ActionHint id="quoteImport" />
+          </div>
+        ) : null}
+      </div>
       {quotes.map((quote) => (
         <div key={quote.pageId} className="flex flex-col gap-2">
           <p className="font-semibold">{quote.quoteId || "Quote"} · {quote.status || "draft"}</p>
@@ -296,6 +315,13 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
               <button type="button" className="w-fit underline" onClick={() => setPayFor("")}>Back</button>
             </div>
           ) : null}
+          {invoice.invoiceType === "final" || invoice.invoiceType === "general" ? (
+            <div className="flex flex-col gap-2">
+              <button type="button" className="w-fit underline" onClick={() => setPreviewFor((current) => current === invoice.id ? "" : invoice.id)}>Reminder preview</button>
+              <ActionHint id="invoiceReminder" />
+              {previewFor === invoice.id ? <ReminderLetter business={row.business} number={invoice.invoiceNumber} address={row.address} pdfUrl={invoice.pdfUrl} /> : null}
+            </div>
+          ) : null}
           {invoice.paidAt && undoFor !== invoice.id ? <button type="button" className="w-fit underline" onClick={() => { setUndoFor(invoice.id); setPayFor(""); }}>Undo paid</button> : null}
           {undoFor === invoice.id ? (
             <div className="flex flex-col gap-2">
@@ -315,6 +341,17 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
           <p>Key email: {job.keyEmailStatus || "none"}</p>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function ReminderLetter({ business, number, address, pdfUrl }: { business: Business; number: string; address: string; pdfUrl: string }) {
+  const mail = reminderEmail({ business, number, address });
+  return (
+    <div className="flex max-w-xl flex-col gap-2">
+      <p>Subject: {mail.subject}</p>
+      {pdfUrl ? <a href={pdfUrl} className="w-fit font-semibold underline" target="_blank" rel="noopener noreferrer">Invoice PDF</a> : null}
+      <textarea readOnly value={mail.text} rows={12} className="rounded-xl border border-black px-3 py-3" />
     </div>
   );
 }
