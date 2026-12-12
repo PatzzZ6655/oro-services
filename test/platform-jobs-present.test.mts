@@ -20,6 +20,7 @@ function job(overrides: Partial<MappedJob> & Pick<MappedJob, "notionId" | "statu
     googleCalendarEventId: "",
     scheduledEmailSent: false,
     emailThreadId: "",
+    emailMsgId: "",
     scheduleContactName: "",
     scheduleContactPhone: "",
     scheduleRecipient: "",

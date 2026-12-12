@@ -1,6 +1,7 @@
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { sendIntroFromCompany } from "@/lib/gmail";
+import { lookupGmailByRfc822 } from "@/lib/platform/gmail-ids";
 import { melbourneIntroStamp, payloadSender } from "@/lib/platform/intro/plan";
 import { deliverClaimed, type IntroDeps, type IntroNotion } from "@/lib/platform/intro/send";
 import { ensureIntroSchema, sqlIntroStore, type IntroStore } from "@/lib/platform/intro/store";
@@ -42,7 +43,9 @@ export async function flushNativeIntros(deps: IntroDeps & { dryRun?: boolean } =
       stamp,
       store,
       notion,
+      query: opened.query,
       mail,
+      lookupGmail: deps.lookupGmail ?? ((rfc) => lookupGmailByRfc822(rfc, { env: deps.env ?? process.env, fetchImpl: deps.fetchImpl })),
     });
     if (result.body.ok && result.body.status === "sent") flush.sent += 1;
     else if (!result.body.ok) flush.failed += 1;

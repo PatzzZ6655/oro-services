@@ -2,6 +2,7 @@ import { introBodyToHtml, introEmailAddress, introStatusText } from "@/lib/jobs-
 import type { Business } from "@/lib/jobs-app/types";
 import { emailSendWindow } from "@/lib/platform/email-window";
 import { nativePathOpen, realMailTo, realSwitchOn } from "@/lib/platform/real-switch";
+import { gmailApiId } from "@/lib/platform/gmail-ids";
 import { isTestJob } from "@/lib/platform/test-job";
 
 /** Off unless the env is exactly 1. Real jobs stay on Make even when this is on. */
@@ -117,7 +118,10 @@ export function introNotionProperties(input: {
   stamp: string;
   emailFlag?: string;
   clearFlag?: boolean;
-  messageId?: string;
+  /** Gmail users.messages id. Make's schedule module reads this field. */
+  gmailMessageId?: string;
+  /** Gmail thread id. Make sends the schedule mail on this thread. */
+  gmailThreadId?: string;
 }): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     "Intro Email status": { select: { name: input.status } },
@@ -126,10 +130,10 @@ export function introNotionProperties(input: {
   };
   if (input.clearFlag) properties["Email Flag"] = { rich_text: [] };
   else if (input.emailFlag) properties["Email Flag"] = rich(input.emailFlag);
-  if (input.messageId) {
-    properties["Email Msg ID"] = rich(input.messageId);
-    properties["Email Thread ID"] = rich(input.messageId);
-  }
+  const messageId = gmailApiId(input.gmailMessageId ?? "");
+  const threadId = gmailApiId(input.gmailThreadId ?? "");
+  if (messageId) properties["Email Msg ID"] = rich(messageId);
+  if (threadId) properties["Email Thread ID"] = rich(threadId);
   return properties;
 }
 

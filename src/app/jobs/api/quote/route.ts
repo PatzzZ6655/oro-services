@@ -1,4 +1,5 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
+import { smtpThreadId, storedSmtpThread } from "@/lib/platform/gmail-ids";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
 import { libraryPrompt, suggestionFills, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { loadJobPhotoFacts, photoFactsText } from "@/lib/jobs-app/photo-facts";
@@ -171,12 +172,8 @@ async function storedQuoteThread(jobId: string): Promise<{ threadId: string; sub
     `SELECT thread_id, subject FROM platform.tenant_chases WHERE job_id = $1 AND coalesce(thread_id, '') <> '' ORDER BY recorded_at DESC LIMIT 1`,
     [jobId],
   ).catch(() => []);
-  if (chase[0]?.thread_id?.trim()) return { threadId: chase[0].thread_id.trim(), subject: chase[0].subject?.trim() ?? "" };
-  const job = await opened.query<{ email_thread_id: string | null }>(
-    `SELECT email_thread_id FROM platform.jobs WHERE notion_id = $1 AND coalesce(email_thread_id, '') <> '' LIMIT 1`,
-    [jobId],
-  ).catch(() => []);
-  return { threadId: job[0]?.email_thread_id?.trim() ?? "", subject: "" };
+  const fromJob = await storedSmtpThread(opened.query, jobId, chase[0]?.thread_id);
+  return { threadId: fromJob || smtpThreadId(chase[0]?.thread_id), subject: chase[0]?.subject?.trim() ?? "" };
 }
 
 function quoteLinks(page: { pageId: string; quoteId: string; docId: string }) {

@@ -3,6 +3,7 @@ import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
 import { syncJobTime, type JobClock } from "@/lib/job-status/times";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
+import { ensureGmailIdColumns, smtpThreadId } from "@/lib/platform/gmail-ids";
 
 export async function POST(request: Request): Promise<Response> {
   await connection();
@@ -18,12 +19,15 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const opened = await openChaseQuery();
     if ("note" in opened) return Response.json({ saved: false, message: opened.note }, { status: 503 });
+    await ensureGmailIdColumns(opened.query).catch(() => undefined);
     const rows = await opened.query<{
       flow: string | null;
       address: string | null;
       business: string | null;
       pm_email: string | null;
       thread_id: string | null;
+      rfc_message_id: string | null;
+      email_thread_id: string | null;
       subject: string | null;
       scheduled_at: string | null;
       google_calendar_event_id: string | null;
@@ -40,7 +44,8 @@ export async function POST(request: Request): Promise<Response> {
       job_id: string | null;
     }>(
       `SELECT c.flow, c.job_id, c.phone, COALESCE(j.address, c.address) AS address, COALESCE(NULLIF(c.business, ''), j.business, 'emoro') AS business,
-              COALESCE(NULLIF(c.pm_email, ''), j.schedule_recipient, '') AS pm_email, COALESCE(NULLIF(c.thread_id, ''), j.email_thread_id, '') AS thread_id,
+              COALESCE(NULLIF(c.pm_email, ''), j.schedule_recipient, '') AS pm_email, COALESCE(c.thread_id, '') AS thread_id,
+              COALESCE(j.rfc_message_id, '') AS rfc_message_id, COALESCE(j.email_thread_id, '') AS email_thread_id,
               c.subject, j.scheduled_at, j.google_calendar_event_id, j.key_collect_date, j.key_collect_time, j.key_collect_event_id,
               j.key_return_date, j.key_return_time, j.key_return_event_id, j.waiting_follow_date, j.waiting_follow_time, j.waiting_event_id
        FROM platform.tenant_chases c
@@ -73,7 +78,7 @@ export async function POST(request: Request): Promise<Response> {
       business: row.business === "emporo" ? "emporo" : "emoro",
       address: row.address ?? "",
       subject: row.subject || `Repair Request At ${row.address ?? ""}`,
-      threadId: row.thread_id ?? "",
+      threadId: smtpThreadId(row.rfc_message_id, row.thread_id, row.email_thread_id),
       pmEmail: row.pm_email ?? "",
       tenantEmail: "",
     });

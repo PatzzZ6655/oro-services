@@ -317,6 +317,7 @@ export async function createNativeJob(
       googleCalendarEventId: "",
       scheduledEmailSent: false,
       emailThreadId: "",
+      emailMsgId: "",
       scheduleContactName: "",
       scheduleContactPhone: "",
       scheduleRecipient: "",

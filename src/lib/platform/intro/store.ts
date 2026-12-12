@@ -16,13 +16,15 @@ export type IntroRecord = {
   payload: string;
   toAddress: string;
   messageId: string;
+  gmailMessageId?: string;
+  gmailThreadId?: string;
 };
 
 export type IntroStore = {
   read(jobId: string): Promise<IntroRecord | null>;
   insert(row: IntroRecord): Promise<boolean>;
   claim(jobId: string): Promise<IntroRecord | null>;
-  update(jobId: string, patch: { status: IntroStatus; messageId?: string; subject?: string; body?: string; html?: string; payload?: string }): Promise<void>;
+  update(jobId: string, patch: { status: IntroStatus; messageId?: string; gmailMessageId?: string; gmailThreadId?: string; subject?: string; body?: string; html?: string; payload?: string }): Promise<void>;
   listQueued(): Promise<IntroRecord[]>;
 };
 
@@ -36,6 +38,8 @@ type Stored = {
   payload: string | null;
   to_address: string | null;
   message_id: string | null;
+  gmail_message_id?: string | null;
+  gmail_thread_id?: string | null;
 };
 
 function asRecord(row: Stored): IntroRecord | null {
@@ -52,14 +56,18 @@ function asRecord(row: Stored): IntroRecord | null {
     payload: row.payload ?? "",
     toAddress: row.to_address ?? "",
     messageId: row.message_id ?? "",
+    gmailMessageId: row.gmail_message_id ?? "",
+    gmailThreadId: row.gmail_thread_id ?? "",
   };
 }
 
-const columns = "job_id, business, status, subject, body, html, payload, to_address, message_id";
+const columns = "job_id, business, status, subject, body, html, payload, to_address, message_id, gmail_message_id, gmail_thread_id";
 
 export async function ensureIntroSchema(query: Query): Promise<void> {
   const source = readFileSync(join(process.cwd(), "db/migrations/028_intro_emails.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
+  const extra = readFileSync(join(process.cwd(), "db/migrations/038_gmail_message_ids.sql"), "utf8");
+  for (const statement of sqlStatements(extra)) await query(statement);
 }
 
 export function sqlIntroStore(query: Query): IntroStore {
@@ -94,9 +102,11 @@ export function sqlIntroStore(query: Query): IntroStore {
              body = CASE WHEN $5 <> '' THEN $5 ELSE body END,
              html = CASE WHEN $6 <> '' THEN $6 ELSE html END,
              payload = CASE WHEN $7 <> '' THEN $7 ELSE payload END,
+             gmail_message_id = CASE WHEN $8 <> '' THEN $8 ELSE gmail_message_id END,
+             gmail_thread_id = CASE WHEN $9 <> '' THEN $9 ELSE gmail_thread_id END,
              sent_at = CASE WHEN $2 = 'sent' THEN now() ELSE sent_at END
          WHERE job_id = $1`,
-        [jobId, patch.status, patch.messageId ?? "", patch.subject ?? "", patch.body ?? "", patch.html ?? "", patch.payload ?? ""],
+        [jobId, patch.status, patch.messageId ?? "", patch.subject ?? "", patch.body ?? "", patch.html ?? "", patch.payload ?? "", patch.gmailMessageId ?? "", patch.gmailThreadId ?? ""],
       );
     },
     async listQueued() {

@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage } from "@/lib/gmail";
+import { smtpReplyHeader } from "@/lib/platform/gmail-ids";
 import { jobsJson } from "@/lib/jobs-app/guard";
 import { loadJob } from "@/lib/jobs-app/job-record";
 import { listNoteJobs } from "@/lib/jobs-app/job-notes-store";
@@ -112,8 +113,8 @@ export async function POST(request: Request): Promise<Response> {
       subject: mail.subject,
       text: mail.text,
       html: emailBodyHtml(mail.text, business),
-      inReplyTo: mail.threadId,
-      references: mail.threadId,
+      inReplyTo: smtpReplyHeader(mail.threadId),
+      references: smtpReplyHeader(mail.threadId),
     }),
   });
   let message = saved.message;

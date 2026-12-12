@@ -54,6 +54,7 @@ export type MappedJob = {
   googleCalendarEventId: string;
   scheduledEmailSent: boolean;
   emailThreadId: string;
+  emailMsgId: string;
   scheduleContactName: string;
   scheduleContactPhone: string;
   scheduleRecipient: string;
@@ -212,6 +213,7 @@ export function mapJob(business: Business, page: NotionPage, people: readonly Pi
     googleCalendarEventId: plain(properties["Google Calendar Event ID"]),
     scheduledEmailSent: checked(properties["Scheduled Email Send"]),
     emailThreadId: plain(properties["Email Thread ID"]),
+    emailMsgId: plain(properties["Email Msg ID"]),
     scheduleContactName: rollupText(properties["Contacts Name (Rollup)"]) || rollupText(properties["Tenant Name (rollup)"]) || rollupText(properties["Contacts Rollup"]),
     scheduleContactPhone: rollupText(properties["Contact Phone"]),
     scheduleRecipient: rollupEmail(properties["PM Email (rollup)"]) || rollupEmail(properties["Customer Email"]),

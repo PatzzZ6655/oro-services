@@ -2,6 +2,7 @@ import { introBody, introSubject } from "@/lib/jobs-app/intro-email";
 import type { IntroEmailOutcome } from "@/lib/jobs-app/webhooks";
 import type { Business, JobsResult } from "@/lib/jobs-app/types";
 import { sendIntroFromCompany } from "@/lib/gmail";
+import { ensureGmailIdColumns, gmailApiId, lookupGmailByRfc822, smtpReplyHeader, type GmailIds } from "@/lib/platform/gmail-ids";
 import { notionId } from "@/lib/platform/fields";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -53,7 +54,8 @@ export type IntroDeps = {
   store?: IntroStore;
   notion?: IntroNotion;
   fetchImpl?: FetchLike;
-  mail?: (message: IntroMail) => Promise<{ sent: boolean; messageId: string }>;
+  mail?: (message: IntroMail) => Promise<{ sent: boolean; messageId: string; gmailId?: string; gmailThreadId?: string }>;
+  lookupGmail?: (rfc: string) => Promise<GmailIds | null>;
 };
 
 function fail(status: number, message: string): JobsResult<IntroEmailOutcome> {
@@ -193,7 +195,17 @@ export async function sendNativeIntro(
     return done("queued", draft.toAddress, stamp);
   }
 
-  return deliverClaimed({ jobId, business: input.business, draft, stamp, store, notion, mail: deps.mail ?? sendIntroFromCompany });
+  return deliverClaimed({
+    jobId,
+    business: input.business,
+    draft,
+    stamp,
+    store,
+    notion,
+    query: opened.query,
+    mail: deps.mail ?? sendIntroFromCompany,
+    lookupGmail: deps.lookupGmail ?? ((rfc) => lookupGmailByRfc822(rfc, { env: deps.env ?? process.env, fetchImpl: deps.fetchImpl })),
+  });
 }
 
 export async function deliverClaimed(input: {
@@ -203,7 +215,9 @@ export async function deliverClaimed(input: {
   stamp: string;
   store: IntroStore;
   notion: IntroNotion;
-  mail: (message: IntroMail) => Promise<{ sent: boolean; messageId: string }>;
+  query?: Query;
+  mail: (message: IntroMail) => Promise<{ sent: boolean; messageId: string; gmailId?: string; gmailThreadId?: string }>;
+  lookupGmail?: (rfc: string) => Promise<GmailIds | null>;
 }): Promise<JobsResult<IntroEmailOutcome>> {
   const existing = await input.store.read(input.jobId);
   if (existing?.status === "sent") return done("alreadySent");
@@ -234,13 +248,38 @@ export async function deliverClaimed(input: {
     await input.notion.write(input.jobId, introNotionProperties({ status: "failed", payload: input.draft.payload, stamp: input.stamp }));
     return fail(502, "The intro email was not sent.");
   }
-  await input.store.update(input.jobId, { status: "sent", messageId: mailed.messageId });
+  const rfc = smtpReplyHeader(mailed.messageId);
+  let gmailMessageId = gmailApiId(mailed.gmailId ?? "");
+  let gmailThreadId = gmailApiId(mailed.gmailThreadId ?? "");
+  if ((!gmailMessageId || !gmailThreadId) && rfc) {
+    const found = await (input.lookupGmail ?? lookupGmailByRfc822)(rfc).catch(() => null);
+    if (found) {
+      gmailMessageId = gmailMessageId || gmailApiId(found.id);
+      gmailThreadId = gmailThreadId || gmailApiId(found.threadId);
+    }
+  }
+  await input.store.update(input.jobId, { status: "sent", messageId: rfc || mailed.messageId, gmailMessageId, gmailThreadId });
+  if (input.query) {
+    await ensureGmailIdColumns(input.query).catch(() => undefined);
+    await input.query(
+      `UPDATE platform.jobs SET
+         email_msg_id = CASE WHEN $2 <> '' THEN $2 ELSE email_msg_id END,
+         email_thread_id = CASE WHEN $3 <> '' THEN $3 ELSE email_thread_id END,
+         rfc_message_id = CASE WHEN $4 <> '' THEN $4 ELSE rfc_message_id END
+       WHERE notion_id = $1`,
+      [input.jobId, gmailMessageId, gmailThreadId, rfc],
+    ).catch(() => undefined);
+  }
+  if (!gmailMessageId || !gmailThreadId) {
+    console.info(`intro sent for ${input.jobId} without both Gmail ids`);
+  }
   const wrote = await input.notion.write(input.jobId, introNotionProperties({
     status: "sent",
     payload: input.draft.payload,
     stamp: input.stamp,
     clearFlag: true,
-    messageId: mailed.messageId,
+    gmailMessageId,
+    gmailThreadId,
   }));
   if (!wrote) return fail(502, "The intro was sent, but the job was not marked sent.");
   return done("sent", input.draft.toAddress || introTestInbox, input.stamp);

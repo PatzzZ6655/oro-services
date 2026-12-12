@@ -3,6 +3,7 @@ import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import { jobDetailStoredText, type JobDetails } from "@/lib/jobs-app/job-details";
 import { planVisitMail, planVisitSteps, cleanVisitPlace, type JobVisit, type VisitMail } from "@/lib/platform/jobs/visits";
 import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
+import { smtpThreadId } from "@/lib/platform/gmail-ids";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
@@ -42,6 +43,7 @@ const ensureSql = [
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS address text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS amount_ex_gst numeric(12, 2)`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS email_msg_id text`,
+  `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS rfc_message_id text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS last_schedule_emailed text`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS edited_at timestamptz`,
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_main text`,
@@ -378,13 +380,14 @@ type StoredTimes = {
   waiting_follow_time: string | null;
   waiting_event_id: string | null;
   email_thread_id: string | null;
+  rfc_message_id: string | null;
 };
 
 async function readStoredTimes(query: Query, jobId: string): Promise<StoredTimes | undefined> {
   const found = await query<StoredTimes>(
     `SELECT scheduled_at, google_calendar_event_id, key_collect_date, key_collect_time, key_collect_event_id,
             key_return_date, key_return_time, key_return_event_id, waiting_follow_date, waiting_follow_time,
-            waiting_event_id, email_thread_id
+            waiting_event_id, email_thread_id, rfc_message_id
      FROM platform.jobs WHERE notion_id = $1`,
     [jobId],
   ).catch(() => []);
@@ -425,7 +428,7 @@ async function writeJobTimes(query: Query, row: SaveJob, current: StoredTimes | 
     business,
     address: row.address,
     subject,
-    threadId: current?.email_thread_id || row.emailThreadId,
+    threadId: smtpThreadId(current?.rfc_message_id, current?.email_thread_id, row.emailThreadId),
     pmEmail: row.pmEmail,
     tenantEmail: row.fields.tenantEmail,
   }));
