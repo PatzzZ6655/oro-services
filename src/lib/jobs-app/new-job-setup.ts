@@ -6,6 +6,8 @@ export type NewJobSetup = {
   jobType: JobTypeChoice | "";
   link: LinkChoice;
   parentJobId: string;
+  /** False keeps the form's own people and address, and only stores the parent link. */
+  inheritParent: boolean;
   access: AccessChoice;
   neighbour: boolean;
   sendIntro: boolean;
@@ -15,7 +17,7 @@ export type NewJobSetup = {
 export const closedJobStatuses = ["Complete", "Cancelled", "Refund", "Bad Debt", "Combined", "Mark as Job Finish"] as const;
 
 export function emptyNewJobSetup(): NewJobSetup {
-  return { jobType: "", link: "new", parentJobId: "", access: "tenant", neighbour: false, sendIntro: true, sendFirstSms: true };
+  return { jobType: "", link: "new", parentJobId: "", inheritParent: true, access: "tenant", neighbour: false, sendIntro: true, sendFirstSms: true };
 }
 
 export function setupFromForm(form: FormData): NewJobSetup {
@@ -29,6 +31,7 @@ export function setupFromForm(form: FormData): NewJobSetup {
     jobType,
     link,
     parentJobId,
+    inheritParent: child && form.get("linkOnly") !== "1",
     access,
     neighbour: form.get("neighbour") === "1",
     sendIntro: child ? form.get("sendIntro") === "1" : true,

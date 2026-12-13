@@ -47,6 +47,11 @@ export const actionHints = {
   deskStatus: "只筛选这一屏的工单。不改状态。",
   deskQuick: "只按今天、本周、待开票、逾期或取钥匙筛选。",
   deskPanel: "打开这一单。关闭不改工单。",
+  keptTypedName: "本单用你填的名字。同号旧联系人不改。",
+  deskSchedule: "打开这一单的约时间页。不自动发通知。",
+  deskCopyJob: "打开新建工单，地址、租客和中介已填好。不改这一单。",
+  copyOwn: "单独一单。不挂在原来的工单下面。",
+  copyChild: "新单挂在这一单下面。原来的工单不改。",
   contactsPreview: "只预览将建的联系人。不写入。",
   contactsSync: "只新建预览里会新建的人，写回 ID。不改已有。",
   quoteEmail: "准备报价邮件，点发送才发出",
@@ -177,3 +182,8 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const deskBookLabel = "约时间";
+export const deskChangeTimeLabel = "改时间";
+export const copyJobLabel = "用这单建新工单";
+export const copyOwnLabel = "独立一单";
+export const copyChildLabel = "挂在原单下面";

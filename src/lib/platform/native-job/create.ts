@@ -201,7 +201,7 @@ export async function createNativeJob(
   }
   const fetchImpl = deps.fetchImpl ?? fetch;
   const business = input.business;
-  if (input.setup.parentJobId) {
+  if (input.setup.parentJobId && input.setup.inheritParent !== false) {
     const parent = await loadJob(business, input.setup.parentJobId, fetchImpl).catch(() => null);
     if (parent?.ok) {
       const people = parent.job.contacts.filter((contact) => contact.role === "tenant");
@@ -244,11 +244,13 @@ export async function createNativeJob(
   }
 
   const contacts: { page: NotionPage; tenant: NativeTenant; created: boolean }[] = [];
+  let keptTypedName = false;
   for (const tenant of input.tenants) {
     const filter = tenantFilter(tenant);
     const found = filter ? await querySource(platformSources[business].contacts, filter, fetchImpl, secret) : [];
     if (found === null) return fail(502, "The tenant could not be checked. The job was not created.");
     let page: NotionPage | null = chooseTenantMatch(found, tenant.name);
+    if (!page && found.length > 0 && tenant.name.trim()) keptTypedName = true;
     let created = false;
     if (!page) {
       const properties: Record<string, unknown> = {
@@ -406,6 +408,7 @@ export async function createNativeJob(
       propertyCreated,
       customerCreated,
       contact1Created: contacts[0]?.created ?? false,
+      keptTypedName,
       voucherStatus,
       voucherCode: input.voucherCode,
       voucherValue: "",

@@ -122,10 +122,11 @@ function contactPartyText(value: unknown): string {
 
 function selectText(value: unknown): string {
   if (!value || typeof value !== "object") return "";
-  const select = (value as { select?: unknown }).select;
-  if (!select || typeof select !== "object") return "";
-  const name = (select as { name?: unknown }).name;
-  return typeof name === "string" ? name : "";
+  const row = value as { select?: { name?: unknown }; status?: { name?: unknown } };
+  const select = row.select && typeof row.select === "object" && typeof row.select.name === "string" ? row.select.name : "";
+  if (select) return select;
+  const status = row.status && typeof row.status === "object" && typeof row.status.name === "string" ? row.status.name : "";
+  return status;
 }
 
 function richBlock(value: unknown): string {

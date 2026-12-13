@@ -39,6 +39,11 @@ test("a child skips the intro and the first text unless the ticks are on", () =>
   const opted = setupFromForm(form({ jobType: "direct", link: "combine", parentJobId: "parent-1", sendIntro: "1", sendFirstSms: "1" }));
   assert.equal(opted.sendIntro, true);
   assert.equal(opted.sendFirstSms, true);
+  assert.equal(skipped.inheritParent, true);
+  const linkedOnly = setupFromForm(form({ jobType: "direct", link: "combine", parentJobId: "parent-1", linkOnly: "1", sendIntro: "1" }));
+  assert.equal(linkedOnly.parentJobId, "parent-1");
+  assert.equal(linkedOnly.inheritParent, false);
+  assert.equal(setupFromForm(form({ jobType: "direct", link: "new" })).parentJobId, "");
 });
 
 test("starting status follows quote first and vacant access", () => {

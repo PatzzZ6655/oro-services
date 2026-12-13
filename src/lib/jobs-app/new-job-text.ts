@@ -47,6 +47,14 @@ export function tenantsFromTyped(name: string, phone: string): JobTenant[] {
   return [cleanTenant({ name, phone, email: "" })];
 }
 
+/** Keep extra tenants and their emails. The capture fields update the first person. */
+export function tenantsAfterCapture(current: readonly JobTenant[], name: string, phone: string): JobTenant[] {
+  const filled = current.filter(tenantHasDetail);
+  if (filled.length === 0) return tenantsFromTyped(name, phone);
+  const [first, ...rest] = filled;
+  return [cleanTenant({ ...first, name: name.trim() || first.name, phone: phone.trim() || first.phone }), ...rest];
+}
+
 function tenantRows(value: unknown): JobTenant[] {
   if (!Array.isArray(value)) return [];
   return value

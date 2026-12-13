@@ -103,12 +103,18 @@ function rich(value: unknown): string {
     .slice(0, 4000);
 }
 
-function selectName(value: unknown): string {
+/** Notion select, or the status property type. A missing name stays blank so the caller can tell. */
+export function notionOptionName(value: unknown): string {
   if (!value || typeof value !== "object") return "";
-  const select = (value as { select?: unknown }).select;
-  if (!select || typeof select !== "object") return "";
-  const name = (select as { name?: unknown }).name;
-  return typeof name === "string" ? name : "";
+  const row = value as { select?: { name?: unknown }; status?: { name?: unknown } };
+  const select = row.select && typeof row.select === "object" && typeof row.select.name === "string" ? row.select.name.trim() : "";
+  if (select) return select;
+  const status = row.status && typeof row.status === "object" && typeof row.status.name === "string" ? row.status.name.trim() : "";
+  return status;
+}
+
+function selectName(value: unknown): string {
+  return notionOptionName(value);
 }
 
 function checked(value: unknown): boolean {
