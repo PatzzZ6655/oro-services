@@ -3,6 +3,18 @@ import { mainStatusLabels, mapStatus, type MainStatus } from "@/lib/job-status/m
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
 
+/** Same pills on the desktop list and the staff home. */
+export const deskMainTone: Record<MainStatus, string> = {
+  new: "bg-slate-200 text-slate-800",
+  contacting: "bg-amber-100 text-amber-950",
+  quoting: "bg-sky-100 text-sky-950",
+  in_progress: "bg-violet-100 text-violet-950",
+  finished: "bg-brand-orange-soft text-brand-orange-ink",
+  invoicing: "bg-teal-100 text-teal-950",
+  complete: "bg-emerald-100 text-emerald-950",
+  closed: "bg-stone-200 text-stone-900",
+};
+
 export function deskMainOf(status: string): MainStatus | "" {
   return mapStatus(status)?.main ?? "";
 }

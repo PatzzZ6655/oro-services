@@ -13,7 +13,7 @@ import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billin
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
-import { deskMainChoices, deskRowsForMain, type DeskDoc, type DeskRow } from "@/lib/jobs-app/desk-list";
+import { deskMainChoices, deskMainTone, deskRowsForMain, type DeskDoc, type DeskRow } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -138,7 +138,7 @@ export function DeskList() {
                   <Fragment key={row.jobId}>
                     <tr className="align-top">
                       <td className="border-b border-black px-4 py-3">{row.test ? <span className="mr-2 rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}{row.address || row.title}</td>
-                      <td className="border-b border-black px-4 py-3">{row.status}</td>
+                      <td className="border-b border-black px-4 py-3">{row.main ? <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${deskMainTone[row.main]}`}>{row.status}</span> : row.status}</td>
                       <td className="border-b border-black px-4 py-3">
                         {row.quote ? <DocActions label={row.quote.number || "Quote"} doc={row.quote} hint="quoteUpdate" onUpdate={() => updateQuote(row, row.quote as DeskDoc)} /> : null}
                       </td>
