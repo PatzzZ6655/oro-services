@@ -29,6 +29,7 @@ export const actionHints = {
   deskStatus: "只筛选这一屏的工单。不改状态。",
   quoteEmail: "准备报价邮件，点发送才发出",
   invoiceUpdate: "用文档更新发票 PDF。不发邮件",
+  stageAmounts: "分期金额未能预填。可在文档里改。",
   quoteFormal: "生成正式报价文件，还不发送",
   openDepart: "去记录出发。打开本身不保存",
   depart: "记下出发时间。不自动发短信",

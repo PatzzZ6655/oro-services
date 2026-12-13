@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { actionHint } from "@/lib/job-action-hints";
 import type { Query } from "@/lib/jobs/queries";
 import {
   amountSuggestion,
+  depositProjectExFromText,
   draftInvoiceFolder,
   fillWritesMoney,
   generalDueDate,
@@ -15,6 +18,7 @@ import {
   invoiceTypeChoice,
   nextInvoiceNumber,
   priorStageHint,
+  stageScheduleFromEx,
   withoutMoney,
 } from "@/lib/platform/billing/invoice-copy";
 import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
@@ -402,4 +406,52 @@ test("each invoice type copies its own template and leaves the money tokens", ()
   assert.equal(stage.filter((request) => /\{\{stage[1-4]_/.test(request.replaceAllText.containsText.text)).length, 16);
   assert.equal(fillWritesMoney(stage), false);
   assert.deepEqual(priorStageHint([{ number: "TEST_INV_S001", type: "deposit" }, { number: "TEST_INV_S002", type: "general" }, { number: "TEST_INV_S003", type: "stage1" }]), ["Deposit TEST_INV_S001", "Stage 1 TEST_INV_S003"]);
+});
+
+test("a stage copy fills 30/30/30/10 from the quote total, and stays blank without one", () => {
+  assert.equal(stageScheduleFromEx("", "stage1", { deposit: false, stage1: false }), null);
+  assert.equal(depositProjectExFromText("Project Total (Excl. GST): $ project_total_excl"), "");
+  assert.equal(depositProjectExFromText("Project Total (Excl. GST): $ 9,750"), "9750");
+  const schedule = stageScheduleFromEx("9750", "stage1", { deposit: true, stage1: false });
+  assert.ok(schedule);
+  assert.equal(schedule.rows[0]?.status, "Paid");
+  assert.equal(schedule.rows[0]?.ex, "2,925.00");
+  assert.equal(schedule.rows[0]?.gst, "292.50");
+  assert.equal(schedule.rows[0]?.inc, "3,217.50");
+  assert.equal(schedule.rows[1]?.status, "Due Now");
+  assert.equal(schedule.rows[2]?.status, "Pending");
+  assert.equal(schedule.rows[3]?.ex, "975.00");
+  assert.equal(schedule.rows[3]?.inc, "1,072.50");
+  assert.equal(schedule.project.ex, "9,750.00");
+  assert.equal(schedule.project.inc, "10,725.00");
+  assert.equal(schedule.dueNowInc, "3,217.50");
+  const filled = invoiceFillRequests({
+    customerName: "Test Agency",
+    address: "TEST 97 Invoice Test St, Mitcham",
+    invoiceNumber: "TEST_INV_S028",
+    issueDate: "2026-12-13",
+    dueDate: "2026-12-20",
+    primaryObjective: "Rough-in complete.",
+    tasks: [],
+    recommendation: "",
+    notesMode: "remove",
+    notesText: "",
+    kind: "stage2",
+    business: "emoro",
+    stage: stageScheduleFromEx("9750", "stage2", { deposit: true, stage1: true }),
+  });
+  const value = (token: string) => filled.find((request) => request.replaceAllText.containsText.text === token)?.replaceAllText.replaceText;
+  assert.equal(value("{{stage1_status}}"), "Paid");
+  assert.equal(value("{{stage2_status}}"), "Paid");
+  assert.equal(value("{{stage3_status}}"), "Due Now");
+  assert.equal(value("{{stage4_status}}"), "Pending");
+  assert.equal(value("{{amount_due_now_inc_gst}}"), "3,217.50");
+  assert.equal(value("project_total_ex_gst"), "9,750.00");
+  assert.equal(value("{{stage1_ex_gst}}")?.includes("$"), false);
+  const hint = actionHint("stageAmounts");
+  assert.equal(hint.length > 0 && hint.length <= 40, true);
+  assert.equal(/make|notion/i.test(hint), false);
+  const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
+  assert.equal(wizard.includes('id="stageAmounts"'), true);
+  assert.equal(wizard.includes("stageAmountsReady"), true);
 });

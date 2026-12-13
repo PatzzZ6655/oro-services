@@ -57,7 +57,7 @@ export function optionalModulesFor(type: string): (keyof InvoiceModules)[] {
 
 export function invoiceKeptNote(type: string): string {
   if (type === "deposit") return "The Scheduling Hold Note and the condition bullets stay in the copy. Amounts stay blank.";
-  if (type === "stage1" || type === "stage2") return "The 30/30/30/10 schedule and the 7-day terms stay in the copy. Amounts stay blank.";
+  if (type === "stage1" || type === "stage2") return "The 30/30/30/10 schedule is filled from the quote total. The 7-day terms stay.";
   if (type === "final") return "The deposit already paid and the balance rows stay in the copy. Amounts stay blank.";
   return "Unticked parts are removed from the copy. The template is left as it is. Amounts stay blank.";
 }
@@ -79,7 +79,9 @@ export const draftInvoiceFolder = {
 
 const moneyToken = /subtotal_ex_gst|gst_amount|total_inc_gst|labour_amount|materials_amount|callout_fee|variation_amount|callout_deduction|variation_desc/;
 
-/** Stage templates print these. The copy leaves the cells blank. It does not invent the 30/30/30/10 figures. */
+/** Printed on the current Stage 1 and Stage 2 templates. Deposit, rough-in, fit-off, final. */
+const stagePercents = [30, 30, 30, 10] as const;
+
 const stageScheduleTokens = [
   "stage1_ex_gst", "stage1_gst", "stage1_inc_gst", "stage1_status",
   "stage2_ex_gst", "stage2_gst", "stage2_inc_gst", "stage2_status",
@@ -87,6 +89,68 @@ const stageScheduleTokens = [
   "stage4_ex_gst", "stage4_gst", "stage4_inc_gst", "stage4_status",
   "amount_due_now_inc_gst",
 ] as const;
+
+export type StageMoney = { ex: string; gst: string; inc: string };
+
+export type StageSchedule = {
+  rows: { ex: string; gst: string; inc: string; status: string }[];
+  project: StageMoney;
+  dueNowInc: string;
+};
+
+function amountCents(value: string): number | null {
+  const cleaned = quotedExGst(value);
+  if (!cleaned || !/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const [whole, frac = ""] = cleaned.split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0").slice(0, 2));
+}
+
+function moneyLabel(cents: number): string {
+  const whole = Math.floor(Math.abs(cents) / 100);
+  const frac = String(Math.abs(cents) % 100).padStart(2, "0");
+  return `${whole.toLocaleString("en-AU")}.${frac}`;
+}
+
+function sliceMoney(exCents: number): StageMoney {
+  const gst = Math.round(exCents / 10);
+  return { ex: moneyLabel(exCents), gst: moneyLabel(gst), inc: moneyLabel(exCents + gst) };
+}
+
+/**
+ * 30/30/30/10 of the ex-GST project total. GST is 10% of each slice.
+ * The last slice takes the leftover cents so the four ex-GST amounts add up.
+ * A Stage 1 invoice is the rough-in row. A Stage 2 invoice is the fit-off row.
+ */
+export function stageScheduleFromEx(projectEx: string, kind: "stage1" | "stage2", paid: { deposit: boolean; stage1: boolean }): StageSchedule | null {
+  const cents = amountCents(projectEx);
+  if (cents === null || cents <= 0) return null;
+  const ex: number[] = [];
+  let used = 0;
+  for (let index = 0; index < 3; index += 1) {
+    const part = Math.round((cents * stagePercents[index]) / 100);
+    ex.push(part);
+    used += part;
+  }
+  ex.push(cents - used);
+  const current = kind === "stage1" ? 1 : 2;
+  const earlierPaid = [paid.deposit, paid.stage1, false, false];
+  const rows = ex.map((part, index) => ({
+    ...sliceMoney(part),
+    status: index === current ? "Due Now" : index < current && earlierPaid[index] ? "Paid" : "Pending",
+  }));
+  const gst = Math.round(cents / 10);
+  return {
+    rows,
+    project: { ex: moneyLabel(cents), gst: moneyLabel(gst), inc: moneyLabel(cents + gst) },
+    dueNowInc: rows[current]?.inc ?? "",
+  };
+}
+
+/** The deposit Doc's project total. A leftover token name is not an amount. */
+export function depositProjectExFromText(text: string): string {
+  const match = /Project Total \(Excl\. GST\):?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(text);
+  return match ? quotedExGst(match[1] ?? "") : "";
+}
 
 /** The sample sentences under Recommendation in both General templates. */
 export const workPlaceholderSentences = [
@@ -251,6 +315,7 @@ export function invoiceFillRequests(input: {
   kind?: string;
   business?: BillingBusiness;
   scopeArea?: string;
+  stage?: StageSchedule | null;
 }): TextReplace[] {
   const kind = input.kind || "general";
   const business = input.business ?? "emoro";
@@ -282,7 +347,19 @@ export function invoiceFillRequests(input: {
   if ((staged || kind === "final") && objective) requests.push(replace("{{job_description}}", objective));
   if (kind === "final" && tasks) requests.push(replace("{{tasks_completed}}", tasks));
   if (kind === "deposit" && scope) requests.push(replace("{{scope_area}}", scope));
-  if (staged) {
+  if (staged && input.stage) {
+    input.stage.rows.forEach((row, index) => {
+      const name = index + 1;
+      requests.push(replace(`{{stage${name}_ex_gst}}`, row.ex));
+      requests.push(replace(`{{stage${name}_gst}}`, row.gst));
+      requests.push(replace(`{{stage${name}_inc_gst}}`, row.inc));
+      requests.push(replace(`{{stage${name}_status}}`, row.status));
+    });
+    requests.push(replace("{{amount_due_now_inc_gst}}", input.stage.dueNowInc));
+    requests.push(replace("project_total_ex_gst", input.stage.project.ex));
+    requests.push(replace("project_gst", input.stage.project.gst));
+    requests.push(replace("project_total_inc_gst", input.stage.project.inc));
+  } else if (staged) {
     for (const name of stageScheduleTokens) requests.push(replace(`{{${name}}}`, ""));
   }
   if (written && input.keepRecommendation !== false && recommendation) {

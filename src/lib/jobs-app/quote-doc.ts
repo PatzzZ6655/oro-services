@@ -2,6 +2,7 @@ import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
 import { quoteMoneyFields, quotePriceLine } from "@/lib/platform/billing/money";
 import { quotePdfLinkProperties } from "@/lib/platform/billing/native-quote-pdf";
+import { numberText } from "@/lib/platform/fields";
 
 const notionVersion = "2025-09-03";
 const quoteSources: Record<Business, string> = {
@@ -573,7 +574,7 @@ export async function readJobQuoteContext(business: Business, jobId: string, fet
   };
 }
 
-export type StoredQuote = { pageId: string; quoteId: string; docId: string; issueDate: string; status: string };
+export type StoredQuote = { pageId: string; quoteId: string; docId: string; issueDate: string; status: string; quotedEx?: string };
 
 export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exists"; page: StoredQuote } | { action: "reuse"; page: StoredQuote } | { action: "create" } {
   const withDoc = pages.find((page) => page.docId);
@@ -698,6 +699,7 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
         docId: plain(properties["Google Doc ID"]),
         issueDate: dateStart(properties["Issue Date"]),
         status: selectName(properties.Status),
+        quotedEx: numberText(properties["Quoted Amount"]),
       });
     }
     if (!listed.hasMore) break;

@@ -12,7 +12,7 @@ import { isBillingTestJob } from "@/lib/platform/billing/gate";
 import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
 import { loadJob, patchJob } from "@/lib/jobs-app/job-record";
 import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeChoice, melbourneIssueDate, priorStageHint, templateNameMatches, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
-import { createTestGeneralInvoice } from "@/lib/platform/drive/invoice-template";
+import { createTestGeneralInvoice, loadStageSchedule } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceLive, invoiceModuleOpen } from "@/lib/platform/test-job";
@@ -473,6 +473,16 @@ export async function POST(request: Request) {
       const number = previewInvoiceNumber({ reuse: contextPlan.reuseNumber, gap, fresh });
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
       const stored = opened ? await listStoredInvoiceTypes(opened.query, jobId).catch(() => []) : [];
+      const stage = await loadStageSchedule({
+        business,
+        jobId,
+        kind: type,
+        driveToken,
+        notionToken: contextToken,
+        invoices: contextRows.map((row) => ({ type: row.invoiceType, paidAt: row.paidAt })),
+        query: opened?.query ?? null,
+        fetchImpl: fetch,
+      });
       return jobsJson({
         ok: true,
         mode: "invoiceContext",
@@ -492,6 +502,7 @@ export async function POST(request: Request) {
         photoNotes: invoicePhotoDictation(facts),
         photoOptions: invoicePhotoOptions(facts),
         priorInvoices: priorStageHint(stored),
+        stageAmountsReady: type === "stage1" || type === "stage2" ? Boolean(stage) : true,
         nextRealNumber: nextRealInvoiceNumber(business, names, sequenceNext),
         numberHint: realNumberHint(business, names, sequenceNext),
       });
@@ -605,6 +616,17 @@ export async function POST(request: Request) {
       const existingDocId = sameDraft ? plan.existingDocId : "";
       const notionPageId = sameDraft ? plan.pageId : "";
       const modules = invoiceModules(input);
+      const stage = await loadStageSchedule({
+        business,
+        jobId,
+        kind: type,
+        quoteEx: carried.amountEx,
+        driveToken: token,
+        notionToken,
+        invoices: stored.map((row) => ({ type: row.invoiceType, paidAt: row.paidAt })),
+        query: opened?.query ?? null,
+        fetchImpl: fetch,
+      });
       const created = await createTestGeneralInvoice({
         business,
         jobId,
@@ -621,6 +643,7 @@ export async function POST(request: Request) {
         modules: modules ?? invoiceModulesOff,
         scopeArea: typeof input.scopeArea === "string" ? input.scopeArea : "",
         amountEx: carried.amountEx,
+        stage,
         token,
         query: opened?.query ?? null,
         branchId: opened?.branch ?? "",
