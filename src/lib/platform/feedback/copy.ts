@@ -31,7 +31,7 @@ export function replySubject(original: string): string {
 }
 
 /** One company message after Leave. The email would reply on the job thread. The SMS is a preview only. */
-export function leaveFeedbackCopy(input: { business: FeedbackBusiness; address: string; link: string; firstName?: string }): FeedbackCopy {
+export function leaveFeedbackCopy(input: { business: FeedbackBusiness; address: string; link: string; firstName?: string; reply?: boolean }): FeedbackCopy {
   const company = companyName(input.business);
   const place = input.address.trim() || "your place";
   const who = firstName(input.firstName ?? "");
@@ -49,11 +49,13 @@ export function leaveFeedbackCopy(input: { business: FeedbackBusiness; address: 
     "Kind regards,",
     company,
   ].join("\n");
+  const reply = input.reply !== false;
+  const subject = threadSubject(place, input.business);
   return {
     sms,
-    subject: replySubject(threadSubject(place, input.business)),
+    subject: reply ? replySubject(subject) : subject,
     email,
-    thread: "This reply stays on this job's one email thread. Nothing is sent.",
+    thread: reply ? "This reply stays on this job's one email thread. Nothing is sent." : "No intro email was sent, so this is a new email, not a reply. Nothing is sent.",
   };
 }
 

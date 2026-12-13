@@ -114,18 +114,18 @@ export function readNativeNewJob(form: FormData): { ok: true; input: NativeNewJo
   const business = form.get("business");
   if (!isBusiness(business)) return { ok: false, message: "Choose Emoro or Emporo." };
   const text = readNewJobText(form);
-  const listed = typeof form.get("tenants") === "string" ? readTenantsField(form.get("tenants")) : [];
-  const tenants = (listed.length > 0 ? listed : [{ name: text.tenantName, phone: text.phone, email: "" }])
+  const listed = typeof form.get("tenants") === "string" ? readTenantsField(form.get("tenants")) : null;
+  const tenants = (listed ?? [{ name: text.tenantName, phone: text.phone, email: "" }])
     .filter(tenantHasDetail)
     .slice(0, 8)
     .map((row) => ({ ...row, role: "Tenant" as const }));
   const address = normalisePropertyAddress(text.address);
   const images = form.getAll("images").filter((item) => typeof item !== "string" && item.size > 0);
+  const setup = setupFromForm(form);
   if (!address) return { ok: false, message: "No address was read. Try a clearer screenshot." };
-  if (tenants.length === 0 && images.length === 0) return { ok: false, message: "Enter a name or a phone." };
+  if (tenants.length === 0 && images.length === 0 && setup.access !== "vacant") return { ok: false, message: "Enter a name or a phone." };
   if (!text.description && images.length === 0) return { ok: false, message: "Enter a description." };
   const voucherCode = cleanVoucherCode(typeof form.get("voucher") === "string" ? form.get("voucher") as string : "");
-  const setup = setupFromForm(form);
   const missing = form.has("jobType") ? setupReady(setup) : "";
   if (missing) return { ok: false, message: missing };
   return {

@@ -79,8 +79,9 @@ test("an in progress job asks to depart until a visit has Departed At, and a rea
 
 test("a sent quote is marked, and there is no text button without a mobile", () => {
   const quote = view({ status: "Quoting", introStatus: "sent", smsOpened: true, quoteState: "sent", bookingAllowed: true });
-  assert.equal(quote.action?.label, "Mark quote");
-  assert.match(quote.action?.href ?? "", /\/quote\?business=emoro$/);
+  assert.equal(quote.action?.label, "Book a time");
+  assert.equal(quote.items.find((item) => item.id === "quote")?.href, "");
+  assert.equal((quote.action?.href ?? "").includes("/quote"), false);
   const nophone = view({ status: "New Work Order", introStatus: "sent", hasTenantPhone: false, bookingAllowed: true });
   assert.equal(nophone.items.some((item) => item.id === "sms"), false);
   assert.equal(nophone.action?.label, "Book a time");

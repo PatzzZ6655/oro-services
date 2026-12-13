@@ -271,7 +271,7 @@ export function quoteRecordSections(existing: Record<string, unknown>, figures: 
 export async function refreshQuoteRecord(input: { query: Query; jobId: string; quoteId: string; figures: QuoteFigures }): Promise<{ updated: boolean; number: string; pdfUrl: string }> {
   const wanted = input.quoteId.trim();
   const found = await input.query<{ id: string; number: string | null; note: string | null; sections: unknown }>(
-    `SELECT id::text AS id, number, note, sections FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+    `SELECT id::text AS id, number, note, sections FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
     [input.jobId, wanted],
   );
   const row = found[0];
@@ -281,6 +281,36 @@ export async function refreshQuoteRecord(input: { query: Query; jobId: string; q
   const pdfUrl = typeof sections.pdfUrl === "string" ? sections.pdfUrl : "";
   await input.query(`UPDATE platform.billing_docs SET sections = $2::jsonb WHERE id = $1::uuid`, [row.id, JSON.stringify(sections)]);
   return { updated: true, number: (row.number ?? row.note ?? wanted).trim(), pdfUrl };
+}
+
+/** Saves a Notion quote onto the job when Update finds no copy. Accept can then see it. The number is kept. */
+export async function fileQuoteFromDoc(input: {
+  query: Query;
+  business: "emoro" | "emporo";
+  jobId: string;
+  quoteId: string;
+  figures: QuoteFigures;
+  testJob: boolean;
+}): Promise<{ updated: boolean; created: boolean; number: string; pdfUrl: string }> {
+  const refreshed = await refreshQuoteRecord({ query: input.query, jobId: input.jobId, quoteId: input.quoteId, figures: input.figures });
+  if (refreshed.updated) return { ...refreshed, created: false };
+  const number = input.quoteId.trim();
+  if (!number) return { updated: false, created: false, number: "", pdfUrl: "" };
+  const sections = quoteRecordSections({}, input.figures);
+  const stored = { ...sections, source: "formal" };
+  try {
+    await input.query(
+      `INSERT INTO platform.billing_docs (
+         kind, business, job_id, is_test, shadow, number, suffix, revision, status,
+         make_hook_used, created_by, note, sections
+       ) VALUES ('quote', $1, $2, $3, true, $4, '', 1, 'draft', false, 'quote-refresh', $4, $5::jsonb)`,
+      [input.business, input.jobId, input.testJob, number, JSON.stringify(stored)],
+    );
+  } catch {
+    return { updated: false, created: false, number, pdfUrl: "" };
+  }
+  const pdfUrl = typeof sections.pdfUrl === "string" ? sections.pdfUrl : "";
+  return { updated: true, created: true, number, pdfUrl };
 }
 
 /** Email quotes saved on this job. Formal Notion quotes are not included. */
@@ -434,7 +464,7 @@ export async function saveBricksJob(input: {
 export async function quoteAcceptance(query: Query, jobId: string): Promise<{ quoteCount: number; accepted: boolean; quote: EmailQuote | null }> {
   const rows = await query<{ id: string; sections: unknown; accepted: boolean }>(
     `SELECT d.id::text AS id, d.sections, EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted
-     FROM platform.billing_docs d WHERE d.job_id = $1 AND d.kind = 'quote' ORDER BY d.created_at DESC`,
+     FROM platform.billing_docs d WHERE replace(d.job_id, '-', '') = replace($1, '-', '') AND d.kind = 'quote' ORDER BY d.created_at DESC`,
     [jobId],
   );
   const acceptedRow = rows.find((row) => row.accepted === true) ?? null;

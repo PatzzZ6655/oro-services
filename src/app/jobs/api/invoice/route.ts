@@ -26,6 +26,7 @@ import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { allocateShadowNumber, openBillingQuery, quoteAcceptance, reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { findJobQuotes } from "@/lib/jobs-app/quote-doc";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { currentInvoicePdfUrl, invoicePaidJobStatus, notionPaidStatus, paidDateOrToday, paidFolderPair, paidPdfResult } from "@/lib/platform/billing/invoice-paid";
 import { highestInvoiceSequence, highestTestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
@@ -93,6 +94,11 @@ async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, add
   const acceptance = opened ? await quoteAcceptance(opened.query, jobId).catch(() => null) : null;
   const sent = parseEmailQuoteJson(JSON.stringify(input.acceptedQuote ?? {}));
   const quote = acceptance?.accepted ? acceptance.quote : sent;
+  let quoted = quote?.amount || "";
+  if (!quoted) {
+    const pages = await findJobQuotes(business, jobId, fetch).catch(() => []);
+    quoted = pages.map((page) => page.quotedEx ?? "").find((value) => value.trim()) ?? "";
+  }
   const carried = invoiceCarryBrief({
     address: job?.address || address,
     customer: job?.customer || "",
@@ -105,7 +111,7 @@ async function testInvoiceCarry(business: "emoro" | "emporo", jobId: string, add
     photoNotes: "",
     quoteScope: quote?.scope || "",
     quoteLines: (quote?.lines ?? []).map((line) => ({ label: line.label })),
-    amountEx: quote?.amount || "",
+    amountEx: quoted,
   });
   return {
     brief: carried.brief,
@@ -501,10 +507,12 @@ export async function POST(request: Request) {
           markSent: false,
         }).catch(() => ({ ok: false }));
         const jobStatus = notionInvoicingJobStatus(type);
-        const previous = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: jobStatus, protectComplete: true }).catch(() => null);
-        const jobWritten = Boolean(previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus)
+        const acceptance = type === "deposit" ? await quoteAcceptance(opened.query, jobId).catch(() => null) : null;
+        const depositEarly = type === "deposit" && !acceptance?.accepted;
+        const previous = depositEarly ? null : await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: jobStatus, protectComplete: true }).catch(() => null);
+        const jobWritten = !depositEarly && Boolean(previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus)
           && await patchJob(jobId, { Status: { select: { name: jobStatus } } }).catch(() => false);
-        const notes = [filed.ok ? "The invoice file was saved. No email was sent." : "The invoice page was not updated.", jobWritten ? "The job was updated." : ""].filter(Boolean);
+        const notes = [filed.ok ? "The invoice file was saved. No email was sent." : "The invoice page was not updated.", depositEarly ? "The quote is not approved yet. The job status was not changed." : "", jobWritten ? "The job was updated." : ""].filter(Boolean);
         if (notes.length > 0) pdfNote += ` ${notes.join(" ")}`;
       }
       const refreshed = opened

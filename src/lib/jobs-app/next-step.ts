@@ -110,7 +110,6 @@ function introDone(facts: JobStepFacts): boolean {
 }
 
 function booked(facts: JobStepFacts): boolean {
-  if (text(facts.bookSkippedAt)) return true;
   if (text(facts.scheduled)) return true;
   const status = text(facts.status);
   if (status === "Scheduled" || status.endsWith("(Scheduled)")) return true;
@@ -165,14 +164,14 @@ function invoiceDone(facts: JobStepFacts): boolean {
 }
 
 function quoteStep(facts: JobStepFacts, links: JobStepLinks): StepDraft {
-  const mark = facts.quoteState === "sent" || facts.quoteState === "variation";
+  const filed = facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft" || facts.quoteState === "accepted";
   return {
     id: "quote",
     label: "Quote",
     done: quoteDone(facts),
     when: "",
-    href: links.quote,
-    button: mark ? "Mark quote" : "Quote",
+    href: filed ? "" : links.quote,
+    button: filed ? "" : "Quote",
   };
 }
 
@@ -213,13 +212,15 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
   const quoteFirst = facts.quoteFirst === true || facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft";
   if ((quoting(facts) || facts.quoteFirst === true) && quoteFirst) steps.push(quoteStep(facts, links));
   const canBookHere = facts.bookingAllowed !== false && Boolean(links.book);
+  const bookWasSkipped = Boolean(text(facts.bookSkippedAt)) && !text(facts.scheduled);
   steps.push({
     id: "book",
     label: "Book a time",
-    done: booked(facts),
-    when: text(facts.scheduled) || text(facts.bookSkippedAt),
+    done: booked(facts) || bookWasSkipped,
+    when: text(facts.scheduled),
     href: canBookHere ? links.book : links.notion,
     button: canBookHere ? "Book a time" : "Book the time in Notion",
+    skipped: bookWasSkipped,
   });
   if ((quoting(facts) || facts.quoteFirst === true) && !quoteFirst) steps.push(quoteStep(facts, links));
   if (facts.vacant) {
@@ -272,7 +273,8 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
 /** One primary button, then the checklist. A step with no working link is not the button. */
 export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextView {
   const steps = stepsFor(facts, links);
-  const pending = steps.find((step) => !step.done && !step.optional);
+  const open = steps.filter((step) => !step.done && !step.optional);
+  const pending = open.find((step) => step.href && step.button) ?? open[0];
   const action = pending && pending.href && pending.button ? { id: pending.id, label: pending.button, href: pending.href } : null;
   return {
     action,

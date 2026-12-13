@@ -62,7 +62,10 @@ test("skip records the step and does not send", () => {
   }, links);
   assert.equal(card.items.find((item) => item.id === "intro")?.state, "skipped");
   assert.equal(card.items.find((item) => item.id === "sms")?.state, "done");
-  assert.equal(card.action?.label, "Depart");
+  assert.equal(card.items.find((item) => item.id === "book")?.state, "skipped");
+  assert.equal(card.items.find((item) => item.id === "book")?.when, "");
+  assert.equal(card.items.some((item) => item.id === "depart"), false);
+  assert.notEqual(card.action?.label, "Depart");
   const quoted = jobNextView({
     status: "Quoting",
     quoteFirst: true,

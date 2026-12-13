@@ -334,6 +334,8 @@ export async function runNativeLeave(input: {
     voucherCode,
     voucherExpiry,
     leftAt: stamp,
+    vacant: input.facts.vacant,
+    replyTo: input.facts.replyTo,
     testLeave: leaveIsTest(input.phones),
   };
   if (input.outcome === "complete" && input.queueCompletion) {

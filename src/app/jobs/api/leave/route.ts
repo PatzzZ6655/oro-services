@@ -28,7 +28,8 @@ export async function POST(request: Request) {
   if (!isBusiness(business) || !jobId) return jobsJson(result.body, result.status);
   const token = signFeedbackToken({ jobId, business, address: result.body.address }, feedbackSecret());
   const link = token ? `${siteUrl}/rate/${token}` : "The rating link is not ready.";
-  const preview = leaveFeedbackCopy({ business, address: result.body.address, link, firstName: result.body.tenant });
+  const reply = result.body.vacant !== true && Boolean(result.body.replyTo?.trim());
+  const preview = leaveFeedbackCopy({ business, address: result.body.address, link, firstName: result.body.tenant, reply });
   const hidePersonalSms = process.env.PLATFORM_AUTOMATION_LIVE === "1";
   return jobsJson({ ...result.body, feedbackPreview: preview, hidePersonalSms }, result.status);
 }
