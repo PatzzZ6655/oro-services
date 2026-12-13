@@ -5,6 +5,8 @@ import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, rea
 import { cleanVisitFor, type VisitFor } from "@/lib/job-status/visit-for-choice";
 import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { bookingSaveHint } from "@/lib/job-action-hints";
+import { isTestJob } from "@/lib/platform/test-job";
 import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";
 
 export type PanelVisit = { id: string; date: string; time: string; eventId?: string; audience?: VisitFor; neighbourEmail?: string; mentionTenant?: boolean };
@@ -33,6 +35,9 @@ export function BookingPanel({
   readOnly,
   onConfirmed,
   initialAction = "",
+  calendarSync = false,
+  calendarReal = false,
+  scheduleMail = false,
 }: {
   jobId: string;
   business: "emoro" | "emporo";
@@ -48,7 +53,13 @@ export function BookingPanel({
   readOnly?: boolean;
   onConfirmed?: (stamp: string) => void;
   initialAction?: BookingAction | "";
+  calendarSync?: boolean;
+  calendarReal?: boolean;
+  scheduleMail?: boolean;
 }) {
+  const testJob = isTestJob(phone);
+  const calendar = calendarSync && (testJob || calendarReal);
+  const mail = testJob || scheduleMail;
   const booked = visits.some((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
   const actions = bookingActions(booked);
   const locked = readOnly ?? !bookingConfirmAllowed(phone).allowed;
@@ -217,7 +228,7 @@ export function BookingPanel({
           </div>
           <p className="text-lg font-semibold">{bookingSummary(slot)}</p>
           <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
-          <ActionHint id="bookConfirm" />
+          <p className="text-xs leading-snug text-neutral-500">{bookingSaveHint({ kind: "confirm", testJob, calendar, mail })}</p>
         </div>
       ) : null}
       {action === "cancel" ? (
@@ -233,7 +244,7 @@ export function BookingPanel({
           ) : null}
           <p className="text-lg font-semibold">Cancel: {scheduleLine(visits.find((visit) => visit.id === visitId) ?? visits[0] ?? { date: "", time: "" }) || "this booking"}</p>
           <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
-          <ActionHint id="bookCancel" />
+          <p className="text-xs leading-snug text-neutral-500">{bookingSaveHint({ kind: "cancel", testJob, calendar, mail })}</p>
         </div>
       ) : null}
       {message ? <p className="mt-3 text-base">{message}</p> : null}

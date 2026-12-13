@@ -42,7 +42,7 @@ type LoadedJob = ScheduleJob & {
   description?: string;
 };
 
-export function ScheduleScreen({ jobId = "", business = "", token = "", initialJobs }: { jobId?: string; business?: string; token?: string; initialJobs?: ScheduleJob[] }) {
+export function ScheduleScreen({ jobId = "", business = "", token = "", initialJobs, calendarSync = false, calendarReal = false, scheduleMail = false }: { jobId?: string; business?: string; token?: string; initialJobs?: ScheduleJob[]; calendarSync?: boolean; calendarReal?: boolean; scheduleMail?: boolean }) {
   const [query, setQuery] = useState("");
   const [jobs, setJobs] = useState<ScheduleJob[]>(initialJobs ?? []);
   const [note, setNote] = useState("");
@@ -168,6 +168,9 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
           visits={picked.visits}
           token={token}
           readOnly={picked.readOnly}
+          calendarSync={calendarSync}
+          calendarReal={calendarReal}
+          scheduleMail={scheduleMail}
           onConfirmed={() => void openJob(picked.id, picked.business)}
         />
       </Screen>

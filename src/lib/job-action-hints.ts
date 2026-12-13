@@ -10,8 +10,8 @@ export const actionHints = {
   markSmsSent: "记下已发短信并改状态。不代发短信",
   skipSms: "跳过：不发短信，不改状态",
   openBook: "去填预约时间。打开本身不保存",
-  bookConfirm: "记下预约时间。不写日历，不自动发邮件",
-  bookCancel: "取消这次预约。不写日历，不自动发邮件",
+  bookConfirm: "记下时间。写入日历并发送预约邮件。",
+  bookCancel: "取消预约。从日历删除。不发邮件。",
   visitFor: "测试按选择发信不抄送。真实等开关。",
   visitForNeighbour: "只发这次填写的邮箱。测试不抄送。",
   visitForNone: "这次不发日程邮件。",
@@ -91,6 +91,26 @@ const stepHints: Record<string, ActionHintId> = {
 
 export function actionHint(id: ActionHintId): string {
   return actionHints[id];
+}
+
+/** Grey line under Confirm on the booking panel. TEST jobs and real jobs differ. */
+export function bookingSaveHint(input: { kind: "confirm" | "cancel"; testJob: boolean; calendar: boolean; mail: boolean }): string {
+  if (input.kind === "cancel") {
+    if (input.testJob && input.calendar && input.mail) return "测试工单：从日历删除，可发测试信。";
+    if (input.testJob && input.calendar) return "测试工单：从日历删除。不发邮件。";
+    if (input.testJob && input.mail) return "测试工单：取消预约。可发测试信。";
+    if (input.testJob) return "测试工单：取消预约。不写日历，不发信。";
+    if (input.calendar) return actionHints.bookCancel;
+    return "取消预约。不写日历，不发邮件。";
+  }
+  if (input.testJob && input.calendar && input.mail) return "测试工单：写入日历，只发测试邮箱。";
+  if (input.testJob && input.calendar) return "测试工单：写入日历。不发邮件。";
+  if (input.testJob && input.mail) return "测试工单：不写日历。只发测试邮箱。";
+  if (input.testJob) return "测试工单：记下时间。不写日历，不发信。";
+  if (input.calendar && input.mail) return actionHints.bookConfirm;
+  if (input.calendar) return "记下时间。写入日历。不发邮件。";
+  if (input.mail) return "记下时间。不写日历。发送预约邮件。";
+  return "记下时间。不写日历，不发邮件。";
 }
 
 export function stepActionHint(stepId: string): string {
