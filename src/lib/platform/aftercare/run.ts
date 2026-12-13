@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { postTelegram } from "@/lib/job-status/chase";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { ensureDismissals, loadDismissedKeys } from "@/lib/platform/aftercare/dismiss";
-import { withoutDismissed } from "@/lib/platform/aftercare/mute";
+import { missedStepReplyMarkup, withoutDismissed, type MissedReplyMarkup } from "@/lib/platform/aftercare/mute";
 import { findMissedSteps, missedStepThresholds, type MissedAlert, type MissedJob } from "@/lib/platform/aftercare/monitor";
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 import { platformSources } from "@/lib/platform/catalog";
@@ -204,7 +204,7 @@ export async function runMissedSteps(input: {
   dryRun: boolean;
   env?: object;
   send?: (alert: MissedAlert) => Promise<boolean>;
-}): Promise<{ ok: true; dryRun: boolean; flag: boolean; skipped?: string; thresholds: typeof missedStepThresholds; alerts: MissedAlert[]; sent: number }> {
+}): Promise<{ ok: true; dryRun: boolean; flag: boolean; skipped?: string; thresholds: typeof missedStepThresholds; alerts: (MissedAlert & { reply_markup?: MissedReplyMarkup })[]; sent: number }> {
   const env = input.env ?? process.env;
   const flag = nativeAftercareEnabled(env);
   const jobs = mergeFinishedJobs(await loadMissedJobs(input.query), await readFinishedJobs(fetch).catch(() => []));
@@ -217,7 +217,17 @@ export async function runMissedSteps(input: {
   }
   const alerts = withoutDismissed(findMissedSteps(jobs, input.today), dismissed);
   if (input.dryRun) {
-    return { ok: true, dryRun: true, flag, thresholds: missedStepThresholds, alerts, sent: 0 };
+    const secret = typeof (env as { TELEGRAM_WEBHOOK_SECRET?: unknown }).TELEGRAM_WEBHOOK_SECRET === "string"
+      ? (env as { TELEGRAM_WEBHOOK_SECRET: string }).TELEGRAM_WEBHOOK_SECRET
+      : "";
+    return {
+      ok: true,
+      dryRun: true,
+      flag,
+      thresholds: missedStepThresholds,
+      alerts: alerts.map((alert) => ({ ...alert, reply_markup: missedStepReplyMarkup(alert, secret) })),
+      sent: 0,
+    };
   }
   if (!flag) {
     return { ok: true, dryRun: false, flag, skipped: "off", thresholds: missedStepThresholds, alerts: [], sent: 0 };
