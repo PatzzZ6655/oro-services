@@ -69,6 +69,21 @@ test("the neighbour letter keeps a followed-up status and reuses the thread id",
   assert.equal(fresh.to, "zhuyubskl@gmail.com");
   assert.equal(fresh.bcc, "");
   assert.equal(fresh.subject.startsWith("[TEST] "), true);
+  const dated = planNeighbourLetter({
+    business: "emoro",
+    address: "TEST 97 Invoice Test St, Mitcham",
+    summary: "roof work",
+    date: "2026-12-01",
+    impactLine: "",
+    toName: "Ann",
+    toEmail: "ann@neighbour.com",
+    contacted: "none",
+    testJob: true,
+  });
+  const undated = planNeighbourLetter({ ...dated, date: "", toName: "Ann", toEmail: "ann@neighbour.com", impactLine: "", summary: "roof work", address: "TEST 97 Invoice Test St, Mitcham", business: "emoro", contacted: "none", testJob: true });
+  assert.match(dated.html, /at <b>TEST 97 Invoice Test St, Mitcham<\/b>, planned for <b>Tuesday 1 December<\/b>\. Is there a time/);
+  assert.match(undated.html, /at <b>TEST 97 Invoice Test St, Mitcham<\/b>\. Is there a time/);
+  assert.equal(undated.html.includes("planned for"), false);
   assert.equal(keptThreadId("thread-1", "new-id"), "thread-1");
   assert.equal(keptThreadId("", "new-id"), "new-id");
   const hint = actionHint("neighbourEmail");
