@@ -3,6 +3,19 @@ export function nativeFlourishEnabled(env: Record<string, string | undefined> = 
   return env.PLATFORM_NATIVE_FLOURISH_QUOTE === "1";
 }
 
+/** Off unless the env is exactly 1. Real Emoro jobs stay on the test gate until this is on. */
+export function realFlourishEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_REAL_FLOURISH_QUOTE === "1";
+}
+
+/** The native flag is on, and the job is TEST or a real Emoro job with the real switch. */
+export function flourishOpen(input: { env?: Record<string, string | undefined>; testJob: boolean; business: "emoro" | "emporo" }): boolean {
+  const env = input.env ?? process.env;
+  if (!nativeFlourishEnabled(env)) return false;
+  if (input.testJob) return true;
+  return input.business === "emoro" && realFlourishEnabled(env);
+}
+
 /** Copied, never edited. */
 export const flourishTemplateId = "1qpsFbrTFPAO3rk26dwwByG3gU6u67bSvhX6n9tj-vOw";
 

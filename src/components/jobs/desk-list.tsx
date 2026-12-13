@@ -258,7 +258,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
       {flourish ? (
         <div className="flex flex-col gap-2">
           <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
-          <ActionHint id="flourishQuote" />
+          <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} />
           {confirm === "flourish" ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
         </div>
       ) : null}
@@ -287,9 +287,9 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
               {variationFile ? (
                 <>
                   <button type="button" className="underline" onClick={() => setConfirm(confirm === `export:${quote.pageId}` ? "" : `export:${quote.pageId}`)}>Export variation</button>
-                  <ActionHint id="variationExport" />
+                  <ActionHint id={row.test ? "variationExport" : "variationExportReal"} />
                   <button type="button" className="underline" onClick={() => setConfirm(confirm === `move:${quote.pageId}` ? "" : `move:${quote.pageId}`)}>Move variation</button>
-                  <ActionHint id="variationMove" />
+                  <ActionHint id={row.test ? "variationMove" : "variationMoveReal"} />
                 </>
               ) : null}
             </div>
@@ -310,13 +310,13 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
           {aftercareRun && quote.source === "formal" ? (
             <div className="flex flex-col gap-2">
               <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `aq:${quote.pageId}` ? "" : `aq:${quote.pageId}`)}>Aftercare quote</button>
-              <ActionHint id="aftercareQuote" />
+              <ActionHint id={row.test ? "aftercareQuote" : "aftercareQuoteReal"} />
               {confirm === `aq:${quote.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quote", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title, issueDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare quote was not copied."))}>Confirm aftercare quote</button> : null}
               <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `as:${quote.pageId}` ? "" : `as:${quote.pageId}`)}>Aftercare PDF</button>
-              <ActionHint id="aftercareSend" />
+              <ActionHint id={row.test ? "aftercareSend" : "aftercareSendReal"} />
               {confirm === `as:${quote.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteSend", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not saved."))}>Confirm aftercare PDF</button> : null}
               <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `am:${quote.pageId}` ? "" : `am:${quote.pageId}`)}>File aftercare</button>
-              <ActionHint id="aftercareMove" />
+              <ActionHint id={row.test ? "aftercareMove" : "aftercareMoveReal"} />
               {confirm === `am:${quote.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteMove", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not filed."))}>Confirm file aftercare</button> : null}
             </div>
           ) : null}
@@ -373,13 +373,13 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
         <div key={warranty.pageId} className="flex flex-col gap-2">
           <p className="font-semibold">{warranty.warrantyId || "Aftercare"}</p>
           <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `ticket:${warranty.pageId}` ? "" : `ticket:${warranty.pageId}`)}>Aftercare ticket</button>
-          <ActionHint id="aftercareTicket" />
+          <ActionHint id={row.test ? "aftercareTicket" : "aftercareTicketReal"} />
           {confirm === `ticket:${warranty.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticket", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not copied."))}>Confirm ticket</button> : null}
           <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `ts:${warranty.pageId}` ? "" : `ts:${warranty.pageId}`)}>Ticket PDF</button>
-          <ActionHint id="aftercareTicketSend" />
+          <ActionHint id={row.test ? "aftercareTicketSend" : "aftercareTicketSendReal"} />
           {confirm === `ts:${warranty.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticketSend", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The ticket PDF was not saved."))}>Confirm ticket PDF</button> : null}
           <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `ex:${warranty.pageId}` ? "" : `ex:${warranty.pageId}`)}>Mark expired</button>
-          <ActionHint id="aftercareExpire" />
+          <ActionHint id={row.test ? "aftercareExpire" : "aftercareExpireReal"} />
           {confirm === `ex:${warranty.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "expire", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not expired."))}>Confirm expired</button> : null}
         </div>
       )) : null}

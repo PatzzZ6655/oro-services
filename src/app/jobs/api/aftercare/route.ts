@@ -3,7 +3,7 @@ import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { smsJobContacts } from "@/lib/sms-reply-jobs";
-import { nativeAftercareRunEnabled } from "@/lib/platform/drive/aftercare-actions";
+import { aftercareRunOpen } from "@/lib/platform/drive/aftercare-actions";
 import { runAftercareAction, type AftercareAction } from "@/lib/platform/drive/aftercare-run";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 import {
@@ -46,10 +46,9 @@ export async function POST(request: Request) {
   const action = body?.action;
   if (action === "list") {
     if (!isBusiness(business) || business !== "emoro" || !jobId) return jobsJson({ ok: true, warranties: [] });
-    if (!nativeAftercareRunEnabled()) return jobsJson({ ok: true, warranties: [] });
     const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
     const phones = listed?.body.ok ? listed.body.contacts.map((contact) => contact.phone) : [];
-    if (!isDepartStyleTestJob({ title, address, phones })) return jobsJson({ ok: true, warranties: [] });
+    if (!aftercareRunOpen(process.env, isDepartStyleTestJob({ title, address, phones }))) return jobsJson({ ok: true, warranties: [] });
     const token = process.env.NOTION_TOKEN?.trim() ?? "";
     if (!token) return jobsJson({ ok: true, warranties: [] });
     const response = await fetch("https://api.notion.com/v1/data_sources/6130c6ed-38d9-4331-9f73-cd2851495e04/query", {
@@ -72,11 +71,10 @@ export async function POST(request: Request) {
   const deskAction: AftercareAction | "" = action === "quote" || action === "quoteSend" || action === "quoteMove" || action === "ticket" || action === "ticketSend" || action === "expire" ? action : "";
   if (deskAction) {
     if (!isBusiness(business) || business !== "emoro" || !jobId || !pageId) return jobsJson({ ok: false, message: "That aftercare step was not recognised." }, 400);
-    if (!nativeAftercareRunEnabled()) return jobsJson({ ok: false, message: "Aftercare steps are off. Nothing was changed." }, 403);
     if (body?.confirm !== true) return jobsJson({ ok: false, message: "Confirm this aftercare step. Nothing was changed." }, 400);
     const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
     const phones = listed?.body.ok ? listed.body.contacts.map((contact) => contact.phone) : [];
-    if (!isDepartStyleTestJob({ title, address, phones })) return jobsJson({ ok: false, message: "Only a TEST job can run this aftercare step. Nothing was changed." }, 403);
+    if (!aftercareRunOpen(process.env, isDepartStyleTestJob({ title, address, phones }))) return jobsJson({ ok: false, message: "Aftercare steps are off for this job. Nothing was changed." }, 403);
     const token = await driveFullAccessToken(fetch).catch(() => null);
     const result = await runAftercareAction({
       action: deskAction,

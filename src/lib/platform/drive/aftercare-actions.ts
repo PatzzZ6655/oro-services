@@ -7,12 +7,40 @@ export function nativeAftercareRunEnabled(env: Record<string, string | undefined
   return env.PLATFORM_NATIVE_AFTERCARE_RUN === "1";
 }
 
+/** Off unless the env is exactly 1. Real Emoro aftercare steps stay off. */
+export function realAftercareRunEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_REAL_AFTERCARE_RUN === "1";
+}
+
+/** Off unless the env is exactly 1. Real 14-day letters stay off. */
+export function realAftercareEmailEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_REAL_AFTERCARE_EMAIL === "1";
+}
+
+/** The native flag is on, and the job is TEST or a real job with the real switch. */
+export function aftercareRunOpen(env: Record<string, string | undefined>, testJob: boolean): boolean {
+  if (!nativeAftercareRunEnabled(env)) return false;
+  return testJob || realAftercareRunEnabled(env);
+}
+
 /** Off unless the env is exactly 1. Export and move of a variation that already exists. */
 export function nativeVariationFileEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.PLATFORM_NATIVE_VARIATION_FILE === "1";
 }
 
+/** Off unless the env is exactly 1. Real export and move stay off. */
+export function realVariationFileEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_REAL_VARIATION_FILE === "1";
+}
+
+/** The native flag is on, and the job is TEST or a real job with the real switch. */
+export function variationFileOpen(env: Record<string, string | undefined>, testJob: boolean): boolean {
+  if (!nativeVariationFileEnabled(env)) return false;
+  return testJob || realVariationFileEnabled(env);
+}
+
 export const aftercareTestInbox = "zhuyubskl@gmail.com";
+export const aftercareRealInbox = "info.emoro@orosvc.com";
 
 /** Warranty ticket template. It is copied, not edited. */
 export const aftercareTicketTemplateId = "18qemsquMaHe4Ufp60CLvM2U43TAf2AenKUWHxrN6gLE";
@@ -110,11 +138,11 @@ export function aftercareReminderDue(startDate: string, today: string): boolean 
   return Boolean(dates && dates.reminder === today.trim().slice(0, 10));
 }
 
-/** Internal letter. The subject keeps the trailing space. */
-export function aftercareReminderLetter(address: string): { to: string; subject: string; text: string } {
+/** Internal letter. The subject keeps the trailing space. A real send uses the company inbox only when that switch is on. */
+export function aftercareReminderLetter(address: string, real = false): { to: string; subject: string; text: string } {
   const place = address.replace(/\s+/g, " ").trim() || "the property";
   return {
-    to: aftercareTestInbox,
+    to: real ? aftercareRealInbox : aftercareTestInbox,
     subject: `Aftercare Reminder_${place}_Emoro Building `,
     text: `${place}_Aftercare service is due in 14 days`,
   };
