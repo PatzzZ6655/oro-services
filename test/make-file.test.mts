@@ -68,6 +68,14 @@ test("final reminder letters stay on the existing wording and a real send is off
     testJob: false,
   };
   assert.equal(classifyReminder(real, "2026-12-20", true).action, "skip");
+  const paidPage: ReminderCandidate = { ...real, notionStatus: "Paid (Final)", notionPaidDate: "" };
+  const paidDate: ReminderCandidate = { ...real, notionStatus: "Sent (Final Tax Invoice)", notionPaidDate: "2026-12-13" };
+  const platformPaid: ReminderCandidate = { ...real, paid: true, notionStatus: "Sent (Final Tax Invoice)", notionPaidDate: "" };
+  for (const row of [paidPage, paidDate, platformPaid]) {
+    const decision = classifyReminder(row, "2026-12-20", true, false, "2026-12-13", true, true);
+    assert.equal(decision.action, "skip");
+    assert.equal(decision.action === "skip" ? decision.reason : "", "paid");
+  }
   assert.equal(classifyReminder(real, "2026-12-20", true, false, "2026-12-13", true, true).action, "send");
   const closed = classifyReminder(real, "2026-12-20", true, false, "2026-12-13", true, false);
   assert.equal(closed.action, "skip");

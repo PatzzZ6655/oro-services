@@ -210,6 +210,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [imported, setImported] = useState("");
   const [previewFor, setPreviewFor] = useState("");
+  const [paidLine, setPaidLine] = useState<{ id: string; text: string } | null>(null);
   const quoteHref = `/jobs/job/${row.jobId}/quote?business=${row.business}&title=${encodeURIComponent(row.title)}&address=${encodeURIComponent(row.address)}`;
 
   useEffect(() => {
@@ -318,6 +319,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
       {invoices.map((invoice) => (
         <div key={invoice.id} className="flex flex-col gap-2">
           <p className="font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.paidAt ? " · paid" : ""}</p>
+          {paidLine?.id === invoice.id ? <p>{paidLine.text}</p> : null}
           {invoice.sent && invoice.pdfUrl && !invoice.paidAt && payFor !== invoice.id ? (
             <div>
               <button type="button" className="underline" onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</button>
@@ -330,7 +332,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
               {invoiceCompleteTick(invoice.invoiceType ?? "") ? <label className="flex items-center gap-2"><input type="checkbox" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
               {invoicePaidJobStatus(invoice.invoiceType ?? "", false) ? <p>The platform job will be set to {invoicePaidJobStatus(invoice.invoiceType ?? "", false)}.</p> : null}
               <p>Move this PDF from Recently to Received?</p>
-              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { say(result.message); setPayFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: payOn } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid."))}>Confirm paid</button>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { say(result.message); setPaidLine({ id: invoice.id, text: result.message }); setPayFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: payOn } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid."))}>Confirm paid</button>
               <button type="button" className="w-fit underline" onClick={() => setPayFor("")}>Back</button>
             </div>
           ) : null}
@@ -345,7 +347,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
           {undoFor === invoice.id ? (
             <div className="flex flex-col gap-2">
               <p>Move this PDF back to Recently and show Sent again?</p>
-              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, confirm: true }).then((result) => { say(result.message); setUndoFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: "" } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "Paid was not removed."))}>Confirm undo</button>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, confirm: true }).then((result) => { say(result.message); setPaidLine({ id: invoice.id, text: result.message }); setUndoFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: "" } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "Paid was not removed."))}>Confirm undo</button>
               <ActionHint id="invoiceUndoPaid" />
               <button type="button" className="w-fit underline" onClick={() => setUndoFor("")}>Back</button>
             </div>

@@ -1,7 +1,7 @@
 import { notionSentInvoiceProperties } from "@/lib/platform/invoices/sent-status";
 import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
-import { invoicePageForNumber, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
+import { invoicePageForNumber, invoicePdfFields, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
 import { platformSources } from "@/lib/platform/catalog";
 
 const notionVersion = "2025-09-03";
@@ -122,6 +122,12 @@ function relationOf(value: unknown): string {
   return first && typeof first === "object" && typeof (first as { id?: unknown }).id === "string" ? (first as { id: string }).id : "";
 }
 
+function dateStart(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const start = (value as { date?: { start?: unknown } }).date?.start;
+  return typeof start === "string" ? start.slice(0, 10) : "";
+}
+
 function rowOf(page: { id?: unknown; properties?: Record<string, unknown> }): NotionInvoiceRow | null {
   if (typeof page.id !== "string" || !page.id) return null;
   const properties = page.properties ?? {};
@@ -132,6 +138,8 @@ function rowOf(page: { id?: unknown; properties?: Record<string, unknown> }): No
     status: selectOf(properties.Status),
     invoiceType,
     docId: plain(properties[invoiceDocProperty(invoiceType)]),
+    pdfId: plain(properties[invoicePdfFields(invoiceType).id]),
+    paidDate: dateStart(properties["Paid Date"]),
   };
 }
 

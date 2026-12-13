@@ -30,6 +30,25 @@ export function paidDateOrToday(value: string, now = new Date()): string {
   return melbourneIssueDate(now);
 }
 
+/** Notion status written when this invoice is marked paid. General uses the final option. */
+export function notionPaidStatus(type: string): string {
+  if (type === "deposit") return "Paid (Deposit)_Webhook";
+  if (type === "stage1") return "Paid (Stage 1)";
+  if (type === "stage2") return "Paid (Stage 2)";
+  return "Paid (Final)";
+}
+
+/** Shown on the invoice row after Mark paid. */
+export function paidPdfResult(already: boolean): string {
+  return already ? "PDF already moved." : "PDF moved to Received.";
+}
+
+/** Drive link for the current PDF ID. A blank id stays blank. */
+export function currentInvoicePdfUrl(pdfId: string): string {
+  const id = pdfId.trim();
+  return id ? `https://drive.google.com/file/d/${id}/view` : "";
+}
+
 /** Paid 7 Dec 2026. */
 export function invoicePaidPhrase(isoDate: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());

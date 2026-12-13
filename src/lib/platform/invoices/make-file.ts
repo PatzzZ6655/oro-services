@@ -1,5 +1,7 @@
+import { notionPaidStatus } from "@/lib/platform/billing/invoice-paid";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
+import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 
 const notionVersion = "2025-09-03";
 
@@ -80,6 +82,73 @@ export async function tickNotionReminder(input: {
     signal: AbortSignal.timeout(20_000),
   });
   return response.ok;
+}
+
+export function notionPaidProperties(type: string, paidDate: string): Record<string, unknown> {
+  return {
+    Status: { select: { name: notionPaidStatus(type) } },
+    "Paid Date": { date: { start: paidDate } },
+  };
+}
+
+/** Undo returns the sent status for this type and clears Paid Date. */
+export function notionUndoPaidProperties(type: string): Record<string, unknown> {
+  return {
+    Status: { select: { name: notionSentInvoiceStatus(type) } },
+    "Paid Date": { date: null },
+  };
+}
+
+async function patchInvoicePage(input: {
+  business: InvoiceBusiness;
+  jobId: string;
+  number: string;
+  token: string;
+  fetchImpl: typeof fetch;
+  properties: Record<string, unknown>;
+}): Promise<boolean> {
+  if (!input.token || !input.number.trim()) return false;
+  const rows = await listNotionInvoicesForJob({
+    business: input.business,
+    jobId: input.jobId,
+    type: "",
+    token: input.token,
+    fetchImpl: input.fetchImpl,
+  }).catch(() => []);
+  const page = rows.find((row) => row.number === input.number.trim());
+  if (!page) return false;
+  const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${page.pageId}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ properties: input.properties }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return response.ok;
+}
+
+/** Writes the Paid status and Paid Date for this invoice type. */
+export function writeNotionPaid(input: {
+  business: InvoiceBusiness;
+  jobId: string;
+  number: string;
+  type: string;
+  paidDate: string;
+  token: string;
+  fetchImpl: typeof fetch;
+}): Promise<boolean> {
+  return patchInvoicePage({ ...input, properties: notionPaidProperties(input.type, input.paidDate) });
+}
+
+/** Restores the sent status and clears Paid Date. */
+export function writeNotionUnpaid(input: {
+  business: InvoiceBusiness;
+  jobId: string;
+  number: string;
+  type: string;
+  token: string;
+  fetchImpl: typeof fetch;
+}): Promise<boolean> {
+  return patchInvoicePage({ ...input, properties: notionUndoPaidProperties(input.type) });
 }
 
 /** Ticks PDF Moved so a second run, including Make, does not move the file again. */

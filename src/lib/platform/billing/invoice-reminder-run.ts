@@ -7,6 +7,7 @@ import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
 import { patchJob } from "@/lib/jobs-app/job-record";
 import { classifyReminder, notionStageSent, reminderEmail, reminderSendTarget, stageInvoiceSettled, stageReminderEmail, stageReminderFrom, stageReminderSubject, type ReminderCandidate } from "@/lib/platform/billing/invoice-reminder";
 import { invoiceLive, stageRemindersLive } from "@/lib/platform/test-job";
+import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { finalReminderHourOpen, nativeFinalReminderEnabled, tickNotionReminder } from "@/lib/platform/invoices/make-file";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
@@ -54,6 +55,17 @@ export async function runInvoiceReminders(input: {
   const rows = await listFinalUnpaidInvoices(input.query);
   const synced = await listSyncedStageInvoices(input.query).catch(() => []);
   const summary: ReminderSummary = { today: input.today, dryRun: input.dryRun, sent: 0, skipped: 0, failed: 0, invoices: [] };
+  const notionToken = (input.env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
+  const notionPages = new Map<string, { number: string; status: string; paidDate: string }[]>();
+  async function livePayment(business: QuoteCompany, jobId: string, number: string): Promise<{ status: string; paidDate: string } | null> {
+    if (!notionToken || !jobId) return null;
+    const key = `${business}:${jobId}`;
+    if (!notionPages.has(key)) {
+      const pages = await listNotionInvoicesForJob({ business, jobId, type: "", token: notionToken, fetchImpl: fetch }).catch(() => []);
+      notionPages.set(key, pages.map((page) => ({ number: page.number, status: page.status, paidDate: page.paidDate ?? "" })));
+    }
+    return notionPages.get(key)?.find((page) => page.number === number) ?? null;
+  }
   const copied = synced.flatMap((row) => {
     const type = row.invoice_type === "Stage 1" ? "stage1" : row.invoice_type === "Stage 2" ? "stage2" : "";
     if (!type) return [];
@@ -100,11 +112,18 @@ export async function runInvoiceReminders(input: {
       emailSubject: textOf(sections.emailSubject),
       source: raw.source,
       pmEmail: raw.pm_email,
-    };
-    candidate.paid = stageInvoiceSettled({
-      paidAt: textOf(sections.paidAt),
       notionStatus: textOf(raw.notion_status),
       notionPaidDate: textOf(raw.notion_paid_date),
+    };
+    const pagePaid = await livePayment(business, candidate.jobId, number).catch(() => null);
+    if (pagePaid) {
+      candidate.notionStatus = pagePaid.status;
+      candidate.notionPaidDate = pagePaid.paidDate;
+    }
+    candidate.paid = stageInvoiceSettled({
+      paidAt: textOf(sections.paidAt),
+      notionStatus: candidate.notionStatus ?? "",
+      notionPaidDate: candidate.notionPaidDate ?? "",
       jobStatus: textOf(raw.job_status),
       type: candidate.type,
     });
