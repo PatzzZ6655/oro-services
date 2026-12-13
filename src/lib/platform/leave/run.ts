@@ -16,7 +16,7 @@ import { jobHasVoucher, recordIssuedVoucher } from "@/lib/platform/vouchers/run"
 import { isBusiness } from "@/lib/jobs-app/types";
 import {
   jobCompleteOutcome,
-  jobFinishStatus,
+  leaveJobStatus,
   leaveBrand,
   leaveIssueComment,
   leaveOneLine,
@@ -62,6 +62,7 @@ export type LeaveFacts = {
   openVisit: { id: string; number: number; photos: string } | null;
   rework?: boolean;
   hasVoucher?: boolean;
+  status?: string;
 };
 
 async function readLeavePhotos(form: FormData): Promise<LeavePhotoFile[]> {
@@ -178,6 +179,7 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
     address: rollupTitle(job.properties[addressName[business]]),
     vacant: Boolean(job.properties["Vacant Collect Keys"] && typeof job.properties["Vacant Collect Keys"] === "object" && (job.properties["Vacant Collect Keys"] as { checkbox?: unknown }).checkbox === true),
     replyTo,
+    status: selectName(job.properties.Status),
     rework: Boolean(job.properties.Rework && typeof job.properties.Rework === "object" && (job.properties.Rework as { checkbox?: unknown }).checkbox === true),
     people: rows.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
@@ -258,10 +260,10 @@ export async function runNativeLeave(input: {
   });
   if (!patchedVisit) return fail(502, "upstream", "The visit could not be saved. Nothing was sent.");
   if (input.outcome === "complete") {
-    const patchedJob = await input.patchJob({
-      Status: { select: { name: jobFinishStatus } },
-      "Completed At": { date: { start: stamp } },
-    });
+    const status = leaveJobStatus(input.facts.status ?? "", "complete");
+    const properties: Record<string, unknown> = { "Completed At": { date: { start: stamp } } };
+    if (status) properties.Status = { select: { name: status } };
+    const patchedJob = await input.patchJob(properties);
     if (!patchedJob) return fail(502, "upstream", "The job could not be updated. Nothing was sent.");
   }
   if (issues) {

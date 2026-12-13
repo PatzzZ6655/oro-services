@@ -28,6 +28,20 @@ export const jobCompleteOutcome = "Job complete";
 export const returnVisitOutcome = "Return visit needed";
 export const jobFinishStatus = "Mark as Job Finish";
 
+/** Invoicing or later, and a return visit, stay as they are. Earlier work can still be marked finished. */
+export function leaveKeepsJobStatus(status: string): boolean {
+  const name = status.trim();
+  if (!name) return false;
+  if (name.startsWith("Invoicing") || name.startsWith("Aftercare")) return true;
+  return name === "Complete" || name === "Overdued" || name === "Return Visit" || name === "Mark as Job Finish" || name === "Bad Debt" || name === "Cancelled" || name === "Refund" || name === "Combined";
+}
+
+/** The job status Leave should write. Blank means leave the current status alone. */
+export function leaveJobStatus(current: string, outcome: "complete" | "return"): string {
+  if (outcome !== "complete" || leaveKeepsJobStatus(current)) return "";
+  return jobFinishStatus;
+}
+
 export function leaveBrand(business: Business): string {
   return business === "emporo" ? "Emporo Plumbing" : "Emoro Building";
 }

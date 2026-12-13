@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { siteUrl } from "@/lib/content";
 import { thankYouVoucherSentence } from "@/lib/jobs-app/sms";
-import { jobFinishStatus, leaveReviewLink, leaveSms, leaveSummary, leaveVoucherCode, leaveVoucherExpiryText, nativeLeaveAllowed, nativeLeaveEnabled } from "@/lib/platform/leave/plan";
+import { jobFinishStatus, leaveJobStatus, leaveReviewLink, leaveSms, leaveSummary, leaveVoucherCode, leaveVoucherExpiryText, nativeLeaveAllowed, nativeLeaveEnabled } from "@/lib/platform/leave/plan";
 import { runNativeLeave, type LeaveFacts } from "@/lib/platform/leave/run";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -120,6 +120,35 @@ test("a complete TEST leave marks the visit and the job, and does not email", as
   assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Job complete" } });
   assert.deepEqual(jobs[0]?.Status, { select: { name: jobFinishStatus } });
+  assert.equal(leaveJobStatus("In Progress", "complete"), jobFinishStatus);
+  assert.equal(leaveJobStatus("Complete", "complete"), "");
+  assert.equal(leaveJobStatus("Invoicing (final)", "complete"), "");
+  assert.equal(leaveJobStatus("Return Visit", "return"), "");
+  const kept: Record<string, unknown>[] = [];
+  const finished = await runNativeLeave({
+    business: "emoro",
+    jobId: "43591037f9ca81739b02f888c9b84426",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_LEAVE: "1" },
+    outcome: "complete",
+    includeVoucher: true,
+    includeReview: true,
+    notes: "",
+    checklist: "",
+    issues: "",
+    facts: { ...facts(), status: "Complete", openVisit: { id: "visit-2", number: 2, photos: "" } },
+    now,
+    query: memoryQuery(),
+    patchVisit: async () => true,
+    patchJob: async (properties) => {
+      kept.push(properties);
+      return true;
+    },
+    comment: async () => true,
+  });
+  assert.equal(finished.status, 200);
+  assert.equal(kept[0]?.Status, undefined);
+  assert.ok(kept[0]?.["Completed At"]);
   assert.equal(jobs[0]?.["Completion Emailed"], undefined);
   assert.match(comments[0] ?? "", /Issues found on visit 1/);
   assert.equal(leaveSummary({ visit: 1, outcome: "complete", checklist: "Locked", issues: "Damp ceiling" }).includes("Job complete."), true);
