@@ -1,4 +1,4 @@
-import { notionSentInvoiceProperties } from "@/lib/platform/invoices/sent-status";
+import { notionInvoiceFileProperties, notionSentInvoiceProperties } from "@/lib/platform/invoices/sent-status";
 import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { invoicePageForNumber, invoicePdfFields, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
@@ -65,6 +65,8 @@ export async function writeNotionInvoiceSent(input: {
   token: string;
   fetchImpl: typeof fetch;
   files?: { pdfUrl?: string; pdfId?: string; docId?: string };
+  /** False writes the file and issue date and leaves Status as Draft. */
+  markSent?: boolean;
 }): Promise<{ ok: boolean; pageId: string; created: boolean; message: string }> {
   const failed = (message: string) => ({ ok: false, pageId: "", created: false, message });
   if (!input.token) return failed("Notion is not connected. The invoice page was not updated.");
@@ -92,7 +94,11 @@ export async function writeNotionInvoiceSent(input: {
   const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ properties: notionSentInvoiceProperties(input.type, input.issueDate, input.files) }),
+    body: JSON.stringify({
+      properties: input.markSent === false
+        ? notionInvoiceFileProperties(input.type, input.issueDate, input.files)
+        : notionSentInvoiceProperties(input.type, input.issueDate, input.files),
+    }),
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) return { ok: false, pageId, created, message: "The invoice page was not updated." };

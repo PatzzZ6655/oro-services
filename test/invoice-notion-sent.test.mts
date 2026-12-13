@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { classifyReminder } from "@/lib/platform/billing/invoice-reminder";
-import { invoiceStatusWriteAllowed, notionSentInvoiceProperties, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
+import { invoiceStatusWriteAllowed, notionInvoiceFileProperties, notionSentInvoiceProperties, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 
 test("sent invoices use the status Make already writes, and leave the reminder tick alone", () => {
   assert.equal(notionSentInvoiceStatus("final"), "Sent (Final Tax Invoice)");
@@ -15,6 +15,12 @@ test("sent invoices use the status Make already writes, and leave the reminder t
   assert.deepEqual(properties["Issue Date"], { date: { start: "2026-12-12" } });
   assert.equal("reminder send" in properties, false);
   assert.equal("Reminder Date" in properties, false);
+  const saved = notionInvoiceFileProperties("final", "2026-12-12", { pdfUrl: "https://drive.google.com/file/d/pdf/view", pdfId: "pdf", docId: "doc" });
+  assert.equal("Status" in saved, false);
+  assert.deepEqual(saved["Issue Date"], { date: { start: "2026-12-12" } });
+  assert.deepEqual(saved["URL Final"], { url: "https://drive.google.com/file/d/pdf/view" });
+  assert.equal("PDF ID (Final)" in saved, true);
+  assert.equal("Doc ID (Final Invoice)" in saved, true);
 });
 
 test("a Complete job is not moved by a later deposit, stage, or overdue write", () => {
