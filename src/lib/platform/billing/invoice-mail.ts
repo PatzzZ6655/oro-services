@@ -9,7 +9,7 @@ export type InvoiceMailModule = "additional" | "photos" | "issues" | "custom" | 
 
 export type InvoiceMailTicks = Record<InvoiceMailModule, { on: boolean; text: string }>;
 
-const emoroSignature = ["--", "Emoro Building Pty Ltd", "Phone: 0489 181 188", "Email: info.emoro@orosvc.com", "ABN: 36 695 596 019"].join("\n");
+const emoroSignature = ["--", "Emoro Building Pty Ltd", "Phone: 0430 016 655", "Email: info.emoro@orosvc.com", "ABN: 36 695 596 019"].join("\n");
 const emporoSignature = ["--", "Emporo Plumbing Pty Ltd", "Phone: 0430 016 655", "Email: info.emporo@orosvc.com", "ABN: 63 695 532 944"].join("\n");
 
 export function invoiceSignature(company: QuoteCompany): string {
