@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dedupeCalendar, googleTone, streetKey, type GoogleMatch, type VisitMatch } from "@/lib/jobs-app/calendar-dedupe";
+import { dedupeCalendar, googleTone, isPlatformCopy, streetKey, type GoogleMatch, type VisitMatch } from "@/lib/jobs-app/calendar-dedupe";
 import { calendarViewEnabled, cardsFromRows, googleCards, loadUnscheduled, type CalendarVisitRow } from "@/lib/jobs-app/calendar-feed";
 import { readFileSync } from "node:fs";
 import type { Query } from "@/lib/jobs/queries";
@@ -133,6 +133,56 @@ test("company calendar events stay on the grid, and real unbooked jobs stay in t
   assert.match(route, /cardsFromRows\(rows, false\)/);
   assert.match(route, /loadUnscheduled\(opened\.query, false\)/);
   assert.equal(route.includes("applyBooking"), false);
+});
+
+test("a Schedule Updated copy of a visit is hidden, and two different jobs stay separate", () => {
+  const startMs = Date.parse("2026-12-14T09:00:00+11:00");
+  const boxHill = visit({
+    id: "box",
+    eventId: "7md4iun298ontv2obv2vqrrr7k",
+    address: "Unit 3/936 Station St, Box Hill North",
+    startMs,
+    company: "emoro",
+  });
+  const copy = event({
+    id: "7md4iun298ontv2obv2vqrrr7k",
+    iCalUID: "7md4iun298ontv2obv2vqrrr7k@google.com",
+    calendar: "emoro",
+    summary: "Unit 3/936 Station St, Box Hill North_Schedule Updated",
+    startMs,
+    endMs: startMs + 60 * 60 * 1000,
+  });
+  assert.equal(isPlatformCopy(copy, [boxHill]), true);
+  assert.equal(googleCards([boxHill], [copy]).length, 0);
+  const byAddress = event({
+    id: "other-id",
+    iCalUID: "other-id@google.com",
+    summary: "unit  3/936 station st, box hill north_Schedule Updated",
+    startMs: startMs + 20 * 60 * 1000,
+  });
+  assert.equal(googleCards([visit({ ...boxHill, eventId: "" })], [byAddress]).length, 0);
+  const late = event({ id: "late", iCalUID: "late@google.com", summary: copy.summary, startMs: startMs + 31 * 60 * 1000 });
+  assert.equal(googleCards([visit({ ...boxHill, eventId: "" })], [late]).length, 1);
+  const otherCompany = event({ id: "plumb", iCalUID: "plumb@google.com", calendar: "emporo", summary: copy.summary, startMs });
+  assert.equal(googleCards([visit({ ...boxHill, eventId: "" })], [otherCompany]).length, 1);
+
+  const smith = visit({ id: "smith", address: "12 Smith Street", startMs, company: "emoro", eventId: "" });
+  const beach = visit({ id: "beach", address: "4 Beach Road", startMs, company: "emoro", eventId: "" });
+  const smithCopy = event({ id: "smith-g", iCalUID: "smith-g@google.com", summary: "12 Smith Street_Schedule Updated", startMs });
+  const beachCopy = event({ id: "beach-g", iCalUID: "beach-g@google.com", summary: "4 Beach Road_Schedule Created", startMs });
+  const supplier = event({ id: "supplier", iCalUID: "supplier@google.com", summary: "Supplier delivery", startMs });
+  const shown = googleCards([smith, beach], [smithCopy, beachCopy, supplier]);
+  assert.deepEqual(shown.map((card) => card.eventId), ["supplier"]);
+  const rows = cardsFromRows([row({
+    address: "Unit 3/936 Station St, Box Hill North",
+    visit_event: "7md4iun298ontv2obv2vqrrr7k",
+    visit_date: "2026-12-14",
+    visit_time: "09:00",
+    tenants: "Ada\t0412345678",
+  })], false);
+  assert.equal(rows.cards.length, 1);
+  assert.match(rows.cards[0]?.jobHref ?? "", /\/jobs\/job\/job-1\?business=emoro/);
+  assert.equal(googleCards(rows.visits, [copy]).length, 0);
 });
 
 test("the flag view keeps the test phone and hides a placeholder tenant", () => {

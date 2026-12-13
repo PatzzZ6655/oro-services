@@ -1,4 +1,4 @@
-import { normaliseAddress } from "@/lib/platform/calendar/claim";
+import { addressesMatch, normaliseAddress } from "@/lib/platform/calendar/claim";
 
 const halfHour = 30 * 60 * 1000;
 
@@ -11,6 +11,7 @@ export type VisitMatch = {
   startMs: number;
   address: string;
   allDay: boolean;
+  company?: "emoro" | "emporo";
 };
 
 export type GoogleMatch = {
@@ -51,6 +52,30 @@ export function isBricksInvite(event: GoogleMatch): boolean {
 
 function near(left: number, right: number): boolean {
   return Math.abs(left - right) <= halfHour;
+}
+
+export function scheduleAddress(summary: string): string {
+  return summary.replace(/_Schedule\b.*$/i, "").trim();
+}
+
+/** True when this Google event is the calendar copy of a platform visit. */
+export function isPlatformCopy(event: GoogleMatch, visits: readonly VisitMatch[]): boolean {
+  const ids = new Set<string>();
+  for (const visit of visits) {
+    if (visit.eventId.trim()) ids.add(visit.eventId.trim());
+    if (visit.iCalUID.trim()) ids.add(visit.iCalUID.trim());
+  }
+  if ((event.id.trim() && ids.has(event.id.trim())) || (event.iCalUID.trim() && ids.has(event.iCalUID.trim()))) return true;
+  if (event.calendar !== "emoro" && event.calendar !== "emporo") return false;
+  if (event.allDay) return false;
+  const raw = event.summary.trim();
+  const place = scheduleAddress(raw);
+  if (!place || place === raw) return false;
+  return visits.some((visit) => {
+    if (visit.allDay || !visit.company || visit.company !== event.calendar) return false;
+    if (!near(event.startMs, visit.startMs)) return false;
+    return addressesMatch(place, visit.address);
+  });
 }
 
 function samePlace(left: string, right: string): boolean {

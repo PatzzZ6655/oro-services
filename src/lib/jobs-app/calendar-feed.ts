@@ -1,6 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
 import { isTestJob } from "@/lib/platform/test-job";
-import { dedupeCalendar, googleTone, type GoogleMatch, type VisitMatch } from "@/lib/jobs-app/calendar-dedupe";
+import { dedupeCalendar, googleTone, isPlatformCopy, type GoogleMatch, type VisitMatch } from "@/lib/jobs-app/calendar-dedupe";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
 import { boardGroup } from "@/lib/job-status/map";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
@@ -113,10 +113,10 @@ export function cardsFromRows(rows: readonly CalendarVisitRow[], testOnly: boole
     if (row.schedule_phone) phones.push(row.schedule_phone);
     const firstVisit = (row.position ?? "") === "1" || id.startsWith("scheduled:");
     const eventId = (row.visit_event ?? "").trim() || (firstVisit ? (row.job_event ?? "").trim() : "");
-    visits.push({ id, eventId, iCalUID: eventId.includes("@") ? eventId : "", startMs, address: row.address ?? "", allDay: !time });
+    const business = row.business === "emporo" ? "emporo" : "emoro";
+    visits.push({ id, eventId, iCalUID: eventId.includes("@") ? eventId : "", startMs, address: row.address ?? "", allDay: !time, company: business });
     if (testOnly && !isTestJob(phones)) continue;
     const person = shownPerson(people);
-    const business = row.business === "emporo" ? "emporo" : "emoro";
     const endMs = firstVisit ? endInstant(startMs, row.scheduled_end ?? "", date) : startMs + 60 * 60 * 1000;
     const address = (row.address ?? "").trim();
     cards.push({
@@ -161,10 +161,11 @@ function mapsHref(address: string): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}&travelmode=driving`;
 }
 
-/** Every Emoro, Emporo, and ORO Reminders event in the range. Personal events still drop copies of a visit. */
+/** Company and reminder events, minus a Google copy of a platform visit. Personal events still drop their own copies. */
 export function googleCards(visits: readonly VisitMatch[], events: readonly GoogleMatch[]): CalendarCard[] {
-  const company = events.filter((event) => event.calendar !== "primary");
-  const personal = dedupeCalendar(visits, events.filter((event) => event.calendar === "primary"));
+  const visible = events.filter((event) => event.calendar === "reminders" || !isPlatformCopy(event, visits));
+  const personal = dedupeCalendar(visits, visible.filter((event) => event.calendar === "primary"));
+  const company = visible.filter((event) => event.calendar !== "primary");
   return [...company, ...personal].map((event) => {
     const linked = linkedJobFromDescription(event.description ?? "");
     const company = event.calendar === "reminders" ? "reminder" as const : googleTone(event, visits);

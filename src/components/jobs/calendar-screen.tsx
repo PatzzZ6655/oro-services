@@ -7,6 +7,7 @@ import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { Screen, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
+import { overlapLayout } from "@/lib/jobs-app/calendar-overlap";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
 import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
 import { applyCalendarBadge, calendarBadgeSupported } from "@/lib/jobs-app/calendar-badge";
@@ -677,17 +678,26 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
         {days.map((day) => (
           <div key={day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, true)} onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; const rect = event.currentTarget.getBoundingClientRect(); const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24))); onEmpty(day, `${String(hour).padStart(2, "0")}:00`); }} className="relative border-l border-slate-100" style={{ height: zoom * 24 }}>
             {marks.map((minute) => <div key={minute} className={`absolute right-0 left-0 border-t ${minute % 60 === 0 ? "border-slate-200" : "border-slate-100"}`} style={{ top: (minute / 60) * zoom }} />)}
-            {cards.filter((card) => melbourneDay(card.startMs) === day && !card.allDay).map((card) => {
-              const start = melbourneMinutes(card.startMs);
-              const end = Math.max(start + 15, melbourneMinutes(card.endMs));
-              const gap = travelGaps(cards.filter((item) => melbourneDay(item.startMs) === day)).find((item) => item.beforeId === card.id);
-              return (
-                <button key={card.id} type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="absolute inset-x-1 overflow-hidden rounded-md px-1 text-left text-xs leading-4 text-white" style={{ top: (start / 60) * zoom, height: Math.max(18, ((end - start) / 60) * zoom), background: fill(card), boxShadow: `inset 3px 0 0 ${card.accent}` }}>
-                  {gap ? <span className="block text-[10px] text-white/80">{gap.minutes} min</span> : null}
-                  {card.icon ? `${card.icon} ` : ""}{card.title}
-                </button>
-              );
-            })}
+            {(() => {
+              const dayCards = cards.filter((card) => melbourneDay(card.startMs) === day && !card.allDay);
+              const placed = new Map(overlapLayout(dayCards.map((card) => {
+                const start = melbourneMinutes(card.startMs);
+                const end = Math.max(start + 15, melbourneMinutes(card.endMs));
+                return { id: card.id, start, end };
+              })).map((item) => [item.id, item]));
+              return dayCards.map((card) => {
+                const start = melbourneMinutes(card.startMs);
+                const end = Math.max(start + 15, melbourneMinutes(card.endMs));
+                const box = placed.get(card.id);
+                const gap = travelGaps(dayCards).find((item) => item.beforeId === card.id);
+                return (
+                  <button key={card.id} type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="absolute overflow-hidden rounded-md border border-white px-1 text-left text-xs leading-4 text-white" style={{ top: (start / 60) * zoom, height: Math.max(18, ((end - start) / 60) * zoom), left: `calc(${(box?.left ?? 0) * 100}% + 2px)`, width: `calc(${(box?.width ?? 1) * 100}% - 4px)`, zIndex: box?.z ?? 1, background: fill(card), boxShadow: `inset 3px 0 0 ${card.accent}` }}>
+                    {gap ? <span className="block text-[10px] text-white/80">{gap.minutes} min</span> : null}
+                    {card.icon ? `${card.icon} ` : ""}{card.title}
+                  </button>
+                );
+              });
+            })()}
             {day === nowDay ? <div className="absolute right-0 left-0 z-10 h-0.5 bg-red-600" style={{ top: nowTop }} aria-label="Now"><span className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full bg-red-600" /></div> : null}
           </div>
         ))}
