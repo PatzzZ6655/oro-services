@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { postTelegram } from "@/lib/job-status/chase";
+import { muteButton } from "@/lib/platform/aftercare/mute";
 import { missedStepCron, runMissedSteps } from "@/lib/platform/aftercare/run";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
@@ -33,13 +34,15 @@ export async function POST(request: Request): Promise<Response> {
       env,
       send: async (alert) => {
         if (!token || !chatId) return false;
+        const mute = muteButton(alert, env.TELEGRAM_WEBHOOK_SECRET ?? "");
+        const row = [{ text: alert.button.text, url: alert.button.url }, ...(mute ? [mute] : [])];
         return postTelegram(token, "sendMessage", {
           chat_id: chatId,
           text: alert.text,
           parse_mode: "HTML",
           disable_notification: true,
           disable_web_page_preview: true,
-          reply_markup: { inline_keyboard: [[{ text: alert.button.text, url: alert.button.url }]] },
+          reply_markup: { inline_keyboard: [row] },
         }, fetch);
       },
     });
