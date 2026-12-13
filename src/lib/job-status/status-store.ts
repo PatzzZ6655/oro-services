@@ -45,18 +45,32 @@ export async function savePlatformStatus(change: PlannedStatus, actor: string): 
   const opened = await openTestQuery();
   if (!opened.ok) return opened;
   await opened.query(ensureSql);
-  const updated = await opened.query<{ id: string }>(
+  await opened.query(
     `UPDATE platform.jobs
      SET status = $2, status_raw = $2, status_main = $3, status_sub = $4
-     WHERE notion_id = $1
-     RETURNING notion_id AS id`,
-    [change.jobId.replace(/-/g, ""), change.label, change.main, change.sub],
+     WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
+    [change.jobId, change.label, change.main, change.sub],
   );
-  if (updated.length === 0) return { ok: false, message: "Notion was updated. This job is not on the test database yet." };
   await opened.query(
     `INSERT INTO platform.status_edits (id, job_id, business, actor, from_status, to_status)
      VALUES ($1, $2, $3, $4, $5, $6)`,
     [crypto.randomUUID(), change.jobId.replace(/-/g, ""), change.business, actor.slice(0, 200), change.from.slice(0, 200), change.label],
   );
   return { ok: true, message: "Status saved." };
+}
+
+/** The latest hand save on the test copy. Real jobs have no row here. */
+export async function latestHandStatus(jobId: string): Promise<{ from: string; to: string } | null> {
+  const opened = await openTestQuery();
+  if (!opened.ok) return null;
+  await opened.query(ensureSql);
+  const rows = await opened.query<{ from_status: string | null; to_status: string | null }>(
+    `SELECT from_status, to_status FROM platform.status_edits
+     WHERE replace(job_id, '-', '') = replace($1, '-', '')
+     ORDER BY at DESC LIMIT 1`,
+    [jobId],
+  );
+  const row = rows[0];
+  if (!row?.to_status?.trim()) return null;
+  return { from: row.from_status ?? "", to: row.to_status };
 }

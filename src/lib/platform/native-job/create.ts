@@ -244,11 +244,13 @@ export async function createNativeJob(
   }
 
   const contacts: { page: NotionPage; tenant: NativeTenant; created: boolean }[] = [];
+  let keptTypedName = false;
   for (const tenant of input.tenants) {
     const filter = tenantFilter(tenant);
     const found = filter ? await querySource(platformSources[business].contacts, filter, fetchImpl, secret) : [];
     if (found === null) return fail(502, "The tenant could not be checked. The job was not created.");
     let page: NotionPage | null = chooseTenantMatch(found, tenant.name);
+    if (!page && found.length > 0 && tenant.name.trim()) keptTypedName = true;
     let created = false;
     if (!page) {
       const properties: Record<string, unknown> = {
@@ -406,6 +408,7 @@ export async function createNativeJob(
       propertyCreated,
       customerCreated,
       contact1Created: contacts[0]?.created ?? false,
+      keptTypedName,
       voucherStatus,
       voucherCode: input.voucherCode,
       voucherValue: "",

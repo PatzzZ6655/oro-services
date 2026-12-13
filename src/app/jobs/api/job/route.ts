@@ -11,9 +11,12 @@ import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
 import { loadJobFamily } from "@/lib/platform/jobs/job-link";
 import { loadJobStepMarks, recordStepSkip } from "@/lib/platform/jobs/step-marks";
 import type { SkippableStep } from "@/lib/jobs-app/step-skip";
-import { isBusiness } from "@/lib/jobs-app/types";
+import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { exactStatus } from "@/lib/job-status/edit";
+import { mapStatus } from "@/lib/job-status/map";
+import { statusShown } from "@/lib/job-status/shown-status";
+import { latestHandStatus, savePlatformStatus } from "@/lib/job-status/status-store";
 import { catchUpSteps, type CatchStepId } from "@/lib/jobs-app/status-catch-up";
 import { jobStepLinks } from "@/lib/jobs-app/next-step";
 import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
@@ -46,9 +49,11 @@ export async function POST(request: Request) {
     const marks = await loadJobStepMarks([loaded.job.jobId]);
     const mark = marks.get(loaded.job.jobId.replace(/-/g, ""));
     const family = await loadJobFamily(loaded.job.jobId);
+    const saved = await latestHandStatus(jobId).catch(() => null);
+    const status = statusShown(loaded.job.status, saved);
     return jobsJson({
       ok: true,
-      job: { ...loaded.job, visitDepartedAt, ...mark },
+      job: { ...loaded.job, status, visitDepartedAt, ...mark },
       family,
       bookingAllowed: bookingConfirmAllowed(phone).allowed,
       quoteFirst: details.time === "quote" || family.jobType === "quote",
@@ -132,6 +137,7 @@ export async function POST(request: Request) {
     }
     const ok = await patchJob(jobId, { Status: { select: { name: next } } });
     if (!ok) return jobsJson({ ok: false, message: "The status could not be saved." }, 502);
+    await rememberStatus(business, jobId, loaded.job.status, next);
     const first = planned.steps.find((step) => choiceFor(body?.choices, step.id) === "do");
     return jobsJson({ ok: true, href: first?.href ?? "", sends: false });
   }
@@ -139,8 +145,10 @@ export async function POST(request: Request) {
   if (action === "status") {
     const next = typeof body?.status === "string" ? body.status.trim() : "";
     if (!next) return jobsJson({ ok: false, message: "There is no next status." }, 400);
+    const before = await loadJob(business, jobId);
     const ok = await patchJob(jobId, { Status: { select: { name: next } } });
     if (!ok) return jobsJson({ ok: false, message: "The status could not be saved." }, 502);
+    if (before.ok) await rememberStatus(business, jobId, before.job.status, next);
     return jobsJson({ ok: true });
   }
 
@@ -224,6 +232,23 @@ async function planCatchUp(job: JobRecord, to: string, quoteState: unknown): Pro
     quoteRecorded: (quotes?.quoteCount ?? 0) > 0 || quoteName === "draft" || quoteName === "sent" || quoteName === "accepted" || quoteName === "variation",
   });
   return { steps: steps.map((step) => ({ ...step, href: href[step.id] })) };
+}
+
+/** Best effort. A real job has no test-copy row, and the Notion status is already saved. */
+async function rememberStatus(business: Business, jobId: string, from: string, to: string): Promise<void> {
+  const mapped = mapStatus(to);
+  if (!mapped) return;
+  await savePlatformStatus({
+    ok: true,
+    jobId,
+    pageId: jobId,
+    business,
+    from,
+    label: to,
+    main: mapped.main,
+    sub: mapped.sub,
+    phone: "",
+  }, "jobs").catch(() => undefined);
 }
 
 async function archiveContact(pageId: string): Promise<boolean> {

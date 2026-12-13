@@ -99,6 +99,8 @@ export type NewJobResult = {
   propertyCreated: boolean | null;
   customerCreated: boolean | null;
   contact1Created: boolean | null;
+  /** An older contact had this phone or email and a different name. That contact was not renamed. */
+  keptTypedName?: boolean;
   voucherStatus: VoucherStatus;
   voucherCode: string;
   voucherValue: string;

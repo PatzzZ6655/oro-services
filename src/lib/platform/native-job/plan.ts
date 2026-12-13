@@ -161,11 +161,23 @@ export function sameSpokenPerson(left: string, right: string): boolean {
   return a === b;
 }
 
-/** Reuse a contact only when the phone match is the same person. A different name gets a new page. */
+/** Drop one leading TEST marker, then compare the whole name. "Pat Test" is not "TEST Pat". */
+export function tenantNameKey(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const body = words[0]?.toLocaleUpperCase() === "TEST" && words.length > 1 ? words.slice(1) : words;
+  return body.join(" ").toLocaleLowerCase();
+}
+
+/**
+ * Reuse a contact only when the typed name is that contact's name.
+ * A different full name gets a new page. The existing contact is not renamed.
+ */
 export function chooseTenantMatch<T extends { title: string }>(found: readonly T[], name: string): T | null {
   if (found.length === 0) return null;
   if (!name.trim()) return found[0] ?? null;
-  return found.find((page) => sameSpokenPerson(page.title, name)) ?? null;
+  const wanted = tenantNameKey(name);
+  if (!wanted) return found[0] ?? null;
+  return found.find((page) => tenantNameKey(page.title) === wanted) ?? null;
 }
 
 export const platformCopyFailure = "The job was written to Notion, but the platform copy did not save. Nothing was sent.";

@@ -47,6 +47,7 @@ export const actionHints = {
   deskStatus: "只筛选这一屏的工单。不改状态。",
   deskQuick: "只按今天、本周、待开票、逾期或取钥匙筛选。",
   deskPanel: "打开这一单。关闭不改工单。",
+  keptTypedName: "本单用你填的名字。同号旧联系人不改。",
   contactsPreview: "只预览将建的联系人。不写入。",
   contactsSync: "只新建预览里会新建的人，写回 ID。不改已有。",
   quoteEmail: "准备报价邮件，点发送才发出",

@@ -1016,6 +1016,7 @@ export function NewJobScreen() {
         <p className="text-base">
           Created: property {created(result.propertyCreated)} · customer {created(result.customerCreated)} · contact {created(result.contact1Created)}
         </p>
+        {result.keptTypedName ? <ActionHint id="keptTypedName" /> : null}
         <VoucherLine
           status={result.voucherStatus}
           code={result.voucherCode}
