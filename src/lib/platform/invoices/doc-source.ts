@@ -150,31 +150,95 @@ type InvoicePageQuery = {
   fetchImpl: typeof fetch;
 };
 
-/** Every invoice page linked to this job. Null means the read failed, so nothing is guessed. */
-async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionInvoiceRow[] | null> {
-  const jobId = input.jobId.replace(/-/g, "");
-  if (!input.token || !jobId) return [];
+function relationNeedles(jobPageId: string): string[] {
+  const trimmed = jobPageId.trim();
+  const compact = trimmed.replace(/-/g, "").toLowerCase();
+  const dashed = /^[0-9a-f]{32}$/.test(compact)
+    ? `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`
+    : trimmed;
+  return [...new Set([dashed, compact, trimmed].filter(Boolean))];
+}
+
+function samePage(left: string, right: string): boolean {
+  return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();
+}
+
+async function queryInvoiceSource(input: InvoicePageQuery, body: Record<string, unknown>): Promise<{ pages: { id?: unknown; properties?: Record<string, unknown> }[]; cursor: string; more: boolean } | null> {
+  const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${invoiceSources[input.business]}/query`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) return null;
+  const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
+  const cursor = typeof json.next_cursor === "string" ? json.next_cursor : "";
+  return { pages: json.results ?? [], cursor, more: json.has_more === true && Boolean(cursor) };
+}
+
+function linkedToJob(properties: Record<string, unknown> | undefined, needles: readonly string[]): boolean {
+  const relation = properties?.Job;
+  if (!relation || typeof relation !== "object") return false;
+  const rows = (relation as { relation?: { id?: string }[] }).relation;
+  if (!Array.isArray(rows)) return false;
+  return rows.some((item) => {
+    const id = item.id;
+    return typeof id === "string" && needles.some((needle) => samePage(id, needle));
+  });
+}
+
+async function invoicesForRelation(input: InvoicePageQuery, jobId: string): Promise<NotionInvoiceRow[] | null> {
   const pages: NotionInvoiceRow[] = [];
   let cursor = "";
   for (let page = 0; page < 5; page += 1) {
-    const body: Record<string, unknown> = { page_size: 100, filter: { property: "Job", relation: { contains: jobId } } };
-    if (cursor) body.start_cursor = cursor;
-    const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${invoiceSources[input.business]}/query`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
+    const listed = await queryInvoiceSource(input, {
+      page_size: 100,
+      filter: { property: "Job", relation: { contains: jobId } },
+      ...(cursor ? { start_cursor: cursor } : {}),
     });
-    if (!response.ok) return null;
-    const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
-    pages.push(...(json.results ?? []).flatMap((item) => {
+    if (!listed) return null;
+    pages.push(...listed.pages.flatMap((item) => {
       const row = rowOf(item);
       return row ? [row] : [];
     }));
-    if (json.has_more !== true || typeof json.next_cursor !== "string" || !json.next_cursor) break;
-    cursor = json.next_cursor;
+    if (!listed.more) break;
+    cursor = listed.cursor;
   }
   return pages;
+}
+
+/** Newest invoices whose Job relation matches, when the filtered query misses the link. */
+async function recentInvoicesForJob(input: InvoicePageQuery): Promise<NotionInvoiceRow[] | null> {
+  const needles = relationNeedles(input.jobId);
+  const pages: NotionInvoiceRow[] = [];
+  let cursor = "";
+  for (let page = 0; page < 3; page += 1) {
+    const listed = await queryInvoiceSource(input, {
+      page_size: 100,
+      sorts: [{ timestamp: "created_time", direction: "descending" }],
+      ...(cursor ? { start_cursor: cursor } : {}),
+    });
+    if (!listed) return null;
+    for (const item of listed.pages) {
+      if (!linkedToJob(item.properties, needles)) continue;
+      const row = rowOf(item);
+      if (row) pages.push(row);
+    }
+    if (!listed.more) break;
+    cursor = listed.cursor;
+  }
+  return pages;
+}
+
+/** Every invoice page linked to this job. Null means the read failed, so nothing is guessed. */
+async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionInvoiceRow[] | null> {
+  if (!input.token || !input.jobId.trim()) return [];
+  for (const id of relationNeedles(input.jobId)) {
+    const found = await invoicesForRelation(input, id);
+    if (found === null) continue;
+    if (found.length > 0) return found;
+  }
+  return recentInvoicesForJob(input);
 }
 
 /** Invoice pages already linked to this job. */

@@ -8,6 +8,12 @@ import { invoicePdfFields } from "@/lib/platform/invoices/notion-draft";
  * Reminder Date is a formula of Issue Date plus 45 days, so the write sets Issue Date
  * and does not set reminder send.
  */
+/** A Notion invoice the desk can mark paid. Sent or Paid counts as sent. */
+export function notionInvoiceDeskState(status: string, paidDate: string): { sent: boolean; paidAt: string } {
+  const paid = Boolean(paidDate.trim()) || /^Paid \(/i.test(status);
+  return { sent: paid || /^(?:Sent|Send) \(/i.test(status), paidAt: paid ? paidDate.trim() || "paid" : "" };
+}
+
 export function notionSentInvoiceStatus(type: string): string {
   if (type === "deposit") return "Sent (Deposit Tax Invoice)";
   if (type === "stage1") return "Send (Stage 1 Tax Invoice)";
