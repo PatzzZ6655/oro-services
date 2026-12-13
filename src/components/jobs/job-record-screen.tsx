@@ -19,6 +19,7 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel, neighbourEmailConfirmText, neighbourEmailLabel } from "@/lib/job-action-hints";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
@@ -75,6 +76,15 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [pickup, setPickup] = useState("");
+  const [nativeKey, setNativeKey] = useState(false);
+  const [nativeNeighbour, setNativeNeighbour] = useState(false);
+  const [confirmKey, setConfirmKey] = useState(false);
+  const [forceKey, setForceKey] = useState(false);
+  const [neighbourId, setNeighbourId] = useState("");
+  const [neighbourSummary, setNeighbourSummary] = useState("");
+  const [neighbourDate, setNeighbourDate] = useState("");
+  const [neighbourImpact, setNeighbourImpact] = useState("");
+  const [confirmNeighbour, setConfirmNeighbour] = useState(false);
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
@@ -127,12 +137,18 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [business, id]);
 
   async function load(): Promise<JobRecord | null> {
-    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean; family?: JobFamily }>("/jobs/api/job", { action: "load", business, jobId: id });
+    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean; family?: JobFamily; nativeKeyEmail?: boolean; nativeNeighbourEmail?: boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
     setJob(data.job);
     setBookingAllowed(data.bookingAllowed === true);
     setQuoteFirst(data.quoteFirst === true);
     setFamily(data.family ?? null);
+    setNativeKey(data.nativeKeyEmail === true);
+    setNativeNeighbour(data.nativeNeighbourEmail === true);
     setPickup(data.job.keyPickupDate.slice(0, 10));
+    setNeighbourSummary(data.job.description);
+    setNeighbourDate(data.job.scheduled.slice(0, 10));
+    const neighbour = data.job.contacts.find((contact) => contact.role === "neighbour" && contact.email);
+    setNeighbourId(neighbour?.pageId ?? "");
     return data.job;
   }
 
@@ -189,8 +205,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     setFailed("");
     setNote("");
     try {
-      const result = await postJobs<{ skipped?: boolean; sync?: string }>("/jobs/api/job", { action, business, jobId: id, ...extra });
-      if (result.skipped || result.sync === "skipped") setNote("Saved here. The Make connection is not switched on yet.");
+      const result = await postJobs<{ skipped?: boolean | string; sync?: string; message?: string }>("/jobs/api/job", { action, business, jobId: id, ...extra });
+      if (action === "keyEmail" || action === "neighbourEmail") setNote(result.message || "Done.");
+      else if (result.skipped || result.sync === "skipped") setNote("Saved here. The Make connection is not switched on yet.");
       else if (action === "add") setNote("Contact saved.");
       await load();
       return true;
@@ -416,10 +433,20 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         {job.vacant ? (
           <>
             <input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className={dateTimeFieldClass} />
-            <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { address: job.address, brand: businessLabel(business), pmFirstName: job.customer.split(" ")[0] ?? "", pickupDate: pickup }, "Sending")}>
-              Send key pickup email
-            </JobsButton>
-            <ActionHint id="keyEmail" />
+            {nativeKey ? (
+              <div className="hidden flex-col gap-2 min-[1100px]:flex">
+                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => setConfirmKey(true)}>{keyEmailLabel}</JobsButton>
+                <ActionHint id="keyEmail" />
+                {confirmKey ? (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-sm">{keyEmailConfirmText}</p>
+                    {job.keyEmailStatus.trim().toLowerCase() === "sent" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={forceKey} onChange={(event) => setForceKey(event.target.checked)} />{keyEmailForceText}</label> : null}
+                    <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { pickupDate: pickup, confirm: true, force: forceKey }, "Sending").then(() => setConfirmKey(false))}>Confirm</JobsButton>
+                    <JobsButton type="button" variant="outline" onClick={() => setConfirmKey(false)}>Cancel</JobsButton>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <p className="text-sm">Key email: {job.keyEmailStatus || "none"}</p>
             <label className="flex min-h-14 items-center gap-3 text-base">
               <input type="checkbox" className="h-6 w-6 accent-black" checked={job.keysReturned} onChange={(event) => void run("keys", { returned: event.target.checked }, "Saving")} />
@@ -428,6 +455,27 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           </>
         ) : null}
       </section>
+      {nativeNeighbour ? (
+        <section className="hidden flex-col gap-3 rounded-2xl border border-black p-4 min-[1100px]:flex">
+          <h2 className="text-lg font-semibold">{neighbourEmailLabel}</h2>
+          <select value={neighbourId} onChange={(event) => setNeighbourId(event.target.value)} className={fieldClass}>
+            <option value="">Neighbour</option>
+            {job.contacts.filter((contact) => contact.role === "neighbour" && contact.email).map((contact) => <option key={contact.pageId} value={contact.pageId}>{contact.name || contact.email}</option>)}
+          </select>
+          <input value={neighbourSummary} onChange={(event) => setNeighbourSummary(event.target.value)} placeholder="Work summary" className={fieldClass} />
+          <input type="date" value={neighbourDate} onChange={(event) => setNeighbourDate(event.target.value)} className={dateTimeFieldClass} />
+          <input value={neighbourImpact} onChange={(event) => setNeighbourImpact(event.target.value)} placeholder="Impact, optional" className={fieldClass} />
+          <JobsButton type="button" variant="outline" disabled={Boolean(busy) || !neighbourId} onClick={() => setConfirmNeighbour(true)}>{neighbourEmailLabel}</JobsButton>
+          <ActionHint id="neighbourEmail" />
+          {confirmNeighbour ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm">{neighbourEmailConfirmText}</p>
+              <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("neighbourEmail", { contactId: neighbourId, summary: neighbourSummary, date: neighbourDate, impactLine: neighbourImpact, confirm: true }, "Sending").then(() => setConfirmNeighbour(false))}>Confirm</JobsButton>
+              <JobsButton type="button" variant="outline" onClick={() => setConfirmNeighbour(false)}>Cancel</JobsButton>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       <Link href={`/jobs/job/${id}/sms?business=${business}`} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
         Text this job
       </Link>

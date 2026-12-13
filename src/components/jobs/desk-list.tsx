@@ -4,13 +4,14 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
 import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
-import { businessLabel, type Business } from "@/lib/jobs-app/types";
+import type { Business } from "@/lib/jobs-app/types";
 import { deskMainChoices, deskRowsForMain, type DeskDoc, type DeskRow } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
@@ -203,6 +204,9 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   const [payComplete, setPayComplete] = useState(false);
   const [undoFor, setUndoFor] = useState("");
   const [pickup, setPickup] = useState("");
+  const [nativeKey, setNativeKey] = useState(false);
+  const [confirmKey, setConfirmKey] = useState(false);
+  const [forceKey, setForceKey] = useState(false);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [imported, setImported] = useState("");
   const [previewFor, setPreviewFor] = useState("");
@@ -213,7 +217,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
     void Promise.all([
       postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
       postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
-      postJobs<{ job: LoadedJob }>("/jobs/api/job", { action: "load", business: row.business, jobId: row.jobId }),
+      postJobs<{ job: LoadedJob; nativeKeyEmail?: boolean }>("/jobs/api/job", { action: "load", business: row.business, jobId: row.jobId }),
       postJobs<{ show?: boolean; excerpt?: string; autoAccepted?: boolean }>("/jobs/api/quote", { mode: "quoteApproval", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: row.title, from: row.title, subject: row.title }),
     ]).then(([quoteList, invoiceList, loaded, approval]) => {
       if (cancel) return;
@@ -222,6 +226,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
       setVariation(quoteList.variation === true);
       setInvoices(invoiceList.invoices ?? []);
       setJob(loaded.job);
+      setNativeKey(loaded.nativeKeyEmail === true);
       setPickup((loaded.job.keyPickupDate || "").slice(0, 10));
       setBricks(approval.autoAccepted === true);
       setPmReply(approval.show ? approval.excerpt || "Accepted" : "");
@@ -347,11 +352,19 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
           ) : null}
         </div>
       ))}
-      {job?.vacant ? (
+      {job?.vacant && nativeKey ? (
         <div className="flex flex-col gap-2">
           <label className="flex flex-col gap-1">Key pickup date<input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className="min-h-11 max-w-xs rounded-xl border border-black px-3" /></label>
-          <button type="button" className="w-fit underline" onClick={() => void postJobs("/jobs/api/job", { action: "keyEmail", business: row.business, jobId: row.jobId, address: job.address || row.address, brand: businessLabel(row.business), pmFirstName: (job.customer || "").split(" ")[0] ?? "", pickupDate: pickup }).then(() => say("Key email sent.")).catch(() => onError("The key email was not sent."))}>Send key pickup email</button>
+          <button type="button" className="w-fit underline" onClick={() => setConfirmKey(true)}>{keyEmailLabel}</button>
           <ActionHint id="keyEmail" />
+          {confirmKey ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm">{keyEmailConfirmText}</p>
+              {job.keyEmailStatus.trim().toLowerCase() === "sent" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={forceKey} onChange={(event) => setForceKey(event.target.checked)} />{keyEmailForceText}</label> : null}
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/job", { action: "keyEmail", business: row.business, jobId: row.jobId, pickupDate: pickup, confirm: true, force: forceKey }).then((result) => { say(result.message || "Key email sent."); setConfirmKey(false); setJob({ ...job, keyEmailStatus: "sent" }); }).catch(() => onError("The key email was not sent."))}>Confirm</button>
+              <button type="button" className="w-fit underline" onClick={() => setConfirmKey(false)}>Cancel</button>
+            </div>
+          ) : null}
           <p>Key email: {job.keyEmailStatus || "none"}</p>
         </div>
       ) : null}
