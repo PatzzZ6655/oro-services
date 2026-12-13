@@ -2,11 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { aftercareDates } from "@/lib/platform/fields";
 import {
+  aftercareApprovedFolder,
   aftercareExpireAllowed,
+  aftercareExpireProperties,
   aftercareQuoteMoveAllowed,
+  aftercareQuoteRecentFolder,
   aftercareReminderLetter,
   aftercareReminderOpen,
   aftercareTestInbox,
+  aftercareTicketDocField,
+  aftercareTicketDocProperties,
+  aftercareTicketMovedField,
+  aftercareTicketPdfField,
+  aftercareTicketPdfProperties,
+  aftercareTicketUrlField,
   nativeAftercareRunEnabled,
   nativeVariationFileEnabled,
   warrantyStartForReminder,
@@ -42,4 +51,25 @@ test("aftercare filing, expiry, and the 14-day letter stay off until the flag", 
   assert.equal(letter.text, "TEST 97 Invoice Test St_Aftercare service is due in 14 days");
   assert.equal(aftercareReminderOpen(new Date("2026-12-13T22:00:00Z")), true);
   assert.equal(aftercareReminderOpen(new Date("2026-12-13T08:00:00Z")), false);
+  assert.equal(aftercareQuoteRecentFolder, "12zY7D4gfCerHOrEMzmdSSHBbEQz43eHt");
+  assert.equal(aftercareApprovedFolder, "1BEmvVMrMta_SREMdORLdk2WokYY7wdyh");
+  assert.notEqual(aftercareQuoteRecentFolder, aftercareApprovedFolder);
+});
+
+test("ticket steps use the live warranty columns, including the odd moved name", () => {
+  assert.equal(aftercareTicketDocField, "Doc ID (aftercare ticket)");
+  assert.equal(aftercareTicketPdfField, "PDF ID (aftercare ticket)");
+  assert.equal(aftercareTicketUrlField, "URL (aftercare ticket)");
+  assert.equal(aftercareTicketMovedField, "PDF File Moved (aftercare ticket)e)");
+  assert.deepEqual(aftercareTicketDocProperties("doc-1"), {
+    "Doc ID (aftercare ticket)": { rich_text: [{ type: "text", text: { content: "doc-1" } }] },
+  });
+  assert.deepEqual(aftercareTicketPdfProperties("pdf-1", "https://drive.google.com/file/d/pdf-1/view"), {
+    "PDF ID (aftercare ticket)": { rich_text: [{ type: "text", text: { content: "pdf-1" } }] },
+    "URL (aftercare ticket)": { url: "https://drive.google.com/file/d/pdf-1/view" },
+  });
+  const expired = aftercareExpireProperties();
+  assert.equal((expired["Warrenty Status"] as { select: { name: string } }).select.name, "Expired");
+  assert.equal(expired["Aftercare Status"], undefined);
+  assert.deepEqual(expired["PDF File Moved (aftercare ticket)e)"], { checkbox: true });
 });
