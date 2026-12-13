@@ -93,6 +93,16 @@ const stepHints: Record<string, ActionHintId> = {
 
 export const contactsSaveLabel = "保存到 Google 通讯录";
 
+/** No contacts grant is stored. */
+export const contactsAccountMissing = "未连接";
+
+/** A grant row exists, but neither the stored email nor Google profile returned an address. */
+export const contactsAccountConnected = "已连接";
+
+export function contactsAccountLine(email: string): string {
+  return `Google 通讯录账号：${email.trim()}`;
+}
+
 export function contactsSaveConfirm(count: number): string {
   return `将新建 ${count} 个联系人。已有的不会改。`;
 }

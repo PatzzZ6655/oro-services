@@ -6,7 +6,7 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { contactsSaveConfirm, contactsSaveLabel } from "@/lib/job-action-hints";
 import type { ContactDryRow } from "@/lib/platform/contacts/dry-run";
 
-type Preview = { ok: true; rows: ContactDryRow[]; google: string; note: string; syncLive?: boolean };
+type Preview = { ok: true; rows: ContactDryRow[]; google: string; note: string; syncLive?: boolean; account?: string };
 type SavedRow = { notionId: string; displayName: string; result: string; detail: string };
 
 export function ContactsPreview() {
@@ -60,6 +60,7 @@ export function ContactsPreview() {
         </header>
         <div className="border-b border-black px-6 py-3">
           <ActionHint id="contactsPreview" />
+          {preview?.account ? <p className="mt-2 text-sm text-neutral-500">{preview.account}</p> : null}
           {preview?.syncLive ? (
             <div className="mt-3 flex flex-col gap-2">
               <button type="button" className="w-fit min-h-11 rounded-full border border-black px-4 text-sm font-semibold disabled:opacity-40" disabled={createCount === 0 || saving} onClick={() => setConfirming(true)}>{contactsSaveLabel}</button>
