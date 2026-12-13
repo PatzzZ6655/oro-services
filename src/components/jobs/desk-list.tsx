@@ -188,6 +188,7 @@ function DocActions({ label, doc, hint, onUpdate }: { label: string; doc: DeskDo
 }
 
 type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string };
+type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string };
 
@@ -195,6 +196,11 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
+  const [flourish, setFlourish] = useState(false);
+  const [variationFile, setVariationFile] = useState(false);
+  const [aftercareRun, setAftercareRun] = useState(false);
+  const [warranties, setWarranties] = useState<ListedWarranty[]>([]);
+  const [confirm, setConfirm] = useState("");
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
   const [job, setJob] = useState<LoadedJob | null>(null);
   const [bricks, setBricks] = useState(false);
@@ -216,7 +222,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   useEffect(() => {
     let cancel = false;
     void Promise.all([
-      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean; flourish?: boolean; variationFile?: boolean; aftercareRun?: boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
       postJobs<{ invoices?: ListedInvoice[] }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
       postJobs<{ job: LoadedJob; nativeKeyEmail?: boolean }>("/jobs/api/job", { action: "load", business: row.business, jobId: row.jobId }),
       postJobs<{ show?: boolean; excerpt?: string; autoAccepted?: boolean }>("/jobs/api/quote", { mode: "quoteApproval", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: row.title, from: row.title, subject: row.title }),
@@ -225,6 +231,12 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
       setQuotes(quoteList.quotes ?? []);
       setDecision(quoteList.decision === true);
       setVariation(quoteList.variation === true);
+      setFlourish(quoteList.flourish === true);
+      setVariationFile(quoteList.variationFile === true);
+      setAftercareRun(quoteList.aftercareRun === true);
+      if (quoteList.aftercareRun === true) {
+        void postJobs<{ warranties?: ListedWarranty[] }>("/jobs/api/aftercare", { action: "list", business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((listed) => { if (!cancel) setWarranties(listed.warranties ?? []); }).catch(() => undefined);
+      }
       setInvoices(invoiceList.invoices ?? []);
       setJob(loaded.job);
       setNativeKey(loaded.nativeKeyEmail === true);
@@ -243,6 +255,13 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
   return (
     <div className="flex flex-col gap-4 text-sm">
       <a href={quoteHref} className="w-fit font-semibold underline">Write quote</a>
+      {flourish ? (
+        <div className="flex flex-col gap-2">
+          <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
+          <ActionHint id="flourishQuote" />
+          {confirm === "flourish" ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
+        </div>
+      ) : null}
       <div className="flex flex-col gap-2">
         <button type="button" className="w-fit underline" onClick={() => void postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: job?.description ?? "" }).then((listed) => { setEmails(listed.emails); if (listed.emails.length === 0) say("No stored email on this job."); }).catch(() => onError("The email could not be read."))}>Import quote from email</button>
         <ActionHint id="quoteImport" />
@@ -260,11 +279,45 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
       {quotes.map((quote) => (
         <div key={quote.pageId} className="flex flex-col gap-2">
           <p className="font-semibold">{quote.quoteId || "Quote"} · {quote.status || "draft"}</p>
-          {variation && quote.source === "formal" ? (
+          {(variation || variationFile) && quote.source === "formal" ? (
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => say(result.message)).catch(() => onError("The variation was not filed."))}>Variation</button>
-              <ActionHint id="quoteVariation" />
-              {row.business === "emoro" ? <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => say(result.message)).catch(() => onError("The variation was not filed."))}>Fence</button> : null}
+              {variation ? <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => say(result.message)).catch(() => onError("The variation was not filed."))}>Variation</button> : null}
+              {variation ? <ActionHint id="quoteVariation" /> : null}
+              {variation && row.business === "emoro" ? <button type="button" className="underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => say(result.message)).catch(() => onError("The variation was not filed."))}>Fence</button> : null}
+              {variationFile ? (
+                <>
+                  <button type="button" className="underline" onClick={() => setConfirm(confirm === `export:${quote.pageId}` ? "" : `export:${quote.pageId}`)}>Export variation</button>
+                  <ActionHint id="variationExport" />
+                  <button type="button" className="underline" onClick={() => setConfirm(confirm === `move:${quote.pageId}` ? "" : `move:${quote.pageId}`)}>Move variation</button>
+                  <ActionHint id="variationMove" />
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          {confirm === `export:${quote.pageId}` ? (
+            <div className="flex flex-col gap-2">
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not exported."))}>Export 1</button>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not exported."))}>Export 2</button>
+            </div>
+          ) : null}
+          {confirm === `move:${quote.pageId}` ? (
+            <div className="flex flex-col gap-2">
+              <p>Move this variation PDF to Approved?</p>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not moved."))}>Move 1</button>
+              <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not moved."))}>Move 2</button>
+            </div>
+          ) : null}
+          {aftercareRun && quote.source === "formal" ? (
+            <div className="flex flex-col gap-2">
+              <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `aq:${quote.pageId}` ? "" : `aq:${quote.pageId}`)}>Aftercare quote</button>
+              <ActionHint id="aftercareQuote" />
+              {confirm === `aq:${quote.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quote", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title, issueDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare quote was not copied."))}>Confirm aftercare quote</button> : null}
+              <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `as:${quote.pageId}` ? "" : `as:${quote.pageId}`)}>Aftercare PDF</button>
+              <ActionHint id="aftercareSend" />
+              {confirm === `as:${quote.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteSend", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not saved."))}>Confirm aftercare PDF</button> : null}
+              <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `am:${quote.pageId}` ? "" : `am:${quote.pageId}`)}>File aftercare</button>
+              <ActionHint id="aftercareMove" />
+              {confirm === `am:${quote.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteMove", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not filed."))}>Confirm file aftercare</button> : null}
             </div>
           ) : null}
           {decision && quote.source === "formal" ? (
@@ -316,6 +369,20 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
           <ActionHint id="quoteAccept" />
         </div>
       ) : null}
+      {aftercareRun ? warranties.map((warranty) => (
+        <div key={warranty.pageId} className="flex flex-col gap-2">
+          <p className="font-semibold">{warranty.warrantyId || "Aftercare"}</p>
+          <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `ticket:${warranty.pageId}` ? "" : `ticket:${warranty.pageId}`)}>Aftercare ticket</button>
+          <ActionHint id="aftercareTicket" />
+          {confirm === `ticket:${warranty.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticket", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not copied."))}>Confirm ticket</button> : null}
+          <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `ts:${warranty.pageId}` ? "" : `ts:${warranty.pageId}`)}>Ticket PDF</button>
+          <ActionHint id="aftercareTicketSend" />
+          {confirm === `ts:${warranty.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticketSend", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The ticket PDF was not saved."))}>Confirm ticket PDF</button> : null}
+          <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `ex:${warranty.pageId}` ? "" : `ex:${warranty.pageId}`)}>Mark expired</button>
+          <ActionHint id="aftercareExpire" />
+          {confirm === `ex:${warranty.pageId}` ? <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "expire", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not expired."))}>Confirm expired</button> : null}
+        </div>
+      )) : null}
       {invoices.map((invoice) => (
         <div key={invoice.id} className="flex flex-col gap-2">
           <p className="font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.paidAt ? " · paid" : ""}</p>
