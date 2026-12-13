@@ -350,6 +350,18 @@ export function jobsQuery(business: Business): { url: string; body: string } {
   };
 }
 
+/** Jobs whose title starts with TEST, including invoicing and other statuses the day-to-day list leaves out. */
+export function testJobsQuery(business: Business): { url: string; body: string } {
+  const source = jobDatabases[business];
+  return {
+    url: dataSourceQuery(source.dataSource),
+    body: JSON.stringify({
+      page_size: 100,
+      filter: { property: "Job", title: { starts_with: "TEST" } },
+    }),
+  };
+}
+
 /** First segment of "Customer - address - work", when the title has a dash. */
 function jobCustomer(title: string): string {
   const parts = title.split(/\s+[-–—]\s+/).map((part) => part.trim()).filter(Boolean);
@@ -450,6 +462,34 @@ async function queryBrandJobs(business: Business, token: string, call: FetchLike
       console.error(formatNotionError(business, response.status, await response.json().catch(() => null)));
       return null;
     }
+    const payload = (await response.json().catch(() => null)) as unknown;
+    jobs.push(...jobsFromNotion(payload, business));
+    const row = payload && typeof payload === "object" ? (payload as { has_more?: unknown; next_cursor?: unknown }) : {};
+    const next = typeof row.next_cursor === "string" ? row.next_cursor : "";
+    if (row.has_more !== true || !next) break;
+    cursor = next;
+  }
+  return jobs;
+}
+
+/** TEST-titled jobs for the desktop list. The day-to-day status filter is not applied. */
+export async function listTestNotionJobs(business: Business, fetchImpl?: FetchLike): Promise<SmsOpenJob[]> {
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!token) return [];
+  const call = fetchImpl ?? globalThis.fetch;
+  const first = testJobsQuery(business);
+  let cursor = "";
+  const jobs: SmsOpenJob[] = [];
+  for (let page = 0; page < 3; page += 1) {
+    const body = cursor ? JSON.stringify({ ...JSON.parse(first.body), start_cursor: cursor }) : first.body;
+    const response = await call(first.url, {
+      method: "POST",
+      headers: notionHeaders(token),
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    if (!response?.ok) break;
     const payload = (await response.json().catch(() => null)) as unknown;
     jobs.push(...jobsFromNotion(payload, business));
     const row = payload && typeof payload === "object" ? (payload as { has_more?: unknown; next_cursor?: unknown }) : {};

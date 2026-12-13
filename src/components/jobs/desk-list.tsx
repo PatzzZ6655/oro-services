@@ -121,7 +121,7 @@ export function DeskList() {
                 {rows.map((row) => (
                   <Fragment key={row.jobId}>
                     <tr className="align-top">
-                      <td className="border-b border-black px-4 py-3">{row.address || row.title}</td>
+                      <td className="border-b border-black px-4 py-3">{row.test ? <span className="mr-2 rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}{row.address || row.title}</td>
                       <td className="border-b border-black px-4 py-3">{row.status}</td>
                       <td className="border-b border-black px-4 py-3">
                         {row.quote ? <DocActions label={row.quote.number || "Quote"} doc={row.quote} hint="quoteUpdate" onUpdate={() => updateQuote(row, row.quote as DeskDoc)} /> : null}

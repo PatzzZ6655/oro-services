@@ -8,15 +8,36 @@ export type DeskDoc = {
   jobId: string;
 };
 
-export type DeskRow = {
+export type DeskJob = {
   jobId: string;
   business: Business;
   address: string;
   title: string;
   status: string;
+};
+
+export type DeskRow = DeskJob & {
+  test: boolean;
   quote: DeskDoc | null;
   invoices: DeskDoc[];
 };
+
+/** A desktop row is marked TEST when the title or the address starts with TEST. */
+export function isDeskTestJob(title: string, address: string): boolean {
+  return title.trim().toLowerCase().startsWith("test") || address.trim().toLowerCase().startsWith("test");
+}
+
+/** Keeps the day-to-day jobs, then adds TEST jobs that were left out of that list. */
+export function mergeDeskJobs(base: readonly DeskJob[], extra: readonly DeskJob[]): DeskJob[] {
+  const seen = new Set(base.map((job) => job.jobId.replace(/-/g, "")));
+  const added = extra.filter((job) => {
+    const id = job.jobId.replace(/-/g, "");
+    if (!id || seen.has(id) || !isDeskTestJob(job.title, job.address)) return false;
+    seen.add(id);
+    return true;
+  });
+  return [...base, ...added];
+}
 
 function sameId(left: string, right: string): boolean {
   return left.replace(/-/g, "") === right.replace(/-/g, "");
@@ -24,16 +45,13 @@ function sameId(left: string, right: string): boolean {
 
 /** One row per job. The first quote wins. Invoices stay in the order they were given. */
 export function joinDeskRows(
-  jobs: readonly { jobId: string; business: Business; address: string; title: string; status: string }[],
+  jobs: readonly DeskJob[],
   quotes: readonly DeskDoc[],
   invoices: readonly DeskDoc[],
 ): DeskRow[] {
   return jobs.map((job) => ({
-    jobId: job.jobId,
-    business: job.business,
-    address: job.address,
-    title: job.title,
-    status: job.status,
+    ...job,
+    test: isDeskTestJob(job.title, job.address),
     quote: quotes.find((quote) => sameId(quote.jobId, job.jobId)) ?? null,
     invoices: invoices.filter((invoice) => sameId(invoice.jobId, job.jobId)),
   }));

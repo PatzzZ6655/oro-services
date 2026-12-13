@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows } from "@/lib/jobs-app/desk-list";
+import { deskInvoiceFromPage, deskQuoteFromPage, isDeskTestJob, joinDeskRows, mergeDeskJobs } from "@/lib/jobs-app/desk-list";
 import { actionHint } from "@/lib/job-action-hints";
 import { nativeQuotePdfEnabled, planQuotePdfReplace, quotePdfLinkProperties } from "@/lib/platform/billing/native-quote-pdf";
 
@@ -73,7 +73,22 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
     [{ pageId: "i1", jobId: "job-1", number: "TEST_INV_S019", docId: "doc-i", pdfUrl: "" }, { pageId: "i2", jobId: "job-1", number: "TEST_INV_S020", docId: "doc-2", pdfUrl: "" }],
   );
   assert.equal(rows[0]?.quote?.number, "TEST_Q_S019");
+  assert.equal(rows[0]?.test, true);
   assert.deepEqual(rows[0]?.invoices.map((invoice) => invoice.number), ["TEST_INV_S019", "TEST_INV_S020"]);
+  assert.equal(isDeskTestJob("TEST_ TEST 97 Invoice Test St", ""), true);
+  assert.equal(isDeskTestJob("Jane_1 Hopetoun St", "1 Hopetoun St, Mitcham"), false);
+  const merged = mergeDeskJobs(
+    [{ jobId: "real-1", business: "emoro", address: "1 Hopetoun St", title: "Jane", status: "Quoting" }],
+    [
+      { jobId: "real-1", business: "emoro", address: "1 Hopetoun St", title: "Jane", status: "Quoting" },
+      { jobId: "43491037f9ca81fc83fcd126f7ef27f0", business: "emoro", address: "TEST 97 Invoice Test St, Mitcham", title: "TEST_ TEST 97 Invoice Test St", status: "Invoicing (Stage 2)" },
+    ],
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[1]?.status, "Invoicing (Stage 2)");
+  const route = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  assert.equal(route.includes("listTestNotionJobs"), true);
+  assert.equal(route.includes('relation: { contains:'), true);
   const quote = deskQuoteFromPage({ id: "page", properties: { Job: { relation: [{ id: "job-1" }] }, "Quote ID": { title: [{ plain_text: "TEST_Q_S019" }] }, "Google Doc ID": { rich_text: [{ plain_text: "doc-q" }] }, "URL (Quote)": { url: "https://drive.google.com/file/d/pdf/view" }, Status: { select: { name: "Draft" } } } });
   assert.equal(quote?.docId, "doc-q");
   assert.equal(quote?.pdfUrl, "https://drive.google.com/file/d/pdf/view");
