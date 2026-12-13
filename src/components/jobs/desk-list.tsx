@@ -327,7 +327,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
               <select value={quoteDecisionMark(quote.status)} onChange={(event) => {
                 const value = event.target.value;
                 if (value !== "approve" && value !== "reject") return;
-                void postJobs<{ message: string; status?: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => { say(result.message); if (result.status) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status || item.status } : item)); }).catch(() => onError("The quote was not filed."));
+                void postJobs<{ message: string; status?: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => { say(result.message); if (result.status) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status || item.status } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The quote was not filed."));
               }} className="min-h-11 max-w-xs rounded-xl border border-black px-3">
                 <option value="">Not marked</option>
                 <option value="approve">Accepted</option>
@@ -344,7 +344,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
               </div>
             ) : (
               <div>
-                <button type="button" className="underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteAccept", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: quote.quoteId }).then(() => { say("Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch(() => onError("The quote was not marked accepted."))}>Mark accepted</button>
+                <button type="button" className="underline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: quote.quoteId }).then((result) => { say(result.message || "Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The quote was not marked accepted."))}>Mark accepted</button>
                 <ActionHint id="quoteAccept" />
               </div>
             )

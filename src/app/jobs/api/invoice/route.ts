@@ -225,9 +225,9 @@ export async function POST(request: Request) {
       }
       const paidAt = paidDateOrToday(typeof input.paidOn === "string" ? input.paidOn : "");
       const nextStatus = invoicePaidJobStatus(row.invoiceType, input.completeJob === true);
-      const previous = nextStatus ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: nextStatus, protectComplete: true }).catch(() => null) : null;
-      const changedJob = Boolean(previous && nextStatus && invoiceStatusWriteAllowed(previous, nextStatus) && previous !== nextStatus);
-      if (previous && nextStatus && changedJob) await patchJob(jobId, { Status: { select: { name: nextStatus } } }).catch(() => false);
+      const previous = nextStatus ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: nextStatus, protectComplete: true }).catch(() => "") : "";
+      const changedJob = Boolean(nextStatus && invoiceStatusWriteAllowed(previous, nextStatus) && previous !== nextStatus);
+      const jobWritten = changedJob ? await patchJob(jobId, { Status: { select: { name: nextStatus ?? "" } } }).catch(() => false) : false;
       await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous ?? "" });
       const recorded = await writeNotionPaid({ business, jobId, number, type: row.invoiceType, paidDate: paidAt, token: notionToken, fetchImpl: fetch }).catch(() => false);
       if (nativePdfMoveEnabled()) {
@@ -241,7 +241,8 @@ export async function POST(request: Request) {
         }).catch(() => false);
       }
       const statusLine = recorded ? `Status is ${notionPaidStatus(row.invoiceType)}. Paid Date is ${paidAt}.` : "The invoice status was not updated.";
-      const note = `Marked paid. ${paidPdfResult(moved.already)} ${statusLine}`;
+      const jobLine = !nextStatus ? "" : jobWritten ? `The job is ${nextStatus}.` : previous === nextStatus ? `The job is already ${nextStatus}.` : "The job status was not updated.";
+      const note = `Marked paid. ${paidPdfResult(moved.already)} ${statusLine}${jobLine ? ` ${jobLine}` : ""}`;
       return jobsJson({ ok: true, mode, paidAt, message: note });
     }
     if (mode === "invoiceReminderSend") {

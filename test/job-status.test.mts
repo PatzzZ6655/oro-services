@@ -108,6 +108,8 @@ test("booking transitions stay inside the current stage and use an existing stat
   assert.equal(bookingTargetStatus("emoro", "book", 1, "In Progress"), "In Progress (Scheduled)");
   assert.equal(bookingTargetStatus("emporo", "cancel", 0, "In Progress (Scheduled)"), "In Progress (Time Confirming)");
   assert.equal(bookingTargetStatus("emoro", "book", 1, "Aftercare"), "Aftercare (Scheduled)");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "Aftercare"), "Aftercare (Scheduled)");
+  assert.equal(bookingTargetStatus("emoro", "change", 1, "Variation 1"), "Variation 1");
   assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Aftercare (Contacting Tenant)"), "Aftercare (Time Confirming)");
   assert.equal(bookingTargetStatus("emoro", "change", 1, "Awaiting Approval"), "Awaiting Approval");
   assert.equal(bookingTargetStatus("emporo", "cancel", 0, "Quoting (Collect Key)"), "Quoting (Collect Key)");

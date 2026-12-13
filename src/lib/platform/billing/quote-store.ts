@@ -52,17 +52,17 @@ export async function saveEmailQuote(input: {
   return { saved: saved.recorded, reason: saved.reason };
 }
 
-export async function acceptQuote(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; detail?: Record<string, string>; number?: string }): Promise<{ accepted: boolean; reason: string }> {
-  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { accepted: false, reason: "off" };
-  if (!input.query) return { accepted: false, reason: "The test database is not connected. This is a preview only." };
+export async function acceptQuote(input: { env: object; job: BillingJob; jobId: string; query: Query | null; branchId: string; detail?: Record<string, string>; number?: string }): Promise<{ accepted: boolean; reason: string; message?: string }> {
+  if (!isShadowEligible({ job: input.job, env: input.env, branchId: input.branchId }).ok) return { accepted: false, reason: "off", message: "Quote accept is off. Nothing was changed." };
+  if (!input.query) return { accepted: false, reason: "The test database is not connected. This is a preview only.", message: "The test database is not connected. This is a preview only." };
   try {
     const wanted = (input.number ?? "").trim();
     const found = await input.query<{ id: string }>(
-      `SELECT id::text AS id FROM platform.billing_docs WHERE job_id = $1 AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id::text AS id FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'quote' AND ($2 = '' OR number = $2 OR note = $2) ORDER BY created_at DESC LIMIT 1`,
       [input.jobId, wanted],
     );
     const id = found[0]?.id;
-    if (!id) return { accepted: false, reason: "no quote" };
+    if (!id) return { accepted: false, reason: "no quote", message: "This quote is not saved on the job, so it was not marked accepted." };
     const existing = await input.query<{ id: string }>(
       `SELECT id::text AS id FROM platform.billing_events WHERE doc_id = $1::uuid AND action = 'accepted' LIMIT 1`,
       [id],
@@ -74,7 +74,7 @@ export async function acceptQuote(input: { env: object; job: BillingJob; jobId: 
     );
     return { accepted: true, reason: "accepted" };
   } catch {
-    return { accepted: false, reason: "billing tables not installed" };
+    return { accepted: false, reason: "billing tables not installed", message: "The quote record could not be saved." };
   }
 }
 

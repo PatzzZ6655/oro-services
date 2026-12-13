@@ -561,7 +561,8 @@ export async function POST(request: Request) {
       if (input.mode === "quoteAccept") {
         const opened = await openBillingQuery();
         const result = await acceptQuote({ env: process.env, job: shadowJob, jobId, query: opened?.query ?? null, branchId: opened?.branch ?? "", detail: { source: "manual" }, number: typeof input.number === "string" ? input.number : "" });
-        return jobsJson({ ok: result.accepted, mode: "quoteAccept", ...result, sent: false });
+        const message = result.accepted ? "Saved as accepted." : ("message" in result && result.message ? result.message : "The quote was not marked accepted.");
+        return jobsJson({ ok: result.accepted, mode: "quoteAccept", ...result, message, sent: false }, result.accepted ? 200 : 409);
       }
       const emailBody = typeof input.email === "string" ? input.email : "";
       const quote = input.mode === "quoteImport" || input.mode === "quoteImportSave"

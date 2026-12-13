@@ -337,17 +337,51 @@ export function tenantQuery(business: Business, jobId: string): { url: string; b
   };
 }
 
-export function jobsQuery(business: Business): { url: string; body: string } {
+export function jobsQuery(business: Business, depart = false): { url: string; body: string } {
   const source = jobDatabases[business];
+  const names = depart ? departJobStatuses(business) : smsJobStatuses[business];
   return {
     url: dataSourceQuery(source.dataSource),
     body: JSON.stringify({
       page_size: 100,
       filter: {
-        or: smsJobStatuses[business].map((name) => ({ property: "Status", select: { equals: name } })),
+        or: names.map((name) => ({ property: "Status", select: { equals: name } })),
       },
     }),
   };
+}
+
+/** Active statuses plus invoicing and return visits, for a Depart link. */
+export function departJobStatuses(business: Business): string[] {
+  const names = new Set(smsJobStatuses[business]);
+  for (const name of ["Invoicing (deposit)", "Invoicing (deposit)_received", "Invoicing (Stage 1)", "Invoicing (Stage 1)_received", "Invoicing (Stage 2)", "Invoicing (Stage 2)_received", "Invoicing (final)", "Return Visit"]) {
+    names.add(name);
+  }
+  return [...names];
+}
+
+/** One job page, used when a Depart link points at a status the list query missed. */
+export async function readSmsJobPage(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<SmsOpenJob | null> {
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  const id = cleanJobId(jobId);
+  if (!token || !id) return null;
+  const call = fetchImpl ?? globalThis.fetch;
+  const response = await call(`https://api.notion.com/v1/pages/${id}`, {
+    headers: { authorization: `Bearer ${token}`, "notion-version": notionVersion },
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) return null;
+  const page = await response.json().catch(() => null);
+  return jobsFromNotion({ results: [page] }, business)[0] ?? null;
+}
+
+/** The job from a Depart link stays in the list even when the status query did not return it. */
+export function withLinkedDepartJob(jobs: readonly SmsOpenJob[], linked: SmsOpenJob | null): SmsOpenJob[] {
+  if (!linked?.jobId) return [...jobs];
+  const id = linked.jobId.replace(/-/g, "").toLowerCase();
+  if (jobs.some((job) => job.business === linked.business && job.jobId.replace(/-/g, "").toLowerCase() === id)) return [...jobs];
+  return [linked, ...jobs];
 }
 
 /** Jobs whose title starts with TEST, including invoicing and other statuses the day-to-day list leaves out. */
@@ -441,8 +475,8 @@ export function matchActiveSmsJobs(address: string, jobs: SmsOpenJob[], includeT
     .sort(compareSmsJobs);
 }
 
-async function queryBrandJobs(business: Business, token: string, call: FetchLike): Promise<SmsOpenJob[] | null> {
-  const first = jobsQuery(business);
+async function queryBrandJobs(business: Business, token: string, call: FetchLike, depart = false): Promise<SmsOpenJob[] | null> {
+  const first = jobsQuery(business, depart);
   let cursor = "";
   const jobs: SmsOpenJob[] = [];
   for (let page = 0; page < 5; page += 1) {
@@ -564,7 +598,7 @@ export async function listSmsJobs(fetchImpl?: FetchLike, includeTest = false, de
   if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
   const call = fetchImpl ?? globalThis.fetch;
   try {
-    const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call), queryBrandJobs("emporo", token, call)]);
+    const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call, depart), queryBrandJobs("emporo", token, call, depart)]);
     if (!emoro || !emporo) return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
     const jobs = keepActiveSmsJobs([...emoro, ...emporo], includeTest, depart).sort(compareSmsJobs);
     return { status: 200, body: { ok: true, jobs } };
@@ -588,7 +622,8 @@ export async function smsJobContacts(
   }
   const listed = await listSmsJobs(fetchImpl, includeTest, depart);
   if (!listed.body.ok) return { status: listed.status, body: listed.body };
-  const job = listed.body.jobs.find((item) => item.business === business && item.jobId === id);
+  const job = listed.body.jobs.find((item) => item.business === business && item.jobId === id)
+    ?? (depart ? await readSmsJobPage(business, id, fetchImpl) : null);
   if (!job) return { status: 404, body: { ok: false, error: "not_found", message: "That job is not an active job." } };
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return { status: 200, body: { ok: true, business, jobId: id, contacts: [] } };
