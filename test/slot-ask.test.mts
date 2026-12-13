@@ -101,20 +101,26 @@ test("the ORO Calendar icon is a white page with a red band and a quiet grid", (
     assert.equal(png.readUInt32BE(20), size);
     const top = (Math.round(size * 0.04) * size + Math.round(size / 2)) * 3;
     assert.ok(raw[top]! > 220 && raw[top + 1]! < 90 && raw[top + 2]! < 80);
+    const faint = (r: number, g: number, b: number) => Math.abs(r - g) < 8 && Math.abs(g - b) < 8 && r >= 228 && r <= 244;
     let grey = 0;
     let white = 0;
-    for (let y = Math.round(size * 0.4); y < Math.round(size * 0.84); y += 2) {
-      for (let x = Math.round(size * 0.2); x < Math.round(size * 0.8); x += 2) {
+    let nearEdge = 0;
+    for (let y = Math.round(size * 0.32); y < Math.round(size * 0.94); y++) {
+      for (let x = Math.round(size * 0.06); x < Math.round(size * 0.94); x++) {
         const i = (y * size + x) * 3;
         const r = raw[i]!;
         const g = raw[i + 1]!;
         const b = raw[i + 2]!;
-        if (r > 248 && g > 248 && b > 248) white += 1;
-        else if (Math.abs(r - g) < 14 && Math.abs(g - b) < 14 && r > 170 && r < 236) grey += 1;
+        if (r > 250 && g > 250 && b > 250) white += 1;
+        else if (faint(r, g, b)) {
+          grey += 1;
+          if (x < size * 0.16 || x > size * 0.84 || y > size * 0.86) nearEdge += 1;
+        }
       }
     }
-    assert.ok(white > 20);
-    assert.ok(grey > 4);
+    assert.ok(white > 40);
+    assert.ok(grey > 12);
+    assert.ok(nearEdge > 4);
   }
   const jobs = readFileSync(new URL("../public/jobs/icons/icon-512-jobs.png", import.meta.url));
   assert.notEqual(jobs.equals(readFileSync(new URL("../public/jobs/calendar/icon-512.png", import.meta.url))), true);
