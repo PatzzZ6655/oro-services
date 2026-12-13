@@ -365,9 +365,10 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     next = remove ? visits.filter((visit) => visit.id !== remove.id) : [];
   }
 
-  const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
-  const status = bookingTargetStatus(input.business, input.action, next.length, currentStatus);
-  const stored = status || existing[0]?.status?.trim() || "";
+  const platformStatus = existing[0]?.status?.trim() || "";
+  const shownStatus = input.currentStatus?.trim() || "";
+  const status = bookingTargetStatus(input.business, input.action, next.length, shownStatus || platformStatus);
+  const stored = status || platformStatus;
   const address = existing[0]?.address || input.address;
   const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
   if (changed && input.action !== "cancel") {
@@ -449,7 +450,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     const emailNote = mailed
       ? (forWhom === "neighbour" ? " The neighbour email was sent." : " The tenant email was sent.")
       : " No email was sent.";
-    const shown = status || currentStatus || "unchanged";
+    const shown = status || shownStatus || platformStatus || "unchanged";
     return { ok: true, message: `${saved} Status: ${shown}.${emailNote}`, mailed, stamp: scheduled, status: status || "" };
   }
   const mail = bookingMail({
@@ -480,6 +481,6 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     : forWhom === "none" || !input.notify
       ? " No email was sent."
       : (mailed ? " The tenant email was sent." : " No email was sent.");
-  const shown = status || currentStatus || "unchanged";
+  const shown = status || shownStatus || platformStatus || "unchanged";
   return { ok: true, message: `${saved} Status: ${shown}.${emailNote}`, mailed, stamp: scheduled, status: status || "" };
 }

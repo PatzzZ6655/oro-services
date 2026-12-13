@@ -3,7 +3,7 @@ import { isBusiness } from "@/lib/jobs-app/types";
 import { publicOrigin } from "@/lib/jobs-app/origin";
 import { allowSmsReply, extractSmsAddress, parseSmsImage } from "@/lib/sms-reply";
 import { normalizePhone } from "@/lib/jobs-app/phones";
-import { findSmsPhones, listSmsJobs, matchActiveSmsJobs, matchJobsByPhone, saveTenantPhone, smsJobContacts } from "@/lib/sms-reply-jobs";
+import { findSmsPhones, listSmsJobs, matchActiveSmsJobs, matchJobsByPhone, readSmsJobPage, saveTenantPhone, smsJobContacts, withLinkedDepartJob } from "@/lib/sms-reply-jobs";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 
 export const maxDuration = 30;
@@ -80,7 +80,10 @@ export async function POST(request: Request): Promise<Response> {
   if (!jobId) {
     const listed = await listSmsJobs(undefined, true, row.depart === true);
     if (!listed.body.ok) return json({ ok: false, message: listed.body.message }, listed.status);
-    return json({ ok: true, jobs: listed.body.jobs });
+    const linkBusiness = isBusiness(row.linkBusiness) ? row.linkBusiness : "";
+    const linkJobId = typeof row.linkJobId === "string" ? row.linkJobId : "";
+    const linked = row.depart === true && linkBusiness && linkJobId ? await readSmsJobPage(linkBusiness, linkJobId) : null;
+    return json({ ok: true, jobs: withLinkedDepartJob(listed.body.jobs, linked) });
   }
   if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
   const contacts = await smsJobContacts(row.business, jobId, undefined, true, true);

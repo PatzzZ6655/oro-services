@@ -13,6 +13,7 @@ import {
   listSmsJobs,
   smsJobContacts,
   keepActiveSmsJobs,
+  withLinkedDepartJob,
   smsJobPickerLabel,
   matchActiveSmsJobs,
   matchJobsByPhone,
@@ -131,6 +132,11 @@ test("an address match keeps the active job and drops the finished one at the sa
   assert.ok(invoicing);
   assert.equal(keepActiveSmsJobs([{ ...invoicing, status: "Invoicing (final)" }], true).length, 0);
   assert.equal(keepActiveSmsJobs([{ ...invoicing, status: "Invoicing (final)" }], true, true).length, 1);
+  const linked = { ...invoicing, jobId: "43591037-f9ca-8173-9b02-f888c9b84426", status: "Invoicing (final)", title: "TEST 100", address: "TEST 100 Street" };
+  assert.equal(withLinkedDepartJob([], linked)[0]?.jobId, linked.jobId);
+  assert.equal(withLinkedDepartJob([linked], linked).length, 1);
+  assert.match(jobsQuery("emoro", true).body, /Invoicing \(final\)/);
+  assert.equal(jobsQuery("emoro").body.includes("Invoicing (final)"), false);
   assert.equal(smsIncludeTestJobs({ VERCEL_ENV: "production" }), false);
   assert.equal(smsIncludeTestJobs({ VERCEL_ENV: "preview" }), true);
   const emoro = jobsQuery("emoro");
