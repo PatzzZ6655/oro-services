@@ -23,6 +23,7 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel, neighbourEmailConfirmText, neighbourEmailLabel } from "@/lib/job-action-hints";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { NextStepCard } from "@/components/jobs/next-step-card";
+import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
@@ -386,16 +387,18 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}
         busy={Boolean(busy)}
       />
+      <section className="flex flex-col gap-2 rounded-2xl border border-black p-4">
+        <p className="text-base font-semibold">Change status</p>
+        <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} />
+      </section>
       {guide ? (
         <section className="rounded-2xl border border-black p-4">
           <p className="text-base">{guide.text}</p>
           {guide.nextStatus ? (
-            <>
-            <JobsButton type="button" className="mt-3" disabled={Boolean(busy)} onClick={() => void run("status", { status: guide.nextStatus }, "Saving")}>
-              Confirm {guide.nextStatus}
-            </JobsButton>
-            <ActionHint id="confirmChase" />
-            </>
+            <div className="mt-3">
+              <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} preset={guide.nextStatus} onSaved={() => void load()} />
+              <ActionHint id="confirmChase" />
+            </div>
           ) : null}
         </section>
       ) : null}
@@ -643,6 +646,7 @@ function stepFacts(job: JobRecord, extra: {
     introSkippedAt: job.introSkippedAt,
     smsSkippedAt: job.smsSkippedAt,
     bookSkippedAt: job.bookSkippedAt,
+    quoteSkippedAt: job.quoteSkippedAt,
     chaseStep: job.chaseStep,
   };
 }

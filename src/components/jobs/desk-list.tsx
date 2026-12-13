@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
@@ -255,6 +256,13 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
 
   return (
     <div className="flex flex-col gap-4 text-sm">
+      <StatusCatchUp
+        business={row.business}
+        jobId={row.jobId}
+        from={row.status}
+        quoteState={quotes.some((quote) => quote.status === "accepted") ? "accepted" : quotes.some((quote) => quote.status === "sent") ? "sent" : quotes.length > 0 ? "draft" : ""}
+        onSaved={() => say("Status saved.")}
+      />
       <a href={quoteHref} className="w-fit font-semibold underline">Write quote</a>
       {flourish ? (
         <div className="flex flex-col gap-2">
