@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { inflateSync } from "node:zlib";
 
 import { melbourneDayNumber } from "@/lib/jobs-app/calendar-badge";
 import { holidayMarks, ownReminderResource, ownReminderUrl, plusHour } from "@/lib/platform/calendar/own-event";
@@ -60,4 +61,61 @@ test("a reminder has no guests, does not notify, and a holiday is only a day lab
   assert.match(manifest, /"display": "standalone"/);
   assert.match(jobsManifest, /"start_url": "\/jobs"/);
   assert.match(jobsManifest, /"name": "ORO Jobs"/);
+});
+
+function calendarPng(file: string): { png: Buffer; width: number; raw: Buffer } {
+  const png = readFileSync(new URL(file, import.meta.url));
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(png[24], 8);
+  assert.equal(png[25], 2);
+  assert.equal(png.includes(Buffer.from("tRNS")), false);
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  let off = 8;
+  const parts: Buffer[] = [];
+  while (off < png.length) {
+    const len = png.readUInt32BE(off);
+    const type = png.subarray(off + 4, off + 8).toString();
+    if (type === "IDAT") parts.push(png.subarray(off + 8, off + 8 + len));
+    off += 12 + len;
+  }
+  const inflated = inflateSync(Buffer.concat(parts));
+  const raw = Buffer.alloc(width * height * 3);
+  let src = 0;
+  for (let y = 0; y < height; y++) {
+    assert.equal(inflated[src], 0);
+    inflated.copy(raw, y * width * 3, src + 1, src + 1 + width * 3);
+    src += 1 + width * 3;
+  }
+  return { png, width, raw };
+}
+
+test("the ORO Calendar icon is a white page with a red band and a quiet grid", () => {
+  for (const [file, size] of [
+    ["../public/jobs/calendar/apple-touch-icon.png", 180],
+    ["../public/jobs/calendar/icon-192.png", 192],
+    ["../public/jobs/calendar/icon-512.png", 512],
+  ] as const) {
+    const { png, width, raw } = calendarPng(file);
+    assert.equal(width, size);
+    assert.equal(png.readUInt32BE(20), size);
+    const top = (Math.round(size * 0.04) * size + Math.round(size / 2)) * 3;
+    assert.ok(raw[top]! > 220 && raw[top + 1]! < 90 && raw[top + 2]! < 80);
+    let grey = 0;
+    let white = 0;
+    for (let y = Math.round(size * 0.4); y < Math.round(size * 0.84); y += 2) {
+      for (let x = Math.round(size * 0.2); x < Math.round(size * 0.8); x += 2) {
+        const i = (y * size + x) * 3;
+        const r = raw[i]!;
+        const g = raw[i + 1]!;
+        const b = raw[i + 2]!;
+        if (r > 248 && g > 248 && b > 248) white += 1;
+        else if (Math.abs(r - g) < 14 && Math.abs(g - b) < 14 && r > 170 && r < 236) grey += 1;
+      }
+    }
+    assert.ok(white > 20);
+    assert.ok(grey > 4);
+  }
+  const jobs = readFileSync(new URL("../public/jobs/icons/icon-512-jobs.png", import.meta.url));
+  assert.notEqual(jobs.equals(readFileSync(new URL("../public/jobs/calendar/icon-512.png", import.meta.url))), true);
 });
