@@ -35,6 +35,7 @@ import { notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
 import { invoiceStatusWriteAllowed, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { invoiceDraftReuse, invoicePdfReplaceAllowed, previewInvoiceNumber } from "@/lib/platform/invoices/draft-reuse";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
+import { nativePdfMoveEnabled, nativeReadyToSendEnabled, tickNotionReminder, tickPdfMoved } from "@/lib/platform/invoices/make-file";
 import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
@@ -218,6 +219,16 @@ export async function POST(request: Request) {
       const changedJob = Boolean(previous && nextStatus && invoiceStatusWriteAllowed(previous, nextStatus) && previous !== nextStatus);
       if (previous && nextStatus && changedJob) await patchJob(jobId, { Status: { select: { name: nextStatus } } }).catch(() => false);
       await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous ?? "" });
+      if (nativePdfMoveEnabled()) {
+        await tickPdfMoved({
+          business,
+          jobId,
+          number,
+          type: row.invoiceType,
+          token: process.env.NOTION_TOKEN?.trim() ?? "",
+          fetchImpl: fetch,
+        }).catch(() => false);
+      }
       const note = nextStatus ? `Marked paid. The PDF is in Received. The platform job is ${nextStatus}.` : "Marked paid. The PDF is in Received.";
       return jobsJson({ ok: true, mode, paidAt, message: note });
     }
@@ -239,16 +250,25 @@ export async function POST(request: Request) {
       const pmEmail = loaded && loaded.ok ? loaded.job.pmEmail : "";
       const who = reminderSendTarget({ testJob, live: invoiceLive(), business, pmEmail });
       if ("blocked" in who) return jobsJson({ ok: false, mode, sent: false, message: who.blocked }, 403);
-      if (testJob && (who.to !== "zhuyubskl@gmail.com" || who.cc !== "")) return jobsJson({ ok: false, mode, sent: false, message: "Nothing was sent." }, 403);
+      if (testJob && (who.to !== "zhuyubskl@gmail.com" || who.cc !== "" || who.bcc !== "")) return jobsJson({ ok: false, mode, sent: false, message: "Nothing was sent." }, 403);
       const claimed = await claimInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => false);
       if (!claimed) return jobsJson({ ok: false, mode, sent: false, message: "This invoice was already reminded. Nothing was sent." }, 409);
       const mail = reminderEmail({ business, number, address });
-      const sent = await sendGmailMessage({ to: who.to, cc: who.cc, subject: mail.subject, text: mail.text, html: emailBodyHtml(mail.text, business) });
+      const sent = await sendGmailMessage({ to: who.to, cc: who.cc, bcc: who.bcc, subject: mail.subject, text: mail.text, html: emailBodyHtml(mail.text, business) });
       if (!sent) {
         await releaseInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => undefined);
         return jobsJson({ ok: false, mode, sent: false, message: "The reminder was not sent." }, 502);
       }
       await recordInvoiceReminder({ query: opened.query, id: row.id, sentAt: today }).catch(() => undefined);
+      await tickNotionReminder({
+        business,
+        jobId,
+        number,
+        type: row.invoiceType,
+        overdue: true,
+        token: process.env.NOTION_TOKEN?.trim() ?? "",
+        fetchImpl: fetch,
+      }).catch(() => false);
       const beforeOverdue = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: "Overdued", protectComplete: true }).catch(() => null);
       if (beforeOverdue && invoiceStatusWriteAllowed(beforeOverdue, "Overdued") && beforeOverdue !== "Overdued") {
         await patchJob(jobId, { Status: { select: { name: "Overdued" } } }).catch(() => false);
@@ -411,6 +431,26 @@ export async function POST(request: Request) {
         }
       }
       const opened = await openBillingQuery();
+      if (pdfId && opened && nativeReadyToSendEnabled()) {
+        const payment = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+        const type = payment?.invoiceType || "general";
+        const noted = await writeNotionInvoiceSent({
+          business,
+          jobId,
+          type,
+          number,
+          issueDate: payment?.issueDate || melbourneIssueDate(new Date()),
+          token: process.env.NOTION_TOKEN?.trim() ?? "",
+          fetchImpl: fetch,
+          files: { pdfUrl, pdfId, docId },
+        }).catch(() => ({ ok: false }));
+        const jobStatus = notionInvoicingJobStatus(type);
+        const previous = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: jobStatus, protectComplete: true }).catch(() => null);
+        if (previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus) {
+          await patchJob(jobId, { Status: { select: { name: jobStatus } } }).catch(() => false);
+        }
+        if (noted.ok) pdfNote += " Status and the job were updated. No email was sent.";
+      }
       const refreshed = opened
         ? await refreshInvoiceRecord({ query: opened.query, branchId: opened.branch, env: process.env, business, jobId, title, address, docId, figures, pdfId, pdfUrl })
         : { updated: false, created: false, invoiceNumber: number, pdfUrl };

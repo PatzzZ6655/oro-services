@@ -1,3 +1,4 @@
+import { reminderBody } from "@/lib/platform/automations/flows";
 import { addCalendarDays, melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
 import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
@@ -137,8 +138,8 @@ export type ReminderCandidate = {
   pmEmail?: string;
 };
 
-/** Final stays with Make for real jobs. Stage 1 and Stage 2 can send when stage reminders are on. Deposit never sends. */
-export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false, from = stageReminderFromDefault): { action: "send" } | { action: "skip"; reason: string } {
+/** Final stays with Make for real jobs until PLATFORM_NATIVE_FINAL_REMINDER is on. Stage 1 and Stage 2 can send when stage reminders are on. Deposit never sends. */
+export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false, from = stageReminderFromDefault, finalLive = false, hourOpen = true): { action: "send" } | { action: "skip"; reason: string } {
   if (row.paid) return { action: "skip", reason: "paid" };
   if (row.reminded) return { action: "skip", reason: "already reminded" };
   if (!row.sent) return { action: "skip", reason: "not sent" };
@@ -158,54 +159,46 @@ export function classifyReminder(row: ReminderCandidate, today: string, live: bo
   if (!reminderIsDue({ type: row.type, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: row.paid, reminded: row.reminded })) {
     return { action: "skip", reason: "not due yet" };
   }
-  if (!row.testJob) return { action: "skip", reason: "Make sends payment reminders" };
+  if (!row.testJob && !finalLive) return { action: "skip", reason: "Make sends payment reminders" };
+  if (!row.testJob && !hourOpen) return { action: "skip", reason: "Outside the reminder hour" };
   void live;
   return { action: "send" };
 }
 
-/** Make 5463781 and 7889255 send payment reminders. This sender never emails a real job. */
+/** Make 5463781 and 7889255 send payment reminders. A real job is emailed only when PLATFORM_NATIVE_FINAL_REMINDER is 1. */
 export function reminderCompanyCopy(business: QuoteCompany): string {
   return business === "emporo" ? "info.emporo@orosvc.com" : "info.emoro@orosvc.com";
 }
 
-/** TEST mail stays on the test inbox with no copy. A real stage reminder goes to the same PM as the invoice, with no copy. */
-export function reminderSendTarget(input: { testJob: boolean; live: boolean; business: QuoteCompany; pmEmail: string; stage?: boolean }): { to: string; cc: string } | { blocked: string } {
-  if (input.testJob) return { to: invoiceTestRecipient, cc: "" };
+function firstEmail(value: string): string {
+  return value.replace(/[\s,;]+/g, " ").trim().split(" ").find((part) => part.includes("@")) ?? "";
+}
+
+/** TEST mail stays on the test inbox with no copy. A real stage reminder goes to the PM with no copy. A real final reminder, when the flag is on, goes to the PM and copies the company inbox. */
+export function reminderSendTarget(input: { testJob: boolean; live: boolean; business: QuoteCompany; pmEmail: string; stage?: boolean; finalLive?: boolean }): { to: string; cc: string; bcc: string } | { blocked: string } {
+  if (input.testJob) return { to: invoiceTestRecipient, cc: "", bcc: "" };
   if (input.stage) {
-    const email = input.pmEmail.replace(/[\s,;]+/g, " ").trim().split(" ").find((part) => part.includes("@")) ?? "";
+    const email = firstEmail(input.pmEmail);
     if (!email.includes("@")) return { blocked: "This job has no property manager email. Nothing was sent." };
-    void input.business;
-    return { to: email, cc: "" };
+    return { to: email, cc: "", bcc: "" };
+  }
+  if (input.finalLive) {
+    const email = firstEmail(input.pmEmail);
+    if (!email.includes("@")) return { blocked: "This job has no property manager email. Nothing was sent." };
+    return { to: email, cc: "", bcc: reminderCompanyCopy(input.business) };
   }
   void input.live;
-  void input.pmEmail;
-  void input.business;
   return { blocked: "Make sends payment reminders. Nothing was sent." };
 }
 
 export function reminderEmail(input: { business: QuoteCompany; number: string; address: string }): { to: string; subject: string; text: string } {
   const company = companySignOff(input.business);
-  const hello = input.business === "emporo" ? "Dear Team," : "Hi there,";
   const place = input.address.replace(/\s+/g, " ").trim() || "the property";
   const number = input.number.trim() || "the invoice";
-  const text = [
-    hello,
-    "This is a gentle reminder that the following invoice has now passed its due date and remains unpaid:",
-    "",
-    "Invoice ID:",
-    number,
-    "Address:",
-    place,
-    "",
-    "Could you please review this and arrange for payment at your earliest convenience? If you have any questions or need another copy of the invoice, just let us know.",
-    "",
-    "Kind regards,",
-    company,
-  ].join("\n");
   return {
     to: invoiceTestRecipient,
     subject: `Invoice Payment Overdue ${number}_${place}_${company}`,
-    text,
+    text: reminderBody(input.business, number, place),
   };
 }
 
