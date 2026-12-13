@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { connection } from "next/server";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { confirmMute } from "@/app/remind/mute/confirm";
@@ -9,7 +10,15 @@ import { assertShadowBranch } from "@/lib/platform/automations/types";
 
 export const metadata: Metadata = { title: "Stop reminder", robots: { index: false, follow: false } };
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ t?: string; done?: string; bad?: string }> }) {
+export default function Page({ searchParams }: { searchParams: Promise<{ t?: string; done?: string; bad?: string }> }) {
+  return (
+    <Suspense fallback={<main className="mx-auto max-w-lg px-4 py-8 text-base">Opening</main>}>
+      <Mute searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function Mute({ searchParams }: { searchParams: Promise<{ t?: string; done?: string; bad?: string }> }) {
   await connection();
   const query = await searchParams;
   const token = query.t ?? "";
