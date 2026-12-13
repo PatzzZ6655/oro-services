@@ -14,7 +14,7 @@ import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billin
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
-import { DeskBoard } from "@/components/jobs/desk-board";
+import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, type DeskDoc, type DeskQuickChip, type DeskRow } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
@@ -102,7 +102,51 @@ export function DeskList() {
 
   return (
     <div className="min-h-dvh bg-white text-black">
-      <p className="px-6 py-16 text-base min-[1100px]:hidden">Open this list on a desktop screen.</p>
+      <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
+        <header className="flex items-center justify-between gap-3 border-b border-black px-4 py-3">
+          <div>
+            <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
+            <h1 className="text-xl font-semibold">Quotes and invoices</h1>
+          </div>
+          <div className="flex gap-2" role="group" aria-label="Business">
+            {(["emoro", "emporo"] as const).map((company) => (
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+                {company === "emoro" ? "Emoro" : "Emporo"}
+              </button>
+            ))}
+          </div>
+        </header>
+        <div className="flex flex-col gap-1 border-b border-black px-4 py-3">
+          <div className="flex gap-2 overflow-x-auto" role="group" aria-label="Status">
+            {deskMainChoices(rows ?? []).map((choice) => (
+              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "bg-black text-white" : "bg-white"}`}>
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <ActionHint id="deskStatus" />
+          <div className="mt-2 flex gap-2 overflow-x-auto" role="group" aria-label="Quick filters">
+            {quickChips.map((chip) => {
+              const on = quick.includes(chip.id);
+              return (
+                <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "border-brand-navy bg-brand-navy text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+                  {chip.label}
+                  <span className="tabular-nums">{deskQuickCount(rows ?? [], chip.id, today)}</span>
+                </button>
+              );
+            })}
+            {quick.length > 0 ? <button type="button" onClick={() => setQuick([])} className="min-h-11 shrink-0 px-2 text-sm font-semibold underline">Clear</button> : null}
+          </div>
+          <ActionHint id="deskQuick" />
+        </div>
+        {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
+        {note ? <p className="px-4 py-3 text-base">{note}</p> : null}
+        {rows === null ? <p className="px-4 py-6 text-base">Loading</p> : null}
+        {rows && rows.length === 0 ? <p className="px-4 py-6 text-base">No jobs for this business.</p> : null}
+        {rows && rows.length > 0 && statusRows.length === 0 ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
+        {statusRows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No jobs match these filters.</p> : null}
+        <PhoneBoard rows={shown} today={today} />
+      </div>
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
