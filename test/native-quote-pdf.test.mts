@@ -31,9 +31,19 @@ test("the PDF link is stored only in fields that already exist", () => {
   const patch = quotePdfLinkProperties({ "PDF ID": {}, "URL (Quote)": {}, Status: { select: { name: "Draft" } } }, "file-1", "https://drive.google.com/file/d/file-1/view");
   assert.deepEqual(Object.keys(patch ?? {}), ["PDF ID", "URL (Quote)"]);
   assert.equal(quotePdfLinkProperties({ Status: {} }, "file-1", "https://example.com"), null);
+  const filed = quotePdfLinkProperties(
+    { "PDF ID": {}, "URL (Quote)": {}, Status: {}, "Issue Date": {} },
+    "file-1",
+    "https://drive.google.com/file/d/file-1/view",
+    { status: "Quote Pending Approve", issueDate: "2026-12-13" },
+  );
+  assert.equal((filed?.Status as { select?: { name?: string } } | undefined)?.select?.name, "Quote Pending Approve");
+  assert.deepEqual(filed?.["Issue Date"], { date: { start: "2026-12-13" } });
   const route = readFileSync(new URL("../src/app/jobs/api/quote/route.ts", import.meta.url), "utf8");
   const refresh = route.slice(route.indexOf('input.mode === "quoteRefresh"'), route.indexOf('input.mode === "quoteSimple"'));
-  assert.equal(refresh.includes("Quote Pending Approve"), false);
+  assert.equal(refresh.includes('status: "Quote Pending Approve"'), true);
+  assert.equal(refresh.includes("testJob ? { status:"), false);
+  assert.equal(refresh.includes("Quoting"), false);
   assert.equal(refresh.includes("quoteHookUrl"), false);
   assert.equal(refresh.includes("replaceQuotePdf"), true);
 });

@@ -644,7 +644,9 @@ export async function POST(request: Request) {
               ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
             const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
-            if (pageId) await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch).catch(() => false);
+            if (pageId) {
+              await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch, { status: "Quote Pending Approve", issueDate: melbourneDate(new Date()) }).catch(() => false);
+            }
           }
         } catch {
           pdfNote = "The amounts were read. The PDF was not replaced.";
@@ -653,8 +655,9 @@ export async function POST(request: Request) {
       const opened = openedForAmounts ?? await openBillingQuery();
       const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId: quoteNumber, figures: { ...figures, pdfId, pdfUrl } }) : { updated: false, number: quoteNumber, pdfUrl };
       const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
+      const filed = Boolean(pdfId);
       return jobsJson({
-        ok: refreshed.updated,
+        ok: refreshed.updated || filed,
         mode: "quoteRefresh",
         sent: false,
         quoteId: refreshed.number,
@@ -665,10 +668,12 @@ export async function POST(request: Request) {
         finalInc: figures.finalInc,
         pdfId,
         pdfUrl: quoteFileLink(pdfId, refreshed.pdfUrl || pdfUrl),
-        pdfReplaced: Boolean(pdfId),
-        message: refreshed.updated
-          ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
-          : `The doc was read, but there is no saved quote record to update. ${pdfNote}`,
+        pdfReplaced: filed,
+        message: filed
+          ? `Quote PDF saved${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+          : refreshed.updated
+            ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+            : `The doc was read, but there is no saved quote record to update. ${pdfNote}`,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The quote document could not be read.";
