@@ -2,12 +2,14 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { requireUser } from "@/lib/auth/current";
-import { StaffTodo } from "@/components/internal/staff-todo";
-import { PortalFallback, PortalFrame, showFieldJobs } from "@/components/internal/portal-frame";
-import { reportCards } from "@/lib/reports/catalog";
+import { PortalHome } from "@/components/internal/portal-home";
+import { PortalFallback, PortalFrame } from "@/components/internal/portal-frame";
+import { loadCachedPortalOverview } from "@/lib/internal/portal-overview-load";
 import { safetyCards } from "@/lib/reports/safety";
 import { formatAuDate } from "@/lib/reports/dates";
 import { driveConfigured, listCachedRecentReports, type StoredReport } from "@/lib/reports/drive";
+
+export const maxDuration = 60;
 
 export default function Page() {
   return (
@@ -21,90 +23,24 @@ async function Hub() {
   const user = await requireUser();
 
   return (
-    <PortalFrame email={user.email} name={user.name}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold text-brand-navy">Staff portal</h1>
-        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
-          <Link href="/internal/field-tools" className="text-sm font-semibold text-brand-navy underline">
-            Field tools
-          </Link>
-          <Link href="/internal/sms-reply" className="text-sm font-semibold text-brand-navy underline">
-            SMS reply
-          </Link>
-          <Link href="/internal/job-sms" className="text-sm font-semibold text-brand-navy underline">
-            Job SMS
-          </Link>
-          <Link href="/jobs/photos" className="text-sm font-semibold text-brand-navy underline">
-            Photos
-          </Link>
-          <Link href="/internal/jobs" className="text-sm font-semibold text-brand-navy underline">
-            Jobs
-          </Link>
-          <Link href="/internal/draw" className="text-sm font-semibold text-brand-navy underline">
-            Drawings
-          </Link>
-          <Link href="/internal/platform/automations" className="text-sm font-semibold text-brand-navy underline">
-            Automations
-          </Link>
-          <Link href="/internal/platform/invoices" className="text-sm font-semibold text-brand-navy underline">
-            Tax invoices
-          </Link>
-          <Link href="/internal/platform/billing" className="text-sm font-semibold text-brand-navy underline">
-            Billing shadow
-          </Link>
-          <Link href="/internal/platform/feedback" className="text-sm font-semibold text-brand-navy underline">
-            评价
-          </Link>
-          <Link href="/internal/platform/low-scores" className="text-sm font-semibold text-brand-navy underline">
-            Low scores
-          </Link>
-          <Link href="/internal/platform/vouchers" className="text-sm font-semibold text-brand-navy underline">
-            Vouchers
-          </Link>
-          <Link href="/internal/platform/schedule" className="text-sm font-semibold text-brand-navy underline">
-            Schedule
-          </Link>
-          <Link href="/internal/platform/contacts" className="text-sm font-semibold text-brand-navy underline">
-            Contacts
-          </Link>
-          <Link href="/internal/platform/drive-connect" className="text-sm font-semibold text-brand-navy underline">
-            Quote Drive
-          </Link>
-        </div>
-      </div>
-      <StaffTodo />
-      {showFieldJobs(user.email) ? <FieldJobTiles /> : null}
+    <PortalFrame email={user.email} name={user.name} wide>
+      <h1 className="text-2xl font-semibold text-brand-navy">Staff portal</h1>
+      <Suspense fallback={<JobsOverviewPlaceholder />}>
+        <JobsOverview />
+      </Suspense>
       <ReportsPanel />
     </PortalFrame>
   );
 }
 
-const fieldJobTiles = [
-  { href: "https://www.orosvc.com/jobs/new", title: "New Job", summary: "Create a job" },
-  { href: "https://www.orosvc.com/jobs/schedule", title: "Schedule", summary: "Book or change a visit" },
-  { href: "https://www.orosvc.com/internal/sms-reply", title: "SMS reply", summary: "Reply, or record a departure" },
-  { href: "https://www.orosvc.com/jobs/leave", title: "Leave", summary: "Record leaving the site" },
-] as const;
+function JobsOverviewPlaceholder() {
+  return <p className="mt-4 text-sm text-slate-600">Loading jobs…</p>;
+}
 
-function FieldJobTiles() {
-  return (
-    <section className="mt-4">
-      <ul className="grid grid-cols-3 gap-2">
-        {fieldJobTiles.map((item) => (
-          <li key={item.href} className="flex flex-col rounded-2xl border border-slate-200 bg-white p-3">
-            <h2 className="text-sm font-semibold text-brand-navy">{item.title}</h2>
-            <p className="mt-1 flex-1 text-xs leading-snug text-slate-600">{item.summary}</p>
-            <a
-              href={item.href}
-              className="mt-3 flex min-h-11 items-center justify-center rounded-xl bg-brand-navy px-2 text-sm font-semibold text-white"
-            >
-              Open
-            </a>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+async function JobsOverview() {
+  await connection();
+  const overview = await loadCachedPortalOverview();
+  return <PortalHome overview={overview} />;
 }
 
 async function recentReports(): Promise<{ status: "unconfigured" } | { status: "error" } | { status: "ready"; rows: StoredReport[] }> {
@@ -118,32 +54,24 @@ async function recentReports(): Promise<{ status: "unconfigured" } | { status: "
 
 function ReportsPanel() {
   return (
-    <div className="mt-4 space-y-4">
-      {(
-        [
-          ["Inspections", reportCards.filter((card) => card.kind === "gas-safety" || card.kind === "electrical-safety")],
-          ["Job records", reportCards.filter((card) => card.kind === "site-job-sheet" || card.kind === "job-sign-off")],
-          ["Safety", [...safetyCards, { kind: "training", title: "Training and licences", summary: "Licences and expiry dates." }]],
-        ] as const
-      ).map(([heading, cards]) => (
-        <section key={heading} className="space-y-3">
-          <h2 className="text-sm font-semibold text-slate-500">{heading}</h2>
-          <ul className="grid gap-3">
-            {cards.map((card) => (
-              <li key={card.kind} className="rounded-2xl border border-slate-200 bg-white p-4">
-                <h3 className="text-base font-semibold text-brand-navy">{card.title}</h3>
-                <p className="mt-1 text-sm text-slate-600">{card.summary}</p>
-                <Link
-                  href={card.kind === "training" ? "/internal/training" : `/internal/reports/${card.kind}`}
-                  className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white"
-                >
-                  {card.kind === "training" ? "Open" : "Start"}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+    <div className="mt-8 space-y-4">
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-500">Safety</h2>
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {[...safetyCards, { kind: "training", title: "Training and licences", summary: "Licences and expiry dates." }].map((card) => (
+            <li key={card.kind} className="rounded-2xl border border-slate-200 bg-white p-4">
+              <h3 className="text-base font-semibold text-brand-navy">{card.title}</h3>
+              <p className="mt-1 text-sm text-slate-600">{card.summary}</p>
+              <Link
+                href={card.kind === "training" ? "/internal/training" : `/internal/reports/${card.kind}`}
+                className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white"
+              >
+                {card.kind === "training" ? "Open" : "Start"}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-4">
         <h2 className="text-base font-semibold text-brand-navy">Recent reports</h2>
         <Suspense fallback={<RecentReportsPlaceholder />}>

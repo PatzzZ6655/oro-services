@@ -198,12 +198,12 @@ test("the photos page is its own installable app and the camera policy is scoped
   assert.match(screen, /beforeunload/);
   assert.match(screen, /pagehide/);
   assert.match(upload, /clientId/);
-  const hub = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", import.meta.url), "utf8");
-  const sms = hub.indexOf('href="/internal/sms-reply"');
-  const photos = hub.indexOf('href="/jobs/photos"');
-  const jobsLink = hub.indexOf('href="/internal/jobs"');
-  assert.equal(sms >= 0 && photos > sms && jobsLink > photos, true);
-  assert.match(hub, />\s*Photos\s*</);
+  const hub = readFileSync(new URL("../src/lib/internal/portal-links.ts", import.meta.url), "utf8");
+  const tools = hub.slice(hub.indexOf('title: "Tools"'));
+  assert.equal(tools.indexOf('href: "/internal/field-tools"') >= 0 && tools.indexOf('href: "/jobs/photos"') > tools.indexOf('href: "/internal/field-tools"'), true);
+  assert.match(hub, /href: "\/internal\/sms-reply"/);
+  assert.match(hub, /href: "\/internal\/jobs"/);
+  assert.match(hub, /label: "Photos"/);
   assert.equal(screen.includes("Short note for this issue"), false);
   assert.equal(collage.includes("issuePlace"), false);
   assert.equal(collage.includes("level"), false);

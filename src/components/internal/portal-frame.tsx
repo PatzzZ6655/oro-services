@@ -5,10 +5,6 @@ import { oroLogo } from "@/lib/content";
 
 const publicHome = "https://www.orosvc.com/";
 
-export function showFieldJobs(email: string): boolean {
-  return email.trim().toLowerCase() === "pat.z@orosvc.com";
-}
-
 export function PortalFallback() {
   return (
     <div className="min-h-screen bg-slate-50">
@@ -21,17 +17,20 @@ export function PortalFrame({
   email,
   name,
   showLogo = true,
+  wide = false,
   children,
 }: {
   email: string;
   name: string;
   showLogo?: boolean;
+  wide?: boolean;
   children: ReactNode;
 }) {
+  const width = wide ? "max-w-5xl" : "max-w-3xl";
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       <header className={showLogo ? "bg-brand-navy text-white" : "border-b border-slate-200 bg-white text-brand-navy"}>
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
+        <div className={`mx-auto flex ${width} items-center justify-between gap-3 px-4 py-3`}>
           {showLogo ? (
             <a href={publicHome} className="inline-flex min-h-11 items-center rounded-md bg-white px-2 py-1">
               <LogoImage
@@ -54,14 +53,14 @@ export function PortalFrame({
           </div>
         </div>
       </header>
-      <div className="mx-auto flex max-w-3xl justify-end px-4 pt-3">
+      <div className={`mx-auto flex ${width} justify-end px-4 pt-3`}>
         <form action="/internal/auth/sign-out" method="post">
           <button type="submit" className="min-h-11 text-sm font-semibold text-slate-600 underline">
             Sign out
           </button>
         </form>
       </div>
-      <main id="main" className="mx-auto max-w-3xl px-4 pb-16">
+      <main id="main" className={`mx-auto ${width} px-4 pb-16`}>
         {children}
       </main>
     </div>
