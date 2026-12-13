@@ -18,7 +18,7 @@ import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceLive, invoiceModuleOpen } from "@/lib/platform/test-job";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
 import { claimInvoiceReminder, claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, keepRealInvoiceNumber, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, recordInvoiceReminder, refreshInvoiceRecord, releaseInvoiceReminder, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
-import { buildInvoiceEmail, invoiceBodyHtml, invoiceFirstName, invoiceMailDate, invoiceMailDefaults, invoiceShowsCompleteToggle, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
+import { buildInvoiceEmail, invoiceBodyHtml, invoiceMailDate, invoiceMailDefaults, invoiceShowsCompleteToggle, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendGmailMessage, sendGmailResult } from "@/lib/gmail";
@@ -338,7 +338,7 @@ export async function POST(request: Request) {
         company: business,
         variant,
         type: invoiceType,
-        greetingName: invoiceFirstName(testJob ? (typeof input.greetingName === "string" ? input.greetingName : title) : pmName),
+        greetingName: testJob ? (typeof input.greetingName === "string" ? input.greetingName : title) : pmName,
         address,
         date: invoiceMailDate(typeof input.date === "string" ? input.date : ""),
         ticks: mailTicks(variant, input.ticks),

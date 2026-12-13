@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildInvoiceEmail, invoiceBodyHtml, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceShowsCompleteToggle, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
+import { buildInvoiceEmail, invoiceBodyHtml, invoiceFirstName, invoiceGalleryLine, invoiceGalleryMissing, invoiceGreetingName, invoiceMailDefaults, invoiceMailSubject, invoiceSentLabel, invoiceSentPhrase, invoiceSentSeen, invoiceShowsCompleteToggle, invoiceSignature, invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { listJobInvoices } from "@/lib/platform/billing/invoice-doc";
 import { deliverInvoiceEmail } from "@/lib/platform/billing/invoice-send";
 import { latestVisitPhoto, visitPhotoUrl } from "@/lib/jobs-app/visit-photos";
@@ -106,6 +106,32 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   }
   assert.match(invoiceSignature("emporo"), /Emporo Plumbing Pty Ltd/);
   assert.equal(open.text.includes("The following items have been completed"), false);
+});
+
+test("a missing or placeholder property manager is greeted as Dear Team, and a real name stays", () => {
+  const base = {
+    company: "emoro" as const,
+    variant: "complete" as const,
+    address: "TEST 105 Status St",
+    date: "13/12/2026",
+    ticks: invoiceMailDefaults("complete"),
+    type: "final",
+  };
+  for (const greetingName of ["", "   ", "Unknown", "unknown", "Unknow", "Unknown PM", "  unknown   pm  ", "Vacant", "N/A", "n/a"]) {
+    assert.equal(invoiceGreetingName(greetingName), "Team", greetingName);
+    assert.match(buildInvoiceEmail({ ...base, greetingName }).text, /^Dear Team,/);
+  }
+  assert.equal(invoiceGreetingName("Jane Smith"), "Jane");
+  const named = buildInvoiceEmail({ ...base, greetingName: "Jane Smith" });
+  const placeholder = buildInvoiceEmail({ ...base, greetingName: "Unknown PM" });
+  assert.match(named.text, /^Dear Jane,/);
+  assert.equal(placeholder.text.replace(/^Dear Team,/, "Dear Jane,"), named.text);
+  for (const type of ["deposit", "stage1", "general"] as const) {
+    const real = buildInvoiceEmail({ ...base, type, greetingName: "Jean Tenant" });
+    const blank = buildInvoiceEmail({ ...base, type, greetingName: "Unknown PM" });
+    assert.match(real.text, /^Dear Jean,/);
+    assert.equal(blank.text.replace(/^Dear Team,/, "Dear Jean,"), real.text);
+  }
 });
 
 test("a real job is not emailed, and a TEST send goes to the test inbox once", async () => {
