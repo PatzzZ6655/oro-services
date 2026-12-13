@@ -25,6 +25,7 @@ export async function sendGmailMessage(message: {
   text: string;
   html?: string;
   attachments?: GmailAttachment[];
+  from?: { name: string; address: string };
 }): Promise<boolean> {
   return (await sendGmailResult(message)).sent;
 }
@@ -41,11 +42,13 @@ export async function sendGmailResult(message: {
   text: string;
   html?: string;
   attachments?: GmailAttachment[];
+  from?: { name: string; address: string };
 }): Promise<{ sent: boolean; messageId: string }> {
   const auth = gmailCredentials();
   if (!auth) return { sent: false, messageId: "" };
 
-  const fromName = process.env.MAIL_FROM_NAME?.replace(/[\r\n]+/g, " ").trim() || "ORO Services";
+  const fromName = message.from?.name.replace(/[\r\n]+/g, " ").trim() || process.env.MAIL_FROM_NAME?.replace(/[\r\n]+/g, " ").trim() || "ORO Services";
+  const fromAddress = message.from?.address.trim() || auth.user;
   const transporter = nodemailer.createTransport({
     host: "smtp.gmail.com",
     port: 465,
@@ -57,7 +60,7 @@ export async function sendGmailResult(message: {
 
   try {
     const sent = await transporter.sendMail({
-      from: { name: fromName, address: auth.user },
+      from: { name: fromName, address: fromAddress },
       to: message.to,
       cc: message.cc || undefined,
       bcc: message.bcc || undefined,

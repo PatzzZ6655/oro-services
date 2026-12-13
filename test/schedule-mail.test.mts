@@ -5,6 +5,9 @@ import { bookedSchedulePreviews, scheduleGreeting, schedulePreview, scheduleWhen
 
 test("a booked visit previews the tenant emails and the calendar event", () => {
   assert.equal(scheduleWhen("2026-12-02T02:00:00.000Z", "2026-12-02T03:00:00.000Z"), "Wednesday 2 December, 1:00 PM to 2:00 PM");
+  assert.equal(scheduleWhen("2026-12-14T10:00", ""), "Monday 14 December, 10:00 AM");
+  assert.equal(scheduleWhen("2026-12-14T14:00", ""), "Monday 14 December, 2:00 PM");
+  assert.equal(scheduleGreeting(["TEST Jean"]), "Jean");
   assert.equal(scheduleGreeting(["Daniel Brunt", "Maritza Brunt"]), "Daniel and Maritza");
   const row = schedulePreview({
     id: "job",

@@ -1,3 +1,4 @@
+import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { scheduleGreeting, scheduleWhen } from "@/lib/platform/schedule/preview";
 import { bookingChangeLine, scheduleUpdateChangeLine } from "@/lib/platform/schedule/notice";
 import { isTestJob } from "@/lib/platform/test-job";
@@ -28,7 +29,7 @@ export function melbourneScheduleStamp(value: string): string {
   const naive = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(trimmed);
   if (!naive) return "";
   if (!zoned && !naive[4]) return `${naive[1]}-${naive[2]}-${naive[3]} 00:00`;
-  const instant = zoned ? new Date(trimmed) : new Date(`${naive[1]}-${naive[2]}-${naive[3]}T${naive[4]}:${naive[5]}:00+10:00`);
+  const instant = zoned ? new Date(trimmed) : new Date(melbourneDateTime(`${naive[1]}-${naive[2]}-${naive[3]}`, `${naive[4]}:${naive[5]}`));
   if (Number.isNaN(instant.getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Australia/Melbourne",
