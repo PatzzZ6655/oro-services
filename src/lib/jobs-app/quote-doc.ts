@@ -778,7 +778,7 @@ export async function writeQuoteDocId(pageId: string, docId: string, fetchImpl: 
 }
 
 /** Stores the new PDF id and link when those fields are already on the page. Status is left as it is. */
-export async function saveQuotePdfLink(pageId: string, fileId: string, url: string, fetchImpl: typeof fetch): Promise<boolean> {
+export async function saveQuotePdfLink(pageId: string, fileId: string, url: string, fetchImpl: typeof fetch, filing?: { status?: string; issueDate?: string } | null): Promise<boolean> {
   const token = notionToken();
   if (!token || !pageId.trim() || !fileId.trim()) return false;
   const read = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
@@ -788,7 +788,7 @@ export async function saveQuotePdfLink(pageId: string, fileId: string, url: stri
   });
   if (!read.ok) return false;
   const json = (await read.json()) as { properties?: Record<string, unknown> };
-  const patch = quotePdfLinkProperties(json.properties, fileId, url);
+  const patch = quotePdfLinkProperties(json.properties, fileId, url, filing);
   if (!patch) return false;
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
