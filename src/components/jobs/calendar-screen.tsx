@@ -133,6 +133,7 @@ export function CalendarScreen() {
   const [draft, setDraft] = useState<SlotDraft | null>(null);
   const [found, setFound] = useState<SlotJob[]>([]);
   const [badgeOffer, setBadgeOffer] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const grid = useRef<HTMLDivElement>(null);
   const gesture = useRef({ x: 0, y: 0, pinch: 0, pinched: false });
@@ -170,6 +171,28 @@ export function CalendarScreen() {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const previousHtml = html.style.overscrollBehaviorY;
+    const previousBody = body.style.overscrollBehaviorY;
+    html.style.overscrollBehaviorY = "none";
+    body.style.overscrollBehaviorY = "none";
+    return () => {
+      html.style.overscrollBehaviorY = previousHtml;
+      body.style.overscrollBehaviorY = previousBody;
+    };
+  }, []);
+
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -476,13 +499,19 @@ export function CalendarScreen() {
         </div>
         <button type="button" className="min-h-11 min-w-11 text-2xl" onClick={() => move(1)} aria-label="Later">›</button>
       </div>
-      {timed ? (
-        <div className="flex items-center gap-3">
-          <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" onClick={() => changeZoom(zoom - 12)} aria-label="Zoom out">−</button>
-          <p className="text-sm text-slate-600">{zoom >= 240 ? "Minutes" : zoom <= 16 ? "Whole day" : "Hours"}</p>
-          <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" onClick={() => changeZoom(zoom + 12)} aria-label="Zoom in">+</button>
+      <div className="flex items-start gap-3">
+        {timed ? (
+          <>
+            <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" onClick={() => changeZoom(zoom - 12)} aria-label="Zoom out">−</button>
+            <p className="mt-3 text-sm text-slate-600">{zoom >= 240 ? "Minutes" : zoom <= 16 ? "Whole day" : "Hours"}</p>
+            <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" onClick={() => changeZoom(zoom + 12)} aria-label="Zoom in">+</button>
+          </>
+        ) : null}
+        <div className="flex flex-col">
+          <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "…" : "↻"}</button>
+          <ActionHint id="calendarRefresh" />
         </div>
-      ) : null}
+      </div>
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
       {off || tray.length === 0 ? null : (
         <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Unscheduled jobs">
@@ -513,7 +542,7 @@ export function CalendarScreen() {
       {picked ? <p className="text-sm text-slate-600">Tap a day to choose what this time is. Nothing is saved yet.</p> : null}
       {draft ? <SlotForm draft={draft} jobs={found} onSearch={(query) => void searchJobs(query)} onChange={setDraft} onLink={(job) => void attachJob(draft, job)} onCancel={() => setDraft(null)} onConfirm={() => void confirmDraft()} onDelete={() => void deleteDraft()} /> : null}
       {off ? null : (
-        <div ref={grid} className="touch-pan-y">
+        <div ref={grid} className="touch-pan-y overscroll-y-none">
           {view === "agenda" ? <Agenda days={days} cards={cards} weather={weather} holidays={holidays} picked={picked} onOpen={showCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
           {view === "month" ? <Month days={days} cards={cards} weather={weather} holidays={holidays} today={today} anchor={anchor} onOpen={showCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
           {timed ? <TimeGrid days={days} cards={cards} weather={weather} holidays={holidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} onOpen={showCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
@@ -618,7 +647,7 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
     node.scrollTop = Math.max(0, (melbourneMinutes(Date.now()) / 60) * zoom - 80);
   }, [days, today, zoom]);
   return (
-    <div ref={scroller} className="max-h-[70vh] overflow-auto rounded-2xl border border-slate-200 bg-white">
+    <div ref={scroller} className="max-h-[70vh] overflow-auto overscroll-y-contain rounded-2xl border border-slate-200 bg-white">
       <div className="sticky top-0 z-10 grid border-b border-slate-200 bg-white" style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(5.5rem, 1fr))` }}>
         <div />
         {days.map((day) => (

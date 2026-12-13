@@ -53,6 +53,7 @@ export const actionHints = {
   phoneOpenJob: "打开这一单的工单页。不改报价、发票或状态。",
   phoneDeskWork: "报价、发票和改状态请在电脑上操作。",
   calendarBadge: "图标右上角显示今天几号，打开日历时更新。",
+  calendarRefresh: "重新读取日历",
   reminderSave: "保存到日历，不会通知任何人。",
   reminderDelete: "从日历删除。不会通知任何人。",
   slotRemind: "只在日历上记下。不改工单，不发邮件。",
