@@ -645,8 +645,7 @@ export async function POST(request: Request) {
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
             const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
             if (pageId) {
-              const filing = testJob ? { status: "Quote Pending Approve", issueDate: melbourneDate(new Date()) } : null;
-              await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch, filing).catch(() => false);
+              await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch, { status: "Quote Pending Approve", issueDate: melbourneDate(new Date()) }).catch(() => false);
             }
           }
         } catch {
