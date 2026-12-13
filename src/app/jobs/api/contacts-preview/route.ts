@@ -2,7 +2,8 @@ import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { loadContactDryRun } from "@/lib/platform/contacts/dry-run-load";
 import { loadContactsAccountLine } from "@/lib/platform/contacts/grant-email-read";
-import { contactsSyncLive, runContactSync } from "@/lib/platform/contacts/sync-live";
+import { notionId } from "@/lib/platform/fields";
+import { contactsSyncLive, runContactSyncOne } from "@/lib/platform/contacts/sync-live";
 
 export const maxDuration = 60;
 
@@ -20,18 +21,19 @@ export async function GET(request: Request) {
   }
 }
 
-/** Creates would-create rows only, and only when CONTACTS_SYNC_LIVE is exactly 1. */
+/** Creates one contact, and only when CONTACTS_SYNC_LIVE is exactly 1. */
 export async function POST(request: Request) {
   await connection();
   const denied = await requireJobsUser(request);
   if (denied) return denied;
   if (!contactsSyncLive()) return jobsJson({ ok: false, message: "Saving contacts is switched off. Nothing was written." }, 403);
-  const body = (await request.json().catch(() => null)) as { confirm?: unknown } | null;
-  if (body?.confirm !== true) return jobsJson({ ok: false, message: "Confirm the count before saving. Nothing was written." }, 400);
+  const body = (await request.json().catch(() => null)) as { confirm?: unknown; notionId?: unknown } | null;
+  const id = notionId(typeof body?.notionId === "string" ? body.notionId : "");
+  if (body?.confirm !== true || !/^[0-9a-f]{32}$/.test(id)) return jobsJson({ ok: false, message: "Confirm one contact before saving. Nothing was written." }, 400);
   try {
-    const saved = await runContactSync(fetch);
+    const saved = await runContactSyncOne(id, fetch);
     return jobsJson(saved, saved.ok ? 200 : 403);
   } catch {
-    return jobsJson({ ok: false, message: "The contacts were not saved. Nothing else was changed." }, 502);
+    return jobsJson({ ok: false, message: "The contact was not saved. Nothing else was changed." }, 502);
   }
 }

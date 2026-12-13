@@ -3,18 +3,19 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { contactsSaveConfirm, contactsSaveLabel } from "@/lib/job-action-hints";
+import { contactsRowText, contactsSaveConfirm, contactsSaveLabel, contactsSaveProgress } from "@/lib/job-action-hints";
 import type { ContactDryRow } from "@/lib/platform/contacts/dry-run";
 
 type Preview = { ok: true; rows: ContactDryRow[]; google: string; note: string; syncLive?: boolean; account?: string };
-type SavedRow = { notionId: string; displayName: string; result: string; detail: string };
+type SavedRow = { notionId: string; displayName: string; result: string; detail: string; status?: number };
 
 export function ContactsPreview() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState<SavedRow[] | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [rowResults, setRowResults] = useState<Record<string, SavedRow>>({});
 
   useEffect(() => {
     void fetch("/jobs/api/contacts-preview")
@@ -29,18 +30,28 @@ export function ContactsPreview() {
   const createCount = preview?.rows.filter((row) => row.outcome === "would-create").length ?? 0;
 
   async function save() {
+    const pending = preview?.rows.filter((row) => row.outcome === "would-create" && row.phone) ?? [];
     setSaving(true);
     setError("");
+    setConfirming(false);
+    setRowResults({});
+    const next: Record<string, SavedRow> = {};
     try {
-      const response = await fetch("/jobs/api/contacts-preview", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ confirm: true }),
-      });
-      const body = (await response.json()) as { ok?: boolean; message?: string; results?: SavedRow[] };
-      if (!response.ok || !body.ok) throw new Error(body.message || "Nothing was saved.");
-      setSaved(body.results ?? []);
-      setConfirming(false);
+      for (let index = 0; index < pending.length; index += 1) {
+        const row = pending[index]!;
+        setProgress({ done: index + 1, total: pending.length });
+        const response = await fetch("/jobs/api/contacts-preview", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ confirm: true, notionId: row.notionId }),
+        });
+        const body = (await response.json()) as { ok?: boolean; message?: string; result?: SavedRow };
+        if (response.status === 403) throw new Error(body.message || "Saving contacts is switched off. Nothing was written.");
+        const item = body.result ?? { notionId: row.notionId, displayName: row.displayName, result: "failed", detail: body.message || "Nothing was saved.", status: response.status };
+        next[row.notionId] = item;
+        setRowResults({ ...next });
+        if (item.status === 401) break;
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Nothing was saved.");
     } finally {
@@ -65,6 +76,7 @@ export function ContactsPreview() {
             <div className="mt-3 flex flex-col gap-2">
               <button type="button" className="w-fit min-h-11 rounded-full border border-black px-4 text-sm font-semibold disabled:opacity-40" disabled={createCount === 0 || saving} onClick={() => setConfirming(true)}>{contactsSaveLabel}</button>
               <ActionHint id="contactsSync" />
+              {progress ? <p className="text-sm text-neutral-500">{contactsSaveProgress(progress.done, progress.total)}</p> : null}
               {confirming ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm">{contactsSaveConfirm(createCount)}</p>
@@ -75,12 +87,6 @@ export function ContactsPreview() {
             </div>
           ) : null}
           {preview?.note ? <p className="mt-1 text-sm text-neutral-600">{preview.note}</p> : null}
-          {saved ? (
-            <ul className="mt-2 text-sm">
-              {saved.map((row) => <li key={row.notionId}>{row.displayName}: {row.result}. {row.detail}</li>)}
-              {saved.length === 0 ? <li>No new contacts to save.</li> : null}
-            </ul>
-          ) : null}
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {preview === null && !error ? <p className="px-6 py-6 text-base">Loading</p> : null}
@@ -102,7 +108,7 @@ export function ContactsPreview() {
                     <td className="border-b border-black px-3 py-2">{row.phone || "No mobile"}</td>
                     <td className="border-b border-black px-3 py-2">{row.email}</td>
                     <td className="border-b border-black px-3 py-2">{row.business}</td>
-                    <td className="border-b border-black px-3 py-2">{row.outcome}{row.duplicate ? ` ${row.duplicate}` : ""}{row.duplicateWhere ? ` ${row.duplicateWhere}` : ""}</td>
+                    <td className="border-b border-black px-3 py-2">{rowResults[row.notionId] ? contactsRowText(rowResults[row.notionId]) : `${row.outcome}${row.duplicate ? ` ${row.duplicate}` : ""}${row.duplicateWhere ? ` ${row.duplicateWhere}` : ""}`}</td>
                   </tr>
                 ))}
               </tbody>
