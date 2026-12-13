@@ -26,6 +26,7 @@ export const actionHints = {
   quoteUpdate: "用文档金额更新报价。不发邮件",
   quoteMarkSent: "只把报价记为已发，不发邮件",
   quoteImport: "从已存邮件读出报价。确认后才保存，不发送。",
+  deskStatus: "只筛选这一屏的工单。不改状态。",
   quoteEmail: "准备报价邮件，点发送才发出",
   invoiceUpdate: "用文档更新发票 PDF。不发邮件",
   quoteFormal: "生成正式报价文件，还不发送",

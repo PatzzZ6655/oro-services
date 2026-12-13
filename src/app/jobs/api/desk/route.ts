@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
-import { listNoteJobs } from "@/lib/jobs-app/job-notes-store";
+import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 
@@ -17,7 +17,7 @@ async function recentDocs(business: Business, kind: "quote" | "invoice"): Promis
   if (!token) return [];
   const found: DeskDoc[] = [];
   let cursor = "";
-  for (let page = 0; page < 6; page += 1) {
+  for (let page = 0; page < 20; page += 1) {
     const body: Record<string, unknown> = { page_size: 100, sorts: [{ timestamp: "created_time", direction: "descending" }] };
     if (cursor) body.start_cursor = cursor;
     const response = await fetch(`https://api.notion.com/v1/data_sources/${sources[business][kind]}/query`, {
@@ -51,9 +51,14 @@ export async function POST(request: Request) {
   }
   const input = body && typeof body === "object" ? body as { business?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
-  const listed = await listNoteJobs();
-  if (listed.status !== 200) return jobsJson({ ok: false, message: listed.message }, listed.status);
-  const jobs = listed.jobs.filter((job) => job.business === business);
+  const loaded = await listDeskNotionJobs(business);
+  const jobs = loaded.map((job) => ({
+    jobId: job.jobId,
+    business: job.business,
+    address: job.address,
+    title: job.title,
+    status: job.status,
+  }));
   const [quotes, invoices] = await Promise.all([recentDocs(business, "quote"), recentDocs(business, "invoice")]);
   return jobsJson({
     ok: true,
