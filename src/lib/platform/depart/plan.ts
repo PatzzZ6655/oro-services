@@ -17,7 +17,7 @@ export const departRepeatMs = 2 * 60 * 1000;
 
 export type DepartPerson = { name: string; phone: string; role: string; createdAt: string };
 
-export type DepartVisit = { id: string; number: number; departedAt: string; photos: string };
+export type DepartVisit = { id: string; number: number; departedAt: string; photos: string; leftAt?: string };
 
 export function departBrand(business: Business): string {
   return business === "emporo" ? "Emporo Plumbing" : "Emoro Building";
@@ -93,7 +93,8 @@ export function departContacts(people: readonly DepartPerson[]): DepartPerson[] 
   return ordered.filter((person) => person.role === "Owner");
 }
 
-export function departRepeat(departedAt: string, now: Date): boolean {
+export function departRepeat(departedAt: string, now: Date, leftAt = ""): boolean {
+  if (leftAt.trim()) return false;
   const then = Date.parse(departedAt);
   if (!Number.isFinite(then)) return false;
   const age = now.getTime() - then;

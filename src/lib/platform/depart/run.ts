@@ -205,9 +205,10 @@ export async function loadDepartFacts(business: Business, jobId: string, fetchIm
   const latestProps = latestRow?.properties;
   const number = latestProps && typeof latestProps["Visit #"] === "object" ? (latestProps["Visit #"] as { number?: unknown }).number : null;
   const departed = latestProps && typeof latestProps["Departed At"] === "object" ? (latestProps["Departed At"] as { date?: { start?: unknown } }).date?.start : "";
+  const left = latestProps && typeof latestProps["Left At"] === "object" ? (latestProps["Left At"] as { date?: { start?: unknown } }).date?.start : "";
   const photos = latestProps && typeof latestProps.Photos === "object" ? (latestProps.Photos as { url?: unknown }).url : "";
   const latest: DepartVisit | null = typeof number === "number" && typeof latestRow?.id === "string"
-    ? { id: notionId(latestRow.id), number, departedAt: typeof departed === "string" ? departed : "", photos: typeof photos === "string" ? photos : "" }
+    ? { id: notionId(latestRow.id), number, departedAt: typeof departed === "string" ? departed : "", leftAt: typeof left === "string" ? left : "", photos: typeof photos === "string" ? photos : "" }
     : null;
   return {
     title: titleText(properties.Job),
@@ -223,13 +224,14 @@ async function ensure(query: Query): Promise<void> {
   for (const statement of sqlStatements(source)) await query(statement);
 }
 
-export async function claimDeparture(query: Query, jobId: string, visit: number, departedAt: string): Promise<"claimed" | "held"> {
+export async function claimDeparture(query: Query, jobId: string, visit: number, departedAt: string, reopen = false): Promise<"claimed" | "held"> {
+  const guard = reopen ? "TRUE /* reopen */" : "platform.departures.departed_at < now() - interval '2 minutes'";
   const rows = await query<{ job_id: string }>(
     `INSERT INTO platform.departures (job_id, visit_number, departed_at, notion_visit_id, result_text)
      VALUES ($1, $2, $3, '', '')
      ON CONFLICT (job_id) DO UPDATE
        SET visit_number = EXCLUDED.visit_number, departed_at = EXCLUDED.departed_at, notion_visit_id = '', result_text = ''
-       WHERE platform.departures.departed_at < now() - interval '2 minutes'
+       WHERE ${guard}
      RETURNING job_id`,
     [jobId, visit, departedAt],
   );
@@ -273,7 +275,8 @@ export async function runNativeDepart(input: {
   if (!nativeDepartAllowed(input.phones, input.env)) return fail(403, "Native Depart is only for a TEST job, and only when it is switched on.");
   const now = input.now ?? new Date();
   const stamp = melbourneDepartStamp(now);
-  if (input.facts.latest && departRepeat(input.facts.latest.departedAt, now)) {
+  const closed = Boolean(input.facts.latest?.leftAt?.trim());
+  if (input.facts.latest && departRepeat(input.facts.latest.departedAt, now, input.facts.latest.leftAt)) {
     return {
       status: 200,
       body: departResult({
@@ -292,7 +295,7 @@ export async function runNativeDepart(input: {
   if (departAsksKind(visit, input.facts.status) && !kind) {
     return { status: 409, body: { ok: false, error: "need_depart_kind", message: "Choose repair or inspect and quote." } };
   }
-  const claim = await claimDeparture(input.query, notionId(input.jobId), visit, stamp);
+  const claim = await claimDeparture(input.query, notionId(input.jobId), visit, stamp, closed);
   if (claim === "held") {
     const stored = await readDeparture(input.query, notionId(input.jobId));
     if (stored) return { status: 200, body: stored };

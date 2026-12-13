@@ -10,7 +10,7 @@ import { realSwitchOn } from "@/lib/platform/real-switch";
 import { calendarSyncRealJobs, isTestJob, nativeScheduleEmail } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
-import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, type VisitFor } from "@/lib/job-status/visit-for";
+import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, scopedVisitId, type VisitFor } from "@/lib/job-status/visit-for";
 import { planNativeScheduleEmail, scheduleKey } from "@/lib/platform/schedule/native-mail";
 
 export type BookingWrite = {
@@ -333,7 +333,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   let visits: StoredVisit[] = loadedVisits.visits;
   if (visits.length === 0 && existing[0]?.scheduled_at) {
     const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(existing[0].scheduled_at);
-    if (match) visits = [{ id: "visit-1", date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "", audience: "tenant", neighbourEmail: "", mentionTenant: false }];
+    if (match) visits = [{ id: scopedVisitId(jobId, "visit-1"), date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "", audience: "tenant", neighbourEmail: "", mentionTenant: false }];
   }
   const introduced = (await rows<{ action: string }>(
     input.query,
@@ -354,12 +354,12 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const target = input.visitId ? visits.find((visit) => visit.id === input.visitId) ?? visits[0] : visits[0];
   let next: StoredVisit[] = visits;
   if (input.action === "book" || input.action === "change") {
-    const current = target ?? { id: "visit-1", date: "", time: "", eventId: existing[0]?.google_calendar_event_id ?? "", audience: "tenant" as const, neighbourEmail: "", mentionTenant: false };
-    const updated = { ...current, id: current.id || "visit-1", date: input.date, time: input.time || "", ...chosen };
+    const current = target ?? { id: scopedVisitId(jobId, "visit-1"), date: "", time: "", eventId: existing[0]?.google_calendar_event_id ?? "", audience: "tenant" as const, neighbourEmail: "", mentionTenant: false };
+    const updated = { ...current, id: scopedVisitId(jobId, current.id || "visit-1"), date: input.date, time: input.time || "", ...chosen };
     next = visits.length === 0 ? [updated] : visits.map((visit) => visit.id === updated.id ? updated : visit);
     if (!next.some((visit) => visit.id === updated.id)) next = [updated, ...visits];
   } else if (input.action === "add") {
-    next = [...visits, { id: `visit-${visits.length + 1}-${crypto.randomUUID().slice(0, 8)}`, date: input.date, time: input.time || "", eventId: "", ...chosen }];
+    next = [...visits, { id: scopedVisitId(jobId, `visit-${visits.length + 1}-${crypto.randomUUID().slice(0, 8)}`), date: input.date, time: input.time || "", eventId: "", ...chosen }];
   } else {
     const remove = target ?? visits[0];
     next = remove ? visits.filter((visit) => visit.id !== remove.id) : [];

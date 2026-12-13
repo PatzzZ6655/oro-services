@@ -24,6 +24,14 @@ export type StoredVisitRow = {
   mentionTenant: boolean;
 };
 
+/** Visit ids are a global key. A bare visit-1 belongs to one job only, so every row keeps the job id. */
+export function scopedVisitId(jobId: string, id: string): string {
+  const job = jobId.trim();
+  const value = id.trim() || "visit-1";
+  if (!job || value.startsWith(`${job}-`)) return value;
+  return `${job}-${value}`;
+}
+
 const plainVisitSelect = `SELECT id, visit_date, visit_time, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`;
 const visitSelect = `SELECT id, visit_date, visit_time, event_id, audience, neighbour_email, mention_tenant FROM platform.job_visits WHERE job_id = $1 ORDER BY position`;
 const plainVisitInsert = `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, $3, $4, $5, '', $6)`;
@@ -92,7 +100,7 @@ export async function loadStoredVisits(query: Query, jobId: string): Promise<{ v
 async function writePlainVisits(query: Query, jobId: string, visits: readonly StoredVisitRow[]): Promise<void> {
   for (let index = 0; index < visits.length; index += 1) {
     const visit = visits[index]!;
-    await query(plainVisitInsert, [visit.id || `visit-${index + 1}`, jobId, index + 1, visit.date, visit.time, visit.eventId]);
+    await query(plainVisitInsert, [scopedVisitId(jobId, visit.id || `visit-${index + 1}`), jobId, index + 1, visit.date, visit.time, visit.eventId]);
   }
 }
 
@@ -106,7 +114,7 @@ export async function replaceStoredVisits(query: Query, jobId: string, visits: r
   try {
     for (let index = 0; index < visits.length; index += 1) {
       const visit = visits[index]!;
-      await query(visitInsert, [visit.id || `visit-${index + 1}`, jobId, index + 1, visit.date, visit.time, visit.eventId, visit.audience, visit.neighbourEmail, visit.mentionTenant]);
+      await query(visitInsert, [scopedVisitId(jobId, visit.id || `visit-${index + 1}`), jobId, index + 1, visit.date, visit.time, visit.eventId, visit.audience, visit.neighbourEmail, visit.mentionTenant]);
     }
   } catch {
     await query(`DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]).catch(() => []);

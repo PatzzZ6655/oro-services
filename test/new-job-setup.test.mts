@@ -6,6 +6,7 @@ import { setupFromForm, setupReady, startingStatus } from "@/lib/jobs-app/new-jo
 import { chooseTenantMatch, platformCopyFailure, readNativeNewJob, sameSpokenPerson } from "@/lib/platform/native-job/plan";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { contactSaveLine } from "@/lib/jobs-app/job-record";
+import { scopedVisitId } from "@/lib/job-status/visit-for";
 import { introGreeting } from "@/lib/jobs-app/intro-email";
 
 function form(fields: Record<string, string>): FormData {
@@ -73,6 +74,9 @@ test("a second tenant with the same phone and a different name is not the same c
   assert.equal(contactSaveLine(""), "");
   assert.equal(contactSaveLine("pending"), "saving contact");
   assert.equal(contactSaveLine("saved"), "Saved in Google");
+  assert.equal(scopedVisitId("job-a", "visit-1"), "job-a-visit-1");
+  assert.equal(scopedVisitId("job-b", "visit-1"), "job-b-visit-1");
+  assert.notEqual(scopedVisitId("job-a", "visit-1"), scopedVisitId("job-b", "visit-1"));
 });
 
 test("vacant shows a keys chip and a neighbour shows a neighbour chip", () => {
