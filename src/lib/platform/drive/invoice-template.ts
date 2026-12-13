@@ -2,9 +2,10 @@ import type { InvoiceTask } from "@/lib/jobs-app/invoice";
 import type { Query } from "@/lib/jobs/queries";
 import { billingShadowEnabled } from "@/lib/platform/billing/gate";
 import { refreshInvoiceRecord } from "@/lib/platform/billing/invoice-doc";
-import { reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
+import { quoteAcceptance, reusableShadowInvoiceNumber } from "@/lib/platform/billing/quote-store";
 import {
   amountSuggestion,
+  depositProjectExFromText,
   draftInvoiceFolder,
   generalInvoiceFileName,
   invoiceFillRequests,
@@ -15,11 +16,16 @@ import {
   invoiceModuleDeletes,
   invoiceModulesOff,
   melbourneIssueDate,
+  quotedExGst,
+  stageScheduleFromEx,
   withoutMoney,
   type InvoiceDocEdit,
   type InvoiceModules,
+  type StageSchedule,
   type TextReplace,
 } from "@/lib/platform/billing/invoice-copy";
+import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
+import { findJobQuotes, googleDocPlainText } from "@/lib/jobs-app/quote-doc";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
 
 /** Copies one template into Draft. The original file is not updated. */
@@ -66,6 +72,54 @@ async function invoiceDocBatch(token: string, docId: string, requests: readonly 
   if (!response.ok) throw new Error("The invoice copy could not be updated.");
 }
 
+function invoicePaid(status: string, paidAt: string): boolean {
+  return Boolean(paidAt.trim()) || /^Paid\b/i.test(status);
+}
+
+/** Quote total first, then the deposit Doc's project total. Missing data stays blank. */
+export async function loadStageSchedule(input: {
+  business: BillingBusiness;
+  jobId: string;
+  kind: string;
+  quoteEx?: string;
+  driveToken?: string | null;
+  notionToken?: string;
+  invoices?: readonly { type: string; paidAt?: string }[];
+  query?: Query | null;
+  fetchImpl: typeof fetch;
+}): Promise<StageSchedule | null> {
+  if (input.kind !== "stage1" && input.kind !== "stage2") return null;
+  let project = quotedExGst(input.quoteEx ?? "");
+  if (!project && input.query) {
+    const acceptance = await quoteAcceptance(input.query, input.jobId).catch(() => null);
+    project = quotedExGst(acceptance?.quote?.amount ?? "");
+  }
+  const notionToken = input.notionToken?.trim() ?? "";
+  const pages = notionToken
+    ? await listNotionInvoicesForJob({ business: input.business, jobId: input.jobId, type: input.kind, token: notionToken, fetchImpl: input.fetchImpl }).catch(() => [])
+    : [];
+  if (!project) {
+    const quotes = await findJobQuotes(input.business, input.jobId, input.fetchImpl).catch(() => []);
+    project = quotes.map((quote) => quotedExGst(quote.quotedEx ?? "")).find(Boolean) ?? "";
+  }
+  const driveToken = input.driveToken?.trim() ?? "";
+  if (!project && driveToken) {
+    const deposit = pages.find((page) => page.invoiceType === "deposit" && page.docId);
+    if (deposit) {
+      const response = await input.fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(deposit.docId)}`, {
+        headers: { authorization: `Bearer ${driveToken}` },
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => null);
+      if (response?.ok) project = depositProjectExFromText(googleDocPlainText(await response.json()));
+    }
+  }
+  const rows = input.invoices ?? [];
+  return stageScheduleFromEx(project, input.kind, {
+    deposit: pages.some((page) => page.invoiceType === "deposit" && invoicePaid(page.status, "")) || rows.some((row) => row.type === "deposit" && invoicePaid("", row.paidAt ?? "")),
+    stage1: pages.some((page) => page.invoiceType === "stage1" && invoicePaid(page.status, "")) || rows.some((row) => row.type === "stage1" && invoicePaid("", row.paidAt ?? "")),
+  });
+}
+
 /** Deletes unticked modules, then fills the copy. The template file is not updated. */
 export async function writeInvoiceCopy(input: { token: string; docId: string; requests: readonly TextReplace[]; deletes: readonly InvoiceDocEdit[]; fetchImpl: typeof fetch }): Promise<void> {
   await invoiceDocBatch(input.token, input.docId, input.deletes, input.fetchImpl);
@@ -88,6 +142,7 @@ export async function createTestGeneralInvoice(input: {
   modules?: InvoiceModules;
   scopeArea?: string;
   amountEx: string;
+  stage?: StageSchedule | null;
   token: string | null;
   query: Query | null;
   branchId: string;
@@ -176,6 +231,7 @@ export async function createTestGeneralInvoice(input: {
     kind: input.type,
     business: input.business,
     scopeArea: input.scopeArea ?? "",
+    stage: input.stage ?? null,
   });
   let written = true;
   if (!kept) {
@@ -217,6 +273,9 @@ export async function createTestGeneralInvoice(input: {
     }
   }
   const suggestionNote = suggestion ? ` Quoted ${suggestion} is a suggestion only.` : "";
+  const staged = input.type === "stage1" || input.type === "stage2";
+  const filled = Boolean(input.stage);
+  const amountNote = staged ? (filled ? " The payment schedule was filled." : " The payment schedule was left blank.") : " Amounts are left blank.";
   return {
     status: 200,
     body: {
@@ -230,11 +289,12 @@ export async function createTestGeneralInvoice(input: {
       templateCheck: "",
       isTest: !liveNumber,
       amountSuggestion: suggestion,
+      stageFilled: filled,
       message: written
         ? kept
           ? `The ${label} document is already saved. A new copy was not made.`
-          : `Copied the ${label} template into Draft as ${name}. Amounts are left blank.${suggestionNote}`
-        : `Copied the ${label} template into Draft as ${name}. The wording was not written. Amounts are left blank.${suggestionNote}`,
+          : `Copied the ${label} template into Draft as ${name}.${amountNote}${suggestionNote}`
+        : `Copied the ${label} template into Draft as ${name}. The wording was not written.${amountNote}${suggestionNote}`,
     },
   };
 }

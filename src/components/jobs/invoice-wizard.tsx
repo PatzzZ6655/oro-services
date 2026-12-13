@@ -68,6 +68,7 @@ type ContextBody = {
   photoOptions?: string[];
   priorInvoices?: string[];
   numberHint?: string;
+  stageAmountsReady?: boolean;
 };
 
 type DraftBody = {
@@ -101,6 +102,7 @@ type CreatedBody = {
   isTest: boolean;
   message: string;
   amountSuggestion?: string;
+  stageFilled?: boolean;
 };
 
 type Saved = {
@@ -143,6 +145,7 @@ type Saved = {
   amountSuggestion: string;
   modules: InvoiceModules;
   priorInvoices: string[];
+  stageAmountsReady: boolean;
 };
 
 function blank(jobId: string, clientName: string, address: string): Saved {
@@ -186,6 +189,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     amountSuggestion: "",
     modules: { ...invoiceModulesOff },
     priorInvoices: [],
+    stageAmountsReady: true,
   };
 }
 
@@ -343,6 +347,7 @@ export function InvoiceWizard({
         dictation: form.dictation || carried,
         photoOptions: form.photoOptions.length > 0 ? form.photoOptions : options,
         priorInvoices: context.priorInvoices ?? [],
+        stageAmountsReady: context.stageAmountsReady !== false,
       });
     } catch (reason) {
       fail(reason);
@@ -483,6 +488,7 @@ export function InvoiceWizard({
           isTest: created.isTest,
           invoiceNumber: created.invoiceNumber || form.invoiceNumber,
           amountSuggestion: created.amountSuggestion || form.amountSuggestion,
+          stageAmountsReady: created.stageFilled === false ? false : form.stageAmountsReady,
         });
         return;
       }
@@ -805,6 +811,7 @@ export function InvoiceWizard({
             <div className="flex flex-col gap-2">
               <p className="text-base font-semibold">Keep in the Doc</p>
               <p className="text-base">{invoiceKeptNote(form.invoiceType)}</p>
+              {(form.invoiceType === "stage1" || form.invoiceType === "stage2") && !form.stageAmountsReady ? <ActionHint id="stageAmounts" /> : null}
               {optionalModulesFor(form.invoiceType).map((key) => {
                 const label = key === "materials" ? "Materials row" : key === "callout" ? "Call-out Fee row" : key === "variation" ? "Other / Variation row" : key === "deduction" ? "Call-out deduction row" : key === "qa" ? "QA box" : key === "notesTerms" ? "NOTES terms" : key === "investigative" ? "Investigative Repairs" : "Custom note";
                 return (
@@ -834,6 +841,7 @@ export function InvoiceWizard({
           {form.isTest ? <p className="text-base">Test document.</p> : null}
           {form.templateCheck ? <p className="text-base">{form.templateCheck}</p> : null}
           {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
+          {(form.invoiceType === "stage1" || form.invoiceType === "stage2") && !form.stageAmountsReady ? <ActionHint id="stageAmounts" /> : null}
           {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose a type and Create. That copies the template.</p> : null}
           {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
           {form.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
