@@ -11,7 +11,7 @@ import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billin
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
-import type { DeskDoc, DeskRow } from "@/lib/jobs-app/desk-list";
+import { deskMainChoices, deskRowsForMain, type DeskDoc, type DeskRow } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -23,6 +23,8 @@ export function DeskList() {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
+  const [main, setMain] = useState("all");
+  const shown = deskRowsForMain(rows ?? [], main);
   const lock = useRef({ held: false });
 
   useEffect(() => {
@@ -95,17 +97,28 @@ export function DeskList() {
           </div>
           <div className="flex gap-2" role="group" aria-label="Business">
             {(["emoro", "emporo"] as const).map((company) => (
-              <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
           </div>
         </header>
+        <div className="flex flex-col gap-1 border-b border-black px-6 py-3">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
+            {deskMainChoices(rows ?? []).map((choice) => (
+              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "bg-black text-white" : "bg-white"}`}>
+                {choice.label}
+              </button>
+            ))}
+          </div>
+          <ActionHint id="deskStatus" />
+        </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
         {rows === null ? <p className="px-6 py-6 text-base">Loading</p> : null}
         {rows && rows.length === 0 ? <p className="px-6 py-6 text-base">No jobs for this business.</p> : null}
-        {rows && rows.length > 0 ? (
+        {rows && rows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
+        {shown.length > 0 ? (
           <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full border-separate border-spacing-0 text-left text-sm">
               <thead>
@@ -118,7 +131,7 @@ export function DeskList() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {shown.map((row) => (
                   <Fragment key={row.jobId}>
                     <tr className="align-top">
                       <td className="border-b border-black px-4 py-3">{row.test ? <span className="mr-2 rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}{row.address || row.title}</td>

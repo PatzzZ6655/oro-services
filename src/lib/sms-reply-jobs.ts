@@ -472,6 +472,49 @@ async function queryBrandJobs(business: Business, token: string, call: FetchLike
   return jobs;
 }
 
+/** Every job for the desktop list, newest first. No status filter. */
+export function deskJobsQuery(business: Business): { url: string; body: string } {
+  const source = jobDatabases[business];
+  return {
+    url: dataSourceQuery(source.dataSource),
+    body: JSON.stringify({
+      page_size: 100,
+      sorts: [{ timestamp: "created_time", direction: "descending" }],
+    }),
+  };
+}
+
+async function pageJobs(business: Business, first: { url: string; body: string }, pages: number, fetchImpl?: FetchLike): Promise<SmsOpenJob[]> {
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!token) return [];
+  const call = fetchImpl ?? globalThis.fetch;
+  let cursor = "";
+  const jobs: SmsOpenJob[] = [];
+  for (let page = 0; page < pages; page += 1) {
+    const body = cursor ? JSON.stringify({ ...JSON.parse(first.body), start_cursor: cursor }) : first.body;
+    const response = await call(first.url, {
+      method: "POST",
+      headers: notionHeaders(token),
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    if (!response?.ok) break;
+    const payload = (await response.json().catch(() => null)) as unknown;
+    jobs.push(...jobsFromNotion(payload, business));
+    const row = payload && typeof payload === "object" ? (payload as { has_more?: unknown; next_cursor?: unknown }) : {};
+    const next = typeof row.next_cursor === "string" ? row.next_cursor : "";
+    if (row.has_more !== true || !next) break;
+    cursor = next;
+  }
+  return jobs;
+}
+
+/** Desktop list: all statuses, newest first. Twenty pages is 2,000 jobs. */
+export async function listDeskNotionJobs(business: Business, fetchImpl?: FetchLike): Promise<SmsOpenJob[]> {
+  return pageJobs(business, deskJobsQuery(business), 20, fetchImpl);
+}
+
 /** TEST-titled jobs for the desktop list. The day-to-day status filter is not applied. */
 export async function listTestNotionJobs(business: Business, fetchImpl?: FetchLike): Promise<SmsOpenJob[]> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";

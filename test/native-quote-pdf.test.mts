@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { deskInvoiceFromPage, deskQuoteFromPage, isDeskTestJob, joinDeskRows, mergeDeskJobs } from "@/lib/jobs-app/desk-list";
+import { deskInvoiceFromPage, deskMainChoices, deskQuoteFromPage, deskRowsForMain, isDeskTestJob, joinDeskRows, mergeDeskJobs } from "@/lib/jobs-app/desk-list";
 import { actionHint } from "@/lib/job-action-hints";
 import { nativeQuotePdfEnabled, planQuotePdfReplace, quotePdfLinkProperties } from "@/lib/platform/billing/native-quote-pdf";
 
@@ -87,8 +87,13 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
   assert.equal(merged.length, 2);
   assert.equal(merged[1]?.status, "Invoicing (Stage 2)");
   const route = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
-  assert.equal(route.includes("listTestNotionJobs"), true);
-  assert.equal(route.includes('relation: { contains:'), true);
+  assert.equal(route.includes("listDeskNotionJobs"), true);
+  assert.equal(route.includes("listNoteJobs"), false);
+  assert.equal(route.includes("page < 20"), true);
+  const choices = deskMainChoices([{ main: "invoicing" }, { main: "quoting" }]).map((choice) => choice.id);
+  assert.deepEqual(choices, ["all", "quoting", "invoicing"]);
+  assert.equal(deskRowsForMain([{ main: "invoicing" }, { main: "quoting" }], "all").length, 2);
+  assert.equal(deskRowsForMain([{ main: "invoicing" }, { main: "quoting" }], "invoicing").length, 1);
   const quote = deskQuoteFromPage({ id: "page", properties: { Job: { relation: [{ id: "job-1" }] }, "Quote ID": { title: [{ plain_text: "TEST_Q_S019" }] }, "Google Doc ID": { rich_text: [{ plain_text: "doc-q" }] }, "URL (Quote)": { url: "https://drive.google.com/file/d/pdf/view" }, Status: { select: { name: "Draft" } } } });
   assert.equal(quote?.docId, "doc-q");
   assert.equal(quote?.pdfUrl, "https://drive.google.com/file/d/pdf/view");

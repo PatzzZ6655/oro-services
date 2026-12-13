@@ -1,4 +1,25 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { mainStatusLabels, mapStatus, type MainStatus } from "@/lib/job-status/map";
+
+export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
+
+export function deskMainOf(status: string): MainStatus | "" {
+  return mapStatus(status)?.main ?? "";
+}
+
+/** All, or one Main status. An unknown status stays in All. */
+export function deskRowsForMain<T extends { main: string }>(rows: readonly T[], main: string): T[] {
+  if (!main || main === "all") return [...rows];
+  return rows.filter((row) => row.main === main);
+}
+
+export function deskMainChoices(rows: readonly { main: string }[]): { id: "all" | MainStatus; label: string }[] {
+  const present = new Set(rows.map((row) => row.main));
+  return [
+    { id: "all", label: "All" },
+    ...deskMainOrder.filter((id) => present.has(id)).map((id) => ({ id, label: mainStatusLabels[id] })),
+  ];
+}
 
 export type DeskDoc = {
   pageId: string;
@@ -18,6 +39,7 @@ export type DeskJob = {
 
 export type DeskRow = DeskJob & {
   test: boolean;
+  main: MainStatus | "";
   quote: DeskDoc | null;
   invoices: DeskDoc[];
 };
@@ -52,6 +74,7 @@ export function joinDeskRows(
   return jobs.map((job) => ({
     ...job,
     test: isDeskTestJob(job.title, job.address),
+    main: deskMainOf(job.status),
     quote: quotes.find((quote) => sameId(quote.jobId, job.jobId)) ?? null,
     invoices: invoices.filter((invoice) => sameId(invoice.jobId, job.jobId)),
   }));
