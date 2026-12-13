@@ -48,8 +48,11 @@ export function contactCardName(name: string, address: string, role: ContactRole
   return `${person} · ${place} · ${roleLabel(role)}`;
 }
 
+/** The spoken first name. A leading TEST is a test marker, not the person's name. */
 export function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0] ?? "";
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const body = words[0]?.toLocaleLowerCase() === "test" ? words.slice(1) : words;
+  return body[0] ?? "";
 }
 
 export type NeighbourProgress = "none" | "N1 sent" | "Followed up" | "Booked";

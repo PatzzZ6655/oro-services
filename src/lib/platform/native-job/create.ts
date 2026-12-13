@@ -15,11 +15,13 @@ import { saveJobLink } from "@/lib/platform/jobs/job-link";
 import { recordStepSkip } from "@/lib/platform/jobs/step-marks";
 import { replaceJobContacts, upsertContact, upsertJob, upsertProperty } from "@/lib/platform/store";
 import {
+  chooseTenantMatch,
   customerTitle,
   jobDescriptionText,
   makeJobTitle,
   nativeNewJobAllowed,
   phoneLookupValues,
+  platformCopyFailure,
   readNativeNewJob,
   shouldCreateCustomer,
   tenantSelectName,
@@ -246,7 +248,7 @@ export async function createNativeJob(
     const filter = tenantFilter(tenant);
     const found = filter ? await querySource(platformSources[business].contacts, filter, fetchImpl, secret) : [];
     if (found === null) return fail(502, "The tenant could not be checked. The job was not created.");
-    let page: NotionPage | null = found[0] ?? null;
+    let page: NotionPage | null = chooseTenantMatch(found, tenant.name);
     let created = false;
     if (!page) {
       const properties: Record<string, unknown> = {
@@ -264,6 +266,7 @@ export async function createNativeJob(
       page = { ...page, email: tenant.email };
     }
     if (!page) return fail(502, "The tenant could not be saved. The job was not created.");
+    if (contacts.some((row) => row.page.id === page.id)) continue;
     contacts.push({ page, tenant, created });
   }
 
@@ -280,8 +283,7 @@ export async function createNativeJob(
   const title = makeJobTitle(input.tenants[0]?.name ?? "", input.address, input.description);
   const properties: Record<string, unknown> = {
     Job: textProp(title),
-    // Created as New Work Order so Notion and Make still see that status, then moved.
-    Status: { select: { name: "New Work Order" } },
+    Status: { select: { name: startingStatus(input.setup) } },
     [propertyRelation[business]]: { relation: [{ id: property.id }] },
     Contacts: { relation: contacts.map((row) => ({ id: row.page.id })) },
   };
@@ -370,8 +372,10 @@ export async function createNativeJob(
     }).catch(() => undefined);
     if (input.setup.parentJobId && !input.setup.sendIntro) await recordStepSkip({ business, jobId: job.id, step: "intro" }).catch(() => undefined);
     if (input.setup.parentJobId && !input.setup.sendFirstSms) await recordStepSkip({ business, jobId: job.id, step: "sms" }).catch(() => undefined);
-  } catch {
-    return fail(502, "The job was written to Notion, but the platform copy did not save. It was not sent to Make.");
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : "";
+    console.error("platform job copy failed", code || "error");
+    return fail(502, platformCopyFailure);
   }
 
   const first = input.tenants[0];

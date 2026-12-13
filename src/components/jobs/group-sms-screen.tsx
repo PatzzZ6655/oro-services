@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
-import { contactSaved, type JobRecord } from "@/lib/jobs-app/job-record";
+import { contactSaveLine, contactSaved, type JobRecord } from "@/lib/jobs-app/job-record";
 import { primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { fieldsFor, jobSmsBodyLimit, neighbourBooked, neighbourDateChange, neighbourDone, neighbourFollowUp, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro } from "@/lib/jobs-app/group-messages";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
@@ -96,7 +96,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
         return (
           <section key={section.role} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
             <h2 className="text-lg font-semibold">{section.title}</h2>
-            {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone || "no mobile"} · {contactSaved(person.googleStatus) ? "saved" : "saving contact"}</p>)}
+            {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone || "no mobile"}{contactSaveLine(person.googleStatus) ? ` · ${contactSaveLine(person.googleStatus)}` : ""}</p>)}
             {section.role === "other" ? <textarea value={otherText} onChange={(event) => setOtherText(event.target.value)} rows={3} className={`${fieldClass} py-3`} /> : null}
             {choices.map((choice) => (
               <div key={choice.id} className="flex flex-wrap items-center gap-2">

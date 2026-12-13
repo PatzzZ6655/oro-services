@@ -1,4 +1,4 @@
-import { notionSelectName } from "@/lib/jobs-app/contact-groups";
+import { firstName, notionSelectName } from "@/lib/jobs-app/contact-groups";
 import { setupFromForm, setupReady, type NewJobSetup } from "@/lib/jobs-app/new-job-setup";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { readNewJobText, readTenantsField, tenantHasDetail, type JobTenant } from "@/lib/jobs-app/new-job-text";
@@ -152,6 +152,23 @@ export function readNativeNewJob(form: FormData): { ok: true; input: NativeNewJo
 export function tenantSelectName(): string {
   return notionSelectName("tenant");
 }
+
+/** Two rows are the same person when the spoken first name matches. A blank name stays on the phone match. */
+export function sameSpokenPerson(left: string, right: string): boolean {
+  const a = firstName(left).toLocaleLowerCase();
+  const b = firstName(right).toLocaleLowerCase();
+  if (!a || !b) return true;
+  return a === b;
+}
+
+/** Reuse a contact only when the phone match is the same person. A different name gets a new page. */
+export function chooseTenantMatch<T extends { title: string }>(found: readonly T[], name: string): T | null {
+  if (found.length === 0) return null;
+  if (!name.trim()) return found[0] ?? null;
+  return found.find((page) => sameSpokenPerson(page.title, name)) ?? null;
+}
+
+export const platformCopyFailure = "The job was written to Notion, but the platform copy did not save. Nothing was sent.";
 
 /** A typed agency with no PM name, email, or chosen client does not create a customer. The form already says that. */
 export function shouldCreateCustomer(input: Pick<NativeNewJobInput, "pmName" | "pmEmail" | "customerId">): boolean {

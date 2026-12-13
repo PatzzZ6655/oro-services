@@ -1,4 +1,5 @@
 import { emailSignatureHtml, mailCompany, stripTextSignature } from "@/lib/email-signature";
+import { firstName } from "@/lib/jobs-app/contact-groups";
 import { jobDetailsBlock, type JobDetails } from "@/lib/jobs-app/job-details";
 import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
@@ -25,7 +26,7 @@ export function introAgencyBit(pmAgency: string): string {
 }
 
 export function introFirstName(name: string): string {
-  return name.trim().split(/\s+/)[0] ?? "";
+  return firstName(name);
 }
 
 /** One tenant: Hi First,. Two: Hi First and First,. Three or more: Dear Tenants,. */
