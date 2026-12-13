@@ -90,6 +90,30 @@ function personPhones(person: { phoneNumbers?: { value?: unknown; canonicalForm?
   return phones;
 }
 
+export type PeopleSearchRead = { readable: boolean; phones: string[]; emails: string[] };
+
+/** Read-only search. A 401 or 403 means this token cannot read contacts. Nothing is written. */
+export async function searchContactsRead(refreshToken: string, query: string, fetchImpl: FetchLike = fetch): Promise<PeopleSearchRead> {
+  const needle = query.trim();
+  if (!needle) return { readable: true, phones: [], emails: [] };
+  const token = await accessToken(refreshToken, fetchImpl);
+  const url = `https://people.googleapis.com/v1/people:searchContacts?query=${encodeURIComponent(needle)}&readMask=names,phoneNumbers,emailAddresses&pageSize=5`;
+  const response = await peopleGet(url, token, fetchImpl);
+  if (response.status === 401 || response.status === 403) return { readable: false, phones: [], emails: [] };
+  if (response.status === 400) return { readable: true, phones: [], emails: [] };
+  if (!response.ok) throw new Error("Google Contacts could not be read.");
+  const json = (await response.json()) as { results?: { person?: { phoneNumbers?: { value?: unknown; canonicalForm?: unknown }[]; emailAddresses?: { value?: unknown }[] } }[] };
+  const phones: string[] = [];
+  const emails: string[] = [];
+  for (const result of json.results ?? []) {
+    phones.push(...personPhones(result.person ?? {}));
+    for (const email of result.person?.emailAddresses ?? []) {
+      if (typeof email.value === "string" && email.value.includes("@")) emails.push(email.value.trim());
+    }
+  }
+  return { readable: true, phones, emails };
+}
+
 /** Read-only phone search. Names of matches are returned. Phone numbers are not. */
 export async function findGoogleContactByPhone(refreshToken: string, phone: string, fetchImpl: FetchLike = fetch): Promise<PhoneFind> {
   const needle = normalizePhone(phone);

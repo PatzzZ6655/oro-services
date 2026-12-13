@@ -93,6 +93,7 @@ export function DeskList() {
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
             <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
+            <Link href="/jobs/contacts" className="text-sm font-semibold underline">Contact preview</Link>
             <h1 className="text-2xl font-semibold">Quotes and invoices</h1>
           </div>
           <div className="flex gap-2" role="group" aria-label="Business">
