@@ -85,6 +85,10 @@ test("the stored Depart sentences are unchanged", () => {
   assert.equal(laterRepair, again);
   assert.equal(laterQuote, quoting);
   assert.equal(departNextStatus(1, "Aftercare (Scheduled)"), null);
+  assert.equal(departNextStatus(1, "Complete", "repair"), null);
+  assert.equal(departNextStatus(2, "Invoicing (final)", "repair"), null);
+  assert.equal(departAsksKind(1, "Complete"), false);
+  assert.equal(departAsksKind(2, "Invoicing (final)"), false);
   assert.equal(departNextStatus(1, "In Progress (Scheduled)"), null);
   assert.equal(departNextStatus(1, "Quote (Approved)"), null);
   assert.equal(departNextStatus(1, "Quote (Approved)", "quote"), "Quoting");

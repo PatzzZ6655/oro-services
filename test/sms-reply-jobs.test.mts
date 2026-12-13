@@ -7,6 +7,7 @@ import { readGeminiShot } from "@/lib/sms-reply";
 import { smsTestComposeHref } from "@/lib/sms-reply-client";
 import { isSmsTestJob, smsIncludeTestJobs, smsJobStage } from "@/lib/sms-job-statuses";
 import {
+  findDepartJob,
   formatNotionError,
   jobsFromNotion,
   jobsQuery,
@@ -135,6 +136,9 @@ test("an address match keeps the active job and drops the finished one at the sa
   const linked = { ...invoicing, jobId: "43591037-f9ca-8173-9b02-f888c9b84426", status: "Invoicing (final)", title: "TEST 100", address: "TEST 100 Street" };
   assert.equal(withLinkedDepartJob([], linked)[0]?.jobId, linked.jobId);
   assert.equal(withLinkedDepartJob([linked], linked).length, 1);
+  assert.equal(findDepartJob([linked], "43591037f9ca81739b02f888c9b84426", "emoro")?.status, "Invoicing (final)");
+  assert.equal(findDepartJob([{ ...linked, jobId: "43591037f9ca81739b02f888c9b84426", status: "Complete" }], "43591037-f9ca-8173-9b02-f888c9b84426", "")?.status, "Complete");
+  assert.equal(findDepartJob([linked], "43591037f9ca81739b02f888c9b84426", "emporo"), null);
   assert.match(jobsQuery("emoro", true).body, /Invoicing \(final\)/);
   assert.equal(jobsQuery("emoro").body.includes("Invoicing (final)"), false);
   assert.equal(smsIncludeTestJobs({ VERCEL_ENV: "production" }), false);
