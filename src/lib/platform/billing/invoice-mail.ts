@@ -21,6 +21,17 @@ export function invoiceFirstName(name: string): string {
   return word || "Customer";
 }
 
+const invoicePlaceholderNames = new Set(["unknown", "unknow", "unknown pm", "vacant", "n/a"]);
+
+/** A missing or placeholder property manager is greeted as the team. A real name stays the first word. */
+export function invoiceGreetingName(name: string): string {
+  const trimmed = name.trim().replace(/\s+/g, " ");
+  if (!trimmed || invoicePlaceholderNames.has(trimmed.toLowerCase())) return "Team";
+  const first = invoiceFirstName(trimmed);
+  if (invoicePlaceholderNames.has(first.toLowerCase())) return "Team";
+  return first;
+}
+
 export function invoiceMailDate(iso: string, now = new Date()): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
   if (match) return `${match[3]}/${match[2]}/${match[1]}`;
@@ -99,7 +110,7 @@ export function buildInvoiceEmail(input: {
   ticks: InvoiceMailTicks;
   type?: string;
 }): { subject: string; text: string; to: string } {
-  const name = invoiceFirstName(input.greetingName);
+  const name = invoiceGreetingName(input.greetingName);
   const type = input.type || "general";
   const subject = invoiceMailSubject({ address: input.address, date: input.date, company: companySignOff(input.company), type });
   const optional = (input.variant === "non-complete"
