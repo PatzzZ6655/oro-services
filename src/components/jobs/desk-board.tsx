@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Key, X } from "lucide-react";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { copyJobLabel, deskBookLabel, deskChangeTimeLabel } from "@/lib/job-action-hints";
@@ -175,7 +175,7 @@ function DeskPanelHead({
   );
 }
 
-function DeskSummary({ row, today }: { row: DeskRow; today: string }) {
+function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; today: string; showInvoiceStatus?: boolean }) {
   const mapped = row.main ? mainStatusLabels[row.main] : "";
   const status = mapped ? `${mapped} · ${row.status}` : row.status;
   const phone = row.tenantPhone ? formatPhone(row.tenantPhone) : "";
@@ -223,7 +223,7 @@ function DeskSummary({ row, today }: { row: DeskRow; today: string }) {
       </Section>
       <Section title="Invoices">
         {row.invoices.length > 0 ? row.invoices.map((invoice) => (
-          <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
+          <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), showInvoiceStatus ? (invoice.docStatus ?? "").trim() : "", invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
         )) : <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>}
       </Section>
     </>
@@ -302,6 +302,84 @@ function Schedule({ scheduled, today }: { scheduled: string; today: string }) {
       {todayJob ? <span className="mb-0.5 block text-xs font-semibold text-brand-navy">Today</span> : null}
       <span className="text-slate-800">{label}</span>
     </span>
+  );
+}
+
+export function PhoneBoard({ rows, today }: { rows: readonly DeskRow[]; today: string }) {
+  const [openId, setOpenId] = useState("");
+  const open = rows.find((row) => row.jobId === openId) ?? null;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenId("");
+    };
+    window.addEventListener("keydown", onKey);
+    closeRef.current?.focus();
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  if (rows.length === 0) return null;
+  return (
+    <>
+      <ul className="flex flex-col gap-3 px-4 pb-8">
+        {rows.map((row) => (
+          <li key={row.jobId}>
+            <PhoneCard row={row} today={today} onOpen={() => setOpenId(row.jobId)} />
+          </li>
+        ))}
+      </ul>
+      {open ? (
+        <div className="fixed inset-0 z-40 flex flex-col bg-white">
+          <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col">
+            <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={() => setOpenId("")} />
+            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
+              <DeskSummary row={open} today={today} showInvoiceStatus />
+              <section className="flex flex-col gap-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
+                <div className="flex flex-col">
+                  <a href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">Open job</a>
+                  <ActionHint id="phoneOpenJob" />
+                </div>
+                <div className="flex flex-col">
+                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
+                  <ActionHint id="deskCopyJob" />
+                </div>
+                <ActionHint id="phoneDeskWork" />
+              </section>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen: () => void }) {
+  const overdue = deskOverdue(row, today);
+  const dial = row.tenantPhone ? normalizePhone(row.tenantPhone) : null;
+  const place = row.address || row.title;
+  return (
+    <article className={`relative overflow-hidden rounded-2xl border border-slate-200 shadow-sm ${overdue ? "bg-rose-50" : "bg-white"}`}>
+      <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
+      <button type="button" aria-label={`Open ${place}`} onClick={onOpen} className="absolute inset-0" />
+      <div className="pointer-events-none relative z-10 py-3 pl-4 pr-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBlock status={row.status} main={row.main} />
+          <CompanyBadge business={row.business} />
+          {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
+        </div>
+        <a href={mapsHref(place)} target="_blank" rel="noopener noreferrer" className="pointer-events-auto mt-2 block text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">{place}</a>
+        <p className="mt-1 text-sm text-slate-800">
+          <span className="font-semibold">{row.tenantName || "—"}</span>
+          {dial ? <> · <a href={`tel:${dial}`} className="pointer-events-auto inline-flex min-h-11 items-center font-medium underline">{formatPhone(row.tenantPhone ?? "")}</a></> : row.tenantPhone ? <span> · {row.tenantPhone}</span> : null}
+        </p>
+        <div className="mt-1"><Schedule scheduled={row.scheduled ?? ""} today={today} /></div>
+        <div className="mt-2"><Flags row={row} today={today} /></div>
+      </div>
+    </article>
   );
 }
 

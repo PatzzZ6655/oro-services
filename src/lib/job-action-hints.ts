@@ -50,6 +50,8 @@ export const actionHints = {
   keptTypedName: "本单用你填的名字。同号旧联系人不改。",
   deskSchedule: "打开这一单的约时间页。不自动发通知。",
   deskCopyJob: "打开新建工单，地址、租客和中介已填好。不改这一单。",
+  phoneOpenJob: "打开这一单的工单页。不改报价、发票或状态。",
+  phoneDeskWork: "报价、发票和改状态请在电脑上操作。",
   copyOwn: "单独一单。不挂在原来的工单下面。",
   copyChild: "新单挂在这一单下面。原来的工单不改。",
   muteConfirm: "只停这一次提醒。不改工单，不改发票。",

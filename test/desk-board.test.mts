@@ -137,7 +137,24 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(desk, /<DeskDetail/);
   assert.match(desk, /<DocActions/);
   assert.match(desk, /min-\[1100px\]:hidden/);
-  assert.match(desk, /Open this list on a desktop screen/);
+  assert.match(desk, /<PhoneBoard/);
+  assert.match(desk, /overflow-x-auto/);
+  assert.equal(desk.includes("Open this list on a desktop screen"), false);
+  const phone = board.slice(board.indexOf("export function PhoneBoard"), board.indexOf("function PhoneCard"));
+  assert.match(phone, /Open job/);
+  assert.match(phone, /\/jobs\/job\//);
+  assert.match(phone, /phoneOpenJob/);
+  assert.match(phone, /phoneDeskWork/);
+  assert.match(phone, /showInvoiceStatus/);
+  assert.match(phone, /<DeskSummary/);
+  assert.match(board, /function ScheduleLink/);
+  assert.match(phone, /copyJobLabel/);
+  assert.equal(phone.includes("sms:"), false);
+  assert.equal(/Mark as paid|Write quote|Save status|Flourish|Aftercare|Reminder|DocActions|Mark accepted/.test(phone), false);
+  const card = board.slice(board.indexOf("function PhoneCard"));
+  assert.match(card, /tel:/);
+  assert.match(card, /mapsHref/);
+  assert.equal(card.includes("sms:"), false);
   for (const label of ["Write quote", "Import quote from email", "Mark accepted", "Mark as paid", "Undo paid", "Reminder preview", "Variation", "Flourish quote", "Aftercare quote", "Export variation", "Move variation"]) {
     assert.equal(desk.includes(label), true, label);
   }
