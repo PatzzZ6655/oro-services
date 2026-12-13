@@ -257,13 +257,13 @@ test("the reply route requires the staff session and keeps the Gemini key out of
 
     const route = readFileSync(new URL("../src/app/internal/api/sms-reply/route.ts", import.meta.url), "utf8");
     const page = readFileSync(new URL("../src/app/internal/(portal)/sms-reply/page.tsx", import.meta.url), "utf8");
-    const hub = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", import.meta.url), "utf8");
+    const hub = readFileSync(new URL("../src/lib/internal/portal-links.ts", import.meta.url), "utf8");
     const menu = readFileSync(new URL("../src/lib/content.ts", import.meta.url), "utf8");
     const form = readFileSync(new URL("../src/components/internal/sms-reply-form.tsx", import.meta.url), "utf8");
     assert.equal(route.includes("console."), false);
     assert.equal(route.includes("MAKE_"), false);
     assert.match(page, /requireUser/);
-    assert.match(hub, /href="\/internal\/sms-reply"/);
+    assert.match(hub, /href: "\/internal\/sms-reply"/);
     assert.equal(menu.includes("sms-reply"), false);
     assert.equal(menu.includes("SMS reply"), false);
     assert.match(form, /text-red-800/);

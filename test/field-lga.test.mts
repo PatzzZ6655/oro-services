@@ -15,6 +15,7 @@ import {
 
 const pack = JSON.parse(readFileSync(new URL("../data/field-tools/councils.json", import.meta.url), "utf8")) as CouncilPack;
 const portal = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", import.meta.url), "utf8");
+const portalLinks = readFileSync(new URL("../src/lib/internal/portal-links.ts", import.meta.url), "utf8");
 
 function council(name: string): CouncilRecord {
   const found = pack.councils.find((item) => item.lga_name === name);
@@ -207,6 +208,6 @@ test("a mistyped suburb falls through to neighbouring suburbs", () => {
 });
 
 test("the staff portal links to field tools and not the stock dashboard", () => {
-  assert.match(portal, /href="\/internal\/field-tools"/);
+  assert.match(portalLinks, /href: "\/internal\/field-tools"/);
   assert.equal(portal.includes("tape.orosvc.com"), false);
 });

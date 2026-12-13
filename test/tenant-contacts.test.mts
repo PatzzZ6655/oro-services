@@ -82,7 +82,8 @@ test("search matches the street number, street, suburb, or tenant, and the trigg
   assert.equal(contactSyncWouldRun({ created: false, status: "New Work Order" }), true);
   assert.equal(contactSyncWouldRun({ created: false, status: "In Progress" }), false);
   const portal = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", import.meta.url), "utf8");
-  assert.match(portal, /\/internal\/platform\/contacts/);
+  const links = readFileSync(new URL("../src/lib/internal/portal-links.ts", import.meta.url), "utf8");
+  assert.match(links, /\/internal\/platform\/contacts/);
   assert.equal(portal.toLowerCase().includes("stock dashboard"), false);
   const jobsLogin = readFileSync(new URL("../src/lib/jobs-app/google.ts", import.meta.url), "utf8");
   assert.match(jobsLogin, /openid email profile/);
