@@ -56,6 +56,7 @@ export type JobRecord = {
   introEmailAt?: string;
   emailThreadId?: string;
   emailMsgId?: string;
+  neighbourThreadId?: string;
   departedAt?: string;
   visitDepartedAt?: string;
   introSkippedAt?: string;
@@ -356,6 +357,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     introEmailAt: dateStart(properties["Intro Email at"]),
     emailThreadId: rich(properties["Email Thread ID"]),
     emailMsgId: rich(properties["Email Msg ID"]),
+    neighbourThreadId: rich(properties["Neighbour Email Thread ID"]),
     departedAt: dateStart(properties["Departed At"]),
     completedAt: dateStart(properties["Completed At"]),
     completionEmailed: checked(properties["Completion Emailed"]),

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactSaved, type JobRecord } from "@/lib/jobs-app/job-record";
-import { firstName, primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { fieldsFor, jobSmsBodyLimit, neighbourBooked, neighbourDateChange, neighbourDone, neighbourFollowUp, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro } from "@/lib/jobs-app/group-messages";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 import { smsMessageBody } from "@/lib/sms-link";
@@ -111,28 +111,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
             <JobsButton type="button" onClick={() => open(section.role, choices[0]?.body ?? "")}>
               Text all in {section.title}
             </JobsButton>
-            {section.role === "neighbour" ? (
-              <JobsButton
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  void postJobs("/jobs/api/job", {
-                    action: "groupEmail",
-                    business,
-                    jobId: id,
-                    template: "n1",
-                    impactLine,
-                    address: job.address,
-                    brand,
-                    summary,
-                    date,
-                    contacts: people.filter((person) => person.email).map((person) => ({ name: person.name, email: person.email, first: firstName(person.name) })),
-                  }).then(() => setNote("Neighbour email requested. If Make is off, nothing was sent.")).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The email was not sent."));
-                }}
-              >
-                Email neighbours now
-              </JobsButton>
-            ) : null}
+            {section.role === "neighbour" ? <p className="text-sm">Email this neighbour from the job on a desktop screen.</p> : null}
           </section>
         );
       })}

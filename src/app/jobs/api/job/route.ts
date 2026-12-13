@@ -4,7 +4,9 @@ import { contactRole, nextNeighbourProgress, type ContactRole, type NeighbourPro
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record";
-import { createJobContact, loadJob, patchJob, sendKeyPickup, sendNeighbourEmail, updateJobContact } from "@/lib/jobs-app/job-record";
+import { createJobContact, loadJob, patchJob, updateJobContact } from "@/lib/jobs-app/job-record";
+import { nativeKeyEmailEnabled, nativeNeighbourEmailEnabled } from "@/lib/platform/job-mail/letters";
+import { runNativeKeyPickup, runNativeNeighbourEmail } from "@/lib/platform/job-mail/send";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
 import { loadJobFamily } from "@/lib/platform/jobs/job-link";
 import { loadJobStepMarks, recordStepSkip } from "@/lib/platform/jobs/step-marks";
@@ -46,6 +48,8 @@ export async function POST(request: Request) {
       family,
       bookingAllowed: bookingConfirmAllowed(phone).allowed,
       quoteFirst: details.time === "quote" || family.jobType === "quote",
+      nativeKeyEmail: nativeKeyEmailEnabled(),
+      nativeNeighbourEmail: nativeNeighbourEmailEnabled(),
     });
   }
 
@@ -138,37 +142,29 @@ export async function POST(request: Request) {
   }
 
   if (action === "keyEmail") {
-    const sent = await sendKeyPickup({
+    if (body?.confirm !== true) return jobsJson({ ok: false, message: "Confirm before sending. Nothing was sent." }, 400);
+    if (!nativeKeyEmailEnabled()) return jobsJson({ ok: false, message: "Key pickup email is switched off. Nothing was sent." }, 403);
+    const sent = await runNativeKeyPickup({
       business,
       jobId,
-      address: typeof body?.address === "string" ? body.address : "",
-      brand: typeof body?.brand === "string" ? body.brand : "",
-      pmFirstName: typeof body?.pmFirstName === "string" ? body.pmFirstName : "",
       pickupDate: typeof body?.pickupDate === "string" ? body.pickupDate : "",
+      force: body?.force === true,
     });
-    if (!sent.ok) return jobsJson({ ok: false, message: sent.message }, 502);
-    return jobsJson({ ok: true, skipped: Boolean(sent.skipped) });
+    return jobsJson({ ok: sent.ok, sent: sent.sent, skipped: sent.skipped, message: sent.message }, sent.ok ? 200 : 502);
   }
 
-  if (action === "groupEmail") {
-    const contacts = Array.isArray(body?.contacts) ? body.contacts.flatMap((item) => {
-      if (!item || typeof item !== "object") return [];
-      const row = item as { name?: unknown; email?: unknown; first?: unknown };
-      return [{ name: typeof row.name === "string" ? row.name : "", email: typeof row.email === "string" ? row.email : "", first: typeof row.first === "string" ? row.first : "" }];
-    }) : [];
-    const sent = await sendNeighbourEmail({
+  if (action === "neighbourEmail") {
+    if (body?.confirm !== true) return jobsJson({ ok: false, message: "Confirm before sending. Nothing was sent." }, 400);
+    if (!nativeNeighbourEmailEnabled()) return jobsJson({ ok: false, message: "Neighbour email is switched off. Nothing was sent." }, 403);
+    const sent = await runNativeNeighbourEmail({
       business,
       jobId,
-      template: typeof body?.template === "string" ? body.template : "n1",
-      impactLine: typeof body?.impactLine === "string" ? body.impactLine : "",
-      address: typeof body?.address === "string" ? body.address : "",
-      brand: typeof body?.brand === "string" ? body.brand : "",
+      contactId: typeof body?.contactId === "string" ? body.contactId : "",
       summary: typeof body?.summary === "string" ? body.summary : "",
       date: typeof body?.date === "string" ? body.date : "",
-      contacts,
+      impactLine: typeof body?.impactLine === "string" ? body.impactLine : "",
     });
-    if (!sent.ok) return jobsJson({ ok: false, message: sent.message }, 502);
-    return jobsJson({ ok: true, skipped: Boolean(sent.skipped) });
+    return jobsJson({ ok: sent.ok, sent: sent.sent, skipped: sent.skipped, message: sent.message }, sent.ok ? 200 : 502);
   }
 
   return jobsJson({ ok: false, message: "That action is not available." }, 400);

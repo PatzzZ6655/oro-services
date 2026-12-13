@@ -158,6 +158,7 @@ async function deliverMail(
 /** Sends as the company alias. A failed alias is not retried from another mailbox. */
 export async function sendIntroFromCompany(message: {
   to: string;
+  bcc?: string;
   subject: string;
   text: string;
   html: string;
@@ -181,6 +182,7 @@ export async function sendIntroFromCompany(message: {
     const sent = await transporter.sendMail({
       from: { name: message.fromName.replace(/[\r\n]+/g, " ").trim(), address: alias },
       to: message.to,
+      bcc: message.bcc || undefined,
       subject: message.subject.replace(/[\r\n]+/g, " ").slice(0, 200),
       text: message.text,
       html: message.html,

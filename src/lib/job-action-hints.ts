@@ -52,7 +52,8 @@ export const actionHints = {
   confirmChase: "只把状态推进到下一步，不发短信",
   neighbour: "只记录联系邻居的进度",
   vacant: "只记下空置、要取钥匙",
-  keyEmail: "发取钥匙邮件",
+  keyEmail: "确认后发取钥匙邮件。测试只发测试邮箱。",
+  neighbourEmail: "确认后发邻居邮件。测试只发测试邮箱。",
   addContact: "只保存这个联系人",
   textJob: "只打开短信稿，不代发",
   clearForm: "只清空本页草稿，不建单、不发送",
@@ -90,6 +91,12 @@ const stepHints: Record<string, ActionHintId> = {
   keys: "keysChip",
   neighbour: "neighbourChip",
 };
+
+export const keyEmailLabel = "发送取钥匙邮件";
+export const keyEmailConfirmText = "确认发给物业经理？测试只发测试邮箱。";
+export const keyEmailForceText = "这封已发过。勾上才再发一次。";
+export const neighbourEmailLabel = "发送邻居邮件";
+export const neighbourEmailConfirmText = "确认发给这位邻居？测试只发测试邮箱。";
 
 export const contactsSaveLabel = "保存到 Google 通讯录";
 
