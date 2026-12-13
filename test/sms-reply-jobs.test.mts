@@ -127,6 +127,10 @@ test("an address match keeps the active job and drops the finished one at the sa
   assert.equal(isSmsTestJob("Testing the tap"), true);
   assert.equal(isSmsTestJob("12 Test St"), false);
   assert.deepEqual(keepActiveSmsJobs(parsed, false).map((job) => job.jobId), [ACTIVE]);
+  const invoicing = parsed.find((job) => job.status === "New Work Order");
+  assert.ok(invoicing);
+  assert.equal(keepActiveSmsJobs([{ ...invoicing, status: "Invoicing (final)" }], true).length, 0);
+  assert.equal(keepActiveSmsJobs([{ ...invoicing, status: "Invoicing (final)" }], true, true).length, 1);
   assert.equal(smsIncludeTestJobs({ VERCEL_ENV: "production" }), false);
   assert.equal(smsIncludeTestJobs({ VERCEL_ENV: "preview" }), true);
   const emoro = jobsQuery("emoro");

@@ -78,15 +78,15 @@ export async function POST(request: Request): Promise<Response> {
     return json({ ok: true, address: facts.address, phone: facts.phone, name: facts.name, matchedBy, matches, jobs: listed.body.jobs });
   }
   if (!jobId) {
-    const listed = await listSmsJobs(undefined, true);
+    const listed = await listSmsJobs(undefined, true, row.depart === true);
     if (!listed.body.ok) return json({ ok: false, message: listed.body.message }, listed.status);
     return json({ ok: true, jobs: listed.body.jobs });
   }
   if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
-  const contacts = await smsJobContacts(row.business, jobId, undefined, true);
+  const contacts = await smsJobContacts(row.business, jobId, undefined, true, true);
   if (!contacts.body.ok) return json({ ok: false, message: contacts.body.message }, contacts.status);
   const loaded = contacts.body;
-  const listed = await listSmsJobs(undefined, true);
+  const listed = await listSmsJobs(undefined, true, true);
   const job = listed.body.ok ? listed.body.jobs.find((item) => item.business === row.business && item.jobId === loaded.jobId) : undefined;
   const details = await loadIntroDetails(loaded.jobId);
   return json({

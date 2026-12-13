@@ -305,7 +305,7 @@ export function SmsReplyForm({
       const response = await fetch("/internal/api/sms-reply/jobs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(departReady ? { depart: true } : {}),
       });
       const payload = (await response.json().catch(() => null)) as { ok?: boolean; jobs?: SmsOpenJob[]; message?: string } | null;
       if (!response.ok || !payload?.ok || !Array.isArray(payload.jobs)) {

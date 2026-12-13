@@ -1,5 +1,7 @@
 import type { BoardLoad } from "@/lib/platform-jobs/read";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
+import { firstName } from "@/lib/jobs-app/contact-groups";
+import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { bookingChangeLine, scheduleUpdateChangeLine } from "@/lib/platform/schedule/notice";
 
 export type ScheduleBusiness = "emoro" | "emporo";
@@ -22,9 +24,9 @@ function brand(business: ScheduleBusiness): string {
   return business === "emoro" ? "Emoro Building" : "Emporo Plumbing";
 }
 
-/** First name of each tenant who has an email. More than three people become "all". */
+/** First name of each tenant. A leading TEST is skipped. More than three people become "all". */
 export function scheduleGreeting(names: readonly string[]): string {
-  const first = names.map((name) => name.trim().split(/\s+/)[0] ?? "").filter(Boolean);
+  const first = names.map((name) => firstName(name)).filter(Boolean);
   if (first.length === 0) return "there";
   if (first.length > 3) return "all";
   if (first.length === 3) return `${first[0]}, ${first[1]} and ${first[2]}`;
@@ -32,18 +34,38 @@ export function scheduleGreeting(names: readonly string[]): string {
   return first[0]!;
 }
 
+/** A zoned stamp keeps its instant. A clock with no offset is Melbourne wall time, not UTC. */
+function scheduleInstant(iso: string): Date | null {
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    const zoned = new Date(trimmed);
+    return Number.isNaN(zoned.getTime()) ? null : zoned;
+  }
+  const naive = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(trimmed);
+  if (!naive) return null;
+  const stamp = naive[4]
+    ? melbourneDateTime(`${naive[1]}-${naive[2]}-${naive[3]}`, `${naive[4]}:${naive[5]}`)
+    : `${naive[1]}-${naive[2]}-${naive[3]}T00:00:00.000Z`;
+  const date = new Date(stamp);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function clock(iso: string): string {
+  const instant = scheduleInstant(iso);
+  if (!instant) return "";
   const formatted = new Intl.DateTimeFormat("en-AU", {
     timeZone: "Australia/Melbourne",
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
-  }).format(new Date(iso));
+  }).format(instant);
   return formatted.replace(/\s*am$/i, " AM").replace(/\s*pm$/i, " PM");
 }
 
 function longDay(iso: string): string {
-  const date = new Date(iso.includes("T") ? iso : `${iso.slice(0, 10)}T00:00:00.000Z`);
+  const date = scheduleInstant(iso);
+  if (!date) return "";
   const parts = new Intl.DateTimeFormat("en-AU", {
     timeZone: "Australia/Melbourne",
     weekday: "long",

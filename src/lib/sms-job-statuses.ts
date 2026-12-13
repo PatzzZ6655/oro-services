@@ -38,6 +38,11 @@ export function isAllowedSmsStatus(status: string): boolean {
   return allowed.has(status);
 }
 
+/** A return visit can be departed while the job is already invoicing. */
+export function isDepartSmsStatus(status: string): boolean {
+  return isAllowedSmsStatus(status) || status.startsWith("Invoicing") || status === "Return Visit";
+}
+
 export function smsJobStage(status: string): number {
   const index = smsJobStageOrder.indexOf(status as (typeof smsJobStageOrder)[number]);
   return index === -1 ? smsJobStageOrder.length : index;

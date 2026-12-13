@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { emailBodyHtml } from "@/lib/email-signature";
+import { jobMailFrom } from "@/lib/platform/job-mail/letters";
 import { sendGmailMessage } from "@/lib/gmail";
 import { jobsJson } from "@/lib/jobs-app/guard";
 import { loadJob } from "@/lib/jobs-app/job-record";
@@ -112,16 +113,20 @@ export async function POST(request: Request): Promise<Response> {
     pmEmail: text(body?.pmEmail),
     actor: user?.email || "booking",
     threadId: text(body?.threadId),
-    sendMail: async (mail) => sendGmailMessage({
-      to: mail.to,
-      cc: mail.cc,
-      bcc: mail.bcc,
-      subject: mail.subject,
-      text: mail.text,
-      html: emailBodyHtml(mail.text, business),
-      inReplyTo: mail.threadId,
-      references: mail.threadId,
-    }),
+    sendMail: async (mail) => {
+      const from = jobMailFrom(business);
+      return sendGmailMessage({
+        to: mail.to,
+        cc: mail.cc,
+        bcc: mail.bcc,
+        subject: mail.subject,
+        text: mail.text,
+        html: emailBodyHtml(mail.text, business),
+        inReplyTo: mail.threadId,
+        references: mail.threadId,
+        from: { name: from.fromName, address: from.alias },
+      });
+    },
   });
   let message = saved.message;
   if (saved.ok && saved.status) {
