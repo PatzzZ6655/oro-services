@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { loadContactDryRun } from "@/lib/platform/contacts/dry-run-load";
+import { loadContactsAccountLine } from "@/lib/platform/contacts/grant-email-read";
 import { contactsSyncLive, runContactSync } from "@/lib/platform/contacts/sync-live";
 
 export const maxDuration = 60;
@@ -12,7 +13,8 @@ export async function GET(request: Request) {
   if (denied) return denied;
   try {
     const preview = await loadContactDryRun(fetch);
-    return jobsJson({ ok: true, syncLive: contactsSyncLive(), ...preview });
+    const account = await loadContactsAccountLine(fetch).catch(() => "");
+    return jobsJson({ ok: true, syncLive: contactsSyncLive(), account, ...preview });
   } catch {
     return jobsJson({ ok: false, message: "The contact preview could not be read. Nothing was changed." }, 502);
   }
