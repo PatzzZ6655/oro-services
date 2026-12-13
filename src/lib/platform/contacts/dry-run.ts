@@ -69,6 +69,30 @@ function phoneKey(phone: string): string {
 }
 
 /**
+ * Match a full connections list locally. searchContacts is not used: its index
+ * misses contacts that are already in the account, including 04 and +61 forms
+ * of the same mobile.
+ */
+export function googleDirectoryMatch(
+  directory: readonly { phones: readonly string[]; emails: readonly string[] }[],
+  phone: string,
+  email: string,
+): "" | "phone" | "email" | "both" {
+  const key = phoneKey(phone);
+  const mail = placeholderTenantEmail(email) ? "" : email.trim().toLowerCase();
+  let phoneHit = false;
+  let emailHit = false;
+  for (const person of directory) {
+    if (key && person.phones.some((value) => phoneKey(value) === key)) phoneHit = true;
+    if (mail && person.emails.some((value) => value.trim().toLowerCase() === mail)) emailHit = true;
+  }
+  if (phoneHit && emailHit) return "both";
+  if (phoneHit) return "phone";
+  if (emailHit) return "email";
+  return "";
+}
+
+/**
  * What a later save would create. Matches are by phone, then email, against other Notion pages and Google.
  * Nothing here writes.
  */

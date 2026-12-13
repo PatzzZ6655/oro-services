@@ -90,6 +90,45 @@ function personPhones(person: { phoneNumbers?: { value?: unknown; canonicalForm?
   return phones;
 }
 
+export type GoogleContactKeys = { phones: string[]; emails: string[] };
+
+export function contactKeysFromConnections(body: unknown): { people: GoogleContactKeys[]; nextPageToken: string } {
+  const record = body && typeof body === "object" ? body as { connections?: unknown; nextPageToken?: unknown } : {};
+  const people: GoogleContactKeys[] = [];
+  for (const person of Array.isArray(record.connections) ? record.connections : []) {
+    if (!person || typeof person !== "object") continue;
+    const phones = personPhones(person as { phoneNumbers?: { value?: unknown; canonicalForm?: unknown }[] });
+    const emails: string[] = [];
+    const addresses = (person as { emailAddresses?: { value?: unknown }[] }).emailAddresses ?? [];
+    for (const email of addresses) {
+      if (typeof email?.value === "string" && email.value.includes("@")) emails.push(email.value.trim());
+    }
+    if (phones.length > 0 || emails.length > 0) people.push({ phones, emails });
+  }
+  return { people, nextPageToken: typeof record.nextPageToken === "string" ? record.nextPageToken : "" };
+}
+
+/** One paged read of the account. Nothing is created or changed. */
+export async function listGoogleContactKeys(accessToken: string, fetchImpl: FetchLike): Promise<{ readable: boolean; people: GoogleContactKeys[] }> {
+  const people: GoogleContactKeys[] = [];
+  let page = "";
+  for (let index = 0; index < 50; index += 1) {
+    const url = new URL("https://people.googleapis.com/v1/people/me/connections");
+    url.searchParams.set("personFields", "phoneNumbers,emailAddresses");
+    url.searchParams.set("pageSize", "1000");
+    url.searchParams.set("sources", "READ_SOURCE_TYPE_CONTACT");
+    if (page) url.searchParams.set("pageToken", page);
+    const response = await peopleGet(url.toString(), accessToken, fetchImpl);
+    if (response.status === 401 || response.status === 403) return { readable: false, people: [] };
+    if (!response.ok) throw new Error("Google Contacts could not be read.");
+    const parsed = contactKeysFromConnections(await response.json());
+    people.push(...parsed.people);
+    page = parsed.nextPageToken;
+    if (!page) break;
+  }
+  return { readable: true, people };
+}
+
 export type PeopleSearchRead = { readable: boolean; phones: string[]; emails: string[] };
 
 /** Read-only search. A 401 or 403 means this token cannot read contacts. Nothing is written. */

@@ -1,7 +1,7 @@
 import { platformSources } from "@/lib/platform/catalog";
 import { dryContactsFromPages, planContactDryRun, type ContactDryRow, type DryContact, type KnownPerson } from "@/lib/platform/contacts/dry-run";
 import { loadContactsRefreshToken } from "@/lib/platform/contacts/connection";
-import { searchContactsRead } from "@/lib/platform/contacts/people-read";
+import { listGoogleContactKeys, peopleAccessToken } from "@/lib/platform/contacts/people-read";
 import type { NotionPage } from "@/lib/platform/fields";
 import { readOnlyNotionFetch, type FetchLike } from "@/lib/platform/notion";
 
@@ -36,16 +36,16 @@ async function queryRecent(sourceId: string, token: string, fetchImpl: FetchLike
   return (body.results ?? []).filter((item): item is NotionPage => Boolean(item && typeof item === "object"));
 }
 
-async function googleKnown(rows: readonly DryContact[], fetchImpl: FetchLike): Promise<{ known: KnownPerson[]; google: ContactDryPreview["google"] }> {
+async function googleKnown(fetchImpl: FetchLike): Promise<{ known: KnownPerson[]; google: ContactDryPreview["google"] }> {
   const refresh = await loadContactsRefreshToken().catch(() => null);
   if (!refresh) return { known: [], google: "not-connected" };
-  const queries = [...new Set(rows.flatMap((row) => [row.phone, row.email]).map((value) => value.trim()).filter(Boolean))].slice(0, 20);
+  const access = await peopleAccessToken(refresh, fetchImpl as typeof fetch);
+  const found = await listGoogleContactKeys(access, fetchImpl as typeof fetch);
+  if (!found.readable) return { known: [], google: "no-scope" };
   const known: KnownPerson[] = [];
-  for (const query of queries) {
-    const found = await searchContactsRead(refresh, query, fetchImpl as typeof fetch);
-    if (!found.readable) return { known: [], google: "no-scope" };
-    for (const phone of found.phones) known.push({ notionId: "", phone, email: "", where: "google" });
-    for (const email of found.emails) known.push({ notionId: "", phone: "", email, where: "google" });
+  for (const person of found.people) {
+    for (const phone of person.phones) known.push({ notionId: "", phone, email: "", where: "google" });
+    for (const email of person.emails) known.push({ notionId: "", phone: "", email, where: "google" });
   }
   return { known, google: "read" };
 }
@@ -62,7 +62,7 @@ export async function loadContactDryRun(fetchImpl: FetchLike = fetch, now = new 
     collected.push(...dryContactsFromPages(business, jobs, contacts));
   }
   const unique = [...new Map(collected.map((row) => [row.notionId, row])).values()].slice(0, 40);
-  const google = await googleKnown(unique, fetchImpl);
+  const google = await googleKnown(fetchImpl);
   const notionKnown: KnownPerson[] = unique.map((row) => ({ notionId: row.notionId, phone: row.phone, email: row.email, where: "notion" }));
   const note = google.google === "no-scope"
     ? "The saved token cannot read Google Contacts. Nothing was changed."

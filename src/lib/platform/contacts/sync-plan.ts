@@ -35,7 +35,30 @@ export type SyncRowResult = {
   displayName: string;
   result: "created" | "skipped" | "failed";
   detail: string;
+  status?: number;
 };
+
+export type GoogleCreateResult = { resourceName: string } | { status: number; message: string };
+
+/** One contact. A directory hit is a duplicate and is not created. */
+export async function syncOneContact(input: {
+  row: ContactDryRow;
+  notionGoogleId: string;
+  googleDuplicate: "" | "phone" | "email" | "both";
+  create: () => Promise<GoogleCreateResult>;
+  writeNotion: (resourceName: string) => Promise<boolean>;
+}): Promise<SyncRowResult> {
+  const base = { notionId: input.row.notionId, displayName: input.row.displayName };
+  if (input.notionGoogleId.trim()) return { ...base, result: "skipped", detail: "saved" };
+  if (!input.row.phone) return { ...base, result: "skipped", detail: "no-phone" };
+  if (input.googleDuplicate) return { ...base, result: "skipped", detail: "duplicate" };
+  const created = await input.create().catch(() => ({ status: 0, message: "Google did not create the contact" }));
+  if (!("resourceName" in created)) return { ...base, result: "failed", detail: created.message, status: created.status };
+  const written = await input.writeNotion(created.resourceName).catch(() => false);
+  return written
+    ? { ...base, result: "created", detail: created.resourceName }
+    : { ...base, result: "failed", detail: "created, but the id was not saved" };
+}
 
 export async function syncWouldCreateRows(input: {
   rows: readonly ContactDryRow[];
