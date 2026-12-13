@@ -120,9 +120,10 @@ export function planNeighbourLetter(input: {
   const address = input.address.trim();
   const summary = input.summary.trim();
   const when = melbourneLongDay(input.date);
+  const planned = when ? `, planned for <b>${escapeHtml(when)}</b>` : "";
   const impact = input.impactLine.trim() ? `${input.impactLine.trim()} ` : "";
   const greeting = firstWord(input.toName);
-  const html = `Hi ${escapeHtml(greeting)},<br><br>I&#39;m Pat from ${from.brand}. We&#39;re doing some ${escapeHtml(summary)} at <b>${escapeHtml(address)}</b>, planned for <b>${escapeHtml(when)}</b>. ${escapeHtml(impact)}Is there a time that suits, or anything we should know?<br><br>Reply here or call or text me on 0430 016 655.<br><br>Kind regards,<br>${from.brand}`;
+  const html = `Hi ${escapeHtml(greeting)},<br><br>I&#39;m Pat from ${from.brand}. We&#39;re doing some ${escapeHtml(summary)} at <b>${escapeHtml(address)}</b>${planned}. ${escapeHtml(impact)}Is there a time that suits, or anything we should know?<br><br>Reply here or call or text me on 0430 016 655.<br><br>Kind regards,<br>${from.brand}`;
   const subject = `${input.testJob ? "[TEST] " : ""}Upcoming works near your property – ${address} – ${from.brand}`;
   const current = input.contacted.trim();
   const contacted = current === "Followed up" || current === "Booked" ? current : "N1 sent";
