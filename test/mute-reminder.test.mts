@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { findMissedSteps, type MissedJob } from "@/lib/platform/aftercare/monitor";
-import { missedOccurrence, muteButton, readMuteToken, withoutDismissed, dismissalKey } from "@/lib/platform/aftercare/mute";
+import { findMissedSteps, missedStepButton, type MissedJob } from "@/lib/platform/aftercare/monitor";
+import { missedOccurrence, missedStepReplyMarkup, muteButton, readMuteToken, withoutDismissed, dismissalKey } from "@/lib/platform/aftercare/mute";
+import { runMissedSteps } from "@/lib/platform/aftercare/run";
 import { actionHint } from "@/lib/job-action-hints";
+import type { Query } from "@/lib/jobs/queries";
 
 const secret = "telegram-webhook-secret";
 const now = Date.parse("2026-12-13T00:00:00Z");
@@ -36,7 +38,13 @@ test("a mute link is signed, expires, and does not use a bot callback", () => {
   assert.equal(muteButton(claim, "short", now), null);
   const route = readFileSync(new URL("../src/app/api/platform/missed-steps/route.ts", import.meta.url), "utf8");
   assert.equal(route.includes("callback_data"), false);
-  assert.equal(route.includes("muteButton"), true);
+  assert.equal(route.includes("missedStepReplyMarkup"), true);
+  const open = missedStepButton("job-1", "emoro");
+  const markup = missedStepReplyMarkup({ ...claim, button: open }, secret, now);
+  assert.deepEqual(markup.inline_keyboard[0]?.[0], open);
+  assert.equal(markup.inline_keyboard[0]?.[1]?.text, "不再提醒");
+  assert.equal(markup.inline_keyboard[0]?.[1]?.url, button.url);
+  assert.equal(missedStepReplyMarkup({ ...claim, button: open }, "short", now).inline_keyboard[0]?.length, 1);
   const page = readFileSync(new URL("../src/app/remind/mute/page.tsx", import.meta.url), "utf8");
   assert.equal(page.includes("INSERT"), false);
   assert.equal(page.includes("已不再提醒"), true);
@@ -55,4 +63,42 @@ test("dismissing one visit or invoice does not mute the next one", () => {
   assert.deepEqual(withoutDismissed(alerts, dismissed).map((alert) => alert.kind), []);
   const again = findMissedSteps([next, later], "2026-12-13");
   assert.deepEqual(withoutDismissed(again, dismissed).map((alert) => alert.occurrence), ["visit-2", "inv-2"]);
+});
+
+test("a dry run returns the keyboard a real send would post and does not send", async () => {
+  const sent: string[] = [];
+  const query = (async () => [{
+    id: "job-leave",
+    business: "emoro",
+    address: "15 Beresford Cl, Doncaster East",
+    status: "In Progress",
+    scheduled_at: "2026-12-04",
+    completed_at: "",
+    created_at: "2026-12-01",
+    has_invoice: false,
+    issue_date: "",
+    invoice_status: "",
+    paid: false,
+    latest_visit: "2026-12-04",
+    visit_id: "",
+    visit_state: "open",
+    invoice_id: "",
+  }]) as Query;
+  const result = await runMissedSteps({
+    query,
+    today: "2026-12-13",
+    dryRun: true,
+    env: { TELEGRAM_WEBHOOK_SECRET: secret, NOTION_TOKEN: "" },
+    send: async (alert) => {
+      sent.push(alert.jobId);
+      return true;
+    },
+  });
+  assert.equal(result.sent, 0);
+  assert.deepEqual(sent, []);
+  const row = result.alerts[0]?.reply_markup?.inline_keyboard[0] ?? [];
+  assert.equal(row[0]?.text, "Open job");
+  assert.equal(row[1]?.text, "不再提醒");
+  assert.match(row[1]?.url ?? "", /\/remind\/mute\?t=/);
+  assert.equal(result.alerts[0]?.occurrence, "sched:2026-12-04");
 });

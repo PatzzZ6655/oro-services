@@ -69,3 +69,11 @@ export function muteButton(alert: MuteClaim, secret: string, now = Date.now()): 
   if (secretOf(secret).length < 16 || !alert.occurrence) return null;
   return { text: muteButtonLabel, url: mutePageUrl({ jobId: alert.jobId, kind: alert.kind, occurrence: alert.occurrence }, secret, now) };
 }
+
+export type MissedReplyMarkup = { inline_keyboard: { text: string; url: string }[][] };
+
+/** The keyboard a real send posts. A short or missing TELEGRAM_WEBHOOK_SECRET leaves only Open job. */
+export function missedStepReplyMarkup(alert: MuteClaim & { button: { text: string; url: string } }, secret: string, now = Date.now()): MissedReplyMarkup {
+  const mute = muteButton(alert, secret, now);
+  return { inline_keyboard: [[{ text: alert.button.text, url: alert.button.url }, ...(mute ? [mute] : [])]] };
+}

@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { postTelegram } from "@/lib/job-status/chase";
-import { muteButton } from "@/lib/platform/aftercare/mute";
+import { missedStepReplyMarkup } from "@/lib/platform/aftercare/mute";
 import { missedStepCron, runMissedSteps } from "@/lib/platform/aftercare/run";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
@@ -8,7 +8,7 @@ import { assertShadowBranch } from "@/lib/platform/automations/types";
 /**
  * One silent Telegram note per stuck job, in the Jobs topic.
  * Not a Vercel cron. A VM curls this with Authorization: Bearer $CRON_SECRET.
- * {"dry_run":true} lists the alerts and does not post.
+ * {"dry_run":true} lists each alert with the reply_markup a real send would post. It does not post.
  * Nothing is emailed to a tenant or a property manager.
  */
 export async function POST(request: Request): Promise<Response> {
@@ -34,15 +34,13 @@ export async function POST(request: Request): Promise<Response> {
       env,
       send: async (alert) => {
         if (!token || !chatId) return false;
-        const mute = muteButton(alert, env.TELEGRAM_WEBHOOK_SECRET ?? "");
-        const row = [{ text: alert.button.text, url: alert.button.url }, ...(mute ? [mute] : [])];
         return postTelegram(token, "sendMessage", {
           chat_id: chatId,
           text: alert.text,
           parse_mode: "HTML",
           disable_notification: true,
           disable_web_page_preview: true,
-          reply_markup: { inline_keyboard: [row] },
+          reply_markup: missedStepReplyMarkup(alert, env.TELEGRAM_WEBHOOK_SECRET ?? ""),
         }, fetch);
       },
     });
