@@ -27,10 +27,10 @@ test("a TEST quote PDF leaves real files alone, and a real job waits for the swi
   assert.equal(realOn.replace, true);
 });
 
-test("the PDF link is stored only in fields that already exist", () => {
-  const patch = quotePdfLinkProperties({ "PDF ID": {}, "URL (Quote)": {}, Status: { select: { name: "Draft" } } }, "file-1", "https://drive.google.com/file/d/file-1/view");
-  assert.deepEqual(Object.keys(patch ?? {}), ["PDF ID", "URL (Quote)"]);
-  assert.equal(quotePdfLinkProperties({ Status: {} }, "file-1", "https://example.com"), null);
+test("the PDF link is written even when the page read did not list the fields", () => {
+  const patch = quotePdfLinkProperties(null, "file-1", "https://drive.google.com/file/d/file-1/view");
+  assert.deepEqual(Object.keys(patch), ["PDF ID", "URL (Quote)"]);
+  assert.deepEqual(patch["PDF ID"], { rich_text: [{ type: "text", text: { content: "file-1" } }] });
   const filed = quotePdfLinkProperties(
     { "PDF ID": {}, "URL (Quote)": {}, Status: {}, "Issue Date": {} },
     "file-1",

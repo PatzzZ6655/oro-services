@@ -658,7 +658,8 @@ export async function POST(request: Request) {
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
             const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
             if (pageId) {
-              await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch, { status: "Quote Pending Approve", issueDate: melbourneDate(new Date()) }).catch(() => false);
+              const noted = await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch, { status: "Quote Pending Approve", issueDate: melbourneDate(new Date()) }).catch(() => false);
+              if (!noted) pdfNote += " The quote page was not updated.";
             }
           }
         } catch {
