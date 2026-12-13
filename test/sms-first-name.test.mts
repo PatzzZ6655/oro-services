@@ -12,7 +12,8 @@ const agency = "Barry Plant - Jane Gao";
 
 test("a stored full name greets by its first word, and a leading TEST is skipped", () => {
   assert.equal(groupGreeting(["TEST Pat"], 1), "Hi Pat,");
-  assert.equal(groupGreeting(["TEST"], 1), "Hi,");
+  assert.equal(groupGreeting(["TEST"], 1), "Hi TEST,");
+  assert.equal(groupGreeting(["Test Tenant"], 1), "Hi Test,");
   assert.equal(groupGreeting([full], 1), "Hi Caroline,");
   assert.equal(groupGreeting([full, "Sam Lee"], 2), "Hi Caroline and Sam,");
   assert.equal(groupGreeting([], 1), "Hi,");
