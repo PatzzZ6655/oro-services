@@ -3,6 +3,7 @@ import { smsAddressesMatch } from "@/lib/sms-address";
 import { isAllowedSmsStatus, isDepartSmsStatus, isSmsTestJob, smsIncludeTestJobs, smsJobStage, smsJobStatuses } from "@/lib/sms-job-statuses";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { isBusiness, type Business, type JobsError } from "@/lib/jobs-app/types";
+import { checked, dateStart, rollupEmail, rollupText, selectName } from "@/lib/platform/fields";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 
 /**
@@ -39,6 +40,13 @@ export type SmsOpenJob = {
   status: string;
   scheduled: string;
   tenant?: string;
+  tenantPhone?: string;
+  tenantEmail?: string;
+  pmEmail?: string;
+  vacant?: boolean;
+  keyPickupOn?: string;
+  keyEmailStatus?: string;
+  keysReturned?: boolean;
   customer?: string;
   emergency?: boolean;
   contactParty?: string;
@@ -433,7 +441,14 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       address: rollupAddress(row[addressKey]),
       status,
       scheduled: dateText(row["Scheduled Date"]),
-      tenant: rollupAddress(row["Tenant Name (rollup)"]),
+      tenant: rollupAddress(row["Tenant Name (rollup)"]) || rollupText(row["Contacts Name (Rollup)"]) || rollupText(row["Tenant Name (rollup)"]),
+      tenantPhone: rollupText(row["Contact Phone"]),
+      tenantEmail: rollupText(row["Contacts Email (Rollup)"]),
+      pmEmail: rollupEmail(row["PM Email (rollup)"]) || rollupEmail(row["Customer Email"]),
+      vacant: checked(row["Vacant Collect Keys"]),
+      keyPickupOn: dateStart(row["Key Pickup Date"]).slice(0, 10),
+      keyEmailStatus: selectName(row["Key Email Status"]),
+      keysReturned: checked(row["Keys Returned"]),
       customer: jobCustomer(title),
       emergency: checkboxText(row.Emergency),
       contactParty: contactPartyText(row["Contact Party"]),

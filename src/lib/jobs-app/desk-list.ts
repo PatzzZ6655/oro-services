@@ -1,5 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { mainStatusLabels, mapStatus, type MainStatus } from "@/lib/job-status/map";
+import { placeholderKind } from "@/lib/platform/fields";
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
 
@@ -13,6 +14,18 @@ export const deskMainTone: Record<MainStatus, string> = {
   invoicing: "bg-teal-100 text-teal-950",
   complete: "bg-emerald-100 text-emerald-950",
   closed: "bg-stone-200 text-stone-900",
+};
+
+/** Left bar beside the same main-status pill. */
+export const deskMainBar: Record<MainStatus, string> = {
+  new: "bg-slate-400",
+  contacting: "bg-amber-500",
+  quoting: "bg-sky-600",
+  in_progress: "bg-violet-600",
+  finished: "bg-brand-orange",
+  invoicing: "bg-teal-700",
+  complete: "bg-emerald-700",
+  closed: "bg-stone-400",
 };
 
 export function deskMainOf(status: string): MainStatus | "" {
@@ -39,6 +52,12 @@ export type DeskDoc = {
   docId: string;
   pdfUrl: string;
   jobId: string;
+  amountInc?: string;
+  dueOn?: string;
+  paidOn?: string;
+  docStatus?: string;
+  customer?: string;
+  overdueLong?: boolean;
 };
 
 export type DeskJob = {
@@ -47,7 +66,21 @@ export type DeskJob = {
   address: string;
   title: string;
   status: string;
+  tenantName?: string;
+  tenantPhone?: string;
+  tenantEmail?: string;
+  scheduled?: string;
+  pmEmail?: string;
+  vacant?: boolean;
+  keyPickupOn?: string;
+  keyEmailStatus?: string;
+  keysReturned?: boolean;
+  description?: string;
+  departedOn?: string;
+  completedOn?: string;
 };
+
+export type DeskQuickChip = "today" | "week" | "to_invoice" | "overdue" | "key_pickup";
 
 export type DeskRow = DeskJob & {
   test: boolean;
@@ -92,6 +125,136 @@ export function joinDeskRows(
   }));
 }
 
+/** Melbourne calendar day, YYYY-MM-DD. */
+export function deskMelbourneDay(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** Monday of the Melbourne week that contains `today`. */
+export function deskWeekStart(today: string): string {
+  const [year, month, date] = today.split("-").map(Number);
+  if (!year || !month || !date) return today;
+  const noon = new Date(Date.UTC(year, month - 1, date, 2));
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "Australia/Melbourne", weekday: "short" }).format(noon);
+  const index = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }[weekday] ?? 0;
+  return new Date(Date.UTC(year, month - 1, date - index)).toISOString().slice(0, 10);
+}
+
+function dayOf(value: string): string {
+  const day = value.trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "";
+}
+
+function addDays(day: string, count: number): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, (month || 1) - 1, (date || 1) + count)).toISOString().slice(0, 10);
+}
+
+/** Collect Key or Key Appointing. Return Key is not a pickup. */
+export function deskKeyPickup(row: { status: string; vacant?: boolean }): boolean {
+  if (row.vacant === true) return true;
+  return /collect key|key appointing/i.test(row.status);
+}
+
+/**
+ * A placeholder tenant name or the unknown inbox. A blank name is not treated as pending,
+ * and a vacant job is a key pickup instead.
+ */
+export function deskContactPending(row: { status: string; vacant?: boolean; tenantName?: string; tenantEmail?: string }): boolean {
+  if (deskKeyPickup(row)) return false;
+  const name = (row.tenantName ?? "").trim();
+  const email = (row.tenantEmail ?? "").trim();
+  if (!name && !email) return false;
+  return placeholderKind(name, email) === "unknown";
+}
+
+function invoiceOverdue(invoice: DeskDoc, today: string): boolean {
+  if (invoice.overdueLong === true) return true;
+  const due = dayOf(invoice.dueOn ?? "");
+  if (!due || due >= today) return false;
+  if (dayOf(invoice.paidOn ?? "")) return false;
+  const status = (invoice.docStatus ?? "").trim().toLowerCase();
+  if (!status || status === "draft" || status.startsWith("draft")) return false;
+  return true;
+}
+
+/** The Notion status Overdued, a past unpaid sent invoice, or the invoice Overdue 30+ flag. */
+export function deskOverdue(row: { status: string; invoices: readonly DeskDoc[] }, today: string): boolean {
+  if (/^overdued$/i.test(row.status.trim())) return true;
+  return row.invoices.some((invoice) => invoiceOverdue(invoice, today));
+}
+
+export function deskScheduledDay(scheduled: string | undefined): string {
+  return dayOf(scheduled ?? "");
+}
+
+export function deskOnDay(scheduled: string | undefined, today: string): boolean {
+  const day = deskScheduledDay(scheduled);
+  return Boolean(day) && day === today;
+}
+
+export function deskThisWeek(scheduled: string | undefined, today: string): boolean {
+  const day = deskScheduledDay(scheduled);
+  if (!day) return false;
+  const start = deskWeekStart(today);
+  return day >= start && day < addDays(start, 7);
+}
+
+export function deskMatchesQuick(row: DeskRow, chip: DeskQuickChip, today: string): boolean {
+  if (chip === "today") return deskOnDay(row.scheduled, today);
+  if (chip === "week") return deskThisWeek(row.scheduled, today);
+  if (chip === "to_invoice") return row.main === "finished";
+  if (chip === "overdue") return deskOverdue(row, today);
+  return deskKeyPickup(row);
+}
+
+/** Every selected chip must match. An empty selection keeps the rows. */
+export function deskRowsForQuick(rows: readonly DeskRow[], chips: readonly DeskQuickChip[], today: string): DeskRow[] {
+  if (chips.length === 0) return [...rows];
+  return rows.filter((row) => chips.every((chip) => deskMatchesQuick(row, chip, today)));
+}
+
+export function deskQuickCount(rows: readonly DeskRow[], chip: DeskQuickChip, today: string): number {
+  return rows.filter((row) => deskMatchesQuick(row, chip, today)).length;
+}
+
+/** Invoice incl-GST when the page has it, otherwise the quote. Blank when neither figure came back. */
+export function deskAmountInc(row: { quote: DeskDoc | null; invoices: readonly DeskDoc[] }): string {
+  const invoice = row.invoices.map((item) => (item.amountInc ?? "").trim()).find(Boolean);
+  if (invoice) return invoice;
+  return (row.quote?.amountInc ?? "").trim();
+}
+
+const deskMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+export function deskShortDate(value: string): string {
+  const day = value.trim().slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return "";
+  const month = deskMonths[Number(match[2]) - 1];
+  if (!month) return "";
+  return `${Number(match[3])} ${month} ${match[1]}`;
+}
+
+export function deskMoney(value: string): string {
+  if (!value.trim()) return "";
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "";
+  return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(amount);
+}
+
+/** Customer name from the quote or invoice, otherwise the PM email on the job. */
+export function deskPm(row: { pmEmail?: string; quote: DeskDoc | null; invoices: readonly DeskDoc[] }): string {
+  const named = (row.quote?.customer ?? "").trim() || row.invoices.map((item) => (item.customer ?? "").trim()).find(Boolean) || "";
+  return named || (row.pmEmail ?? "").trim();
+}
+
+/** Row click, the Details button, and Esc or Close. */
+export function deskPanelAfter(openId: string, event: "row" | "details" | "close" | "escape", jobId = ""): string {
+  if (event === "close" || event === "escape") return "";
+  return jobId || openId;
+}
+
 function textOf(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const row = value as { title?: { plain_text?: string }[]; rich_text?: { plain_text?: string }[]; url?: unknown };
@@ -105,6 +268,51 @@ function relationOf(value: unknown): string {
   const relation = (value as { relation?: { id?: string }[] }).relation;
   const id = relation?.[0]?.id;
   return typeof id === "string" ? id : "";
+}
+
+function selectOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const select = (value as { select?: { name?: string } }).select;
+  return typeof select?.name === "string" ? select.name.trim() : "";
+}
+
+function dateOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const formula = (value as { formula?: { date?: { start?: string } } }).formula;
+  const fromFormula = formula?.date?.start;
+  if (typeof fromFormula === "string" && fromFormula.trim()) return fromFormula.trim().slice(0, 10);
+  const start = (value as { date?: { start?: string } }).date?.start;
+  return typeof start === "string" ? start.trim().slice(0, 10) : "";
+}
+
+function moneyOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const formula = (value as { formula?: { number?: unknown } }).formula;
+  const raw = formula && typeof formula.number === "number" ? formula.number : (value as { number?: unknown }).number;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return "";
+  return raw.toFixed(2);
+}
+
+function flagOf(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if ((value as { checkbox?: unknown }).checkbox === true) return true;
+  const formula = (value as { formula?: { boolean?: unknown; checkbox?: unknown; number?: unknown } }).formula;
+  if (!formula) return false;
+  if (formula.boolean === true || formula.checkbox === true) return true;
+  return typeof formula.number === "number" && formula.number > 0;
+}
+
+function rollupOf(value: unknown): string {
+  const direct = textOf(value);
+  if (direct) return direct;
+  if (!value || typeof value !== "object") return "";
+  const array = (value as { rollup?: { array?: unknown[] } }).rollup?.array;
+  if (!Array.isArray(array)) return "";
+  for (const item of array) {
+    const text = textOf(item);
+    if (text) return text;
+  }
+  return "";
 }
 
 const invoiceDocKeys = ["Doc ID (Deposit Invoice)", "Doc ID (Stage 1)", "Doc ID (Stage 2)", "Doc ID (Final Invoice)", "Doc ID (General)"];
@@ -123,7 +331,19 @@ export function deskInvoiceFromPage(page: { id?: string; properties?: Record<str
   if (!jobId) return null;
   const docId = invoiceDocKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "";
   const pdfUrl = invoiceUrlKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "";
-  return { pageId: page.id, jobId, number: textOf(properties["Invoice ID"]), docId, pdfUrl };
+  return {
+    pageId: page.id,
+    jobId,
+    number: textOf(properties["Invoice ID"]),
+    docId,
+    pdfUrl,
+    amountInc: moneyOf(properties["Invoice Amount (inc GST)"]),
+    dueOn: dateOf(properties["Due Date"]),
+    paidOn: dateOf(properties["Paid Date"]),
+    docStatus: selectOf(properties.Status),
+    customer: rollupOf(properties["Customer Name (rollup)"]),
+    overdueLong: flagOf(properties["Overdue 30+"]),
+  };
 }
 
 function deskDocFromPage(page: { id?: string; properties?: Record<string, unknown> }, numberKey: string, docKey: string, urlKeys: readonly string[]): DeskDoc | null {
@@ -137,5 +357,8 @@ function deskDocFromPage(page: { id?: string; properties?: Record<string, unknow
     number: textOf(properties[numberKey]),
     docId: textOf(properties[docKey]),
     pdfUrl: urlKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "",
+    amountInc: moneyOf(properties["Quoted Amount (inc GST)"]),
+    customer: rollupOf(properties["Customer Name (rollup)"]),
+    docStatus: selectOf(properties.Status),
   };
 }
