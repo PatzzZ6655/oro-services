@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth/current";
 import { AddressLookup } from "@/components/field-tools/address-lookup";
 import { AlwaysOn } from "@/components/field-tools/always-on";
 import { Calculators } from "@/components/field-tools/calculators";
+import { RecentReports, RecentReportsPlaceholder, SafetyGroup } from "@/components/internal/field-safety";
 import { PortalFallback, PortalFrame } from "@/components/internal/portal-frame";
 import { metroCouncilChoices } from "@/lib/field-tools/pack";
 import { reportCards } from "@/lib/reports/catalog";
@@ -45,6 +46,13 @@ async function FieldToolsPage() {
             </li>
           ))}
         </ul>
+      </section>
+      <SafetyGroup />
+      <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-4">
+        <h2 className="text-base font-semibold text-brand-navy">Recent reports</h2>
+        <Suspense fallback={<RecentReportsPlaceholder />}>
+          <RecentReports />
+        </Suspense>
       </section>
       <AddressLookup councils={metroCouncilChoices()} />
       <AlwaysOn />

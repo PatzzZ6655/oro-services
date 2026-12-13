@@ -34,7 +34,7 @@ export const portalGroups: readonly PortalGroup[] = [
   {
     title: "Tools",
     links: [
-      { href: "/internal/field-tools", label: "Field tools", hint: "打开现场工具。检查表从那里进入。" },
+      { href: "/internal/field-tools", label: "Field tools", hint: "打开现场工具。安全表和检查表在那里。" },
       { href: "/jobs/photos", label: "Photos", hint: "打开照片。不从这里上传。" },
       { href: "/internal/draw", label: "Drawings", hint: "打开图纸。不从这里保存。" },
       { href: "/internal/platform/automations", label: "Automations", hint: "打开自动化列表。不从这里运行。" },
