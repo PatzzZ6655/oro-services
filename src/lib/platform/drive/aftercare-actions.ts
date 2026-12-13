@@ -29,7 +29,37 @@ export const aftercareApprovedFolder = quoteDecisionFolders.emoro.approve;
 export const aftercareQuoteSentStatus = "Pending Approved (aftercare)";
 export const aftercareQuoteMoveStatus = "Approved (Webook)";
 export const aftercareExpiredTrigger = "Expired_Webhook";
-export const aftercareExpiredStatus = "Expired";
+
+/** Live warranty columns. The moved checkbox keeps Notion's odd ending. */
+export const aftercareTicketDocField = "Doc ID (aftercare ticket)";
+export const aftercareTicketPdfField = "PDF ID (aftercare ticket)";
+export const aftercareTicketUrlField = "URL (aftercare ticket)";
+export const aftercareTicketMovedField = "PDF File Moved (aftercare ticket)e)";
+
+/**
+ * The #286 spec says expiry writes Aftercare Status "Expired".
+ * That name is not an Aftercare Status option. "Expired" is a Warrenty Status option.
+ * Aftercare Status stays "Expired_Webhook", which is a real option and the trigger.
+ */
+export const aftercareWarrantyExpiredStatus = "Expired";
+
+export function aftercareTicketDocProperties(docId: string): Record<string, unknown> {
+  return { [aftercareTicketDocField]: { rich_text: [{ type: "text", text: { content: docId } }] } };
+}
+
+export function aftercareTicketPdfProperties(pdfId: string, url: string): Record<string, unknown> {
+  return {
+    [aftercareTicketPdfField]: { rich_text: [{ type: "text", text: { content: pdfId } }] },
+    [aftercareTicketUrlField]: { url },
+  };
+}
+
+export function aftercareExpireProperties(): Record<string, unknown> {
+  return {
+    "Warrenty Status": { select: { name: aftercareWarrantyExpiredStatus } },
+    [aftercareTicketMovedField]: { checkbox: true },
+  };
+}
 
 export function aftercareTicketFileName(warrantyId: string, address: string, startDate: string): string {
   const safe = (value: string) => value.replace(/[\\/]/g, " ").replace(/\s+/g, " ").trim();
