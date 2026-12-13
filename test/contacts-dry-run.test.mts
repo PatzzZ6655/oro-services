@@ -40,6 +40,33 @@ test("a dry run marks a phone already on another page or in Google", () => {
   assert.equal(saved[0]?.outcome, "already-saved");
 });
 
+test("a real job address rollup supplies the street in the proposed name", () => {
+  const jobs = [{
+    id: "43491037-f9ca-81fc-83fc-d126f7ef27f0",
+    properties: {
+      "Property Address (rollup)": {
+        rollup: {
+          type: "array",
+          array: [{ type: "title", title: [{ plain_text: "TEST 97 Invoice Test St, Mitcham VIC 3132" }] }],
+        },
+      },
+    },
+  }];
+  const contacts = [{
+    id: "person-jean",
+    properties: {
+      Name: { title: [{ plain_text: "Jean Chen" }] },
+      Phone: { phone_number: "0430016655" },
+      Jobs: { relation: [{ id: "43491037-f9ca-81fc-83fc-d126f7ef27f0" }] },
+      Select: { select: { name: "Tenant" } },
+    },
+  }];
+  const rows = dryContactsFromPages("emoro", jobs, contacts);
+  assert.equal(rows[0]?.address, "TEST 97 Invoice Test St, Mitcham VIC 3132");
+  const [shown] = planContactDryRun(rows, []);
+  assert.equal(shown?.displayName, "Jean Chen · TEST 97 Invoice Test St · Tenant");
+});
+
 test("a contact with no job is left out, and the preview does not write", () => {
   const jobs = [{ id: "job-1", properties: { "Property Address (rollup)": { title: [{ plain_text: "1 Test St, Mitcham" }] } } }];
   const contacts = [

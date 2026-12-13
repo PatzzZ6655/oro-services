@@ -2,7 +2,7 @@ import { contactRole, roleLabel, type ContactRole } from "@/lib/jobs-app/contact
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderTenantEmail, placeholderTenantName } from "@/lib/platform/contacts/plan";
-import { emailText, notionId, phoneText, plain, relationIds, selectName, urlText, type NotionPage } from "@/lib/platform/fields";
+import { emailText, notionId, phoneText, plain, relationIds, rollupText, selectName, urlText, type NotionPage } from "@/lib/platform/fields";
 
 export type DryContact = {
   notionId: string;
@@ -72,9 +72,10 @@ function phoneKey(phone: string): string {
  * What a later save would create. Matches are by phone, then email, against other Notion pages and Google.
  * Nothing here writes.
  */
+/** The job address is a rollup of the property title, not a title on the job itself. */
 function addressOf(properties: Record<string, unknown>): string {
   for (const name of ["Property Address (rollup)", "Address Rollup"]) {
-    const text = plain(properties[name]);
+    const text = rollupText(properties[name]) || plain(properties[name]);
     if (text) return text;
   }
   return "";
