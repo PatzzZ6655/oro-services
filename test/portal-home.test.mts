@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { deskMainOrder, deskMainTone } from "@/lib/jobs-app/desk-list";
+import { everySafetyKindLinked, safetyHints, safetyLinks } from "@/lib/internal/field-safety";
 import { portalActions, portalGroups, portalHrefs } from "@/lib/internal/portal-links";
 import { buildPortalOverview } from "@/lib/internal/portal-overview";
 
@@ -10,6 +11,7 @@ const page = readFileSync(new URL("../src/app/internal/(portal)/page.tsx", impor
 const drive = readFileSync(new URL("../src/lib/reports/drive.ts", import.meta.url), "utf8");
 const config = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
 const fieldTools = readFileSync(new URL("../src/app/internal/(portal)/field-tools/page.tsx", import.meta.url), "utf8");
+const fieldSafety = readFileSync(new URL("../src/components/internal/field-safety.tsx", import.meta.url), "utf8");
 const home = readFileSync(new URL("../src/components/internal/portal-home.tsx", import.meta.url), "utf8");
 
 const kept = [
@@ -32,22 +34,32 @@ const kept = [
   "/jobs",
 ];
 
-test("the staff home paints the shell before the Drive list", () => {
+test("the staff home stops after the groups, and Field tools loads reports after the shell", () => {
   const hubStart = page.indexOf("async function Hub");
   const hubEnd = page.indexOf("function JobsOverviewPlaceholder");
   const hub = page.slice(hubStart, hubEnd);
   assert.match(hub, /await requireUser\(\)/);
   assert.match(hub, /<PortalFrame/);
-  assert.equal(hub.includes("recentReports"), false);
-  assert.equal(hub.includes("listRecentReports"), false);
-  assert.equal(hub.includes("listCachedRecentReports"), false);
+  assert.equal(page.includes("Recent reports"), false);
+  assert.equal(page.includes("Safety"), false);
+  assert.equal(page.includes("listCachedRecentReports"), false);
+  assert.equal(page.includes("safetyCards"), false);
   assert.equal(hub.includes("listDeskNotionJobs"), false);
-  assert.match(page, /<Suspense fallback=\{<RecentReportsPlaceholder \/>\}>/);
-  assert.match(page, /Loading recent reports…/);
-  assert.match(page, /await connection\(\)/);
-  assert.match(page, /await listCachedRecentReports\(\)/);
   assert.equal(page.includes("tape.orosvc.com"), false);
-  assert.match(page, /requireUser/);
+  const toolsStart = fieldTools.indexOf("async function FieldToolsPage");
+  const tools = fieldTools.slice(toolsStart);
+  assert.match(tools, /await requireUser\(\)/);
+  assert.equal(tools.includes("listCachedRecentReports"), false);
+  assert.match(fieldTools, /<Suspense fallback=\{<RecentReportsPlaceholder \/>\}>/);
+  assert.match(fieldSafety, /Loading recent reports…/);
+  assert.match(fieldSafety, /await listCachedRecentReports\(\)/);
+  assert.equal(everySafetyKindLinked(), true);
+  assert.equal(safetyLinks.some((link) => link.href === "/internal/training"), true);
+  for (const link of safetyLinks) {
+    assert.match(link.hint, /[\u3400-\u9fff]/);
+    assert.equal(/make|notion/i.test(link.hint), false);
+    assert.equal(safetyHints[link.kind], link.hint);
+  }
 });
 
 test("the home drops the to-do list, inspections, and the quick-action grid", () => {
@@ -61,6 +73,8 @@ test("the home drops the to-do list, inspections, and the quick-action grid", ()
   assert.match(fieldTools, /reportCards\.map/);
   assert.match(fieldTools, /\/internal\/reports\/\$\{card\.kind\}/);
   assert.match(fieldTools, /Inspections and job records/);
+  assert.match(fieldTools, /<SafetyGroup \/>/);
+  assert.match(fieldTools, /Recent reports/);
 });
 
 test("every old staff link stays, grouped, with a Chinese hint", () => {
