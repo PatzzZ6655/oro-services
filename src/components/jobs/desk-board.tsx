@@ -1,0 +1,303 @@
+"use client";
+
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { Key, X } from "lucide-react";
+import { ActionHint } from "@/components/jobs/action-hint";
+import { mapsHref } from "@/lib/jobs-app/address";
+import {
+  deskAmountInc,
+  deskContactPending,
+  deskKeyPickup,
+  deskMainBar,
+  deskMainTone,
+  deskMoney,
+  deskOnDay,
+  deskOverdue,
+  deskPm,
+  deskShortDate,
+  type DeskRow,
+} from "@/lib/jobs-app/desk-list";
+import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
+import { mainStatusLabels } from "@/lib/job-status/map";
+
+const addressWidth = 248;
+const tenantWidth = 176;
+
+export function DeskBoard({
+  rows,
+  openId,
+  today,
+  onOpen,
+  onClose,
+  panel,
+}: {
+  rows: readonly DeskRow[];
+  openId: string;
+  today: string;
+  onOpen: (jobId: string) => void;
+  onClose: () => void;
+  panel: (row: DeskRow) => ReactNode;
+}) {
+  const open = rows.find((row) => row.jobId === openId) ?? null;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    closeRef.current?.focus();
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+        <div className="h-full overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="min-w-max border-separate border-spacing-0 text-left">
+            <caption className="sr-only">Jobs. Address and tenant stay visible. Open a row for quotes, invoices, and the rest of the job.</caption>
+            <thead>
+              <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <th style={{ width: addressWidth, minWidth: addressWidth, maxWidth: addressWidth }} className="sticky left-0 top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2">Address</th>
+                <th style={{ left: addressWidth, width: tenantWidth, minWidth: tenantWidth, maxWidth: tenantWidth }} className="sticky top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)]">Tenant</th>
+                <th className="sticky top-0 z-20 min-w-44 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
+                <th className="sticky top-0 z-20 min-w-28 border-b border-slate-200 bg-slate-50 px-3 py-2">Scheduled</th>
+                <th className="sticky top-0 z-20 min-w-40 border-b border-slate-200 bg-slate-50 px-3 py-2">PM / agency</th>
+                <th className="sticky top-0 z-20 min-w-24 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
+                <th className="sticky top-0 z-20 min-w-40 border-b border-slate-200 bg-slate-50 px-3 py-2">Flags</th>
+                <th className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">More</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <DeskTableRow key={row.jobId} row={row} today={today} open={row.jobId === openId} onOpen={() => onOpen(row.jobId)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {open ? (
+        <div className="fixed inset-0 z-40">
+          <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
+          <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-lg flex-col bg-white shadow-2xl">
+            <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} />
+            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
+              <DeskSummary row={open} today={today} />
+              <section className="flex flex-col gap-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
+                {panel(open)}
+              </section>
+            </div>
+          </aside>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: string; open: boolean; onOpen: () => void }) {
+  const overdue = deskOverdue(row, today);
+  const surface = open ? "bg-slate-100" : overdue ? "bg-rose-50" : "bg-white";
+  const cell = `border-b border-slate-200 px-3 py-3 align-top ${surface}`;
+  return (
+    <tr className="cursor-pointer" onClick={onOpen}>
+      <td style={{ width: addressWidth, minWidth: addressWidth, maxWidth: addressWidth }} className={`sticky left-0 z-10 ${cell}`}>
+        <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
+        <div className="pl-2">
+          {row.test ? <span className="mb-1 inline-flex rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
+          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="block text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
+            {row.address || row.title}
+          </a>
+          <div className="mt-1.5"><CompanyBadge business={row.business} /></div>
+        </div>
+      </td>
+      <td style={{ left: addressWidth, width: tenantWidth, minWidth: tenantWidth, maxWidth: tenantWidth }} className={`sticky z-10 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)] ${cell}`}>
+        <TenantBlock name={row.tenantName ?? ""} phone={row.tenantPhone ?? ""} />
+      </td>
+      <td className={cell}>
+        <StatusBlock status={row.status} main={row.main} />
+      </td>
+      <td className={`${cell} text-sm`}>
+        <Schedule scheduled={row.scheduled ?? ""} today={today} />
+      </td>
+      <td className={`${cell} text-sm font-medium text-slate-800`}>{deskPm(row) || "—"}</td>
+      <td className={`${cell} text-right text-sm font-semibold tabular-nums text-slate-900`}>{deskMoney(deskAmountInc(row)) || "—"}</td>
+      <td className={cell}><Flags row={row} today={today} /></td>
+      <td className={cell}>
+        <button type="button" className="font-semibold underline" onClick={(event) => { event.stopPropagation(); onOpen(); }}>Details</button>
+      </td>
+    </tr>
+  );
+}
+
+function DeskPanelHead({
+  row,
+  today,
+  titleId,
+  closeRef,
+  onClose,
+}: {
+  row: DeskRow;
+  today: string;
+  titleId: string;
+  closeRef: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+}) {
+  const overdue = deskOverdue(row, today);
+  return (
+    <div className={`shrink-0 border-b border-slate-200 ${overdue ? "bg-rose-50" : "bg-white"}`}>
+      <span aria-hidden="true" className={`block h-1.5 w-full ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
+      <div className="flex items-start justify-between gap-3 px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <CompanyBadge business={row.business} />
+            {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
+            <StatusBlock status={row.status} main={row.main} />
+          </div>
+          <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{row.title || row.address}</h2>
+          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 block text-sm font-medium text-brand-navy underline">{row.address || row.title}</a>
+        </div>
+        <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
+          <X aria-hidden="true" className="h-5 w-5" />
+          <span className="sr-only">Close</span>
+        </button>
+      </div>
+      <div className="px-4 pb-3"><ActionHint id="deskPanel" /></div>
+    </div>
+  );
+}
+
+function DeskSummary({ row, today }: { row: DeskRow; today: string }) {
+  const mapped = row.main ? mainStatusLabels[row.main] : "";
+  const status = mapped ? `${mapped} · ${row.status}` : row.status;
+  const phone = row.tenantPhone ? formatPhone(row.tenantPhone) : "";
+  return (
+    <>
+      {deskOverdue(row, today) ? <p className="rounded-xl bg-rose-100 px-3 py-2 text-sm font-semibold text-rose-950">Invoice overdue</p> : null}
+      {deskContactPending(row) ? <p className="rounded-xl bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950">Contact pending</p> : null}
+      {deskKeyPickup(row) ? (
+        <p className="flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-900">
+          <Key aria-hidden="true" className="h-4 w-4" />
+          Key pickup
+        </p>
+      ) : null}
+      {row.description ? <p className="text-sm leading-6 text-slate-700">{row.description}</p> : null}
+      <Section title="Job">
+        <Field label="Status" value={status || "—"} />
+        <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
+      </Section>
+      <Section title="People">
+        <Field label="Tenant" value={row.tenantName || "—"} />
+        <Field label="Tenant phone" value={phone || "—"} />
+        <Field label="PM / agency" value={deskPm(row) || "—"} />
+      </Section>
+      <Section title="Schedule">
+        <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
+        <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
+        <Field label="Completed" value={deskShortDate(row.completedOn ?? "") || "—"} />
+      </Section>
+      <Section title="Keys">
+        <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
+        <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
+        <Field label="Key email" value={row.keyEmailStatus || "—"} />
+      </Section>
+      <Section title="Quote">
+        {row.quote ? (
+          <>
+            <Field label="Quote" value={row.quote.number || "Quote"} />
+            <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || "—"} />
+          </>
+        ) : <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>}
+      </Section>
+      <Section title="Invoices">
+        {row.invoices.length > 0 ? row.invoices.map((invoice) => (
+          <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
+        )) : <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>}
+      </Section>
+    </>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
+      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
+    </section>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div className={value.length > 42 ? "col-span-2" : ""}>
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="mt-0.5 text-sm text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function CompanyBadge({ business }: { business: DeskRow["business"] }) {
+  const emoro = business === "emoro";
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${emoro ? "border-orange-200 bg-orange-50 text-brand-orange-ink" : "border-blue-200 bg-blue-50 text-brand-blue"}`}>
+      <span aria-hidden="true">{emoro ? "🟠" : "🔵"}</span>
+      {emoro ? "Emoro" : "Emporo"}
+    </span>
+  );
+}
+
+function StatusBlock({ status, main }: { status: string; main: DeskRow["main"] }) {
+  if (!main) return <span className="text-sm">{status}</span>;
+  return (
+    <span className="block max-w-52 text-left">
+      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{mainStatusLabels[main]}</span>
+      <span className="mt-1 block text-[11px] leading-4 text-slate-500">{status}</span>
+    </span>
+  );
+}
+
+function TenantBlock({ name, phone }: { name: string; phone: string }) {
+  const dial = phone ? normalizePhone(phone) : null;
+  return (
+    <div>
+      <p className="text-sm font-semibold text-slate-900">{name || "—"}</p>
+      {dial ? (
+        <a href={`tel:${dial}`} onClick={(event) => event.stopPropagation()} className="mt-0.5 inline-flex min-h-11 items-center text-sm font-medium text-slate-700 underline decoration-slate-300 underline-offset-2">
+          {formatPhone(phone)}
+        </a>
+      ) : phone ? <p className="mt-0.5 text-sm text-slate-700">{phone}</p> : <p className="mt-0.5 text-xs text-slate-400">No phone</p>}
+    </div>
+  );
+}
+
+function Schedule({ scheduled, today }: { scheduled: string; today: string }) {
+  const label = deskShortDate(scheduled);
+  if (!label) return <span className="text-slate-400">Not set</span>;
+  const todayJob = deskOnDay(scheduled, today);
+  return (
+    <span className="tabular-nums">
+      {todayJob ? <span className="mb-0.5 block text-xs font-semibold text-brand-navy">Today</span> : null}
+      <span className="text-slate-800">{label}</span>
+    </span>
+  );
+}
+
+function Flags({ row, today }: { row: DeskRow; today: string }) {
+  const flags: { id: string; className: string; text: string }[] = [];
+  if (deskOverdue(row, today)) flags.push({ id: "overdue", className: "bg-rose-200 text-rose-950", text: "Invoice overdue" });
+  if (deskContactPending(row)) flags.push({ id: "pending", className: "bg-amber-200 text-amber-950", text: "Contact pending" });
+  if (deskKeyPickup(row)) flags.push({ id: "keys", className: "bg-slate-800 text-white", text: "Key pickup" });
+  if (flags.length === 0) return <span className="text-sm text-slate-300">—</span>;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {flags.map((flag) => (
+        <span key={flag.id} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${flag.className}`}>
+          {flag.id === "keys" ? <Key aria-hidden="true" className="h-3.5 w-3.5" /> : null}
+          {flag.text}
+        </span>
+      ))}
+    </div>
+  );
+}

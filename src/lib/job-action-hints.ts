@@ -45,6 +45,8 @@ export const actionHints = {
   quoteMarkSent: "只把报价记为已发，不发邮件",
   quoteImport: "从已存邮件读出报价。确认后才保存，不发送。",
   deskStatus: "只筛选这一屏的工单。不改状态。",
+  deskQuick: "只按今天、本周、待开票、逾期或取钥匙筛选。",
+  deskPanel: "打开这一单。关闭不改工单。",
   contactsPreview: "只预览将建的联系人。不写入。",
   contactsSync: "只新建预览里会新建的人，写回 ID。不改已有。",
   quoteEmail: "准备报价邮件，点发送才发出",

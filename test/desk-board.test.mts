@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  deskAmountInc,
+  deskContactPending,
+  deskInvoiceFromPage,
+  deskKeyPickup,
+  deskMatchesQuick,
+  deskMelbourneDay,
+  deskMoney,
+  deskOverdue,
+  deskPanelAfter,
+  deskPm,
+  deskQuoteFromPage,
+  deskRowsForQuick,
+  deskThisWeek,
+  deskWeekStart,
+  type DeskRow,
+} from "@/lib/jobs-app/desk-list";
+
+const today = "2026-12-13";
+
+function row(patch: Partial<DeskRow> & Pick<DeskRow, "status">): DeskRow {
+  return {
+    jobId: "job-1",
+    business: "emoro",
+    address: "TEST 1 Edge St",
+    title: "TEST 1 Edge St",
+    test: true,
+    main: "in_progress",
+    quote: null,
+    invoices: [],
+    ...patch,
+  };
+}
+
+test("a row click or Details opens the panel, and Esc or Close clears it", () => {
+  assert.equal(deskPanelAfter("", "row", "job-1"), "job-1");
+  assert.equal(deskPanelAfter("", "details", "job-1"), "job-1");
+  assert.equal(deskPanelAfter("job-1", "escape"), "");
+  assert.equal(deskPanelAfter("job-1", "close"), "");
+  assert.equal(deskPanelAfter("job-1", "row", "job-2"), "job-2");
+});
+
+test("quick chips use the scheduled day, finished status, overdue invoice, and key pickup", () => {
+  assert.equal(deskWeekStart(today), "2026-12-07");
+  assert.equal(deskThisWeek("2026-12-07", today), true);
+  assert.equal(deskThisWeek("2026-12-13", today), true);
+  assert.equal(deskThisWeek("2026-12-14", today), false);
+  assert.equal(deskThisWeek("2026-12-06", today), false);
+  const todayRow = row({ status: "In Progress", scheduled: "2026-12-13T09:00:00+11:00", main: "in_progress" });
+  const finish = row({ status: "Mark as Job Finish", main: "finished", scheduled: "2026-12-01" });
+  const late = row({
+    status: "Invoicing (final)",
+    main: "invoicing",
+    invoices: [{ pageId: "i", jobId: "job-1", number: "INV", docId: "", pdfUrl: "", dueOn: "2026-12-01", paidOn: "", docStatus: "Sent (Final Tax Invoice)" }],
+  });
+  const draft = row({
+    status: "Invoicing (final)",
+    main: "invoicing",
+    invoices: [{ pageId: "i", jobId: "job-1", number: "INV", docId: "", pdfUrl: "", dueOn: "2026-12-01", docStatus: "Draft" }],
+  });
+  const keys = row({ status: "Quoting (Collect Key)", main: "quoting", vacant: false });
+  const returning = row({ status: "In Progress (Return Key)", main: "in_progress" });
+  assert.equal(deskMatchesQuick(todayRow, "today", today), true);
+  assert.equal(deskMatchesQuick(todayRow, "week", today), true);
+  assert.equal(deskMatchesQuick(finish, "to_invoice", today), true);
+  assert.equal(deskMatchesQuick(todayRow, "to_invoice", today), false);
+  assert.equal(deskMatchesQuick(late, "overdue", today), true);
+  assert.equal(deskMatchesQuick(draft, "overdue", today), false);
+  assert.equal(deskOverdue(row({ status: "Overdued", main: "invoicing" }), today), true);
+  assert.equal(deskKeyPickup(keys), true);
+  assert.equal(deskKeyPickup(row({ status: "In Progress", vacant: true })), true);
+  assert.equal(deskKeyPickup(returning), false);
+  const both = deskRowsForQuick([todayRow, finish], ["today", "to_invoice"], today);
+  assert.equal(both.length, 0);
+  assert.equal(deskRowsForQuick([todayRow, finish], [], today).length, 2);
+});
+
+test("contact pending is only a placeholder tenant, and a blank name is left alone", () => {
+  assert.equal(deskContactPending({ status: "New Work Order", tenantName: "", tenantEmail: "" }), false);
+  assert.equal(deskContactPending({ status: "Contacting Tenant 1", tenantName: "Maya Chen", tenantEmail: "maya@example.com" }), false);
+  assert.equal(deskContactPending({ status: "Contacting Tenant 0", tenantName: "Unknown", tenantEmail: "unknown@gmail.com" }), true);
+  assert.equal(deskContactPending({ status: "In Progress", vacant: true, tenantName: "Vacant" }), false);
+});
+
+test("amount and PM stay blank unless the page actually has them", () => {
+  const priced = row({
+    status: "Quoting",
+    pmEmail: "pm@agency.example",
+    quote: { pageId: "q", jobId: "job-1", number: "Q1", docId: "", pdfUrl: "", amountInc: "110.00", customer: "" },
+    invoices: [{ pageId: "i", jobId: "job-1", number: "I1", docId: "", pdfUrl: "", amountInc: "220.00", customer: "Harbour Property" }],
+  });
+  assert.equal(deskAmountInc(priced), "220.00");
+  assert.equal(deskMoney("220.00").includes("220"), true);
+  assert.equal(deskMoney(""), "");
+  assert.equal(deskPm(priced), "Harbour Property");
+  assert.equal(deskPm(row({ status: "Quoting", pmEmail: "pm@agency.example" })), "pm@agency.example");
+  assert.equal(deskPm(row({ status: "Quoting" })), "");
+  const quote = deskQuoteFromPage({
+    id: "page",
+    properties: {
+      Job: { relation: [{ id: "job-1" }] },
+      "Quote ID": { title: [{ plain_text: "TEST_Q_1" }] },
+      "Quoted Amount (inc GST)": { formula: { type: "number", number: 110 } },
+      "Customer Name (rollup)": { rollup: { array: [{ title: [{ plain_text: "Harbour" }] }] } },
+    },
+  });
+  assert.equal(quote?.amountInc, "110.00");
+  assert.equal(quote?.customer, "Harbour");
+  const invoice = deskInvoiceFromPage({
+    id: "inv",
+    properties: {
+      Job: { relation: [{ id: "job-1" }] },
+      "Invoice ID": { title: [{ plain_text: "TEST_INV_1" }] },
+      "Due Date": { formula: { date: { start: "2026-12-01" } } },
+      "Paid Date": { date: { start: "" } },
+      Status: { select: { name: "Sent (Final Tax Invoice)" } },
+      "Overdue 30+": { formula: { boolean: true } },
+    },
+  });
+  assert.equal(invoice?.dueOn, "2026-12-01");
+  assert.equal(invoice?.overdueLong, true);
+  assert.equal(deskOverdue(row({ status: "Invoicing (final)", invoices: invoice ? [invoice] : [] }), today), true);
+});
+
+test("the desktop board opens one panel and keeps every current action", () => {
+  const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
+  assert.match(board, /onClick=\{onOpen\}/);
+  assert.match(board, /role="dialog"/);
+  assert.match(board, /Escape/);
+  assert.match(board, />Details</);
+  assert.match(board, /aria-label="Close details"/);
+  assert.match(desk, /<DeskBoard/);
+  assert.match(desk, /<DeskDetail/);
+  assert.match(desk, /<DocActions/);
+  assert.match(desk, /min-\[1100px\]:hidden/);
+  assert.match(desk, /Open this list on a desktop screen/);
+  for (const label of ["Write quote", "Import quote from email", "Mark accepted", "Mark as paid", "Undo paid", "Reminder preview", "Variation", "Flourish quote", "Aftercare quote", "Export variation", "Move variation"]) {
+    assert.equal(desk.includes(label), true, label);
+  }
+  assert.equal(desk.includes("invoice.sent && invoice.pdfUrl && !invoice.paidAt"), true);
+  assert.equal(desk.includes("quote.status === \"accepted\""), true);
+  assert.equal(board.includes("Sample data"), false);
+  assert.equal(desk.includes("Sample data"), false);
+  assert.equal(deskMelbourneDay(new Date("2026-12-13T00:30:00+11:00")), "2026-12-13");
+});

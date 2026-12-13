@@ -58,6 +58,18 @@ export async function POST(request: Request) {
     address: job.address,
     title: job.title,
     status: job.status,
+    tenantName: job.tenant ?? "",
+    tenantPhone: job.tenantPhone ?? "",
+    tenantEmail: job.tenantEmail ?? "",
+    scheduled: (job.scheduled ?? "").slice(0, 10),
+    pmEmail: job.pmEmail ?? "",
+    vacant: job.vacant === true,
+    keyPickupOn: job.keyPickupOn ?? "",
+    keyEmailStatus: job.keyEmailStatus ?? "",
+    keysReturned: job.keysReturned === true,
+    description: job.description ?? "",
+    departedOn: (job.departedAt ?? "").slice(0, 10),
+    completedOn: (job.completedAt ?? "").slice(0, 10),
   }));
   const [quotes, invoices] = await Promise.all([recentDocs(business, "quote"), recentDocs(business, "invoice")]);
   return jobsJson({

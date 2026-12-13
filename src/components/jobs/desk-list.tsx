@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
@@ -14,7 +14,8 @@ import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billin
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
-import { deskMainChoices, deskMainTone, deskRowsForMain, type DeskDoc, type DeskRow } from "@/lib/jobs-app/desk-list";
+import { DeskBoard } from "@/components/jobs/desk-board";
+import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, type DeskDoc, type DeskQuickChip, type DeskRow } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -27,7 +28,17 @@ export function DeskList() {
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
   const [main, setMain] = useState("all");
-  const shown = deskRowsForMain(rows ?? [], main);
+  const [quick, setQuick] = useState<DeskQuickChip[]>([]);
+  const today = deskMelbourneDay(new Date());
+  const statusRows = deskRowsForMain(rows ?? [], main);
+  const shown = deskRowsForQuick(statusRows, quick, today);
+  const quickChips: { id: DeskQuickChip; label: string }[] = [
+    { id: "today", label: "Today" },
+    { id: "week", label: "This week" },
+    { id: "to_invoice", label: "To invoice" },
+    { id: "overdue", label: "Overdue" },
+    { id: "key_pickup", label: "Key pickup" },
+  ];
   const lock = useRef({ held: false });
 
   useEffect(() => {
@@ -116,56 +127,43 @@ export function DeskList() {
             ))}
           </div>
           <ActionHint id="deskStatus" />
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Quick filters">
+            {quickChips.map((chip) => {
+              const on = quick.includes(chip.id);
+              return (
+                <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "border-brand-navy bg-brand-navy text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+                  {chip.label}
+                  <span className="tabular-nums">{deskQuickCount(rows ?? [], chip.id, today)}</span>
+                </button>
+              );
+            })}
+            {quick.length > 0 ? <button type="button" onClick={() => setQuick([])} className="min-h-11 px-2 text-sm font-semibold underline">Clear</button> : null}
+          </div>
+          <ActionHint id="deskQuick" />
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
         {rows === null ? <p className="px-6 py-6 text-base">Loading</p> : null}
         {rows && rows.length === 0 ? <p className="px-6 py-6 text-base">No jobs for this business.</p> : null}
-        {rows && rows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
+        {rows && rows.length > 0 && statusRows.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
+        {statusRows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No jobs match these filters.</p> : null}
         {shown.length > 0 ? (
-          <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full border-separate border-spacing-0 text-left text-sm">
-              <thead>
-                <tr className="text-xs font-semibold uppercase">
-                  <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Address</th>
-                  <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Status</th>
-                  <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Quote</th>
-                  <th className="sticky top-0 border-b border-black bg-white px-4 py-2">Tax invoice</th>
-                  <th className="sticky top-0 border-b border-black bg-white px-4 py-2">More</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((row) => (
-                  <Fragment key={row.jobId}>
-                    <tr className="align-top">
-                      <td className="border-b border-black px-4 py-3">{row.test ? <span className="mr-2 rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}{row.address || row.title}</td>
-                      <td className="border-b border-black px-4 py-3">{row.main ? <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${deskMainTone[row.main]}`}>{row.status}</span> : row.status}</td>
-                      <td className="border-b border-black px-4 py-3">
-                        {row.quote ? <DocActions label={row.quote.number || "Quote"} doc={row.quote} hint="quoteUpdate" onUpdate={() => updateQuote(row, row.quote as DeskDoc)} /> : null}
-                      </td>
-                      <td className="border-b border-black px-4 py-3">
-                        <div className="flex flex-col gap-3">
-                          {row.invoices.map((invoice) => (
-                            <DocActions key={invoice.pageId} label={invoice.number || "Invoice"} doc={invoice} hint="invoiceUpdate" onUpdate={() => updateInvoice(row, invoice)} />
-                          ))}
-                        </div>
-                      </td>
-                      <td className="border-b border-black px-4 py-3">
-                        <button type="button" className="font-semibold underline" onClick={() => setOpenId((current) => current === row.jobId ? "" : row.jobId)}>{openId === row.jobId ? "Close" : "Details"}</button>
-                      </td>
-                    </tr>
-                    {openId === row.jobId ? (
-                      <tr key={`${row.jobId}-detail`}>
-                        <td colSpan={5} className="border-b border-black bg-neutral-50 px-4 py-4">
-                          <DeskDetail row={row} onNote={setNote} onError={setError} />
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
+          <DeskBoard
+            rows={shown}
+            openId={openId}
+            today={today}
+            onOpen={(jobId) => setOpenId(jobId)}
+            onClose={() => setOpenId("")}
+            panel={(row) => (
+              <div className="flex flex-col gap-4">
+                {row.quote ? <DocActions label={row.quote.number || "Quote"} doc={row.quote} hint="quoteUpdate" onUpdate={() => updateQuote(row, row.quote as DeskDoc)} /> : null}
+                {row.invoices.map((invoice) => (
+                  <DocActions key={invoice.pageId} label={invoice.number || "Invoice"} doc={invoice} hint="invoiceUpdate" onUpdate={() => updateInvoice(row, invoice)} />
                 ))}
-              </tbody>
-            </table>
-          </div>
+                <DeskDetail row={row} onNote={setNote} onError={setError} />
+              </div>
+            )}
+          />
         ) : null}
       </div>
     </div>
