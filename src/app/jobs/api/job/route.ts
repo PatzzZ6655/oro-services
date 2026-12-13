@@ -17,6 +17,7 @@ import { exactStatus } from "@/lib/job-status/edit";
 import { mapStatus } from "@/lib/job-status/map";
 import { statusShown } from "@/lib/job-status/shown-status";
 import { latestHandStatus, savePlatformStatus } from "@/lib/job-status/status-store";
+import { jobCopyPrefill } from "@/lib/jobs-app/job-copy";
 import { catchUpSteps, type CatchStepId } from "@/lib/jobs-app/status-catch-up";
 import { jobStepLinks } from "@/lib/jobs-app/next-step";
 import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
@@ -39,6 +40,12 @@ export async function POST(request: Request) {
     if (!staff) return denied;
   }
   const action = typeof body?.action === "string" ? body.action : "load";
+
+  if (action === "copyPrefill") {
+    const loaded = await loadJob(business, jobId);
+    if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
+    return jobsJson({ ok: true, prefill: jobCopyPrefill(loaded.job) });
+  }
 
   if (action === "load") {
     const loaded = await loadJob(business, jobId);

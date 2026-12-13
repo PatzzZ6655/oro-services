@@ -201,7 +201,7 @@ export async function createNativeJob(
   }
   const fetchImpl = deps.fetchImpl ?? fetch;
   const business = input.business;
-  if (input.setup.parentJobId) {
+  if (input.setup.parentJobId && input.setup.inheritParent !== false) {
     const parent = await loadJob(business, input.setup.parentJobId, fetchImpl).catch(() => null);
     if (parent?.ok) {
       const people = parent.job.contacts.filter((contact) => contact.role === "tenant");

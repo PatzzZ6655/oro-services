@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { Key, X } from "lucide-react";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { deskBookLabel, deskChangeTimeLabel } from "@/lib/job-action-hints";
+import { copyJobLabel, deskBookLabel, deskChangeTimeLabel } from "@/lib/job-action-hints";
 import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { mapsHref } from "@/lib/jobs-app/address";
 import {
@@ -89,6 +89,10 @@ export function DeskBoard({
               <DeskSummary row={open} today={today} />
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
+                <div className="flex flex-col">
+                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
+                  <ActionHint id="deskCopyJob" />
+                </div>
                 {panel(open)}
               </section>
             </div>

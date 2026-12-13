@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs, postJobsForm } from "@/components/jobs/api";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { PhotoBurst } from "@/components/jobs/photo-burst";
@@ -11,6 +11,7 @@ import { compressFiles } from "@/components/jobs/resize-image";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { copyChildLabel, copyOwnLabel } from "@/lib/job-action-hints";
 import { clearNewJobLabel } from "@/lib/new-job-clear";
 import {
   clearStoredNewJobDraft,
@@ -29,6 +30,7 @@ import {
 } from "@/lib/jobs-app/new-job-draft";
 import {
   blankTenants,
+  tenantsAfterCapture,
   maxJobTenants,
   newJobNeedDetail,
   newJobTextCoversScreenshots,
@@ -54,6 +56,7 @@ import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
 import { voucherNote } from "@/lib/jobs-app/voucher";
 import { keptCount, NEW_JOB_MAX_EDGE, NEW_JOB_MAX_IMAGES, NEW_JOB_QUALITIES } from "@/lib/jobs-app/photos";
 import type { AgencyClient } from "@/lib/jobs-app/client-match";
+import type { JobCopyPrefill } from "@/lib/jobs-app/job-copy";
 import { businessLabel, isBusiness, type Business, type Contact, type NewJobResult } from "@/lib/jobs-app/types";
 
 function firstSmsHref(result: NewJobResult, status: string, details: JobDetails, business: Business): string {
@@ -279,6 +282,9 @@ export function NewJobScreen() {
   const [ccPm, setCcPm] = useState(false);
   const [jobDetails, setJobDetails] = useState<JobDetails>(emptyJobDetails);
   const router = useRouter();
+  const fromJob = useSearchParams().get("from") ?? "";
+  const fromBusiness = useSearchParams().get("business") ?? "";
+  const [copyAsChild, setCopyAsChild] = useState(false);
   const draftCache = useRef<string | null>(null);
   const stored = useSyncExternalStore(
     ignoreDraftStore,
@@ -391,6 +397,37 @@ export function NewJobScreen() {
   }
 
   useEffect(() => {
+    if (!fromJob || !isBusiness(fromBusiness)) return;
+    let cancel = false;
+    void postJobs<{ prefill: JobCopyPrefill }>("/jobs/api/job", { action: "copyPrefill", business: fromBusiness, jobId: fromJob })
+      .then((copied) => {
+        if (cancel) return;
+        const prefill = copied.prefill;
+        const people = prefill.tenants.length > 0 ? prefill.tenants : blankTenants();
+        setBusiness(prefill.business);
+        setAddress(prefill.address);
+        setTenants(people);
+        setTenantName(people[0]?.name ?? "");
+        setPhone(people[0]?.phone ?? "");
+        setPmAgency(prefill.pmAgency);
+        setPmEmail(prefill.pmEmail);
+        setDescription("");
+        setNotes("");
+        setJobTitle("");
+        setJobType("");
+        setLinkChoice("new");
+        setParentJobId("");
+        setJobDetails(emptyJobDetails);
+        if (prefill.vacant) {
+          setAccess("vacant");
+          setSituation("vacant");
+        }
+      })
+      .catch(() => { if (!cancel) setError("The job could not be copied onto this form."); });
+    return () => { cancel = true; };
+  }, [fromBusiness, fromJob]);
+
+  useEffect(() => {
     if (!hydrated || result) return;
     writeStoredNewJobDraft(currentDraft());
   }, [hydrated, result, currentDraft]);
@@ -468,7 +505,7 @@ export function NewJobScreen() {
     }
     if (files.length === 0) {
       setReadyFiles([]);
-      setTenants(tenantsFromTyped(tenantName, phone));
+      setTenants(tenantsAfterCapture(tenants, tenantName, phone));
       setError("");
       setMarks({});
       setSummary("");
@@ -615,8 +652,14 @@ export function NewJobScreen() {
         return;
       }
       form.set("jobType", jobType);
-      form.set("link", linkChoice);
-      if (parentJobId) form.set("parentJobId", parentJobId);
+      if (fromJob && copyAsChild) {
+        form.set("link", "combine");
+        form.set("parentJobId", fromJob);
+        form.set("linkOnly", "1");
+      } else {
+        form.set("link", linkChoice);
+        if (parentJobId) form.set("parentJobId", parentJobId);
+      }
       form.set("access", access);
       if (neighbourInvolved) form.set("neighbour", "1");
       if (sendIntro) form.set("sendIntro", "1");
@@ -1046,6 +1089,7 @@ export function NewJobScreen() {
       >
         <div className="contents">
           {summary ? <ErrorBanner message={summary} /> : null}
+          {fromJob ? <CopyLinkChoice child={copyAsChild} onChange={setCopyAsChild} /> : null}
           {setupFields}
           <p className="text-base text-neutral-700">{businessLabel(business)}</p>
           <p className="text-base text-neutral-700">
@@ -1137,6 +1181,7 @@ export function NewJobScreen() {
     <Screen title="New job" back={<BackLink href="/jobs" />}>
       <div className="contents">
           {summary ? <ErrorBanner message={summary} /> : null}
+          {fromJob ? <CopyLinkChoice child={copyAsChild} onChange={setCopyAsChild} /> : null}
           {setupFields}
           <Marked active={Object.keys(marks)[0] === "company"} className="flex flex-col gap-2">
             <div className="grid grid-cols-1 gap-3">
@@ -1360,6 +1405,22 @@ function DetailFields({
         <textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={newJobTextLimits.notes} rows={4} className={`${fieldClass} min-h-32 py-3`} />
       </label>
     </>
+  );
+}
+
+function CopyLinkChoice({ child, onChange }: { child: boolean; onChange: (child: boolean) => void }) {
+  const chip = (on: boolean) => `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+  return (
+    <div className="flex flex-col gap-3">
+      <span className="flex flex-col gap-1">
+        <button type="button" className={chip(!child)} onClick={() => onChange(false)}>{copyOwnLabel}</button>
+        <ActionHint id="copyOwn" />
+      </span>
+      <span className="flex flex-col gap-1">
+        <button type="button" className={chip(child)} onClick={() => onChange(true)}>{copyChildLabel}</button>
+        <ActionHint id="copyChild" />
+      </span>
+    </div>
   );
 }
 

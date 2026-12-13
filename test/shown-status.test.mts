@@ -5,6 +5,8 @@ import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan"
 import { stageLine } from "@/lib/job-status/stage";
 import { statusShown } from "@/lib/job-status/shown-status";
 import { loadJob, notionOptionName } from "@/lib/jobs-app/job-record";
+import { jobCopyPrefill } from "@/lib/jobs-app/job-copy";
+import { tenantsAfterCapture } from "@/lib/jobs-app/new-job-text";
 import { chooseTenantMatch, tenantNameKey } from "@/lib/platform/native-job/plan";
 
 test("a blank Notion status reads as New, and the saved status replaces it", () => {
@@ -64,6 +66,45 @@ test("the list panel opens Schedule, and Complete or Closed with no time stays o
   assert.equal(board.includes("scheduleHref"), true);
   assert.equal(board.includes("deskSchedule"), true);
   assert.equal(board.includes("约时间"), false);
+});
+
+test("copying a job fills people and address, and leaves the work blank", () => {
+  const prefill = jobCopyPrefill({
+    business: "emoro",
+    address: "TEST 106 Status Jump St",
+    customer: "Harbour Property",
+    pmEmail: "jobs@harbour.example",
+    vacant: true,
+    keyPickupDate: "",
+    contacts: [
+      { role: "tenant", name: "Pat Test", phone: "0430016655", email: "zhuyubskl@gmail.com" },
+      { role: "tenant", name: "Sam", phone: "0400000002", email: "" },
+      { role: "owner", name: "Owner", phone: "0400000003", email: "" },
+    ],
+  });
+  assert.equal(prefill.address, "TEST 106 Status Jump St");
+  assert.equal(prefill.pmAgency, "Harbour Property");
+  assert.equal(prefill.pmEmail, "jobs@harbour.example");
+  assert.equal(prefill.vacant, true);
+  assert.deepEqual(prefill.tenants.map((row) => row.name), ["Pat Test", "Sam"]);
+  assert.equal("description" in prefill, false);
+  assert.equal(prefill.tenants[0]?.email, "zhuyubskl@gmail.com");
+  const kept = tenantsAfterCapture(prefill.tenants, "Pat Test", "0430016655");
+  assert.equal(kept.length, 2);
+  assert.equal(kept[0]?.email, "zhuyubskl@gmail.com");
+  assert.equal(tenantsAfterCapture([{ name: "", phone: "", email: "" }], "Ada", "0400").length, 1);
+  const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
+  assert.match(board, /\/jobs\/new\?from=/);
+  assert.equal(board.includes("用这单建新工单"), false);
+  const form = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../src/app/jobs/api/job/route.ts", import.meta.url), "utf8");
+  assert.equal(form.includes("copyPrefill"), true);
+  assert.equal(route.includes("copyPrefill"), true);
+  assert.equal(form.includes("setDescription(\"\")"), true);
+  assert.equal(form.includes("setLinkChoice(\"new\")"), true);
+  assert.equal(form.includes("linkOnly"), true);
+  assert.equal(form.includes("独立一单"), false);
+  assert.equal(form.includes("挂在原单下面"), false);
 });
 
 test("Pat Test is not the existing contact TEST Pat, and that contact is not renamed", () => {
