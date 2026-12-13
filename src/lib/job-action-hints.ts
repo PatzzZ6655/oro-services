@@ -48,6 +48,7 @@ export const actionHints = {
   deskQuick: "只按今天、本周、待开票、逾期或取钥匙筛选。",
   deskPanel: "打开这一单。关闭不改工单。",
   keptTypedName: "本单用你填的名字。同号旧联系人不改。",
+  deskSchedule: "打开这一单的约时间页。不自动发通知。",
   contactsPreview: "只预览将建的联系人。不写入。",
   contactsSync: "只新建预览里会新建的人，写回 ID。不改已有。",
   quoteEmail: "准备报价邮件，点发送才发出",
@@ -178,3 +179,5 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const deskBookLabel = "约时间";
+export const deskChangeTimeLabel = "改时间";

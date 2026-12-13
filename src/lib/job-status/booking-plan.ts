@@ -39,6 +39,16 @@ export function actionLabel(action: BookingAction): string {
 
 const openForTime = new Set<MainStatus>(["new", "contacting", "quoting", "in_progress"]);
 
+/**
+ * The schedule list keeps a job that still needs a time, or one that already has a time.
+ * Complete, Closed, finished, and invoicing jobs with no time stay off that list.
+ */
+export function schedulePanelOffer(status: string, scheduled: string): "book" | "change" | "" {
+  const when = scheduled.trim();
+  if (!awaitingTime({ status, scheduled: when }) && !when) return "";
+  return when ? "change" : "book";
+}
+
 /** No visit time yet, and the job is still being arranged or done. Closed and invoicing jobs stay off this list. */
 export function awaitingTime(job: { status: string; scheduled: string }): boolean {
   if (job.scheduled.trim() || job.status.trim() === "Draft") return false;

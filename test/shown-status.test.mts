@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { stageLine } from "@/lib/job-status/stage";
 import { statusShown } from "@/lib/job-status/shown-status";
 import { loadJob, notionOptionName } from "@/lib/jobs-app/job-record";
@@ -49,6 +50,20 @@ test("the job page reads a status property the same way as a select", async () =
     if (previous === undefined) delete process.env.NOTION_TOKEN;
     else process.env.NOTION_TOKEN = previous;
   }
+});
+
+test("the list panel opens Schedule, and Complete or Closed with no time stays off it", () => {
+  assert.equal(schedulePanelOffer("New Work Order", ""), "book");
+  assert.equal(schedulePanelOffer("In Progress", "2026-12-13T09:00"), "change");
+  assert.equal(schedulePanelOffer("Complete", ""), "");
+  assert.equal(schedulePanelOffer("Cancelled", ""), "");
+  assert.equal(schedulePanelOffer("Aftercare (Contacting Tenant)", ""), "book");
+  assert.equal(schedulePanelOffer("Complete", "2026-12-13"), "change");
+  assert.equal(scheduleHref("43591037f9ca81cb8ef7db90105f3ff4", "emoro"), "/jobs/schedule?job=43591037f9ca81cb8ef7db90105f3ff4&business=emoro");
+  const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
+  assert.equal(board.includes("scheduleHref"), true);
+  assert.equal(board.includes("deskSchedule"), true);
+  assert.equal(board.includes("约时间"), false);
 });
 
 test("Pat Test is not the existing contact TEST Pat, and that contact is not renamed", () => {

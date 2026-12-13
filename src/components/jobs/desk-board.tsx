@@ -3,6 +3,8 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { Key, X } from "lucide-react";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { deskBookLabel, deskChangeTimeLabel } from "@/lib/job-action-hints";
+import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { mapsHref } from "@/lib/jobs-app/address";
 import {
   deskAmountInc,
@@ -193,11 +195,15 @@ function DeskSummary({ row, today }: { row: DeskRow; today: string }) {
         <Field label="Tenant phone" value={phone || "—"} />
         <Field label="PM / agency" value={deskPm(row) || "—"} />
       </Section>
-      <Section title="Schedule">
-        <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
-        <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
-        <Field label="Completed" value={deskShortDate(row.completedOn ?? "") || "—"} />
-      </Section>
+      <section>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
+        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">
+          <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
+          <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
+          <Field label="Completed" value={deskShortDate(row.completedOn ?? "") || "—"} />
+        </div>
+        <ScheduleLink status={row.status} scheduled={row.scheduled ?? ""} jobId={row.jobId} business={row.business} />
+      </section>
       <Section title="Keys">
         <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
         <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
@@ -268,6 +274,17 @@ function TenantBlock({ name, phone }: { name: string; phone: string }) {
           {formatPhone(phone)}
         </a>
       ) : phone ? <p className="mt-0.5 text-sm text-slate-700">{phone}</p> : <p className="mt-0.5 text-xs text-slate-400">No phone</p>}
+    </div>
+  );
+}
+
+function ScheduleLink({ status, scheduled, jobId, business }: { status: string; scheduled: string; jobId: string; business: DeskRow["business"] }) {
+  const offer = schedulePanelOffer(status, scheduled);
+  if (!offer) return null;
+  return (
+    <div className="mt-3 flex flex-col">
+      <a href={scheduleHref(jobId, business)} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{offer === "change" ? deskChangeTimeLabel : deskBookLabel}</a>
+      <ActionHint id="deskSchedule" />
     </div>
   );
 }
