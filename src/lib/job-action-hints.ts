@@ -52,6 +52,14 @@ export const actionHints = {
   deskCopyJob: "打开新建工单，地址、租客和中介已填好。不改这一单。",
   phoneOpenJob: "打开这一单的工单页。不改报价、发票或状态。",
   phoneDeskWork: "报价、发票和改状态请在电脑上操作。",
+  calendarBadge: "图标右上角显示今天几号，打开日历时更新。",
+  reminderSave: "保存到日历，不会通知任何人。",
+  reminderDelete: "从日历删除。不会通知任何人。",
+  slotRemind: "只在日历上记下。不改工单，不发邮件。",
+  slotBook: "第一次约时间。通知租客，并抄送中介。",
+  slotBookSilent: "这次才是第一次通知。通知租客，并抄送中介。",
+  slotChange: "改到这个时间。只通知租客。原来的时间作废。",
+  slotAdd: "另加一次上门。只通知租客。",
   copyOwn: "单独一单。不挂在原来的工单下面。",
   copyChild: "新单挂在这一单下面。原来的工单不改。",
   muteConfirm: "只停这一次提醒。不改工单，不改发票。",
@@ -185,6 +193,8 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const calendarBadgeLabel = "开启角标日期";
+
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";
 export const copyJobLabel = "用这单建新工单";

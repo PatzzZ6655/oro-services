@@ -4,9 +4,14 @@ import type { DragEvent } from "react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
-import { Screen } from "@/components/jobs/ui";
+import { ActionHint } from "@/components/jobs/action-hint";
+import { Screen, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
+import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
+import { applyCalendarBadge, calendarBadgeSupported } from "@/lib/jobs-app/calendar-badge";
+import { slotChoiceHint, slotChoiceLabel, slotChoices, slotConfirmLine, slotStatusLine, type SlotChoice, type SlotSituation } from "@/lib/job-status/slot-ask";
+import { plusHour, reminderCalendarChoices, type ReminderCalendarKey } from "@/lib/platform/calendar/own-event";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 
 type View = "agenda" | "month" | "week" | "3" | "2" | "1";
@@ -20,7 +25,26 @@ const views: { id: View; label: string; days: number }[] = [
   { id: "1", label: "Day", days: 1 },
 ];
 
-const companyFill = { emoro: "#ea580c", emporo: "#2563eb", personal: "#94a3b8" } as const;
+const companyFill = { emoro: "#ea580c", emporo: "#2563eb", personal: "#94a3b8", reminder: "#0f766e" } as const;
+
+type HolidayMark = { day: string; name: string };
+type SlotJob = { id: string; business: "emoro" | "emporo"; address: string; tenant: string; status: string; phone: string; email: string; pmEmail: string };
+type SlotDraft = {
+  date: string;
+  start: string;
+  end: string;
+  title: string;
+  note: string;
+  calendar: ReminderCalendarKey;
+  job: SlotJob | null;
+  situation: SlotSituation | null;
+  when: string;
+  choice: SlotChoice;
+  confirm: boolean;
+  confirmDelete: boolean;
+  eventId: string;
+};
+type DragPayload = { kind: "job" | "visit" | "reminder"; id: string; business?: "emoro" | "emporo"; eventId?: string; calendar?: ReminderCalendarKey; title?: string; note?: string; address?: string; start?: string; end?: string };
 
 function melbourneDay(ms: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
@@ -56,6 +80,22 @@ function clock(ms: number): string {
   return new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
 }
 
+function movedEnd(start: string, from = "", to = ""): string {
+  if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(from) || !/^\d{2}:\d{2}$/.test(to)) return plusHour(start);
+  const mins = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+  const duration = mins(to) - mins(from);
+  const span = duration > 0 ? duration : 60;
+  const next = (mins(start) + span) % (24 * 60);
+  return `${String(Math.floor(next / 60)).padStart(2, "0")}:${String(next % 60).padStart(2, "0")}`;
+}
+
+function timeValue(ms: number): string {
+  const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
+  const hour = parts.find((part) => part.type === "hour")?.value ?? "09";
+  const minute = parts.find((part) => part.type === "minute")?.value ?? "00";
+  return `${hour === "24" ? "00" : hour}:${minute}`;
+}
+
 function dayLabel(day: string): string {
   return new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric" }).format(new Date(`${day}T00:00:00Z`));
 }
@@ -89,6 +129,10 @@ export function CalendarScreen() {
   const [picked, setPicked] = useState("");
   const [note, setNote] = useState("");
   const [open, setOpen] = useState<CalendarCard | null>(null);
+  const [holidays, setHolidays] = useState<HolidayMark[]>([]);
+  const [draft, setDraft] = useState<SlotDraft | null>(null);
+  const [found, setFound] = useState<SlotJob[]>([]);
+  const [badgeOffer, setBadgeOffer] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const grid = useRef<HTMLDivElement>(null);
   const gesture = useRef({ x: 0, y: 0, pinch: 0, pinched: false });
@@ -105,7 +149,7 @@ export function CalendarScreen() {
     const last = addDays(days[days.length - 1] ?? anchor, 1);
     const to = new Date(`${last}T00:00:00${melbourneOffset(last)}`).toISOString();
     try {
-      const body = await getJobs<{ enabled: boolean; visits: CalendarCard[]; google: CalendarCard[]; unscheduled?: UnscheduledJob[]; weather?: DayWeather[]; googleError: string }>(`/jobs/api/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+      const body = await getJobs<{ enabled: boolean; visits: CalendarCard[]; google: CalendarCard[]; unscheduled?: UnscheduledJob[]; weather?: DayWeather[]; holidays?: HolidayMark[]; googleError: string }>(`/jobs/api/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
       if (!body.enabled) {
         setNote("Calendar view is off.");
         setCards([]);
@@ -115,6 +159,7 @@ export function CalendarScreen() {
       setNote(body.googleError);
       setTray(body.unscheduled ?? []);
       setWeather(body.weather ?? []);
+      setHolidays(body.holidays ?? []);
       setCards([...body.visits, ...body.google].sort((left, right) => left.startMs - right.startMs));
     } catch (reason) {
       setNote(reason instanceof JobsClientError ? reason.message : "The calendar could not be read.");
@@ -129,6 +174,17 @@ export function CalendarScreen() {
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const update = () => {
+      if (document.visibilityState === "hidden") return;
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") void applyCalendarBadge();
+    };
+    update();
+    setBadgeOffer(calendarBadgeSupported() && (typeof Notification === "undefined" || Notification.permission !== "granted"));
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
   }, []);
 
   function move(direction: number) {
@@ -183,39 +239,222 @@ export function CalendarScreen() {
     };
   }, [view, span]);
 
-  async function book(jobId: string, day: string, time = "09:00") {
-    const job = tray.find((item) => item.id === jobId);
-    if (!job) return;
-    setNote("Saving the visit");
+  function blankDraft(date: string, start: string, job: SlotJob | null = null): SlotDraft {
+    return { date, start, end: plusHour(start), title: job?.address || "", note: "", calendar: "reminders", job, situation: null, when: "", choice: "remind", confirm: false, confirmDelete: false, eventId: "" };
+  }
+
+  async function attachJob(next: SlotDraft, job: SlotJob) {
+    setDraft({ ...next, job, situation: null, choice: "remind", confirm: false });
     try {
-      const saved = await postJobs<{ ok: boolean; message: string; mailed: boolean }>("/jobs/api/calendar", {
-        jobId: job.id,
-        business: job.business,
-        date: day,
-        time,
-        phone: job.phone,
-        address: job.address,
-        status: job.status,
-      });
-      setNote(saved.mailed ? "A message was not meant to be sent." : saved.message);
-      setPicked("");
-      await load();
+      const facts = await getJobs<{ situation: SlotSituation; when: string; line: string; address: string; status: string; phone: string; tenantName: string; tenantEmail: string; pmEmail: string }>(`/jobs/api/calendar?slot=${encodeURIComponent(job.id)}&business=${job.business}`);
+      setDraft((current) => current && current.job?.id === job.id ? {
+        ...current,
+        situation: facts.situation,
+        when: facts.when,
+        choice: "remind",
+        confirm: false,
+        job: { ...job, address: facts.address || job.address, status: facts.status || job.status, phone: facts.phone || job.phone, tenant: facts.tenantName || job.tenant, email: facts.tenantEmail, pmEmail: facts.pmEmail },
+      } : current);
     } catch (reason) {
-      setNote(reason instanceof JobsClientError ? reason.message : "The visit was not saved.");
+      setNote(reason instanceof JobsClientError ? reason.message : "The job could not be read.");
     }
   }
 
-  function dropJob(day: string, event: DragEvent<HTMLDivElement>, timedDrop: boolean) {
-    event.preventDefault();
-    const id = event.dataTransfer.getData("text/plain") || picked;
-    if (!id) return;
-    let time = "09:00";
-    if (timedDrop) {
-      const rect = event.currentTarget.getBoundingClientRect();
-      const hour = Math.min(18, Math.max(7, Math.floor(((event.clientY - rect.top) / rect.height) * 24)));
-      time = `${String(hour).padStart(2, "0")}:00`;
+  function openSlot(date: string, start: string, job: SlotJob | null) {
+    const next = blankDraft(date, start, job);
+    setOpen(null);
+    setDraft(next);
+    if (job) void attachJob(next, job);
+  }
+
+  function jobFromTray(id: string): SlotJob | null {
+    const job = tray.find((item) => item.id === id);
+    if (!job) return null;
+    return { id: job.id, business: job.business, address: job.address, tenant: "", status: job.status, phone: job.phone, email: "", pmEmail: "" };
+  }
+
+  function jobFromCard(card: CalendarCard): SlotJob | null {
+    const match = card.jobHref.match(/\/jobs\/job\/([^?]+)\?business=(emoro|emporo)/);
+    if (!match) return null;
+    return { id: decodeURIComponent(match[1]!), business: match[2] as "emoro" | "emporo", address: card.address, tenant: card.tenantName, status: "", phone: card.tenantPhone, email: "", pmEmail: "" };
+  }
+
+  function readDrag(event: DragEvent<HTMLElement>): DragPayload | null {
+    const raw = event.dataTransfer.getData("application/x-oro-drag") || event.dataTransfer.getData("text/plain");
+    if (!raw) return picked ? { kind: "job", id: picked } : null;
+    try {
+      const parsed = JSON.parse(raw) as DragPayload;
+      if (parsed.kind === "job" || parsed.kind === "visit" || parsed.kind === "reminder") return parsed;
+    } catch {
+      if (raw) return { kind: "job", id: raw };
     }
-    void book(id, day, time);
+    return null;
+  }
+
+  function hourFromDrop(event: DragEvent<HTMLElement>, timedDrop: boolean): string {
+    if (!timedDrop) return "09:00";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24)));
+    return `${String(hour).padStart(2, "0")}:00`;
+  }
+
+  async function moveReminder(payload: DragPayload, day: string, start: string) {
+    if (!payload.eventId || !payload.calendar) return;
+    setNote("Moving the reminder");
+    try {
+      await postJobs("/jobs/api/calendar", {
+        mode: "reminder",
+        action: "move",
+        eventId: payload.eventId,
+        calendar: payload.calendar,
+        title: payload.title || "Reminder",
+        date: day,
+        start,
+        end: movedEnd(start, payload.start, payload.end),
+        note: payload.note || "",
+        address: payload.address || "",
+      });
+      setNote("Saved on the calendar. Nobody was notified.");
+      await load();
+    } catch (reason) {
+      setNote(reason instanceof JobsClientError ? reason.message : "The reminder was not moved.");
+    }
+  }
+
+  function dropOn(day: string, event: DragEvent<HTMLElement>, timedDrop: boolean) {
+    event.preventDefault();
+    const payload = readDrag(event);
+    if (!payload) return;
+    const start = hourFromDrop(event, timedDrop);
+    if (payload.kind === "reminder") {
+      void moveReminder(payload, day, start);
+      return;
+    }
+    const job = payload.kind === "visit" && payload.business ? { id: payload.id, business: payload.business, address: payload.address || "", tenant: "", status: "", phone: "", email: "", pmEmail: "" } : jobFromTray(payload.id);
+    openSlot(day, start, job);
+  }
+
+  function showCard(card: CalendarCard) {
+    if (card.own && card.eventId && card.reminderCalendar) {
+      const job = jobFromCard(card);
+      setOpen(null);
+      setDraft({
+        date: melbourneDay(card.startMs),
+        start: timeValue(card.startMs),
+        end: timeValue(card.endMs),
+        title: card.title,
+        note: card.note || "",
+        calendar: card.reminderCalendar,
+        job,
+        situation: null,
+        when: "",
+        choice: "remind",
+        confirm: false,
+        confirmDelete: false,
+        eventId: card.eventId,
+      });
+      if (job) void attachJob({
+        date: melbourneDay(card.startMs),
+        start: timeValue(card.startMs),
+        end: timeValue(card.endMs),
+        title: card.title,
+        note: card.note || "",
+        calendar: card.reminderCalendar,
+        job,
+        situation: null,
+        when: "",
+        choice: "remind",
+        confirm: false,
+        confirmDelete: false,
+        eventId: card.eventId,
+      }, job);
+      return;
+    }
+    setDraft(null);
+    setOpen(card);
+  }
+
+  function startDrag(event: DragEvent<HTMLElement>, card: CalendarCard) {
+    const reminder: DragPayload | null = card.own && card.eventId && card.reminderCalendar
+      ? { kind: "reminder", id: card.eventId, eventId: card.eventId, calendar: card.reminderCalendar, title: card.title, note: card.note, address: card.address, start: timeValue(card.startMs), end: timeValue(card.endMs) }
+      : null;
+    const job = jobFromCard(card);
+    const payload: DragPayload | null = reminder ?? (card.kind === "visit" && job ? { kind: "visit", id: job.id, business: job.business, address: card.address } : null);
+    if (!payload) return;
+    const raw = JSON.stringify(payload);
+    event.dataTransfer.setData("application/x-oro-drag", raw);
+    event.dataTransfer.setData("text/plain", raw);
+  }
+
+  async function searchJobs(query: string) {
+    try {
+      const body = await getJobs<{ jobs?: SlotJob[] }>(`/jobs/api/schedule?q=${encodeURIComponent(query)}`);
+      setFound((body.jobs ?? []).flatMap((job) => job.business === "emoro" || job.business === "emporo" ? [{ ...job, phone: "", email: "", pmEmail: "", tenant: job.tenant || "" }] : []));
+    } catch {
+      setFound([]);
+    }
+  }
+
+  async function confirmDraft() {
+    if (!draft) return;
+    const booking = !draft.eventId && draft.job && draft.situation && draft.choice !== "remind";
+    try {
+      if (!booking) {
+        if (!draft.title.trim()) {
+          setNote("Add a title.");
+          return;
+        }
+        await postJobs("/jobs/api/calendar", {
+          mode: "reminder",
+          action: draft.eventId ? "save" : "save",
+          eventId: draft.eventId,
+          calendar: draft.calendar,
+          title: draft.title,
+          date: draft.date,
+          start: draft.start,
+          end: draft.end,
+          note: draft.note,
+          address: draft.job?.address || "",
+          jobId: draft.choice === "remind" ? draft.job?.id || "" : "",
+          business: draft.choice === "remind" ? draft.job?.business || "" : "",
+        });
+        setNote("Saved on the calendar. Nobody was notified.");
+      } else if (draft.job) {
+        const action = draft.choice === "change" ? "change" : draft.choice === "add" ? "add" : "book";
+        await postJobs("/jobs/api/schedule", {
+          jobId: draft.job.id,
+          business: draft.job.business,
+          action,
+          date: draft.date,
+          time: draft.start,
+          notify: true,
+          phone: draft.job.phone,
+          address: draft.job.address,
+          tenantName: draft.job.tenant,
+          tenantEmail: draft.job.email,
+          pmEmail: draft.job.pmEmail,
+          currentStatus: draft.job.status,
+        });
+        setNote("The time was saved through Schedule.");
+      }
+      setDraft(null);
+      setPicked("");
+      await load();
+    } catch (reason) {
+      setNote(reason instanceof JobsClientError ? reason.message : "That was not saved.");
+    }
+  }
+
+  async function deleteDraft() {
+    if (!draft?.eventId) return;
+    try {
+      await postJobs("/jobs/api/calendar", { mode: "reminder", action: "delete", eventId: draft.eventId, calendar: draft.calendar });
+      setDraft(null);
+      setNote("The reminder was deleted. Nobody was notified.");
+      await load();
+    } catch (reason) {
+      setNote(reason instanceof JobsClientError ? reason.message : "The reminder was not deleted.");
+    }
   }
 
   const nowDay = melbourneDay(now);
@@ -252,7 +491,11 @@ export function CalendarScreen() {
               key={job.id}
               type="button"
               draggable
-              onDragStart={(event) => event.dataTransfer.setData("text/plain", job.id)}
+              onDragStart={(event) => {
+                const raw = JSON.stringify({ kind: "job", id: job.id });
+                event.dataTransfer.setData("application/x-oro-drag", raw);
+                event.dataTransfer.setData("text/plain", raw);
+              }}
               onClick={() => setPicked((current) => current === job.id ? "" : job.id)}
               className={`min-h-11 shrink-0 rounded-full border px-3 text-left text-sm font-semibold ${picked === job.id ? "border-brand-orange bg-orange-50" : "border-slate-300 bg-white"}`}
             >
@@ -261,12 +504,19 @@ export function CalendarScreen() {
           ))}
         </div>
       )}
-      {picked ? <p className="text-sm text-slate-600">Tap a day to book this job at 9:00. Nothing is sent.</p> : null}
+      {badgeOffer ? (
+        <div className="flex flex-col">
+          <button type="button" className="min-h-11 w-fit text-sm font-semibold underline" onClick={() => { void Notification.requestPermission().then((permission) => { if (permission === "granted") void applyCalendarBadge(); }); }}>{calendarBadgeLabel}</button>
+          <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarBadge")}</p>
+        </div>
+      ) : null}
+      {picked ? <p className="text-sm text-slate-600">Tap a day to choose what this time is. Nothing is saved yet.</p> : null}
+      {draft ? <SlotForm draft={draft} jobs={found} onSearch={(query) => void searchJobs(query)} onChange={setDraft} onLink={(job) => void attachJob(draft, job)} onCancel={() => setDraft(null)} onConfirm={() => void confirmDraft()} onDelete={() => void deleteDraft()} /> : null}
       {off ? null : (
         <div ref={grid} className="touch-pan-y">
-          {view === "agenda" ? <Agenda days={days} cards={cards} weather={weather} picked={picked} onOpen={setOpen} onDay={(day, jobId) => void book(jobId || picked, day)} /> : null}
-          {view === "month" ? <Month days={days} cards={cards} weather={weather} today={today} anchor={anchor} picked={picked} onOpen={setOpen} onDay={(day) => picked && void book(picked, day)} onDrop={dropJob} /> : null}
-          {timed ? <TimeGrid days={days} cards={cards} weather={weather} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} picked={picked} onOpen={setOpen} onDay={(day) => picked && void book(picked, day)} onDrop={dropJob} /> : null}
+          {view === "agenda" ? <Agenda days={days} cards={cards} weather={weather} holidays={holidays} picked={picked} onOpen={showCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+          {view === "month" ? <Month days={days} cards={cards} weather={weather} holidays={holidays} today={today} anchor={anchor} onOpen={showCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+          {timed ? <TimeGrid days={days} cards={cards} weather={weather} holidays={holidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} onOpen={showCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
         </div>
       )}
       {open ? <Detail card={open} onClose={() => setOpen(null)} /> : null}
@@ -283,7 +533,15 @@ function weatherLine(weather: DayWeather[], day: string): string {
   return row ? `${row.label} ${row.high}°` : "";
 }
 
-function Agenda({ days, cards, weather, picked, onOpen, onDay }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; picked: string; onOpen: (card: CalendarCard) => void; onDay: (day: string, jobId?: string) => void }) {
+function holidayLine(holidays: HolidayMark[], day: string): string {
+  return holidays.filter((item) => item.day === day).map((item) => item.name).join(" · ");
+}
+
+function cardDrag(card: CalendarCard): boolean {
+  return card.kind === "visit" || card.own === true;
+}
+
+function Agenda({ days, cards, weather, holidays, picked, onOpen, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; picked: string; onOpen: (card: CalendarCard) => void; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const groups = days.flatMap((day) => {
     const items = cards.filter((card) => melbourneDay(card.startMs) === day);
     return items.length || picked ? [{ day, items }] : [];
@@ -294,18 +552,20 @@ function Agenda({ days, cards, weather, picked, onOpen, onDay }: { days: string[
       {groups.map((group) => {
         const gaps = travelGaps(group.items);
         return (
-          <section key={group.day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData("text/plain"); if (id) onDay(group.day, id); }}>
+          <section key={group.day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(group.day, event, false)}>
             <h2 className="text-sm font-semibold text-slate-500">{dayLabel(group.day)}{weatherLine(weather, group.day) ? ` · ${weatherLine(weather, group.day)}` : ""}</h2>
-            {picked ? <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-brand-orange" onClick={() => onDay(group.day)}>Book here at 9:00</button> : null}
+            {holidayLine(holidays, group.day) ? <p className="text-[11px] text-slate-400">{holidayLine(holidays, group.day)}</p> : null}
+            <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-brand-orange" onClick={() => onDay(group.day)}>Add a reminder</button>
             <ul className="mt-2 flex flex-col gap-2">
               {group.items.map((card) => {
                 const gap = gaps.find((item) => item.beforeId === card.id);
                 return (
                   <li key={card.id}>
                     {gap ? <p className="pb-1 text-xs text-slate-500">{gap.minutes} min travel</p> : null}
-                    <button type="button" onClick={() => onOpen(card)} className="w-full rounded-2xl bg-white px-3 py-3 text-left shadow-sm" style={{ boxShadow: `inset 4px 0 0 ${fill(card)}` }}>
+                    <button type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="w-full rounded-2xl bg-white px-3 py-3 text-left shadow-sm" style={{ boxShadow: `inset 4px 0 0 ${fill(card)}` }}>
                       <span className="block text-sm text-slate-500">{card.allDay ? "All day" : clock(card.startMs)}</span>
                       <span className="block text-base font-semibold">{card.icon ? `${card.icon} ` : ""}{card.title}</span>
+                      {card.address && card.address !== card.title ? <span className="block text-sm text-slate-600">{card.address}</span> : null}
                     </button>
                   </li>
                 );
@@ -318,7 +578,7 @@ function Agenda({ days, cards, weather, picked, onOpen, onDay }: { days: string[
   );
 }
 
-function Month({ days, cards, weather, today, anchor, picked, onOpen, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; today: string; anchor: string; picked: string; onOpen: (card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLDivElement>, timed: boolean) => void }) {
+function Month({ days, cards, weather, holidays, today, anchor, onOpen, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; anchor: string; onOpen: (card: CalendarCard) => void; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return (
     <div>
@@ -328,9 +588,10 @@ function Month({ days, cards, weather, today, anchor, picked, onOpen, onDay, onD
       <div className="grid grid-cols-7 gap-1">
         {days.map((day) => (
           <div key={day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, false)} className={`min-h-16 rounded-lg border p-1 ${day === today ? "border-brand-orange" : "border-slate-200"} ${day.slice(0, 7) === anchor.slice(0, 7) ? "bg-white" : "bg-slate-50"}`}>
-            <button type="button" className="text-xs" onClick={() => picked && onDay(day)}>{day.slice(8)}{weatherLine(weather, day) ? ` ${weather.find((item) => item.day === day)?.label.slice(0, 1) ?? ""}` : ""}</button>
+            <button type="button" className="text-xs" onClick={() => onDay(day)}>{day.slice(8)}{weatherLine(weather, day) ? ` ${weather.find((item) => item.day === day)?.label.slice(0, 1) ?? ""}` : ""}</button>
+            {holidayLine(holidays, day) ? <p className="truncate text-[9px] text-slate-400">{holidayLine(holidays, day)}</p> : null}
             {cards.filter((card) => melbourneDay(card.startMs) === day).slice(0, 3).map((card) => (
-              <button key={card.id} type="button" onClick={() => onOpen(card)} className="mt-1 block w-full truncate rounded px-1 text-left text-[10px] text-white" style={{ background: fill(card) }}>{card.icon} {card.title}</button>
+              <button key={card.id} type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="mt-1 block w-full truncate rounded px-1 text-left text-[10px] text-white" style={{ background: fill(card) }}>{card.icon} {card.title}</button>
             ))}
           </div>
         ))}
@@ -339,7 +600,7 @@ function Month({ days, cards, weather, today, anchor, picked, onOpen, onDay, onD
   );
 }
 
-function TimeGrid({ days, cards, weather, today, zoom, nowDay, nowTop, picked, onOpen, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; today: string; zoom: number; nowDay: string; nowTop: number; picked: string; onOpen: (card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLDivElement>, timed: boolean) => void }) {
+function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop, onOpen, onDrag, onEmpty, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; zoom: number; nowDay: string; nowTop: number; onOpen: (card: CalendarCard) => void; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onEmpty: (day: string, start: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const lastZoom = useRef(zoom);
   const step = zoom >= 360 ? 5 : zoom >= 160 ? 15 : 60;
@@ -361,9 +622,10 @@ function TimeGrid({ days, cards, weather, today, zoom, nowDay, nowTop, picked, o
       <div className="sticky top-0 z-10 grid border-b border-slate-200 bg-white" style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(5.5rem, 1fr))` }}>
         <div />
         {days.map((day) => (
-          <button key={day} type="button" onClick={() => picked && onDay(day)} className={`px-1 py-2 text-center text-xs font-semibold ${day === today ? "text-brand-orange" : ""}`}>
+          <button key={day} type="button" onClick={() => onEmpty(day, "09:00")} className={`px-1 py-2 text-center text-xs font-semibold ${day === today ? "text-brand-orange" : ""}`}>
             {dayLabel(day)}
             {weatherLine(weather, day) ? <span className="block font-normal text-slate-500">{weatherLine(weather, day)}</span> : null}
+            {holidayLine(holidays, day) ? <span className="block text-[10px] font-normal text-slate-400">{holidayLine(holidays, day)}</span> : null}
           </button>
         ))}
       </div>
@@ -384,14 +646,14 @@ function TimeGrid({ days, cards, weather, today, zoom, nowDay, nowTop, picked, o
           ))}
         </div>
         {days.map((day) => (
-          <div key={day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, true)} className="relative border-l border-slate-100" style={{ height: zoom * 24 }}>
+          <div key={day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, true)} onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; const rect = event.currentTarget.getBoundingClientRect(); const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24))); onEmpty(day, `${String(hour).padStart(2, "0")}:00`); }} className="relative border-l border-slate-100" style={{ height: zoom * 24 }}>
             {marks.map((minute) => <div key={minute} className={`absolute right-0 left-0 border-t ${minute % 60 === 0 ? "border-slate-200" : "border-slate-100"}`} style={{ top: (minute / 60) * zoom }} />)}
             {cards.filter((card) => melbourneDay(card.startMs) === day && !card.allDay).map((card) => {
               const start = melbourneMinutes(card.startMs);
               const end = Math.max(start + 15, melbourneMinutes(card.endMs));
               const gap = travelGaps(cards.filter((item) => melbourneDay(item.startMs) === day)).find((item) => item.beforeId === card.id);
               return (
-                <button key={card.id} type="button" onClick={() => onOpen(card)} className="absolute inset-x-1 overflow-hidden rounded-md px-1 text-left text-xs leading-4 text-white" style={{ top: (start / 60) * zoom, height: Math.max(18, ((end - start) / 60) * zoom), background: fill(card), boxShadow: `inset 3px 0 0 ${card.accent}` }}>
+                <button key={card.id} type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="absolute inset-x-1 overflow-hidden rounded-md px-1 text-left text-xs leading-4 text-white" style={{ top: (start / 60) * zoom, height: Math.max(18, ((end - start) / 60) * zoom), background: fill(card), boxShadow: `inset 3px 0 0 ${card.accent}` }}>
                   {gap ? <span className="block text-[10px] text-white/80">{gap.minutes} min</span> : null}
                   {card.icon ? `${card.icon} ` : ""}{card.title}
                 </button>
@@ -406,7 +668,7 @@ function TimeGrid({ days, cards, weather, today, zoom, nowDay, nowTop, picked, o
 }
 
 function Detail({ card, onClose }: { card: CalendarCard; onClose: () => void }) {
-  const company = card.company === "emporo" ? "Emporo" : card.company === "personal" ? "Personal" : "Emoro";
+  const company = card.company === "emporo" ? "Emporo" : card.company === "personal" ? "Personal" : card.company === "reminder" ? "ORO Reminders" : "Emoro";
   return (
     <section className="rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
       <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{company}</p>
@@ -419,5 +681,89 @@ function Detail({ card, onClose }: { card: CalendarCard; onClose: () => void }) 
       {card.jobHref ? <Link className="mt-2 block font-semibold underline" href={card.jobHref}>Open job</Link> : null}
       <button type="button" className="mt-3 min-h-11 underline" onClick={onClose}>Close</button>
     </section>
+  );
+}
+
+function SlotForm({ draft, jobs, onSearch, onChange, onLink, onCancel, onConfirm, onDelete }: {
+  draft: SlotDraft;
+  jobs: SlotJob[];
+  onSearch: (query: string) => void;
+  onChange: (next: SlotDraft) => void;
+  onLink: (job: SlotJob) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+  onDelete: () => void;
+}) {
+  const choices = draft.job && draft.situation && !draft.eventId ? slotChoices(draft.situation) : [];
+  const confirm = draft.job && draft.situation
+    ? slotConfirmLine({ choice: draft.choice, situation: draft.situation, address: draft.job.address, greeting: draft.job.tenant.split(/\s+/)[0] || "there", tenantEmail: draft.job.email, pmEmail: draft.job.pmEmail, business: draft.job.business, date: draft.date, time: draft.start })
+    : slotConfirmLine({ choice: "remind", situation: "none", address: "", greeting: "", tenantEmail: "", pmEmail: "", business: "emoro", date: draft.date, time: draft.start });
+  return (
+    <form className="flex flex-col gap-3 rounded-2xl border border-black p-4" onSubmit={(event) => { event.preventDefault(); onChange({ ...draft, confirm: true, confirmDelete: false }); }}>
+      <p className="text-lg font-semibold">{draft.eventId ? "Reminder" : "New reminder"}</p>
+      <p className="text-sm text-slate-600">{draft.date} · {draft.start}–{draft.end}</p>
+      <label className="text-sm font-semibold">Title
+        <input required value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value, confirm: false })} className={fieldClass} />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-sm font-semibold">Start
+          <input type="time" value={draft.start} onChange={(event) => onChange({ ...draft, start: event.target.value, end: plusHour(event.target.value), confirm: false })} className={dateTimeFieldClass} />
+        </label>
+        <label className="text-sm font-semibold">End
+          <input type="time" value={draft.end} onChange={(event) => onChange({ ...draft, end: event.target.value, confirm: false })} className={dateTimeFieldClass} />
+        </label>
+      </div>
+      <label className="text-sm font-semibold">Note
+        <textarea value={draft.note} onChange={(event) => onChange({ ...draft, note: event.target.value, confirm: false })} className={fieldClass} />
+      </label>
+      <label className="text-sm font-semibold">Calendar
+        <select value={draft.calendar} onChange={(event) => onChange({ ...draft, calendar: event.target.value as ReminderCalendarKey, confirm: false })} className={fieldClass}>
+          {reminderCalendarChoices.map((choice) => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
+        </select>
+      </label>
+      {!draft.eventId ? (
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-semibold">Link job
+            <input onChange={(event) => onSearch(event.target.value)} className={fieldClass} placeholder="Address or tenant" />
+          </label>
+          {draft.job ? <p className="text-sm font-semibold">{draft.job.address}</p> : null}
+          <div className="flex flex-col">
+            {jobs.slice(0, 8).map((job) => (
+              <button key={job.id} type="button" className="min-h-11 text-left text-sm underline" onClick={() => onLink(job)}>{job.address || job.tenant}</button>
+            ))}
+          </div>
+          {draft.situation ? <p className="text-sm">{slotStatusLine(draft.situation, draft.when)}</p> : null}
+          {choices.map((choice) => (
+            <div key={choice} className="flex flex-col">
+              <button type="button" aria-pressed={draft.choice === choice} className={`min-h-11 rounded-full border px-3 text-left text-sm font-semibold ${draft.choice === choice ? "border-black bg-black text-white" : "border-slate-300"}`} onClick={() => onChange({ ...draft, choice, confirm: false })}>{slotChoiceLabel(choice, draft.situation ?? "none", draft.when)}</button>
+              <ActionHint id={slotChoiceHint(choice, draft.situation ?? "none")} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {draft.confirm ? (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm">{confirm}</p>
+          <button type="button" className="min-h-11 w-fit rounded-full bg-black px-4 font-semibold text-white" onClick={onConfirm}>Confirm</button>
+          <ActionHint id="reminderSave" />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <button type="submit" className="min-h-11 w-fit rounded-full bg-black px-4 font-semibold text-white">Save</button>
+          <ActionHint id="reminderSave" />
+        </div>
+      )}
+      {draft.eventId ? (
+        <div className="flex flex-col gap-1">
+          {draft.confirmDelete ? (
+            <button type="button" className="min-h-11 w-fit font-semibold underline" onClick={onDelete}>Delete this reminder</button>
+          ) : (
+            <button type="button" className="min-h-11 w-fit font-semibold underline" onClick={() => onChange({ ...draft, confirmDelete: true })}>Delete</button>
+          )}
+          <ActionHint id="reminderDelete" />
+        </div>
+      ) : null}
+      <button type="button" className="min-h-11 w-fit underline" onClick={onCancel}>Cancel</button>
+    </form>
   );
 }

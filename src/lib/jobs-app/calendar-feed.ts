@@ -5,6 +5,7 @@ import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/
 import { boardGroup } from "@/lib/job-status/map";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { unscheduledJob, visitIcon, visitIconMark } from "@/lib/jobs-app/calendar-phase2";
+import { linkedJobFromDescription } from "@/lib/platform/calendar/own-event";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 
 export function calendarViewEnabled(env: object = process.env): boolean {
@@ -14,7 +15,11 @@ export function calendarViewEnabled(env: object = process.env): boolean {
 export type CalendarCard = {
   id: string;
   kind: "visit" | "google";
-  company: "emoro" | "emporo" | "personal";
+  company: "emoro" | "emporo" | "personal" | "reminder";
+  own?: boolean;
+  eventId?: string;
+  reminderCalendar?: "reminders" | "emoro" | "emporo";
+  note?: string;
   accent: string;
   title: string;
   address: string;
@@ -156,18 +161,20 @@ function mapsHref(address: string): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}&travelmode=driving`;
 }
 
-/** Every Emoro and Emporo event in the range. Personal events still drop copies of a visit. */
+/** Every Emoro, Emporo, and ORO Reminders event in the range. Personal events still drop copies of a visit. */
 export function googleCards(visits: readonly VisitMatch[], events: readonly GoogleMatch[]): CalendarCard[] {
-  const company = events.filter((event) => event.calendar === "emoro" || event.calendar === "emporo");
+  const company = events.filter((event) => event.calendar !== "primary");
   const personal = dedupeCalendar(visits, events.filter((event) => event.calendar === "primary"));
   return [...company, ...personal].map((event) => {
-    const company = googleTone(event, visits);
-    const address = event.location.trim() || (event.summary.includes("_Schedule") ? event.summary.replace(/_Schedule (?:Created|Updated)\s*$/i, "").trim() : "");
+    const linked = linkedJobFromDescription(event.description ?? "");
+    const company = event.calendar === "reminders" ? "reminder" as const : googleTone(event, visits);
+    const address = linked?.address || event.location.trim() || (event.summary.includes("_Schedule") ? event.summary.replace(/_Schedule (?:Created|Updated)\s*$/i, "").trim() : "");
+    const reminderCalendar = event.calendar === "reminders" || event.calendar === "emoro" || event.calendar === "emporo" ? event.calendar : undefined;
     return {
       id: `g-${event.id}`,
       kind: "google" as const,
       company,
-      accent: company === "personal" ? "#94a3b8" : "#64748b",
+      accent: company === "personal" ? "#94a3b8" : company === "reminder" ? "#0f766e" : "#64748b",
       title: event.summary || address || "Calendar",
       address,
       startMs: event.startMs,
@@ -176,9 +183,13 @@ export function googleCards(visits: readonly VisitMatch[], events: readonly Goog
       tenantName: "",
       tenantPhone: "",
       smsHref: "",
-      jobHref: "",
+      jobHref: linked?.href ?? "",
       mapsHref: address ? mapsHref(address) : "",
       icon: "",
+      own: event.own === true,
+      eventId: event.id,
+      reminderCalendar: event.own ? reminderCalendar : undefined,
+      note: linked?.note ?? (event.description ?? ""),
     };
   });
 }

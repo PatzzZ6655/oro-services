@@ -132,7 +132,7 @@ test("company calendar events stay on the grid, and real unbooked jobs stay in t
   const route = readFileSync(new URL("../src/app/jobs/api/calendar/route.ts", import.meta.url), "utf8");
   assert.match(route, /cardsFromRows\(rows, false\)/);
   assert.match(route, /loadUnscheduled\(opened\.query, false\)/);
-  assert.match(route, /notify: false/);
+  assert.equal(route.includes("applyBooking"), false);
 });
 
 test("the flag view keeps the test phone and hides a placeholder tenant", () => {
