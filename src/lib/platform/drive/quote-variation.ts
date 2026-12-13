@@ -312,7 +312,7 @@ async function uploadPdf(input: { token: string; name: string; folderId: string;
   return { id: saved.id, url };
 }
 
-async function loadJob(input: { pageId: string; jobId: string; business: Business; notionToken: string; fetchImpl: typeof fetch }): Promise<{ facts: QuoteFacts } | VariationResult> {
+async function loadJob(input: { pageId: string; jobId: string; business: Business; notionToken: string; fetchImpl: typeof fetch; allowRealFile?: boolean }): Promise<{ facts: QuoteFacts } | VariationResult> {
   const quoteProps = await readNotionPage(input.pageId, input.notionToken, input.fetchImpl);
   if (!quoteProps) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
   const facts = quoteFacts(input.business, quoteProps);
@@ -322,7 +322,7 @@ async function loadJob(input: { pageId: string; jobId: string; business: Busines
   const jobProps = await readNotionPage(facts.jobPageId, input.notionToken, input.fetchImpl);
   if (!jobProps) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
   const job = jobPageFacts(input.business, jobProps);
-  if (!isJobsTodayTest(job) && !realSwitchOn(process.env, "variation")) {
+  if (!isJobsTodayTest(job) && !realSwitchOn(process.env, "variation") && !input.allowRealFile) {
     return { ok: false, changed: false, status: "", message: "Only a TEST job can file a variation here. Nothing was changed.", http: 403 };
   }
   return { facts };
@@ -347,6 +347,7 @@ export async function runVariation(input: {
   business: Business;
   jobId: string;
   pageId: string;
+  allowRealFile?: boolean;
   fetchImpl: typeof fetch;
   driveToken: string | null;
   notionToken: string;

@@ -43,8 +43,8 @@ import { runVariation, variationEnabled, type VariationAction } from "@/lib/plat
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
-import { copyFlourishQuote, flourishDocProperties, flourishReplacements, nativeFlourishEnabled, writeFlourishTokens } from "@/lib/platform/drive/flourish-quote";
-import { nativeVariationFileEnabled, nativeAftercareRunEnabled } from "@/lib/platform/drive/aftercare-actions";
+import { copyFlourishQuote, flourishDocProperties, flourishOpen, flourishReplacements, writeFlourishTokens } from "@/lib/platform/drive/flourish-quote";
+import { aftercareRunOpen, realVariationFileEnabled, variationFileOpen } from "@/lib/platform/drive/aftercare-actions";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { copyQuoteWord, nativeQuoteWordAllowed, quoteWordBlocked, quoteWordFileName, quoteWordReplacements, writeQuoteWordTokens } from "@/lib/platform/drive/quote-word";
@@ -243,13 +243,15 @@ export async function POST(request: Request) {
     const action = variationAction(input.action);
     const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
     if (!action || !pageId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a variation.", changed: false, sent: false }, 400);
+    const variationTest = isDepartStyleTestJob({ title, address, phones });
     if (action === "export1" || action === "export2" || action === "move1" || action === "move2") {
-      if (!nativeVariationFileEnabled() || !isDepartStyleTestJob({ title, address, phones })) {
-        return jobsJson({ ok: false, message: "Only a TEST job can export or move an existing variation. Nothing was changed.", changed: false, sent: false }, 403);
+      if (!variationFileOpen(process.env, variationTest)) {
+        return jobsJson({ ok: false, message: "Export or move of an existing variation is off for this job. Nothing was changed.", changed: false, sent: false }, 403);
       }
     }
     const driveToken = await driveFullAccessToken().catch(() => null);
     const result = await runVariation({
+      allowRealFile: !variationTest && realVariationFileEnabled(),
       action,
       business,
       jobId,
@@ -524,9 +526,9 @@ export async function POST(request: Request) {
         driveConnected: await driveIsConnected().catch(() => false),
         decision: quoteDecisionEnabled() && (isJobsTodayTest({ title, address, phones }) || realSwitchOn(process.env, "quoteDecision")),
         variation: variationEnabled() && (isJobsTodayTest({ title, address, phones }) || realSwitchOn(process.env, "variation")),
-        flourish: nativeFlourishEnabled() && isDepartStyleTestJob({ title, address, phones }),
-        variationFile: nativeVariationFileEnabled() && isDepartStyleTestJob({ title, address, phones }),
-        aftercareRun: business === "emoro" && nativeAftercareRunEnabled() && isDepartStyleTestJob({ title, address, phones }),
+        flourish: flourishOpen({ testJob: isDepartStyleTestJob({ title, address, phones }), business }),
+        variationFile: variationFileOpen(process.env, isDepartStyleTestJob({ title, address, phones })),
+        aftercareRun: business === "emoro" && aftercareRunOpen(process.env, isDepartStyleTestJob({ title, address, phones })),
       });
     } catch {
       return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false, driveConnected: await driveIsConnected().catch(() => false), decision: false, variation: false });
@@ -988,12 +990,45 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteFlourish") {
-    if (!nativeFlourishEnabled()) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Flourish quotes are off. Nothing was copied." }, 403);
+    const flourishTest = isDepartStyleTestJob({ title, address, phones });
+    if (!flourishOpen({ testJob: flourishTest, business })) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Flourish quotes are off for this job. Nothing was copied." }, 403);
     if (input.confirm !== true) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Confirm the Flourish quote. Nothing was copied." }, 400);
-    if (!isDepartStyleTestJob({ title, address, phones })) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Only a TEST job can create a Flourish quote. Nothing was copied." }, 403);
     const opened = await openBillingQuery();
-    const quoteId = opened ? await allocateShadowNumber(opened.query, "quote") : null;
-    if (!quoteId || !quoteId.startsWith("TEST_Q_S")) return jobsJson({ ok: false, mode: "quoteFlourish", message: "A TEST quote number was not available. Nothing was copied." }, 503);
+    let quoteId: string | null = null;
+    if (flourishTest) {
+      quoteId = opened ? await allocateShadowNumber(opened.query, "quote") : null;
+      if (!quoteId || !quoteId.startsWith("TEST_Q_S")) return jobsJson({ ok: false, mode: "quoteFlourish", message: "A TEST quote number was not available. Nothing was copied." }, 503);
+    } else {
+      let branchOk = false;
+      if (opened) {
+        try {
+          assertShadowBranch(opened.branch);
+          branchOk = !opened.branch.includes(productionBranchId);
+        } catch {
+          branchOk = false;
+        }
+      }
+      if (!opened || !branchOk) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The quote number could not be reserved. Nothing was copied." }, 503);
+      const driveTokenForNumber = await driveFullAccessToken(fetch).catch(() => null);
+      let notionIds: string[];
+      let driveNames: string[];
+      try {
+        [notionIds, driveNames] = await Promise.all([
+          listQuoteIds(business, fetch),
+          existingQuoteDriveNames({ business, driveToken: driveTokenForNumber, fetchImpl: fetch }),
+        ]);
+      } catch {
+        return jobsJson({ ok: false, mode: "quoteFlourish", message: quoteScanFailure }, 503);
+      }
+      quoteId = await claimRealQuoteNumber({
+        query: opened.query,
+        business,
+        jobId,
+        externalHighest: highestQuoteSequence(business, [...notionIds, ...driveNames]),
+      });
+      if (!quoteId || !quoteId.startsWith("EMB_Q_")) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The quote number could not be reserved. Nothing was copied." }, 503);
+    }
+    if (quoteWordBlocked(quoteId)) return jobsJson({ ok: false, mode: "quoteFlourish", message: "That quote document is left unchanged." }, 403);
     const token = await driveFullAccessToken(fetch).catch(() => null);
     if (!token) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Drive is not connected. Nothing was copied." }, 503);
     try {

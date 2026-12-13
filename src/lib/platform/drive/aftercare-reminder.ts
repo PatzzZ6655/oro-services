@@ -4,10 +4,12 @@ import { platformSources } from "@/lib/platform/catalog";
 import { sendGmailMessage } from "@/lib/gmail";
 import {
   aftercareReminderDue,
+  aftercareRealInbox,
   aftercareReminderLetter,
   aftercareReminderOpen,
   aftercareTestInbox,
   nativeAftercareRunEnabled,
+  realAftercareEmailEnabled,
   warrantyStartForReminder,
 } from "@/lib/platform/drive/aftercare-actions";
 
@@ -99,13 +101,19 @@ export async function runAftercareReminders(input: {
     const jobProps = jobJson?.properties ?? {};
     const title = plain(jobProps.Job);
     const address = plain(properties["Property (rollup)"]) || plain(jobProps["Property Address (rollup)"]) || plain(jobProps.Address);
-    if (!isDepartStyleTestJob({ title, address })) {
-      summary.warranties.push({ id, result: "skipped", reason: "not a test job" });
+    const testJob = isDepartStyleTestJob({ title, address });
+    const realEmail = !testJob && realAftercareEmailEnabled(input.env);
+    if (!testJob && !realEmail) {
+      summary.warranties.push({ id, result: "skipped", reason: "real email is off" });
       continue;
     }
-    const letter = aftercareReminderLetter(address);
-    if (letter.to !== aftercareTestInbox) {
+    const letter = aftercareReminderLetter(address, realEmail);
+    if (testJob && letter.to !== aftercareTestInbox) {
       summary.warranties.push({ id, result: "skipped", reason: "test recipient refused" });
+      continue;
+    }
+    if (!testJob && letter.to !== aftercareRealInbox) {
+      summary.warranties.push({ id, result: "skipped", reason: "real recipient refused" });
       continue;
     }
     if (input.dryRun) {
