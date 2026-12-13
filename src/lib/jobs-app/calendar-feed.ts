@@ -156,8 +156,11 @@ function mapsHref(address: string): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}&travelmode=driving`;
 }
 
+/** Every Emoro and Emporo event in the range. Personal events still drop copies of a visit. */
 export function googleCards(visits: readonly VisitMatch[], events: readonly GoogleMatch[]): CalendarCard[] {
-  return dedupeCalendar(visits, events).map((event) => {
+  const company = events.filter((event) => event.calendar === "emoro" || event.calendar === "emporo");
+  const personal = dedupeCalendar(visits, events.filter((event) => event.calendar === "primary"));
+  return [...company, ...personal].map((event) => {
     const company = googleTone(event, visits);
     const address = event.location.trim() || (event.summary.includes("_Schedule") ? event.summary.replace(/_Schedule (?:Created|Updated)\s*$/i, "").trim() : "");
     return {

@@ -44,9 +44,8 @@ export async function GET(request: Request): Promise<Response> {
   } catch {
     return jobsJson({ enabled: true, visits: [], google: [], googleError: "Visits could not be read." });
   }
-  // true keeps the grid on the TEST phone. Real jobs stay in `visits` so their Google copies are hidden. Pass false when real jobs are approved.
-  const { visits, cards } = cardsFromRows(rows, true);
-  const tray = await loadUnscheduled(opened.query, true).catch(() => []);
+  const { visits, cards } = cardsFromRows(rows, false);
+  const tray = await loadUnscheduled(opened.query, false).catch(() => []);
   const weather = await loadWeather();
   const google = await readGoogleEvents({ timeMin: from, timeMax: to });
   if (google === "unavailable") {
