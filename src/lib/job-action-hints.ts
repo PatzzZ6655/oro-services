@@ -52,6 +52,7 @@ export const actionHints = {
   deskCopyJob: "打开新建工单，地址、租客和中介已填好。不改这一单。",
   copyOwn: "单独一单。不挂在原来的工单下面。",
   copyChild: "新单挂在这一单下面。原来的工单不改。",
+  muteConfirm: "只停这一次提醒。不改工单，不改发票。",
   contactsPreview: "只预览将建的联系人。不写入。",
   contactsSync: "只新建预览里会新建的人，写回 ID。不改已有。",
   quoteEmail: "准备报价邮件，点发送才发出",

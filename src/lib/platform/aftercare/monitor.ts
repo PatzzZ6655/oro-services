@@ -2,6 +2,7 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { siteUrl } from "@/lib/content";
 import { mapStatus } from "@/lib/job-status/map";
+import { missedOccurrence } from "@/lib/platform/aftercare/mute";
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 
 /** Defaults Pat can change later. Listed in the pull request. */
@@ -32,6 +33,10 @@ export type MissedJob = {
   latestVisitDate?: string;
   /** Leave or Departed At is already on that latest visit. */
   visitRecorded?: boolean;
+  /** Latest visit row. A later visit is a new leave reminder. */
+  visitId?: string;
+  /** The open invoice. A later invoice is a new unpaid reminder. */
+  invoiceId?: string;
 };
 
 export type MissedAlert = {
@@ -39,6 +44,8 @@ export type MissedAlert = {
   business: "emoro" | "emporo";
   kind: MissedKind;
   days: number;
+  /** Visit id, invoice id, or the date this gap started. A new value alerts again. */
+  occurrence: string;
   text: string;
   button: { text: string; url: string };
 };
@@ -141,6 +148,7 @@ export function findMissedSteps(jobs: readonly MissedJob[], today: string, thres
       business: job.business,
       kind: hit.kind,
       days: hit.days,
+      occurrence: missedOccurrence(job, hit.kind),
       text: missedStepText(hit.kind, job.address, hit.days),
       button: missedStepButton(job.id, job.business),
     }];

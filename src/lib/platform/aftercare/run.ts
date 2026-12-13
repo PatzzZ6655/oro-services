@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { postTelegram } from "@/lib/job-status/chase";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { ensureDismissals, loadDismissedKeys } from "@/lib/platform/aftercare/dismiss";
+import { withoutDismissed } from "@/lib/platform/aftercare/mute";
 import { findMissedSteps, missedStepThresholds, type MissedAlert, type MissedJob } from "@/lib/platform/aftercare/monitor";
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 import { platformSources } from "@/lib/platform/catalog";
@@ -29,7 +31,9 @@ type Row = {
   invoice_status: string | null;
   paid: boolean | string | null;
   latest_visit: string | null;
+  visit_id: string | null;
   visit_state: string | null;
+  invoice_id: string | null;
 };
 
 function yes(value: boolean | string | null): boolean {
@@ -58,12 +62,21 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
             AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
             AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
           ORDER BY i.issue_date LIMIT 1), '') AS invoice_status,
+        COALESCE((SELECT i.notion_id FROM platform.invoices i
+          WHERE i.job_id = j.notion_id
+            AND COALESCE(i.paid_date, '') = ''
+            AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
+            AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
+          ORDER BY i.issue_date LIMIT 1), '') AS invoice_id,
         EXISTS (SELECT 1 FROM platform.invoices i
           WHERE i.job_id = j.notion_id
             AND (COALESCE(i.paid_date, '') <> '' OR lower(COALESCE(i.status, '')) LIKE 'paid%')) AS paid,
         COALESCE((SELECT v.visit_date FROM platform.job_visits v
           WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> ''
           ORDER BY v.visit_date DESC, COALESCE(v.visit_time, '') DESC LIMIT 1), '') AS latest_visit,
+        COALESCE((SELECT v.id FROM platform.job_visits v
+          WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> ''
+          ORDER BY v.visit_date DESC, COALESCE(v.visit_time, '') DESC LIMIT 1), '') AS visit_id,
         COALESCE((SELECT CASE
             WHEN EXISTS (SELECT 1 FROM platform.leaves l WHERE l.visit_id = v.id) THEN 'recorded'
             WHEN COALESCE(j.departed_at, '') <> '' AND left(j.departed_at, 10) >= left(v.visit_date, 10) THEN 'recorded'
@@ -90,7 +103,9 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
       invoicePaid: yes(row.paid),
       invoiceStatus: row.invoice_status ?? "",
       latestVisitDate: dateOf(row.latest_visit),
+      visitId: (row.visit_id ?? "").trim(),
       visitRecorded: row.visit_state === "recorded",
+      invoiceId: (row.invoice_id ?? "").trim(),
     }];
   });
 }
@@ -193,7 +208,14 @@ export async function runMissedSteps(input: {
   const env = input.env ?? process.env;
   const flag = nativeAftercareEnabled(env);
   const jobs = mergeFinishedJobs(await loadMissedJobs(input.query), await readFinishedJobs(fetch).catch(() => []));
-  const alerts = findMissedSteps(jobs, input.today);
+  let dismissed = new Set<string>();
+  try {
+    await ensureDismissals(input.query);
+    dismissed = await loadDismissedKeys(input.query);
+  } catch {
+    dismissed = new Set();
+  }
+  const alerts = withoutDismissed(findMissedSteps(jobs, input.today), dismissed);
   if (input.dryRun) {
     return { ok: true, dryRun: true, flag, thresholds: missedStepThresholds, alerts, sent: 0 };
   }
