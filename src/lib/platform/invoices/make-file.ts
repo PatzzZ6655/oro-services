@@ -1,0 +1,111 @@
+import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
+import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
+
+const notionVersion = "2025-09-03";
+
+/** Off unless the env is exactly 1. Ready-to-send stamps status and the job. It does not email. */
+export function nativeReadyToSendEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_NATIVE_READY_TO_SEND === "1";
+}
+
+/** Off unless the env is exactly 1. A paid invoice PDF move also ticks PDF Moved. */
+export function nativePdfMoveEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_NATIVE_PDF_MOVE === "1";
+}
+
+/** Off unless the env is exactly 1. Real final reminders stay with Make until this is on. */
+export function nativeFinalReminderEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PLATFORM_NATIVE_FINAL_REMINDER === "1";
+}
+
+/**
+ * Unset means the existing daily cron decides the hour.
+ * A value 0–23 sends real final reminders only during that Melbourne hour.
+ */
+export function finalReminderHourOpen(now = new Date(), env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.PLATFORM_NATIVE_REMINDER_HOUR?.trim() ?? "";
+  if (!/^\d{1,2}$/.test(raw)) return true;
+  const hour = Number(raw);
+  if (hour < 0 || hour > 23) return true;
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", hour: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const current = Number(parts.find((part) => part.type === "hour")?.value ?? "");
+  return current === hour;
+}
+
+/** Notion's checkbox for this invoice type. General uses the final box. */
+export function pdfMovedField(type: string): string {
+  if (type === "deposit") return "PDF Moved (deposit)";
+  if (type === "stage1") return "PDF Moved (Stage 1)";
+  if (type === "stage2") return "PDF Moved (Stage 2)";
+  return "PDF Moved (final)";
+}
+
+/** Make moves a PDF when Status is a Paid label and PDF Moved is still clear. */
+export function paidStatusShouldMove(status: string, alreadyMoved: boolean): boolean {
+  if (alreadyMoved) return false;
+  const name = status.trim();
+  return name.startsWith("Paid (") || name === "Paid (Deposit)_Webhook";
+}
+
+export function notionReminderSentProperties(overdue: boolean): Record<string, unknown> {
+  const properties: Record<string, unknown> = { "reminder send": { checkbox: true } };
+  if (overdue) properties.Status = { select: { name: "Overdue" } };
+  return properties;
+}
+
+/** Ticks reminder send, and sets Overdue for a final payment reminder. A missing page is left alone. */
+export async function tickNotionReminder(input: {
+  business: InvoiceBusiness;
+  jobId: string;
+  number: string;
+  type: string;
+  overdue: boolean;
+  token: string;
+  fetchImpl: typeof fetch;
+}): Promise<boolean> {
+  if (!input.token || !input.number.trim()) return false;
+  const rows = await listNotionInvoicesForJob({
+    business: input.business,
+    jobId: input.jobId,
+    type: input.type,
+    token: input.token,
+    fetchImpl: input.fetchImpl,
+  }).catch(() => []);
+  const page = rows.find((row) => row.number === input.number.trim());
+  if (!page) return false;
+  const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${page.pageId}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ properties: notionReminderSentProperties(input.overdue) }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return response.ok;
+}
+
+/** Ticks PDF Moved so a second run, including Make, does not move the file again. */
+export async function tickPdfMoved(input: {
+  business: InvoiceBusiness;
+  jobId: string;
+  number: string;
+  type: string;
+  token: string;
+  fetchImpl: typeof fetch;
+}): Promise<boolean> {
+  if (!input.token || !input.number.trim()) return false;
+  const rows = await listNotionInvoicesForJob({
+    business: input.business,
+    jobId: input.jobId,
+    type: input.type,
+    token: input.token,
+    fetchImpl: input.fetchImpl,
+  }).catch(() => []);
+  const page = rows.find((row) => row.number === input.number.trim());
+  if (!page) return false;
+  const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${page.pageId}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ properties: { [pdfMovedField(input.type)]: { checkbox: true } } }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return response.ok;
+}

@@ -34,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
         const loaded = await loadJob(business, jobId).catch(() => null);
         return loaded && loaded.ok ? loaded.job.pmEmail : "";
       },
-      send: (message) => sendGmailMessage({ to: message.to, cc: message.cc, subject: message.subject, text: message.text, html: emailBodyHtml(message.text, message.company), inReplyTo: message.inReplyTo, references: message.references }),
+      send: (message) => sendGmailMessage({ to: message.to, cc: message.cc, bcc: message.bcc, subject: message.subject, text: message.text, html: emailBodyHtml(message.text, message.company), inReplyTo: message.inReplyTo, references: message.references }),
     });
     return Response.json({ ok: true, ...summary, cron: invoiceReminderCron });
   } catch {
