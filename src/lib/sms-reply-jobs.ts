@@ -219,6 +219,13 @@ function sameJob(left: string, right: string): boolean {
   return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();
 }
 
+/** A Depart press matches the job the link loaded, with or without dashes. */
+export function findDepartJob(jobs: readonly SmsOpenJob[], jobId: string, business: Business | "" = ""): SmsOpenJob | null {
+  const wanted = jobId.trim();
+  if (!wanted) return null;
+  return jobs.find((item) => sameJob(item.jobId, wanted) && (!business || item.business === business)) ?? null;
+}
+
 /** Contacts that carry this mobile, and the jobs they are linked to. */
 export function phoneLinksFromNotion(payload: unknown, business: Business): SmsPhoneLink[] {
   if (!payload || typeof payload !== "object") return [];
@@ -622,7 +629,7 @@ export async function smsJobContacts(
   }
   const listed = await listSmsJobs(fetchImpl, includeTest, depart);
   if (!listed.body.ok) return { status: listed.status, body: listed.body };
-  const job = listed.body.jobs.find((item) => item.business === business && item.jobId === id)
+  const job = listed.body.jobs.find((item) => item.business === business && sameJob(item.jobId, id))
     ?? (depart ? await readSmsJobPage(business, id, fetchImpl) : null);
   if (!job) return { status: 404, body: { ok: false, error: "not_found", message: "That job is not an active job." } };
   const token = process.env.NOTION_TOKEN?.trim() ?? "";

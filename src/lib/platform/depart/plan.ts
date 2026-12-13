@@ -46,9 +46,13 @@ export function departKind(value: unknown): DepartKind | "" {
   return value === "repair" || value === "quote" ? value : "";
 }
 
-/** A quoting job asks on every visit. Any other first visit asks too. In Progress and Aftercare do not. */
+function departKeepsStatus(status: string): boolean {
+  return status.startsWith("In Progress") || status.startsWith("Aftercare") || status.startsWith("Invoicing") || status === "Complete" || status === "Mark as Job Finish";
+}
+
+/** A quoting job asks on every visit. Any other first visit asks too. In Progress, Aftercare, invoicing, and Complete do not. */
 export function departAsksKind(visit: number, status: string): boolean {
-  if (status.startsWith("In Progress") || status.startsWith("Aftercare")) return false;
+  if (departKeepsStatus(status)) return false;
   if (status.startsWith("Quoting")) return true;
   return visit === 1;
 }
@@ -78,7 +82,7 @@ export function departSms(input: { name: string; brand: string; address: string;
 
 /** Repair moves a quoting job to In Progress. Inspect and quote leaves a quoting status as it is. */
 export function departNextStatus(visit: number, status: string, kind: DepartKind | "" = ""): "In Progress" | typeof quotingStatusName | null {
-  if (status.startsWith("In Progress") || status.startsWith("Aftercare")) return null;
+  if (departKeepsStatus(status)) return null;
   if (status.startsWith("Quoting")) return kind === "repair" ? "In Progress" : null;
   if (visit !== 1) return null;
   if (kind === "quote") return quotingStatusName;

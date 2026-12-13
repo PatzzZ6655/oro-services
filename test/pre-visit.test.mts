@@ -142,6 +142,8 @@ test("depart on the SMS reply page uses the same Make call and refuses a real jo
   const form = readFileSync(new URL("../src/components/internal/sms-reply-form.tsx", import.meta.url), "utf8");
   const page = readFileSync(new URL("../src/app/jobs/depart/page.tsx", import.meta.url), "utf8");
   assert.match(route, /departJob\(business, job\.jobId\)/);
+  assert.match(route, /readSmsJobPage/);
+  assert.match(route, /listSmsJobs\(undefined, true, true\)/);
   assert.match(route, /Only a TEST job can depart/);
   assert.equal(route.includes("slack"), false);
   assert.match(form, /出发 Depart/);
