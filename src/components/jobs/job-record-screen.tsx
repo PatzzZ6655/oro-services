@@ -10,7 +10,7 @@ import { invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
 import { melbourneIssueDate } from "@/lib/platform/billing/invoice-copy";
 import { overdueLabel } from "@/lib/platform/billing/invoice-reminder";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
-import { contactDisplay, contactSaved, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
+import { contactDisplay, contactSaveLine, type JobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -20,6 +20,7 @@ import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel, neighbourEmailConfirmText, neighbourEmailLabel } from "@/lib/job-action-hints";
+import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
@@ -440,6 +441,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                 {confirmKey ? (
                   <div className="flex flex-col gap-2">
                     <p className="text-sm">{keyEmailConfirmText}</p>
+                    <p className="text-sm">To: {keyMailShownTo({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), pmEmail: job.pmEmail }) || "no property manager email"}</p>
                     {job.keyEmailStatus.trim().toLowerCase() === "sent" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={forceKey} onChange={(event) => setForceKey(event.target.checked)} />{keyEmailForceText}</label> : null}
                     <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { pickupDate: pickup, confirm: true, force: forceKey }, "Sending").then(() => setConfirmKey(false))}>Confirm</JobsButton>
                     <JobsButton type="button" variant="outline" onClick={() => setConfirmKey(false)}>Cancel</JobsButton>
@@ -510,7 +512,6 @@ function ContactRow({
   onSave: (fields: { role: ContactRole; name: string; phone: string; email: string }) => void;
   onRemove: () => void;
 }) {
-  const saved = contactSaved(contact.googleStatus);
   const [editing, setEditing] = useState(false);
   const [role, setRole] = useState<ContactRole>(contact.role);
   const [name, setName] = useState(contact.name);
@@ -520,7 +521,7 @@ function ContactRow({
     <div className="rounded-2xl border border-black p-3">
       <p className="text-base font-semibold">{contact.name || roleLabel(contact.role)}</p>
       <p className="text-sm">{contact.phone}{contact.email ? ` · ${contact.email}` : ""}</p>
-      <p className="text-sm">{saved ? "Saved in Google" : contact.googleStatus === "pending" || !contact.googleStatus ? "saving contact" : contact.googleStatus}</p>
+      {contactSaveLine(contact.googleStatus) ? <p className="text-sm">{contactSaveLine(contact.googleStatus)}</p> : null}
       <p className="text-sm text-neutral-600">{contactDisplay(contact, address)}</p>
       {editing ? (
         <div className="mt-3 flex flex-col gap-3">

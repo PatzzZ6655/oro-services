@@ -5,6 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
+import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
 import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
@@ -190,7 +191,7 @@ function DocActions({ label, doc, hint, onUpdate }: { label: string; doc: DeskDo
 type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string };
 type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; sent?: boolean; paidAt?: string; invoiceType?: string };
-type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string };
+type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
 
 function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
@@ -429,6 +430,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
           {confirmKey ? (
             <div className="flex flex-col gap-2">
               <p className="text-sm">{keyEmailConfirmText}</p>
+              <p className="text-sm">To: {keyMailShownTo({ title: job.title, address: job.address, phones: (job.contacts ?? []).map((contact) => contact.phone), pmEmail: job.pmEmail }) || "no property manager email"}</p>
               {job.keyEmailStatus.trim().toLowerCase() === "sent" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={forceKey} onChange={(event) => setForceKey(event.target.checked)} />{keyEmailForceText}</label> : null}
               <button type="button" className="w-fit underline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/job", { action: "keyEmail", business: row.business, jobId: row.jobId, pickupDate: pickup, confirm: true, force: forceKey }).then((result) => { say(result.message || "Key email sent."); setConfirmKey(false); setJob({ ...job, keyEmailStatus: "sent" }); }).catch(() => onError("The key email was not sent."))}>Confirm</button>
               <button type="button" className="w-fit underline" onClick={() => setConfirmKey(false)}>Cancel</button>

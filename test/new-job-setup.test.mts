@@ -3,7 +3,11 @@ import test from "node:test";
 
 import { jobNextView, jobStepLinks } from "@/lib/jobs-app/next-step";
 import { setupFromForm, setupReady, startingStatus } from "@/lib/jobs-app/new-job-setup";
-import { readNativeNewJob } from "@/lib/platform/native-job/plan";
+import { chooseTenantMatch, platformCopyFailure, readNativeNewJob, sameSpokenPerson } from "@/lib/platform/native-job/plan";
+import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
+import { contactSaveLine } from "@/lib/jobs-app/job-record";
+import { scopedVisitId } from "@/lib/job-status/visit-for";
+import { introGreeting } from "@/lib/jobs-app/intro-email";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -39,6 +43,7 @@ test("a child skips the intro and the first text unless the ticks are on", () =>
 
 test("starting status follows quote first and vacant access", () => {
   assert.equal(startingStatus({ jobType: "quote", access: "tenant" }), "Quoting");
+  assert.notEqual(startingStatus({ jobType: "quote", access: "tenant" }), "Quoting (Contacting Tenant)");
   assert.equal(startingStatus({ jobType: "quote", access: "vacant" }), "Quoting (Collect Key)");
   assert.equal(startingStatus({ jobType: "direct", access: "vacant" }), "Job Key Appointing");
   assert.equal(startingStatus({ jobType: "direct", access: "landlord" }), "New Work Order");
@@ -55,6 +60,23 @@ test("an older create form with no job type still reads as a direct job", () => 
 test("a blank job type on a new form is refused", () => {
   const read = readNativeNewJob(form({ ...base, jobType: "" }));
   assert.equal(read.ok, false);
+});
+
+test("a second tenant with the same phone and a different name is not the same contact", () => {
+  assert.equal(sameSpokenPerson("TEST Pat", "Pat"), true);
+  assert.equal(sameSpokenPerson("TEST Pat", "Sam"), false);
+  assert.equal(chooseTenantMatch([{ title: "TEST Pat" }], "Sam"), null);
+  assert.equal(chooseTenantMatch([{ title: "TEST Pat" }], "Pat")?.title, "TEST Pat");
+  assert.equal(platformCopyFailure.includes("Make"), false);
+  assert.equal(introGreeting([{ name: "TEST Pat" }]), "Hi Pat,");
+  assert.equal(keyMailShownTo({ title: "TEST 100 Key Test St", address: "TEST 100 Key Test St", pmEmail: "pm@agency.com" }), "zhuyubskl@gmail.com");
+  assert.equal(keyMailShownTo({ title: "12 Real St", address: "12 Real St", pmEmail: "pm@agency.com" }), "pm@agency.com");
+  assert.equal(contactSaveLine(""), "");
+  assert.equal(contactSaveLine("pending"), "saving contact");
+  assert.equal(contactSaveLine("saved"), "Saved in Google");
+  assert.equal(scopedVisitId("job-a", "visit-1"), "job-a-visit-1");
+  assert.equal(scopedVisitId("job-b", "visit-1"), "job-b-visit-1");
+  assert.notEqual(scopedVisitId("job-a", "visit-1"), scopedVisitId("job-b", "visit-1"));
 });
 
 test("vacant shows a keys chip and a neighbour shows a neighbour chip", () => {

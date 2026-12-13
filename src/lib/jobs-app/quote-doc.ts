@@ -679,7 +679,41 @@ export async function listQuoteIds(business: Business, fetchImpl: typeof fetch):
   return ids;
 }
 
-export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+function relationNeedles(jobPageId: string): string[] {
+  const trimmed = jobPageId.trim();
+  const compact = trimmed.replace(/-/g, "").toLowerCase();
+  const dashed = /^[0-9a-f]{32}$/.test(compact)
+    ? `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`
+    : trimmed;
+  return [...new Set([dashed, compact, trimmed].filter(Boolean))];
+}
+
+function samePage(left: string, right: string): boolean {
+  return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();
+}
+
+function quoteFromRow(row: { id?: string; properties?: Record<string, unknown> }): StoredQuote | null {
+  if (!row.id) return null;
+  const properties = row.properties ?? {};
+  return {
+    pageId: row.id,
+    quoteId: plain(properties["Quote ID"]),
+    docId: plain(properties["Google Doc ID"]),
+    issueDate: dateStart(properties["Issue Date"]),
+    status: selectName(properties.Status),
+    quotedEx: numberText(properties["Quoted Amount"]),
+  };
+}
+
+function jobRelationIds(properties: Record<string, unknown>): string[] {
+  const relation = properties.Job;
+  if (!relation || typeof relation !== "object") return [];
+  const rows = (relation as { relation?: { id?: string }[] }).relation;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((item) => (typeof item.id === "string" ? [item.id] : []));
+}
+
+async function quotesForRelation(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
   const found: StoredQuote[] = [];
   let cursor = "";
   for (let page = 0; page < 5; page += 1) {
@@ -691,21 +725,45 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
     if (cursor) body.start_cursor = cursor;
     const listed = await queryQuotes(business, body, fetchImpl);
     for (const row of listed.results) {
-      if (!row.id) continue;
-      const properties = row.properties ?? {};
-      found.push({
-        pageId: row.id,
-        quoteId: plain(properties["Quote ID"]),
-        docId: plain(properties["Google Doc ID"]),
-        issueDate: dateStart(properties["Issue Date"]),
-        status: selectName(properties.Status),
-        quotedEx: numberText(properties["Quoted Amount"]),
-      });
+      const quote = quoteFromRow(row);
+      if (quote) found.push(quote);
     }
     if (!listed.hasMore) break;
     cursor = listed.cursor;
   }
   return found;
+}
+
+/** Newest quotes whose Job relation matches, when the filtered query misses the link. */
+async function recentQuotesForJob(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+  const needles = relationNeedles(jobPageId);
+  const found: StoredQuote[] = [];
+  let cursor = "";
+  for (let page = 0; page < 3; page += 1) {
+    const body: Record<string, unknown> = { page_size: 100, sorts: [{ timestamp: "created_time", direction: "descending" }] };
+    if (cursor) body.start_cursor = cursor;
+    const listed = await queryQuotes(business, body, fetchImpl);
+    for (const row of listed.results) {
+      const linked = jobRelationIds(row.properties ?? {}).some((id) => needles.some((needle) => samePage(id, needle)));
+      const quote = linked ? quoteFromRow(row) : null;
+      if (quote) found.push(quote);
+    }
+    if (!listed.hasMore) break;
+    cursor = listed.cursor;
+  }
+  return found;
+}
+
+export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+  for (const id of relationNeedles(jobPageId)) {
+    try {
+      const found = await quotesForRelation(business, id, fetchImpl);
+      if (found.length > 0) return found;
+    } catch {
+      /* The other id form, then the recent scan, still run. */
+    }
+  }
+  return recentQuotesForJob(business, jobPageId, fetchImpl);
 }
 
 function quotePageProperties(input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null }): Record<string, unknown> {
@@ -777,23 +835,21 @@ export async function writeQuoteDocId(pageId: string, docId: string, fetchImpl: 
   if (!response.ok) throw new Error("The quote document id could not be saved.");
 }
 
-/** Stores the new PDF id and link when those fields are already on the page. Status is left as it is. */
+/** Writes the PDF id, URL, and filing status. A refused status still keeps the file fields. */
 export async function saveQuotePdfLink(pageId: string, fileId: string, url: string, fetchImpl: typeof fetch, filing?: { status?: string; issueDate?: string } | null): Promise<boolean> {
   const token = notionToken();
   if (!token || !pageId.trim() || !fileId.trim()) return false;
-  const read = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
-    headers: notionHeaders(token),
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!read.ok) return false;
-  const json = (await read.json()) as { properties?: Record<string, unknown> };
-  const patch = quotePdfLinkProperties(json.properties, fileId, url, filing);
-  if (!patch) return false;
+  const full = quotePdfLinkProperties(null, fileId, url, filing);
+  const wrote = await patchQuote(pageId, full, fetchImpl, token);
+  if (wrote || !filing) return wrote;
+  return patchQuote(pageId, quotePdfLinkProperties(null, fileId, url, null), fetchImpl, token);
+}
+
+async function patchQuote(pageId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<boolean> {
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
     headers: notionHeaders(token),
-    body: JSON.stringify({ properties: patch }),
+    body: JSON.stringify({ properties }),
     cache: "no-store",
     signal: AbortSignal.timeout(20_000),
   });

@@ -602,6 +602,12 @@ export function NewJobScreen() {
         setBusy(null);
         return;
       }
+      if (access === "vacant" && !pmEmail.includes("@")) {
+        setError("Enter the property manager email. The key letter goes there.");
+        pending.current = false;
+        setBusy(null);
+        return;
+      }
       if (linkChoice === "combine" && !parentJobId) {
         setError("Choose the job to combine with.");
         pending.current = false;
@@ -622,11 +628,12 @@ export function NewJobScreen() {
       for (const file of readyFiles) form.append("images", file);
       const created = await postJobsForm<NewJobResult>("/jobs/api/new", form);
       clearStoredNewJobDraft();
-      if (isBusiness(business)) writeStoredNewJobIntro({ business, tenants, result: created });
+      const plan = situationPlan(access === "vacant" ? "vacant" : access === "landlord" ? "landlord" : situation, emergency, tenants.some((row) => row.email.includes("@")));
+      if (plan.next === "intro" && isBusiness(business)) writeStoredNewJobIntro({ business, tenants, result: created });
+      else clearStoredNewJobIntro();
       setError("");
       setResult(created);
       if (linkChoice === "combine" && !sendIntro) setIntroPhase(sendFirstSms ? "sms" : "done");
-      const plan = situationPlan(access === "vacant" ? "vacant" : access === "landlord" ? "landlord" : situation, emergency, tenants.some((row) => row.email.includes("@")));
       if (plan.next === "schedule" && created.jobId) {
         router.push(`/jobs/schedule?job=${encodeURIComponent(created.jobId)}`);
       } else if (plan.next === "sms" && created.jobId && isBusiness(business)) {
@@ -1047,6 +1054,12 @@ export function NewJobScreen() {
                 ? screenshotsClearedOnCheck
                 : "No screenshot. Check the details, then create the job."}
           </p>
+          {access === "vacant" ? (
+            <label className="flex flex-col gap-2 text-base">
+              Property manager email
+              <input value={pmEmail} onChange={(event) => setPmEmail(event.target.value)} inputMode="email" autoComplete="email" className={fieldClass} />
+            </label>
+          ) : null}
           <TenantList
             tenants={tenants}
             setTenants={(next) => {

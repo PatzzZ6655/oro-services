@@ -17,23 +17,15 @@ export function planQuotePdfReplace(input: { testJob: boolean; flagOn: boolean; 
 
 export type QuotePdfFiling = { status?: string; issueDate?: string };
 
-/** PDF link fields that already exist on the quote page. A TEST filing may also set status and the issue date. */
-export function quotePdfLinkProperties(properties: Record<string, unknown> | null | undefined, fileId: string, url: string, filing?: QuotePdfFiling | null): Record<string, unknown> | null {
-  if (!properties) return null;
-  const patch: Record<string, unknown> = {};
-  if (Object.prototype.hasOwnProperty.call(properties, "PDF ID")) {
-    patch["PDF ID"] = { rich_text: [{ text: { content: fileId } }] };
-  }
-  if (Object.prototype.hasOwnProperty.call(properties, "URL (Quote)")) {
-    patch["URL (Quote)"] = { url };
-  }
+/** PDF ID, the quote URL, and the filing status. These fields exist on both quote databases. */
+export function quotePdfLinkProperties(_properties: Record<string, unknown> | null | undefined, fileId: string, url: string, filing?: QuotePdfFiling | null): Record<string, unknown> {
+  const patch: Record<string, unknown> = {
+    "PDF ID": { rich_text: [{ type: "text", text: { content: fileId.slice(0, 1900) } }] },
+    "URL (Quote)": { url },
+  };
   const status = filing?.status?.trim() ?? "";
-  if (status && Object.prototype.hasOwnProperty.call(properties, "Status")) {
-    patch.Status = { select: { name: status } };
-  }
+  if (status) patch.Status = { select: { name: status } };
   const issueDate = filing?.issueDate?.trim() ?? "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(issueDate) && Object.prototype.hasOwnProperty.call(properties, "Issue Date")) {
-    patch["Issue Date"] = { date: { start: issueDate } };
-  }
-  return Object.keys(patch).length > 0 ? patch : null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) patch["Issue Date"] = { date: { start: issueDate } };
+  return patch;
 }

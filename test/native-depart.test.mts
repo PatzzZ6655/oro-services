@@ -28,7 +28,7 @@ function memoryQuery(): Query {
       const jobId = String(params[0]);
       const at = String(params[2]);
       const existing = rows.get(jobId);
-      if (existing && Date.parse(at) - Date.parse(existing.at) < 120_000) return [] as T[];
+      if (existing && !text.includes("reopen") && Date.parse(at) - Date.parse(existing.at) < 120_000) return [] as T[];
       rows.set(jobId, { at, notion: "", result: "" });
       return [{ job_id: jobId }] as T[];
     }
@@ -242,6 +242,23 @@ test("a second press inside two minutes does not create another visit", async ()
   assert.equal(writes, 1);
   assert.equal(second.body.ok && second.body.visit, "1");
   assert.equal(departRepeat(stamp, new Date(now.getTime() + 30_000)), true);
+  assert.equal(departRepeat(stamp, new Date(now.getTime() + 30_000), "2026-12-07T01:10:00+11:00"), false);
+  const returned = await runNativeDepart({
+    business: "emoro",
+    jobId: "job-repeat",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_DEPART: "1" },
+    facts: facts("In Progress", { id: "visit-a", number: 1, departedAt: stamp, leftAt: "2026-12-07T01:20:00+11:00", photos: "" }),
+    now: new Date(now.getTime() + 30_000),
+    query,
+    writeVisit: async () => {
+      writes += 1;
+      return "visit-b";
+    },
+    patchJob: async () => true,
+  });
+  assert.equal(writes, 2);
+  assert.equal(returned.body.ok && returned.body.visit, "2");
 });
 
 test("a first visit waits for repair or inspect and quote", async () => {

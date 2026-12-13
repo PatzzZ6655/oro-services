@@ -123,7 +123,7 @@ test("a TEST job is written to Notion and the copy database, and Make is not cal
     const properties = call.body?.properties as Record<string, unknown>;
     return properties?.Job;
   }).at(-1);
-  assert.deepEqual((quotedJob?.body?.properties as Record<string, unknown> | undefined)?.Status, { select: { name: "New Work Order" } });
+  assert.deepEqual((quotedJob?.body?.properties as Record<string, unknown> | undefined)?.Status, { select: { name: "Quoting (Collect Key)" } });
   assert.equal(sql.some((row) => row.params.includes("Quoting (Collect Key)")), true);
   assert.ok(jobProps.Property);
   assert.ok(jobProps.Contacts);

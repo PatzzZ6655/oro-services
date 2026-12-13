@@ -2,6 +2,12 @@ import { isTestJob } from "@/lib/platform/test-job";
 
 export const keyMailTestInbox = "zhuyubskl@gmail.com";
 
+/** The address Confirm should show. A test job is rewritten to the test inbox before send. */
+export function keyMailShownTo(input: { title?: string; address?: string; phones?: readonly string[]; pmEmail?: string }): string {
+  if (jobIsTest(input)) return keyMailTestInbox;
+  return (input.pmEmail ?? "").trim();
+}
+
 export function nativeKeyEmailEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.PLATFORM_NATIVE_KEY_EMAIL === "1";
 }

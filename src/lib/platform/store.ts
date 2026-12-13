@@ -96,7 +96,10 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
 
 export async function replaceJobContacts(query: Query, jobId: string, links: { contactId: string; role: string }[]): Promise<void> {
   await query(`DELETE FROM platform.job_contacts WHERE job_id = $1`, [jobId]);
+  const seen = new Set<string>();
   for (const link of links) {
+    if (seen.has(link.contactId)) continue;
+    seen.add(link.contactId);
     await query(
       `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3)`,
       [jobId, link.contactId, link.role],
