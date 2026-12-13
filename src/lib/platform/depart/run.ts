@@ -16,7 +16,7 @@ import {
   departKind,
   departNextStatus,
   departPhone,
-  departRepeat,
+  alreadyDepartedMessage,
   departSms,
   type DepartKind,
   melbourneDepartStamp,
@@ -276,19 +276,8 @@ export async function runNativeDepart(input: {
   const now = input.now ?? new Date();
   const stamp = melbourneDepartStamp(now);
   const closed = Boolean(input.facts.latest?.leftAt?.trim());
-  if (input.facts.latest && departRepeat(input.facts.latest.departedAt, now, input.facts.latest.leftAt)) {
-    return {
-      status: 200,
-      body: departResult({
-        business: input.business,
-        title: input.facts.title,
-        address: input.facts.address,
-        status: input.facts.status,
-        visit: input.facts.latest.number,
-        departedAt: input.facts.latest.departedAt,
-        people: input.facts.people,
-      }),
-    };
+  if (input.facts.latest?.departedAt && !closed) {
+    return fail(409, alreadyDepartedMessage(input.facts.latest.departedAt));
   }
   const visit = (input.facts.latest?.number ?? 0) + 1;
   const kind = departKind(input.kind);
@@ -298,8 +287,7 @@ export async function runNativeDepart(input: {
   const claim = await claimDeparture(input.query, notionId(input.jobId), visit, stamp, closed);
   if (claim === "held") {
     const stored = await readDeparture(input.query, notionId(input.jobId));
-    if (stored) return { status: 200, body: stored };
-    return fail(409, "Depart was just pressed. Nothing else was created.");
+    return fail(409, alreadyDepartedMessage(stored?.departedAt ?? input.facts.latest?.departedAt ?? ""));
   }
   const nextStatus = departNextStatus(visit, input.facts.status, kind);
   const createdId = await input.writeVisit({

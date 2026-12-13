@@ -97,6 +97,19 @@ export function departContacts(people: readonly DepartPerson[]): DepartPerson[] 
   return ordered.filter((person) => person.role === "Owner");
 }
 
+/** Shown when Depart is pressed again before Leave. The time is Melbourne. */
+export function alreadyDepartedMessage(departedAt: string): string {
+  const date = new Date(departedAt);
+  if (!departedAt.trim() || Number.isNaN(date.getTime())) return "Already departed. Nothing else was recorded.";
+  const clock = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date).replace(/\s+/g, " ").toLowerCase();
+  return `Already departed at ${clock}. Nothing else was recorded.`;
+}
+
 export function departRepeat(departedAt: string, now: Date, leftAt = ""): boolean {
   if (leftAt.trim()) return false;
   const then = Date.parse(departedAt);

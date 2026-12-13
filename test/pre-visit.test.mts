@@ -147,6 +147,8 @@ test("depart on the SMS reply page uses the same Make call and refuses a real jo
   assert.match(route, /Only a TEST job can depart/);
   assert.equal(route.includes("slack"), false);
   assert.match(form, /出发 Depart/);
+  assert.match(form, /const departTarget = selectedJob;/);
+  assert.equal(form.includes("linkedJob && (departReady"), false);
   assert.match(form, /Depart text/);
   assert.match(form, /Dictate in Chinese/);
   assert.match(form, /\/internal\/api\/sms-reply\/depart/);

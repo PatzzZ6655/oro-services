@@ -148,6 +148,8 @@ test("a quoting job asks on a later visit, and repair moves it to In Progress", 
   });
   assert.equal(waiting.status, 409);
   assert.equal(wrote, false);
+  const open = facts("Quoting (Scheduled)", { id: "visit-1", number: 1, departedAt: "2026-12-01T00:00:00+11:00", photos: "" });
+  const left = { ...open, latest: { ...open.latest!, leftAt: "2026-12-07T01:20:00+11:00" } };
   const patched: Record<string, unknown>[] = [];
   const repaired = await runNativeDepart({
     business: "emoro",
@@ -155,7 +157,7 @@ test("a quoting job asks on a later visit, and repair moves it to In Progress", 
     phones: ["0430016655"],
     env: { PLATFORM_NATIVE_DEPART: "1" },
     kind: "repair",
-    facts: facts("Quoting (Scheduled)", { id: "visit-1", number: 1, departedAt: "2026-12-01T00:00:00+11:00", photos: "" }),
+    facts: left,
     now,
     query: memoryQuery(),
     writeVisit: async () => "visit-q",
@@ -173,7 +175,7 @@ test("a quoting job asks on a later visit, and repair moves it to In Progress", 
     phones: ["0430016655"],
     env: { PLATFORM_NATIVE_DEPART: "1" },
     kind: "quote",
-    facts: facts("Quoting (Scheduled)", { id: "visit-1", number: 1, departedAt: "2026-12-01T00:00:00+11:00", photos: "" }),
+    facts: left,
     now,
     query: memoryQuery(),
     writeVisit: async () => "visit-keep",
@@ -244,7 +246,25 @@ test("a second press inside two minutes does not create another visit", async ()
     patchJob: async () => true,
   });
   assert.equal(writes, 1);
-  assert.equal(second.body.ok && second.body.visit, "1");
+  assert.equal(second.status, 409);
+  assert.equal(second.body.ok, false);
+  assert.match(second.body.ok ? "" : second.body.message, /Already departed at/);
+  const later = await runNativeDepart({
+    business: "emoro",
+    jobId: "job-repeat",
+    phones: ["0430016655"],
+    env: { PLATFORM_NATIVE_DEPART: "1" },
+    facts: facts("In Progress", { id: "visit-a", number: 1, departedAt: stamp, photos: "" }),
+    now: new Date(now.getTime() + 10 * 60_000),
+    query,
+    writeVisit: async () => {
+      writes += 1;
+      return "visit-c";
+    },
+    patchJob: async () => true,
+  });
+  assert.equal(writes, 1);
+  assert.equal(later.status, 409);
   assert.equal(departRepeat(stamp, new Date(now.getTime() + 30_000)), true);
   assert.equal(departRepeat(stamp, new Date(now.getTime() + 30_000), "2026-12-07T01:10:00+11:00"), false);
   const returned = await runNativeDepart({
