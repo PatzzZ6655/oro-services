@@ -118,7 +118,7 @@ export async function reusableShadowInvoiceNumber(query: Query): Promise<string>
 }
 
 /** The next shadow number. This does not read EMB_Q_, EMP_Q_, EMB_INV_, or EMP_INV_. */
-export async function allocateShadowNumber(query: Query, kind: "quote" | "invoice" | "credit"): Promise<string | null> {
+export async function allocateShadowNumber(query: Query, kind: "quote" | "invoice" | "credit", floor = 0): Promise<string | null> {
   const key = kind === "quote" ? "quote" : kind === "credit" ? "credit" : "inv";
   const prefix = kind === "quote" ? "TEST_Q_S" : kind === "credit" ? "TEST_CN_S" : "TEST_INV_S";
   try {
@@ -132,7 +132,13 @@ export async function allocateShadowNumber(query: Query, kind: "quote" | "invoic
     );
     const value = Number(allocated[0]?.allocated);
     if (!Number.isFinite(value)) return null;
-    return `${prefix}${String(value).padStart(3, "0")}`;
+    const lowest = Math.max(0, Math.floor(floor));
+    let issued = value;
+    if (issued <= lowest) {
+      issued = lowest + 1;
+      await query(`UPDATE platform.billing_sequences_shadow SET next = $2 WHERE key = $1`, [key, issued + 1]);
+    }
+    return `${prefix}${String(issued).padStart(3, "0")}`;
   } catch {
     return null;
   }

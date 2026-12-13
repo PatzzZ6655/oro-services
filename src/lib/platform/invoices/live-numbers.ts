@@ -56,7 +56,7 @@ async function notionNames(secret: string, source: string, fetchImpl: typeof fet
     const response = await fetchImpl(`https://api.notion.com/v1/data_sources/${source}/query`, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion },
-      body: JSON.stringify({ page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }),
+      body: JSON.stringify({ page_size: 100, sorts: [{ timestamp: "created_time", direction: "descending" }], ...(cursor ? { start_cursor: cursor } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(invoiceScanFailure);
@@ -68,12 +68,19 @@ async function notionNames(secret: string, source: string, fetchImpl: typeof fet
   return names;
 }
 
-/** Read-only names from Notion invoices and the Draft, Recently, and Received folders. A missing token or any read error refuses the scan. Nothing is created or moved. */
-export async function existingInvoiceNames(input: { business: InvoiceBusiness; driveToken?: string | null; fetchImpl?: typeof fetch }): Promise<string[]> {
+/** Notion invoice titles, plus Drive names when a token is present. A Notion read error refuses the scan. */
+export async function invoiceNumberTexts(input: { business: InvoiceBusiness; driveToken?: string | null; fetchImpl?: typeof fetch }): Promise<string[]> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const notion = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!notion || !input.driveToken) throw new Error(invoiceScanFailure);
+  if (!notion) throw new Error(invoiceScanFailure);
   const names = await notionNames(notion, invoices[input.business], fetchImpl);
+  if (!input.driveToken) return names.filter(Boolean);
   const listed = await Promise.all(folders(input.business).map((folder) => driveNames(input.driveToken as string, folder, fetchImpl)));
   return [...names, ...listed.flat()].filter(Boolean);
+}
+
+/** Read-only names from Notion invoices and the Draft, Recently, and Received folders. A missing token or any read error refuses the scan. Nothing is created or moved. */
+export async function existingInvoiceNames(input: { business: InvoiceBusiness; driveToken?: string | null; fetchImpl?: typeof fetch }): Promise<string[]> {
+  if (!input.driveToken) throw new Error(invoiceScanFailure);
+  return invoiceNumberTexts(input);
 }

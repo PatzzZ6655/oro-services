@@ -30,7 +30,7 @@ test("the tax invoice email keeps the fixed lines and leaves unticked modules ou
   assert.equal(plain.text.includes("Kind regards,\n\n"), false);
   assert.match(invoiceBodyHtml(plain.text, "emoro"), /Kind regards,<br>Patrick Z<\/p>/);
   assert.match(invoiceBodyHtml(plain.text, "emoro"), /margin:0 0 28px">Kind regards,<br>Patrick Z/);
-  assert.match(plain.text, /Emoro Building Pty Ltd\nPhone: 0489 181 188/);
+  assert.match(plain.text, /Emoro Building Pty Ltd\nPhone: 0430 016 655/);
   assert.equal(plain.text.includes("Additional minor items"), false);
   assert.equal(plain.text.includes("Site photos"), false);
   assert.equal(plain.text.includes("photo gallery"), false);

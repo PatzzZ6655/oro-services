@@ -28,16 +28,16 @@ import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/tok
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { currentInvoicePdfUrl, invoicePaidJobStatus, notionPaidStatus, paidDateOrToday, paidFolderPair, paidPdfResult } from "@/lib/platform/billing/invoice-paid";
-import { highestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
+import { highestInvoiceSequence, highestTestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
 import { readSequenceNext } from "@/lib/platform/invoices/sequence";
 import { ensureNotionInvoiceDraft, findNotionInvoiceDraft, listNotionInvoicesForJob, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
 import { notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
-import { invoiceStatusWriteAllowed, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
+import { invoiceStatusWriteAllowed, notionInvoiceDeskState, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { invoiceDraftReuse, invoicePdfReplaceAllowed, previewInvoiceNumber } from "@/lib/platform/invoices/draft-reuse";
 import { invoiceCountsAsPaid } from "@/lib/platform/aftercare/monitor";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
 import { nativePdfMoveEnabled, nativeReadyToSendEnabled, tickNotionReminder, tickPdfMoved, writeNotionPaid, writeNotionUnpaid } from "@/lib/platform/invoices/make-file";
-import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
+import { existingInvoiceNames, invoiceNumberTexts, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 
@@ -194,7 +194,12 @@ export async function POST(request: Request) {
       if (testJob ? !/^TEST_INV_S\d+$/.test(number) : !realInvoiceNumber(business, number)) return jobsJson({ ok: false, mode, message: "This invoice number cannot be marked paid. Nothing was moved." }, 403);
       const opened = await openBillingQuery();
       if (!opened) return jobsJson({ ok: false, mode, message: "The invoice record could not be read. Nothing was moved." }, 503);
-      const row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+      let row = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
+      if (row && !row.pdfId) {
+        const pages = await listNotionInvoicesForJob({ business, jobId, type: row.invoiceType, token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => []);
+        const page = pages.find((item) => item.number === number);
+        if (page?.pdfId) row = { ...row, pdfId: page.pdfId, sent: row.sent || notionInvoiceDeskState(page.status, page.paidDate ?? "").sent };
+      }
       if (!row?.pdfId) return jobsJson({ ok: false, mode, message: "The invoice PDF is not ready. Nothing was moved." }, 404);
       const paying = mode === "invoicePaid";
       if (paying && row.paidAt) return jobsJson({ ok: true, mode, already: true, paidAt: row.paidAt, message: "This invoice is already paid. Nothing else was changed." });
@@ -407,9 +412,39 @@ export async function POST(request: Request) {
       const pages = token ? await listNotionInvoicesForJob({ business, jobId, type: "", token, fetchImpl: fetch }).catch(() => []) : [];
       const current = invoices.map((invoice) => {
         const page = pages.find((item) => item.number === invoice.invoiceNumber);
-        const href = currentInvoicePdfUrl(page?.pdfId ?? "");
-        return href ? { ...invoice, pdfId: page?.pdfId ?? "", pdfUrl: href } : invoice;
+        const href = currentInvoicePdfUrl(page?.pdfId ?? "") || invoice.pdfUrl;
+        const desk = page ? notionInvoiceDeskState(page.status, page.paidDate ?? "") : null;
+        return {
+          ...invoice,
+          pdfId: page?.pdfId || invoice.pdfId || "",
+          pdfUrl: href,
+          sent: invoice.sent || desk?.sent === true,
+          paidAt: invoice.paidAt || desk?.paidAt || "",
+          invoiceType: invoice.invoiceType || page?.invoiceType || "",
+        };
       });
+      const seen = new Set(current.map((invoice) => invoice.invoiceNumber));
+      for (const page of pages) {
+        if (!page.number || seen.has(page.number)) continue;
+        const desk = notionInvoiceDeskState(page.status, page.paidDate ?? "");
+        current.push({
+          id: page.pageId,
+          invoiceNumber: page.number,
+          docId: page.docId,
+          docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
+          pdfUrl: page.pdfId ? `https://drive.google.com/file/d/${page.pdfId}/view` : "",
+          amountEx: "",
+          amountInc: "",
+          dueDate: "",
+          issueDate: "",
+          sent: desk.sent,
+          sentAt: "",
+          paidAt: desk.paidAt,
+          invoiceType: page.invoiceType,
+          pdfId: page.pdfId ?? "",
+          reminderSentAt: "",
+        });
+      }
       return jobsJson({ ok: true, mode: "invoiceList", invoices: current, live: true, driveConnected: await driveIsConnected().catch(() => false) });
     }
     if (allowed !== "ok") {
@@ -524,10 +559,18 @@ export async function POST(request: Request) {
         notion: contextDraft,
       });
       const gap = nativeJob && opened && !contextPlan.reuseNumber ? await reusableShadowInvoiceNumber(opened.query) : "";
+      let testFloor = 0;
+      if (nativeJob && !contextPlan.reuseNumber && !gap) {
+        try {
+          testFloor = highestTestInvoiceSequence(await invoiceNumberTexts({ business, driveToken }));
+        } catch {
+          return jobsJson({ ok: false, message: invoiceScanFailure }, 503);
+        }
+      }
       const fresh = contextPlan.reuseNumber || gap
         ? ""
         : nativeJob
-          ? ((opened ? await allocateShadowNumber(opened.query, "invoice") : null) ?? "TEST invoice")
+          ? ((opened ? await allocateShadowNumber(opened.query, "invoice", testFloor) : null) ?? "TEST invoice")
           : nextRealInvoiceNumber(business, names, sequenceNext);
       const number = previewInvoiceNumber({ reuse: contextPlan.reuseNumber, gap, fresh });
       const facts = await loadJobPhotoFacts(business, photoJobId(jobId), shadowJob.title);
@@ -670,6 +713,14 @@ export async function POST(request: Request) {
           if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
         }
       }
+      let testFloor = 0;
+      if (creatingTest && !reuseNumber) {
+        try {
+          testFloor = highestTestInvoiceSequence(await invoiceNumberTexts({ business, driveToken: token }));
+        } catch {
+          return jobsJson({ ok: false, message: invoiceScanFailure }, 503);
+        }
+      }
       const issuing = creatingTest ? (requested || reuseNumber) : (shownReal || reuseNumber);
       const sameDraft = Boolean(issuing) && issuing === plan.reuseNumber;
       const existingDocId = sameDraft ? plan.existingDocId : "";
@@ -708,7 +759,7 @@ export async function POST(request: Request) {
         branchId: opened?.branch ?? "",
         env: process.env,
         fetchImpl: fetch,
-        allocate: (query) => allocateShadowNumber(query, "invoice"),
+        allocate: (query) => allocateShadowNumber(query, "invoice", testFloor),
         liveNumber,
         existingDocId,
         reuseNumber: creatingTest && (!String(input.invoiceNumber ?? "").trim() || String(input.invoiceNumber).trim() === reuseNumber) ? reuseNumber : "",

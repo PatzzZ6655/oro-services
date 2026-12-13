@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { mergeTodayRows, todayJobsFromRows, type TodayRow } from "@/lib/jobs-app/jobs-today";
-import { highestInvoiceSequence, nextRealInvoiceNumber } from "@/lib/platform/billing/invoice-number";
+import { highestInvoiceSequence, highestTestInvoiceSequence, nextRealInvoiceNumber } from "@/lib/platform/billing/invoice-number";
+import { notionInvoiceDeskState } from "@/lib/platform/invoices/sent-status";
 import { nativeCompletionAllowed } from "@/lib/platform/completion/plan";
 import { queueCompletionEmail, type CompletionMail } from "@/lib/platform/completion/run";
 import { introMail, introNotionPayload, nativeIntroAllowed } from "@/lib/platform/intro/plan";
@@ -185,6 +186,9 @@ test("the next native invoice leaves a gap and a stale copy counter cannot lower
   assert.equal(nextRealInvoiceNumber("emoro", [], 170), "EMB_INV_0200");
   assert.equal(nextRealInvoiceNumber("emoro", ["EMB_INV_0175_Unit 2/746 Elgar Rd, Doncaster_2026-12-07"], 170), "EMB_INV_0200");
   assert.equal(highestInvoiceSequence("emoro", ["EMB_INV_0174", "EMB_INV_0175"], 170), 199);
+  assert.equal(highestTestInvoiceSequence(["TEST_INV_S028", "already TEST_INV_S007"]), 28);
+  assert.equal(notionInvoiceDeskState("Sent (Deposit Tax Invoice)", "").sent, true);
+  assert.equal(notionInvoiceDeskState("Draft", "").sent, false);
   assert.equal(nextRealInvoiceNumber("emoro", ["EMB_INV_0210"], 190), "EMB_INV_0211");
   assert.equal(nextRealInvoiceNumber("emporo", [], 138), "EMP_INV_0160");
   assert.equal(nextRealInvoiceNumber("emporo", ["EMP_INV_0137"], 138), "EMP_INV_0160");

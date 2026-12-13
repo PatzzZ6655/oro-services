@@ -24,6 +24,18 @@ export function nextRealInvoiceNumber(business: InvoiceBusiness, texts: readonly
   return formatInvoiceNumber(business, highestInvoiceSequence(business, texts, sequenceNext) + 1);
 }
 
+/** Highest TEST_INV_S sequence already used in the supplied titles. */
+export function highestTestInvoiceSequence(texts: readonly string[]): number {
+  let highest = 0;
+  for (const text of texts) {
+    for (const match of text.matchAll(/TEST_INV_S(\d+)/gi)) {
+      const value = Number(match[1]);
+      if (Number.isInteger(value) && value > highest) highest = value;
+    }
+  }
+  return highest;
+}
+
 export function realNumberHint(business: InvoiceBusiness, texts: readonly string[], sequenceNext = 0): string {
   return `Next real number would be ${nextRealInvoiceNumber(business, texts, sequenceNext)}. It is not used.`;
 }
