@@ -57,7 +57,7 @@ import { quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
-import { acceptFromBricks, acceptQuote, allocateShadowNumber, listQuoteShadowLinks, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, readQuoteAmounts, refreshQuoteRecord, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
+import { acceptFromBricks, acceptQuote, allocateShadowNumber, fileQuoteFromDoc, listQuoteShadowLinks, listSimpleQuotes, markShadowQuoteSent, openBillingQuery, quoteAcceptance, readQuoteAmounts, saveBricksJob, saveEmailQuote, saveSimpleQuote, undoBricksAcceptance, undoManualAcceptance } from "@/lib/platform/billing/quote-store";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 
@@ -668,7 +668,7 @@ export async function POST(request: Request) {
         }
       }
       const opened = openedForAmounts ?? await openBillingQuery();
-      const refreshed = opened ? await refreshQuoteRecord({ query: opened.query, jobId, quoteId: quoteNumber, figures: { ...figures, pdfId, pdfUrl } }) : { updated: false, number: quoteNumber, pdfUrl };
+      const refreshed = opened ? await fileQuoteFromDoc({ query: opened.query, business, jobId, quoteId: quoteNumber, figures: { ...figures, pdfId, pdfUrl }, testJob }) : { updated: false, created: false, number: quoteNumber, pdfUrl };
       const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
       const filed = Boolean(pdfId);
       return jobsJson({

@@ -67,6 +67,8 @@ export type LeaveResult = {
   voucherCode: string;
   voucherExpiry: string;
   leftAt: string;
+  vacant?: boolean;
+  replyTo?: string;
   feedbackPreview?: { sms: string; subject: string; email: string; thread?: string };
   /** True only when PLATFORM_AUTOMATION_LIVE is on. Until then the personal SMS stays. */
   hidePersonalSms?: boolean;

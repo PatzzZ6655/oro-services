@@ -65,6 +65,7 @@ test("the completion letter matches Make and has no review link or voucher", () 
   assert.equal(html.includes("voucher"), false);
   assert.equal(html.includes("Dear Jean"), false);
   assert.equal(completionSubject("1 Native St", "emoro"), "Re: Repair Request At 1 Native St – Emoro Building");
+  assert.equal(completionSubject("104 Vacant Edge St", "emporo", { replyTo: "", vacant: true }), "Repair Request At 104 Vacant Edge St – Emporo Plumbing");
 });
 
 test("outside 08:00-16:59 the completion email queues, and the flush sends it once to the test inbox", async () => {

@@ -15,6 +15,7 @@ import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type Contac
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { quotingStatus, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
+import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";
@@ -101,6 +102,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [family, setFamily] = useState<JobFamily | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteVariation, setQuoteVariation] = useState(false);
+  const [quoteDecision, setQuoteDecision] = useState(false);
   const invoiceWasOpen = useRef(false);
   const jobRef = useRef(job);
   jobRef.current = job;
@@ -132,6 +134,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       if (quoteList) {
         setQuotes(quoteList.quotes ?? []);
         setQuoteVariation(quoteList.variation === true);
+        setQuoteDecision(quoteList.decision === true);
       }
       setQuotesLoaded(true);
     });
@@ -324,6 +327,31 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              {quoteDecision && quote.source === "formal" ? (
+                <label className="flex flex-col gap-1 text-base">
+                  Accepted / Rejected
+                  <select value={quoteDecisionMark(quote.status)} onChange={(event) => {
+                    const value = event.target.value;
+                    if (value !== "approve" && value !== "reject") return;
+                    void postJobs<{ message: string; status?: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address }).then((result) => { setNote(result.message); if (result.status) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status || item.status } : item)); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The quote was not filed."));
+                  }} className={fieldClass}>
+                    <option value="">Not marked</option>
+                    <option value="approve">Accepted</option>
+                    <option value="reject">Rejected</option>
+                  </select>
+                  <ActionHint id="quoteAccept" />
+                </label>
+              ) : null}
+              {quoteVariation && quote.source === "formal" ? (
+                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address }).then((result) => setNote(result.message)).catch(() => setError("The variation was not filed."))}>
+                  Variation
+                </JobsButton>
+              ) : null}
+              {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status !== "accepted" ? (
+                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message || "Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The quote was not marked accepted."))}>
+                  Mark accepted
+                </JobsButton>
+              ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status === "draft" ? (
                 <>
                   <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The shadow quote was not updated."))}>

@@ -351,6 +351,7 @@ export function jobsQuery(business: Business, depart = false): { url: string; bo
     url: dataSourceQuery(source.dataSource),
     body: JSON.stringify({
       page_size: 100,
+      sorts: [{ timestamp: "created_time", direction: "descending" }],
       filter: {
         or: names.map((name) => ({ property: "Status", select: { equals: name } })),
       },

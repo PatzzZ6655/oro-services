@@ -28,6 +28,10 @@ test("the leave message is from the company and is not sent as Pat", () => {
   assert.match(emporo.sms, /Emporo Plumbing/);
   assert.equal(emporo.email.includes("Google"), false);
   assert.equal(testFeedbackJob.phone, "0430016655");
+  const vacant = leaveFeedbackCopy({ business: "emporo", address: "104 Vacant Edge St", link, reply: false });
+  assert.equal(vacant.subject, "Repair Request At 104 Vacant Edge St – Emporo Plumbing");
+  assert.match(vacant.thread, /new email/);
+  assert.equal(vacant.subject.startsWith("Re:"), false);
 });
 
 test("four and five stars can be quoted, three is stored only, and one or two need a follow-up", () => {

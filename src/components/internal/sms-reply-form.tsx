@@ -973,7 +973,9 @@ export function SmsReplyForm({
         ) : null}
         {departed ? (
           <section className="mt-3 flex flex-col gap-3 rounded-xl border border-black bg-white p-3">
-            <p className="text-lg font-semibold text-slate-900">{departed.tenant || "Tenant"}</p>
+            {departed.tenant || /collect key|key appointing/i.test(departTarget?.status ?? "") ? (
+              <p className="text-lg font-semibold text-slate-900">{departed.tenant || "Property manager"}</p>
+            ) : null}
             <p className="text-base text-slate-800">{departed.address || "No address"}</p>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Departure message">
               <button type="button" aria-pressed={departChoice === "company"} onClick={() => setDepartChoice("company")} className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${departChoice === "company" ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>

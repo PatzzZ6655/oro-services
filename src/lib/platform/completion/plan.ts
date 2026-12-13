@@ -75,7 +75,9 @@ export function completionCatchUpNote(jobs: readonly { jobId: string; completedA
   return `Not emailed yet (last 3 days): ${waiting.map((job) => job.jobId).join(", ")}. Nothing was sent.`;
 }
 
-export function completionSubject(address: string, business: Business): string {
+export function completionSubject(address: string, business: Business, options?: { replyTo?: string; vacant?: boolean }): string {
   const brand = completionBrand(business).name;
-  return `Re: Repair Request At ${address} – ${brand}`;
+  const subject = `Repair Request At ${address} – ${brand}`;
+  const reply = options?.vacant !== true && (options?.replyTo ?? "keep").trim().length > 0;
+  return reply ? `Re: ${subject}` : subject;
 }

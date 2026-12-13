@@ -57,6 +57,33 @@ test("an older create form with no job type still reads as a direct job", () => 
   assert.equal(startingStatus(read.input.setup), "New Work Order");
 });
 
+test("a vacant job can be created with no tenant", () => {
+  const read = readNativeNewJob(form({
+    business: "emporo",
+    address: "104 Vacant Edge St, Mitcham",
+    description: "Vacant repair",
+    jobType: "direct",
+    access: "vacant",
+    tenants: "[]",
+    pmEmail: "pm@agency.com",
+  }));
+  assert.equal(read.ok, true);
+  if (!read.ok) return;
+  assert.equal(read.input.tenants.length, 0);
+  assert.equal(read.input.setup.access, "vacant");
+  const refused = readNativeNewJob(form({
+    business: "emoro",
+    address: "1 Tenant St",
+    description: "Needs a person",
+    jobType: "direct",
+    access: "tenant",
+    tenants: "[]",
+  }));
+  assert.equal(refused.ok, false);
+  if (refused.ok) return;
+  assert.equal(refused.message, "Enter a name or a phone.");
+});
+
 test("a blank job type on a new form is refused", () => {
   const read = readNativeNewJob(form({ ...base, jobType: "" }));
   assert.equal(read.ok, false);
