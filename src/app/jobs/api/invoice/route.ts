@@ -489,7 +489,7 @@ export async function POST(request: Request) {
       if (pdfId && opened && nativeReadyToSendEnabled()) {
         const payment = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
         const type = payment?.invoiceType || "general";
-        const noted = await writeNotionInvoiceSent({
+        const filed = await writeNotionInvoiceSent({
           business,
           jobId,
           type,
@@ -498,13 +498,14 @@ export async function POST(request: Request) {
           token: process.env.NOTION_TOKEN?.trim() ?? "",
           fetchImpl: fetch,
           files: { pdfUrl, pdfId, docId },
+          markSent: false,
         }).catch(() => ({ ok: false }));
         const jobStatus = notionInvoicingJobStatus(type);
         const previous = await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: jobStatus, protectComplete: true }).catch(() => null);
-        if (previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus) {
-          await patchJob(jobId, { Status: { select: { name: jobStatus } } }).catch(() => false);
-        }
-        if (noted.ok) pdfNote += " Status and the job were updated. No email was sent.";
+        const jobWritten = Boolean(previous && invoiceStatusWriteAllowed(previous, jobStatus) && previous !== jobStatus)
+          && await patchJob(jobId, { Status: { select: { name: jobStatus } } }).catch(() => false);
+        const notes = [filed.ok ? "The invoice file was saved. No email was sent." : "The invoice page was not updated.", jobWritten ? "The job was updated." : ""].filter(Boolean);
+        if (notes.length > 0) pdfNote += ` ${notes.join(" ")}`;
       }
       const refreshed = opened
         ? await refreshInvoiceRecord({ query: opened.query, branchId: opened.branch, env: process.env, business, jobId, title, address, docId, figures, pdfId, pdfUrl })

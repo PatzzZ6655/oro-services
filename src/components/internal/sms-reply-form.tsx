@@ -845,7 +845,7 @@ export function SmsReplyForm({
   }
 
   const selectedJob = jobs?.find((job) => `${job.business}:${job.jobId}` === jobKey) ?? null;
-  const departTarget = selectedJob ?? (linkedJob && (departReady || initialJobId) ? { business: linkedJob.business, jobId: linkedJob.jobId, title: "", address: "" } : null);
+  const departTarget = selectedJob;
   const waySource = departed && departChoice !== "company" ? resolveOnTheWay(departChoice, wayChoices) : "";
   const wayNeeds = smsDraftNeeds(waySource);
   const departText = !departed
