@@ -79,6 +79,15 @@ export const draftInvoiceFolder = {
 
 const moneyToken = /subtotal_ex_gst|gst_amount|total_inc_gst|labour_amount|materials_amount|callout_fee|variation_amount|callout_deduction|variation_desc/;
 
+/** Stage templates print these. The copy leaves the cells blank. It does not invent the 30/30/30/10 figures. */
+const stageScheduleTokens = [
+  "stage1_ex_gst", "stage1_gst", "stage1_inc_gst", "stage1_status",
+  "stage2_ex_gst", "stage2_gst", "stage2_inc_gst", "stage2_status",
+  "stage3_ex_gst", "stage3_gst", "stage3_inc_gst", "stage3_status",
+  "stage4_ex_gst", "stage4_gst", "stage4_inc_gst", "stage4_status",
+  "amount_due_now_inc_gst",
+] as const;
+
 /** The sample sentences under Recommendation in both General templates. */
 export const workPlaceholderSentences = [
   "The existing [item] is [worn / deteriorated / damaged] and will eventually require [repair / replacement].",
@@ -273,6 +282,9 @@ export function invoiceFillRequests(input: {
   if ((staged || kind === "final") && objective) requests.push(replace("{{job_description}}", objective));
   if (kind === "final" && tasks) requests.push(replace("{{tasks_completed}}", tasks));
   if (kind === "deposit" && scope) requests.push(replace("{{scope_area}}", scope));
+  if (staged) {
+    for (const name of stageScheduleTokens) requests.push(replace(`{{${name}}}`, ""));
+  }
   if (written && input.keepRecommendation !== false && recommendation) {
     workPlaceholderSentences.forEach((sentence, index) => {
       requests.push(replace(sentence, index === 0 ? recommendation : ""));

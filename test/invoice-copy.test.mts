@@ -395,7 +395,11 @@ test("each invoice type copies its own template and leaves the money tokens", ()
   const stageNames = stage.map((request) => request.replaceAllText.containsText.text);
   assert.equal(stageNames.includes("due_date"), false);
   assert.equal(stageNames.includes("{{job_description}}"), true);
-  assert.equal(stage.some((request) => /stage1_ex_gst|amount_due_now/.test(request.replaceAllText.containsText.text)), false);
+  const cleared = stage.find((request) => request.replaceAllText.containsText.text === "{{stage1_ex_gst}}");
+  assert.equal(cleared?.replaceAllText.replaceText, "");
+  const dueNow = stage.find((request) => request.replaceAllText.containsText.text === "{{amount_due_now_inc_gst}}");
+  assert.equal(dueNow?.replaceAllText.replaceText, "");
+  assert.equal(stage.filter((request) => /\{\{stage[1-4]_/.test(request.replaceAllText.containsText.text)).length, 16);
   assert.equal(fillWritesMoney(stage), false);
   assert.deepEqual(priorStageHint([{ number: "TEST_INV_S001", type: "deposit" }, { number: "TEST_INV_S002", type: "general" }, { number: "TEST_INV_S003", type: "stage1" }]), ["Deposit TEST_INV_S001", "Stage 1 TEST_INV_S003"]);
 });
