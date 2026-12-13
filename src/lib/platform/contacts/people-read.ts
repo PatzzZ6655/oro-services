@@ -23,7 +23,7 @@ function assertPeopleRead(url: string, method: string): void {
   if (!connections && !search && !groupList && !groupGet) throw new Error("Google Contacts writes are not allowed.");
 }
 
-async function accessToken(refreshToken: string, fetchImpl: FetchLike): Promise<string> {
+export async function peopleAccessToken(refreshToken: string, fetchImpl: FetchLike): Promise<string> {
   const body = new URLSearchParams({
     client_id: contactsClientId(),
     client_secret: contactsClientSecret(),
@@ -60,7 +60,7 @@ async function peopleGet(url: string, token: string, fetchImpl: FetchLike): Prom
 
 /** Read-only count. Nothing is created or changed. */
 export async function countGoogleContacts(refreshToken: string, fetchImpl: FetchLike = fetch): Promise<number> {
-  const token = await accessToken(refreshToken, fetchImpl);
+  const token = await peopleAccessToken(refreshToken, fetchImpl);
   const response = await peopleGet(CONNECTIONS_URL, token, fetchImpl);
   if (!response.ok) {
     console.error("contacts count failed", response.status);
@@ -96,7 +96,7 @@ export type PeopleSearchRead = { readable: boolean; phones: string[]; emails: st
 export async function searchContactsRead(refreshToken: string, query: string, fetchImpl: FetchLike = fetch): Promise<PeopleSearchRead> {
   const needle = query.trim();
   if (!needle) return { readable: true, phones: [], emails: [] };
-  const token = await accessToken(refreshToken, fetchImpl);
+  const token = await peopleAccessToken(refreshToken, fetchImpl);
   const url = `https://people.googleapis.com/v1/people:searchContacts?query=${encodeURIComponent(needle)}&readMask=names,phoneNumbers,emailAddresses&pageSize=5`;
   const response = await peopleGet(url, token, fetchImpl);
   if (response.status === 401 || response.status === 403) return { readable: false, phones: [], emails: [] };
@@ -118,7 +118,7 @@ export async function searchContactsRead(refreshToken: string, query: string, fe
 export async function findGoogleContactByPhone(refreshToken: string, phone: string, fetchImpl: FetchLike = fetch): Promise<PhoneFind> {
   const needle = normalizePhone(phone);
   if (!needle) return { ready: true, matches: 0, names: [] };
-  const token = await accessToken(refreshToken, fetchImpl);
+  const token = await peopleAccessToken(refreshToken, fetchImpl);
   const url = `https://people.googleapis.com/v1/people:searchContacts?query=${encodeURIComponent(needle)}&readMask=names,phoneNumbers&pageSize=5`;
   const response = await peopleGet(url, token, fetchImpl);
   if (response.status === 400) return { ready: false, matches: 0, names: [] };
@@ -172,7 +172,7 @@ export function userContactGroups(rows: readonly unknown[]): UserContactGroup[] 
 
 /** Read-only contactGroups.list. Nothing is created or changed. */
 export async function listUserContactGroups(refreshToken: string, fetchImpl: FetchLike = fetch): Promise<UserContactGroup[]> {
-  const token = await accessToken(refreshToken, fetchImpl);
+  const token = await peopleAccessToken(refreshToken, fetchImpl);
   const groups: UserContactGroup[] = [];
   let page = "";
   do {
@@ -196,7 +196,7 @@ export async function listUserContactGroups(refreshToken: string, fetchImpl: Fet
 export async function readUserContactGroup(refreshToken: string, resourceName: string, fetchImpl: FetchLike = fetch): Promise<UserContactGroup | null> {
   const id = resourceName.trim().replace(/^contactGroups\//, "");
   if (!id || id.includes("/") || id.includes(":") || id.includes("?")) throw new Error("Google Contacts writes are not allowed.");
-  const token = await accessToken(refreshToken, fetchImpl);
+  const token = await peopleAccessToken(refreshToken, fetchImpl);
   const url = `https://people.googleapis.com/v1/contactGroups/${encodeURIComponent(id)}?groupFields=${groupFields}`;
   const response = await peopleGet(url, token, fetchImpl);
   if (response.status === 404) return null;
