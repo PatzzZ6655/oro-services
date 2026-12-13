@@ -4,7 +4,7 @@ import { ActionHint, StepHint } from "@/components/jobs/action-hint";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { JobsLink } from "@/components/jobs/ui";
 import type { Business } from "@/lib/jobs-app/types";
-import { skippedIntroLabel } from "@/lib/intro-chip";
+import { skippedStepLabel } from "@/lib/intro-chip";
 import type { JobNextView } from "@/lib/jobs-app/next-step";
 
 function whenLabel(value: string): string {
@@ -39,7 +39,7 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
           const when = item.state === "done" ? whenLabel(item.when) : "";
           const on = item.state === "done" || item.state === "next";
           const chipClass = `inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${skipped ? "border-neutral-300 bg-neutral-100 text-neutral-500" : on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
-          const chipText = skipped ? skippedIntroLabel : `${item.state === "done" ? "✓ " : ""}${item.label}${when ? ` · ${when}` : ""}`;
+          const chipText = skipped ? skippedStepLabel(item.id) : `${item.state === "done" ? "✓ " : ""}${item.label}${when ? ` · ${when}` : ""}`;
           const departLink = (item.id === "book" || item.id === "depart" || item.id === "keys" || item.id === "neighbour") && item.href;
           return (
             <li key={item.id} className="flex flex-wrap items-center gap-2">

@@ -4,7 +4,7 @@ import { contactRole, nextNeighbourProgress, type ContactRole, type NeighbourPro
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record";
-import { createJobContact, loadJob, patchJob, updateJobContact } from "@/lib/jobs-app/job-record";
+import { createJobContact, loadJob, patchJob, updateJobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { nativeKeyEmailEnabled, nativeNeighbourEmailEnabled } from "@/lib/platform/job-mail/letters";
 import { runNativeKeyPickup, runNativeNeighbourEmail } from "@/lib/platform/job-mail/send";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
@@ -13,6 +13,10 @@ import { loadJobStepMarks, recordStepSkip } from "@/lib/platform/jobs/step-marks
 import type { SkippableStep } from "@/lib/jobs-app/step-skip";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
+import { exactStatus } from "@/lib/job-status/edit";
+import { catchUpSteps, type CatchStepId } from "@/lib/jobs-app/status-catch-up";
+import { jobStepLinks } from "@/lib/jobs-app/next-step";
+import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
 
 export const maxDuration = 30;
 
@@ -54,7 +58,7 @@ export async function POST(request: Request) {
   }
 
   if (action === "skipStep") {
-    const step = body?.step === "intro" || body?.step === "sms" || body?.step === "book" ? body.step as SkippableStep : "";
+    const step = body?.step === "intro" || body?.step === "sms" || body?.step === "book" || body?.step === "quote" ? body.step as SkippableStep : "";
     if (!step) return jobsJson({ ok: false, message: "Choose a step." }, 400);
     const saved = await recordStepSkip({ business, jobId, step });
     if (!saved.ok) return jobsJson({ ok: false, message: saved.message, sends: false }, 502);
@@ -113,6 +117,25 @@ export async function POST(request: Request) {
     return jobsJson({ ok: true, neighbour: next satisfies NeighbourProgress });
   }
 
+  if (action === "statusCatchUp" || action === "statusApply") {
+    const next = exactStatus(business, typeof body?.status === "string" ? body.status : "");
+    if (!next) return jobsJson({ ok: false, message: "That status is not a Notion option for this company." }, 400);
+    const loaded = await loadJob(business, jobId);
+    if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
+    const planned = await planCatchUp(loaded.job, next, body?.quoteState);
+    if (action === "statusCatchUp") return jobsJson({ ok: true, direct: planned.steps.length === 0, steps: planned.steps });
+    for (const step of planned.steps) {
+      const choice = choiceFor(body?.choices, step.id);
+      if (choice === "do") continue;
+      const saved = await recordStepSkip({ business, jobId, step: step.id });
+      if (!saved.ok) return jobsJson({ ok: false, message: saved.message, sends: false }, 502);
+    }
+    const ok = await patchJob(jobId, { Status: { select: { name: next } } });
+    if (!ok) return jobsJson({ ok: false, message: "The status could not be saved." }, 502);
+    const first = planned.steps.find((step) => choiceFor(body?.choices, step.id) === "do");
+    return jobsJson({ ok: true, href: first?.href ?? "", sends: false });
+  }
+
   if (action === "status") {
     const next = typeof body?.status === "string" ? body.status.trim() : "";
     if (!next) return jobsJson({ ok: false, message: "There is no next status." }, 400);
@@ -168,6 +191,39 @@ export async function POST(request: Request) {
   }
 
   return jobsJson({ ok: false, message: "That action is not available." }, 400);
+}
+
+function choiceFor(value: unknown, id: CatchStepId): "skip" | "do" {
+  if (!Array.isArray(value)) return "skip";
+  const found = value.find((item) => item && typeof item === "object" && (item as { id?: unknown }).id === id) as { choice?: unknown } | undefined;
+  return found?.choice === "do" ? "do" : "skip";
+}
+
+async function planCatchUp(job: JobRecord, to: string, quoteState: unknown): Promise<{ steps: { id: CatchStepId; label: string; href: string }[] }> {
+  const details = await loadIntroDetails(job.jobId);
+  const family = await loadJobFamily(job.jobId);
+  const marks = await loadJobStepMarks([job.jobId]);
+  const mark = marks.get(job.jobId.replace(/-/g, ""));
+  const introStatus = (job.introEmailStatus ?? "").trim().toLowerCase().replace(/\s+/g, "");
+  const introSent = introStatus === "sent" || introStatus === "queued" || introStatus === "alreadysent" || Boolean((job.emailThreadId ?? "").trim() || (job.emailMsgId ?? "").trim());
+  const opened = await openBillingQuery().catch(() => null);
+  const quotes = opened ? await quoteAcceptance(opened.query, job.jobId).catch(() => null) : null;
+  const quoteName = typeof quoteState === "string" ? quoteState : "";
+  const phone = job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
+  const links = jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: `/jobs/job/${job.jobId}/sms?business=${job.business}`, bookingAllowed: bookingConfirmAllowed(phone).allowed });
+  const href: Record<CatchStepId, string> = { intro: links.intro, sms: links.sms, book: links.book || links.notion, quote: links.quote };
+  const steps = catchUpSteps({
+    from: job.status,
+    to,
+    quoteFirst: details.time === "quote" || family.jobType === "quote",
+    vacant: job.vacant || family.access === "vacant",
+    hasTenantPhone: job.contacts.some((contact) => contact.role === "tenant" && contact.phone.trim()),
+    introRecorded: introSent || (!introSent && (Boolean(mark?.introSkippedAt) || introStatus === "skipped")),
+    smsRecorded: Boolean(mark?.smsSkippedAt || (job.firstBookingAt ?? "").trim()),
+    bookRecorded: Boolean(job.scheduled.trim() || mark?.bookSkippedAt),
+    quoteRecorded: (quotes?.quoteCount ?? 0) > 0 || quoteName === "draft" || quoteName === "sent" || quoteName === "accepted" || quoteName === "variation",
+  });
+  return { steps: steps.map((step) => ({ ...step, href: href[step.id] })) };
 }
 
 async function archiveContact(pageId: string): Promise<boolean> {

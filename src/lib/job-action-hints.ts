@@ -67,6 +67,7 @@ export const actionHints = {
   invoiceUndoPaid: "取消已付，工单状态改回",
   invoiceReminder: "只预览这封催款信。本系统不从这里发送。",
   statusSave: "只改成所选状态，不发短信或邮件",
+  catchUpSave: "跳过只记一笔，不发送。补做只打开那一步。",
   confirmChase: "只把状态推进到下一步，不发短信",
   neighbour: "只记录联系邻居的进度",
   vacant: "只记下空置、要取钥匙",
@@ -172,3 +173,5 @@ export function stepActionHint(stepId: string): string {
   const id = stepHints[stepId];
   return id ? actionHints[id] : "";
 }
+
+export const catchUpDoLabel = "补做";

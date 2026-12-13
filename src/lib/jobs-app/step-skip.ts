@@ -1,4 +1,4 @@
-export type SkippableStep = "intro" | "sms" | "book";
+export type SkippableStep = "intro" | "sms" | "book" | "quote";
 
 export type SkipPlan = {
   step: SkippableStep;
@@ -12,7 +12,7 @@ export type SkipPlan = {
 export function planStepSkip(input: { step: SkippableStep; status: string; quoteFirst: boolean; now: string }): SkipPlan {
   const at = input.now;
   const status = input.status.trim();
-  if (input.step === "sms") return { step: "sms", at, status, notion: null, sends: false };
+  if (input.step === "sms" || input.step === "quote") return { step: input.step, at, status, notion: null, sends: false };
   if (input.step === "intro") {
     return {
       step: "intro",

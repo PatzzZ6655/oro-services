@@ -41,6 +41,7 @@ export type JobStepFacts = {
   introSkippedAt?: string;
   smsSkippedAt?: string;
   bookSkippedAt?: string;
+  quoteSkippedAt?: string;
   chaseStep?: number;
   language?: "en" | "zh";
 };
@@ -104,32 +105,24 @@ function introSkippedOnly(facts: JobStepFacts): boolean {
 }
 
 function introDone(facts: JobStepFacts): boolean {
-  if (introSkippedOnly(facts) || introWasSent(facts)) return true;
-  if (text(facts.introStatus)) return false;
-  return contactMoved(text(facts.status)) || booked(facts);
+  return introSkippedOnly(facts) || introWasSent(facts);
 }
 
 function booked(facts: JobStepFacts): boolean {
   if (text(facts.scheduled)) return true;
   const status = text(facts.status);
   if (status === "Scheduled" || status.endsWith("(Scheduled)")) return true;
-  return onTheTools(status) || left(facts) || Boolean(text(facts.visitDepartedAt));
+  return left(facts) || Boolean(text(facts.visitDepartedAt));
 }
 
-function contactMoved(status: string): boolean {
-  const name = status.trim();
-  if (!name || /^new work order$/i.test(name)) return false;
-  if (/^contacting tenant 0$/i.test(name)) return false;
-  if (/^quoting( \(contacting tenant\))?$/i.test(name)) return false;
-  return true;
+function smsSent(facts: JobStepFacts): boolean {
+  return Boolean(text(facts.smsOpenedAt)) || facts.smsOpened === true;
 }
 
 function smsDone(facts: JobStepFacts): boolean {
+  if (smsSent(facts)) return true;
   if (text(facts.smsSkippedAt)) return true;
-  if (text(facts.smsOpenedAt)) return true;
-  if (facts.smsOpened === true) return true;
-  if (facts.smsOpened === false) return false;
-  return contactMoved(text(facts.status)) || booked(facts);
+  return false;
 }
 
 function quoting(facts: JobStepFacts): boolean {
@@ -140,10 +133,6 @@ function quoting(facts: JobStepFacts): boolean {
 
 function quoteDone(facts: JobStepFacts): boolean {
   return facts.quoteState === "accepted";
-}
-
-function onTheTools(status: string): boolean {
-  return /^in progress/i.test(status) && !/contacting|time confirming|scheduled/i.test(status);
 }
 
 /** A hand-set In Progress status is not a departure. The visit Departed At is. */
@@ -163,15 +152,26 @@ function invoiceDone(facts: JobStepFacts): boolean {
   return state === "sent" || state === "paid";
 }
 
+function quoteRecorded(facts: JobStepFacts): boolean {
+  const state = facts.quoteState ?? "";
+  return state === "draft" || state === "sent" || state === "accepted" || state === "variation";
+}
+
+function quoteWasSkipped(facts: JobStepFacts): boolean {
+  return Boolean(text(facts.quoteSkippedAt)) && !quoteRecorded(facts);
+}
+
 function quoteStep(facts: JobStepFacts, links: JobStepLinks): StepDraft {
-  const filed = facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft" || facts.quoteState === "accepted";
+  const filed = quoteRecorded(facts);
+  const skipped = quoteWasSkipped(facts);
   return {
     id: "quote",
     label: "Quote",
-    done: quoteDone(facts),
+    done: quoteDone(facts) || skipped,
     when: "",
-    href: filed ? "" : links.quote,
-    button: filed ? "" : "Quote",
+    href: filed || skipped ? "" : links.quote,
+    button: filed || skipped ? "" : "Quote",
+    skipped,
   };
 }
 
@@ -199,6 +199,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
       skipped: introSkippedOnly(facts),
     });
     if (facts.hasTenantPhone !== false && links.sms) {
+      const smsWasSkipped = Boolean(text(facts.smsSkippedAt)) && !smsSent(facts);
       steps.push({
         id: "sms",
         label: "First booking text",
@@ -206,6 +207,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
         when: text(facts.smsOpenedAt) || text(facts.smsSkippedAt),
         href: links.sms,
         button: "Text tenants to book (group SMS)",
+        skipped: smsWasSkipped,
       });
     }
   }

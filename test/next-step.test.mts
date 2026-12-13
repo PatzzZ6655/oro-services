@@ -54,7 +54,7 @@ test("after the intro the next step is the group booking text", () => {
 });
 
 test("an in progress job asks to depart until a visit has Departed At, and a real job books in Notion", () => {
-  const working = view({ status: "In Progress", hasTenantPhone: true, bookingAllowed: true });
+  const working = view({ status: "In Progress", hasTenantPhone: true, bookingAllowed: true, scheduled: "2026-12-12T01:00:00.000Z", introStatus: "sent", smsOpened: true });
   assert.equal(working.action?.label, "Depart");
   assert.equal(working.action?.href, `/jobs/depart?job=${jobId}&business=emoro`);
   assert.equal(working.items.find((item) => item.id === "depart")?.state, "next");
@@ -63,12 +63,18 @@ test("an in progress job asks to depart until a visit has Departed At, and a rea
     status: "In Progress",
     hasTenantPhone: true,
     bookingAllowed: true,
+    scheduled: "2026-12-12T01:00:00.000Z",
+    introStatus: "sent",
+    smsOpened: true,
     visitDepartedAt: "2026-12-12T01:15:00.000Z",
   });
   assert.equal(departed.items.find((item) => item.id === "depart")?.state, "done");
   assert.equal(departed.items.find((item) => item.id === "depart")?.href, `/jobs/depart?job=${jobId}&business=emoro`);
   assert.equal(departed.action?.label, "Leave");
   assert.equal(working.items.find((item) => item.id === "intro")?.state, "done");
+  const jumped = view({ status: "In Progress", hasTenantPhone: true, bookingAllowed: true });
+  assert.equal(jumped.action?.label, "Send intro email");
+  assert.equal(jumped.items.some((item) => item.id === "depart"), false);
   const skippedIntro = view({ status: "New Work Order", introStatus: "skipped", introSkippedAt: "2026-12-12T08:30:00.000Z", hasTenantPhone: true });
   assert.equal(skippedIntro.items.find((item) => item.id === "intro")?.state, "skipped");
   assert.notEqual(skippedIntro.action?.id, "intro");
@@ -96,7 +102,7 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
     { jobId: "chase", business: "emoro", address: "4 Chase St", tenant: "Alex", status: "Contacting Tenant 0", createdAt: "2026-12-08T00:00:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "quiet", business: "emoro", address: "8 Quiet St", tenant: "Jo", status: "Contacting Tenant 0", createdAt: "2026-12-10T00:30:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "done", business: "emoro", address: "2 Done St", tenant: "Pat", status: "Complete", createdAt: "2026-12-01T00:00:00.000Z", completionEmailed: true, invoiceState: "paid", invoiceReady: true },
-    { jobId: "working", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true },
+    { jobId: "working", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true, scheduled: "2026-12-10T01:00:00.000Z", introStatus: "sent", smsOpened: true },
   ];
   const rows = jobsToDo(jobs, (job) => jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: "group", bookingAllowed: true }), now);
   assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "working", "quiet", "chase", "after-intro", "old-new"]);
