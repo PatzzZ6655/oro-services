@@ -1,15 +1,18 @@
 import { connection } from "next/server";
-import { currentUser } from "@/lib/auth/current";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { calendarViewEnabled, cardsFromRows, googleCards, loadUnscheduled, loadVisitRows } from "@/lib/jobs-app/calendar-feed";
 import { melbourneWeatherUrl, readWeather } from "@/lib/jobs-app/calendar-phase2";
-import { applyBooking } from "@/lib/job-status/booking-apply";
+import { scheduleWasEmailed } from "@/lib/job-status/booking-apply";
+import { nextSlotVisit, slotSituation, slotStatusLine, slotWhen } from "@/lib/job-status/slot-ask";
+import { loadStoredVisits } from "@/lib/job-status/visit-for";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { loadJob } from "@/lib/jobs-app/job-record";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { readGoogleEvents } from "@/lib/platform/calendar/read";
+import { plusHour, reminderCalendarId, writeOwnReminder, type ReminderCalendarKey } from "@/lib/platform/calendar/own-event";
 
 function melbourneDay(value: string): string {
   const ms = Date.parse(value);
@@ -34,6 +37,9 @@ export async function GET(request: Request): Promise<Response> {
     return jobsJson({ enabled: true, visits: [], google: [], googleError: "The copy database could not be read." });
   }
   const url = new URL(request.url);
+  const slotJob = cleanJobId(url.searchParams.get("slot"));
+  const slotBusiness = url.searchParams.get("business") ?? "";
+  if (slotJob && isBusiness(slotBusiness)) return jobsJson(await slotFacts(slotJob, slotBusiness));
   const from = url.searchParams.get("from") || new Date().toISOString();
   const to = url.searchParams.get("to") || new Date(Date.now() + 21 * 86400000).toISOString();
   const fromDay = shiftDay(melbourneDay(from), -1);
@@ -44,15 +50,38 @@ export async function GET(request: Request): Promise<Response> {
   } catch {
     return jobsJson({ enabled: true, visits: [], google: [], googleError: "Visits could not be read." });
   }
-  // true keeps the grid on the TEST phone. Real jobs stay in `visits` so their Google copies are hidden. Pass false when real jobs are approved.
-  const { visits, cards } = cardsFromRows(rows, true);
-  const tray = await loadUnscheduled(opened.query, true).catch(() => []);
+  const { visits, cards } = cardsFromRows(rows, false);
+  const tray = await loadUnscheduled(opened.query, false).catch(() => []);
   const weather = await loadWeather();
   const google = await readGoogleEvents({ timeMin: from, timeMax: to });
   if (google === "unavailable") {
-    return jobsJson({ enabled: true, visits: cards, google: [], unscheduled: tray, weather, googleError: "Google Calendar could not be read." });
+    return jobsJson({ enabled: true, visits: cards, google: [], unscheduled: tray, weather, holidays: [], googleError: "Google Calendar could not be read." });
   }
-  return jobsJson({ enabled: true, visits: cards, google: googleCards(visits, google), unscheduled: tray, weather, googleError: "" });
+  return jobsJson({ enabled: true, visits: cards, google: googleCards(visits, google.events), unscheduled: tray, weather, holidays: google.holidays, googleError: "" });
+}
+
+async function slotFacts(jobId: string, business: "emoro" | "emporo") {
+  const loaded = await loadJob(business, jobId).catch(() => null);
+  const opened = await openChaseQuery().catch(() => ({ note: "The test database is not connected." }));
+  const stored = "query" in opened ? await loadStoredVisits(opened.query, jobId).catch(() => ({ visits: [], columns: false })) : { visits: [], columns: false };
+  const notified = "query" in opened ? await scheduleWasEmailed(opened.query, jobId).catch(() => false) : false;
+  const visits = stored.visits.map((visit) => ({ date: visit.date, time: visit.time }));
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const next = nextSlotVisit(visits, today);
+  const situation = slotSituation(visits, notified);
+  const tenant = loaded && loaded.ok ? loaded.job.contacts.find((contact) => contact.role === "tenant") : undefined;
+  return {
+    ok: true,
+    situation,
+    when: next ? slotWhen(next.date, next.time) : "",
+    line: slotStatusLine(situation, next ? slotWhen(next.date, next.time) : ""),
+    address: loaded && loaded.ok ? loaded.job.address : "",
+    status: loaded && loaded.ok ? loaded.job.status : "",
+    phone: tenant?.phone ?? "",
+    tenantName: tenant?.name ?? "",
+    tenantEmail: tenant?.email ?? "",
+    pmEmail: loaded && loaded.ok ? loaded.job.pmEmail : "",
+  };
 }
 
 async function loadWeather(): Promise<{ day: string; label: string; high: number; low: number }[]> {
@@ -65,38 +94,31 @@ async function loadWeather(): Promise<{ day: string; label: string; high: number
   }
 }
 
-/** Books a tray job onto a day through the existing booking path. Nothing is sent to a tenant. */
+/** Saves, moves, or deletes a private reminder. A job booking is not done here. */
 export async function POST(request: Request): Promise<Response> {
   await connection();
   const denied = await requireJobsUser(request);
   if (denied) return denied;
   if (!calendarViewEnabled()) return jobsJson({ ok: false, message: "Calendar view is off." }, 403);
-  const body = (await request.json().catch(() => null)) as { jobId?: unknown; business?: unknown; date?: unknown; time?: unknown; phone?: unknown; address?: unknown; status?: unknown } | null;
-  const business = body?.business;
-  const jobId = cleanJobId(body?.jobId);
-  const date = typeof body?.date === "string" ? body.date.trim() : "";
-  const time = typeof body?.time === "string" && /^\d{2}:\d{2}$/.test(body.time) ? body.time : "09:00";
-  if (!isBusiness(business) || !jobId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return jobsJson({ ok: false, message: "Choose a job and a day." }, 400);
-  }
-  const opened = await openChaseQuery();
-  if ("note" in opened) return jobsJson({ ok: false, message: opened.note }, 503);
-  const user = await currentUser().catch(() => null);
-  const saved = await applyBooking({
-    query: opened.query,
-    jobId,
-    business,
-    action: "book",
-    date,
-    time,
-    notify: false,
-    phone: typeof body?.phone === "string" ? body.phone : "",
-    currentStatus: typeof body?.status === "string" ? body.status : "",
-    address: typeof body?.address === "string" ? body.address : "",
-    tenantName: "",
-    tenantEmail: "",
-    pmEmail: "",
-    actor: user?.email || "calendar",
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.mode !== "reminder") return jobsJson({ ok: false, message: "Choose what this time is before saving." }, 400);
+  const calendar = body.calendar;
+  const key: ReminderCalendarKey = calendar === "emoro" || calendar === "emporo" || calendar === "reminders" ? calendar : "reminders";
+  if (!reminderCalendarId(key)) return jobsJson({ ok: false, message: "Choose a calendar." }, 400);
+  const action = body.action === "delete" ? "delete" : body.action === "move" ? "move" : "save";
+  const start = typeof body.start === "string" ? body.start : "09:00";
+  const saved = await writeOwnReminder({
+    action: action === "move" ? "save" : action,
+    calendar: key,
+    eventId: typeof body.eventId === "string" ? body.eventId : "",
+    title: typeof body.title === "string" ? body.title : "Reminder",
+    date: typeof body.date === "string" ? body.date : "",
+    start,
+    end: typeof body.end === "string" && body.end ? body.end : plusHour(start),
+    note: typeof body.note === "string" ? body.note : "",
+    address: typeof body.address === "string" ? body.address : "",
+    jobId: cleanJobId(body.jobId) || "",
+    business: isBusiness(body.business) ? body.business : "",
   });
-  return jobsJson({ ok: saved.ok, message: saved.message, mailed: saved.mailed }, saved.ok ? 200 : 400);
+  return jobsJson({ ok: saved.ok, message: saved.ok ? "Saved on the calendar. Nobody was notified." : saved.message, eventId: saved.ok ? saved.eventId : "" }, saved.ok ? 200 : 400);
 }

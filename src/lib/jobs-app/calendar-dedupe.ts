@@ -16,9 +16,11 @@ export type VisitMatch = {
 export type GoogleMatch = {
   id: string;
   iCalUID: string;
-  calendar: "primary" | "emoro" | "emporo";
+  calendar: "primary" | "emoro" | "emporo" | "reminders";
   summary: string;
   location: string;
+  description?: string;
+  own?: boolean;
   startMs: number;
   endMs: number;
   allDay: boolean;

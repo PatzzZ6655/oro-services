@@ -78,6 +78,27 @@ export async function applyReply(input: { query: Query; jobId: string; business:
   return { ok: true, message: `Status: ${next}.`, status: next };
 }
 
+/** A booking email already went out. A saved time with no email does not count. */
+export async function scheduleWasEmailed(query: Query, jobId: string): Promise<boolean> {
+  const jobs = await rows<{ mailed: string | null; thread: string | null }>(
+    query,
+    `SELECT COALESCE(last_schedule_emailed, '') AS mailed, COALESCE(email_thread_id, '') AS thread FROM platform.jobs WHERE notion_id = $1`,
+    [jobId],
+  );
+  if ((jobs[0]?.mailed ?? "").trim() || (jobs[0]?.thread ?? "").trim()) return true;
+  const edits = await rows<{ action: string }>(query, `SELECT action FROM platform.job_edits WHERE job_id = $1 AND action = 'schedule-email' LIMIT 1`, [jobId]);
+  return edits.length > 0;
+}
+
+async function rememberScheduleEmail(query: Query, jobId: string, business: "emoro" | "emporo", actor: string): Promise<void> {
+  await rows(query, `UPDATE platform.jobs SET last_schedule_emailed = 'sent' WHERE notion_id = $1`, [jobId]);
+  await rows(
+    query,
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text) VALUES ($1, $2, $3, $4, 'schedule-email', 'Schedule email', '', 'sent')`,
+    [crypto.randomUUID(), jobId, business, actor.slice(0, 200)],
+  );
+}
+
 async function chasePhone(query: Query, jobId: string, fallback: string): Promise<string> {
   const storedPhone = await rows<{ phone: string | null }>(query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
   const chasePhoneRows = await rows<{ phone: string | null }>(query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
@@ -335,11 +356,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(existing[0].scheduled_at);
     if (match) visits = [{ id: scopedVisitId(jobId, "visit-1"), date: match[1]!, time: match[2] ?? "", eventId: existing[0].google_calendar_event_id ?? "", audience: "tenant", neighbourEmail: "", mentionTenant: false }];
   }
-  const introduced = (await rows<{ action: string }>(
-    input.query,
-    `SELECT action FROM platform.job_edits WHERE job_id = $1 AND action IN ('book', 'change', 'add-visit', 'cancel') LIMIT 1`,
-    [jobId],
-  )).length > 0;
+  const introduced = await scheduleWasEmailed(input.query, jobId);
 
   const chosen = loadedVisits.columns
     ? {
@@ -446,6 +463,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     if (plan.send && input.sendMail) {
       mailed = await input.sendMail({ to: plan.to, cc: "", bcc: "", subject: plan.subject, text: plan.text, threadId: "" }).catch(() => false);
     }
+    if (mailed) await rememberScheduleEmail(input.query, jobId, input.business, input.actor);
     const saved = input.action === "cancel" ? "The booking was cancelled." : "The time was saved.";
     const emailNote = mailed
       ? (forWhom === "neighbour" ? " The neighbour email was sent." : " The tenant email was sent.")
@@ -475,6 +493,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   if (mail?.send && input.sendMail && scheduleMailAllowed(phone, mail.to)) {
     mailed = await input.sendMail({ to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.body, threadId: input.threadId ?? "" });
   }
+  if (mailed) await rememberScheduleEmail(input.query, jobId, input.business, input.actor);
   const saved = input.action === "cancel" ? "The booking was cancelled." : "The time was saved.";
   const emailNote = forWhom === "neighbour"
     ? (mailed ? " The neighbour email was sent." : " No email was sent.")

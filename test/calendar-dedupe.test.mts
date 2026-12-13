@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { dedupeCalendar, googleTone, streetKey, type GoogleMatch, type VisitMatch } from "@/lib/jobs-app/calendar-dedupe";
-import { calendarViewEnabled, cardsFromRows, type CalendarVisitRow } from "@/lib/jobs-app/calendar-feed";
+import { calendarViewEnabled, cardsFromRows, googleCards, loadUnscheduled, type CalendarVisitRow } from "@/lib/jobs-app/calendar-feed";
+import { readFileSync } from "node:fs";
+import type { Query } from "@/lib/jobs/queries";
 
 const start = Date.parse("2026-12-08T00:00:00.000Z");
 
@@ -106,6 +108,31 @@ test("the calendar flag is off unless it is exactly 1", () => {
   assert.equal(calendarViewEnabled({}), false);
   assert.equal(calendarViewEnabled({ PLATFORM_NATIVE_CALENDAR_VIEW: "true" }), false);
   assert.equal(calendarViewEnabled({ PLATFORM_NATIVE_CALENDAR_VIEW: "1" }), true);
+});
+
+test("company calendar events stay on the grid, and real unbooked jobs stay in the tray", async () => {
+  const matched = googleCards([visit()], [event({ summary: "Unit 3/936 Station St, Box Hill North_Schedule Updated" })]);
+  assert.equal(matched.length, 1);
+  assert.equal(matched[0]?.kind, "google");
+  assert.match(matched[0]?.title ?? "", /Station St/);
+  const personal = event({ id: "p1", calendar: "primary", summary: "School pickup" });
+  assert.equal(googleCards([visit({ eventId: "p1" })], [personal]).length, 0);
+  const query = (async () => [{
+    id: "job-real",
+    business: "emoro",
+    address: "Unit 3/936 Station St, Box Hill North",
+    title: "Station",
+    status: "Contacting Tenant 1",
+    scheduled: "",
+    phones: "0412345678",
+    visits: "0",
+  }]) as Query;
+  assert.equal((await loadUnscheduled(query, false)).length, 1);
+  assert.equal((await loadUnscheduled(query, true)).length, 0);
+  const route = readFileSync(new URL("../src/app/jobs/api/calendar/route.ts", import.meta.url), "utf8");
+  assert.match(route, /cardsFromRows\(rows, false\)/);
+  assert.match(route, /loadUnscheduled\(opened\.query, false\)/);
+  assert.equal(route.includes("applyBooking"), false);
 });
 
 test("the flag view keeps the test phone and hides a placeholder tenant", () => {
