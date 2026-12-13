@@ -73,6 +73,9 @@ export type NotionInvoiceRow = {
   status: string;
   invoiceType: string;
   docId: string;
+  /** Current PDF ID for this invoice type. Empty when that field is blank. */
+  pdfId?: string;
+  paidDate?: string;
 };
 
 /** The page whose Invoice ID is this number. Another page on the job is not a match. */

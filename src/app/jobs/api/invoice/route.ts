@@ -27,15 +27,16 @@ import { allocateShadowNumber, openBillingQuery, quoteAcceptance, reusableShadow
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
-import { invoicePaidJobStatus, paidDateOrToday, paidFolderPair } from "@/lib/platform/billing/invoice-paid";
+import { currentInvoicePdfUrl, invoicePaidJobStatus, notionPaidStatus, paidDateOrToday, paidFolderPair, paidPdfResult } from "@/lib/platform/billing/invoice-paid";
 import { highestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
 import { readSequenceNext } from "@/lib/platform/invoices/sequence";
-import { ensureNotionInvoiceDraft, findNotionInvoiceDraft, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
+import { ensureNotionInvoiceDraft, findNotionInvoiceDraft, listNotionInvoicesForJob, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
 import { notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
 import { invoiceStatusWriteAllowed, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { invoiceDraftReuse, invoicePdfReplaceAllowed, previewInvoiceNumber } from "@/lib/platform/invoices/draft-reuse";
+import { invoiceCountsAsPaid } from "@/lib/platform/aftercare/monitor";
 import { reminderEmail, reminderIsDue, reminderSendTarget } from "@/lib/platform/billing/invoice-reminder";
-import { nativePdfMoveEnabled, nativeReadyToSendEnabled, tickNotionReminder, tickPdfMoved } from "@/lib/platform/invoices/make-file";
+import { nativePdfMoveEnabled, nativeReadyToSendEnabled, tickNotionReminder, tickPdfMoved, writeNotionPaid, writeNotionUnpaid } from "@/lib/platform/invoices/make-file";
 import { existingInvoiceNames, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
@@ -206,12 +207,16 @@ export async function POST(request: Request) {
       const pair = paidFolderPair(business, paying ? "receive" : "undo");
       const moved = await movePdfParent({ token, file, from: pair.from, to: pair.to, fetchImpl: fetch });
       if (!moved.moved && !moved.already) return jobsJson({ ok: false, mode, message: moved.message }, 409);
+      const notionToken = process.env.NOTION_TOKEN?.trim() ?? "";
       if (!paying) {
         const detail = await lastPaidDetail({ query: opened.query, id: row.id }).catch(() => ({ changedJob: false, previousStatus: "" }));
         await clearInvoicePaid({ query: opened.query, id: row.id });
         if (detail.changedJob) await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: detail.previousStatus }).catch(() => "");
         if (detail.changedJob && detail.previousStatus) await patchJob(jobId, { Status: { select: { name: detail.previousStatus } } }).catch(() => false);
-        return jobsJson({ ok: true, mode, message: "Paid was removed. The PDF is back in Recently." });
+        const restored = await writeNotionUnpaid({ business, jobId, number, type: row.invoiceType, token: notionToken, fetchImpl: fetch }).catch(() => false);
+        const pdfLine = moved.already ? "PDF already in Recently." : "PDF moved back to Recently.";
+        const statusLine = restored ? "Status restored. Paid Date cleared." : "The invoice status was not updated.";
+        return jobsJson({ ok: true, mode, message: `Paid was removed. ${pdfLine} ${statusLine}` });
       }
       const paidAt = paidDateOrToday(typeof input.paidOn === "string" ? input.paidOn : "");
       const nextStatus = invoicePaidJobStatus(row.invoiceType, input.completeJob === true);
@@ -219,17 +224,19 @@ export async function POST(request: Request) {
       const changedJob = Boolean(previous && nextStatus && invoiceStatusWriteAllowed(previous, nextStatus) && previous !== nextStatus);
       if (previous && nextStatus && changedJob) await patchJob(jobId, { Status: { select: { name: nextStatus } } }).catch(() => false);
       await saveInvoicePaid({ query: opened.query, id: row.id, paidAt, changedJob, previousStatus: previous ?? "" });
+      const recorded = await writeNotionPaid({ business, jobId, number, type: row.invoiceType, paidDate: paidAt, token: notionToken, fetchImpl: fetch }).catch(() => false);
       if (nativePdfMoveEnabled()) {
         await tickPdfMoved({
           business,
           jobId,
           number,
           type: row.invoiceType,
-          token: process.env.NOTION_TOKEN?.trim() ?? "",
+          token: notionToken,
           fetchImpl: fetch,
         }).catch(() => false);
       }
-      const note = nextStatus ? `Marked paid. The PDF is in Received. The platform job is ${nextStatus}.` : "Marked paid. The PDF is in Received.";
+      const statusLine = recorded ? `Status is ${notionPaidStatus(row.invoiceType)}. Paid Date is ${paidAt}.` : "The invoice status was not updated.";
+      const note = `Marked paid. ${paidPdfResult(moved.already)} ${statusLine}`;
       return jobsJson({ ok: true, mode, paidAt, message: note });
     }
     if (mode === "invoiceReminderSend") {
@@ -245,6 +252,11 @@ export async function POST(request: Request) {
       const today = melbourneIssueDate(new Date());
       if (!reminderIsDue({ type: row.invoiceType, issueDate: row.issueDate, sentAt: row.sentAt, today, sent: row.sent, paid: Boolean(row.paidAt), reminded: Boolean(row.reminderSentAt) })) {
         return jobsJson({ ok: false, mode, sent: false, message: "A reminder is not due. Nothing was sent." }, 400);
+      }
+      const pages = await listNotionInvoicesForJob({ business, jobId, type: row.invoiceType, token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => []);
+      const page = pages.find((item) => item.number === number);
+      if (page && invoiceCountsAsPaid(page.status, page.paidDate ?? "")) {
+        return jobsJson({ ok: false, mode, sent: false, message: "This invoice is paid. Nothing was sent." }, 400);
       }
       const loaded = await loadJob(business, jobId).catch(() => null);
       const pmEmail = loaded && loaded.ok ? loaded.job.pmEmail : "";
@@ -391,7 +403,14 @@ export async function POST(request: Request) {
       if (!invoiceModuleOpen(isDepartStyleTestJob(job))) return jobsJson({ ok: true, mode: "invoiceList", invoices: [], live: false });
       const opened = await openBillingQuery();
       const invoices = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
-      return jobsJson({ ok: true, mode: "invoiceList", invoices, live: true, driveConnected: await driveIsConnected().catch(() => false) });
+      const token = process.env.NOTION_TOKEN?.trim() ?? "";
+      const pages = token ? await listNotionInvoicesForJob({ business, jobId, type: "", token, fetchImpl: fetch }).catch(() => []) : [];
+      const current = invoices.map((invoice) => {
+        const page = pages.find((item) => item.number === invoice.invoiceNumber);
+        const href = currentInvoicePdfUrl(page?.pdfId ?? "");
+        return href ? { ...invoice, pdfId: page?.pdfId ?? "", pdfUrl: href } : invoice;
+      });
+      return jobsJson({ ok: true, mode: "invoiceList", invoices: current, live: true, driveConnected: await driveIsConnected().catch(() => false) });
     }
     if (allowed !== "ok") {
       const message = allowed === "real-number" ? "A real invoice number was left unchanged. The PDF was not replaced." : "Updating an invoice is only for a TEST job. The PDF was not changed.";

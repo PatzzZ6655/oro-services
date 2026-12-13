@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { draftInvoiceFolder, invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
-import { invoiceCompleteTick, invoicePaidJobStatus, invoicePaidPhrase, paidDateOrToday, paidFolderPair, pdfParentMove } from "@/lib/platform/billing/invoice-paid";
+import { currentInvoicePdfUrl, invoiceCompleteTick, invoicePaidJobStatus, invoicePaidPhrase, notionPaidStatus, paidDateOrToday, paidFolderPair, paidPdfResult, pdfParentMove } from "@/lib/platform/billing/invoice-paid";
+import { notionPaidProperties, notionUndoPaidProperties } from "@/lib/platform/invoices/make-file";
 import { mapStatus } from "@/lib/job-status/map";
 import { movePdfParent, type DriveFile } from "@/lib/platform/drive/invoice-move";
 import { receivedInvoiceFolder, recentInvoiceFolder } from "@/lib/platform/drive/quote-pdf";
@@ -50,4 +51,25 @@ test("paid moves only between Recently and Received, and a second move does noth
   const again = await movePdfParent({ token: "access", file: file([received]), from: recent, to: received, fetchImpl });
   assert.equal(again.already, true);
   assert.equal(calls.length, 1);
+});
+
+test("mark paid writes the Paid status for each type, and the result line names the PDF move", () => {
+  assert.equal(notionPaidStatus("deposit"), "Paid (Deposit)_Webhook");
+  assert.equal(notionPaidStatus("stage1"), "Paid (Stage 1)");
+  assert.equal(notionPaidStatus("stage2"), "Paid (Stage 2)");
+  assert.equal(notionPaidStatus("final"), "Paid (Final)");
+  assert.equal(notionPaidStatus("general"), "Paid (Final)");
+  assert.equal(paidPdfResult(false), "PDF moved to Received.");
+  assert.equal(paidPdfResult(true), "PDF already moved.");
+  assert.equal(currentInvoicePdfUrl("1m5-rl3F5lhDrRLyc59VBv-EKXwmweQxk"), "https://drive.google.com/file/d/1m5-rl3F5lhDrRLyc59VBv-EKXwmweQxk/view");
+  assert.equal(currentInvoicePdfUrl("  "), "");
+  assert.deepEqual(notionPaidProperties("general", "2026-12-13"), {
+    Status: { select: { name: "Paid (Final)" } },
+    "Paid Date": { date: { start: "2026-12-13" } },
+  });
+  assert.deepEqual(notionUndoPaidProperties("general"), {
+    Status: { select: { name: "Sent (Final Tax Invoice)" } },
+    "Paid Date": { date: null },
+  });
+  assert.equal((notionUndoPaidProperties("deposit").Status as { select: { name: string } }).select.name, "Sent (Deposit Tax Invoice)");
 });

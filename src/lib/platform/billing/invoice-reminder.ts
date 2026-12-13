@@ -136,11 +136,13 @@ export type ReminderCandidate = {
   emailSubject?: string;
   source?: "doc" | "notion";
   pmEmail?: string;
+  notionStatus?: string;
+  notionPaidDate?: string;
 };
 
 /** Final stays with Make for real jobs until PLATFORM_NATIVE_FINAL_REMINDER is on. Stage 1 and Stage 2 can send when stage reminders are on. Deposit never sends. */
 export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false, from = stageReminderFromDefault, finalLive = false, hourOpen = true): { action: "send" } | { action: "skip"; reason: string } {
-  if (row.paid) return { action: "skip", reason: "paid" };
+  if (row.paid || invoiceCountsAsPaid(row.notionStatus ?? "", row.notionPaidDate ?? "")) return { action: "skip", reason: "paid" };
   if (row.reminded) return { action: "skip", reason: "already reminded" };
   if (!row.sent) return { action: "skip", reason: "not sent" };
   if (row.type === "deposit") return { action: "skip", reason: "deposit is not reminded" };
