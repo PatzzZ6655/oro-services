@@ -52,6 +52,60 @@ export function deskRowsForMain<T extends { main: string }>(rows: readonly T[], 
   return rows.filter((row) => row.main === main);
 }
 
+/** New, then Quoting, then Contacting. This is the desk sort, not the filter chip order. */
+export const deskStatusSortOrder: readonly MainStatus[] = ["new", "quoting", "contacting", "in_progress", "finished", "invoicing", "complete", "closed"];
+
+export type DeskSort = "status" | "edited" | "scheduled";
+
+export const deskSortStorageKey = "oro.desk.sort";
+
+export function deskSortChoice(value: string | null): DeskSort {
+  return value === "edited" || value === "scheduled" ? value : "status";
+}
+
+function keptOrder<T>(rows: readonly T[]): { row: T; index: number }[] {
+  return rows.map((row, index) => ({ row, index }));
+}
+
+function dayKey(value: string | undefined): string {
+  const day = (value ?? "").trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day.replace(/-/g, "") : "";
+}
+
+/** Upcoming dates first, nearest first. Past dates after that, nearest first. A blank date is last. */
+function scheduleRank(scheduled: string | undefined, today: string): number {
+  const day = dayKey(scheduled);
+  const start = dayKey(today);
+  if (!day || !start) return Number.MAX_SAFE_INTEGER;
+  const when = Number(day);
+  const now = Number(start);
+  if (when >= now) return when;
+  return 50_000_000 + (now - when);
+}
+
+function editedRank(value: string | undefined): number {
+  const parsed = Date.parse((value ?? "").trim());
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Status groups use deskStatusSortOrder. Inside a group, the list order is kept. */
+export function deskRowsSorted<T extends { main: string; editedAt?: string; scheduled?: string }>(
+  rows: readonly T[],
+  sort: DeskSort,
+  today: string,
+): T[] {
+  const ranked = keptOrder(rows);
+  if (sort === "edited") {
+    ranked.sort((left, right) => editedRank(right.row.editedAt) - editedRank(left.row.editedAt) || left.index - right.index);
+  } else if (sort === "scheduled") {
+    ranked.sort((left, right) => scheduleRank(left.row.scheduled, today) - scheduleRank(right.row.scheduled, today) || left.index - right.index);
+  } else {
+    const order = new Map(deskStatusSortOrder.map((id, index) => [id, index]));
+    ranked.sort((left, right) => (order.get(left.row.main as MainStatus) ?? 99) - (order.get(right.row.main as MainStatus) ?? 99) || left.index - right.index);
+  }
+  return ranked.map((item) => item.row);
+}
+
 export function deskMainChoices(rows: readonly { main: string }[]): { id: "all" | MainStatus; label: string }[] {
   const present = new Set(rows.map((row) => row.main));
   return [
@@ -92,6 +146,7 @@ export type DeskJob = {
   description?: string;
   departedOn?: string;
   completedOn?: string;
+  editedAt?: string;
   introStatus?: string;
   introSkippedAt?: string;
   departSkippedAt?: string;

@@ -72,6 +72,7 @@ export async function POST(request: Request) {
     description: job.description ?? "",
     departedOn: (job.departedAt ?? "").slice(0, 10),
     completedOn: (job.completedAt ?? "").slice(0, 10),
+    editedAt: job.editedAt ?? "",
     introStatus: job.introEmailStatus ?? "",
     introSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.introSkippedAt ?? "",
     departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",

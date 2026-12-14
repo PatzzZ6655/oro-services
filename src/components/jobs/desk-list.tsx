@@ -5,7 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
-import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
+import { deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
@@ -15,10 +15,21 @@ import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
-import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsWithStatus, type DeskDoc, type DeskQuickChip, type DeskRow } from "@/lib/jobs-app/desk-list";
+import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
+}
+
+function SortPicker({ sort, choices, onChange }: { sort: DeskSort; choices: { id: DeskSort; label: string }[]; onChange: (next: DeskSort) => void }) {
+  return (
+    <label className="mt-2 flex w-fit max-w-full flex-col gap-1">
+      <select aria-label="Sort" value={sort} onChange={(event) => onChange(deskSortChoice(event.target.value))} className="h-9 rounded-full border border-slate-300 bg-white px-3 text-sm text-slate-800">
+        {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+      </select>
+      <span className="text-xs text-slate-500">{deskSortHint}</span>
+    </label>
+  );
 }
 
 export function DeskList() {
@@ -29,9 +40,10 @@ export function DeskList() {
   const [openId, setOpenId] = useState("");
   const [main, setMain] = useState("all");
   const [quick, setQuick] = useState<DeskQuickChip[]>([]);
+  const [sort, setSort] = useState<DeskSort>("status");
   const today = deskMelbourneDay(new Date());
   const statusRows = deskRowsForMain(rows ?? [], main);
-  const shown = deskRowsForQuick(statusRows, quick, today);
+  const shown = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
   const quickChips: { id: DeskQuickChip; label: string }[] = [
     { id: "today", label: "Today" },
     { id: "week", label: "This week" },
@@ -40,6 +52,20 @@ export function DeskList() {
     { id: "key_pickup", label: "Key pickup" },
   ];
   const lock = useRef({ held: false });
+  const sortChoices: { id: DeskSort; label: string }[] = [
+    { id: "status", label: deskSortStatusLabel },
+    { id: "edited", label: deskSortEditedLabel },
+    { id: "scheduled", label: deskSortScheduledLabel },
+  ];
+
+  useEffect(() => {
+    setSort(deskSortChoice(window.localStorage.getItem(deskSortStorageKey)));
+  }, []);
+
+  function chooseSort(next: DeskSort) {
+    setSort(next);
+    window.localStorage.setItem(deskSortStorageKey, next);
+  }
 
   useEffect(() => {
     let cancel = false;
@@ -125,6 +151,7 @@ export function DeskList() {
             ))}
           </div>
           <ActionHint id="deskStatus" />
+          <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
           <div className="mt-2 flex gap-2 overflow-x-auto" role="group" aria-label="Quick filters">
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
@@ -171,6 +198,7 @@ export function DeskList() {
             ))}
           </div>
           <ActionHint id="deskStatus" />
+          <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
           <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Quick filters">
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
