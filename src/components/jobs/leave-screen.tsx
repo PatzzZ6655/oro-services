@@ -37,7 +37,8 @@ import type { LeaveResult } from "@/lib/jobs-app/types";
 import { leaveJobChoices, type LeaveChoice } from "@/lib/jobs-app/leave-heading";
 import { leaveDepartCatchHidden, leaveSmsReplyHref } from "@/lib/jobs-app/sms-reply-link";
 import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure-pick";
-import { isBusiness, type Business } from "@/lib/jobs-app/types";
+import { isBusiness, type Business, type Contact } from "@/lib/jobs-app/types";
+import { leaveFinishSms } from "@/lib/platform/leave/sms-text";
 import { clearVisit, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
 
 type Step = "checklist" | "outcome" | "details";
@@ -59,6 +60,8 @@ export function LeaveScreen() {
   const visit = leaveVisitForRequest(fetched ?? loaded, requestedJob);
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
   const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business; status: string } | null>(null);
+  const [tenants, setTenants] = useState<Contact[]>([]);
+  const [reviewLink, setReviewLink] = useState("");
   const [profileMiss, setProfileMiss] = useState(false);
   const [choices, setChoices] = useState<LeaveChoice[] | null>(null);
   const [picking, setPicking] = useState(false);
@@ -204,10 +207,15 @@ export function LeaveScreen() {
     const business = visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
     if (!jobId || !isBusiness(business)) return;
     let cancel = false;
-    postJobs<{ job: { address?: string; title?: string; customer?: string; status?: string; business: Business; contacts?: { name?: string; role?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
+    postJobs<{ job: { address?: string; title?: string; customer?: string; status?: string; business: Business; contacts?: { name?: string; role?: string; phone?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
       .then((body) => {
         if (cancel) return;
-        const tenant = body.job.contacts?.find((contact) => contact.role === "tenant")?.name || body.job.customer || "";
+        const listed = body.job.contacts ?? [];
+        const tenant = listed.find((contact) => contact.role === "tenant")?.name || body.job.customer || "";
+        setTenants(listed.flatMap((contact) => {
+          if (contact.role !== "tenant" || !contact.phone) return [];
+          return [{ name: contact.name || "", phone: contact.phone, sms: "" }];
+        }));
         setProfile({ address: body.job.address || body.job.title || "", tenant, business: body.job.business, status: body.job.status ?? "" });
         setProfileMiss(false);
       })
@@ -286,6 +294,7 @@ export function LeaveScreen() {
         address: profile?.address || "",
         status: profile?.status || "",
       });
+      setDepartOffer(null);
       router.push(leaveSmsReplyHref(requestedJob, business, "leave"));
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The departure was not skipped. Nothing was sent.");
@@ -300,6 +309,7 @@ export function LeaveScreen() {
     setError("");
     try {
       const saved = await postJobs<{ visit: ActiveVisit; sends: false }>("/jobs/api/leave/open", { action: "skip-depart", jobId: requestedJob, business });
+      setDepartOffer(null);
       applyVisit(saved.visit);
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The departure was not skipped. Nothing was sent.");
@@ -346,6 +356,18 @@ export function LeaveScreen() {
   }, [nextReady, result, current, nextDate, nextTime]);
 
   const headerBusiness: Business | "" = profile?.business || visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
+  useEffect(() => {
+    if (outcome !== "complete") return;
+    const jobId = visit?.jobId || requestedJob;
+    const business = headerBusiness === "emporo" || headerBusiness === "emoro" ? headerBusiness : "";
+    const address = profile?.address || visit?.address || "";
+    if (!jobId || !business) return;
+    let cancel = false;
+    postJobs<{ reviewLink?: string }>("/jobs/api/leave/open", { action: "review-link", jobId, business, address })
+      .then((body) => { if (!cancel) setReviewLink(typeof body.reviewLink === "string" ? body.reviewLink : ""); })
+      .catch(() => undefined);
+    return () => { cancel = true; };
+  }, [outcome, visit?.jobId, visit?.address, requestedJob, headerBusiness, profile?.address]);
   const jobHeader = (
     <LeaveJobHeader
       address={profile?.address || result?.address || visit?.address || ""}
@@ -637,7 +659,24 @@ export function LeaveScreen() {
           onSecondary={() => void catchSkipPhotos()}
         />
       ) : null}
-      {departOffer ? (
+      {outcome === "complete" ? (
+        <SmsPicker
+          jobId={visit.jobId}
+          contacts={departOffer?.contacts.length ? departOffer.contacts : tenants}
+          topSms={leaveFinishSms({
+            name: tenants[0]?.name || departOffer?.contacts.find((contact) => contact.name)?.name || profile?.tenant || "",
+            business: headerBusiness === "emporo" ? "emporo" : "emoro",
+            address: profile?.address || departOffer?.address || visit.address,
+            jobId: visit.jobId,
+            includeVoucher,
+            reviewLink: includeReview ? reviewLink : "",
+          })}
+          address={profile?.address || departOffer?.address || visit.address}
+          jobTitle={departOffer?.jobTitle || visit.title}
+          allowManual={(departOffer?.contacts.length ?? 0) === 0 && tenants.length === 0}
+          verbatim
+        />
+      ) : departOffer ? (
         <SmsPicker
           jobId={visit.jobId}
           contacts={departOffer.contacts}

@@ -2,6 +2,7 @@ import { after, connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachSkippedPhotoFolder, loadOpenDepartures, pickOpenDeparture, recordSkippedDeparture } from "@/lib/jobs-app/open-departure";
 import { recordFlowSkip, recordStepSkip } from "@/lib/platform/jobs/step-marks";
+import { leaveReviewLink } from "@/lib/platform/leave/plan";
 import { isBusiness } from "@/lib/jobs-app/types";
 
 export const maxDuration = 30;
@@ -26,6 +27,10 @@ export async function POST(request: Request) {
   const jobId = typeof body?.jobId === "string" ? body.jobId.trim() : "";
   if (!jobId) return jobsJson({ ok: false, message: "Choose a job. Nothing was sent." }, 400);
   const business = isBusiness(body?.business) ? body.business : "emoro";
+  if (body?.action === "review-link") {
+    const address = typeof body.address === "string" ? body.address : "";
+    return jobsJson({ ok: true, reviewLink: leaveReviewLink({ business, jobId, address }), sends: false });
+  }
   if (body?.action === "skip-depart") {
     const saved = await recordSkippedDeparture({
       jobId,
