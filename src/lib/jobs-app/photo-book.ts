@@ -66,6 +66,13 @@ export type PhotoBook = {
 
 const idPattern = /^[A-Za-z0-9-]{8,80}$/;
 
+export function savedPhotoCount(book: Pick<PhotoBook, "issues">): number {
+  return book.issues.reduce((count, issue) => {
+    const shots = issue.angles.filter((angle) => angle.beforeId || angle.afterId).length;
+    return count + shots + (issue.collageId ? 1 : 0);
+  }, 0);
+}
+
 export function photoFolderName(title: string): string {
   const cleaned = title
     .replace(/[\u0000-\u001f\\/:*?"<>|]+/g, " ")

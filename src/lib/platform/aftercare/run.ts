@@ -79,6 +79,17 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
           ORDER BY v.visit_date DESC, COALESCE(v.visit_time, '') DESC LIMIT 1), '') AS visit_id,
         COALESCE((SELECT CASE
             WHEN EXISTS (SELECT 1 FROM platform.leaves l WHERE l.visit_id = v.id) THEN 'recorded'
+            WHEN EXISTS (
+              SELECT 1 FROM platform.departures d
+              JOIN platform.leaves l ON replace(l.job_id, '-', '') = replace(d.job_id, '-', '') AND l.left_at >= d.departed_at
+              WHERE replace(d.job_id, '-', '') = replace(j.notion_id, '-', '')
+            ) THEN 'recorded'
+            WHEN EXISTS (
+              SELECT 1 FROM platform.departures d
+              WHERE replace(d.job_id, '-', '') = replace(j.notion_id, '-', '')
+                AND d.departed_at > TIMESTAMPTZ '2001-01-01'
+                AND d.result_text LIKE '%"skipped":true%'
+            ) THEN 'recorded'
             WHEN COALESCE(j.departed_at, '') <> '' AND left(j.departed_at, 10) >= left(v.visit_date, 10) THEN 'recorded'
             ELSE 'open' END
           FROM platform.job_visits v

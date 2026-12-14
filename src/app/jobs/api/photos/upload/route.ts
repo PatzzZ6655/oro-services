@@ -4,6 +4,7 @@ import { photoFileName } from "@/lib/jobs-app/photo-book";
 import { loadPhotoBook, photoDriveConfigured, storePhotoBytes } from "@/lib/jobs-app/photo-drive";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
+import { ensureVisitPhotoFolder } from "@/lib/platform/depart/run";
 
 export const maxDuration = 60;
 
@@ -53,6 +54,7 @@ export async function POST(request: Request) {
     const clientId = typeof clientField === "string" && /^[A-Za-z0-9-]{8,80}$/.test(clientField) ? clientField : "";
     const name = photoFileName(issue.level, issue.area, side, found >= 0 ? found : issue.angles.length, taken);
     const next = await storePhotoBytes({ ...book, title: title || book.title }, { issueId, angleId, side, bytes, name, clientId });
+    await ensureVisitPhotoFolder({ business, jobId, title: title || book.title }).catch(() => null);
     return jobsJson({ ok: true, book: next });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The photo could not be saved.";

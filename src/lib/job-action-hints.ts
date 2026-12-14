@@ -87,6 +87,12 @@ export const actionHints = {
   invoiceReminder: "只预览这封催款信。本系统不从这里发送。",
   statusSave: "只改成所选状态，不发短信或邮件",
   catchUpSave: "跳过只记一笔，不发送。补做只打开那一步。",
+  catchDepartDo: "现在记下出发。短信只打开，不代发。",
+  catchDepartSkip: "出发记为跳过。不发短信。",
+  catchPhotoGo: "打开这一单的拍照。不发送。",
+  catchPhotoSkip: "拍照记为跳过。不发送。",
+  catchStepDo: "打开这一步。打开本身不发送。",
+  catchStepSkip: "这一步记为跳过。不发送。",
   confirmChase: "只把状态推进到下一步，不发短信",
   neighbour: "只记录联系邻居的进度",
   vacant: "只记下空置、要取钥匙",
@@ -194,6 +200,13 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const catchLeaveTitle = "出发还没记";
+export const catchDepartDoLabel = "补做出发";
+export const catchDepartSkipLabel = "跳过，不发短信";
+export const catchPhotoTitle = "现场照片还没拍";
+export const catchPhotoGoLabel = "去拍照";
+export const catchPhotoSkipLabel = "跳过";
+export const catchEarlyTitle = "前面的步骤还没记";
 export const calendarBadgeLabel = "开启角标日期";
 
 export const deskBookLabel = "约时间";

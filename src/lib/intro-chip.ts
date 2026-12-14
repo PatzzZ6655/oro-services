@@ -6,5 +6,7 @@ export function skippedStepLabel(id: string): string {
   if (id === "sms") return "跳过 First booking text";
   if (id === "book") return "跳过 Book a time";
   if (id === "quote") return "跳过 Quote";
+  if (id === "depart") return "跳过 Depart";
+  if (id === "photos") return "跳过 Photos";
   return skippedIntroLabel;
 }

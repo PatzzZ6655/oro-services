@@ -9,7 +9,11 @@ import { renderCollage } from "@/components/jobs/photo-collage";
 import { GhostCamera } from "@/components/jobs/photos-camera";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { deletePending, getPending, listPending, putPending, setWaitingCount, waitingCount, type PendingPhoto } from "@/components/jobs/photo-pending";
+import { FlowCatch } from "@/components/jobs/flow-catch";
 import { JobsButton, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { getJobs } from "@/components/jobs/api";
+import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle } from "@/lib/job-action-hints";
+import type { ActiveVisit } from "@/lib/jobs-app/visit";
 import {
   areaGroups,
   areaNeedsDetail,
@@ -68,6 +72,7 @@ export function PhotosScreen() {
   const router = useRouter();
   const requestedJob = (useSearchParams().get("job") ?? "").replace(/-/g, "");
   const [step, setStep] = useState<Step>("mode");
+  const [needsDepart, setNeedsDepart] = useState(false);
   const [mode, setMode] = useState<Mode>("before");
   const [jobs, setJobs] = useState<ListedJob[] | null>(null);
   const [query, setQuery] = useState("");
@@ -105,6 +110,13 @@ export function PhotosScreen() {
         setJobs([]);
       });
   }, [router]);
+
+  useEffect(() => {
+    if (!requestedJob) return;
+    getJobs<{ visit: ActiveVisit | null }>(`/jobs/api/leave/open?job=${encodeURIComponent(requestedJob)}`)
+      .then((body) => setNeedsDepart(!body.visit))
+      .catch(() => setNeedsDepart(false));
+  }, [requestedJob]);
 
   useEffect(() => {
     if (!job) return;
@@ -508,6 +520,19 @@ export function PhotosScreen() {
   return (
     <KeepPage>
     <Screen title="Photos" back={<a href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</a>}>
+      {needsDepart && requestedJob ? (
+        <FlowCatch
+          title={catchLeaveTitle}
+          primary={catchDepartDoLabel}
+          primaryHint="catchDepartDo"
+          secondary={catchDepartSkipLabel}
+          secondaryHint="catchDepartSkip"
+          onPrimary={() => router.push(`/jobs/depart?job=${requestedJob}`)}
+          onSecondary={() => {
+            void postJobs("/jobs/api/leave/open", { action: "skip-depart", jobId: requestedJob, business: job?.business ?? "emoro" }).then(() => setNeedsDepart(false)).catch(fail);
+          }}
+        />
+      ) : null}
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
       {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
       <ErrorBanner message={error} />

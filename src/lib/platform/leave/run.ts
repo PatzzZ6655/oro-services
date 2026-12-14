@@ -10,6 +10,7 @@ import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { leavePhotoNote, nativeLeavePhotosAllowed, saveLeavePhotos, type LeavePhotoFile } from "@/lib/platform/drive/leave-photos";
+import { ensureVisitPhotoFolder } from "@/lib/platform/depart/run";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 import { LEAVE_MAX_PHOTOS } from "@/lib/jobs-app/photos";
 import { jobHasVoucher, recordIssuedVoucher } from "@/lib/platform/vouchers/run";
@@ -370,6 +371,21 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     return typeof value === "string" ? value.slice(0, max) : "";
   };
   const photos = nativeLeavePhotosAllowed(process.env, phones) ? await readLeavePhotos(form) : [];
+  const linked = facts
+    ? await ensureVisitPhotoFolder({
+      business,
+      jobId,
+      title: facts.title,
+      visitId: facts.openVisit?.id ?? "",
+      existingFolderUrl: facts.openVisit?.photos ?? "",
+      fetchImpl: call,
+    }).catch(() => ({ visitId: "", folderUrl: "" }))
+    : { visitId: "", folderUrl: "" };
+  const readyFacts = facts && !facts.openVisit && linked.visitId
+    ? { ...facts, openVisit: { id: linked.visitId, number: 1, photos: linked.folderUrl } }
+    : facts && facts.openVisit && !facts.openVisit.photos && linked.folderUrl
+      ? { ...facts, openVisit: { ...facts.openVisit, photos: linked.folderUrl } }
+      : facts;
   return runNativeLeave({
     business,
     jobId,
@@ -397,7 +413,7 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       });
       return saved.links.length > 0 ? { folderUrl: saved.folderUrl, links: saved.links } : null;
     },
-    facts: { ...facts, hasVoucher: facts.hasVoucher === true || await jobHasVoucher(business, jobId, call) },
+    facts: { ...readyFacts, hasVoucher: facts.hasVoucher === true || await jobHasVoucher(business, jobId, call) },
     query: opened.query,
     queueCompletion: async () => {
       const { nativeCompletionAllowed } = await import("@/lib/platform/completion/plan");

@@ -2,7 +2,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { rememberOpenDeparture } from "@/lib/jobs-app/open-departure";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { departKind } from "@/lib/platform/depart/plan";
-import { nativeDepartResult } from "@/lib/platform/depart/run";
+import { ensureVisitPhotoFolder, nativeDepartResult } from "@/lib/platform/depart/run";
 import { cleanJobId, departJob } from "@/lib/jobs-app/webhooks";
 
 export const maxDuration = 30;
@@ -33,11 +33,13 @@ export async function POST(request: Request) {
 
 async function noteDeparture(business: Business, jobId: string, body: { ok?: boolean; departedAt?: string; jobTitle?: string; address?: string }): Promise<void> {
   if (!body.ok || !body.departedAt) return;
+  const title = body.jobTitle || body.address || "Job";
   await rememberOpenDeparture({
     jobId,
     business,
-    title: body.jobTitle || body.address || "Job",
+    title,
     address: body.address || "",
     departedAt: body.departedAt,
   });
+  await ensureVisitPhotoFolder({ business, jobId, title }).catch(() => null);
 }

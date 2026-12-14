@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { JobsClientError, getJobs, postJobsForm } from "@/components/jobs/api";
+import { JobsClientError, getJobs, postJobs, postJobsForm } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { KeepPage } from "@/components/jobs/keep-page";
@@ -13,7 +13,11 @@ import { SmsPicker } from "@/components/jobs/sms-picker";
 import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
+import { FlowCatch } from "@/components/jobs/flow-catch";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle, catchPhotoGoLabel, catchPhotoSkipLabel, catchPhotoTitle } from "@/lib/job-action-hints";
+import { savedPhotoCount, type PhotoBook } from "@/lib/jobs-app/photo-book";
+import type { DepartResult } from "@/lib/jobs-app/types";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { OPTIONAL_ITEMS, REQUIRED_ITEMS, checklistText } from "@/lib/jobs-app/checklist";
 import { invoiceDraftKey } from "@/lib/jobs-app/invoice";
@@ -43,6 +47,10 @@ export function LeaveScreen() {
   const [continuedStale, setContinuedStale] = useState(false);
   const [fetched, setFetched] = useState<ActiveVisit | null>(null);
   const [fetchDone, setFetchDone] = useState(false);
+  const [departOffer, setDepartOffer] = useState<DepartResult | null>(null);
+  const [sitePhotos, setSitePhotos] = useState<number | null>(null);
+  const [photoSkipped, setPhotoSkipped] = useState(false);
+  const [catchBusy, setCatchBusy] = useState(false);
   const loaded = ready && !gone ? loadVisit() : null;
   const visit = fetched ?? loaded;
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
@@ -157,6 +165,20 @@ export function LeaveScreen() {
   }, [ready, requestedJob, requestedBusiness]);
 
   useEffect(() => {
+    if (!visit) return;
+    let cancel = false;
+    postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
+      action: "load",
+      business: visit.business,
+      jobId: visit.jobId,
+      title: visit.title,
+    })
+      .then((body) => { if (!cancel) setSitePhotos(savedPhotoCount(body.book)); })
+      .catch(() => { if (!cancel) setSitePhotos(-1); });
+    return () => { cancel = true; };
+  }, [visit?.jobId, visit?.business, visit?.title]);
+
+  useEffect(() => {
     if (!ready || !hydrated || result || !visit || visitState === "mismatch") return;
     writeStoredLeaveDraft(currentDraft());
   }, [ready, hydrated, result, visit, visitState, currentDraft]);
@@ -171,6 +193,60 @@ export function LeaveScreen() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [ready, hydrated, result, visit, visitState, currentDraft]);
+
+  function applyVisit(next: ActiveVisit) {
+    saveVisit(next);
+    setFetched(next);
+    setGone(false);
+  }
+
+  async function catchDepart() {
+    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    setCatchBusy(true);
+    setError("");
+    try {
+      const result = await postJobs<DepartResult>("/jobs/api/depart", { business, jobId: requestedJob });
+      applyVisit({
+        business: result.business || business,
+        jobId: requestedJob,
+        title: result.jobTitle || result.address || "Job",
+        address: result.address || "",
+        departedAt: result.departedAt,
+      });
+      setDepartOffer(result);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The departure was not recorded. Nothing was sent.");
+    } finally {
+      setCatchBusy(false);
+    }
+  }
+
+  async function catchSkipDepart() {
+    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    setCatchBusy(true);
+    setError("");
+    try {
+      const saved = await postJobs<{ visit: ActiveVisit; sends: false }>("/jobs/api/leave/open", { action: "skip-depart", jobId: requestedJob, business });
+      applyVisit(saved.visit);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The departure was not skipped. Nothing was sent.");
+    } finally {
+      setCatchBusy(false);
+    }
+  }
+
+  async function catchSkipPhotos() {
+    if (!visit) return;
+    setCatchBusy(true);
+    try {
+      await postJobs("/jobs/api/leave/open", { action: "skip-photo", jobId: visit.jobId, business: visit.business });
+      setPhotoSkipped(true);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The photos were not skipped. Nothing was sent.");
+    } finally {
+      setCatchBusy(false);
+    }
+  }
 
   function clearDeparture() {
     clearVisit();
@@ -288,10 +364,26 @@ export function LeaveScreen() {
     return (
       <KeepPage>
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
+        {!blocked && requestedJob ? (
+          <>
+            <FlowCatch
+              title={catchLeaveTitle}
+              primary={catchDepartDoLabel}
+              primaryHint="catchDepartDo"
+              secondary={catchDepartSkipLabel}
+              secondaryHint="catchDepartSkip"
+              busy={catchBusy}
+              onPrimary={() => void catchDepart()}
+              onSecondary={() => void catchSkipDepart()}
+            />
+            {error ? <Alert>{error}</Alert> : null}
+          </>
+        ) : (
         <Alert>
           {blocked ? "No open visit for this job. Record the departure on " : "Record the departure on "}
           <span className="whitespace-nowrap">SMS reply</span> first.
         </Alert>
+        )}
         {blocked ? (
           <VisitSwitch onClear={clearDeparture} />
         ) : (
@@ -429,6 +521,28 @@ export function LeaveScreen() {
         )
       }
     >
+      {sitePhotos === 0 && !photoSkipped ? (
+        <FlowCatch
+          title={catchPhotoTitle}
+          primary={catchPhotoGoLabel}
+          primaryHint="catchPhotoGo"
+          secondary={catchPhotoSkipLabel}
+          secondaryHint="catchPhotoSkip"
+          busy={catchBusy}
+          onPrimary={() => router.push(`/jobs/photos?job=${encodeURIComponent(visit.jobId)}&business=${encodeURIComponent(visit.business)}`)}
+          onSecondary={() => void catchSkipPhotos()}
+        />
+      ) : null}
+      {departOffer ? (
+        <SmsPicker
+          jobId={visit.jobId}
+          contacts={departOffer.contacts}
+          topSms={departOffer.sms}
+          address={departOffer.address || visit.address}
+          jobTitle={departOffer.jobTitle || visit.title}
+          allowManual={departOffer.contacts.length === 0}
+        />
+      ) : null}
       <p className="text-lg font-semibold">{visit.title}</p>
       <p className="text-base">{visit.address}</p>
       <VisitSwitch onClear={clearDeparture} />

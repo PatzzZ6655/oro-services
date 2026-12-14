@@ -7,6 +7,7 @@ import { copyJobLabel, deskBookLabel, deskChangeTimeLabel } from "@/lib/job-acti
 import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { formatWorkList } from "@/lib/jobs-app/tenant-text";
+import { deskStepLines } from "@/lib/jobs-app/next-step";
 import {
   deskAmountInc,
   deskContactPending,
@@ -181,6 +182,17 @@ function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; 
   const status = mapped ? `${mapped} · ${row.status}` : row.status;
   const phone = row.tenantPhone ? formatPhone(row.tenantPhone) : "";
   const work = formatWorkList(row.description ?? "");
+  const steps = deskStepLines({
+    status: row.status,
+    scheduled: row.scheduled,
+    departedAt: row.departSkippedAt ? "" : row.departedOn,
+    departSkippedAt: row.departSkippedAt,
+    completedAt: row.completedOn,
+    photoSkippedAt: row.photoSkippedAt,
+    introStatus: row.introStatus,
+    introSkippedAt: row.introSkippedAt,
+    visitDepartedAt: row.departSkippedAt ? "" : row.departedOn,
+  });
   return (
     <>
       {deskOverdue(row, today) ? <p className="rounded-xl bg-rose-100 px-3 py-2 text-sm font-semibold text-rose-950">Invoice overdue</p> : null}
@@ -192,6 +204,14 @@ function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; 
         </p>
       ) : null}
       {work ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{work}</p> : null}
+      {steps.length > 0 ? (
+        <section>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Steps</h3>
+          <ul className="mt-2 flex flex-col gap-1">
+            {steps.map((line) => <li key={line} className="text-sm text-slate-900">{line}</li>)}
+          </ul>
+        </section>
+      ) : null}
       <Section title="Job">
         <Field label="Status" value={status || "—"} />
         <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
