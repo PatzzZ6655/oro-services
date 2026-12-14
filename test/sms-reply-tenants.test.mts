@@ -88,9 +88,10 @@ test("the first booking text quotes the intro work list and drops a missing deta
   });
   assert.equal(text, [
     "Hi Awais, Pat from Emoro Building here. We've got a work order for Unit 2/55 Thea Gr, Doncaster East:",
-    "1. Kitchen sink tap - the tap is loose and wobbles when used.",
-    "2. Door locks - the locks on a couple of the doors are loose and wobbly.",
-    "3. Master bedroom ensuite toilet - the flush may be faulty, as water keeps running into the toilet bowl after flushing.",
+    "• Kitchen sink tap - the tap is loose and wobbles when used.",
+    "• Door locks - the locks on a couple of the doors are loose and wobbly.",
+    "• Master bedroom ensuite toilet - the flush may be faulty, as water keeps running into the toilet bowl after flushing.",
+    "",
     "We'll need someone home to let us in. It should take about half a day, just one visit. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!",
   ].join("\n"));
   const outside = firstBookingSms({
@@ -101,7 +102,8 @@ test("the first booking text quotes the intro work list and drops a missing deta
     details: { area: "outside", time: "hours", visits: "" },
   });
   assert.match(outside, /^Hi Sam and Alex, Pat from Emporo Plumbing here/);
-  assert.match(outside, /1\. Leaking tap - water runs after the tap is closed\./);
+  assert.match(outside, /Leaking tap - water runs after the tap is closed\./);
+  assert.equal(outside.includes("1. "), false);
   assert.match(outside, /You won't need to be home\. It should take about 1–2 hours\. When suits you/);
   assert.equal(outside.includes("visit"), false);
   assert.equal(firstBookingSms({ greetingName: "Sam", brand: "Emoro Building", address: "1 Test St", description: "", details: {} }), "");
@@ -126,7 +128,8 @@ test("the first booking text quotes the intro work list and drops a missing deta
   });
   assert.equal(quote, [
     "Hi Siavash and Marzia, Pat from Emoro Building here. We've got a work order from Barry Plant for Unit 2/17 Calvin Cr, Doncaster East:",
-    "1. Kitchen tap is dripping.",
+    "Kitchen tap is dripping.",
+    "",
     "We'll need someone home to let us in. We'll first visit to inspect the work and prepare a quote for your property manager to approve. Once it's approved, we'll be in touch to arrange a time for the repair. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!",
   ].join("\n"));
   assert.equal(quote.includes("Jane"), false);

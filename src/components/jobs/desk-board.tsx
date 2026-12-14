@@ -6,6 +6,7 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { copyJobLabel, deskBookLabel, deskChangeTimeLabel } from "@/lib/job-action-hints";
 import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { mapsHref } from "@/lib/jobs-app/address";
+import { formatWorkList } from "@/lib/jobs-app/tenant-text";
 import {
   deskAmountInc,
   deskContactPending,
@@ -179,6 +180,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; 
   const mapped = row.main ? mainStatusLabels[row.main] : "";
   const status = mapped ? `${mapped} · ${row.status}` : row.status;
   const phone = row.tenantPhone ? formatPhone(row.tenantPhone) : "";
+  const work = formatWorkList(row.description ?? "");
   return (
     <>
       {deskOverdue(row, today) ? <p className="rounded-xl bg-rose-100 px-3 py-2 text-sm font-semibold text-rose-950">Invoice overdue</p> : null}
@@ -189,7 +191,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; 
           Key pickup
         </p>
       ) : null}
-      {row.description ? <p className="text-sm leading-6 text-slate-700">{row.description}</p> : null}
+      {work ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{work}</p> : null}
       <Section title="Job">
         <Field label="Status" value={status || "—"} />
         <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
