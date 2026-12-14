@@ -98,9 +98,9 @@ test("control characters are stripped from the body and the number stays checked
   const ok = smsLinkResponse(`https://www.orosvc.com/sms?to=0421%20075%20652&body=${encodeURIComponent(text)}`);
   assert.equal(ok.status, 200);
   const html = await ok.text();
-  assert.match(html, /sms:\+61421075652\?&body=Hi%20Samit's%20Pat/);
+  assert.match(html, /sms:\+61421075652\?&body=Hi%20Sam%0Ait's%20Pat/);
   assert.equal(html.includes("\u0000"), false);
-  assert.equal(html.includes("%0A"), false);
+  assert.equal(html.includes("%0A"), true);
   assert.equal(html.includes("%0D"), false);
   assert.equal(html.includes("%7F"), false);
 

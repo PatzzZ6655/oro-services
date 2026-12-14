@@ -36,11 +36,11 @@ test("neighbour and owner texts keep Pat's wording", () => {
   });
   assert.equal(
     neighbourIntro(fields),
-    "Hi Daniel, it's Pat from Emoro Building. We're doing some repair the fence at 2/57 Summit Dr, Bulleen, planned for Monday. There may be some noise while we work. Is there a time that suits, or anything we should know? Any questions, just call or text me. Thanks!",
+    ["Hi Daniel,", "", "It's Pat from Emoro Building. We're doing some repair the fence at 2/57 Summit Dr, Bulleen, planned for Monday. There may be some noise while we work. Is there a time that suits, or anything we should know? Any questions, just call or text me. Thanks!"].join("\n"),
   );
   assert.equal(
     ownerIntro(fields),
-    "Hi Daniel, it's Pat from Emoro Building. Barry Plant has asked us to repair the fence at your property at 2/57 Summit Dr, Bulleen. It should take about half a day. What day and time suits you for access this week? Thanks!",
+    ["Hi Daniel,", "", "It's Pat from Emoro Building. Barry Plant has asked us to repair the fence at your property at 2/57 Summit Dr, Bulleen. It should take about half a day. What day and time suits you for access this week? Thanks!"].join("\n"),
   );
   const named = ownerIntro({ ...fields, agency: "Barry Plant - Jane Gao" });
   assert.match(named, /Barry Plant has asked us/);

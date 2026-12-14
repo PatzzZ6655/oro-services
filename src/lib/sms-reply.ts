@@ -5,6 +5,7 @@
 
 import { smsAddressKey } from "@/lib/sms-address";
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsAgencyName, smsReplyGreetingName } from "@/lib/sms-reply-tenants";
 import { smsReplyBrands, type SmsReplyBrand } from "@/lib/sms-reply-client";
@@ -537,5 +538,5 @@ function polishAgency(sms: string, agency: string): string {
 export function polishSmsDraft(sms: string, input: { customerName?: string; tenants?: string[]; agency?: string }): string {
   const people = (input.tenants ?? []).map((tenant) => tenant.trim()).filter(Boolean);
   const known = people.length > 0 ? people : input.customerName?.trim() ? [input.customerName.trim()] : [];
-  return polishAgency(polishSmsGreeting(sms, known), input.agency ?? "");
+  return formatTenantSms(polishAgency(polishSmsGreeting(sms, known), input.agency ?? ""));
 }

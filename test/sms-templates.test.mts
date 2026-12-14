@@ -41,40 +41,40 @@ test("the ten templates keep Pat's English and drop empty brackets", () => {
   };
   assert.equal(
     text("first-visit"),
-    "Hi Test Tenant, Pat from Emoro Building here. We've got a work order from Test Agency for 12 Test Street. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!",
+    ["Hi Test Tenant,", "", "Pat from Emoro Building here. We've got a work order from Test Agency for 12 Test Street. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!"].join("\n"),
   );
   assert.equal(
     text("follow-up"),
-    "Hi Test Tenant, Pat from Emoro Building again. Just following up on the repair at 12 Test Street. When's a good time to come by? Thanks!",
+    ["Hi Test Tenant,", "", "Pat from Emoro Building again. Just following up on the repair at 12 Test Street. When's a good time to come by? Thanks!"].join("\n"),
   );
   assert.equal(
     text("confirm"),
-    "Hi Test Tenant, confirming we'll be at 12 Test Street on Wed 25/11 around 9am. Please reply YES, or let me know if another time suits better. Thanks, Pat – Emoro Building",
+    ["Hi Test Tenant,", "", "Confirming we'll be at 12 Test Street on Wed 25/11 around 9am. Please reply YES, or let me know if another time suits better. Thanks, Pat – Emoro Building"].join("\n"),
   );
-  assert.equal(text("arrival", "today"), "Hi Test Tenant, Pat here. We'll be there today around 9am. See you soon!");
-  assert.equal(text("arrival", "enroute"), "Hi Test Tenant, Pat here. I'm on my way, about 30 mins away. See you soon!");
+  assert.equal(text("arrival", "today"), ["Hi Test Tenant,", "", "Pat here. We'll be there today around 9am. See you soon!"].join("\n"));
+  assert.equal(text("arrival", "enroute"), ["Hi Test Tenant,", "", "Pat here. I'm on my way, about 30 mins away. See you soon!"].join("\n"));
   assert.equal(
     text("reschedule"),
-    "Hi Test Tenant, sorry for the short notice. We can't make it today as the part has not arrived. Could we come Wed 25/11 instead: morning, early afternoon, or after 4pm? Sorry again and thanks for your patience! Pat – Emoro Building",
+    ["Hi Test Tenant,", "", "Sorry for the short notice. We can't make it today as the part has not arrived. Could we come Wed 25/11 instead: morning, early afternoon, or after 4pm? Sorry again and thanks for your patience! Pat – Emoro Building"].join("\n"),
   );
   assert.equal(
     text("return-finish"),
-    "Hi Test Tenant, we'll be back on Wed 25/11 around 9am to finish the job at 12 Test Street. Thanks for your patience! Pat – Emoro Building",
+    ["Hi Test Tenant,", "", "We'll be back on Wed 25/11 around 9am to finish the job at 12 Test Street. Thanks for your patience! Pat – Emoro Building"].join("\n"),
   );
-  assert.equal(text("rental-law"), "Hi Test Tenant, this is required under the new Victorian rental laws, so the owner needs to have it fixed. Thanks for understanding.");
-  assert.equal(text("keys", "collect"), "Hi Test PM, when's a good time to pick up the keys for 12 Test Street? Thanks, Pat – Emoro Building");
-  assert.equal(text("keys", "return"), "Hi Test PM, the job at 12 Test Street is complete and the keys are back at your office. Thanks, Pat – Emoro Building");
+  assert.equal(text("rental-law"), ["Hi Test Tenant,", "", "This is required under the new Victorian rental laws, so the owner needs to have it fixed. Thanks for understanding."].join("\n"));
+  assert.equal(text("keys", "collect"), ["Hi Test PM,", "", "When's a good time to pick up the keys for 12 Test Street? Thanks, Pat – Emoro Building"].join("\n"));
+  assert.equal(text("keys", "return"), ["Hi Test PM,", "", "The job at 12 Test Street is complete and the keys are back at your office. Thanks, Pat – Emoro Building"].join("\n"));
   assert.equal(
     text("cant-reach"),
-    "Hi Test PM, quick update on 12 Test Street. I've tried the tenant a few times with no luck. Could you help me get in touch with them? Keen to get it done ASAP. Cheers, Pat – Emoro Building",
+    ["Hi Test PM,", "", "Quick update on 12 Test Street. I've tried the tenant a few times with no luck. Could you help me get in touch with them? Keen to get it done ASAP. Cheers, Pat – Emoro Building"].join("\n"),
   );
   assert.equal(
     text("emergency"),
-    "Hi Test PM, got your request about the emergency at 12 Test Street. I can attend 9am. In the meantime, if it's a water issue, please ask the tenant to turn off the main. I'll update you once I'm on site. Thanks, Pat – Emoro Building",
+    ["Hi Test PM,", "", "Got your request about the emergency at 12 Test Street. I can attend 9am. In the meantime, if it's a water issue, please ask the tenant to turn off the main. I'll update you once I'm on site. Thanks, Pat – Emoro Building"].join("\n"),
   );
   const blank = fillSmsTemplate(smsTemplates[0]?.english ?? "", { ...full, name: "", brand: "", agency: "", address: "" });
   assert.equal(blank.includes("["), false);
-  assert.match(blank, /Hi tenant, Pat here/);
+  assert.match(blank, /Hi tenant,\n\nPat here/);
   assert.equal(fillSmsTemplate(smsTemplates.find((item) => item.id === "arrival")?.variants?.[1]?.english ?? "", { ...full, mins: "" }).includes("["), false);
 });
 

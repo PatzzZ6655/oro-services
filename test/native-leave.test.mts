@@ -52,8 +52,8 @@ test("native Leave stays off unless the flag is exactly 1 and the phone is the t
 test("the stored Leave sentences do not add a voucher or a review link", () => {
   const done = leaveSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville VIC 3108", outcome: "complete" });
   const back = leaveSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville VIC 3108", outcome: "return" });
-  assert.equal(done, "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! - Emoro Building");
-  assert.equal(back, "Hi Sam, Emoro Building here. Today's work at 1 Native St, Testville VIC 3108 is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - Emoro Building");
+  assert.equal(done, ["Hi Sam,", "", "The works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best!", "", "- Emoro Building"].join("\n"));
+  assert.equal(back, ["Hi Sam,", "", "Emoro Building here. Today's work at 1 Native St, Testville VIC 3108 is done. We will be in touch soon to arrange the next visit. Thank you for your patience.", "", "- Emoro Building"].join("\n"));
   assert.equal(done.includes("voucher"), false);
   assert.equal(done.includes("review:"), false);
   assert.equal(done.includes("Dear Jean"), false);
@@ -70,7 +70,7 @@ test("the stored Leave sentences do not add a voucher or a review link", () => {
     outcome: "complete",
     reviewLink: link,
   });
-  assert.equal(linked, `Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best! If you were happy with our work, we'd really appreciate a review: ${link} - Emoro Building`);
+  assert.equal(linked, ["Hi Sam,", "", "The works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best!", "", "If you were happy with our work, we'd really appreciate a review:", link, "", "- Emoro Building"].join("\n"));
   const returning = leaveSms({
     name: "Sam Tenant",
     brand: "Emporo Plumbing",
@@ -297,9 +297,9 @@ test("review and voucher ticks are independent and both start off", async () => 
   const env = { PLATFORM_NATIVE_LEAVE: "1", INTERNAL_SESSION_SECRET: "0123456789abcdef" };
   const link = leaveReviewLink({ business: "emoro", jobId, address: "1 Native St, Testville VIC 3108" }, env);
   const voucher = thankYouVoucherSentence(leaveVoucherCode("emoro", jobId), leaveVoucherExpiryText(now));
-  const base = "Hi Sam, the works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best!";
-  const sign = " - Emoro Building";
-  const review = ` If you were happy with our work, we'd really appreciate a review: ${link}`;
+  const base = "Hi Sam,\n\nThe works at 1 Native St, Testville are now complete. Thank you for your cooperation and understanding, and all the best!";
+  const sign = "\n\n- Emoro Building";
+  const review = `\n\nIf you were happy with our work, we'd really appreciate a review:\n${link}`;
   const run = (includeReview: boolean, includeVoucher: boolean) => runNativeLeave({
     business: "emoro",
     jobId,
@@ -324,8 +324,8 @@ test("review and voucher ticks are independent and both start off", async () => 
   const both = await run(true, true);
   assert.equal(neither.body.ok && neither.body.sms, `${base}${sign}`);
   assert.equal(reviewOnly.body.ok && reviewOnly.body.sms, `${base}${review}${sign}`);
-  assert.equal(voucherOnly.body.ok && voucherOnly.body.sms, `${base} ${voucher}${sign}`);
-  assert.equal(both.body.ok && both.body.sms, `${base}${review} ${voucher}${sign}`);
+  assert.equal(voucherOnly.body.ok && voucherOnly.body.sms, `${base}\n\n${voucher}${sign}`);
+  assert.equal(both.body.ok && both.body.sms, `${base}${review}\n\n${voucher}${sign}`);
   assert.equal(neither.body.ok && neither.body.reviewLinkConfigured, false);
   assert.equal(reviewOnly.body.ok && reviewOnly.body.reviewLinkConfigured, true);
   assert.equal(voucherOnly.body.ok && voucherOnly.body.voucherCode, "EMB-787543");

@@ -66,9 +66,9 @@ test("the stored Depart sentences are unchanged", () => {
   const repair = departSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville", visit: 1, status: "New Work Order" });
   const quoting = departSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville", visit: 1, status: "Quoting (Scheduled)" });
   const again = departSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St, Testville", visit: 2, status: "In Progress" });
-  assert.equal(repair, "Hi Sam, this is Emoro Building. Your repair job at 1 Native St, Testville is up next on our schedule today, and we'll visit you shortly. Thank you. - Emoro Building");
-  assert.equal(quoting, "Hi Sam, this is Emoro Building. We're heading to 1 Native St, Testville next to inspect and quote the job, and we'll be with you shortly. Thank you. - Emoro Building");
-  assert.equal(again, "Hi Sam, this is Emoro Building. Your job at 1 Native St, Testville is up next on our schedule today, and we'll be back shortly to continue the work. Thank you. - Emoro Building");
+  assert.equal(repair, ["Hi Sam,", "", "This is Emoro Building. Your repair job at 1 Native St, Testville is up next on our schedule today, and we'll visit you shortly. Thank you.", "", "- Emoro Building"].join("\n"));
+  assert.equal(quoting, ["Hi Sam,", "", "This is Emoro Building. We're heading to 1 Native St, Testville next to inspect and quote the job, and we'll be with you shortly. Thank you.", "", "- Emoro Building"].join("\n"));
+  assert.equal(again, ["Hi Sam,", "", "This is Emoro Building. Your job at 1 Native St, Testville is up next on our schedule today, and we'll be back shortly to continue the work. Thank you.", "", "- Emoro Building"].join("\n"));
   assert.equal(repair.toLowerCase().includes("on the way"), false);
   assert.equal(departNextStatus(1, "New Work Order"), null);
   assert.equal(departNextStatus(1, "New Work Order", "repair"), "In Progress");

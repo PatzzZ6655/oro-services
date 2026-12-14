@@ -50,7 +50,7 @@ test("two tenants share a greeting and one group message, and one tenant keeps t
   const fields = { pmName: "", brand: "Emoro Building", agency: "", address: "12 Test St", day: "Tue 9/12", time: "9am", mins: "", reason: "", issue: "" };
   const pair = [{ name: "Sam Lee" }, { name: "Alex Chen" }];
   assert.equal(smsReplyGreetingName(pair), "Sam and Alex");
-  assert.equal(fillSmsTemplate(english, { ...fields, name: smsReplyGreetingName(pair) }), "Hi Sam and Alex, confirming we'll be at 12 Test St on Tue 9/12 around 9am. Please reply YES, or let me know if another time suits better. Thanks, Pat – Emoro Building");
+  assert.equal(fillSmsTemplate(english, { ...fields, name: smsReplyGreetingName(pair) }), ["Hi Sam and Alex,", "", "Confirming we'll be at 12 Test St on Tue 9/12 around 9am. Please reply YES, or let me know if another time suits better. Thanks, Pat – Emoro Building"].join("\n"));
   assert.equal(smsReplyGreetingName([...pair, { name: "Jo Park" }]), "all");
   assert.match(fillSmsTemplate(english, { ...fields, name: "all" }), /^Hi all,/);
   assert.equal(smsReplyGreetingName([{ name: "Caroline Bennetts" }]), "Caroline");
@@ -64,7 +64,7 @@ test("two tenants share a greeting and one group message, and one tenant keeps t
     description: "Kitchen sink tap - the tap is loose.",
     details: { area: "inside", time: "half", visits: "1" },
   });
-  assert.match(fromAgency, /^Hi Caroline, Pat from Emoro Building here\. We've got a work order from Barry Plant for Unit 3\/46 Brougham St, Kew:/);
+  assert.match(fromAgency, /^Hi Caroline,\n\nPat from Emoro Building here\. We've got a work order from Barry Plant for Unit 3\/46 Brougham St, Kew:/);
   assert.equal(fromAgency.includes("Jane"), false);
   const body = "Hi Sam and Alex, see you Tuesday.";
   const group = smsGroupOpenHref(["0412345678", "0412345679"], body);
@@ -87,7 +87,9 @@ test("the first booking text quotes the intro work list and drops a missing deta
     details: { area: "inside", time: "half", visits: "1" },
   });
   assert.equal(text, [
-    "Hi Awais, Pat from Emoro Building here. We've got a work order for Unit 2/55 Thea Gr, Doncaster East:",
+    "Hi Awais,",
+    "",
+    "Pat from Emoro Building here. We've got a work order for Unit 2/55 Thea Gr, Doncaster East:",
     "• Kitchen sink tap - the tap is loose and wobbles when used.",
     "• Door locks - the locks on a couple of the doors are loose and wobbly.",
     "• Master bedroom ensuite toilet - the flush may be faulty, as water keeps running into the toilet bowl after flushing.",
@@ -101,7 +103,7 @@ test("the first booking text quotes the intro work list and drops a missing deta
     description: "1. Leaking tap - water runs after the tap is closed.",
     details: { area: "outside", time: "hours", visits: "" },
   });
-  assert.match(outside, /^Hi Sam and Alex, Pat from Emporo Plumbing here/);
+  assert.match(outside, /^Hi Sam and Alex,\n\nPat from Emporo Plumbing here/);
   assert.match(outside, /Leaking tap - water runs after the tap is closed\./);
   assert.equal(outside.includes("1. "), false);
   assert.match(outside, /You won't need to be home\. It should take about 1–2 hours\. When suits you/);
@@ -127,7 +129,9 @@ test("the first booking text quotes the intro work list and drops a missing deta
     details: { area: "inside", time: "quote", visits: "1" },
   });
   assert.equal(quote, [
-    "Hi Siavash and Marzia, Pat from Emoro Building here. We've got a work order from Barry Plant for Unit 2/17 Calvin Cr, Doncaster East:",
+    "Hi Siavash and Marzia,",
+    "",
+    "Pat from Emoro Building here. We've got a work order from Barry Plant for Unit 2/17 Calvin Cr, Doncaster East:",
     "Kitchen tap is dripping.",
     "",
     "We'll need someone home to let us in. We'll first visit to inspect the work and prepare a quote for your property manager to approve. Once it's approved, we'll be in touch to arrange a time for the repair. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!",

@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import { smsAgencyName } from "@/lib/sms-reply-tenants";
 import { groupSmsTemplates, neighbourImpactLines } from "@/lib/sms-templates";
 
@@ -19,7 +20,7 @@ export type GroupMessageFields = {
 };
 
 function fill(template: string, fields: GroupMessageFields): string {
-  return template
+  const filled = template
     .replaceAll("[First]", fields.first.trim() || "there")
     .replaceAll("[Brand]", fields.brand.trim())
     .replaceAll("[Agency]", smsAgencyName(fields.agency))
@@ -32,6 +33,7 @@ function fill(template: string, fields: GroupMessageFields): string {
     .replace(/[ ]{2,}/g, " ")
     .replace(/ +\./g, ".")
     .trim();
+  return formatTenantSms(filled);
 }
 
 export function fieldsFor(name: string, extra: Partial<GroupMessageFields> = {}): GroupMessageFields {

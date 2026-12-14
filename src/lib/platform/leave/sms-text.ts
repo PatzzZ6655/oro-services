@@ -1,5 +1,6 @@
-import type { Business } from "@/lib/jobs-app/types";
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import { thankYouVoucherSentence } from "@/lib/jobs-app/sms";
+import type { Business } from "@/lib/jobs-app/types";
 
 export function leaveBrand(business: Business): string {
   return business === "emporo" ? "Emporo Plumbing" : "Emoro Building";
@@ -35,17 +36,24 @@ export function leaveVoucherExpiryText(now = new Date()): string {
  * Complete sentence. Review and voucher are added only when those strings are passed.
  * Order is thank-you, review clause, voucher sentence, sign-off.
  */
+function leaveHello(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "Hi";
+  if (/^all$/i.test(trimmed) || /\sand\s/i.test(trimmed)) return `Hi ${trimmed}`;
+  const first = leaveFirstName(trimmed);
+  return first ? `Hi ${first}` : "Hi";
+}
+
 export function leaveSms(input: { name: string; brand: string; address: string; outcome: "complete" | "return"; reviewLink?: string; voucher?: string }): string {
-  const first = leaveFirstName(input.name);
-  const hello = first ? `Hi ${first}` : "Hi";
+  const hello = leaveHello(input.name);
   if (input.outcome === "return") {
-    return `${hello}, ${input.brand} here. Today's work at ${input.address} is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - ${input.brand}`;
+    return formatTenantSms(`${hello}, ${input.brand} here. Today's work at ${input.address} is done. We will be in touch soon to arrange the next visit. Thank you for your patience. - ${input.brand}`);
   }
   const link = (input.reviewLink ?? "").trim();
   const review = link ? ` If you were happy with our work, we'd really appreciate a review: ${link}` : "";
   const voucher = (input.voucher ?? "").trim();
   const thanks = voucher ? ` ${voucher}` : "";
-  return `${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best!${review}${thanks} - ${input.brand}`;
+  return formatTenantSms(`${hello}, the works at ${leaveShortAddress(input.address)} are now complete. Thank you for your cooperation and understanding, and all the best!${review}${thanks} - ${input.brand}`);
 }
 
 /** The Job complete text shown before Leave is submitted. A skipped departure uses this, never the Depart sentence. */

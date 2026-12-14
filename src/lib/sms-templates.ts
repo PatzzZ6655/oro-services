@@ -4,6 +4,7 @@
  * Anything else that cannot be filled is removed, and brackets never stay in the text.
  */
 
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import { smsAgencyName } from "@/lib/sms-reply-tenants";
 import { smsStageSuggestions, smsStatusHasMessage } from "@/lib/sms-job-statuses";
 import { onTheWayDefault, onTheWayVariant, onTheWayVariants, resolveOnTheWay } from "@/lib/sms-on-the-way";
@@ -541,5 +542,5 @@ export function fillSmsTemplate(english: string, fields: SmsTemplateFields): str
   text = reason ? text.replace(/\[Reason\]/g, reason) : text.replace(/ as \[Reason\]/g, "");
   text = issue ? text.replace(/\[water\/gas\]/g, issue) : text.replace(/ if it's a \[water\/gas\] issue,/g, "");
   text = text.replace(/\[[^\]]+\]/g, "");
-  return tidy(text);
+  return formatTenantSms(tidy(text));
 }

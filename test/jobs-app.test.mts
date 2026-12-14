@@ -79,7 +79,7 @@ test("a group message names the ticked tenants and uses the iOS group link", () 
     { name: "Lee", phone: "0412222222", sms: "Hi Lee, we're on the way to the job." },
   ];
   const body = sharedSms("", contacts, ["+61411111111", "+61412222222"]);
-  assert.equal(body, "Hi Sam and Lee, we're on the way to the job.");
+  assert.equal(body, ["Hi Sam and Lee,", "", "We're on the way to the job."].join("\n"));
   const link = smsHref(["+61411111111", "0412222222"], body);
   assert.equal(link?.href, `sms:/open?addresses=+61411111111,+61412222222&body=${encodeURIComponent(body)}`);
   assert.equal(link?.fallback, `sms:+61411111111,+61412222222&body=${encodeURIComponent(body)}`);
@@ -93,7 +93,7 @@ test("a group message names the ticked tenants and uses the iOS group link", () 
   assert.equal(groupGreeting(["Sam", "Lee", "Jo", "Amy", "Pat"], 5), "Hi all,");
   assert.equal(groupGreeting([], 3), "Hi all,");
   assert.equal(groupGreeting([], 1), "Hi,");
-  assert.equal(sharedSms("We're on the way.", [{ name: "Sam", phone: "+61411111111", sms: "" }], ["+61411111111"]), "Hi Sam, We're on the way.");
+  assert.equal(sharedSms("We're on the way.", [{ name: "Sam", phone: "+61411111111", sms: "" }], ["+61411111111"]), ["Hi Sam,", "", "We're on the way."].join("\n"));
 });
 
 test("leave complete keeps Make's tenant SMS, including the voucher", async () => {
@@ -387,11 +387,11 @@ test("a return visit sms names the Melbourne day and a 12-hour time", () => {
   });
   assert.equal(
     both,
-    "Hi Sam, Emoro Building here. Today's work at 12 Smith Street is done. We'll be back on Tue 25/11 at 9:00am to continue. See you then, thanks! - Emoro Building",
+    ["Hi Sam,", "", "Emoro Building here. Today's work at 12 Smith Street is done. We'll be back on Tue 25/11 at 9:00am to continue. See you then, thanks!", "", "- Emoro Building"].join("\n"),
   );
   assert.equal(
     nextVisitSms({ name: "Sam", brand: "Emoro Building", address: "12 Smith Street", date: "2025-11-25", time: "" }),
-    "Hi Sam, Emoro Building here. Today's work at 12 Smith Street is done. We'll be back on Tue 25/11 to continue. See you then, thanks! - Emoro Building",
+    ["Hi Sam,", "", "Emoro Building here. Today's work at 12 Smith Street is done. We'll be back on Tue 25/11 to continue. See you then, thanks!", "", "- Emoro Building"].join("\n"),
   );
   assert.equal(formatNextVisit("2025-11-25", "13:30"), "Tue 25/11 at 1:30pm");
   assert.equal(formatNextVisit("2025-11-25", "00:05"), "Tue 25/11 at 12:05am");
@@ -400,8 +400,8 @@ test("a return visit sms names the Melbourne day and a 12-hour time", () => {
   assert.equal(formatNextVisit("2025-02-31", "09:00"), null);
   const body = nextVisitBody({ brand: "Emoro Building", address: "12 Smith Street", date: "2025-11-25", time: "09:00" });
   if (!body) throw new Error("next visit body missing");
-  assert.equal(messageBody(body, ["Sam", "Lee"], 2), `Hi Sam and Lee, ${body}`);
-  assert.equal(sharedSms("Hi Sam, We're on the way.", [{ name: "Sam", phone: "+61411111111", sms: "" }], ["+61411111111"]), "Hi Sam, We're on the way.");
+  assert.equal(messageBody(body, ["Sam", "Lee"], 2), ["Hi Sam and Lee,", "", body.replace(/ - Emoro Building$/, ""), "", "- Emoro Building"].join("\n"));
+  assert.equal(sharedSms("Hi Sam, We're on the way.", [{ name: "Sam", phone: "+61411111111", sms: "" }], ["+61411111111"]), ["Hi Sam,", "", "We're on the way."].join("\n"));
   const picker = readFileSync(new URL("../src/components/jobs/sms-picker.tsx", import.meta.url), "utf8");
   const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
   const depart = readFileSync(new URL("../src/components/jobs/depart-screen.tsx", import.meta.url), "utf8");
@@ -415,15 +415,15 @@ test("a return visit sms names the Melbourne day and a 12-hour time", () => {
 });
 
 test("a depart sms names the arrival time and leaves the vague text alone", () => {
-  const first = "Hi Sam, Emoro Building here. We're on our way to 12 Smith Street and should be there around 9:30am. Thanks! - Emoro Building";
-  const again = "Hi Sam, Emoro Building here. We're on our way back to 12 Smith Street and should be there around 1:00pm to continue the job. See you soon. Thanks! - Emoro Building";
+  const first = ["Hi Sam,", "", "Emoro Building here. We're on our way to 12 Smith Street and should be there around 9:30am. Thanks!", "", "- Emoro Building"].join("\n");
+  const again = ["Hi Sam,", "", "Emoro Building here. We're on our way back to 12 Smith Street and should be there around 1:00pm to continue the job. See you soon. Thanks!", "", "- Emoro Building"].join("\n");
   assert.equal(arrivalSms({ name: "Sam", brand: "Emoro Building", address: "12 Smith Street", visit: "1", time: "09:30" }), first);
   assert.equal(arrivalSms({ name: "Sam", brand: "Emoro Building", address: "12 Smith Street", visit: "", time: "09:30" }), first);
   assert.equal(arrivalSms({ name: "Sam", brand: "Emoro Building", address: "12 Smith Street", visit: "2", time: "13:00" }), again);
   assert.equal(arrivalSms({ name: "Sam", brand: "Emoro Building", address: "12 Smith Street", visit: "3", time: "13:00" }), again);
   assert.equal(arrivalSms({ name: "Sam", brand: "Emoro Building", address: "12 Smith Street", visit: "2", time: "" }), null);
-  const vagueFirst = "Hi Sam, this is Emoro Building. Your repair job at 12 Smith Street is up next on our schedule today, and we'll visit you shortly. Thank you. - Emoro Building";
-  const vagueAgain = "Hi Sam, this is Emoro Building. Your job at 12 Smith Street is up next on our schedule today, and we'll be back shortly to continue the work. Thank you. - Emoro Building";
+  const vagueFirst = ["Hi Sam,", "", "This is Emoro Building. Your repair job at 12 Smith Street is up next on our schedule today, and we'll visit you shortly. Thank you.", "", "- Emoro Building"].join("\n");
+  const vagueAgain = ["Hi Sam,", "", "This is Emoro Building. Your job at 12 Smith Street is up next on our schedule today, and we'll be back shortly to continue the work. Thank you.", "", "- Emoro Building"].join("\n");
   const contact = [{ name: "Sam", phone: "+61411111111", sms: "" }];
   assert.equal(sharedSms(vagueFirst, contact, ["+61411111111"]), vagueFirst);
   assert.equal(sharedSms(vagueAgain, contact, ["+61411111111"]), vagueAgain);

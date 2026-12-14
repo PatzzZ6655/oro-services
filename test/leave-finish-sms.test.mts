@@ -17,7 +17,7 @@ test("the finish text is the job complete message, not the depart message", () =
     includeVoucher: false,
     now,
   });
-  assert.match(plain, /^Hi Alysha, the works at Unit 3\/936 Station St, Box Hill North are now complete\./);
+  assert.match(plain, /^Hi Alysha,\n\nThe works at Unit 3\/936 Station St, Box Hill North are now complete\./);
   assert.equal(plain.includes("up next"), false);
   assert.equal(plain.includes("visit you shortly"), false);
   assert.equal(plain.includes("voucher"), false);
@@ -32,7 +32,7 @@ test("the finish text is the job complete message, not the depart message", () =
     reviewLink: "https://www.orosvc.com/rate/example",
     now,
   });
-  assert.match(full, /we'd really appreciate a review: https:\/\/www\.orosvc\.com\/rate\/example/);
+  assert.match(full, /we'd really appreciate a review:\nhttps:\/\/www\.orosvc\.com\/rate\/example/);
   assert.match(full, /\$60 voucher/);
   assert.match(full, /EMB-/);
   assert.equal(full.includes("up next"), false);

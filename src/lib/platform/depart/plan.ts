@@ -1,3 +1,4 @@
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import type { Business } from "@/lib/jobs-app/types";
 import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
@@ -77,7 +78,7 @@ export function departSms(input: { name: string; brand: string; address: string;
     : input.visit === 1
       ? `Your repair job at ${input.address} is up next on our schedule today, and we'll visit you shortly.`
       : `Your job at ${input.address} is up next on our schedule today, and we'll be back shortly to continue the work.`;
-  return `${hello}, this is ${input.brand}. ${middle} Thank you. - ${input.brand}`;
+  return formatTenantSms(`${hello}, this is ${input.brand}. ${middle} Thank you. - ${input.brand}`);
 }
 
 /** A skipped departure uses the same first-visit status move as Depart. A quoting job is left as it is. */
