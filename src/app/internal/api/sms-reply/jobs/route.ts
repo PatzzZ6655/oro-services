@@ -1,4 +1,3 @@
-import { after } from "next/server";
 import { SESSION_COOKIE, readSession } from "@/lib/auth/session";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { publicOrigin } from "@/lib/jobs-app/origin";
@@ -60,7 +59,11 @@ export async function POST(request: Request): Promise<Response> {
       status: typeof row.status === "string" ? row.status : "",
       linkNow: false,
     });
-    if (saved.ok) after(() => attachSkippedPhotoFolder({ jobId, business: row.business as "emoro" | "emporo", title: saved.visit.title }).catch(() => undefined));
+    if (saved.ok) {
+      const title = saved.visit.title;
+      const business = row.business;
+      void attachSkippedPhotoFolder({ jobId, business, title }).catch(() => undefined);
+    }
     return json(saved, saved.ok ? 200 : 502);
   }
   if (row.save === true) {
