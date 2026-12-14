@@ -29,7 +29,9 @@ test("the 9 Para St first booking and intro use one unmarked line and a blank li
     description,
   });
   assert.equal(sms, [
-    "Hi Sam, Pat from Emoro Building here. We've got a work order from Barry Plant for 9 Para St, Balwyn:",
+    "Hi Sam,",
+    "",
+    "Pat from Emoro Building here. We've got a work order from Barry Plant for 9 Para St, Balwyn:",
     "water leaking out the front of the house in the gutter",
     "",
     closing,

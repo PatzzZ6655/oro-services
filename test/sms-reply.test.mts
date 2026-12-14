@@ -194,7 +194,7 @@ test("the reply route requires the staff session and keeps the Gemini key out of
     );
     const drivingBody = (await driving.json()) as { ok: boolean; sms: string };
     assert.equal(driving.status, 200);
-    assert.equal(drivingBody.sms, "Hi tenant, Tuesday afternoon works. Thanks.");
+    assert.equal(drivingBody.sms, ["Hi tenant,", "", "Tuesday afternoon works. Thanks."].join("\n"));
     assert.equal(calls.length, 1);
     assert.match(calls[0]?.body ?? "", /告诉他我在路上/);
     assert.match(calls[0]?.body ?? "", /\(none pasted\)/);
@@ -205,7 +205,7 @@ test("the reply route requires the staff session and keeps the Gemini key out of
     );
     const writtenBody = (await written.json()) as { ok: boolean; sms: string };
     assert.equal(written.status, 200);
-    assert.equal(writtenBody.sms, "Hi Sam, Tuesday afternoon works. Thanks.");
+    assert.equal(writtenBody.sms, ["Hi Sam,", "", "Tuesday afternoon works. Thanks."].join("\n"));
     assert.equal(calls.length, 2);
     assert.equal(calls[1]?.url, geminiSmsUrl());
     assert.match(calls[1]?.body ?? "", /说明周二下午可以/);
@@ -328,11 +328,11 @@ test("an empty revise box cycles tone, and a full name greeting becomes the firs
       tenants: ["Caroline Bennetts"],
       agency: "Barry Plant - Jane Gao",
     }),
-    "Hi Caroline, we've got a work order from Barry Plant for Unit 3/46 Brougham St, Kew.",
+    ["Hi Caroline,", "", "We've got a work order from Barry Plant for Unit 3/46 Brougham St, Kew."].join("\n"),
   );
   assert.equal(
     polishSmsDraft("Hi Caroline Bennetts and Sam Lee, see you at 9am.", { tenants: ["Caroline Bennetts", "Sam Lee"] }),
-    "Hi Caroline and Sam, see you at 9am.",
+    ["Hi Caroline and Sam,", "", "See you at 9am."].join("\n"),
   );
   assert.match(polishSmsDraft("Hi Caroline Bennetts, Sam Lee and Jo Park, see you.", { tenants: ["Caroline Bennetts", "Sam Lee", "Jo Park"] }), /^Hi all,/);
   process.env.GEMINI_SMS_API_KEY = KEY;

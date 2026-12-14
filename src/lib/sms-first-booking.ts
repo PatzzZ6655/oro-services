@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import { workListLines } from "@/lib/jobs-app/tenant-text";
 import { cleanJobDetails, quoteFirstSentence, type JobDetails, type WorkSpan, type WorkVisits } from "@/lib/jobs-app/job-details";
 import { smsAgencyName, smsReplyGreetingName } from "@/lib/sms-reply-tenants";
@@ -86,5 +87,6 @@ export function firstBookingSms(input: {
   const closing = "When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!";
   const tail = effort ? `${effort} ${closing}` : closing;
   const lead = `Hi ${name}, ${who}${order}${lines.length > 0 ? ":" : "."}`;
-  return lines.length > 0 ? [lead, ...lines, "", tail].join("\n") : [lead, tail].join("\n");
+  const raw = lines.length > 0 ? [lead, ...lines, "", tail].join("\n") : [lead, "", tail].join("\n");
+  return formatTenantSms(raw);
 }

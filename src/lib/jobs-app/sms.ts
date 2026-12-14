@@ -1,6 +1,8 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 import { introBookedWhen } from "@/lib/jobs-app/intro-email";
 import { normalizePhone } from "@/lib/jobs-app/phones";
+import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
 
 /**
  * iOS Messages links.
@@ -25,12 +27,28 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
  * - several people with no name: "Hi all,"
  * - one person and no name: "Hi,"
  */
+/** A placeholder tenant is not greeted and is not counted. */
+export function smsPeople(people: readonly { name: string; phone?: string }[]): { name: string; phone: string }[] {
+  const seen = new Set<string>();
+  const visible: { name: string; phone: string }[] = [];
+  for (const person of people) {
+    const phone = person.phone ? normalizePhone(person.phone) ?? "" : "";
+    if (placeholderContactName(person.name)) continue;
+    if (phone && placeholderContactPhone(phone)) continue;
+    const key = phone || person.name.trim().toLocaleLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    visible.push({ name: person.name, phone });
+  }
+  return visible;
+}
+
 export function groupGreeting(names: string[], recipientCount: number): string {
   const clean: string[] = [];
   const seen = new Set<string>();
   for (const name of names) {
     const trimmed = name.trim();
-    if (!trimmed) continue;
+    if (!trimmed || placeholderContactName(trimmed)) continue;
     const key = trimmed.toLocaleLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -58,7 +76,7 @@ export function bookedTenantSms(input: {
 }): string {
   const greeting = groupGreeting(input.names, input.recipientCount);
   const slot = introBookedWhen(input.scheduled);
-  return `${greeting} Pat from ${input.brand} here. Just confirming we're booked in for ${slot} for the repair at ${input.address}. Please make sure we can access the work area at that time. If you need to change it, just let me know as early as you can. Thanks!`;
+  return formatTenantSms(`${greeting} Pat from ${input.brand} here. Just confirming we're booked in for ${slot} for the repair at ${input.address}. Please make sure we can access the work area at that time. If you need to change it, just let me know as early as you can. Thanks!`);
 }
 
 function escapeName(name: string): string {
@@ -86,10 +104,11 @@ export function stripGreeting(source: string, names: string[] = []): string {
 }
 
 export function messageBody(source: string, names: string[], recipientCount: number): string {
-  const rest = stripGreeting(source, names);
-  const greeting = groupGreeting(names, recipientCount);
+  const people = names.filter((name) => name.trim() && !placeholderContactName(name));
+  const rest = stripGreeting(source, people);
+  const greeting = groupGreeting(people, people.length > 0 ? people.length : recipientCount);
   if (!rest) return greeting;
-  return `${greeting} ${rest}`;
+  return formatTenantSms(`${greeting} ${rest}`);
 }
 
 export type SmsContact = { name: string; phone: string; sms: string };

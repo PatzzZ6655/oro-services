@@ -22,7 +22,7 @@ export const smsBodyLimit = 300;
 
 export function smsMessageBody(input: string, limit = smsBodyLimit): string | null {
   if (input.length > limit * 4) return null;
-  const cleaned = input.replace(/[\p{Cc}]/gu, "").trim();
+  const cleaned = input.replace(/\r\n/g, "\n").replace(/[\p{Cc}]/gu, (char) => (char === "\n" ? "\n" : "")).trim();
   if (cleaned.length > limit) return null;
   return cleaned;
 }

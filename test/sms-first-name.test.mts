@@ -19,17 +19,17 @@ test("a stored full name greets by its first word, and a leading TEST is skipped
   assert.equal(groupGreeting([], 1), "Hi,");
   assert.equal(groupGreeting([], 2), "Hi all,");
   assert.equal(
-    bookedTenantSms({ names: [full], recipientCount: 1, brand: "Emoro Building", address: "99 Native Test St", scheduled: "2026-12-09" }).startsWith("Hi Caroline, "),
+    bookedTenantSms({ names: [full], recipientCount: 1, brand: "Emoro Building", address: "99 Native Test St", scheduled: "2026-12-09" }).startsWith("Hi Caroline,\n\n"),
     true,
   );
 
   const chase = tenantChaseSms(1, { name: full, brand: "Emoro Building", address: "99 Native Test St", agency });
-  assert.match(chase, /^Hi Caroline, /);
+  assert.match(chase, /^Hi Caroline,\n\n/);
   assert.match(chase, /from Barry Plant for 99 Native Test St/);
   assert.equal(chase.includes("Bennetts"), false);
   assert.equal(chase.includes("Jane Gao"), false);
-  assert.match(tenantChaseSms(2, { name: full, brand: "Emoro Building", address: "99 Native Test St" }), /^Hi Caroline, /);
-  assert.match(tenantChaseSms(1, { name: "", brand: "Emoro Building", address: "99 Native Test St" }), /^Hi tenant, /);
+  assert.match(tenantChaseSms(2, { name: full, brand: "Emoro Building", address: "99 Native Test St" }), /^Hi Caroline,\n\n/);
+  assert.match(tenantChaseSms(1, { name: "", brand: "Emoro Building", address: "99 Native Test St" }), /^Hi tenant,\n\n/);
 
   const [approved, reduced] = voucherSmsTemplates("EMB-1", full);
   assert.match(approved, /^Thanks Caroline, /);
@@ -37,10 +37,10 @@ test("a stored full name greets by its first word, and a leading TEST is skipped
   assert.equal(approved.includes("Bennetts"), false);
   assert.equal(voucherSmsTemplates("EMB-1")[0].includes("[Name]"), true);
 
-  assert.match(nextVisitSms({ name: full, brand: "Emoro Building", address: "99 Native Test St", date: "2026-12-09", time: "09:00" }) ?? "", /^Hi Caroline, /);
-  assert.match(nextVisitSms({ name: "", brand: "Emoro Building", address: "99 Native Test St", date: "2026-12-09", time: "09:00" }) ?? "", /^Hi, /);
-  assert.match(arrivalSms({ name: full, brand: "Emoro Building", address: "99 Native Test St", visit: "1", time: "09:00" }) ?? "", /^Hi Caroline, /);
-  assert.match(arrivalSms({ name: "", brand: "Emoro Building", address: "99 Native Test St", visit: "1", time: "09:00" }) ?? "", /^Hi, /);
+  assert.match(nextVisitSms({ name: full, brand: "Emoro Building", address: "99 Native Test St", date: "2026-12-09", time: "09:00" }) ?? "", /^Hi Caroline,\n\n/);
+  assert.match(nextVisitSms({ name: "", brand: "Emoro Building", address: "99 Native Test St", date: "2026-12-09", time: "09:00" }) ?? "", /^Hi,\n\n/);
+  assert.match(arrivalSms({ name: full, brand: "Emoro Building", address: "99 Native Test St", visit: "1", time: "09:00" }) ?? "", /^Hi Caroline,\n\n/);
+  assert.match(arrivalSms({ name: "", brand: "Emoro Building", address: "99 Native Test St", visit: "1", time: "09:00" }) ?? "", /^Hi,\n\n/);
 });
 
 test("all nine on-the-way variants greet Caroline and leave the rest of the sentence", () => {

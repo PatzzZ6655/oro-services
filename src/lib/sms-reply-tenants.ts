@@ -1,4 +1,4 @@
-import { firstName } from "@/lib/jobs-app/contact-groups";
+import { groupGreeting } from "@/lib/jobs-app/sms";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
 import type { SmsJobContact } from "@/lib/sms-reply-jobs";
@@ -57,11 +57,9 @@ export function toggleSmsTenant(contacts: readonly SmsJobContact[], selected: re
  * One tenant uses a first name. Two use both first names. Three or more say all.
  */
 export function smsReplyGreetingName(contacts: readonly { name: string }[]): string {
-  if (contacts.length >= 3) return "all";
-  const firsts = contacts.map((contact) => firstName(contact.name)).filter(Boolean);
-  if (firsts.length >= 2) return `${firsts[0]} and ${firsts[1]}`;
-  if (firsts.length === 1) return firsts[0]!;
-  return contacts.length > 1 ? "all" : "";
+  const greeting = groupGreeting(contacts.map((contact) => contact.name), contacts.length);
+  if (greeting === "Hi,") return "";
+  return greeting.replace(/^Hi\s+/i, "").replace(/,\s*$/, "");
 }
 
 /** Company only. "Barry Plant - Jane Gao" becomes "Barry Plant". */

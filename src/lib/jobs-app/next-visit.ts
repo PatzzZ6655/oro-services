@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 
 export const leaveNextKey = "oro.jobs.leave.next";
 
@@ -62,7 +63,7 @@ export function nextVisitSms(input: { name: string; brand: string; address: stri
   const body = nextVisitBody(input);
   if (!body) return null;
   const name = firstName(input.name);
-  return `${name ? `Hi ${name},` : "Hi,"} ${body}`;
+  return formatTenantSms(`${name ? `Hi ${name},` : "Hi,"} ${body}`);
 }
 
 export function parseLeaveNext(raw: string | null): LeaveNext | null {
@@ -148,7 +149,7 @@ export function arrivalSms(input: { name: string; brand: string; address: string
   const body = arrivalBody(input);
   if (!body) return null;
   const name = firstName(input.name);
-  return `${name ? `Hi ${name},` : "Hi,"} ${body}`;
+  return formatTenantSms(`${name ? `Hi ${name},` : "Hi,"} ${body}`);
 }
 
 export function parseDepartArrival(raw: string | null): DepartArrival | null {

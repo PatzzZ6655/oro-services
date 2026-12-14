@@ -7,7 +7,7 @@ import { primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/con
 import { fieldsFor, jobSmsBodyLimit, neighbourBooked, neighbourDateChange, neighbourDone, neighbourFollowUp, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro } from "@/lib/jobs-app/group-messages";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 import { smsMessageBody } from "@/lib/sms-link";
-import { smsHref } from "@/lib/jobs-app/sms";
+import { messageBody, smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { ErrorBanner } from "@/components/jobs/field-error";
@@ -58,7 +58,8 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
       setError("No saved contact in this group yet. Tick the override only for a TEST number.");
       return;
     }
-    const body = smsMessageBody(template, jobSmsBodyLimit);
+    const grouped = messageBody(template, people.map((person) => person.name), people.length);
+    const body = smsMessageBody(grouped, jobSmsBodyLimit);
     if (!body) {
       setError("That text is too long.");
       return;

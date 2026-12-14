@@ -206,7 +206,7 @@ test("a chase waits 24 hours inside the day, and the third step is only an email
   assert.equal(chaseDue(dayAgo, "Time Confirming", "Contacting Tenant 1", now), false);
   assert.equal(chaseDue(dayAgo, "Contacting Tenant 1", "Contacting Tenant 1", new Date("2026-12-01T10:00:00.000Z")), false);
   const sms = chase2Sms({ name: "Lumi", brand: "Emoro Building", address: "TEST 1 Test Street" });
-  assert.match(sms, /Hi Lumi, Pat from Emoro Building again/);
+  assert.match(sms, /Hi Lumi,\n\nPat from Emoro Building again/);
   assert.equal(sms.includes(testChasePhone), false);
   const draft = chase3Draft({ name: "Lumi", brand: "Emoro Building", address: "TEST 1 Test Street", subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.com" });
   assert.equal(draft.sends, false);

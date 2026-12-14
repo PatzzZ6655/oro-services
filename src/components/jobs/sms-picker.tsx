@@ -7,7 +7,7 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
-import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
+import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, smsPeople, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
 import { onTheWayChoices, onTheWayGreetingName, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { fillSmsTemplate, smsDraftNeeds, smsTimeChips } from "@/lib/sms-templates";
 import { browserSmsMemory, rememberSelection, tickedFromMemory } from "@/lib/jobs-app/sms-memory";
@@ -68,7 +68,7 @@ export function SmsPicker({
   const recipients = useMemo<SmsContact[]>(() => {
     const listed = contacts.flatMap((contact) => {
       const phone = normalizePhone(contact.phone);
-      if (!phone) return [];
+      if (!phone || smsPeople([{ name: contact.name, phone }]).length === 0) return [];
       return [{ ...contact, phone }];
     });
     const extras = manual
@@ -154,7 +154,7 @@ export function SmsPicker({
   const contactBody = !ticked
     ? ""
     : verbatim
-      ? tenantSms(topSms, recipients, ticked)
+      ? messageBody(tenantSms(topSms, recipients, ticked), selected.map((recipient) => recipient.name), selected.length)
       : sharedSms(topSms, recipients, ticked);
   const body = !ticked
     ? ""

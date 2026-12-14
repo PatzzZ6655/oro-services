@@ -39,12 +39,12 @@ test("the booked tenant text confirms the slot and leaves the contact wording al
   const contact = sharedSms(filled, contacts, contacts.map((row) => row.phone));
   assert.equal(
     contact,
-    `Hi all, Pat from Emoro Building here. We've got a work order from The Barry Plant Eastern Group for ${address}. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!`,
+    [`Hi all,`, ``, `Pat from Emoro Building here. We've got a work order from The Barry Plant Eastern Group for ${address}. When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!`].join("\n"),
   );
   const booked = bookedTenantSms({ names, recipientCount: names.length, brand, address, scheduled });
   assert.equal(
     booked,
-    `Hi all, Pat from Emoro Building here. Just confirming we're booked in for Tuesday 1 December, around 9am for the repair at ${address}. Please make sure we can access the work area at that time. If you need to change it, just let me know as early as you can. Thanks!`,
+    [`Hi all,`, ``, `Pat from Emoro Building here. Just confirming we're booked in for Tuesday 1 December, around 9am for the repair at ${address}. Please make sure we can access the work area at that time. If you need to change it, just let me know as early as you can. Thanks!`].join("\n"),
   );
   assert.equal(booked.includes("When suits you"), false);
   assert.equal(booked.includes("If anything changes"), false);

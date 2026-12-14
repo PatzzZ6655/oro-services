@@ -65,7 +65,7 @@ test("on-the-way sentences keep the approved slash choices", () => {
   assert.equal(materials.includes(" / "), false);
   assert.match(materials, /grabbing materials/);
   assert.match(materials, /in about 30 mins/);
-  assert.equal(fillSmsTemplate(resolveOnTheWay("3", [0]), { ...fields, mins: "1 hour" }), "Hi Test Tenant, Pat from Emoro Building here. On my way to 12 Test Street now, about 1 hour away. See you soon!");
+  assert.equal(fillSmsTemplate(resolveOnTheWay("3", [0]), { ...fields, mins: "1 hour" }), ["Hi Test Tenant,", "", "Pat from Emoro Building here. On my way to 12 Test Street now, about 1 hour away. See you soon!"].join("\n"));
   assert.equal(fillSmsTemplate(resolveOnTheWay("4", [1]), fields).includes("previous job ran over"), true);
 });
 
@@ -125,7 +125,7 @@ test("status mapping follows the approved list and stays quiet when there is no 
   }
   assert.equal(
     fillSmsTemplate(suggestTemplates("Awaiting Approval").length ? "Hi [PM Name], just a reminder that we're waiting on approval for the work at [Address] before we can book it in. Happy to start as soon as you give us the go-ahead. Thanks, Pat – [Brand]" : "", fields),
-    "Hi Test PM, just a reminder that we're waiting on approval for the work at 12 Test Street before we can book it in. Happy to start as soon as you give us the go-ahead. Thanks, Pat – Emoro Building",
+    ["Hi Test PM,", "", "Just a reminder that we're waiting on approval for the work at 12 Test Street before we can book it in. Happy to start as soon as you give us the go-ahead. Thanks, Pat – Emoro Building"].join("\n"),
   );
 });
 
