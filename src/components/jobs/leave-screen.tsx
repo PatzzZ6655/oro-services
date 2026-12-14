@@ -59,7 +59,7 @@ export function LeaveScreen() {
   const loaded = ready && !gone ? loadVisit() : null;
   const visit = leaveVisitForRequest(fetched ?? loaded, requestedJob);
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
-  const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business; status: string } | null>(null);
+  const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business; status: string; departedAt: string; visitDepartedAt: string; departSkippedAt: string } | null>(null);
   const [tenants, setTenants] = useState<Contact[]>([]);
   const [reviewLink, setReviewLink] = useState("");
   const [profileMiss, setProfileMiss] = useState(false);
@@ -207,7 +207,7 @@ export function LeaveScreen() {
     const business = visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
     if (!jobId || !isBusiness(business)) return;
     let cancel = false;
-    postJobs<{ job: { address?: string; title?: string; customer?: string; status?: string; business: Business; contacts?: { name?: string; role?: string; phone?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
+    postJobs<{ job: { address?: string; title?: string; customer?: string; status?: string; business: Business; departedAt?: string; visitDepartedAt?: string; departSkippedAt?: string; contacts?: { name?: string; role?: string; phone?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
       .then((body) => {
         if (cancel) return;
         const listed = body.job.contacts ?? [];
@@ -216,7 +216,15 @@ export function LeaveScreen() {
           if (contact.role !== "tenant" || !contact.phone) return [];
           return [{ name: contact.name || "", phone: contact.phone, sms: "" }];
         }));
-        setProfile({ address: body.job.address || body.job.title || "", tenant, business: body.job.business, status: body.job.status ?? "" });
+        setProfile({
+          address: body.job.address || body.job.title || "",
+          tenant,
+          business: body.job.business,
+          status: body.job.status ?? "",
+          departedAt: body.job.departedAt ?? "",
+          visitDepartedAt: body.job.visitDepartedAt ?? "",
+          departSkippedAt: body.job.departSkippedAt ?? "",
+        });
         setProfileMiss(false);
       })
       .catch(() => { if (!cancel) setProfileMiss(true); });
@@ -485,7 +493,7 @@ export function LeaveScreen() {
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
         {requestedJob || blocked ? jobHeader : null}
         {!blocked && requestedJob && !profile && !profileMiss ? <Spinner label="Opening" /> : null}
-        {!blocked && requestedJob && (profileMiss || (profile && !leaveDepartCatchHidden(profile.status))) ? (
+        {!blocked && requestedJob && (profileMiss || (profile && !leaveDepartCatchHidden(profile))) ? (
           <>
             <button type="button" disabled={catchBusy} onClick={() => void catchSkipToSms()} className="min-h-11 rounded-full bg-black px-4 text-left text-base font-semibold text-white disabled:opacity-40">{leaveSkipSmsLabel}</button>
             <ActionHint id="leaveSkipSms" />

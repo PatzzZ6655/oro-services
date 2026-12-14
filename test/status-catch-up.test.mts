@@ -54,5 +54,6 @@ test("a skipped step keeps its label and a skipped booking is not a visit", () =
   assert.equal(card.items.find((item) => item.id === "book")?.state, "skipped");
   assert.equal(card.items.find((item) => item.id === "quote")?.state, "skipped");
   assert.equal(card.items.find((item) => item.id === "book")?.when, "");
-  assert.equal(card.items.some((item) => item.id === "depart"), false);
+  assert.equal(card.items.find((item) => item.id === "depart")?.state, "next");
+  assert.equal(card.items.find((item) => item.id === "leave")?.state, "later");
 });

@@ -1,5 +1,4 @@
 import { departStepLine } from "@/lib/job-action-hints";
-import { mapStatus } from "@/lib/job-status/map";
 import { leaveBrand, leaveSms } from "@/lib/platform/leave/plan";
 import { suggestTemplates } from "@/lib/sms-templates";
 import { visitDepartedToday } from "@/lib/jobs-app/visit";
@@ -68,7 +67,7 @@ export function smsJobDepartPrompt(input: {
   return {
     step,
     view,
-    showStatus: inProgress,
+    showStatus: true,
     showSkip: view === "depart" && inProgress && step.depart === "none",
   };
 }
@@ -97,8 +96,7 @@ export function statusSmsDefault(status: string): { id: string; variant: string 
   return suggestTemplates(status)[0] ?? null;
 }
 
-/** Finished and completed jobs do not ask to record a departure. */
-export function leaveDepartCatchHidden(status: string): boolean {
-  const main = mapStatus(status)?.main;
-  return main === "finished" || main === "complete";
+/** Hide the departure catch-up only after Depart was recorded or skipped. A later status does not hide it. */
+export function leaveDepartCatchHidden(input: { departedAt?: string; visitDepartedAt?: string; departSkippedAt?: string }): boolean {
+  return Boolean((input.departedAt ?? "").trim() || (input.visitDepartedAt ?? "").trim() || (input.departSkippedAt ?? "").trim());
 }

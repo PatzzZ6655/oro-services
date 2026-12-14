@@ -647,6 +647,8 @@ function stepFacts(job: JobRecord, extra: {
     smsSkippedAt: job.smsSkippedAt,
     bookSkippedAt: job.bookSkippedAt,
     quoteSkippedAt: job.quoteSkippedAt,
+    departSkippedAt: job.departSkippedAt,
+    photoSkippedAt: job.photoSkippedAt,
     chaseStep: job.chaseStep,
   };
 }

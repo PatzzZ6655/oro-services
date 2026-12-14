@@ -1022,7 +1022,7 @@ export function SmsReplyForm({
             </div>
           </div>
         ) : null}
-        {selectedJob && smsJobInProgress(selectedJob.status) && dayStep ? (
+        {selectedJob && dayStep ? (
           <p className="mt-2 text-sm text-neutral-500">{departStepLine(dayStep)}</p>
         ) : null}
         {leaveStage && selectedJob ? (

@@ -1,5 +1,6 @@
 import { skippedStepLabel } from "@/lib/intro-chip";
 import { todoDepartLabel, todoLeaveLabel } from "@/lib/job-action-hints";
+import { mapStatus } from "@/lib/job-status/map";
 import { stageLine } from "@/lib/job-status/stage";
 import { visitDepartedToday } from "@/lib/jobs-app/visit";
 
@@ -142,16 +143,19 @@ function quoteDone(facts: JobStepFacts): boolean {
   return facts.quoteState === "accepted";
 }
 
-/** A hand-set In Progress status is not a departure. The visit Departed At is. */
+/** A recorded departure is a Departed At time. A later status does not count. */
 function departed(facts: JobStepFacts): boolean {
-  if (text(facts.visitDepartedAt)) return true;
-  return left(facts);
+  return Boolean(text(facts.visitDepartedAt) || text(facts.departedAt));
 }
 
+/** A recorded leave is Completed At. Mark as Job Finish by itself is not a leave. */
 function left(facts: JobStepFacts): boolean {
-  if (text(facts.completedAt)) return true;
-  const status = text(facts.status);
-  return /^(complete|mark as job finish)$/i.test(status) || /^aftercare/i.test(status);
+  return Boolean(text(facts.completedAt));
+}
+
+function workUnderway(facts: JobStepFacts): boolean {
+  const main = mapStatus(text(facts.status))?.main;
+  return main === "in_progress" || main === "finished" || main === "invoicing" || main === "complete";
 }
 
 function invoiceDone(facts: JobStepFacts): boolean {
@@ -238,7 +242,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
   if (facts.neighbourInvolved) {
     steps.push({ id: "neighbour", label: "Neighbour", done: false, when: "", href: links.notion, button: "", optional: true });
   }
-  if (booked(facts) || departed(facts) || left(facts)) {
+  if (booked(facts) || departed(facts) || left(facts) || workUnderway(facts)) {
     const departSkip = Boolean(text(facts.departSkippedAt));
     steps.push({
       id: "depart",
@@ -411,14 +415,17 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
   return rows.sort((left, right) => createdMs(right.createdAt, at) - createdMs(left.createdAt, at));
 }
 
-/** Done and skipped steps for the desktop details panel. */
+/** Checklist lines for the desktop details panel. A tick is a recorded step. A skip keeps its skip label. */
 export function deskStepLines(facts: JobStepFacts): string[] {
   const view = jobNextView(facts, jobStepLinks({ jobId: "job", business: "emoro" }));
   return view.items.flatMap((item) => {
     if (item.state === "skipped") return [skippedStepLabel(item.id)];
-    if (item.state !== "done") return [];
-    const when = item.when ? ` · ${item.when.slice(0, 16)}` : "";
-    return [`✓ ${item.label}${when}`];
+    if (item.state === "done") {
+      const when = item.when ? ` · ${item.when.slice(0, 16)}` : "";
+      return [`✓ ${item.label}${when}`];
+    }
+    if (item.id === "keys" || item.id === "neighbour") return [];
+    return [item.label];
   });
 }
 

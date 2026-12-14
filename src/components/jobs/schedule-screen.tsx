@@ -34,6 +34,8 @@ type LoadedJob = ScheduleJob & {
   introSkippedAt?: string;
   smsSkippedAt?: string;
   bookSkippedAt?: string;
+  departSkippedAt?: string;
+  photoSkippedAt?: string;
   chaseStep?: number;
   completedAt?: string;
   completionEmailed?: boolean;
@@ -142,6 +144,8 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             introSkippedAt: picked.introSkippedAt,
             smsSkippedAt: picked.smsSkippedAt,
             bookSkippedAt: picked.bookSkippedAt,
+            departSkippedAt: picked.departSkippedAt,
+            photoSkippedAt: picked.photoSkippedAt,
             chaseStep: picked.chaseStep,
             quoteState: /quot|variation/i.test(picked.status) ? "none" : "",
           }, jobStepLinks({
