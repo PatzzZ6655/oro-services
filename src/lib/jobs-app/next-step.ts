@@ -115,11 +115,11 @@ function introDone(facts: JobStepFacts): boolean {
   return introSkippedOnly(facts) || introWasSent(facts);
 }
 
+/** A booking is a time, or a Scheduled status. Departing or finishing does not invent one. */
 function booked(facts: JobStepFacts): boolean {
   if (text(facts.scheduled)) return true;
   const status = text(facts.status);
-  if (status === "Scheduled" || status.endsWith("(Scheduled)")) return true;
-  return left(facts) || Boolean(text(facts.visitDepartedAt));
+  return status === "Scheduled" || status.endsWith("(Scheduled)");
 }
 
 function smsSent(facts: JobStepFacts): boolean {

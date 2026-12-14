@@ -52,54 +52,76 @@ export async function loadOpenDepartures(jobId = ""): Promise<OpenDeparture[]> {
   }
 }
 
-/** A skipped departure uses the same status move as Depart and can be finished by Leave. Nothing is sent. */
-export async function recordSkippedDeparture(input: { jobId: string; business?: string; title?: string; address?: string; status?: string; now?: Date }): Promise<{ ok: true; visit: OpenDeparture; status: string; sends: false } | { ok: false; message: string }> {
-  const now = input.now ?? new Date();
-  const departedAt = melbourneDepartStamp(now);
-  const status = statusAfterSkippedDepart(input.status ?? "");
-  const business: Business = input.business === "emporo" ? "emporo" : "emoro";
-  const title = (input.title || input.address || "Job").slice(0, 200);
-  const address = (input.address ?? "").slice(0, 300);
+const skipFail = { ok: false as const, message: "The departure was not skipped. Nothing was sent." };
+
+/** Stores the skip. Later folder and Notion writes must not turn a stored skip into an error. */
+export async function writeSkippedDeparture(
+  query: Query,
+  input: { jobId: string; business: Business; title: string; address: string; status: string; departedAt: string },
+  followUp?: () => Promise<unknown>,
+): Promise<{ ok: true; visit: OpenDeparture; status: string; sends: false } | { ok: false; message: string }> {
+  const note = JSON.stringify({ skipped: true, business: input.business, jobTitle: input.title, address: input.address });
   try {
-    const query = await copyQuery();
-    if (!query) return { ok: false, message: "The departure was not skipped. Nothing was sent." };
-    const note = JSON.stringify({ skipped: true, business, jobTitle: title, address });
     await query(
       `INSERT INTO platform.departures (job_id, visit_number, departed_at, notion_visit_id, result_text)
        VALUES ($1, 1, $2, '', $3)
        ON CONFLICT (job_id) DO UPDATE
          SET departed_at = EXCLUDED.departed_at, result_text = EXCLUDED.result_text
          WHERE platform.departures.notion_visit_id = ''`,
-      [input.jobId, departedAt, note],
+      [input.jobId, input.departedAt, note],
     );
-    await query(
-      `UPDATE platform.jobs
-       SET departed_at = $2, status = CASE WHEN $3 = '' THEN status ELSE $3 END, depart_skipped_at = COALESCE(depart_skipped_at, $2::timestamptz)
-       WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
-      [input.jobId, departedAt, status],
-    );
-    const day = departedAt.slice(0, 10);
-    const time = departedAt.slice(11, 16);
-    await query(
-      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time)
-       VALUES ($1, $2, 1, $3, $4)
-       ON CONFLICT (id) DO NOTHING`,
-      [`skip-${plainJobId(input.jobId)}`, input.jobId, day, time],
-    );
-    const linked = await ensureVisitPhotoFolder({ business, jobId: input.jobId, title }).catch(() => null);
-    if (linked?.visitId) {
-      await query(
-        `UPDATE platform.departures SET notion_visit_id = $2 WHERE job_id = $1 AND notion_visit_id = ''`,
-        [input.jobId, linked.visitId],
-      );
-    }
   } catch {
-    return { ok: false, message: "The departure was not skipped. Nothing was sent." };
+    return skipFail;
   }
+  await query(
+    `UPDATE platform.jobs
+     SET departed_at = $2, status = CASE WHEN $3 = '' THEN status ELSE $3 END, depart_skipped_at = COALESCE(depart_skipped_at, $2::timestamptz)
+     WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
+    [input.jobId, input.departedAt, input.status],
+  ).catch(() => []);
+  const day = input.departedAt.slice(0, 10);
+  const time = input.departedAt.slice(11, 16);
+  await query(
+    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time)
+     VALUES ($1, $2, 1, $3, $4)
+     ON CONFLICT (id) DO NOTHING`,
+    [`skip-${plainJobId(input.jobId)}`, input.jobId, day, time],
+  ).catch(() => []);
+  await followUp?.().catch(() => undefined);
+  return { ok: true, visit: { business: input.business, jobId: input.jobId, title: input.title, address: input.address, departedAt: input.departedAt }, status: input.status, sends: false };
+}
+
+/** Find or create the photo folder and remember the visit id. Safe to call again. */
+export async function attachSkippedPhotoFolder(input: { jobId: string; business: Business; title: string; query?: Query }): Promise<void> {
+  try {
+    const query = input.query ?? await copyQuery();
+    const linked = await ensureVisitPhotoFolder({ business: input.business, jobId: input.jobId, title: input.title }).catch(() => null);
+    if (!query || !linked?.visitId) return;
+    await query(
+      `UPDATE platform.departures SET notion_visit_id = $2 WHERE job_id = $1 AND notion_visit_id = ''`,
+      [input.jobId, linked.visitId],
+    );
+  } catch {
+    // The skip is already stored.
+  }
+}
+
+/** A skipped departure uses the same status move as Depart and can be finished by Leave. Nothing is sent. */
+export async function recordSkippedDeparture(input: { jobId: string; business?: string; title?: string; address?: string; status?: string; now?: Date; linkNow?: boolean }): Promise<{ ok: true; visit: OpenDeparture; status: string; sends: false } | { ok: false; message: string }> {
+  const now = input.now ?? new Date();
+  const departedAt = melbourneDepartStamp(now);
+  const status = statusAfterSkippedDepart(input.status ?? "");
+  const business: Business = input.business === "emporo" ? "emporo" : "emoro";
+  const title = (input.title || input.address || "Job").slice(0, 200);
+  const address = (input.address ?? "").slice(0, 300);
+  const query = await copyQuery();
+  if (!query) return skipFail;
+  const saved = await writeSkippedDeparture(query, { jobId: input.jobId, business, title, address, status, departedAt }, input.linkNow === false ? undefined : () => attachSkippedPhotoFolder({ jobId: input.jobId, business, title, query }));
+  if (!saved.ok) return saved;
   if (status && status !== (input.status ?? "").trim()) {
     await patchJob(input.jobId, { Status: { select: { name: status } }, "Departed At": { date: { start: departedAt } } }).catch(() => false);
   }
-  return { ok: true, visit: { business, jobId: input.jobId, title, address, departedAt }, status, sends: false };
+  return saved;
 }
 
 /** Keep a successful departure readable by Leave. A failure here does not undo the departure. */

@@ -68,10 +68,29 @@ export async function loadJobStepMarks(jobIds: readonly string[]): Promise<Map<s
       const step = row.step === 1 || row.step === 2 || row.step === 3 ? row.step : 0;
       marks.set(row.id, { ...current, chaseStep: step });
     }
+    const skippedDepartures = await opened.query<{ id: string; departed_at: Date | string | null }>(
+      `SELECT replace(job_id, '-', '') AS id, departed_at
+       FROM platform.departures
+       WHERE result_text LIKE '%"skipped":true%'
+         AND replace(job_id, '-', '') = ANY($1::text[])`,
+      [ids],
+    ).catch(() => []);
+    mergeDepartSkips(marks, skippedDepartures);
   } catch {
     return marks;
   }
   return marks;
+}
+
+/** A departure row marked skipped fills a missing depart skip. An existing jobs timestamp stays. */
+export function mergeDepartSkips(marks: Map<string, JobStepMarks>, rows: readonly { id: string; departed_at: Date | string | null }[]): void {
+  for (const row of rows) {
+    const id = compact(row.id);
+    if (!id) continue;
+    const current = marks.get(id) ?? emptyMarks();
+    if (current.departSkippedAt) continue;
+    marks.set(id, { ...current, departSkippedAt: stamp(row.departed_at) });
+  }
 }
 
 function stamp(value: Date | string | null): string {

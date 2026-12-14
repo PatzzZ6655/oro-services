@@ -64,6 +64,8 @@ export type LeaveResult = {
   summary: string;
   reviewLinkConfigured: boolean;
   pmEmailedTo: string;
+  /** Set when this app queued or sent the tenant completion email. */
+  completionLine?: string;
   voucherCode: string;
   voucherExpiry: string;
   leftAt: string;

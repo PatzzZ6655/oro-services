@@ -1,6 +1,6 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
-import { loadOpenDepartures, pickOpenDeparture, recordSkippedDeparture } from "@/lib/jobs-app/open-departure";
+import { attachSkippedPhotoFolder, loadOpenDepartures, pickOpenDeparture, recordSkippedDeparture } from "@/lib/jobs-app/open-departure";
 import { recordFlowSkip, recordStepSkip } from "@/lib/platform/jobs/step-marks";
 import { isBusiness } from "@/lib/jobs-app/types";
 
@@ -33,7 +33,12 @@ export async function POST(request: Request) {
       title: typeof body.title === "string" ? body.title : "",
       address: typeof body.address === "string" ? body.address : "",
       status: typeof body.status === "string" ? body.status : "",
+      linkNow: false,
     });
+    if (saved.ok) {
+      const title = saved.visit.title;
+      after(() => attachSkippedPhotoFolder({ jobId, business, title }).catch(() => undefined));
+    }
     return jobsJson(saved, saved.ok ? 200 : 502);
   }
   if (body?.action === "skip-photo") {

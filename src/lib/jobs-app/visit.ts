@@ -79,17 +79,28 @@ export function visitDepartedLabel(departedAt: string): string {
 
 export type LeaveVisitState = "none" | "mismatch" | "stale" | "checklist";
 
-/** Which Leave screen to show. A query job that is not the stored visit never falls through to the checklist. */
+/** A named job ignores a stored visit for a different job. An unnamed Leave page keeps that visit. */
+export function leaveVisitForRequest<T extends { jobId: string }>(visit: T | null, requestedJob: string): T | null {
+  if (!visit) return null;
+  const requested = plainJobId(requestedJob);
+  if (requested && plainJobId(visit.jobId) !== requested) return null;
+  return visit;
+}
+
+/**
+ * Which Leave screen to show.
+ * A named job uses that job only. Another stored visit does not block it.
+ * An unnamed page keeps the stored visit, including the stale continue-or-switch choice.
+ */
 export function leaveVisitState(input: {
   visit: { jobId: string; departedAt: string } | null;
   requestedJob: string;
   continuedStale: boolean;
   now?: Date;
 }): LeaveVisitState {
-  if (!input.visit) return "none";
-  const requested = plainJobId(input.requestedJob);
-  if (requested && plainJobId(input.visit.jobId) !== requested) return "mismatch";
-  if (!input.continuedStale && !visitDepartedToday(input.visit.departedAt, input.now ?? new Date())) return "stale";
+  const visit = leaveVisitForRequest(input.visit, input.requestedJob);
+  if (!visit) return "none";
+  if (!input.continuedStale && !visitDepartedToday(visit.departedAt, input.now ?? new Date())) return "stale";
   return "checklist";
 }
 
