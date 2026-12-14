@@ -4,7 +4,7 @@ import { publicOrigin } from "@/lib/jobs-app/origin";
 import { allowSmsReply, extractSmsAddress, parseSmsImage } from "@/lib/sms-reply";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { attachSkippedPhotoFolder, loadJobDayStep, recordSkippedDeparture } from "@/lib/jobs-app/open-departure";
-import { findSmsPhones, listSmsJobs, matchActiveSmsJobs, matchJobsByPhone, readSmsJobPage, saveTenantPhone, smsJobContacts, withLinkedDepartJob } from "@/lib/sms-reply-jobs";
+import { findDepartJob, findSmsPhones, listSmsJobs, matchActiveSmsJobs, matchJobsByPhone, readSmsJobPage, saveTenantPhone, smsJobContacts, withLinkedDepartJob } from "@/lib/sms-reply-jobs";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 
 export const maxDuration = 30;
@@ -108,9 +108,10 @@ export async function POST(request: Request): Promise<Response> {
   if (!contacts.body.ok) return json({ ok: false, message: contacts.body.message }, contacts.status);
   const loaded = contacts.body;
   const listed = await listSmsJobs(undefined, true, true);
-  const job = listed.body.ok ? listed.body.jobs.find((item) => item.business === row.business && item.jobId === loaded.jobId) : undefined;
+  const job = listed.body.ok ? findDepartJob(listed.body.jobs, loaded.jobId, loaded.business) : null;
   const details = await loadIntroDetails(loaded.jobId);
-  const dayStep = await loadJobDayStep(loaded.jobId, job?.departedAt ?? "");
+  const hinted = typeof row.departedAt === "string" ? row.departedAt.slice(0, 80) : "";
+  const dayStep = await loadJobDayStep(loaded.jobId, job?.departedAt || hinted);
   return json({
     ok: true,
     business: loaded.business,
