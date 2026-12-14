@@ -218,6 +218,13 @@ export const todoLeaveLabel = "Leave · 完工";
 export const todoDepartLabel = "记出发 / 完工";
 export const calendarBadgeLabel = "开启角标日期";
 
+/** Short line under the SMS job: what is already recorded today. */
+export function departStepLine(step: { depart: "none" | "recorded" | "skipped"; departTime: string; leave: "none" | "recorded" }): string {
+  const depart = step.depart === "skipped" ? "出发：已跳过" : step.depart === "recorded" ? `出发：已记${step.departTime ? ` ${step.departTime}` : ""}` : "出发：未记";
+  const leave = step.leave === "recorded" ? "完工：已记" : "完工：未记";
+  return `${depart} · ${leave}`;
+}
+
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";
 export const copyJobLabel = "用这单建新工单";

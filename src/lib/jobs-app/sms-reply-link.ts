@@ -1,3 +1,4 @@
+import { departStepLine } from "@/lib/job-action-hints";
 import { mapStatus } from "@/lib/job-status/map";
 import { leaveBrand, leaveSms } from "@/lib/platform/leave/plan";
 import { suggestTemplates } from "@/lib/sms-templates";
@@ -43,12 +44,7 @@ export function dayStepFromFacts(input: { now?: Date; notionDepartedAt?: string;
   };
 }
 
-/** Short line under the job. */
-export function departStepLine(step: DayStep): string {
-  const depart = step.depart === "skipped" ? "出发：已跳过" : step.depart === "recorded" ? `出发：已记${step.departTime ? ` ${step.departTime}` : ""}` : "出发：未记";
-  const leave = step.leave === "recorded" ? "完工：已记" : "完工：未记";
-  return `${depart} · ${leave}`;
-}
+export { departStepLine };
 
 export function smsJobInProgress(status: string): boolean {
   return /^In Progress\b/.test(status.trim());
