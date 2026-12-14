@@ -32,18 +32,23 @@ test("Leave opens SMS reply on the current job", () => {
   assert.equal(statusSmsDefault("Mark as Job Finish"), null);
 });
 
-test("a finished job does not ask to record a departure", () => {
-  assert.equal(leaveDepartCatchHidden("Mark as Job Finish"), true);
-  assert.equal(leaveDepartCatchHidden("Complete"), true);
-  assert.equal(leaveDepartCatchHidden("Aftercare"), true);
-  assert.equal(leaveDepartCatchHidden("In Progress"), false);
-  assert.equal(leaveDepartCatchHidden("New Work Order"), false);
+test("a finished job still asks to record a departure until one is stored", () => {
+  assert.equal(leaveDepartCatchHidden({}), false);
+  assert.equal(leaveDepartCatchHidden({ departedAt: "2026-12-10T06:00:00.000Z" }), true);
+  assert.equal(leaveDepartCatchHidden({ visitDepartedAt: "2026-12-10T06:00:00.000Z" }), true);
+  assert.equal(leaveDepartCatchHidden({ departSkippedAt: "2026-12-10T06:00:00.000Z" }), true);
+  const finished = smsJobDepartPrompt({ status: "Mark as Job Finish", notionDepartedAt: "" });
+  assert.equal(finished.showStatus, true);
+  assert.equal(finished.step.depart, "none");
+  assert.equal(finished.step.leave, "none");
+  assert.equal(departStepLine(finished.step), "出发：未记 · 完工：未记");
   const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
   const form = readFileSync(new URL("../src/components/internal/sms-reply-form.tsx", import.meta.url), "utf8");
   assert.match(leave, /leaveSmsReplyHref\(requestedJob, headerBusiness, "leave"\)/);
   assert.match(leave, /leaveSkipSmsLabel/);
   assert.match(leave, /action: "skip-depart"/);
-  assert.match(leave, /leaveDepartCatchHidden\(profile\.status\)/);
+  assert.match(leave, /leaveDepartCatchHidden\(profile\)/);
+  assert.equal(leave.includes("leaveDepartCatchHidden(profile.status)"), false);
   assert.equal(leave.includes('href="/internal/sms-reply"'), false);
   assert.match(form, /pickLinkedSmsJob\(jobs, initialJobId, initialBusiness\)/);
   assert.match(form, /chooseJob\(found, "", true, initialLeaveStage\)/);
@@ -51,6 +56,8 @@ test("a finished job does not ask to record a departure", () => {
   assert.match(form, /smsJobDepartPrompt\(\{ status: job\.status, notionDepartedAt: job\.departedAt, fromLeaveLink \}\)/);
   const picker = form.slice(form.indexOf('aria-haspopup="listbox"'), form.indexOf('role="listbox"'));
   assert.equal(picker.includes("departStepLine"), false);
+  assert.match(form, /selectedJob && dayStep/);
+  assert.equal(/smsJobInProgress\(selectedJob\.status\) && dayStep/.test(form), false);
   assert.match(form, /departStepLine\(dayStep\)/);
   const route = readFileSync(new URL("../src/app/internal/api/sms-reply/jobs/route.ts", import.meta.url), "utf8");
   assert.match(route, /findDepartJob\(listed\.body\.jobs, loaded\.jobId, loaded\.business\)/);
