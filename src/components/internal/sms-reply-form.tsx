@@ -8,7 +8,7 @@ import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { smsBackDepartLabel, smsSkipLeaveLabel } from "@/lib/job-action-hints";
-import { dayStepFromFacts, departStepLine, leaveStageMessages, pickLinkedSmsJob, smsJobInProgress, statusSmsDefault, type DayStep } from "@/lib/jobs-app/sms-reply-link";
+import { departStepLine, leaveStageMessages, pickLinkedSmsJob, smsJobDepartPrompt, smsJobInProgress, statusSmsDefault, type DayStep } from "@/lib/jobs-app/sms-reply-link";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
@@ -336,7 +336,7 @@ export function SmsReplyForm({
   useEffect(() => {
     if (!initialJobId || !jobs || jobKeyRef.current) return;
     const found = pickLinkedSmsJob(jobs, initialJobId, initialBusiness);
-    if (found) void chooseJob(found, "", true);
+    if (found) void chooseJob(found, "", true, initialLeaveStage);
   }, [jobs, initialJobId, initialBusiness]);
 
   async function recordDeparture(job: { business: SmsReplyBrand | ""; jobId: string; title: string; address: string }, kind?: "repair" | "quote") {
@@ -419,6 +419,8 @@ export function SmsReplyForm({
     setSaveConfirm(false);
     setMatchNote("");
     setJobOpen(false);
+    setDayStep(null);
+    setLeaveStage(false);
   }
 
   async function chaseAction(job: SmsOpenJob, action: "next" | "reply" | "agreed") {
@@ -481,7 +483,7 @@ export function SmsReplyForm({
     }
   }
 
-  async function chooseJob(job: SmsOpenJob, fromShot = "", applyDefault = false) {
+  async function chooseJob(job: SmsOpenJob, fromShot = "", applyDefault = false, fromLeaveLink = false) {
     const key = `${job.business}:${job.jobId}`;
     jobKeyRef.current = key;
     setJobKey(key);
@@ -521,7 +523,11 @@ export function SmsReplyForm({
       fields.current.address = job.address;
       fields.current.brand = job.business;
     }
-    if (applyDefault && !initialLeaveStage && !draftEdited && !fields.current.templateId) {
+    const localStep = smsJobDepartPrompt({ status: job.status, notionDepartedAt: job.departedAt, fromLeaveLink });
+    setDayStep(localStep.step);
+    if (localStep.view === "leave" && !draftEdited) showLeaveText(job, "");
+    else setLeaveStage(false);
+    if (applyDefault && localStep.view !== "leave" && !draftEdited && !fields.current.templateId) {
       const suggestion = statusSmsDefault(job.status);
       if (suggestion) chooseTemplate(suggestion.id, suggestion.variant);
     }
@@ -532,7 +538,7 @@ export function SmsReplyForm({
       const response = await fetch("/internal/api/sms-reply/jobs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ business: job.business, jobId: job.jobId }),
+        body: JSON.stringify({ business: job.business, jobId: job.jobId, departedAt: job.departedAt ?? "" }),
       });
       const payload = (await response.json().catch(() => null)) as {
         ok?: boolean;
@@ -544,11 +550,13 @@ export function SmsReplyForm({
         visits?: string;
         dayStep?: DayStep;
       } | null;
+      if (jobKeyRef.current !== key) return;
       if (!response.ok || !payload?.ok || !Array.isArray(payload.contacts)) {
         setJobsNote(payload?.message || "The tenant number could not be read. Type it below.");
-        const step = payload?.dayStep ?? dayStepFromFacts({ notionDepartedAt: job.departedAt });
-        setDayStep(step);
-        if (initialLeaveStage || (smsJobInProgress(job.status) && step.depart !== "none")) showLeaveText(job, "");
+        const next = smsJobDepartPrompt({ status: job.status, step: payload?.dayStep ?? localStep.step, fromLeaveLink });
+        setDayStep(next.step);
+        if (next.view === "leave" && !draftEdited) showLeaveText(job, "");
+        else if (next.view === "depart") setLeaveStage(false);
         return;
       }
       introRef.current = {
@@ -559,21 +567,10 @@ export function SmsReplyForm({
       };
       const visible = visibleSmsTenants(payload.contacts);
       setContacts(visible);
-      const step = payload.dayStep ?? dayStepFromFacts({ notionDepartedAt: job.departedAt });
-      setDayStep(step);
-      const openLeave = initialLeaveStage || (smsJobInProgress(job.status) && step.depart !== "none");
-      if (openLeave && !draftEdited) {
-        const who = smsReplyGreetingName(visible) || visible[0]?.name || "";
-        const messages = leaveStageMessages({ name: who, business: job.business, address: job.address });
-        const chosen = messages.find((item) => item.id === leaveOutcomeRef.current) ?? messages[0];
-        if (chosen) {
-          leaveOutcomeRef.current = chosen.id;
-          setLeaveOutcome(chosen.id);
-          setDraft(chosen.text);
-          setReady(true);
-        }
-        setLeaveStage(true);
-      }
+      const next = smsJobDepartPrompt({ status: job.status, step: payload.dayStep ?? localStep.step, fromLeaveLink });
+      setDayStep(next.step);
+      if (next.view === "leave" && !draftEdited) showLeaveText(job, smsReplyGreetingName(visible) || visible[0]?.name || "");
+      else if (next.view === "depart") setLeaveStage(false);
       if (fields.current.templateId === "first-visit" && !draftEdited) paintTemplate({});
       const wanted = normalizePhone(fromShot || shotPhoneRef.current);
       const defaults = wanted ? defaultSmsTenants(visible, wanted) : firstBookingTenantPhones(visible);
@@ -603,7 +600,10 @@ export function SmsReplyForm({
       }
       note("Choose the tenant.");
     } catch {
-      setJobsNote("The tenant number could not be read. Type it below.");
+      if (jobKeyRef.current === key) {
+        setDayStep(localStep.step);
+        setJobsNote("The tenant number could not be read. Type it below.");
+      }
     }
   }
 
@@ -896,6 +896,8 @@ export function SmsReplyForm({
     shotPhoneRef.current = "";
     setShotPhone("");
     setDraftEdited(false);
+    setDayStep(null);
+    setLeaveStage(false);
     fields.current = { ...emptyFields };
     clearSmsReplyStorage([
       typeof localStorage === "undefined" ? null : localStorage,
@@ -970,37 +972,6 @@ export function SmsReplyForm({
           }}
           className="mt-1 flex min-h-12 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-left"
         >
-          {selectedJob && smsJobInProgress(selectedJob.status) && dayStep ? (
-          <p className="mt-2 text-sm text-neutral-500">{departStepLine(dayStep)}</p>
-        ) : null}
-        {leaveStage && selectedJob ? (
-          <div className="mt-3 flex flex-col gap-2">
-            <button type="button" onClick={() => setLeaveStage(false)} className="w-fit text-sm font-semibold underline">{smsBackDepartLabel}</button>
-            <div className="flex flex-wrap gap-2">
-              {leaveStageMessages({
-                name: customerName,
-                business: selectedJob.business,
-                address: selectedJob.address,
-              }).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={leaveOutcome === item.id}
-                  onClick={() => {
-                    leaveOutcomeRef.current = item.id;
-                    setLeaveOutcome(item.id);
-                    setDraft(item.text);
-                    setDraftEdited(false);
-                    setReady(true);
-                  }}
-                  className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${leaveOutcome === item.id ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
         {selectedJob ? (
             <>
               <span className={`size-2.5 shrink-0 rounded-full ${selectedJob.business === "emoro" ? "bg-brand-orange" : "bg-brand-blue"}`} aria-hidden />
@@ -1048,6 +1019,37 @@ export function SmsReplyForm({
                 );
               })}
               {jobs && visibleJobs.length === 0 ? <p className="px-2 py-2 text-sm text-slate-600">No matching job.</p> : null}
+            </div>
+          </div>
+        ) : null}
+        {selectedJob && smsJobInProgress(selectedJob.status) && dayStep ? (
+          <p className="mt-2 text-sm text-neutral-500">{departStepLine(dayStep)}</p>
+        ) : null}
+        {leaveStage && selectedJob ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <button type="button" onClick={() => setLeaveStage(false)} className="w-fit text-sm font-semibold underline">{smsBackDepartLabel}</button>
+            <div className="flex flex-wrap gap-2">
+              {leaveStageMessages({
+                name: customerName,
+                business: selectedJob.business,
+                address: selectedJob.address,
+              }).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={leaveOutcome === item.id}
+                  onClick={() => {
+                    leaveOutcomeRef.current = item.id;
+                    setLeaveOutcome(item.id);
+                    setDraft(item.text);
+                    setDraftEdited(false);
+                    setReady(true);
+                  }}
+                  className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${leaveOutcome === item.id ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
         ) : null}

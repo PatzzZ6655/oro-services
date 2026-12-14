@@ -50,6 +50,29 @@ export function smsJobInProgress(status: string): boolean {
   return /^In Progress\b/.test(status.trim());
 }
 
+/**
+ * What to show after a job is chosen.
+ * A Leave link opens the finish texts. Every other choice, including the picker,
+ * Refresh, and a job link with no stage, follows today's departure.
+ */
+export function smsJobDepartPrompt(input: {
+  status: string;
+  notionDepartedAt?: string;
+  step?: DayStep | null;
+  fromLeaveLink?: boolean;
+  now?: Date;
+}): { step: DayStep; view: "depart" | "leave"; showStatus: boolean; showSkip: boolean } {
+  const step = input.step ?? dayStepFromFacts({ now: input.now, notionDepartedAt: input.notionDepartedAt ?? "" });
+  const inProgress = smsJobInProgress(input.status);
+  const view = input.fromLeaveLink || (inProgress && step.depart !== "none") ? "leave" : "depart";
+  return {
+    step,
+    view,
+    showStatus: inProgress,
+    showSkip: view === "depart" && inProgress && step.depart === "none",
+  };
+}
+
 /** The two Leave messages already used when a visit is finished. Complete is first. */
 export function leaveStageMessages(input: { name: string; business: "emoro" | "emporo" | ""; address: string }): { id: "complete" | "return"; label: string; text: string }[] {
   const business = input.business === "emporo" ? "emporo" : "emoro";
