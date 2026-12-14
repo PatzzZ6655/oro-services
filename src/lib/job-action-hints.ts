@@ -207,6 +207,8 @@ export const catchPhotoTitle = "现场照片还没拍";
 export const catchPhotoGoLabel = "去拍照";
 export const catchPhotoSkipLabel = "跳过";
 export const catchEarlyTitle = "前面的步骤还没记";
+export const todoLeaveLabel = "Leave · 完工";
+export const todoDepartLabel = "记出发 / 完工";
 export const calendarBadgeLabel = "开启角标日期";
 
 export const deskBookLabel = "约时间";

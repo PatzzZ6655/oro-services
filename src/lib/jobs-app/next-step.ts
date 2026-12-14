@@ -1,4 +1,5 @@
 import { skippedStepLabel } from "@/lib/intro-chip";
+import { todoDepartLabel, todoLeaveLabel } from "@/lib/job-action-hints";
 import { stageLine } from "@/lib/job-status/stage";
 import { visitDepartedToday } from "@/lib/jobs-app/visit";
 
@@ -370,7 +371,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
         business: job.business,
         address: job.address || job.title || "Job",
         tenant: job.tenant,
-        label: "Leave · 完工",
+        label: todoLeaveLabel,
         href: `/jobs/leave?job=${encodeURIComponent(job.jobId)}&business=${encodeURIComponent(job.business)}`,
         createdAt: text(job.createdAt),
         stage: stageLine(job.status ?? "", { language: job.language, chaseStep: job.chaseStep }),
@@ -383,7 +384,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
         business: job.business,
         address: job.address || job.title || "Job",
         tenant: job.tenant,
-        label: "记出发 / 完工",
+        label: todoDepartLabel,
         href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
         createdAt: text(job.createdAt),
         stage: stageLine(job.status ?? "", { language: job.language, chaseStep: job.chaseStep }),
