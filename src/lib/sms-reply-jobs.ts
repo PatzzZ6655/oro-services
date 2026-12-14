@@ -52,6 +52,7 @@ export type SmsOpenJob = {
   contactParty?: string;
   description?: string;
   createdAt?: string;
+  editedAt?: string;
   introEmailStatus?: string;
   introEmailAt?: string;
   emailThreadId?: string;
@@ -428,7 +429,7 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
   const jobs: SmsOpenJob[] = [];
   for (const item of results) {
     if (!item || typeof item !== "object") continue;
-    const page = item as { id?: unknown; created_time?: unknown; properties?: unknown };
+    const page = item as { id?: unknown; created_time?: unknown; last_edited_time?: unknown; properties?: unknown };
     const jobId = cleanJobId(typeof page.id === "string" ? page.id : "");
     if (!jobId || !page.properties || typeof page.properties !== "object") continue;
     const row = page.properties as Record<string, unknown>;
@@ -455,6 +456,7 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       contactParty: contactPartyText(row["Contact Party"]),
       description: richBlock(row["Job Description"]),
       createdAt: typeof page.created_time === "string" ? page.created_time : "",
+      editedAt: typeof page.last_edited_time === "string" ? page.last_edited_time : "",
       introEmailStatus: selectText(row["Intro Email status"]),
       introEmailAt: dateText(row["Intro Email at"]),
       emailThreadId: richBlock(row["Email Thread ID"]),

@@ -225,6 +225,10 @@ export function departStepLine(step: { depart: "none" | "recorded" | "skipped"; 
   return `${depart} · ${leave}`;
 }
 
+export const deskSortStatusLabel = "按状态";
+export const deskSortEditedLabel = "最近更新";
+export const deskSortScheduledLabel = "预约时间";
+export const deskSortHint = "同一状态里保持现在的顺序。没填预约的排在最后。";
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";
 export const copyJobLabel = "用这单建新工单";
