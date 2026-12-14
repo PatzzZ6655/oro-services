@@ -6,6 +6,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { runNativeLeave, type LeaveFacts } from "@/lib/platform/leave/run";
 import {
   createLeavePhotoFolder,
+  ensureLeavePhotoFolder,
   leavePhotoFileName,
   leavePhotoFolderId,
   leavePhotoFolderName,
@@ -165,4 +166,45 @@ test("a TEST leave stores the photo links and notes Notion without sending", asy
   }
   assert.deepEqual(comments, [leavePhotoNote(2, ["https://drive.google.com/file/d/file-1/view"])]);
   assert.equal(patches.some((row) => JSON.stringify(row).includes("made-1")), true);
+});
+
+test("skip, on-site photos, then leave create one Make folder and set the Photos link", async () => {
+  let creates = 0;
+  let folder = "";
+  const name = leavePhotoFolderName(jobId, title);
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "PATCH") return new Response("{}", { status: 200 });
+    if (url.includes("/permissions")) return new Response("{}", { status: 200 });
+    if (method === "POST") {
+      creates += 1;
+      folder = "made-once";
+      return new Response(JSON.stringify({ id: folder, parents: [leavePhotoRoot.emoro] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ files: folder ? [{ id: folder, name }] : [] }), { status: 200 });
+  };
+  const skip = await ensureLeavePhotoFolder({ token: "access", business: "emoro", jobId, title, fetchImpl });
+  const photos = await ensureLeavePhotoFolder({ token: "access", business: "emoro", jobId, title, fetchImpl });
+  const leave = await ensureLeavePhotoFolder({ token: "access", business: "emoro", jobId, title, fetchImpl });
+  assert.equal(creates, 1);
+  assert.equal(skip.created, true);
+  assert.equal(photos.created, false);
+  assert.equal(leave.created, false);
+  assert.equal(skip.folderId, "made-once");
+  assert.equal(photos.folderUrl, skip.folderUrl);
+  assert.equal(leave.folderUrl, skip.folderUrl);
+  assert.equal(skip.folderUrl, "https://drive.google.com/drive/folders/made-once");
+  const departRoute = readFileSync(new URL("../src/app/jobs/api/depart/route.ts", import.meta.url), "utf8");
+  const depart = readFileSync(new URL("../src/lib/platform/depart/run.ts", import.meta.url), "utf8");
+  const skipSource = readFileSync(new URL("../src/lib/jobs-app/open-departure.ts", import.meta.url), "utf8");
+  const upload = readFileSync(new URL("../src/app/jobs/api/photos/upload/route.ts", import.meta.url), "utf8");
+  const leaveRun = readFileSync(new URL("../src/lib/platform/leave/run.ts", import.meta.url), "utf8");
+  assert.match(departRoute, /ensureVisitPhotoFolder/);
+  assert.match(depart, /ensureLeavePhotoFolder/);
+  assert.match(depart, /ensureVisitPhotoFolder/);
+  assert.match(skipSource, /ensureVisitPhotoFolder/);
+  assert.match(upload, /ensureVisitPhotoFolder/);
+  assert.match(leaveRun, /ensureVisitPhotoFolder/);
+  assert.match(leaveRun, /openVisit: \{ id: linked\.visitId/);
 });

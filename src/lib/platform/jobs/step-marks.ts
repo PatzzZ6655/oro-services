@@ -14,17 +14,19 @@ export type JobStepMarks = {
   smsSkippedAt: string;
   bookSkippedAt: string;
   quoteSkippedAt: string;
+  departSkippedAt: string;
+  photoSkippedAt: string;
   chaseStep: number;
 };
 
-const emptyMarks = (): JobStepMarks => ({ introSkippedAt: "", smsSkippedAt: "", bookSkippedAt: "", quoteSkippedAt: "", chaseStep: 0 });
+const emptyMarks = (): JobStepMarks => ({ introSkippedAt: "", smsSkippedAt: "", bookSkippedAt: "", quoteSkippedAt: "", departSkippedAt: "", photoSkippedAt: "", chaseStep: 0 });
 
 function compact(id: string): string {
   return id.replace(/-/g, "");
 }
 
 async function ensure(query: Query): Promise<void> {
-  for (const file of ["039_step_skips.sql", "040_quote_skip.sql"]) {
+  for (const file of ["039_step_skips.sql", "040_quote_skip.sql", "041_flow_skips.sql"]) {
     const source = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
     for (const statement of sqlStatements(source)) {
       if (statement.trim()) await query(statement);
@@ -40,8 +42,8 @@ export async function loadJobStepMarks(jobIds: readonly string[]): Promise<Map<s
     const opened = await openBillingQuery();
     if (!opened || opened.branch !== testBranchId) return marks;
     await ensure(opened.query);
-    const skips = await opened.query<{ id: string; intro_skipped_at: Date | string | null; sms_skipped_at: Date | string | null; book_skipped_at: Date | string | null; quote_skipped_at: Date | string | null }>(
-      `SELECT replace(notion_id, '-', '') AS id, intro_skipped_at, sms_skipped_at, book_skipped_at, quote_skipped_at
+    const skips = await opened.query<{ id: string; intro_skipped_at: Date | string | null; sms_skipped_at: Date | string | null; book_skipped_at: Date | string | null; quote_skipped_at: Date | string | null; depart_skipped_at: Date | string | null; photo_skipped_at: Date | string | null }>(
+      `SELECT replace(notion_id, '-', '') AS id, intro_skipped_at, sms_skipped_at, book_skipped_at, quote_skipped_at, depart_skipped_at, photo_skipped_at
        FROM platform.jobs WHERE replace(notion_id, '-', '') = ANY($1::text[])`,
       [ids],
     );
@@ -56,6 +58,8 @@ export async function loadJobStepMarks(jobIds: readonly string[]): Promise<Map<s
         smsSkippedAt: stamp(row.sms_skipped_at),
         bookSkippedAt: stamp(row.book_skipped_at),
         quoteSkippedAt: stamp(row.quote_skipped_at),
+        departSkippedAt: stamp(row.depart_skipped_at),
+        photoSkippedAt: stamp(row.photo_skipped_at),
         chaseStep: 0,
       });
     }
@@ -95,12 +99,19 @@ export async function recordStepSkip(input: { business: Business; jobId: string;
   return { ok: true, at: plan.at, status: plan.status, sends: false };
 }
 
-async function saveSkip(jobId: string, step: SkippableStep, at: string): Promise<boolean> {
+export async function recordFlowSkip(input: { jobId: string; step: "depart" | "photo"; now?: string }): Promise<{ ok: true; at: string; sends: false } | { ok: false; message: string }> {
+  const at = input.now ?? new Date().toISOString();
+  const saved = await saveSkip(input.jobId, input.step, at);
+  if (!saved) return { ok: false, message: "The step was not skipped. Nothing was sent." };
+  return { ok: true, at, sends: false };
+}
+
+async function saveSkip(jobId: string, step: SkippableStep | "depart" | "photo", at: string): Promise<boolean> {
   try {
     const opened = await openBillingQuery();
     if (!opened || opened.branch !== testBranchId) return false;
     await ensure(opened.query);
-    const column = step === "intro" ? "intro_skipped_at" : step === "sms" ? "sms_skipped_at" : step === "quote" ? "quote_skipped_at" : "book_skipped_at";
+    const column = step === "intro" ? "intro_skipped_at" : step === "sms" ? "sms_skipped_at" : step === "quote" ? "quote_skipped_at" : step === "depart" ? "depart_skipped_at" : step === "photo" ? "photo_skipped_at" : "book_skipped_at";
     await opened.query(
       `UPDATE platform.jobs SET ${column} = COALESCE(${column}, $2::timestamptz) WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
       [jobId, at],

@@ -1,4 +1,7 @@
+import { skippedStepLabel } from "@/lib/intro-chip";
+import { todoDepartLabel, todoLeaveLabel } from "@/lib/job-action-hints";
 import { stageLine } from "@/lib/job-status/stage";
+import { visitDepartedToday } from "@/lib/jobs-app/visit";
 
 /**
  * Where a job is, and the one next action.
@@ -44,6 +47,10 @@ export type JobStepFacts = {
   quoteSkippedAt?: string;
   chaseStep?: number;
   language?: "en" | "zh";
+  /** A platform departure with no leave recorded after it. */
+  openDeparture?: boolean;
+  departSkippedAt?: string;
+  photoSkippedAt?: string;
 };
 
 export type JobStepLinks = {
@@ -57,7 +64,7 @@ export type JobStepLinks = {
   invoice: string;
 };
 
-export type JobStepId = "intro" | "sms" | "book" | "keys" | "neighbour" | "quote" | "depart" | "leave" | "completion" | "invoice";
+export type JobStepId = "intro" | "sms" | "book" | "keys" | "neighbour" | "quote" | "depart" | "photos" | "leave" | "completion" | "invoice";
 
 export type JobChecklistItem = {
   id: JobStepId;
@@ -232,14 +239,27 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
     steps.push({ id: "neighbour", label: "Neighbour", done: false, when: "", href: links.notion, button: "", optional: true });
   }
   if (booked(facts) || departed(facts) || left(facts)) {
+    const departSkip = Boolean(text(facts.departSkippedAt));
     steps.push({
       id: "depart",
       label: "Depart",
-      done: departed(facts),
-      when: text(facts.visitDepartedAt) || text(facts.departedAt),
+      done: departed(facts) || departSkip,
+      when: text(facts.visitDepartedAt) || text(facts.departedAt) || text(facts.departSkippedAt),
       href: links.depart,
       button: "Depart",
+      skipped: departSkip,
     });
+    if (text(facts.photoSkippedAt)) {
+      steps.push({
+        id: "photos",
+        label: "Photos",
+        done: true,
+        when: text(facts.photoSkippedAt),
+        href: "",
+        button: "",
+        skipped: true,
+      });
+    }
     steps.push({
       id: "leave",
       label: "Leave",
@@ -323,6 +343,21 @@ function contactingWithoutBooking(facts: JobStepFacts, now: number): boolean {
   return now - createdMs(facts.createdAt, now) >= stuckContactWaitMs;
 }
 
+function todoClosed(status: string | undefined): boolean {
+  const value = text(status);
+  if (closedStatus.test(value)) return true;
+  return /invoic/i.test(value) && /complete|finish|paid/i.test(value);
+}
+
+function visitStartPast(facts: JobStepFacts, now: Date): boolean {
+  const raw = text(facts.scheduled);
+  if (!raw.includes("T") && !/\d{1,2}:\d{2}/.test(raw)) return false;
+  const start = Date.parse(raw);
+  if (!Number.isFinite(start) || start > now.getTime()) return false;
+  if (text(facts.departedAt) || text(facts.visitDepartedAt) || text(facts.completedAt) || facts.openDeparture) return false;
+  return visitDepartedToday(new Date(start).toISOString(), now);
+}
+
 /** Stuck jobs, newest first. A job from the last 24 hours stays on the list. */
 export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => JobStepLinks, now = new Date()): TodoRow[] {
   const at = now.getTime();
@@ -330,6 +365,32 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
   for (const job of jobs) {
     const recent = at - createdMs(job.createdAt, at) <= stuckContactWaitMs;
     if (/^cancelled$/i.test(text(job.status)) && !recent) continue;
+    if (job.openDeparture && !todoClosed(job.status)) {
+      rows.push({
+        jobId: job.jobId,
+        business: job.business,
+        address: job.address || job.title || "Job",
+        tenant: job.tenant,
+        label: todoLeaveLabel,
+        href: `/jobs/leave?job=${encodeURIComponent(job.jobId)}&business=${encodeURIComponent(job.business)}`,
+        createdAt: text(job.createdAt),
+        stage: stageLine(job.status ?? "", { language: job.language, chaseStep: job.chaseStep }),
+      });
+      continue;
+    }
+    if (visitStartPast(job, now) && !todoClosed(job.status)) {
+      rows.push({
+        jobId: job.jobId,
+        business: job.business,
+        address: job.address || job.title || "Job",
+        tenant: job.tenant,
+        label: todoDepartLabel,
+        href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
+        createdAt: text(job.createdAt),
+        stage: stageLine(job.status ?? "", { language: job.language, chaseStep: job.chaseStep }),
+      });
+      continue;
+    }
     const view = jobNextView(job, linksFor(job));
     const stuckIntro = !introDone(job) && !job.vacant;
     const stuckSms = introDone(job) && !smsDone(job) && !booked(job) && job.hasTenantPhone !== false;
@@ -348,6 +409,17 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
     });
   }
   return rows.sort((left, right) => createdMs(right.createdAt, at) - createdMs(left.createdAt, at));
+}
+
+/** Done and skipped steps for the desktop details panel. */
+export function deskStepLines(facts: JobStepFacts): string[] {
+  const view = jobNextView(facts, jobStepLinks({ jobId: "job", business: "emoro" }));
+  return view.items.flatMap((item) => {
+    if (item.state === "skipped") return [skippedStepLabel(item.id)];
+    if (item.state !== "done") return [];
+    const when = item.when ? ` · ${item.when.slice(0, 16)}` : "";
+    return [`✓ ${item.label}${when}`];
+  });
 }
 
 export function notionJobHref(jobId: string): string {

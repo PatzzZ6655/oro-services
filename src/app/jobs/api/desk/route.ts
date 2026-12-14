@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
+import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 
@@ -52,6 +53,7 @@ export async function POST(request: Request) {
   const input = body && typeof body === "object" ? body as { business?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
   const loaded = await listDeskNotionJobs(business);
+  const marks = await loadJobStepMarks(loaded.map((job) => job.jobId));
   const jobs = loaded.map((job) => ({
     jobId: job.jobId,
     business: job.business,
@@ -70,6 +72,10 @@ export async function POST(request: Request) {
     description: job.description ?? "",
     departedOn: (job.departedAt ?? "").slice(0, 10),
     completedOn: (job.completedAt ?? "").slice(0, 10),
+    introStatus: job.introEmailStatus ?? "",
+    introSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.introSkippedAt ?? "",
+    departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
+    photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
   }));
   const [quotes, invoices] = await Promise.all([recentDocs(business, "quote"), recentDocs(business, "invoice")]);
   return jobsJson({

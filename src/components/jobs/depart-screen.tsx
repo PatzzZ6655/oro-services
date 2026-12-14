@@ -7,7 +7,9 @@ import { useClientReady } from "@/components/jobs/client-ready";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { SmsPicker } from "@/components/jobs/sms-picker";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
+import { FlowCatch } from "@/components/jobs/flow-catch";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { catchEarlyTitle, catchUpDoLabel, catchPhotoSkipLabel } from "@/lib/job-action-hints";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner } from "@/components/jobs/ui";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { parseDepartArrival, readDepartArrival, writeDepartArrival } from "@/lib/jobs-app/next-visit";
@@ -146,6 +148,21 @@ export function DepartScreen() {
     <KeepPage>
     <Screen title="Depart" back={<BackLink href="/jobs" />}>
       {visit ? <p className="text-base">A visit is still open: {visit.title}. Departing again will switch to this job.</p> : null}
+      {jobs?.some((job) => job.jobId.replace(/-/g, "") === requestedJob && /^new work order$/i.test(job.status)) ? (
+        <FlowCatch
+          title={catchEarlyTitle}
+          primary={catchUpDoLabel}
+          primaryHint="catchStepDo"
+          secondary={catchPhotoSkipLabel}
+          secondaryHint="catchStepSkip"
+          onPrimary={() => router.push(`/jobs/job/${requestedJob}/intro?business=${jobs.find((job) => job.jobId.replace(/-/g, "") === requestedJob)?.business ?? "emoro"}`)}
+          onSecondary={() => {
+            const job = jobs.find((item) => item.jobId.replace(/-/g, "") === requestedJob);
+            if (!job) return;
+            void postJobs("/jobs/api/leave/open", { action: "skip-step", step: "intro", jobId: job.jobId, business: job.business });
+          }}
+        />
+      ) : null}
       {error && !failedId ? <ErrorBanner message={error} /> : null}
       {jobs === null && !error ? <Spinner label="Loading today's jobs" /> : null}
       {jobs && jobs.length === 0 ? <p className="text-lg">No jobs scheduled today</p> : null}

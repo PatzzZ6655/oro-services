@@ -80,7 +80,13 @@ export function departSms(input: { name: string; brand: string; address: string;
   return `${hello}, this is ${input.brand}. ${middle} Thank you. - ${input.brand}`;
 }
 
-/** Repair moves a quoting job to In Progress. Inspect and quote leaves a quoting status as it is. */
+/** A skipped departure uses the same first-visit status move as Depart. A quoting job is left as it is. */
+export function statusAfterSkippedDepart(current: string): string {
+  const name = current.trim();
+  const kind: DepartKind | "" = name.startsWith("Quoting") ? "" : "repair";
+  return departNextStatus(1, name, kind) ?? name;
+}
+
 export function departNextStatus(visit: number, status: string, kind: DepartKind | "" = ""): "In Progress" | typeof quotingStatusName | null {
   if (departKeepsStatus(status)) return null;
   if (status.startsWith("Quoting")) return kind === "repair" ? "In Progress" : null;

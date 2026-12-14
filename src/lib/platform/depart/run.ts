@@ -7,7 +7,7 @@ import { notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { createLeavePhotoFolder, findLeavePhotoFolder, leavePhotoFolderName, leavePhotoFolderUrl, leavePhotoRoot } from "@/lib/platform/drive/leave-photos";
+import { ensureLeavePhotoFolder } from "@/lib/platform/drive/leave-photos";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 import {
   departBrand,
@@ -383,11 +383,77 @@ export async function nativeDepartResult(business: Business, jobId: string, kind
     ensurePhotoFolder: async () => {
       const token = await driveFullAccessToken(call).catch(() => null);
       if (!token) return "";
-      const parentId = leavePhotoRoot[business];
-      const name = leavePhotoFolderName(jobId, facts.title);
-      const existing = await findLeavePhotoFolder({ token, parentId, name, fetchImpl: call });
-      const folderId = existing || await createLeavePhotoFolder({ token, parentId, name, fetchImpl: call });
-      return folderId ? leavePhotoFolderUrl(folderId) : "";
+      const folder = await ensureLeavePhotoFolder({ token, business, jobId, title: facts.title, fetchImpl: call });
+      return folder.folderUrl;
     },
   });
+}
+
+/**
+ * Find or create the Make job-photo folder and set the visit Photos link.
+ * An existing folder is left where it is. A missing visit row is created first.
+ */
+export async function ensureVisitPhotoFolder(input: {
+  business: Business;
+  jobId: string;
+  title: string;
+  visitId?: string;
+  existingFolderUrl?: string;
+  fetchImpl?: FetchLike;
+}): Promise<{ visitId: string; folderUrl: string }> {
+  const call = input.fetchImpl ?? fetch;
+  const secret = process.env.NOTION_TOKEN?.trim() ?? "";
+  const job = notionId(input.jobId);
+  let visitId = input.visitId?.trim() ?? "";
+  let folderUrl = input.existingFolderUrl?.trim() ?? "";
+  if (secret && job && !visitId) {
+    const rows = await notionQuery(visits[input.business], {
+      page_size: 1,
+      sorts: [{ property: "Visit #", direction: "descending" }],
+      filter: { and: [{ property: "Job", relation: { contains: job } }, { property: "Left At", date: { is_empty: true } }] },
+    }, call, secret);
+    const row = rows?.[0] as { id?: unknown; properties?: Record<string, unknown> } | undefined;
+    if (typeof row?.id === "string") {
+      visitId = notionId(row.id);
+      const url = row.properties && typeof row.properties.Photos === "object" ? (row.properties.Photos as { url?: unknown }).url : "";
+      if (!folderUrl && typeof url === "string") folderUrl = url;
+    }
+  }
+  if (secret && job && !visitId) {
+    const response = await call("https://api.notion.com/v1/pages", {
+      method: "POST",
+      headers: headers(secret),
+      body: JSON.stringify({
+        parent: { type: "data_source_id", data_source_id: visits[input.business] },
+        properties: {
+          Visit: { title: [{ type: "text", text: { content: `${input.title} – Visit 1`.slice(0, 200) } }] },
+          Job: { relation: [{ id: job }] },
+          "Visit #": { number: 1 },
+        },
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (response.ok) {
+      const json = (await response.json().catch(() => null)) as { id?: unknown } | null;
+      if (typeof json?.id === "string") visitId = notionId(json.id);
+    }
+  }
+  if (!folderUrl) {
+    const token = await driveFullAccessToken(call).catch(() => null);
+    if (token) {
+      const folder = await ensureLeavePhotoFolder({ token, business: input.business, jobId: input.jobId, title: input.title, fetchImpl: call });
+      folderUrl = folder.folderUrl;
+    }
+  }
+  if (secret && visitId && folderUrl && !input.existingFolderUrl?.trim()) {
+    await call(`https://api.notion.com/v1/pages/${visitId}`, {
+      method: "PATCH",
+      headers: headers(secret),
+      body: JSON.stringify({ properties: { Photos: { url: folderUrl } } }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => undefined);
+  }
+  return { visitId, folderUrl };
 }

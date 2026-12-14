@@ -78,6 +78,10 @@ export type DeskJob = {
   description?: string;
   departedOn?: string;
   completedOn?: string;
+  introStatus?: string;
+  introSkippedAt?: string;
+  departSkippedAt?: string;
+  photoSkippedAt?: string;
 };
 
 export type DeskQuickChip = "today" | "week" | "to_invoice" | "overdue" | "key_pickup";

@@ -25,6 +25,7 @@ export type NoteJob = {
   departedAt?: string;
   completedAt?: string;
   completionEmailed?: boolean;
+  openDeparture?: boolean;
   introSkippedAt?: string;
   smsSkippedAt?: string;
   bookSkippedAt?: string;

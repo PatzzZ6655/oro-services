@@ -6,6 +6,7 @@ import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { publicOrigin } from "@/lib/jobs-app/origin";
 import { isSmsTestJob } from "@/lib/sms-job-statuses";
 import { findDepartJob, listSmsJobs, readSmsJobPage, smsJobContacts } from "@/lib/sms-reply-jobs";
+import { rememberOpenDeparture } from "@/lib/jobs-app/open-departure";
 import { passesTestJobGate, testOnlyJobs } from "@/lib/platform/test-job";
 
 export const maxDuration = 30;
@@ -60,7 +61,22 @@ export async function POST(request: Request): Promise<Response> {
   }
   const business: Business = job.business;
   const native = await nativeDepartResult(business, job.jobId, departKind(body?.kind));
-  if (native) return json(native.body, native.status);
+  if (native) {
+    await noteDeparture(business, job.jobId, job.title, native.body);
+    return json(native.body, native.status);
+  }
   const result = await departJob(business, job.jobId);
+  await noteDeparture(business, job.jobId, job.title, result.body);
   return json(result.body, result.status);
+}
+
+async function noteDeparture(business: Business, jobId: string, title: string, body: { ok?: boolean; departedAt?: string; jobTitle?: string; address?: string }): Promise<void> {
+  if (!body.ok || !body.departedAt) return;
+  await rememberOpenDeparture({
+    jobId,
+    business,
+    title: body.jobTitle || title || body.address || "Job",
+    address: body.address || "",
+    departedAt: body.departedAt,
+  });
 }

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { chaseWaitMs } from "@/lib/job-status/chase";
+import { skippedStepLabel } from "@/lib/intro-chip";
+import { findMissedSteps } from "@/lib/platform/aftercare/monitor";
+import { leaveJobStatus } from "@/lib/platform/leave/plan";
+import { departNextStatus, statusAfterSkippedDepart } from "@/lib/platform/depart/plan";
 import {
+  deskStepLines,
   jobNextView,
   jobStepLinks,
   jobsToDo,
@@ -102,15 +107,40 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
     { jobId: "chase", business: "emoro", address: "4 Chase St", tenant: "Alex", status: "Contacting Tenant 0", createdAt: "2026-12-08T00:00:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "quiet", business: "emoro", address: "8 Quiet St", tenant: "Jo", status: "Contacting Tenant 0", createdAt: "2026-12-10T00:30:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "done", business: "emoro", address: "2 Done St", tenant: "Pat", status: "Complete", createdAt: "2026-12-01T00:00:00.000Z", completionEmailed: true, invoiceState: "paid", invoiceReady: true },
-    { jobId: "working", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true, scheduled: "2026-12-10T01:00:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "working", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true, scheduled: "2026-12-10T05:00:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "left", business: "emoro", address: "9 Para St, Balwyn", tenant: "Barry", status: "In Progress", createdAt: "2026-12-01T00:00:00.000Z", openDeparture: true, scheduled: "2026-12-10T00:00:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "late", business: "emoro", address: "6 Late St", tenant: "Kim", status: "Scheduled", createdAt: "2026-12-01T00:00:00.000Z", scheduled: "2026-12-10T00:30:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "closed-left", business: "emoro", address: "2 Closed St", tenant: "Pat", status: "Cancelled", createdAt: "2026-12-01T00:00:00.000Z", openDeparture: true },
   ];
   const rows = jobsToDo(jobs, (job) => jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: "group", bookingAllowed: true }), now);
-  assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "working", "quiet", "chase", "after-intro", "old-new"]);
+  assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "working", "quiet", "chase", "after-intro", "old-new", "left", "late"]);
+  assert.equal(rows.find((row) => row.jobId === "left")?.label, "Leave · 完工");
+  assert.equal(rows.find((row) => row.jobId === "left")?.href, "/jobs/leave?job=left&business=emoro");
+  assert.equal(rows.find((row) => row.jobId === "late")?.label, "记出发 / 完工");
+  assert.equal(rows.find((row) => row.jobId === "late")?.href, "/jobs/job/late?business=emoro");
+  assert.equal(rows.some((row) => row.jobId === "closed-left"), false);
   assert.equal(rows.find((row) => row.jobId === "fresh")?.label, "Send intro email");
   assert.equal(rows.find((row) => row.jobId === "after-intro")?.label, "Text tenants to book (group SMS)");
   assert.equal(rows.find((row) => row.jobId === "working")?.label, "Depart");
   assert.equal(rows.find((row) => row.jobId === "fresh")?.href, "/jobs/job/fresh?business=emoro");
   assert.equal(rows.some((row) => row.jobId === "done"), false);
+});
+
+test("a skipped departure uses the depart status, and leave then finishes the job", () => {
+  assert.equal(statusAfterSkippedDepart("New Work Order"), "In Progress");
+  assert.equal(statusAfterSkippedDepart("Scheduled"), departNextStatus(1, "Scheduled", "repair"));
+  assert.equal(statusAfterSkippedDepart("Quoting"), "Quoting");
+  assert.equal(leaveJobStatus(statusAfterSkippedDepart("Scheduled"), "complete"), "Mark as Job Finish");
+  assert.equal(leaveJobStatus(statusAfterSkippedDepart("In Progress"), "complete"), "Mark as Job Finish");
+  assert.equal(leaveJobStatus("In Progress", "return"), "");
+  const skipped = view({ status: "In Progress", departSkippedAt: "2026-12-14T01:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true });
+  assert.equal(skipped.items.find((item) => item.id === "depart")?.state, "skipped");
+  assert.equal(skippedStepLabel("depart"), "跳过 Depart");
+  assert.deepEqual(deskStepLines({ status: "Mark as Job Finish", departSkippedAt: "2026-12-14T01:00:00.000Z", completedAt: "2026-12-14T03:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true }), ["✓ Intro email", "✓ Book a time · 2026-12-14T00:00", "跳过 Depart", "✓ Leave · 2026-12-14T03:00"]);
+  const open = findMissedSteps([{ id: "job", business: "emoro", address: "9 Para St", status: "In Progress", scheduledDate: "2026-12-01", since: "2026-12-01", completedDate: "", hasInvoice: false, invoiceIssueDate: "", invoicePaid: false, latestVisitDate: "2026-12-01", visitRecorded: false }], "2026-12-14");
+  assert.equal(open[0]?.kind, "leave");
+  const closed = findMissedSteps([{ id: "job", business: "emoro", address: "9 Para St", status: "In Progress", scheduledDate: "2026-12-01", since: "2026-12-01", completedDate: "", hasInvoice: false, invoiceIssueDate: "", invoicePaid: false, latestVisitDate: "2026-12-01", visitRecorded: true }], "2026-12-14");
+  assert.equal(closed.length, 0);
 });
 
 test("depart ticks today's visit, or the latest visit when none is today", () => {

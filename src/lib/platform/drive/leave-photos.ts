@@ -162,6 +162,22 @@ export async function uploadLeavePhoto(input: {
 
 export type LeavePhotoFile = { name: string; mime: string; bytes: Uint8Array };
 
+/** Find the Make-named job folder, or create it in Job Photos. An existing folder is not moved. */
+export async function ensureLeavePhotoFolder(input: {
+  token: string;
+  business: "emoro" | "emporo";
+  jobId: string;
+  title: string;
+  fetchImpl: typeof fetch;
+}): Promise<{ folderId: string; folderUrl: string; created: boolean }> {
+  const name = leavePhotoFolderName(input.jobId, input.title);
+  const parentId = leavePhotoRoot[input.business];
+  const existing = await findLeavePhotoFolder({ token: input.token, parentId, name, fetchImpl: input.fetchImpl });
+  if (existing) return { folderId: existing, folderUrl: leavePhotoFolderUrl(existing), created: false };
+  const folderId = await createLeavePhotoFolder({ token: input.token, parentId, name, fetchImpl: input.fetchImpl });
+  return { folderId, folderUrl: folderId ? leavePhotoFolderUrl(folderId) : "", created: Boolean(folderId) };
+}
+
 /** Uploads into the visit folder, or into a folder created with Make's name. Nothing is moved. */
 export async function saveLeavePhotos(input: {
   token: string;
@@ -174,17 +190,13 @@ export async function saveLeavePhotos(input: {
   now: Date;
   fetchImpl: typeof fetch;
 }): Promise<{ folderId: string; folderUrl: string; created: boolean; links: string[] }> {
-  const named = leavePhotoFolderName(input.jobId, input.title);
   const existing = leavePhotoFolderId(input.existingFolderUrl);
   let folderId = existing;
   let created = false;
   if (!folderId) {
-    const parentId = leavePhotoRoot[input.business];
-    folderId = await findLeavePhotoFolder({ token: input.token, parentId, name: named, fetchImpl: input.fetchImpl });
-    if (!folderId) {
-      folderId = await createLeavePhotoFolder({ token: input.token, parentId, name: named, fetchImpl: input.fetchImpl });
-      created = Boolean(folderId);
-    }
+    const ensured = await ensureLeavePhotoFolder(input);
+    folderId = ensured.folderId;
+    created = ensured.created;
   }
   if (!folderId) return { folderId: "", folderUrl: "", created: false, links: [] };
   const day = leavePhotoDay(input.now);
