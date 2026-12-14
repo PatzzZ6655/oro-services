@@ -15,3 +15,21 @@ export function tenantWorkDescription(description: string): string {
     .filter((line) => line && !isInternalWorkLine(line))
     .join("\n");
 }
+
+function stripWorkMarker(line: string): string {
+  return line.replace(/^(?:\d+\s*[.)]\s+|\d+\s+-\s+|[-•*]\s+)/, "").trim();
+}
+
+/** One item has no marker. Several items use a bullet. Numbering is removed. */
+export function workListLines(description: string): string[] {
+  const lines = tenantWorkDescription(description)
+    .split(/\n+/)
+    .map(stripWorkMarker)
+    .filter(Boolean);
+  if (lines.length <= 1) return lines;
+  return lines.map((line) => `• ${line}`);
+}
+
+export function formatWorkList(description: string): string {
+  return workListLines(description).join("\n");
+}

@@ -85,7 +85,8 @@ test("the first booking text and the intro drop the screenshot note", () => {
     details: { area: "inside", time: "quote" },
   });
   assert.match(text, /^Hi Siavash and Marzia, Pat from Emoro Building here\. We've got a work order from Barry Plant for Unit 2\/17 Calvin Cr, Doncaster East:/);
-  assert.match(text, /1\. quote for failed items/);
+  assert.match(text, /quote for failed items/);
+  assert.equal(text.includes("1. "), false);
   assert.equal(text.includes("screenshot"), false);
   assert.equal(text.includes("Jane"), false);
   assert.equal(text.includes("staff only"), false);

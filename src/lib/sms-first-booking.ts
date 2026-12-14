@@ -1,5 +1,5 @@
 import { firstName } from "@/lib/jobs-app/contact-groups";
-import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
+import { workListLines } from "@/lib/jobs-app/tenant-text";
 import { cleanJobDetails, quoteFirstSentence, type JobDetails, type WorkSpan, type WorkVisits } from "@/lib/jobs-app/job-details";
 import { smsAgencyName, smsReplyGreetingName } from "@/lib/sms-reply-tenants";
 
@@ -26,14 +26,9 @@ export function firstBookingGreetingName(contacts: readonly { name: string }[]):
   return firstName(name) || name;
 }
 
-/** Number plain description lines. A line that is already numbered stays as written. */
+/** Work lines for the first booking text. One item has no marker. Several use a bullet. */
 export function firstBookingWorkLines(description: string): string[] {
-  const lines = tenantWorkDescription(description).split(/\n+/).map((line) => line.trim()).filter(Boolean);
-  return lines.flatMap((line, index) => {
-    if (/^\d+[.)]\s+\S/.test(line)) return [line];
-    const text = line.replace(/^[-•*]\s+/, "").trim();
-    return text ? [`${index + 1}. ${text}`] : [];
-  });
+  return workListLines(description);
 }
 
 function visitPhrase(visits: WorkVisits): string {
@@ -91,5 +86,5 @@ export function firstBookingSms(input: {
   const closing = "When suits you for us to come by? Happy to work around you, including after 5pm or weekends. Thanks!";
   const tail = effort ? `${effort} ${closing}` : closing;
   const lead = `Hi ${name}, ${who}${order}${lines.length > 0 ? ":" : "."}`;
-  return [lead, ...lines, tail].join("\n");
+  return lines.length > 0 ? [lead, ...lines, "", tail].join("\n") : [lead, tail].join("\n");
 }

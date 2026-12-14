@@ -1,7 +1,7 @@
 import { emailSignatureHtml, mailCompany, stripTextSignature } from "@/lib/email-signature";
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { jobDetailsBlock, type JobDetails } from "@/lib/jobs-app/job-details";
-import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
+import { formatWorkList } from "@/lib/jobs-app/tenant-text";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { bookingChangeLine, bookingDayNotice, type NoticeVisit } from "@/lib/platform/schedule/notice";
 
@@ -121,7 +121,7 @@ export function introBookedBody(preview: IntroPreview, name: string, when: strin
     "",
     `We hope you're having a great week. We're ${brand}, and your property manager${agency} has kindly asked us to look after a repair at ${preview.address}:`,
     "",
-    tenantWorkDescription(preview.desc),
+    formatWorkList(preview.desc),
     ...introDetailLines(details),
     "",
     bookedParagraph.trim() || `As discussed, we've booked the repair in for ${slot}.`,
@@ -276,7 +276,7 @@ export function introBody(preview: IntroPreview, name: string, details?: Partial
     "",
     `We hope you're having a great week. We're ${brand}, and your property manager${agency} has kindly asked us to look after a repair at ${preview.address}:`,
     "",
-    tenantWorkDescription(preview.desc),
+    formatWorkList(preview.desc),
     ...introDetailLines(details),
     "",
     "Our tradie will be in touch soon to arrange a time that works for you. To help everything go smoothly, we'd be grateful for your help with a few things:",
