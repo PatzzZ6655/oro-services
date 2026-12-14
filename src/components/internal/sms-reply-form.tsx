@@ -6,6 +6,7 @@ import { isSmsTestJob, smsJobSearchAfter } from "@/lib/sms-job-statuses";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
+import { pickLinkedSmsJob, statusSmsDefault } from "@/lib/jobs-app/sms-reply-link";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
@@ -323,10 +324,9 @@ export function SmsReplyForm({
 
   useEffect(() => {
     if (!initialJobId || !jobs || jobKeyRef.current) return;
-    const wanted = initialJobId.replace(/-/g, "").toLowerCase();
-    const found = jobs.find((job) => job.jobId.replace(/-/g, "").toLowerCase() === wanted);
-    if (found) void chooseJob(found);
-  }, [jobs, initialJobId]);
+    const found = pickLinkedSmsJob(jobs, initialJobId, initialBusiness);
+    if (found) void chooseJob(found, "", true);
+  }, [jobs, initialJobId, initialBusiness]);
 
   async function recordDeparture(job: { business: SmsReplyBrand | ""; jobId: string; title: string; address: string }, kind?: "repair" | "quote") {
     setDeparting(true);
@@ -434,7 +434,7 @@ export function SmsReplyForm({
     }
   }
 
-  async function chooseJob(job: SmsOpenJob, fromShot = "") {
+  async function chooseJob(job: SmsOpenJob, fromShot = "", applyDefault = false) {
     const key = `${job.business}:${job.jobId}`;
     jobKeyRef.current = key;
     setJobKey(key);
@@ -473,6 +473,10 @@ export function SmsReplyForm({
     } else {
       fields.current.address = job.address;
       fields.current.brand = job.business;
+    }
+    if (applyDefault && !draftEdited && !fields.current.templateId) {
+      const suggestion = statusSmsDefault(job.status);
+      if (suggestion) chooseTemplate(suggestion.id, suggestion.variant);
     }
     const testJob = isSmsTestJob(job.title) || isSmsTestJob(job.address);
     const testNote = "TEST job. Departure can be recorded here. No text will be sent.";
