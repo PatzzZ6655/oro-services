@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { JobsClientError, postJobsForm } from "@/components/jobs/api";
+import { JobsClientError, getJobs, postJobsForm } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { KeepPage } from "@/components/jobs/keep-page";
@@ -29,18 +29,22 @@ import {
 import { clearLeaveNext, parseLeaveNext, readLeaveNext, writeLeaveNext } from "@/lib/jobs-app/next-visit";
 import { keptCount, LEAVE_MAX_EDGE, LEAVE_MAX_PHOTOS, LEAVE_QUALITIES } from "@/lib/jobs-app/photos";
 import type { LeaveResult } from "@/lib/jobs-app/types";
-import { clearVisit, leaveVisitState, loadVisit, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
+import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure";
+import { clearVisit, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
 
 type Step = "checklist" | "outcome" | "details";
 
 export function LeaveScreen() {
   const router = useRouter();
   const requestedJob = useSearchParams().get("job") ?? "";
+  const requestedBusiness = useSearchParams().get("business") ?? "";
   const ready = useClientReady();
   const [gone, setGone] = useState(false);
   const [continuedStale, setContinuedStale] = useState(false);
+  const [fetched, setFetched] = useState<ActiveVisit | null>(null);
+  const [fetchDone, setFetchDone] = useState(false);
   const loaded = ready && !gone ? loadVisit() : null;
-  const visit = loaded;
+  const visit = fetched ?? loaded;
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
   const [checked, setChecked] = useState<string[]>([]);
   const [warn, setWarn] = useState(false);
@@ -126,6 +130,33 @@ export function LeaveScreen() {
   }, [visit?.jobId, step, checked, outcome, notes, issues, photoCount, includeVoucher, includeReview]);
 
   useEffect(() => {
+    if (!ready) return;
+    const local = loadVisit();
+    if (!leaveNeedsServerVisit(local, requestedJob)) {
+      setFetchDone(true);
+      return;
+    }
+    const query = new URLSearchParams();
+    if (requestedJob) query.set("job", requestedJob);
+    if (requestedBusiness === "emoro" || requestedBusiness === "emporo") query.set("business", requestedBusiness);
+    let cancel = false;
+    getJobs<{ visit: ActiveVisit | null }>(`/jobs/api/leave/open?${query}`)
+      .then((body) => {
+        if (cancel || !body.visit) return;
+        if (requestedJob && !sameJobId(body.visit.jobId, requestedJob)) return;
+        saveVisit(body.visit);
+        setFetched(body.visit);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancel) setFetchDone(true);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [ready, requestedJob, requestedBusiness]);
+
+  useEffect(() => {
     if (!ready || !hydrated || result || !visit || visitState === "mismatch") return;
     writeStoredLeaveDraft(currentDraft());
   }, [ready, hydrated, result, visit, visitState, currentDraft]);
@@ -165,7 +196,7 @@ export function LeaveScreen() {
     writeLeaveNext({ jobId: current.jobId, date: nextDate, time: nextTime });
   }, [nextReady, result, current, nextDate, nextTime]);
 
-  if (!ready || !hydrated) {
+  if (!ready || !hydrated || !fetchDone) {
     return (
       <KeepPage>
         <Screen title="Leave">

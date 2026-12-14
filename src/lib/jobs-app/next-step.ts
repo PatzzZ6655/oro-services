@@ -1,4 +1,5 @@
 import { stageLine } from "@/lib/job-status/stage";
+import { visitDepartedToday } from "@/lib/jobs-app/visit";
 
 /**
  * Where a job is, and the one next action.
@@ -44,6 +45,8 @@ export type JobStepFacts = {
   quoteSkippedAt?: string;
   chaseStep?: number;
   language?: "en" | "zh";
+  /** A platform departure with no leave recorded after it. */
+  openDeparture?: boolean;
 };
 
 export type JobStepLinks = {
@@ -323,6 +326,21 @@ function contactingWithoutBooking(facts: JobStepFacts, now: number): boolean {
   return now - createdMs(facts.createdAt, now) >= stuckContactWaitMs;
 }
 
+function todoClosed(status: string | undefined): boolean {
+  const value = text(status);
+  if (closedStatus.test(value)) return true;
+  return /invoic/i.test(value) && /complete|finish|paid/i.test(value);
+}
+
+function visitStartPast(facts: JobStepFacts, now: Date): boolean {
+  const raw = text(facts.scheduled);
+  if (!raw.includes("T") && !/\d{1,2}:\d{2}/.test(raw)) return false;
+  const start = Date.parse(raw);
+  if (!Number.isFinite(start) || start > now.getTime()) return false;
+  if (text(facts.departedAt) || text(facts.visitDepartedAt) || text(facts.completedAt) || facts.openDeparture) return false;
+  return visitDepartedToday(new Date(start).toISOString(), now);
+}
+
 /** Stuck jobs, newest first. A job from the last 24 hours stays on the list. */
 export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => JobStepLinks, now = new Date()): TodoRow[] {
   const at = now.getTime();
@@ -330,6 +348,32 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
   for (const job of jobs) {
     const recent = at - createdMs(job.createdAt, at) <= stuckContactWaitMs;
     if (/^cancelled$/i.test(text(job.status)) && !recent) continue;
+    if (job.openDeparture && !todoClosed(job.status)) {
+      rows.push({
+        jobId: job.jobId,
+        business: job.business,
+        address: job.address || job.title || "Job",
+        tenant: job.tenant,
+        label: "Leave · 完工",
+        href: `/jobs/leave?job=${encodeURIComponent(job.jobId)}`,
+        createdAt: text(job.createdAt),
+        stage: stageLine(job.status ?? "", { language: job.language, chaseStep: job.chaseStep }),
+      });
+      continue;
+    }
+    if (visitStartPast(job, now) && !todoClosed(job.status)) {
+      rows.push({
+        jobId: job.jobId,
+        business: job.business,
+        address: job.address || job.title || "Job",
+        tenant: job.tenant,
+        label: "记出发 / 完工",
+        href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
+        createdAt: text(job.createdAt),
+        stage: stageLine(job.status ?? "", { language: job.language, chaseStep: job.chaseStep }),
+      });
+      continue;
+    }
     const view = jobNextView(job, linksFor(job));
     const stuckIntro = !introDone(job) && !job.vacant;
     const stuckSms = introDone(job) && !smsDone(job) && !booked(job) && job.hasTenantPhone !== false;

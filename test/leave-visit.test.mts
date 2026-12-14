@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { leaveNeedsServerVisit, pickOpenDeparture, type OpenDeparture } from "@/lib/jobs-app/open-departure";
 import { leaveVisitState, plainJobId, sameJobId, visitDepartedLabel, visitDepartedToday } from "@/lib/jobs-app/visit";
 
 const now = new Date("2026-12-05T20:00:00.000Z");
@@ -30,6 +31,21 @@ test("leave keeps a matching job and refuses a different stored visit", () => {
   assert.equal(leaveVisitState({ visit: null, requestedJob: "abcdef123", continuedStale: false, now }), "none");
 });
 
+test("leave uses a stored visit, a server departure, or neither", () => {
+  const local = { jobId: "job-1", departedAt: today };
+  assert.equal(leaveNeedsServerVisit(local, ""), false);
+  assert.equal(leaveNeedsServerVisit(local, "job-1"), false);
+  assert.equal(leaveNeedsServerVisit(null, "job-1"), true);
+  assert.equal(leaveNeedsServerVisit(local, "other"), true);
+  const open: OpenDeparture = { business: "emoro", jobId: "job-1", title: "9 Para St", address: "9 Para St, Balwyn", departedAt: today };
+  const older: OpenDeparture = { ...open, jobId: "job-2", title: "Older", departedAt: yesterday };
+  assert.equal(pickOpenDeparture([open], { jobId: "job-1", now })?.title, "9 Para St");
+  assert.equal(pickOpenDeparture([older, open], { now })?.jobId, "job-1");
+  assert.equal(pickOpenDeparture([older], { now }), null);
+  assert.equal(pickOpenDeparture([], { jobId: "job-1", now }), null);
+  assert.equal(pickOpenDeparture([open], { jobId: "missing", now }), null);
+});
+
 test("leave and the home card can switch or clear without submitting", () => {
   const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
   const home = readFileSync(new URL("../src/components/jobs/home-screen.tsx", import.meta.url), "utf8");
@@ -41,6 +57,9 @@ test("leave and the home card can switch or clear without submitting", () => {
   assert.match(home, /VisitSwitch/);
   assert.match(leave, /You still have an open visit from/);
   assert.match(leave, /leaveVisitState/);
+  assert.match(leave, /\/jobs\/api\/leave\/open/);
+  assert.match(leave, /saveVisit\(body\.visit\)/);
+  assert.match(leave, /leaveNeedsServerVisit/);
   assert.match(leave, /useSearchParams\(\)\.get\("job"\)/);
   assert.match(leave, /function clearDeparture\(\) \{\s*clearVisit\(\);\s*clearStoredLeaveDraft\(\);/);
   assert.match(home, /function clearDeparture\(\) \{\s*clearVisit\(\);\s*clearStoredLeaveDraft\(\);/);

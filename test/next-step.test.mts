@@ -102,10 +102,18 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
     { jobId: "chase", business: "emoro", address: "4 Chase St", tenant: "Alex", status: "Contacting Tenant 0", createdAt: "2026-12-08T00:00:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "quiet", business: "emoro", address: "8 Quiet St", tenant: "Jo", status: "Contacting Tenant 0", createdAt: "2026-12-10T00:30:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "done", business: "emoro", address: "2 Done St", tenant: "Pat", status: "Complete", createdAt: "2026-12-01T00:00:00.000Z", completionEmailed: true, invoiceState: "paid", invoiceReady: true },
-    { jobId: "working", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true, scheduled: "2026-12-10T01:00:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "working", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true, scheduled: "2026-12-10T05:00:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "left", business: "emoro", address: "9 Para St, Balwyn", tenant: "Barry", status: "In Progress", createdAt: "2026-12-01T00:00:00.000Z", openDeparture: true, scheduled: "2026-12-10T00:00:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "late", business: "emoro", address: "6 Late St", tenant: "Kim", status: "Scheduled", createdAt: "2026-12-01T00:00:00.000Z", scheduled: "2026-12-10T00:30:00.000Z", introStatus: "sent", smsOpened: true },
+    { jobId: "closed-left", business: "emoro", address: "2 Closed St", tenant: "Pat", status: "Cancelled", createdAt: "2026-12-01T00:00:00.000Z", openDeparture: true },
   ];
   const rows = jobsToDo(jobs, (job) => jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: "group", bookingAllowed: true }), now);
-  assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "working", "quiet", "chase", "after-intro", "old-new"]);
+  assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "working", "quiet", "chase", "after-intro", "old-new", "left", "late"]);
+  assert.equal(rows.find((row) => row.jobId === "left")?.label, "Leave · 完工");
+  assert.equal(rows.find((row) => row.jobId === "left")?.href, "/jobs/leave?job=left");
+  assert.equal(rows.find((row) => row.jobId === "late")?.label, "记出发 / 完工");
+  assert.equal(rows.find((row) => row.jobId === "late")?.href, "/jobs/job/late?business=emoro");
+  assert.equal(rows.some((row) => row.jobId === "closed-left"), false);
   assert.equal(rows.find((row) => row.jobId === "fresh")?.label, "Send intro email");
   assert.equal(rows.find((row) => row.jobId === "after-intro")?.label, "Text tenants to book (group SMS)");
   assert.equal(rows.find((row) => row.jobId === "working")?.label, "Depart");
