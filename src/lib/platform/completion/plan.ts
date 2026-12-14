@@ -15,6 +15,15 @@ export function nativeCompletionAllowed(phones: readonly string[], env: object =
 
 export { introInWindow as completionInWindow, introTestInbox as completionTestInbox };
 
+/** The line Leave shows after a complete visit. Empty when nothing was queued. */
+export function completionStatusLine(status: string, to: string): string {
+  const address = to.trim();
+  if (!address) return "";
+  if (status === "sent") return `Completion email sent to ${address}`;
+  if (status === "queued") return `Completion email queued for 07:30 to ${address}`;
+  return "";
+}
+
 export function completionBrand(business: Business): { name: string; alias: string } {
   if (business === "emporo") return { name: "Emporo Plumbing", alias: "info.emporo@orosvc.com" };
   return { name: "Emoro Building", alias: "info.emoro@orosvc.com" };

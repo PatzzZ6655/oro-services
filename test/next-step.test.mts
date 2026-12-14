@@ -137,6 +137,11 @@ test("a skipped departure uses the depart status, and leave then finishes the jo
   assert.equal(skipped.items.find((item) => item.id === "depart")?.state, "skipped");
   assert.equal(skippedStepLabel("depart"), "跳过 Depart");
   assert.deepEqual(deskStepLines({ status: "Mark as Job Finish", departSkippedAt: "2026-12-14T01:00:00.000Z", completedAt: "2026-12-14T03:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true }), ["✓ Intro email", "✓ Book a time · 2026-12-14T00:00", "跳过 Depart", "✓ Leave · 2026-12-14T03:00"]);
+  const unbooked = deskStepLines({ status: "In Progress", departSkippedAt: "2026-12-14T01:00:00.000Z", visitDepartedAt: "2026-12-14T01:00:00.000Z", introStatus: "sent", smsOpened: true });
+  assert.equal(unbooked.includes("跳过 Depart"), true);
+  assert.equal(unbooked.some((line) => line.includes("Book a time")), false);
+  assert.equal(deskStepLines({ status: "In Progress", bookSkippedAt: "2026-12-14T00:30:00.000Z", introStatus: "sent", smsOpened: true }).includes("跳过 Book a time"), true);
+  assert.equal(deskStepLines({ status: "Scheduled", introStatus: "sent", smsOpened: true }).includes("✓ Book a time"), true);
   const open = findMissedSteps([{ id: "job", business: "emoro", address: "9 Para St", status: "In Progress", scheduledDate: "2026-12-01", since: "2026-12-01", completedDate: "", hasInvoice: false, invoiceIssueDate: "", invoicePaid: false, latestVisitDate: "2026-12-01", visitRecorded: false }], "2026-12-14");
   assert.equal(open[0]?.kind, "leave");
   const closed = findMissedSteps([{ id: "job", business: "emoro", address: "9 Para St", status: "In Progress", scheduledDate: "2026-12-01", since: "2026-12-01", completedDate: "", hasInvoice: false, invoiceIssueDate: "", invoicePaid: false, latestVisitDate: "2026-12-01", visitRecorded: true }], "2026-12-14");

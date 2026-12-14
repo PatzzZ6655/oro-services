@@ -14,6 +14,7 @@ import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { FlowCatch } from "@/components/jobs/flow-catch";
+import { LeaveJobHeader, LeaveJobPicker } from "@/components/jobs/leave-job-header";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle, catchPhotoGoLabel, catchPhotoSkipLabel, catchPhotoTitle } from "@/lib/job-action-hints";
 import { savedPhotoCount, type PhotoBook } from "@/lib/jobs-app/photo-book";
@@ -33,8 +34,10 @@ import {
 import { clearLeaveNext, parseLeaveNext, readLeaveNext, writeLeaveNext } from "@/lib/jobs-app/next-visit";
 import { keptCount, LEAVE_MAX_EDGE, LEAVE_MAX_PHOTOS, LEAVE_QUALITIES } from "@/lib/jobs-app/photos";
 import type { LeaveResult } from "@/lib/jobs-app/types";
+import { leaveJobChoices, type LeaveChoice } from "@/lib/jobs-app/leave-heading";
 import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure-pick";
-import { clearVisit, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
+import { isBusiness, type Business } from "@/lib/jobs-app/types";
+import { clearVisit, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
 
 type Step = "checklist" | "outcome" | "details";
 
@@ -52,8 +55,11 @@ export function LeaveScreen() {
   const [photoSkipped, setPhotoSkipped] = useState(false);
   const [catchBusy, setCatchBusy] = useState(false);
   const loaded = ready && !gone ? loadVisit() : null;
-  const visit = fetched ?? loaded;
+  const visit = leaveVisitForRequest(fetched ?? loaded, requestedJob);
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
+  const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business } | null>(null);
+  const [choices, setChoices] = useState<LeaveChoice[] | null>(null);
+  const [picking, setPicking] = useState(false);
   const [checked, setChecked] = useState<string[]>([]);
   const [warn, setWarn] = useState(false);
   const [step, setStep] = useState<Step>("checklist");
@@ -78,6 +84,18 @@ export function LeaveScreen() {
   const [nextDate, setNextDate] = useState("");
   const [nextTime, setNextTime] = useState("");
   const [nextReady, setNextReady] = useState(false);
+  const requestKey = `${requestedJob}\n${requestedBusiness}`;
+  const requestSeen = useRef(requestKey);
+  if (requestSeen.current !== requestKey) {
+    requestSeen.current = requestKey;
+    setPicking(false);
+    setFetched(null);
+    setFetchDone(false);
+    setProfile(null);
+    setResult(null);
+    setFinished(null);
+    setGone(false);
+  }
   const current = finished ?? visit;
   const draftCache = useRef<string | null>(null);
   const nextCache = useRef<string | null>(null);
@@ -179,6 +197,36 @@ export function LeaveScreen() {
   }, [visit?.jobId, visit?.business, visit?.title]);
 
   useEffect(() => {
+    const jobId = visit?.jobId || requestedJob;
+    const business = visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
+    if (!jobId || !isBusiness(business)) return;
+    let cancel = false;
+    postJobs<{ job: { address?: string; title?: string; customer?: string; business: Business; contacts?: { name?: string; role?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
+      .then((body) => {
+        if (cancel) return;
+        const tenant = body.job.contacts?.find((contact) => contact.role === "tenant")?.name || body.job.customer || "";
+        setProfile({ address: body.job.address || body.job.title || "", tenant, business: body.job.business });
+      })
+      .catch(() => undefined);
+    return () => { cancel = true; };
+  }, [visit?.jobId, visit?.business, requestedJob, requestedBusiness]);
+
+  useEffect(() => {
+    if (!fetchDone || (!picking && (requestedJob || visit))) return;
+    let cancel = false;
+    Promise.all([
+      postJobs<{ date?: string; jobs?: { business: Business; jobId: string; title: string; address: string; status: string; scheduled: string }[] }>("/jobs/api/today", {}).catch(() => null),
+      postJobs<{ today?: string; jobs?: { business: Business; jobId: string; title: string; address: string; tenant?: string; status: string; scheduled: string }[] }>("/jobs/api/notes/jobs", {}).catch(() => null),
+    ]).then(([today, notes]) => {
+      if (cancel) return;
+      const calendar = (today?.jobs ?? []).filter((job) => isBusiness(job.business)).map((job) => ({ ...job, tenant: "" }));
+      const jobs = (notes?.jobs ?? []).filter((job) => isBusiness(job.business)).map((job) => ({ ...job, tenant: job.tenant ?? "" }));
+      setChoices(leaveJobChoices({ today: notes?.today || today?.date || "", calendar, jobs }));
+    });
+    return () => { cancel = true; };
+  }, [fetchDone, picking, requestedJob, visit?.jobId]);
+
+  useEffect(() => {
     if (!ready || !hydrated || result || !visit || visitState === "mismatch") return;
     writeStoredLeaveDraft(currentDraft());
   }, [ready, hydrated, result, visit, visitState, currentDraft]);
@@ -272,6 +320,28 @@ export function LeaveScreen() {
     writeLeaveNext({ jobId: current.jobId, date: nextDate, time: nextTime });
   }, [nextReady, result, current, nextDate, nextTime]);
 
+  const headerBusiness: Business | "" = profile?.business || visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
+  const jobHeader = (
+    <LeaveJobHeader
+      address={profile?.address || result?.address || visit?.address || ""}
+      title={result?.jobTitle || visit?.title || ""}
+      tenant={profile?.tenant || result?.tenant || ""}
+      business={headerBusiness}
+      onSwitch={requestedJob || visit ? () => setPicking((open) => !open) : undefined}
+    />
+  );
+
+  if (picking && (ready && hydrated && fetchDone)) {
+    return (
+      <KeepPage>
+        <Screen title="Leave" back={<BackLink href="/jobs" />}>
+          {jobHeader}
+          {choices === null ? <Spinner label="Opening" /> : <LeaveJobPicker jobs={choices} />}
+        </Screen>
+      </KeepPage>
+    );
+  }
+
   if (!ready || !hydrated || !fetchDone) {
     return (
       <KeepPage>
@@ -302,12 +372,14 @@ export function LeaveScreen() {
     return (
       <KeepPage>
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
+        {jobHeader}
         <p className="whitespace-pre-wrap text-lg">{result.summary || "Visit recorded."}</p>
         {result.driveLink ? (
           <JobsLink href={result.driveLink} variant="outline">
             Open photo folder
           </JobsLink>
         ) : null}
+        {result.completionLine ? <p className="text-base">{result.completionLine}</p> : null}
         {result.pmEmailedTo ? <p className="text-base">Completion email sent to: {result.pmEmailedTo}</p> : null}
         {result.outcome === "complete" && result.voucherCode ? (
           <section className="rounded-2xl border border-black px-4 py-4">
@@ -364,6 +436,7 @@ export function LeaveScreen() {
     return (
       <KeepPage>
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
+        {requestedJob || blocked ? jobHeader : null}
         {!blocked && requestedJob ? (
           <>
             <FlowCatch
@@ -377,20 +450,20 @@ export function LeaveScreen() {
               onSecondary={() => void catchSkipDepart()}
             />
             {error ? <Alert>{error}</Alert> : null}
+            <Link href="/internal/sms-reply" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
+              Go to SMS reply
+            </Link>
           </>
+        ) : blocked ? (
+          <Alert>
+            No open visit for this job. Record the departure on <span className="whitespace-nowrap">SMS reply</span> first.
+          </Alert>
+        ) : choices === null ? (
+          <Spinner label="Opening" />
         ) : (
-        <Alert>
-          {blocked ? "No open visit for this job. Record the departure on " : "Record the departure on "}
-          <span className="whitespace-nowrap">SMS reply</span> first.
-        </Alert>
+          <LeaveJobPicker jobs={choices} />
         )}
-        {blocked ? (
-          <VisitSwitch onClear={clearDeparture} />
-        ) : (
-          <Link href="/internal/sms-reply" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
-            Go to SMS reply
-          </Link>
-        )}
+        {blocked ? <VisitSwitch onClear={clearDeparture} /> : null}
       </Screen>
       </KeepPage>
     );
@@ -400,6 +473,7 @@ export function LeaveScreen() {
     return (
       <KeepPage>
         <Screen title="Leave" back={<BackLink href="/jobs" />}>
+          {jobHeader}
           <Alert>This page was opened for a different job. The open visit is still {visit.title}.</Alert>
           <p className="text-base">{visit.address}</p>
           <VisitSwitch onClear={clearDeparture} />
@@ -412,6 +486,7 @@ export function LeaveScreen() {
     return (
       <KeepPage>
         <Screen title="Leave" back={<BackLink href="/jobs" />}>
+          {jobHeader}
           <p className="text-lg">
             You still have an open visit from {visitDepartedLabel(visit.departedAt)}: {visit.title}. Continue or switch?
           </p>
@@ -521,6 +596,7 @@ export function LeaveScreen() {
         )
       }
     >
+      {jobHeader}
       {sitePhotos === 0 && !photoSkipped ? (
         <FlowCatch
           title={catchPhotoTitle}
@@ -543,8 +619,6 @@ export function LeaveScreen() {
           allowManual={departOffer.contacts.length === 0}
         />
       ) : null}
-      <p className="text-lg font-semibold">{visit.title}</p>
-      <p className="text-base">{visit.address}</p>
       <VisitSwitch onClear={clearDeparture} />
       {summary ? <ErrorBanner message={summary} /> : null}
       {busy ? <Spinner label={busy} /> : null}

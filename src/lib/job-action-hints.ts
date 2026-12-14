@@ -93,6 +93,7 @@ export const actionHints = {
   catchPhotoSkip: "拍照记为跳过。不发送。",
   catchStepDo: "打开这一步。打开本身不发送。",
   catchStepSkip: "这一步记为跳过。不发送。",
+  leaveSwitch: "选错了就换成别的活儿",
   confirmChase: "只把状态推进到下一步，不发短信",
   neighbour: "只记录联系邻居的进度",
   vacant: "只记下空置、要取钥匙",
@@ -207,6 +208,7 @@ export const catchPhotoTitle = "现场照片还没拍";
 export const catchPhotoGoLabel = "去拍照";
 export const catchPhotoSkipLabel = "跳过";
 export const catchEarlyTitle = "前面的步骤还没记";
+export const leaveSwitchLabel = "换一单";
 export const todoLeaveLabel = "Leave · 完工";
 export const todoDepartLabel = "记出发 / 完工";
 export const calendarBadgeLabel = "开启角标日期";

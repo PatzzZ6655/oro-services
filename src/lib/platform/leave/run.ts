@@ -9,6 +9,7 @@ import { notionId } from "@/lib/platform/fields";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { completionStatusLine } from "@/lib/platform/completion/plan";
 import { leavePhotoNote, nativeLeavePhotosAllowed, saveLeavePhotos, type LeavePhotoFile } from "@/lib/platform/drive/leave-photos";
 import { ensureVisitPhotoFolder } from "@/lib/platform/depart/run";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
@@ -217,7 +218,7 @@ export async function runNativeLeave(input: {
   patchVisit: (visitId: string, properties: Record<string, unknown>) => Promise<boolean>;
   patchJob: (properties: Record<string, unknown>) => Promise<boolean>;
   comment: (text: string) => Promise<boolean>;
-  queueCompletion?: () => Promise<boolean>;
+  queueCompletion?: () => Promise<boolean | { status: string; to: string } | null>;
   photos?: readonly LeavePhotoFile[];
   savePhotos?: (input: {
     visit: number;
@@ -332,6 +333,7 @@ export async function runNativeLeave(input: {
     summary: leaveSummary({ visit: visit.number, outcome: input.outcome, checklist, issues }),
     reviewLinkConfigured: input.outcome === "complete" && reviewLink.length > 0,
     pmEmailedTo: "",
+    completionLine: "",
     voucherCode,
     voucherExpiry,
     leftAt: stamp,
@@ -340,8 +342,11 @@ export async function runNativeLeave(input: {
     testLeave: leaveIsTest(input.phones),
   };
   if (input.outcome === "complete" && input.queueCompletion) {
-    const emailed = await input.queueCompletion().catch(() => false);
-    if (emailed) await input.patchJob({ "Completion Emailed": { checkbox: true } });
+    const queued = await input.queueCompletion().catch(() => null);
+    const status = queued === true ? "sent" : queued && typeof queued === "object" ? queued.status : "";
+    const to = queued && typeof queued === "object" ? queued.to : "";
+    body.completionLine = completionStatusLine(status, to);
+    if (status === "sent" || status === "queued") await input.patchJob({ "Completion Emailed": { checkbox: true } });
   }
   await input.query(`UPDATE platform.leaves SET result_text = $2 WHERE visit_id = $1`, [visit.id, JSON.stringify(body)]);
   return { status: 200, body };
@@ -434,7 +439,7 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
         query: database.query,
         markEmailed: async () => true,
       }).catch(() => null);
-      return queued?.status === "queued" || queued?.status === "sent";
+      return queued ?? { status: "refused", to: "" };
     },
     patchVisit: async (visitId, properties) => {
       const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {

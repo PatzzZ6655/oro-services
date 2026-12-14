@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { leaveNeedsServerVisit, pickOpenDeparture, type OpenDeparture } from "@/lib/jobs-app/open-departure";
-import { leaveVisitState, plainJobId, sameJobId, visitDepartedLabel, visitDepartedToday } from "@/lib/jobs-app/visit";
+import { leaveNeedsServerVisit, pickOpenDeparture, writeSkippedDeparture, type OpenDeparture } from "@/lib/jobs-app/open-departure";
+import { leaveJobChoices, leaveJobHeading } from "@/lib/jobs-app/leave-heading";
+import { completionStatusLine } from "@/lib/platform/completion/plan";
+import { mergeDepartSkips, type JobStepMarks } from "@/lib/platform/jobs/step-marks";
+import type { Query } from "@/lib/jobs/queries";
+import { leaveVisitForRequest, leaveVisitState, plainJobId, sameJobId, visitDepartedLabel, visitDepartedToday } from "@/lib/jobs-app/visit";
 
 const now = new Date("2026-12-05T20:00:00.000Z");
 const today = "2026-12-05T14:00:00.000Z";
@@ -27,7 +31,9 @@ test("leave keeps a matching job and refuses a different stored visit", () => {
   assert.equal(leaveVisitState({ visit, requestedJob: "abc-def-123", continuedStale: false, now }), "checklist");
   assert.equal(leaveVisitState({ visit: { ...visit, departedAt: yesterday }, requestedJob: "", continuedStale: false, now }), "stale");
   assert.equal(leaveVisitState({ visit: { ...visit, departedAt: yesterday }, requestedJob: "abcdef123", continuedStale: true, now }), "checklist");
-  assert.equal(leaveVisitState({ visit, requestedJob: "other-job", continuedStale: true, now }), "mismatch");
+  assert.equal(leaveVisitForRequest(visit, "other-job"), null);
+  assert.equal(leaveVisitForRequest(visit, ""), visit);
+  assert.equal(leaveVisitState({ visit, requestedJob: "other-job", continuedStale: true, now }), "none");
   assert.equal(leaveVisitState({ visit: null, requestedJob: "abcdef123", continuedStale: false, now }), "none");
 });
 
@@ -60,6 +66,19 @@ test("leave and the home card can switch or clear without submitting", () => {
   assert.match(leave, /\/jobs\/api\/leave\/open/);
   assert.match(leave, /saveVisit\(body\.visit\)/);
   assert.match(leave, /leaveNeedsServerVisit/);
+  assert.match(leave, /LeaveJobHeader/);
+  assert.match(leave, /leaveSwitchLabel|onSwitch/);
+  const header = readFileSync(new URL("../src/components/jobs/leave-job-header.tsx", import.meta.url), "utf8");
+  assert.match(header, /leaveSwitchLabel/);
+  assert.match(header, /leaveSwitch/);
+  assert.match(header, /\/jobs\/leave\?job=/);
+  assert.equal(header.includes("clearVisit"), false);
+  assert.equal(header.includes("postJobs"), false);
+  assert.match(leave, /LeaveJobPicker/);
+  assert.match(leave, /completionLine/);
+  const open = readFileSync(new URL("../src/app/jobs/api/leave/open/route.ts", import.meta.url), "utf8");
+  assert.match(open, /linkNow: false/);
+  assert.match(open, /attachSkippedPhotoFolder/);
   assert.match(leave, /useSearchParams\(\)\.get\("job"\)/);
   assert.match(leave, /function clearDeparture\(\) \{\s*clearVisit\(\);\s*clearStoredLeaveDraft\(\);/);
   assert.match(home, /function clearDeparture\(\) \{\s*clearVisit\(\);\s*clearStoredLeaveDraft\(\);/);
@@ -68,4 +87,55 @@ test("leave and the home card can switch or clear without submitting", () => {
   assert.equal(clear.includes("invoiceDraftKey"), false);
   assert.match(leave, /Create Tax Invoice/);
   assert.match(leave, /Skip/);
+});
+
+test("a stored skip stays successful when the folder step throws, and a retry does not add a second row", async () => {
+  const rows = new Map<string, { note: string; visit: string }>();
+  let folders = 0;
+  const query: Query = async (text, params = []) => {
+    if (text.includes("INSERT INTO platform.departures")) {
+      const id = String(params[0]);
+      const current = rows.get(id);
+      if (!current || current.visit === "") rows.set(id, { note: String(params[2]), visit: current?.visit ?? "" });
+      return [];
+    }
+    if (text.includes("UPDATE platform.jobs") || text.includes("INSERT INTO platform.job_visits")) throw new Error("later step");
+    return [];
+  };
+  const input = { jobId: "job-1", business: "emoro" as const, title: "108 Test St", address: "108 Test St", status: "In Progress", departedAt: "2026-12-14T03:00:00+11:00" };
+  const first = await writeSkippedDeparture(query, input, async () => {
+    folders += 1;
+    throw new Error("drive");
+  });
+  const second = await writeSkippedDeparture(query, input, async () => {
+    folders += 1;
+    throw new Error("drive");
+  });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(rows.size, 1);
+  assert.match(rows.get("job-1")?.note ?? "", /"skipped":true/);
+  assert.equal(folders, 2);
+  assert.equal(leaveJobHeading({ address: "108 Test St", tenant: "Zhu Yu", business: "emoro" }).address, "108 Test St");
+  assert.equal(leaveJobHeading({ address: "108 Test St", tenant: "Zhu Yu", business: "emoro" }).detail, "Zhu · Emoro Building");
+  const choices = leaveJobChoices({
+    today: "2026-12-14",
+    calendar: [{ business: "emoro", jobId: "job-1", title: "Today", address: "108 Test St", tenant: "", status: "Scheduled", scheduled: "2026-12-14" }],
+    jobs: [
+      { business: "emoro", jobId: "job-1", title: "Today", address: "108 Test St", tenant: "Zhu Yu", status: "In Progress", scheduled: "2026-12-14" },
+      { business: "emoro", jobId: "job-2", title: "Open", address: "9 Para St", tenant: "Barry", status: "In Progress", scheduled: "" },
+      { business: "emoro", jobId: "job-3", title: "Quoted", address: "1 Quiet St", tenant: "Sam", status: "Quoting", scheduled: "2026-12-01" },
+    ],
+  });
+  assert.deepEqual(choices.map((job) => job.jobId), ["job-1", "job-2"]);
+  assert.equal(choices[0]?.tenant, "Zhu Yu");
+  assert.equal(completionStatusLine("queued", "zhuyubskl@gmail.com"), "Completion email queued for 07:30 to zhuyubskl@gmail.com");
+  assert.equal(completionStatusLine("sent", "zhuyubskl@gmail.com"), "Completion email sent to zhuyubskl@gmail.com");
+  assert.equal(completionStatusLine("skipped", "zhuyubskl@gmail.com"), "");
+  const marks = new Map<string, JobStepMarks>();
+  mergeDepartSkips(marks, [{ id: "job-1", departed_at: "2026-12-14T01:00:00.000Z" }]);
+  assert.equal(marks.get("job1")?.departSkippedAt, "2026-12-14T01:00:00.000Z");
+  marks.set("job1", { ...(marks.get("job1") as JobStepMarks), departSkippedAt: "kept" });
+  mergeDepartSkips(marks, [{ id: "job-1", departed_at: "2026-12-14T02:00:00.000Z" }]);
+  assert.equal(marks.get("job1")?.departSkippedAt, "kept");
 });
