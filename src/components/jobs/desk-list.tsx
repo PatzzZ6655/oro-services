@@ -15,7 +15,7 @@ import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
-import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, type DeskDoc, type DeskQuickChip, type DeskRow } from "@/lib/jobs-app/desk-list";
+import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsWithStatus, type DeskDoc, type DeskQuickChip, type DeskRow } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -204,7 +204,12 @@ export function DeskList() {
                 {row.invoices.map((invoice) => (
                   <DocActions key={invoice.pageId} label={invoice.number || "Invoice"} doc={invoice} hint="invoiceUpdate" onUpdate={() => updateInvoice(row, invoice)} />
                 ))}
-                <DeskDetail row={row} onNote={setNote} onError={setError} />
+                <DeskDetail
+                  row={row}
+                  onNote={setNote}
+                  onError={setError}
+                  onStatus={(status) => setRows((current) => deskRowsWithStatus(current ?? [], row.jobId, status))}
+                />
               </div>
             )}
           />
@@ -236,7 +241,7 @@ type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
 
-function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void }) {
+function DeskDetail({ row, onNote, onError, onStatus }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onStatus: (status: string) => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
@@ -303,7 +308,7 @@ function DeskDetail({ row, onNote, onError }: { row: DeskRow; onNote: (note: str
         jobId={row.jobId}
         from={row.status}
         quoteState={quotes.some((quote) => quote.status === "accepted") ? "accepted" : quotes.some((quote) => quote.status === "sent") ? "sent" : quotes.length > 0 ? "draft" : ""}
-        onSaved={() => say("Status saved.")}
+        onSaved={(status) => { onStatus(status); say("Status saved."); }}
       />
       <a href={quoteHref} className="w-fit font-semibold underline">Write quote</a>
       {flourish ? (

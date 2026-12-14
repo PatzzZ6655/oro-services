@@ -26,7 +26,7 @@ export function StatusCatchUp({
   quoteState?: string;
   /** Set when Confirm next status already chose the target. */
   preset?: string;
-  onSaved: () => void;
+  onSaved: (status: string) => void;
 }) {
   const lists = statusPickerLists(business);
   const [sub, setSub] = useState("");
@@ -57,14 +57,14 @@ export function StatusCatchUp({
   }
 
   async function apply(to: string, rows: { id: CatchStepId; choice: Choice }[]) {
-    const saved = await postJobs<{ href?: string }>("/jobs/api/job", { action: "statusApply", business, jobId, status: to, quoteState, choices: rows });
+    const saved = await postJobs<{ href?: string; status?: string }>("/jobs/api/job", { action: "statusApply", business, jobId, status: to, quoteState, choices: rows });
     if (saved.href) {
       window.location.assign(saved.href);
       return;
     }
     setSteps(null);
     setTarget("");
-    onSaved();
+    onSaved(saved.status?.trim() || to);
   }
 
   async function confirm() {
