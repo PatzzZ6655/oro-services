@@ -3,6 +3,7 @@ import { isBusiness } from "@/lib/jobs-app/types";
 import { publicOrigin } from "@/lib/jobs-app/origin";
 import { allowSmsReply, extractSmsAddress, parseSmsImage } from "@/lib/sms-reply";
 import { normalizePhone } from "@/lib/jobs-app/phones";
+import { attachSkippedPhotoFolder, loadJobDayStep, recordSkippedDeparture } from "@/lib/jobs-app/open-departure";
 import { findSmsPhones, listSmsJobs, matchActiveSmsJobs, matchJobsByPhone, readSmsJobPage, saveTenantPhone, smsJobContacts, withLinkedDepartJob } from "@/lib/sms-reply-jobs";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 
@@ -48,6 +49,23 @@ export async function POST(request: Request): Promise<Response> {
   }
   const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const jobId = typeof row.jobId === "string" ? row.jobId : "";
+  if (row.action === "skip-depart") {
+    if (!isBusiness(row.business) || !jobId) return json({ ok: false, message: "That job was not recognised. Nothing was sent." }, 400);
+    const saved = await recordSkippedDeparture({
+      jobId,
+      business: row.business,
+      title: typeof row.title === "string" ? row.title : "",
+      address: typeof row.address === "string" ? row.address : "",
+      status: typeof row.status === "string" ? row.status : "",
+      linkNow: false,
+    });
+    if (saved.ok) {
+      const title = saved.visit.title;
+      const business = row.business;
+      void attachSkippedPhotoFolder({ jobId, business, title }).catch(() => undefined);
+    }
+    return json(saved, saved.ok ? 200 : 502);
+  }
   if (row.save === true) {
     if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
     const phone = normalizePhone(typeof row.phone === "string" ? row.phone : "");
@@ -82,7 +100,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!listed.body.ok) return json({ ok: false, message: listed.body.message }, listed.status);
     const linkBusiness = isBusiness(row.linkBusiness) ? row.linkBusiness : "";
     const linkJobId = typeof row.linkJobId === "string" ? row.linkJobId : "";
-    const linked = row.depart === true && linkBusiness && linkJobId ? await readSmsJobPage(linkBusiness, linkJobId) : null;
+    const linked = linkBusiness && linkJobId ? await readSmsJobPage(linkBusiness, linkJobId) : null;
     return json({ ok: true, jobs: withLinkedDepartJob(listed.body.jobs, linked) });
   }
   if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
@@ -92,11 +110,13 @@ export async function POST(request: Request): Promise<Response> {
   const listed = await listSmsJobs(undefined, true, true);
   const job = listed.body.ok ? listed.body.jobs.find((item) => item.business === row.business && item.jobId === loaded.jobId) : undefined;
   const details = await loadIntroDetails(loaded.jobId);
+  const dayStep = await loadJobDayStep(loaded.jobId, job?.departedAt ?? "");
   return json({
     ok: true,
     business: loaded.business,
     jobId: loaded.jobId,
     contacts: loaded.contacts,
+    dayStep,
     description: job?.description ?? "",
     area: details.area,
     time: details.time,

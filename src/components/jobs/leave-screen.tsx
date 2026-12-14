@@ -16,7 +16,7 @@ import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { FlowCatch } from "@/components/jobs/flow-catch";
 import { LeaveJobHeader, LeaveJobPicker } from "@/components/jobs/leave-job-header";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle, catchPhotoGoLabel, catchPhotoSkipLabel, catchPhotoTitle } from "@/lib/job-action-hints";
+import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle, catchPhotoGoLabel, catchPhotoSkipLabel, catchPhotoTitle, leaveSkipSmsLabel } from "@/lib/job-action-hints";
 import { savedPhotoCount, type PhotoBook } from "@/lib/jobs-app/photo-book";
 import type { DepartResult } from "@/lib/jobs-app/types";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
@@ -35,6 +35,7 @@ import { clearLeaveNext, parseLeaveNext, readLeaveNext, writeLeaveNext } from "@
 import { keptCount, LEAVE_MAX_EDGE, LEAVE_MAX_PHOTOS, LEAVE_QUALITIES } from "@/lib/jobs-app/photos";
 import type { LeaveResult } from "@/lib/jobs-app/types";
 import { leaveJobChoices, type LeaveChoice } from "@/lib/jobs-app/leave-heading";
+import { leaveDepartCatchHidden, leaveSmsReplyHref } from "@/lib/jobs-app/sms-reply-link";
 import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure-pick";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { clearVisit, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
@@ -57,7 +58,8 @@ export function LeaveScreen() {
   const loaded = ready && !gone ? loadVisit() : null;
   const visit = leaveVisitForRequest(fetched ?? loaded, requestedJob);
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
-  const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business } | null>(null);
+  const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business; status: string } | null>(null);
+  const [profileMiss, setProfileMiss] = useState(false);
   const [choices, setChoices] = useState<LeaveChoice[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [checked, setChecked] = useState<string[]>([]);
@@ -92,6 +94,7 @@ export function LeaveScreen() {
     setFetched(null);
     setFetchDone(false);
     setProfile(null);
+    setProfileMiss(false);
     setResult(null);
     setFinished(null);
     setGone(false);
@@ -201,13 +204,14 @@ export function LeaveScreen() {
     const business = visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
     if (!jobId || !isBusiness(business)) return;
     let cancel = false;
-    postJobs<{ job: { address?: string; title?: string; customer?: string; business: Business; contacts?: { name?: string; role?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
+    postJobs<{ job: { address?: string; title?: string; customer?: string; status?: string; business: Business; contacts?: { name?: string; role?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
       .then((body) => {
         if (cancel) return;
         const tenant = body.job.contacts?.find((contact) => contact.role === "tenant")?.name || body.job.customer || "";
-        setProfile({ address: body.job.address || body.job.title || "", tenant, business: body.job.business });
+        setProfile({ address: body.job.address || body.job.title || "", tenant, business: body.job.business, status: body.job.status ?? "" });
+        setProfileMiss(false);
       })
-      .catch(() => undefined);
+      .catch(() => { if (!cancel) setProfileMiss(true); });
     return () => { cancel = true; };
   }, [visit?.jobId, visit?.business, requestedJob, requestedBusiness]);
 
@@ -264,6 +268,27 @@ export function LeaveScreen() {
       setDepartOffer(result);
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The departure was not recorded. Nothing was sent.");
+    } finally {
+      setCatchBusy(false);
+    }
+  }
+
+  async function catchSkipToSms() {
+    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    setCatchBusy(true);
+    setError("");
+    try {
+      await postJobs("/jobs/api/leave/open", {
+        action: "skip-depart",
+        jobId: requestedJob,
+        business,
+        title: profile?.address || "",
+        address: profile?.address || "",
+        status: profile?.status || "",
+      });
+      router.push(leaveSmsReplyHref(requestedJob, business, "leave"));
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The departure was not skipped. Nothing was sent.");
     } finally {
       setCatchBusy(false);
     }
@@ -437,8 +462,11 @@ export function LeaveScreen() {
       <KeepPage>
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
         {requestedJob || blocked ? jobHeader : null}
-        {!blocked && requestedJob ? (
+        {!blocked && requestedJob && !profile && !profileMiss ? <Spinner label="Opening" /> : null}
+        {!blocked && requestedJob && (profileMiss || (profile && !leaveDepartCatchHidden(profile.status))) ? (
           <>
+            <button type="button" disabled={catchBusy} onClick={() => void catchSkipToSms()} className="min-h-11 rounded-full bg-black px-4 text-left text-base font-semibold text-white disabled:opacity-40">{leaveSkipSmsLabel}</button>
+            <ActionHint id="leaveSkipSms" />
             <FlowCatch
               title={catchLeaveTitle}
               primary={catchDepartDoLabel}
@@ -450,7 +478,7 @@ export function LeaveScreen() {
               onSecondary={() => void catchSkipDepart()}
             />
             {error ? <Alert>{error}</Alert> : null}
-            <Link href="/internal/sms-reply" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
+            <Link href={leaveSmsReplyHref(requestedJob, headerBusiness, "leave")} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
               Go to SMS reply
             </Link>
           </>
@@ -458,7 +486,7 @@ export function LeaveScreen() {
           <Alert>
             No open visit for this job. Record the departure on <span className="whitespace-nowrap">SMS reply</span> first.
           </Alert>
-        ) : choices === null ? (
+        ) : requestedJob ? null : choices === null ? (
           <Spinner label="Opening" />
         ) : (
           <LeaveJobPicker jobs={choices} />

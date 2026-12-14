@@ -94,6 +94,8 @@ export const actionHints = {
   catchStepDo: "打开这一步。打开本身不发送。",
   catchStepSkip: "这一步记为跳过。不发送。",
   leaveSwitch: "选错了就换成别的活儿",
+  leaveSkipSms: "出发记为跳过，打开这单的完工短信。不代发。",
+  smsSkipLeave: "出发记为跳过，换成完工短信。不代发。",
   confirmChase: "只把状态推进到下一步，不发短信",
   neighbour: "只记录联系邻居的进度",
   vacant: "只记下空置、要取钥匙",
@@ -209,9 +211,19 @@ export const catchPhotoGoLabel = "去拍照";
 export const catchPhotoSkipLabel = "跳过";
 export const catchEarlyTitle = "前面的步骤还没记";
 export const leaveSwitchLabel = "换一单";
+export const leaveSkipSmsLabel = "跳过出发，去发完工短信";
+export const smsSkipLeaveLabel = "跳过出发，去完工";
+export const smsBackDepartLabel = "← 回到出发短信";
 export const todoLeaveLabel = "Leave · 完工";
 export const todoDepartLabel = "记出发 / 完工";
 export const calendarBadgeLabel = "开启角标日期";
+
+/** Short line under the SMS job: what is already recorded today. */
+export function departStepLine(step: { depart: "none" | "recorded" | "skipped"; departTime: string; leave: "none" | "recorded" }): string {
+  const depart = step.depart === "skipped" ? "出发：已跳过" : step.depart === "recorded" ? `出发：已记${step.departTime ? ` ${step.departTime}` : ""}` : "出发：未记";
+  const leave = step.leave === "recorded" ? "完工：已记" : "完工：未记";
+  return `${depart} · ${leave}`;
+}
 
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";

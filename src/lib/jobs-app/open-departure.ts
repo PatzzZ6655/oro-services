@@ -8,6 +8,7 @@ import { patchJob } from "@/lib/jobs-app/job-record";
 import { ensureVisitPhotoFolder } from "@/lib/platform/depart/run";
 import type { Business } from "@/lib/jobs-app/types";
 import { departureFromRow, type DepartureRow, type OpenDeparture } from "@/lib/jobs-app/open-departure-pick";
+import { dayStepFromFacts, type DayStep } from "@/lib/jobs-app/sms-reply-link";
 import { plainJobId } from "@/lib/jobs-app/visit";
 
 export { departureFromRow, leaveNeedsServerVisit, pickOpenDeparture, type OpenDeparture } from "@/lib/jobs-app/open-departure-pick";
@@ -140,5 +141,34 @@ export async function rememberOpenDeparture(input: { jobId: string; business: Bu
     );
   } catch {
     // The departure itself already succeeded.
+  }
+}
+
+/** Today's departure and leave for one job. A missing copy still uses the Notion time. */
+export async function loadJobDayStep(jobId: string, notionDepartedAt = "", now = new Date()): Promise<DayStep> {
+  const blank = dayStepFromFacts({ now, notionDepartedAt });
+  try {
+    const query = await copyQuery();
+    if (!query || !jobId.trim()) return blank;
+    const departures = await query<{ departed_at: Date | string | null; result_text: string | null }>(
+      `SELECT departed_at, result_text FROM platform.departures WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
+      [jobId],
+    );
+    const leaves = await query<{ left_at: Date | string | null }>(
+      `SELECT left_at FROM platform.leaves WHERE replace(job_id, '-', '') = replace($1, '-', '') ORDER BY left_at DESC LIMIT 1`,
+      [jobId],
+    );
+    const row = departures[0];
+    const departedAt = row?.departed_at instanceof Date ? row.departed_at.toISOString() : String(row?.departed_at ?? "");
+    const left = leaves[0]?.left_at;
+    return dayStepFromFacts({
+      now,
+      notionDepartedAt,
+      departedAt,
+      skipped: (row?.result_text ?? "").includes('"skipped":true'),
+      leftAt: left instanceof Date ? left.toISOString() : String(left ?? ""),
+    });
+  } catch {
+    return blank;
   }
 }
