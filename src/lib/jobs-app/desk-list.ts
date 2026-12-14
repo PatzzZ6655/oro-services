@@ -32,6 +32,20 @@ export function deskMainOf(status: string): MainStatus | "" {
   return mapStatus(status)?.main ?? "";
 }
 
+/** The list and the open drawer share this row. A saved status has to replace both the grey label and the pill. */
+export function deskRowWithStatus<T extends { status: string; main: MainStatus | "" }>(row: T, status: string): T {
+  return { ...row, status, main: deskMainOf(status) };
+}
+
+export function deskRowsWithStatus<T extends { jobId: string; status: string; main: MainStatus | "" }>(
+  rows: readonly T[],
+  jobId: string,
+  status: string,
+): T[] {
+  const id = jobId.replace(/-/g, "");
+  return rows.map((row) => (row.jobId.replace(/-/g, "") === id ? deskRowWithStatus(row, status) : row));
+}
+
 /** All, or one Main status. An unknown status stays in All. */
 export function deskRowsForMain<T extends { main: string }>(rows: readonly T[], main: string): T[] {
   if (!main || main === "all") return [...rows];

@@ -146,7 +146,7 @@ export async function POST(request: Request) {
     if (!ok) return jobsJson({ ok: false, message: "The status could not be saved." }, 502);
     await rememberStatus(business, jobId, loaded.job.status, next);
     const first = planned.steps.find((step) => choiceFor(body?.choices, step.id) === "do");
-    return jobsJson({ ok: true, href: first?.href ?? "", sends: false });
+    return jobsJson({ ok: true, status: next, main: mapStatus(next)?.main ?? "", href: first?.href ?? "", sends: false });
   }
 
   if (action === "status") {

@@ -23,6 +23,9 @@ test("a forward jump lists the missing steps, and a backward jump saves directly
   assert.deepEqual(catchUpSteps({ ...base, from: "New Work Order", to: "Contacting Tenant 0" }).map((step) => step.id), []);
   assert.deepEqual(catchUpSteps({ ...base, from: "New Work Order", to: "Contacting Tenant 1" }).map((step) => step.label), ["Intro email", "First booking text"]);
   assert.deepEqual(catchUpSteps({ ...base, from: "New Work Order", to: "Quoting" }).map((step) => step.id), ["intro", "sms"]);
+  assert.deepEqual(catchUpSteps({ ...base, from: "Draft", to: "Quoting" }).map((step) => step.id), ["intro", "sms"]);
+  assert.equal(planStepSkip({ step: "intro", status: "Draft", quoteFirst: true, now: "2026-12-14T06:49:00.000Z" }).notion?.Status, undefined);
+  assert.equal(planStepSkip({ step: "sms", status: "Draft", quoteFirst: true, now: "2026-12-14T06:49:00.000Z" }).notion, null);
   assert.deepEqual(catchUpSteps({ ...base, from: "New Work Order", to: "In Progress", quoteFirst: true }).map((step) => step.id), ["intro", "sms", "quote", "book"]);
   assert.deepEqual(catchUpSteps({ ...base, from: "New Work Order", to: "In Progress", introRecorded: true, smsRecorded: true }).map((step) => step.id), ["book"]);
   assert.deepEqual(catchUpSteps({ ...base, from: "In Progress", to: "Quoting" }), []);
