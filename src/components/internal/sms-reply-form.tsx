@@ -6,7 +6,9 @@ import { isSmsTestJob, smsJobSearchAfter } from "@/lib/sms-job-statuses";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
-import { pickLinkedSmsJob, statusSmsDefault } from "@/lib/jobs-app/sms-reply-link";
+import { ActionHint } from "@/components/jobs/action-hint";
+import { smsBackDepartLabel, smsSkipLeaveLabel } from "@/lib/job-action-hints";
+import { dayStepFromFacts, departStepLine, leaveStageMessages, pickLinkedSmsJob, smsJobInProgress, statusSmsDefault, type DayStep } from "@/lib/jobs-app/sms-reply-link";
 import { smsHref } from "@/lib/jobs-app/sms";
 import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
@@ -128,10 +130,12 @@ type Departed = {
 export function SmsReplyForm({
   initialJobId = "",
   initialBusiness = "",
+  initialLeaveStage = false,
   departReady = false,
 }: {
   initialJobId?: string;
   initialBusiness?: "" | SmsReplyBrand;
+  initialLeaveStage?: boolean;
   departReady?: boolean;
 }) {
   const [customerMessage, setCustomerMessage] = useState("");
@@ -190,6 +194,10 @@ export function SmsReplyForm({
   const [wayChoices, setWayChoices] = useState<number[]>([]);
   const [departTime, setDepartTime] = useState("");
   const [departMins, setDepartMins] = useState("15");
+  const [leaveStage, setLeaveStage] = useState(initialLeaveStage);
+  const [dayStep, setDayStep] = useState<DayStep | null>(null);
+  const [leaveOutcome, setLeaveOutcome] = useState<"complete" | "return">("complete");
+  const leaveOutcomeRef = useRef<"complete" | "return">("complete");
   const [linkedJob, setLinkedJob] = useState<{ business: SmsReplyBrand | ""; jobId: string } | null>(
     initialJobId ? { business: initialBusiness === "emoro" || initialBusiness === "emporo" ? initialBusiness : "", jobId: initialJobId } : null,
   );
@@ -306,7 +314,10 @@ export function SmsReplyForm({
       const response = await fetch("/internal/api/sms-reply/jobs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(departReady ? { depart: true, linkJobId: initialJobId, linkBusiness: initialBusiness } : {}),
+        body: JSON.stringify({
+          ...(departReady ? { depart: true } : {}),
+          ...(initialJobId ? { linkJobId: initialJobId, linkBusiness: initialBusiness } : {}),
+        }),
       });
       const payload = (await response.json().catch(() => null)) as { ok?: boolean; jobs?: SmsOpenJob[]; message?: string } | null;
       if (!response.ok || !payload?.ok || !Array.isArray(payload.jobs)) {
@@ -434,6 +445,42 @@ export function SmsReplyForm({
     }
   }
 
+  function showLeaveText(job: { business: SmsReplyBrand; address: string }, name: string, outcome: "complete" | "return" = leaveOutcomeRef.current) {
+    const messages = leaveStageMessages({ name, business: job.business, address: job.address });
+    const chosen = messages.find((item) => item.id === outcome) ?? messages[0];
+    if (!chosen) return;
+    leaveOutcomeRef.current = chosen.id;
+    setLeaveOutcome(chosen.id);
+    setDraft(chosen.text);
+    setDraftEdited(false);
+    setReady(true);
+    setLeaveStage(true);
+  }
+
+  async function skipDepartToLeave(job: SmsOpenJob) {
+    setDeparting(true);
+    setError("");
+    setJobsNote("");
+    try {
+      const response = await fetch("/internal/api/sms-reply/jobs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "skip-depart", business: job.business, jobId: job.jobId, title: job.title, address: job.address, status: job.status }),
+      });
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      if (!response.ok || !body?.ok) {
+        setJobsNote(body?.message || "The departure was not skipped. Nothing was sent.");
+        return;
+      }
+      setDayStep((current) => ({ depart: "skipped", departTime: "", leave: current?.leave ?? "none" }));
+      showLeaveText(job, customerName);
+    } catch {
+      setJobsNote("The departure was not skipped. Nothing was sent.");
+    } finally {
+      setDeparting(false);
+    }
+  }
+
   async function chooseJob(job: SmsOpenJob, fromShot = "", applyDefault = false) {
     const key = `${job.business}:${job.jobId}`;
     jobKeyRef.current = key;
@@ -474,7 +521,7 @@ export function SmsReplyForm({
       fields.current.address = job.address;
       fields.current.brand = job.business;
     }
-    if (applyDefault && !draftEdited && !fields.current.templateId) {
+    if (applyDefault && !initialLeaveStage && !draftEdited && !fields.current.templateId) {
       const suggestion = statusSmsDefault(job.status);
       if (suggestion) chooseTemplate(suggestion.id, suggestion.variant);
     }
@@ -495,9 +542,13 @@ export function SmsReplyForm({
         area?: string;
         time?: string;
         visits?: string;
+        dayStep?: DayStep;
       } | null;
       if (!response.ok || !payload?.ok || !Array.isArray(payload.contacts)) {
         setJobsNote(payload?.message || "The tenant number could not be read. Type it below.");
+        const step = payload?.dayStep ?? dayStepFromFacts({ notionDepartedAt: job.departedAt });
+        setDayStep(step);
+        if (initialLeaveStage || (smsJobInProgress(job.status) && step.depart !== "none")) showLeaveText(job, "");
         return;
       }
       introRef.current = {
@@ -508,6 +559,21 @@ export function SmsReplyForm({
       };
       const visible = visibleSmsTenants(payload.contacts);
       setContacts(visible);
+      const step = payload.dayStep ?? dayStepFromFacts({ notionDepartedAt: job.departedAt });
+      setDayStep(step);
+      const openLeave = initialLeaveStage || (smsJobInProgress(job.status) && step.depart !== "none");
+      if (openLeave && !draftEdited) {
+        const who = smsReplyGreetingName(visible) || visible[0]?.name || "";
+        const messages = leaveStageMessages({ name: who, business: job.business, address: job.address });
+        const chosen = messages.find((item) => item.id === leaveOutcomeRef.current) ?? messages[0];
+        if (chosen) {
+          leaveOutcomeRef.current = chosen.id;
+          setLeaveOutcome(chosen.id);
+          setDraft(chosen.text);
+          setReady(true);
+        }
+        setLeaveStage(true);
+      }
       if (fields.current.templateId === "first-visit" && !draftEdited) paintTemplate({});
       const wanted = normalizePhone(fromShot || shotPhoneRef.current);
       const defaults = wanted ? defaultSmsTenants(visible, wanted) : firstBookingTenantPhones(visible);
@@ -904,7 +970,38 @@ export function SmsReplyForm({
           }}
           className="mt-1 flex min-h-12 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-left"
         >
-          {selectedJob ? (
+          {selectedJob && smsJobInProgress(selectedJob.status) && dayStep ? (
+          <p className="mt-2 text-sm text-neutral-500">{departStepLine(dayStep)}</p>
+        ) : null}
+        {leaveStage && selectedJob ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <button type="button" onClick={() => setLeaveStage(false)} className="w-fit text-sm font-semibold underline">{smsBackDepartLabel}</button>
+            <div className="flex flex-wrap gap-2">
+              {leaveStageMessages({
+                name: customerName,
+                business: selectedJob.business,
+                address: selectedJob.address,
+              }).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={leaveOutcome === item.id}
+                  onClick={() => {
+                    leaveOutcomeRef.current = item.id;
+                    setLeaveOutcome(item.id);
+                    setDraft(item.text);
+                    setDraftEdited(false);
+                    setReady(true);
+                  }}
+                  className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${leaveOutcome === item.id ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {selectedJob ? (
             <>
               <span className={`size-2.5 shrink-0 rounded-full ${selectedJob.business === "emoro" ? "bg-brand-orange" : "bg-brand-blue"}`} aria-hidden />
               <span className="sr-only">{smsReplyBrands[selectedJob.business]}</span>
@@ -954,7 +1051,7 @@ export function SmsReplyForm({
             </div>
           </div>
         ) : null}
-        {departTarget && departAsk ? (
+        {departTarget && !leaveStage && departAsk ? (
           <div className="mt-3 flex flex-col gap-2" role="group" aria-label="Choose one">
             <p className="text-sm text-slate-700">Choose one. Nothing is recorded until you do.</p>
             <button type="button" disabled={departing} onClick={() => void recordDeparture(departTarget, "repair")} className="min-h-11 rounded-xl border border-black px-4 text-left text-base font-semibold disabled:opacity-60">
@@ -965,15 +1062,32 @@ export function SmsReplyForm({
             </button>
           </div>
         ) : null}
-        {departTarget && !departAsk ? (
-          <button
-            type="button"
-            disabled={departing}
-            onClick={() => void recordDeparture(departTarget)}
-            className="mt-3 flex min-h-16 w-full items-center justify-center rounded-xl bg-black px-4 text-xl font-semibold text-white disabled:opacity-60"
-          >
-            {departing ? "Recording departure" : "出发 Depart"}
-          </button>
+        {departTarget && !leaveStage && !departAsk ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <div className="flex items-start gap-2">
+              <button
+                type="button"
+                disabled={departing}
+                onClick={() => void recordDeparture(departTarget)}
+                className="flex min-h-16 flex-1 items-center justify-center rounded-xl bg-black px-4 text-xl font-semibold text-white disabled:opacity-60"
+              >
+                {departing ? "Recording departure" : "出发 Depart"}
+              </button>
+              {smsJobInProgress(departTarget.status) && dayStep?.depart === "none" ? (
+                <div className="flex flex-1 flex-col gap-1">
+                  <button
+                    type="button"
+                    disabled={departing}
+                    onClick={() => void skipDepartToLeave(departTarget)}
+                    className="flex min-h-16 items-center justify-center rounded-xl border border-black px-3 text-base font-semibold disabled:opacity-60"
+                  >
+                    {smsSkipLeaveLabel}
+                  </button>
+                  <ActionHint id="smsSkipLeave" />
+                </div>
+              ) : null}
+            </div>
+          </div>
         ) : null}
         {departed ? (
           <section className="mt-3 flex flex-col gap-3 rounded-xl border border-black bg-white p-3">
@@ -1061,7 +1175,7 @@ export function SmsReplyForm({
             )}
           </section>
         ) : null}
-        {selectedJob && !(isSmsTestJob(selectedJob.title) || isSmsTestJob(selectedJob.address)) ? (
+        {selectedJob && !leaveStage && !(isSmsTestJob(selectedJob.title) || isSmsTestJob(selectedJob.address)) ? (
           <div className="mt-3 flex flex-col gap-2">
             <button type="button" className="flex min-h-14 items-center justify-center rounded-xl border border-black px-4 text-lg font-semibold" onClick={() => void chaseAction(selectedJob, "next")}>
               还没回

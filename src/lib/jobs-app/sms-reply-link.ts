@@ -1,14 +1,67 @@
 import { mapStatus } from "@/lib/job-status/map";
+import { leaveBrand, leaveSms } from "@/lib/platform/leave/plan";
 import { suggestTemplates } from "@/lib/sms-templates";
+import { visitDepartedToday } from "@/lib/jobs-app/visit";
 
 /** Leave opens SMS reply on this job. An empty job stays on the picker. */
-export function leaveSmsReplyHref(jobId: string, business: string): string {
+export function leaveSmsReplyHref(jobId: string, business: string, stage: "" | "leave" = ""): string {
   const id = jobId.trim();
   if (!id) return "/internal/sms-reply";
   const params = new URLSearchParams();
   params.set("job", id);
   if (business === "emoro" || business === "emporo") params.set("business", business);
+  if (stage === "leave") params.set("stage", "leave");
   return `/internal/sms-reply?${params.toString()}`;
+}
+
+export type DayStep = {
+  depart: "none" | "recorded" | "skipped";
+  departTime: string;
+  leave: "none" | "recorded";
+};
+
+function melbourneClock(value: string): string {
+  if (!value.includes("T") && !/\d{1,2}:\d{2}/.test(value)) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+}
+
+/** Today's departure and leave, from the stored row and the job's Departed At. */
+export function dayStepFromFacts(input: { now?: Date; notionDepartedAt?: string; departedAt?: string; skipped?: boolean; leftAt?: string }): DayStep {
+  const now = input.now ?? new Date();
+  const stored = (input.departedAt ?? "").trim();
+  const notion = (input.notionDepartedAt ?? "").trim();
+  const storedToday = visitDepartedToday(stored, now);
+  const notionToday = visitDepartedToday(notion, now);
+  const when = storedToday ? stored : notionToday ? notion : "";
+  const depart = input.skipped && (storedToday || notionToday) ? "skipped" : when ? "recorded" : "none";
+  return {
+    depart,
+    departTime: depart === "recorded" ? melbourneClock(when) : "",
+    leave: visitDepartedToday(input.leftAt ?? "", now) ? "recorded" : "none",
+  };
+}
+
+/** Short line under the job. */
+export function departStepLine(step: DayStep): string {
+  const depart = step.depart === "skipped" ? "出发：已跳过" : step.depart === "recorded" ? `出发：已记${step.departTime ? ` ${step.departTime}` : ""}` : "出发：未记";
+  const leave = step.leave === "recorded" ? "完工：已记" : "完工：未记";
+  return `${depart} · ${leave}`;
+}
+
+export function smsJobInProgress(status: string): boolean {
+  return /^In Progress\b/.test(status.trim());
+}
+
+/** The two Leave messages already used when a visit is finished. Complete is first. */
+export function leaveStageMessages(input: { name: string; business: "emoro" | "emporo" | ""; address: string }): { id: "complete" | "return"; label: string; text: string }[] {
+  const business = input.business === "emporo" ? "emporo" : "emoro";
+  const shared = { name: input.name, brand: leaveBrand(business), address: input.address };
+  return [
+    { id: "complete", label: "Job complete", text: leaveSms({ ...shared, outcome: "complete" }) },
+    { id: "return", label: "Return visit needed", text: leaveSms({ ...shared, outcome: "return" }) },
+  ];
 }
 
 /** The listed job for this link, or null when the id or business does not match. */

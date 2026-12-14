@@ -25,7 +25,7 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Page({ searchParams }: { searchParams: Promise<{ job?: string; business?: string; depart?: string }> }) {
+export default function Page({ searchParams }: { searchParams: Promise<{ job?: string; business?: string; depart?: string; stage?: string }> }) {
   return (
     <Suspense fallback={<PortalFallback />}>
       <SmsReplyPage searchParams={searchParams} />
@@ -33,7 +33,7 @@ export default function Page({ searchParams }: { searchParams: Promise<{ job?: s
   );
 }
 
-async function SmsReplyPage({ searchParams }: { searchParams: Promise<{ job?: string; business?: string; depart?: string }> }) {
+async function SmsReplyPage({ searchParams }: { searchParams: Promise<{ job?: string; business?: string; depart?: string; stage?: string }> }) {
   await connection();
   const user = await requireUser();
   const query = await searchParams;
@@ -46,7 +46,7 @@ async function SmsReplyPage({ searchParams }: { searchParams: Promise<{ job?: st
         Paste the customer&apos;s text or a screenshot, dictate what you want to say in Chinese, then send the English yourself.
       </p>
       <div className="mt-4">
-        <SmsReplyForm initialJobId={job} initialBusiness={business} departReady={query.depart === "1" || Boolean(job)} />
+        <SmsReplyForm initialJobId={job} initialBusiness={business} initialLeaveStage={query.stage === "leave"} departReady={query.stage !== "leave" && (query.depart === "1" || Boolean(job))} />
       </div>
     </PortalFrame>
   );

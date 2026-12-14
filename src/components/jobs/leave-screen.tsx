@@ -16,7 +16,7 @@ import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { FlowCatch } from "@/components/jobs/flow-catch";
 import { LeaveJobHeader, LeaveJobPicker } from "@/components/jobs/leave-job-header";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle, catchPhotoGoLabel, catchPhotoSkipLabel, catchPhotoTitle } from "@/lib/job-action-hints";
+import { catchDepartDoLabel, catchDepartSkipLabel, catchLeaveTitle, catchPhotoGoLabel, catchPhotoSkipLabel, catchPhotoTitle, leaveSkipSmsLabel } from "@/lib/job-action-hints";
 import { savedPhotoCount, type PhotoBook } from "@/lib/jobs-app/photo-book";
 import type { DepartResult } from "@/lib/jobs-app/types";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
@@ -273,6 +273,27 @@ export function LeaveScreen() {
     }
   }
 
+  async function catchSkipToSms() {
+    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    setCatchBusy(true);
+    setError("");
+    try {
+      await postJobs("/jobs/api/leave/open", {
+        action: "skip-depart",
+        jobId: requestedJob,
+        business,
+        title: profile?.address || "",
+        address: profile?.address || "",
+        status: profile?.status || "",
+      });
+      router.push(leaveSmsReplyHref(requestedJob, business, "leave"));
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The departure was not skipped. Nothing was sent.");
+    } finally {
+      setCatchBusy(false);
+    }
+  }
+
   async function catchSkipDepart() {
     const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
     setCatchBusy(true);
@@ -444,6 +465,8 @@ export function LeaveScreen() {
         {!blocked && requestedJob && !profile && !profileMiss ? <Spinner label="Opening" /> : null}
         {!blocked && requestedJob && (profileMiss || (profile && !leaveDepartCatchHidden(profile.status))) ? (
           <>
+            <button type="button" disabled={catchBusy} onClick={() => void catchSkipToSms()} className="min-h-11 rounded-full bg-black px-4 text-left text-base font-semibold text-white disabled:opacity-40">{leaveSkipSmsLabel}</button>
+            <ActionHint id="leaveSkipSms" />
             <FlowCatch
               title={catchLeaveTitle}
               primary={catchDepartDoLabel}
@@ -455,7 +478,7 @@ export function LeaveScreen() {
               onSecondary={() => void catchSkipDepart()}
             />
             {error ? <Alert>{error}</Alert> : null}
-            <Link href={leaveSmsReplyHref(requestedJob, headerBusiness)} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
+            <Link href={leaveSmsReplyHref(requestedJob, headerBusiness, "leave")} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
               Go to SMS reply
             </Link>
           </>
