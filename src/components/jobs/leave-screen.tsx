@@ -8,7 +8,7 @@ import { useClientReady } from "@/components/jobs/client-ready";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { PhotoBurst } from "@/components/jobs/photo-burst";
-import { compressFiles } from "@/components/jobs/resize-image";
+import { compressJobPhotos } from "@/components/jobs/resize-image";
 import { SmsPicker } from "@/components/jobs/sms-picker";
 import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
@@ -32,7 +32,7 @@ import {
   type LeaveDraft,
 } from "@/lib/jobs-app/leave-draft";
 import { clearLeaveNext, parseLeaveNext, readLeaveNext, writeLeaveNext } from "@/lib/jobs-app/next-visit";
-import { keptCount, LEAVE_MAX_EDGE, LEAVE_MAX_PHOTOS, LEAVE_QUALITIES } from "@/lib/jobs-app/photos";
+import { keptCount, LEAVE_MAX_PHOTOS } from "@/lib/jobs-app/photos";
 import type { LeaveResult } from "@/lib/jobs-app/types";
 import { leaveJobChoices, type LeaveChoice } from "@/lib/jobs-app/leave-heading";
 import { leaveDepartCatchHidden, leaveSmsReplyHref } from "@/lib/jobs-app/sms-reply-link";
@@ -652,7 +652,7 @@ export function LeaveScreen() {
     if (!outcome) return;
     try {
       setBusy("Compressing photos");
-      const compressed = photos.length > 0 ? await compressFiles(photos, LEAVE_MAX_EDGE, LEAVE_QUALITIES) : [];
+      const compressed = photos.length > 0 ? await compressJobPhotos(photos) : [];
       const count = keptCount(compressed.map((file) => file.size));
       if (photos.length > 0 && count === 0) {
         showMarks({ photos: "The photos are too large. Choose fewer." });

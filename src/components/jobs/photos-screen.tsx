@@ -7,7 +7,7 @@ import { ErrorBanner } from "@/components/jobs/field-error";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { renderCollage } from "@/components/jobs/photo-collage";
 import { GhostCamera } from "@/components/jobs/photos-camera";
-import { resizeToJpeg } from "@/components/jobs/resize-image";
+import { compressJobPhoto } from "@/components/jobs/resize-image";
 import { deletePending, getPending, listPending, putPending, setWaitingCount, waitingCount, type PendingPhoto } from "@/components/jobs/photo-pending";
 import { FlowCatch } from "@/components/jobs/flow-catch";
 import { JobsButton, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
@@ -60,7 +60,7 @@ function logoUrl(business: Business): string {
 }
 
 async function prepare(file: File): Promise<File> {
-  return resizeToJpeg(file, 1600, 0.7, 0);
+  return compressJobPhoto(file);
 }
 
 async function takenStamp(file: File): Promise<string> {
