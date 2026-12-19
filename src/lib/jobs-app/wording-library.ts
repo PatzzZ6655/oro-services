@@ -1,8 +1,9 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { loadNeonClauses, loadNeonWording } from "@/lib/platform/library/store";
 
 /**
- * Reads the invoice wording and clause libraries. The Notion tables are the
- * source today. A later platform can replace this module without changing the draft.
+ * Reads the invoice wording and clause libraries. Neon is used first.
+ * If those tables have no wording or clause rows yet, the Notion tables are read.
  */
 export type WordingExample = {
   invoiceNo: string;
@@ -178,6 +179,23 @@ export function notionWordingLibrary(fetchImpl: typeof fetch = fetch): WordingLi
     async clauses(brand, context) {
       const rows = (await load(clauseSource)).filter((row) => selectName(row.Version) === "v1 current").map(clauseFrom);
       return selectClauses(rows, brand, context);
+    },
+  };
+}
+
+/** Neon wording and clauses first. Empty Neon tables fall back to Notion. */
+export function platformWordingLibrary(fetchImpl: typeof fetch = fetch): WordingLibrary {
+  const notion = notionWordingLibrary(fetchImpl);
+  return {
+    async examples(brand, context) {
+      const rows = await loadNeonWording(brand).catch(() => []);
+      if (rows.length > 0) return selectWordingExamples(rows, brand, context);
+      return notion.examples(brand, context);
+    },
+    async clauses(brand, context) {
+      const rows = await loadNeonClauses().catch(() => []);
+      if (rows.length > 0) return selectClauses(rows, brand, context);
+      return notion.clauses(brand, context);
     },
   };
 }

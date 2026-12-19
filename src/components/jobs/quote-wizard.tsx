@@ -6,8 +6,11 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { PriceHintLine } from "@/components/jobs/price-hint";
+import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { insertSnippetNotes } from "@/lib/jobs-app/notes-library";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
 import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
@@ -465,6 +468,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             Description
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="What this quote covers. Type it here. It is not taken from the job." />
           </label>
+          <PriceHintLine business={business} text={`${description} ${brief}`} />
           <label className="flex flex-col gap-2 text-base">
             Amount ex GST
             <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="300.00" />
@@ -514,6 +518,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
               <textarea value={note} onChange={(event) => setSections({ ...sections, notes: sections.notes.map((row, item) => (item === index ? event.target.value : row)) })} rows={2} className={`${fieldClass} py-3`} />
             </label>
           ))}
+          <SnippetPicker business={business} onInsert={(text) => setSections((current) => ({ ...current, notes: insertSnippetNotes(current.notes, text) }))} />
           {suggestions.length > 0 ? (
             <div className="flex flex-col gap-2">
               <p className="text-lg font-semibold">Suggested additions</p>
@@ -537,6 +542,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
               Total ex GST
               <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="150.00" />
               {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
+              <PriceHintLine business={business} text={`${sections.serviceOverview} ${sections.workItems.map((item) => `${item.title} ${item.desc}`).join(" ")} ${description}`} />
             </label>
           ) : (
             <div className="flex flex-col gap-3">
@@ -550,6 +556,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
                 <input value={optionB} onChange={(event) => setOptionB(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="220.00" />
                 {amountsReady("one", { one: optionB, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(optionB)}</span> : null}
               </label>
+              <PriceHintLine business={business} text={`${sections.serviceOverview} ${sections.workItems.map((item) => `${item.title} ${item.desc}`).join(" ")} ${description}`} />
             </div>
           )}
           <ReviseBox busy={false} rounds={rounds} onRevise={(note) => void revise(note)} />

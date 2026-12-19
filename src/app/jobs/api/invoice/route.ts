@@ -4,7 +4,7 @@ import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections }
 import { draftFormalInvoice, reviseInvoiceSections, suggestInvoiceEmailLine } from "@/lib/jobs-app/draft-ai";
 import { englishInvoiceDictation, invoicePhotoDictation, invoicePhotoOptions, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
 import { photoJobId } from "@/lib/jobs-app/photo-drive";
-import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
+import { platformWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
@@ -687,7 +687,7 @@ export async function POST(request: Request) {
     const title = typeof input.title === "string" ? input.title : "";
     const facts = await loadJobPhotoFacts(business, photoJobId(jobId), title);
     const dictation = englishInvoiceDictation(spoken);
-    const clauses = await notionWordingLibrary().clauses(business, { text: `${title}\n${dictation}`, invoiceType: invoiceTypeLabel(type), document: "invoice" });
+    const clauses = await platformWordingLibrary().clauses(business, { text: `${title}\n${dictation}`, invoiceType: invoiceTypeLabel(type), document: "invoice" });
     const result = await invoiceDraft({ business, type, jobId, dictation });
     if (!result.body.ok) return jobsJson(result.body, result.status);
     const nextTasks = attachPhotoFacts(result.body.draft.tasks, facts);
@@ -704,7 +704,7 @@ export async function POST(request: Request) {
       notesText: typeof input.notesText === "string" ? input.notesText : "",
     };
     try {
-      const library = notionWordingLibrary();
+      const library = platformWordingLibrary();
       const hint = {
         text: [current.primaryObjective, ...current.tasks.map((task) => `${task.label} ${task.text}`), current.notesText].join("\n"),
         invoiceType: invoiceTypeLabel(type),
