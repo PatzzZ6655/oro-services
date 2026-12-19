@@ -491,6 +491,14 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
   return before;
 }
 
+/** Records Sent after the invoice was marked sent outside this system. No email is stored. Notion is not written. */
+export async function markInvoiceSentOutside(input: { query: Query; id: string; number: string }): Promise<void> {
+  await input.query(
+    `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
+    [input.id, JSON.stringify({ number: input.number.trim(), emailed: false, outside: true })],
+  );
+}
+
 /** Records Sent after the mailbox accepted the email. Stores the message id so a later reminder can reply on that email. Notion is not written. */
 export async function markInvoiceSent(input: { query: Query; id: string; number: string; messageId?: string; subject?: string }): Promise<void> {
   await input.query(

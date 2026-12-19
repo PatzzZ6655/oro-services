@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
@@ -20,6 +21,7 @@ import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
+import { DeskNav } from "@/components/jobs/desk-nav";
 import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
@@ -48,6 +50,7 @@ export function DeskList() {
   const [quick, setQuick] = useState<DeskQuickChip[]>([]);
   const [sort, setSort] = useState<DeskSort>("status");
   const today = deskMelbourneDay(new Date());
+  const search = useSearchParams();
   const statusRows = deskRowsForMain(rows ?? [], main);
   const shown = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
   const quickChips: { id: DeskQuickChip; label: string }[] = [
@@ -67,6 +70,13 @@ export function DeskList() {
   useEffect(() => {
     setSort(deskSortChoice(window.localStorage.getItem(deskSortStorageKey)));
   }, []);
+
+  useEffect(() => {
+    const job = (search.get("job") ?? "").trim();
+    if (!job || !rows) return;
+    const match = rows.find((row) => row.jobId.replace(/-/g, "") === job.replace(/-/g, ""));
+    if (match) setOpenId(match.jobId);
+  }, [rows, search]);
 
   function chooseSort(next: DeskSort) {
     setSort(next);
@@ -179,7 +189,7 @@ export function DeskList() {
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
-            <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
+            <DeskNav current="jobs" />
             <Link href="/jobs/contacts" className="text-sm font-semibold underline">Contact preview</Link>
             <h1 className="text-2xl font-semibold">Quotes and invoices</h1>
           </div>
