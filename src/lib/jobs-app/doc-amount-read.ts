@@ -1,5 +1,15 @@
 import { amountFromDocumentText, driveFileId, type DocumentAmount } from "@/lib/jobs-app/doc-amount";
 
+type CacheEntry = { modified: string; amount: DocumentAmount; checkedAt: number };
+
+const amountCache = new Map<string, CacheEntry>();
+const freshMs = 2 * 60 * 1000;
+const budgetMs = 8_000;
+
+export function clearDocumentAmountCache(): void {
+  amountCache.clear();
+}
+
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {
   const body = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID?.trim() ?? "",
@@ -12,18 +22,27 @@ async function googleToken(fetchImpl: typeof fetch): Promise<string> {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
   if (!response?.ok) return "";
   const json = (await response.json()) as { access_token?: string };
   return json.access_token?.trim() ?? "";
 }
 
+async function modifiedTime(fileId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
+  const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=modifiedTime&supportsAllDrives=true`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(4_000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  const json = (await response.json()) as { modifiedTime?: string };
+  return json.modifiedTime?.trim() ?? "";
+}
+
 async function docText(fileId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
   const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent("text/plain")}`, {
     headers: { authorization: `Bearer ${token}` },
-    cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(6_000),
   }).catch(() => null);
   if (!response?.ok) return "";
   return response.text();
@@ -32,8 +51,7 @@ async function docText(fileId: string, token: string, fetchImpl: typeof fetch): 
 async function pdfText(fileId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
   const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, {
     headers: { authorization: `Bearer ${token}` },
-    cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
   if (!response?.ok) return "";
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -51,21 +69,33 @@ async function pdfText(fileId: string, token: string, fetchImpl: typeof fetch): 
   return pages.join("\n");
 }
 
+async function cachedAmount(fileId: string, token: string, fetchImpl: typeof fetch, read: () => Promise<string>): Promise<DocumentAmount> {
+  const cached = amountCache.get(fileId);
+  if (cached && Date.now() - cached.checkedAt < freshMs) return cached.amount;
+  const modified = await modifiedTime(fileId, token, fetchImpl);
+  if (cached && modified && cached.modified === modified) {
+    cached.checkedAt = Date.now();
+    return cached.amount;
+  }
+  const amount = amountFromDocumentText(await read());
+  amountCache.set(fileId, { modified, amount, checkedAt: Date.now() });
+  return amount;
+}
+
 async function readAmount(docId: string, pdfUrl: string, token: string, fetchImpl: typeof fetch): Promise<DocumentAmount> {
   if (docId) {
-    const text = await docText(docId, token, fetchImpl);
-    const found = amountFromDocumentText(text);
+    const found = await cachedAmount(docId, token, fetchImpl, () => docText(docId, token, fetchImpl));
     if (found.amountInc || found.amountEx || found.note) return found;
   }
   const pdfId = driveFileId(pdfUrl);
-  if (!pdfId) return { amountInc: "", amountEx: "", note: "" };
-  return amountFromDocumentText(await pdfText(pdfId, token, fetchImpl));
+  if (!pdfId || pdfId === docId) return { amountInc: "", amountEx: "", note: "", source: "" };
+  return cachedAmount(pdfId, token, fetchImpl, () => pdfText(pdfId, token, fetchImpl));
 }
 
-async function mapPool<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+async function mapPool<T>(items: T[], limit: number, deadline: number, work: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
   async function worker() {
-    while (next < items.length) {
+    while (next < items.length && Date.now() < deadline) {
       const index = next;
       next += 1;
       const item = items[index];
@@ -75,7 +105,7 @@ async function mapPool<T>(items: T[], limit: number, work: (item: T) => Promise<
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
 }
 
-/** Fills a blank list amount from the linked Doc or PDF. Nothing is written back. */
+/** Fills a blank list amount from the linked Doc or PDF. Cached by file and modified time. Nothing is written back. */
 export async function fillMissingDocumentAmounts<T extends { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string }>(
   rows: T[],
   fetchImpl: typeof fetch = fetch,
@@ -84,8 +114,10 @@ export async function fillMissingDocumentAmounts<T extends { amountInc: string; 
   if (missing.length === 0) return rows;
   const token = await googleToken(fetchImpl);
   if (!token) return rows;
-  await mapPool(missing, 6, async (row) => {
-    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), token, fetchImpl).catch(() => ({ amountInc: "", amountEx: "", note: "" }));
+  const deadline = Date.now() + budgetMs;
+  await mapPool(missing, 4, deadline, async (row) => {
+    if (Date.now() >= deadline) return;
+    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), token, fetchImpl).catch(() => ({ amountInc: "", amountEx: "", note: "", source: "" }));
     if (found.amountInc) row.amountInc = found.amountInc;
     if (found.amountEx) row.amountEx = found.amountEx;
     if (found.note) row.amountNote = found.note;
