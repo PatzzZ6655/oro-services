@@ -21,6 +21,8 @@ import { jobCopyPrefill } from "@/lib/jobs-app/job-copy";
 import { catchUpSteps, type CatchStepId } from "@/lib/jobs-app/status-catch-up";
 import { jobStepLinks } from "@/lib/jobs-app/next-step";
 import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
+import { setContactMute, withJobMutes } from "@/lib/platform/contacts/mute-store";
+import { loadIntroBounce } from "@/lib/platform/intro/bounce-store";
 
 export const maxDuration = 30;
 
@@ -50,7 +52,9 @@ export async function POST(request: Request) {
   if (action === "load") {
     const loaded = await loadJob(business, jobId);
     if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
-    const phone = loaded.job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
+    const contacts = await withJobMutes(loaded.job.jobId, loaded.job.contacts);
+    const bounce = await loadIntroBounce(loaded.job.jobId);
+    const phone = contacts.find((contact) => contact.role === "tenant" && contact.phone && !contact.phoneMuted)?.phone ?? "";
     const details = await loadIntroDetails(jobId);
     const visitDepartedAt = await loadVisitDepartedAt(business, loaded.job.jobId);
     const marks = await loadJobStepMarks([loaded.job.jobId]);
@@ -58,15 +62,34 @@ export async function POST(request: Request) {
     const family = await loadJobFamily(loaded.job.jobId);
     const saved = await latestHandStatus(jobId).catch(() => null);
     const status = statusShown(loaded.job.status, saved);
+    const introEmailStatus = bounce ? "bounced" : loaded.job.introEmailStatus;
     return jobsJson({
       ok: true,
-      job: { ...loaded.job, status, visitDepartedAt, ...mark },
+      job: {
+        ...loaded.job,
+        contacts,
+        status,
+        visitDepartedAt,
+        ...mark,
+        introEmailStatus,
+        introBouncedAt: bounce?.bouncedAt ?? "",
+        introBounceRecipient: bounce?.recipient ?? "",
+      },
       family,
       bookingAllowed: bookingConfirmAllowed(phone).allowed,
       quoteFirst: details.time === "quote" || family.jobType === "quote",
       nativeKeyEmail: nativeKeyEmailEnabled(),
       nativeNeighbourEmail: nativeNeighbourEmailEnabled(),
     });
+  }
+
+  if (action === "muteContact") {
+    const kind = body?.kind === "phone" || body?.kind === "email" ? body.kind : "";
+    const value = typeof body?.value === "string" ? body.value : "";
+    if (!kind || !value.trim()) return jobsJson({ ok: false, message: "Choose a phone or email." }, 400);
+    const saved = await setContactMute({ jobId, kind, value, muted: body?.muted !== false });
+    if (!saved.ok) return jobsJson({ ok: false, message: saved.message }, 502);
+    return jobsJson({ ok: true, sends: false });
   }
 
   if (action === "skipStep") {

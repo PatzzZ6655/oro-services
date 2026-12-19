@@ -1,4 +1,4 @@
-import { skippedStepLabel } from "@/lib/intro-chip";
+import { bouncedStepLabel, skippedStepLabel } from "@/lib/intro-chip";
 import { todoDepartLabel, todoLeaveLabel } from "@/lib/job-action-hints";
 import { mapStatus } from "@/lib/job-status/map";
 import { stageLine } from "@/lib/job-status/stage";
@@ -19,6 +19,7 @@ export type JobStepFacts = {
   createdAt?: string;
   introStatus?: string;
   introAt?: string;
+  introBouncedAt?: string;
   emailThreadId?: string;
   emailMsgId?: string;
   /** True when Messages was opened, false when we know it was not. Omitted means infer from the status. */
@@ -70,7 +71,7 @@ export type JobStepId = "intro" | "sms" | "book" | "keys" | "neighbour" | "quote
 export type JobChecklistItem = {
   id: JobStepId;
   label: string;
-  state: "done" | "next" | "later" | "skipped";
+  state: "done" | "next" | "later" | "skipped" | "bounced";
   when: string;
   href: string;
   skippable: boolean;
@@ -99,7 +100,13 @@ function introStatusKey(facts: JobStepFacts): string {
   return text(facts.introStatus).toLowerCase().replace(/\s+/g, "");
 }
 
+function introBounced(facts: JobStepFacts): boolean {
+  if (text(facts.introBouncedAt)) return true;
+  return introStatusKey(facts) === "bounced";
+}
+
 function introWasSent(facts: JobStepFacts): boolean {
+  if (introBounced(facts)) return false;
   const status = introStatusKey(facts);
   if (status === "sent" || status === "queued" || status === "alreadysent") return true;
   return Boolean(text(facts.emailThreadId) || text(facts.emailMsgId));
@@ -308,7 +315,7 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
     items: steps.map((step) => ({
       id: step.id,
       label: step.label,
-      state: step.skipped ? "skipped" : step.done ? "done" : step.id === pending?.id ? "next" : "later",
+      state: step.skipped ? "skipped" : step.id === "intro" && introBounced(facts) ? "bounced" : step.done ? "done" : step.id === pending?.id ? "next" : "later",
       when: step.done && !step.skipped ? step.when : "",
       href: step.href,
       skippable: !step.done && (step.id === "intro" || step.id === "sms" || step.id === "book"),
@@ -446,6 +453,9 @@ export function deskStepItems(facts: JobStepFacts, links: JobStepLinks = jobStep
     if (!deskPatStep(item.id)) return [];
     if (item.state === "skipped") {
       return [{ id: item.id, label: item.label, text: skippedStepLabel(item.id), skipped: true, href: item.href || deskCatchUpHref(item.id, links) }];
+    }
+    if (item.state === "bounced") {
+      return [{ id: item.id, label: item.label, text: bouncedStepLabel(item.label), skipped: false, href: item.href || deskCatchUpHref(item.id, links) }];
     }
     if (item.state === "done") {
       return [{ id: item.id, label: item.label, text: `✓ ${item.label}`, skipped: false, href: "" }];

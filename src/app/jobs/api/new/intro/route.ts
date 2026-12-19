@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
   const input = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const action = input.action === "skip" ? "skip" : input.action === "send" ? "send" : "";
+  const action = input.action === "skip" ? "skip" : input.action === "send" || input.action === "resend" ? "send" : "";
   const business = input.business;
   const tenants = Array.isArray(input.tenants)
     ? input.tenants
@@ -40,9 +40,15 @@ export async function POST(request: Request) {
   const details = readIntroDetails(input.details);
   await saveIntroDetails(jobId, details);
   if (quoteFirstChosen(details)) await placeOnQuotingPath(business, jobId);
-  const loaded = nativeIntroEnabled() ? await loadJob(business, jobId).catch(() => null) : null;
+  const loaded = await loadJob(business, jobId).catch(() => null);
   const phones = loaded && loaded.ok ? loaded.job.contacts.map((contact) => contact.phone) : [];
-  if (nativeIntroAllowed(phones)) {
+  const { loadContactMutes } = await import("@/lib/platform/contacts/mute-store");
+  const { skipMutedTenants } = await import("@/lib/platform/contacts/mute");
+  const { loadIntroBounce } = await import("@/lib/platform/intro/bounce-store");
+  const mutes = await loadContactMutes(jobId).catch(() => []);
+  const liveTenants = skipMutedTenants(tenants, mutes);
+  const bounce = action === "send" ? await loadIntroBounce(jobId).catch(() => null) : null;
+  if (nativeIntroEnabled() && nativeIntroAllowed(phones)) {
     const result = await sendNativeIntro({
       phones,
       action,
@@ -53,7 +59,8 @@ export async function POST(request: Request) {
       desc: typeof input.desc === "string" ? input.desc : "",
       subject: typeof input.subject === "string" ? input.subject : "",
       body: typeof input.body === "string" ? input.body : "",
-      tenants,
+      tenants: liveTenants,
+      resend: Boolean(bounce) || input.action === "resend",
     });
     return jobsJson(result.body, result.status);
   }
@@ -63,7 +70,7 @@ export async function POST(request: Request) {
     desc: typeof input.desc === "string" ? input.desc : "",
     address: typeof input.address === "string" ? input.address : "",
     pmAgency: typeof input.pmAgency === "string" ? input.pmAgency : "",
-    tenants,
+    tenants: liveTenants,
     action,
     ccPm: input.ccPm === true || input.ccPm === "1" || input.ccPm === 1,
     pmEmail: typeof input.pmEmail === "string" ? input.pmEmail : "",

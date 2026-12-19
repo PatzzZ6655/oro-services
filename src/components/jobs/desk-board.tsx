@@ -23,6 +23,8 @@ import {
   type DeskRow,
 } from "@/lib/jobs-app/desk-list";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
+import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
+import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 
 const addressWidth = 248;
 const workWidth = 220;
@@ -38,6 +40,7 @@ function deskFacts(row: DeskRow) {
     photoSkippedAt: row.photoSkippedAt,
     introStatus: row.introStatus,
     introAt: row.introAt,
+    introBouncedAt: row.introBouncedAt,
     introSkippedAt: row.introSkippedAt,
     smsSkippedAt: row.smsSkippedAt,
     bookSkippedAt: row.bookSkippedAt,
@@ -241,7 +244,27 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
       </Section>
       <Section title="People">
         <Field label="Tenant" value={row.tenantName || "—"} />
-        <Field label="Tenant phone" value={phone || "—"} />
+        <div>
+          <p className="text-xs text-slate-500">Tenant phone</p>
+          <p className="text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={row.tenantPhoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
+        </div>
+        <div>
+          <p className="text-xs text-slate-500">Tenant email</p>
+          <p className="text-sm text-slate-900">{row.tenantEmail ? <MutedValue value={row.tenantEmail} muted={row.tenantEmailMuted} badge={wrongEmailLabel} /> : "—"}</p>
+        </div>
+        <TenantMuteControls
+          business={row.business}
+          jobId={row.jobId}
+          address={row.address || row.title}
+          tenantName={row.tenantName ?? ""}
+          phone={row.tenantPhone ?? ""}
+          email={row.tenantEmail ?? ""}
+          phoneMuted={row.tenantPhoneMuted}
+          emailMuted={row.tenantEmailMuted}
+          pmEmail={row.pmEmail}
+          bounced={Boolean(row.introBouncedAt)}
+          onChanged={() => window.location.reload()}
+        />
         <Field label="PM / agency" value={deskPm(row, customerTitles)} />
       </Section>
       <section>

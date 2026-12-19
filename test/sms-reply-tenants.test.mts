@@ -26,11 +26,11 @@ const tenants: SmsJobContact[] = [
   { name: "Pat Real", phone: "0411 111 111" },
 ];
 
-test("placeholder tenants stay hidden, and the default is still one person", () => {
+test("placeholder tenants stay hidden, and the default is every valid tenant", () => {
   const visible = visibleSmsTenants(tenants);
   assert.deepEqual(visible.map((contact) => contact.name), ["Sam Lee", "Alex Chen", "Jo Park"]);
-  assert.deepEqual(defaultSmsTenants(visible), []);
-  assert.deepEqual(defaultSmsTenants(visible, "0412345679"), ["+61412345679"]);
+  assert.deepEqual(defaultSmsTenants(visible), ["+61412345678", "+61412345679", "+61412345670"]);
+  assert.deepEqual(defaultSmsTenants(visible, "0412345679"), ["+61412345679", "+61412345678", "+61412345670"]);
   assert.deepEqual(defaultSmsTenants([{ name: "Sam Lee", phone: "0412345678" }]), ["+61412345678"]);
 });
 

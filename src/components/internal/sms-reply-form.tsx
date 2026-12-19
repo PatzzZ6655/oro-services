@@ -1221,21 +1221,25 @@ export function SmsReplyForm({
         {contacts.length > 1 ? (
           <fieldset className="mt-3">
             <legend className="text-sm font-medium text-slate-800">Tenant contact</legend>
-            <p className="mt-1 text-sm text-slate-600">Tap a name to add them. Tap again to remove them.</p>
+            <p className="mt-1 text-sm text-slate-600">All valid tenants start ticked. Untick anyone who should not get this text.</p>
             <div className="mt-1 space-y-2">
               {contacts.map((contact) => {
                 const on = selectedPhones.includes(contact.phone);
                 return (
-                  <button
+                  <label
                     key={contact.phone}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => applyTenants(contacts, toggleSmsTenant(contacts, selectedPhones, contact.phone), jobKey.startsWith("emporo:") ? "emporo" : "emoro")}
                     className={`flex min-h-12 w-full items-center justify-between rounded-xl border px-3 text-left text-sm ${on ? "border-brand-navy bg-slate-50" : "border-slate-300 bg-white"}`}
                   >
-                    <span className="font-semibold text-slate-900">{contact.name || "Tenant"}</span>
-                    <span className="text-slate-600">{contact.phone}{on ? " · Selected" : ""}</span>
-                  </button>
+                    <span className="flex items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => applyTenants(contacts, toggleSmsTenant(contacts, selectedPhones, contact.phone), jobKey.startsWith("emporo:") ? "emporo" : "emoro")}
+                      />
+                      <span className="font-semibold text-slate-900">{contact.name || "Tenant"}</span>
+                    </span>
+                    <span className="text-slate-600">{contact.phone}</span>
+                  </label>
                 );
               })}
             </div>

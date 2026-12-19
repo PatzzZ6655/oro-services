@@ -69,7 +69,9 @@ async function slotFacts(jobId: string, business: "emoro" | "emporo") {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const next = nextSlotVisit(visits, today);
   const situation = slotSituation(visits, notified);
-  const tenant = loaded && loaded.ok ? loaded.job.contacts.find((contact) => contact.role === "tenant") : undefined;
+  const { withJobMutes } = await import("@/lib/platform/contacts/mute-store");
+  const contacts = loaded && loaded.ok ? await withJobMutes(loaded.job.jobId, loaded.job.contacts) : [];
+  const tenant = contacts.find((contact) => contact.role === "tenant" && !contact.phoneMuted) ?? contacts.find((contact) => contact.role === "tenant");
   return {
     ok: true,
     situation,
@@ -77,9 +79,9 @@ async function slotFacts(jobId: string, business: "emoro" | "emporo") {
     line: slotStatusLine(situation, next ? slotWhen(next.date, next.time) : ""),
     address: loaded && loaded.ok ? loaded.job.address : "",
     status: loaded && loaded.ok ? loaded.job.status : "",
-    phone: tenant?.phone ?? "",
+    phone: tenant?.phoneMuted ? "" : (tenant?.phone ?? ""),
     tenantName: tenant?.name ?? "",
-    tenantEmail: tenant?.email ?? "",
+    tenantEmail: tenant?.emailMuted ? "" : (tenant?.email ?? ""),
     pmEmail: loaded && loaded.ok ? loaded.job.pmEmail : "",
   };
 }

@@ -210,11 +210,13 @@ export async function loadDepartFacts(business: Business, jobId: string, fetchIm
   const latest: DepartVisit | null = typeof number === "number" && typeof latestRow?.id === "string"
     ? { id: notionId(latestRow.id), number, departedAt: typeof departed === "string" ? departed : "", leftAt: typeof left === "string" ? left : "", photos: typeof photos === "string" ? photos : "" }
     : null;
+  const { withoutMutedSmsContacts } = await import("@/lib/platform/contacts/mute-store");
+  const livePeople = await withoutMutedSmsContacts(id, people).catch(() => people);
   return {
     title: titleText(properties.Job),
     address: rollupTitle(properties[addressName[business]]),
     status: selectName(properties.Status),
-    people,
+    people: livePeople,
     latest,
   };
 }

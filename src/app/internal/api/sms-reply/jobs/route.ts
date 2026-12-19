@@ -106,7 +106,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!isBusiness(row.business)) return json({ ok: false, message: "That job was not recognised." }, 400);
   const contacts = await smsJobContacts(row.business, jobId, undefined, true, true);
   if (!contacts.body.ok) return json({ ok: false, message: contacts.body.message }, contacts.status);
-  const loaded = contacts.body;
+  const { withoutMutedSmsContacts } = await import("@/lib/platform/contacts/mute-store");
+  const loaded = { ...contacts.body, contacts: await withoutMutedSmsContacts(contacts.body.jobId, contacts.body.contacts) };
   const listed = await listSmsJobs(undefined, true, true);
   const job = listed.body.ok ? findDepartJob(listed.body.jobs, loaded.jobId, loaded.business) : null;
   const details = await loadIntroDetails(loaded.jobId);

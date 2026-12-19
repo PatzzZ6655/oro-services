@@ -109,7 +109,7 @@ export async function POST(request: Request): Promise<Response> {
     currentStatus: text(body?.currentStatus),
     address: text(body?.address),
     tenantName: text(body?.tenantName),
-    tenantEmail: text(body?.tenantEmail),
+    tenantEmail: await liveTenantEmail(jobId, text(body?.tenantEmail)),
     pmEmail: text(body?.pmEmail),
     actor: user?.email || "booking",
     threadId: text(body?.threadId),
@@ -161,16 +161,18 @@ async function oneJob(jobId: string, businessRaw: string) {
   if (!business) return { ok: false, message: "That job could not be opened." };
   const loaded = await loadJob(business, jobId);
   if (!loaded.ok) return { ok: false, message: loaded.message };
-  const tenants = loaded.job.contacts.filter((contact) => contact.role === "tenant");
-  const bookable = tenants.filter((contact) => placeholderKind(contact.name, contact.email) === null && contact.phone.trim());
-  const namedTenant = bookable[0] ?? tenants[0] ?? loaded.job.contacts[0];
-  const phone = namedTenant?.phone ?? "";
+  const { withJobMutes } = await import("@/lib/platform/contacts/mute-store");
+  const contacts = await withJobMutes(loaded.job.jobId, loaded.job.contacts);
+  const tenants = contacts.filter((contact) => contact.role === "tenant");
+  const bookable = tenants.filter((contact) => placeholderKind(contact.name, contact.email) === null && contact.phone.trim() && !contact.phoneMuted);
+  const namedTenant = bookable[0] ?? tenants.find((contact) => !contact.phoneMuted && !contact.emailMuted) ?? tenants[0] ?? contacts[0];
+  const phone = namedTenant?.phoneMuted ? "" : (namedTenant?.phone ?? "");
   const details = await loadIntroDetails(loaded.job.jobId);
   const smsHref = scheduleSmsHref({
     status: loaded.job.status,
     vacant: loaded.job.vacant,
     tenantName: namedTenant?.name ?? "",
-    tenantEmail: namedTenant?.email ?? "",
+    tenantEmail: namedTenant?.emailMuted ? "" : (namedTenant?.email ?? ""),
     tenantPhone: phone,
     pmName: loaded.job.customer,
     pmPhone: loaded.job.pmPhone,
@@ -224,6 +226,13 @@ async function findBusiness(jobId: string): Promise<"emoro" | "emporo" | ""> {
   const listed = await listNoteJobs();
   const found = listed.jobs.find((job) => job.jobId.replace(/-/g, "") === jobId.replace(/-/g, ""));
   return found?.business === "emporo" || found?.business === "emoro" ? found.business : "";
+}
+
+async function liveTenantEmail(jobId: string, email: string): Promise<string> {
+  const { loadContactMutes } = await import("@/lib/platform/contacts/mute-store");
+  const { emailIsMuted } = await import("@/lib/platform/contacts/mute");
+  const mutes = await loadContactMutes(jobId).catch(() => []);
+  return emailIsMuted(email, mutes) ? "" : email;
 }
 
 function visitsFromScheduled(scheduled: string): { id: string; date: string; time: string; eventId: string }[] {
