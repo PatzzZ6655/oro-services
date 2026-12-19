@@ -3,7 +3,7 @@ import { isBusiness, type Business } from "@/lib/jobs-app/types";
 
 const notionVersion = "2025-09-03";
 
-const clientSources: Record<Business, string> = {
+export const clientSources: Record<Business, string> = {
   emoro: "897728e3-ee66-4be3-89ae-740d896d6b77",
   emporo: "64c91037-f9ca-8297-a3a2-87bc134c5bda",
 };
@@ -19,6 +19,26 @@ function plainText(value: unknown): string {
     .join("")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function emailOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const email = (value as { email?: unknown }).email;
+  return typeof email === "string" ? email.trim() : "";
+}
+
+/** Lowercase Customer Email to the Customer title. The first title wins. */
+export function customerEmailTitlesFromPages(results: readonly unknown[]): Record<string, string> {
+  const titles: Record<string, string> = {};
+  for (const item of results) {
+    if (!item || typeof item !== "object") continue;
+    const properties = (item as { properties?: Record<string, unknown> }).properties ?? {};
+    const email = emailOf(properties.Email).toLowerCase();
+    const name = plainText(properties.Customer);
+    if (!email || !name || titles[email]) continue;
+    titles[email] = name;
+  }
+  return titles;
 }
 
 function clientsFromNotion(payload: unknown): AgencyClient[] {
@@ -76,4 +96,41 @@ export async function findAgencyClients(
   } catch {
     return empty;
   }
+}
+
+/** Customer titles keyed by lowercase email. A failed read returns an empty map. */
+export async function loadCustomerEmailTitles(business: string, fetchImpl?: FetchLike): Promise<Record<string, string>> {
+  if (!isBusiness(business)) return {};
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
+  if (!token) return {};
+  const call = fetchImpl ?? globalThis.fetch;
+  const titles: Record<string, string> = {};
+  let cursor = "";
+  try {
+    for (let page = 0; page < 20; page += 1) {
+      const body: Record<string, unknown> = { page_size: 100 };
+      if (cursor) body.start_cursor = cursor;
+      const response = await call(`https://api.notion.com/v1/data_sources/${clientSources[business]}/query`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "notion-version": notionVersion,
+        },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) break;
+      const payload = (await response.json().catch(() => null)) as { results?: unknown[]; has_more?: boolean; next_cursor?: string | null } | null;
+      for (const [email, name] of Object.entries(customerEmailTitlesFromPages(payload?.results ?? []))) {
+        if (!titles[email]) titles[email] = name;
+      }
+      if (payload?.has_more !== true || !payload.next_cursor) break;
+      cursor = payload.next_cursor;
+    }
+  } catch {
+    return titles;
+  }
+  return titles;
 }

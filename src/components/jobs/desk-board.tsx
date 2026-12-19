@@ -3,16 +3,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Key, X } from "lucide-react";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { copyJobLabel, deskBookLabel, deskChangeTimeLabel } from "@/lib/job-action-hints";
+import { catchUpDoLabel, copyJobLabel, deskBookLabel, deskChangeTimeLabel, deskWorkLabel } from "@/lib/job-action-hints";
 import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { formatWorkList } from "@/lib/jobs-app/tenant-text";
-import { deskStepLines } from "@/lib/jobs-app/next-step";
+import { deskStepItems, jobStepLinks, type DeskStepItem } from "@/lib/jobs-app/next-step";
 import {
   deskAmountInc,
   deskContactPending,
   deskKeyPickup,
   deskMainBar,
+  deskMainLabels,
   deskMainTone,
   deskMoney,
   deskOnDay,
@@ -22,15 +23,39 @@ import {
   type DeskRow,
 } from "@/lib/jobs-app/desk-list";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
-import { mainStatusLabels } from "@/lib/job-status/map";
 
 const addressWidth = 248;
-const tenantWidth = 176;
+const workWidth = 220;
+const stepsWidth = 196;
+
+function deskFacts(row: DeskRow) {
+  return {
+    status: row.status,
+    scheduled: row.scheduled,
+    departedAt: row.departSkippedAt ? "" : row.departedOn,
+    departSkippedAt: row.departSkippedAt,
+    completedAt: row.completedOn,
+    photoSkippedAt: row.photoSkippedAt,
+    introStatus: row.introStatus,
+    introAt: row.introAt,
+    introSkippedAt: row.introSkippedAt,
+    smsSkippedAt: row.smsSkippedAt,
+    bookSkippedAt: row.bookSkippedAt,
+    completionEmailed: row.completionEmailed,
+    visitDepartedAt: row.departSkippedAt ? "" : row.departedOn,
+    vacant: row.vacant,
+  };
+}
+
+function deskRowSteps(row: DeskRow): DeskStepItem[] {
+  return deskStepItems(deskFacts(row), jobStepLinks({ jobId: row.jobId, business: row.business }));
+}
 
 export function DeskBoard({
   rows,
   openId,
   today,
+  customerTitles = {},
   onOpen,
   onClose,
   panel,
@@ -38,6 +63,7 @@ export function DeskBoard({
   rows: readonly DeskRow[];
   openId: string;
   today: string;
+  customerTitles?: Readonly<Record<string, string>>;
   onOpen: (jobId: string) => void;
   onClose: () => void;
   panel: (row: DeskRow) => ReactNode;
@@ -61,14 +87,14 @@ export function DeskBoard({
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         <div className="h-full overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-max border-separate border-spacing-0 text-left">
-            <caption className="sr-only">Jobs. Address and tenant stay visible. Open a row for quotes, invoices, and the rest of the job.</caption>
+            <caption className="sr-only">Jobs. Address stays visible. Open a row for quotes, invoices, and the rest of the job.</caption>
             <thead>
               <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <th style={{ width: addressWidth, minWidth: addressWidth, maxWidth: addressWidth }} className="sticky left-0 top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2">Address</th>
-                <th style={{ left: addressWidth, width: tenantWidth, minWidth: tenantWidth, maxWidth: tenantWidth }} className="sticky top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)]">Tenant</th>
+                <th style={{ width: addressWidth, minWidth: addressWidth, maxWidth: addressWidth }} className="sticky left-0 top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)]">Address</th>
+                <th style={{ width: workWidth, minWidth: workWidth, maxWidth: workWidth }} className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2 normal-case tracking-normal">{deskWorkLabel}</th>
                 <th className="sticky top-0 z-20 min-w-44 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
                 <th className="sticky top-0 z-20 min-w-28 border-b border-slate-200 bg-slate-50 px-3 py-2">Scheduled</th>
-                <th className="sticky top-0 z-20 min-w-40 border-b border-slate-200 bg-slate-50 px-3 py-2">PM / agency</th>
+                <th style={{ width: stepsWidth, minWidth: stepsWidth }} className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">Steps</th>
                 <th className="sticky top-0 z-20 min-w-24 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
                 <th className="sticky top-0 z-20 min-w-40 border-b border-slate-200 bg-slate-50 px-3 py-2">Flags</th>
                 <th className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">More</th>
@@ -88,7 +114,7 @@ export function DeskBoard({
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-lg flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} />
+              <DeskSummary row={open} today={today} customerTitles={customerTitles} />
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
                 <div className="flex flex-col">
@@ -121,8 +147,8 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
           <div className="mt-1.5"><CompanyBadge business={row.business} /></div>
         </div>
       </td>
-      <td style={{ left: addressWidth, width: tenantWidth, minWidth: tenantWidth, maxWidth: tenantWidth }} className={`sticky z-10 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)] ${cell}`}>
-        <TenantBlock name={row.tenantName ?? ""} phone={row.tenantPhone ?? ""} />
+      <td style={{ width: workWidth, minWidth: workWidth, maxWidth: workWidth }} className={cell}>
+        <WorkBlock description={row.description ?? ""} />
       </td>
       <td className={cell}>
         <StatusBlock status={row.status} main={row.main} />
@@ -130,7 +156,9 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
       <td className={`${cell} text-sm`}>
         <Schedule scheduled={row.scheduled ?? ""} today={today} />
       </td>
-      <td className={`${cell} text-sm font-medium text-slate-800`}>{deskPm(row) || "—"}</td>
+      <td style={{ width: stepsWidth, minWidth: stepsWidth }} className={cell}>
+        <StepsBlock steps={deskRowSteps(row)} />
+      </td>
       <td className={`${cell} text-right text-sm font-semibold tabular-nums text-slate-900`}>{deskMoney(deskAmountInc(row)) || "—"}</td>
       <td className={cell}><Flags row={row} today={today} /></td>
       <td className={cell}>
@@ -177,22 +205,12 @@ function DeskPanelHead({
   );
 }
 
-function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; today: string; showInvoiceStatus?: boolean }) {
-  const mapped = row.main ? mainStatusLabels[row.main] : "";
+function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
+  const mapped = row.main ? deskMainLabels[row.main] : "";
   const status = mapped ? `${mapped} · ${row.status}` : row.status;
   const phone = row.tenantPhone ? formatPhone(row.tenantPhone) : "";
   const work = formatWorkList(row.description ?? "");
-  const steps = deskStepLines({
-    status: row.status,
-    scheduled: row.scheduled,
-    departedAt: row.departSkippedAt ? "" : row.departedOn,
-    departSkippedAt: row.departSkippedAt,
-    completedAt: row.completedOn,
-    photoSkippedAt: row.photoSkippedAt,
-    introStatus: row.introStatus,
-    introSkippedAt: row.introSkippedAt,
-    visitDepartedAt: row.departSkippedAt ? "" : row.departedOn,
-  });
+  const steps = deskRowSteps(row);
   return (
     <>
       {deskOverdue(row, today) ? <p className="rounded-xl bg-rose-100 px-3 py-2 text-sm font-semibold text-rose-950">Invoice overdue</p> : null}
@@ -208,7 +226,12 @@ function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; 
         <section>
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Steps</h3>
           <ul className="mt-2 flex flex-col gap-1">
-            {steps.map((line) => <li key={line} className="text-sm text-slate-900">{line}</li>)}
+            {steps.map((step) => (
+              <li key={step.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-900">
+                <span>{step.text}</span>
+                {step.skipped && step.href ? <a href={step.href} className="font-semibold underline">{catchUpDoLabel}</a> : null}
+              </li>
+            ))}
           </ul>
         </section>
       ) : null}
@@ -219,7 +242,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false }: { row: DeskRow; 
       <Section title="People">
         <Field label="Tenant" value={row.tenantName || "—"} />
         <Field label="Tenant phone" value={phone || "—"} />
-        <Field label="PM / agency" value={deskPm(row) || "—"} />
+        <Field label="PM / agency" value={deskPm(row, customerTitles)} />
       </Section>
       <section>
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
@@ -284,23 +307,31 @@ function StatusBlock({ status, main }: { status: string; main: DeskRow["main"] }
   if (!main) return <span className="text-sm">{status}</span>;
   return (
     <span className="block max-w-52 text-left">
-      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{mainStatusLabels[main]}</span>
+      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{deskMainLabels[main]}</span>
       <span className="mt-1 block text-[11px] leading-4 text-slate-500">{status}</span>
     </span>
   );
 }
 
-function TenantBlock({ name, phone }: { name: string; phone: string }) {
-  const dial = phone ? normalizePhone(phone) : null;
+function WorkBlock({ description }: { description: string }) {
+  const work = formatWorkList(description);
+  if (!work) return <span className="text-sm text-slate-400">—</span>;
+  return <p className="line-clamp-3 whitespace-pre-line break-words text-sm leading-5 text-slate-800">{work}</p>;
+}
+
+function StepsBlock({ steps }: { steps: readonly DeskStepItem[] }) {
+  if (steps.length === 0) return <span className="text-sm text-slate-400">—</span>;
   return (
-    <div>
-      <p className="text-sm font-semibold text-slate-900">{name || "—"}</p>
-      {dial ? (
-        <a href={`tel:${dial}`} onClick={(event) => event.stopPropagation()} className="mt-0.5 inline-flex min-h-11 items-center text-sm font-medium text-slate-700 underline decoration-slate-300 underline-offset-2">
-          {formatPhone(phone)}
-        </a>
-      ) : phone ? <p className="mt-0.5 text-sm text-slate-700">{phone}</p> : <p className="mt-0.5 text-xs text-slate-400">No phone</p>}
-    </div>
+    <ul className="flex flex-col gap-0.5">
+      {steps.map((step) => (
+        <li key={step.id} className="flex flex-wrap items-baseline gap-x-1 text-xs leading-4 text-slate-800">
+          <span>{step.text}</span>
+          {step.skipped && step.href ? (
+            <a href={step.href} onClick={(event) => event.stopPropagation()} className="font-semibold underline">{catchUpDoLabel}</a>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -327,7 +358,7 @@ function Schedule({ scheduled, today }: { scheduled: string; today: string }) {
   );
 }
 
-export function PhoneBoard({ rows, today }: { rows: readonly DeskRow[]; today: string }) {
+export function PhoneBoard({ rows, today, customerTitles = {} }: { rows: readonly DeskRow[]; today: string; customerTitles?: Readonly<Record<string, string>> }) {
   const [openId, setOpenId] = useState("");
   const open = rows.find((row) => row.jobId === openId) ?? null;
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -358,7 +389,7 @@ export function PhoneBoard({ rows, today }: { rows: readonly DeskRow[]; today: s
           <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={() => setOpenId("")} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} showInvoiceStatus />
+              <DeskSummary row={open} today={today} showInvoiceStatus customerTitles={customerTitles} />
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
                 <div className="flex flex-col">

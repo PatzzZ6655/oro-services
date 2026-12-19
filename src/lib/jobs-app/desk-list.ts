@@ -1,8 +1,20 @@
 import type { Business } from "@/lib/jobs-app/types";
-import { mainStatusLabels, mapStatus, type MainStatus } from "@/lib/job-status/map";
+import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
+
+/** English-only chips on /jobs/list. The staff home keeps the bilingual mainStatusLabels. */
+export const deskMainLabels: Record<MainStatus, string> = {
+  new: "New",
+  contacting: "Contacting Tenant",
+  quoting: "Quoting",
+  in_progress: "In Progress",
+  finished: "Finished, to invoice",
+  invoicing: "Invoicing",
+  complete: "Complete",
+  closed: "Closed",
+};
 
 /** Same pills on the desktop list and the staff home. */
 export const deskMainTone: Record<MainStatus, string> = {
@@ -110,7 +122,7 @@ export function deskMainChoices(rows: readonly { main: string }[]): { id: "all" 
   const present = new Set(rows.map((row) => row.main));
   return [
     { id: "all", label: "All" },
-    ...deskMainOrder.filter((id) => present.has(id)).map((id) => ({ id, label: mainStatusLabels[id] })),
+    ...deskMainOrder.filter((id) => present.has(id)).map((id) => ({ id, label: deskMainLabels[id] })),
   ];
 }
 
@@ -148,9 +160,13 @@ export type DeskJob = {
   completedOn?: string;
   editedAt?: string;
   introStatus?: string;
+  introAt?: string;
   introSkippedAt?: string;
+  smsSkippedAt?: string;
+  bookSkippedAt?: string;
   departSkippedAt?: string;
   photoSkippedAt?: string;
+  completionEmailed?: boolean;
 };
 
 export type DeskQuickChip = "today" | "week" | "to_invoice" | "overdue" | "key_pickup";
@@ -316,10 +332,16 @@ export function deskMoney(value: string): string {
   return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(amount);
 }
 
-/** Customer name from the quote or invoice, otherwise the PM email on the job. */
-export function deskPm(row: { pmEmail?: string; quote: DeskDoc | null; invoices: readonly DeskDoc[] }): string {
+/** Quote or invoice customer, then the Customer title for the PM email, then the raw email. Display only. */
+export function deskPm(
+  row: { pmEmail?: string; quote: DeskDoc | null; invoices: readonly DeskDoc[] },
+  titles: Readonly<Record<string, string>> = {},
+): string {
   const named = (row.quote?.customer ?? "").trim() || row.invoices.map((item) => (item.customer ?? "").trim()).find(Boolean) || "";
-  return named || (row.pmEmail ?? "").trim();
+  if (named) return named;
+  const email = (row.pmEmail ?? "").trim();
+  if (!email) return "—";
+  return (titles[email.toLowerCase()] ?? "").trim() || email;
 }
 
 /** Row click, the Details button, and Esc or Close. */
