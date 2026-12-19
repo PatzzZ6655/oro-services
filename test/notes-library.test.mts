@@ -14,9 +14,11 @@ import { matchPriceIndex, priceIndexSnapshot } from "@/lib/jobs-app/price-index"
 import { platformWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { ensureLibrarySchema, listLibrarySnippets, listPriceIndex, saveLibrarySnippet } from "@/lib/platform/library/store";
 
-const migration = readFileSync(new URL("../db/migrations/044_notes_library_and_price_index.sql", import.meta.url), "utf8");
+const notesMigration = readFileSync(new URL("../db/migrations/044_notes_library_and_price_index.sql", import.meta.url), "utf8");
+const priceMigration = readFileSync(new URL("../db/migrations/045_price_reference_stats.sql", import.meta.url), "utf8");
+const billingMigration = readFileSync(new URL("../db/migrations/025_platform_billing.sql", import.meta.url), "utf8");
 
-function memoryQuery(): Query {
+function memoryQuery(withOldPriceIndex = false): Query {
   const db = newDb({ noAstCoverageCheck: true });
   db.public.none("CREATE SCHEMA IF NOT EXISTS platform");
   let nextId = 1;
@@ -26,7 +28,29 @@ function memoryQuery(): Query {
     implementation: () => `11111111-1111-4111-8111-${String(nextId++).padStart(12, "0")}`,
     impure: true,
   });
-  for (const statement of sqlStatements(migration)) db.public.none(statement);
+  if (withOldPriceIndex) {
+    db.public.none(`CREATE TABLE IF NOT EXISTS platform.price_index (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      source text,
+      source_ref text,
+      business text NULL,
+      issued_on date,
+      suburb text,
+      trade text,
+      job_type_id text,
+      description_text text,
+      amount_ex_gst numeric(12, 2),
+      amount_basis text,
+      labour_hours numeric,
+      doc_ref text,
+      parse_confidence text,
+      reviewed boolean DEFAULT false,
+      excluded boolean DEFAULT false,
+      excluded_reason text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`);
+  }
+  for (const statement of sqlStatements(`${notesMigration}\n${priceMigration}`)) db.public.none(statement);
   const { Pool } = db.adapters.createPg();
   const pool = new Pool();
   return async (text, params = []) => {
@@ -35,15 +59,18 @@ function memoryQuery(): Query {
   };
 }
 
-test("the library migration is additive and seeds five bathroom notes plus 33 price rows", () => {
-  assert.match(migration, /platform\.notes_library/);
-  assert.match(migration, /platform\.price_index/);
-  assert.doesNotMatch(migration, /DROP TABLE|ALTER TABLE|DELETE FROM/);
+test("the library migrations are additive and seed five bathroom notes plus 33 price rows", () => {
+  assert.match(notesMigration, /platform\.notes_library/);
+  assert.doesNotMatch(notesMigration, /CREATE TABLE IF NOT EXISTS platform\.price_index/);
+  assert.match(priceMigration, /platform\.price_reference_stats/);
+  assert.doesNotMatch(priceMigration, /CREATE TABLE IF NOT EXISTS platform\.price_index/);
+  assert.doesNotMatch(`${notesMigration}\n${priceMigration}`, /DROP TABLE|ALTER TABLE|DELETE FROM/);
+  assert.match(billingMigration, /CREATE TABLE IF NOT EXISTS platform\.price_index/);
   assert.equal(bathroomSeedSnippets.length, 5);
   assert.equal(priceIndexSnapshot.length, 33);
-  assert.match(migration, /AS 3740 waterproofing/);
-  assert.match(migration, /Apartment shared walls/);
-  assert.match(migration, /Historical and active moisture/);
+  assert.match(notesMigration, /AS 3740 waterproofing/);
+  assert.match(notesMigration, /Apartment shared walls/);
+  assert.match(notesMigration, /Historical and active moisture/);
 });
 
 test("snippet insert keeps existing note text", () => {
@@ -80,6 +107,19 @@ test("the library store seeds notes and price rows, and can save a snippet", asy
   await ensureLibrarySchema(query);
   const notes = await listLibrarySnippets(query);
   assert.equal(notes.filter((row) => row.sourceNotionId.startsWith("seed:bathroom-")).length, 5);
+  const prices = await listPriceIndex(query);
+  assert.equal(prices.length, 33);
+});
+
+test("library schema setup leaves the older billing price_index table untouched", async () => {
+  const query = memoryQuery(true);
+  await ensureLibrarySchema(query);
+  const oldRows = await query<Record<string, unknown>>(`SELECT * FROM platform.price_index LIMIT 1`);
+  assert.equal(oldRows.length, 0);
+  await query(`INSERT INTO platform.price_index (id, job_type_id, trade) VALUES ('11111111-1111-4111-8111-000000000099', 'tap', 'Plumbing')`);
+  const kept = await query<{ job_type_id: string }>(`SELECT job_type_id FROM platform.price_index`);
+  assert.equal(kept[0]?.job_type_id, "tap");
+  await assert.rejects(() => query(`SELECT work_type FROM platform.price_index`));
   const prices = await listPriceIndex(query);
   assert.equal(prices.length, 33);
   const saved = await saveLibrarySnippet({
