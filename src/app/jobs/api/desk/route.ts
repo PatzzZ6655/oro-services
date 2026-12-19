@@ -11,7 +11,7 @@ import { muteJobKey } from "@/lib/platform/contacts/mute";
 import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
 import { loadCustomerEmailTitles } from "@/lib/jobs-app/clients";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
-import { fillMissingDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
+import { applyStoredDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
 
 export const maxDuration = 60;
 
@@ -102,8 +102,8 @@ export async function POST(request: Request) {
     };
   });
   const [quotes, invoices, customerTitles] = await Promise.all([
-    recentDocs(business, "quote").then((rows) => fillMissingDocumentAmounts(rows.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })))),
-    recentDocs(business, "invoice").then((rows) => fillMissingDocumentAmounts(rows.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })))),
+    recentDocs(business, "quote").then((rows) => applyStoredDocumentAmounts(rows.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })))),
+    recentDocs(business, "invoice").then((rows) => applyStoredDocumentAmounts(rows.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })))),
     loadCustomerEmailTitles(business),
   ]);
   return jobsJson({

@@ -25,7 +25,10 @@ export function DocList({ kind }: { kind: DocListKind }) {
   function load() {
     setError("");
     return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business })
-      .then((result) => setRows(result.rows))
+      .then((result) => {
+        setRows(result.rows);
+        return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business, fill: true }).then((filled) => setRows(filled.rows)).catch(() => undefined);
+      })
       .catch(() => { setRows([]); setError("The list could not be loaded."); });
   }
 
@@ -34,7 +37,11 @@ export function DocList({ kind }: { kind: DocListKind }) {
     setRows(null);
     setChip("all");
     postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business })
-      .then((result) => { if (!cancel) setRows(result.rows); })
+      .then((result) => {
+        if (cancel) return;
+        setRows(result.rows);
+        return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business, fill: true }).then((filled) => { if (!cancel) setRows(filled.rows); });
+      })
       .catch(() => { if (!cancel) { setRows([]); setError("The list could not be loaded."); } });
     return () => { cancel = true; };
   }, [kind, business]);
