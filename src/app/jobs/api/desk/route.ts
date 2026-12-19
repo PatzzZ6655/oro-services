@@ -1,6 +1,8 @@
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
+import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
@@ -57,7 +59,8 @@ export async function POST(request: Request) {
   }
   const input = body && typeof body === "object" ? body as { business?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
-  const loaded = await listDeskNotionJobs(business);
+  const copied = neonPrimaryOn() ? await listNeonDeskJobs(business).catch(() => []) : [];
+  const loaded = copied.length > 0 ? copied : await listDeskNotionJobs(business);
   const marks = await loadJobStepMarks(loaded.map((job) => job.jobId));
   const mutes = await loadContactMutesForJobs(loaded.map((job) => job.jobId));
   const bounces = await loadIntroBounces(loaded.map((job) => job.jobId));

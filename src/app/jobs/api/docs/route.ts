@@ -53,6 +53,93 @@ async function notionDocs(business: Business, kind: DocListKind): Promise<DocLis
   return found;
 }
 
+async function neonDocs(kind: DocListKind, business: Business | "all"): Promise<DocListRow[]> {
+  const opened = await openBillingQuery();
+  if (!opened) return [];
+  if (kind === "quote") {
+    const rows = await opened.query<{
+      notion_id: string;
+      business: string;
+      quote_number: string;
+      job_id: string | null;
+      status: string | null;
+      quoted_amount_ex_gst: string | number | null;
+      notion_created_at: string | Date | null;
+    }>(
+      `SELECT notion_id, business, quote_number, job_id, status, quoted_amount_ex_gst, notion_created_at
+       FROM platform.quotes
+       WHERE coalesce(inactive, false) = false AND ($1 = 'all' OR business = $1)
+       ORDER BY notion_created_at DESC NULLS LAST`,
+      [business],
+    ).catch(() => []);
+    return rows.flatMap((row) => {
+      if (row.business !== "emoro" && row.business !== "emporo") return [];
+      const amount = row.quoted_amount_ex_gst == null || row.quoted_amount_ex_gst === "" ? "" : (Number(row.quoted_amount_ex_gst) * 1.1).toFixed(2);
+      return [{
+        id: row.notion_id,
+        kind: "quote" as const,
+        business: row.business,
+        jobId: row.job_id ?? "",
+        number: row.quote_number,
+        address: "",
+        title: row.quote_number,
+        status: row.status ?? "",
+        chip: row.status ?? "",
+        amountInc: amount === "NaN" ? "" : amount,
+        dueOn: "",
+        createdAt: stamp(row.notion_created_at),
+        docId: "",
+        pdfUrl: "",
+        notionUrl: "",
+        invoiceType: "",
+        sent: false,
+        paidAt: "",
+      }];
+    });
+  }
+  const rows = await opened.query<{
+    notion_id: string;
+    business: string;
+    invoice_number: string;
+    job_id: string | null;
+    status: string | null;
+    invoice_type: string | null;
+    amount_ex_gst: string | number | null;
+    notion_created_at: string | Date | null;
+    paid_date: string | null;
+  }>(
+    `SELECT notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, notion_created_at, paid_date
+     FROM platform.invoices
+     WHERE coalesce(inactive, false) = false AND ($1 = 'all' OR business = $1)
+     ORDER BY notion_created_at DESC NULLS LAST`,
+    [business],
+  ).catch(() => []);
+  return rows.flatMap((row) => {
+    if (row.business !== "emoro" && row.business !== "emporo") return [];
+    const amount = row.amount_ex_gst == null || row.amount_ex_gst === "" ? "" : (Number(row.amount_ex_gst) * 1.1).toFixed(2);
+    return [{
+      id: row.notion_id,
+      kind: "invoice" as const,
+      business: row.business,
+      jobId: row.job_id ?? "",
+      number: row.invoice_number,
+      address: "",
+      title: row.invoice_number,
+      status: row.status ?? "",
+      chip: row.status ?? "",
+      amountInc: amount === "NaN" ? "" : amount,
+      dueOn: "",
+      createdAt: stamp(row.notion_created_at),
+      docId: "",
+      pdfUrl: "",
+      notionUrl: "",
+      invoiceType: row.invoice_type ?? "",
+      sent: /sent/i.test(row.status ?? ""),
+      paidAt: row.paid_date ?? "",
+    }];
+  });
+}
+
 async function billingDocs(kind: DocListKind, business: Business | "all"): Promise<BillingDocListRow[]> {
   const opened = await openBillingQuery();
   if (!opened) return [];
@@ -123,7 +210,8 @@ export async function POST(request: Request) {
   const kind: DocListKind = input.kind === "invoice" ? "invoice" : "quote";
   const business = input.business === "all" ? "all" : isBusiness(input.business) ? input.business : "emoro";
   const companies: Business[] = business === "all" ? ["emoro", "emporo"] : [business];
-  const notion = (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
+  const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
+  const notion = neonPrimary ? await neonDocs(kind, business) : (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
   const billing = await billingDocs(kind, business);
   return jobsJson({ ok: true, kind, business, rows: mergeDocListRows(notion, billing) });
 }

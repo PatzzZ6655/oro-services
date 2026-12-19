@@ -286,6 +286,8 @@ export async function runCopySync(input: {
     return { status: 503, body: { ok: false, message: "Refusing to write this database." } };
   }
   if (!input.token.trim()) return { status: 503, body: { ok: false, message: "Notion is not connected. Nothing was copied." } };
+  const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
+  if (neonPrimary) input = { ...input, dryRun: true };
   const sources = input.sources ?? syncSources;
   const budget = input.budgetMs ?? syncBudgetMs;
   const started = Date.now();

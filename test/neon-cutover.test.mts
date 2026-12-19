@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { newDb } from "pg-mem";
+import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { neonPrimaryOn, notionBackupOn } from "@/lib/platform/cutover/flags";
+import { backupSkipReason } from "@/lib/platform/cutover/skip";
+import { backupKey, enqueueNotionBackup, ensureBackupSchema, listPendingBackups } from "@/lib/platform/cutover/outbox";
+import { planBackup, runNotionBackup } from "@/lib/platform/cutover/backup";
+import { loadNeonJob, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
+import { nextRealInvoiceNumber } from "@/lib/platform/billing/invoice-number";
+import { nextQuoteId } from "@/lib/jobs-app/quote-doc";
+
+const migration = readFileSync(new URL("../db/migrations/046_notion_backup_outbox.sql", import.meta.url), "utf8");
+
+function memoryQuery(): Query {
+  const db = newDb({ noAstCoverageCheck: true });
+  db.public.none("CREATE SCHEMA IF NOT EXISTS platform");
+  let nextId = 1;
+  db.public.registerFunction({
+    name: "gen_random_uuid",
+    returns: "uuid" as never,
+    implementation: () => `11111111-1111-4111-8111-${String(nextId++).padStart(12, "0")}`,
+    impure: true,
+  });
+  db.public.none(`CREATE TABLE platform.jobs (
+    notion_id text PRIMARY KEY,
+    business text NOT NULL,
+    title text,
+    address text,
+    status text,
+    status_raw text,
+    description text,
+    scheduled_at text,
+    departed_at text,
+    completed_at text,
+    key_pickup_on text,
+    keys_returned boolean,
+    keys_returned_at text,
+    key_email_status text,
+    neighbour_contacted text,
+    contact_party text,
+    intro_email_status text,
+    email_msg_id text,
+    notion_created_at timestamptz,
+    customer_id text,
+    inactive boolean DEFAULT false,
+    edited_at timestamptz
+  )`);
+  db.public.none(`CREATE TABLE platform.contacts (notion_id text PRIMARY KEY, name text, email text)`);
+  db.public.none(`CREATE TABLE platform.job_tenants (id text PRIMARY KEY, job_id text, name text, phone text, email text)`);
+  for (const statement of sqlStatements(migration)) db.public.none(statement);
+  const { Pool } = db.adapters.createPg();
+  const pool = new Pool();
+  return async (text, params = []) => {
+    const result = await pool.query(text, params);
+    return result.rows as never[];
+  };
+}
+
+test("cutover flags stay off unless they are exactly 1, and the live automation flag is not read", () => {
+  assert.equal(neonPrimaryOn({}), false);
+  assert.equal(neonPrimaryOn({ PLATFORM_NEON_PRIMARY: "true", PLATFORM_AUTOMATION_LIVE: "1" }), false);
+  assert.equal(neonPrimaryOn({ PLATFORM_NEON_PRIMARY: "1" }), true);
+  assert.equal(notionBackupOn({}), false);
+  assert.equal(notionBackupOn({ PLATFORM_NOTION_BACKUP: "1" }), true);
+  const flags = readFileSync(new URL("../src/lib/platform/cutover/flags.ts", import.meta.url), "utf8");
+  assert.equal(flags.includes("PLATFORM_AUTOMATION_LIVE"), false);
+});
+
+test("numbering floors stay in place", () => {
+  assert.equal(nextRealInvoiceNumber("emoro", [], 170), "EMB_INV_0200");
+  assert.equal(nextRealInvoiceNumber("emporo", [], 138), "EMP_INV_0160");
+  assert.equal(nextQuoteId([], "emoro"), "EMB_Q_0090");
+  assert.equal(nextQuoteId([], "emporo"), "EMP_Q_0073");
+});
+
+test("backup skips locked quotes, invoices, signature files, and the Burgundy Drive job", () => {
+  assert.equal(backupSkipReason({ number: "EMB_Q_0064" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-quote");
+  assert.equal(backupSkipReason({ number: "TEST_Q_S002" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-quote");
+  assert.equal(backupSkipReason({ title: "Signature - Emoro" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "signature");
+  assert.equal(backupSkipReason({ title: "TEST LUM-80 depart B" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-test-visit");
+  assert.equal(backupSkipReason({ address: "12 Burgundy Dr" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-property");
+  assert.equal(backupSkipReason({ title: "Sharon White" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-property");
+  assert.equal(backupSkipReason({ number: "EMB_INV_0015" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-invoice");
+  assert.equal(backupSkipReason({ number: "EMB_INV_0069" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-invoice");
+  assert.equal(backupSkipReason({ number: "EMB_INV_0156" }, { PLATFORM_TEST_ONLY_JOBS: "0" }), "locked-invoice");
+  assert.equal(backupSkipReason({ title: "Real job", phone: "0411111111" }, { PLATFORM_TEST_ONLY_JOBS: "1" }), "not-test-job");
+  assert.equal(backupSkipReason({ title: "TEST tap", phone: "0430016655" }, { PLATFORM_TEST_ONLY_JOBS: "1" }), "");
+});
+
+test("Neon primary reads and writes a job without calling Notion", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, status, status_raw, description, contact_party)
+     VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'emoro', 'TEST tap', '1 Test St', 'New', 'New Work Order', 'Leaking tap', 'tenant')`,
+  );
+  await query(`INSERT INTO platform.job_tenants (id, job_id, name, phone, email) VALUES ('t1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Sam', '0430016655', 'sam@example.com')`);
+  const job = await loadNeonJob("emoro", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", query);
+  assert.equal(job?.title, "TEST tap");
+  assert.equal(job?.contacts[0]?.phone, "0430016655");
+  const wrote = await writeNeonJobPatch("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { Status: { select: { name: "Quoting" } } }, query);
+  assert.equal(wrote, true);
+  const again = await loadNeonJob("emoro", "aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa", query);
+  assert.equal(again?.status, "Quoting");
+});
+
+test("outbox enqueue is idempotent and a queue failure does not throw", async () => {
+  const query = memoryQuery();
+  await ensureBackupSchema(query);
+  const payload = { properties: { Status: { select: { name: "Quoting" } } }, title: "TEST tap", phone: "0430016655" };
+  const first = await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload, subject: { title: "TEST tap", phone: "0430016655" }, query, env: { PLATFORM_TEST_ONLY_JOBS: "1" } });
+  const second = await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload, subject: { title: "TEST tap", phone: "0430016655" }, query, env: { PLATFORM_TEST_ONLY_JOBS: "1" } });
+  assert.equal(first.queued, true);
+  assert.equal(second.queued, true);
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]?.idempotencyKey, backupKey("job", "job-1", payload));
+  const broken: Query = async () => {
+    throw new Error("database down");
+  };
+  const failed = await enqueueNotionBackup({ kind: "job", notionId: "job-2", payload, query: broken, env: { PLATFORM_TEST_ONLY_JOBS: "0" } });
+  assert.equal(failed.queued, false);
+  assert.equal(failed.skipped, "enqueue-failed");
+});
+
+test("dry run lists patches and does not call Notion, and a failed patch stays in the outbox", async () => {
+  const query = memoryQuery();
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-1",
+    payload: { properties: { Status: { select: { name: "Quoting" } } }, title: "TEST tap", phone: "0430016655" },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  let calls = 0;
+  const dry = await runNotionBackup({
+    query,
+    dryRun: true,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.wrote, false);
+  assert.equal(calls, 0);
+  assert.equal(dry.planned[0]?.action, "patch");
+  const failed = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async () => new Response("no", { status: 502 }),
+  });
+  assert.equal(failed.failed, 1);
+  const pending = await listPendingBackups(query);
+  assert.equal(pending[0]?.status, "failed");
+  assert.match(pending[0]?.lastError ?? "", /502/);
+});
+
+test("a successful backup patches Notion once and a skipped locked row is not patched", async () => {
+  const query = memoryQuery();
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-ok",
+    payload: { properties: { Status: { select: { name: "Quoting" } } }, title: "TEST tap", phone: "0430016655" },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  await query(
+    `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status)
+     VALUES ('quote', 'emoro', 'quote-locked', 'locked', '{"properties":{"Status":{"select":{"name":"Sent"}}},"number":"EMB_Q_0064"}'::jsonb, 'pending')`,
+  );
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "0" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0] ?? "", /Quoting/);
+  assert.equal(planBackup({
+    id: "1",
+    kind: "quote",
+    business: "emoro",
+    notionId: "quote-locked",
+    idempotencyKey: "locked",
+    payload: { properties: { Status: { select: { name: "Sent" } } }, number: "EMB_Q_0064" },
+    status: "pending",
+    attempts: 0,
+    lastError: "",
+  }, { PLATFORM_TEST_ONLY_JOBS: "0" }).action, "skip");
+});
+
+test("the backup migration is additive and the cron route stays off Vercel cron", () => {
+  assert.match(migration, /platform\.notion_backup_outbox/);
+  assert.doesNotMatch(migration, /DROP TABLE|ALTER TABLE|DELETE FROM/);
+  assert.equal(/CREATE TABLE[\s\S]*price_index|CREATE TABLE[\s\S]*price_reference_stats/.test(migration), false);
+  const route = readFileSync(new URL("../src/app/api/platform/notion-backup/route.ts", import.meta.url), "utf8");
+  const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
+  assert.match(route, /CRON_SECRET/);
+  assert.match(route, /dry_run/);
+  assert.equal(vercel.includes("notion-backup"), false);
+  const job = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
+  assert.match(job, /neonPrimaryOn/);
+  assert.match(job, /enqueueNotionBackup/);
+});

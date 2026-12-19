@@ -10,6 +10,9 @@ import { contactSyncPayload, groupEmailPayload, keyPickupPayload, type ContactSy
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { loadNeonJob, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
+import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 
 const notionVersion = "2025-09-03";
 
@@ -203,17 +206,7 @@ export function contactUpdateProperties(input: { name: string; phone: string; em
   };
 }
 
-export function contactSaved(status: string): boolean {
-  return status.trim().toLowerCase() === "saved";
-}
-
-/** Pending is the only state that is still saving. An empty status means nothing was started. */
-export function contactSaveLine(status: string): string {
-  const value = status.trim();
-  if (contactSaved(value)) return "Saved in Google";
-  if (value.toLowerCase() === "pending") return "saving contact";
-  return value;
-}
+export { contactSaved, contactSaveLine } from "@/lib/jobs-app/contact-save";
 
 export function flagOn(name: "JOB_CONTACT_SYNC" | "JOB_KEY_EMAIL" | "JOB_GROUP_EMAIL"): boolean {
   return process.env[name] === "1";
@@ -295,6 +288,10 @@ function contactFromPage(item: unknown): JobContact | null {
 export async function loadJob(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<{ ok: true; job: JobRecord } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(jobId);
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
+  if (neonPrimaryOn()) {
+    const copied = await loadNeonJob(business, id).catch(() => null);
+    if (copied) return { ok: true, job: copied };
+  }
   const page = await notion(`pages/${id}`, { method: "GET" }, fetchImpl);
   if (!page || !page.ok) return { ok: false, status: 404, message: "That job could not be read." };
   const json = (await page.json().catch(() => null)) as { created_time?: unknown; properties?: Record<string, unknown> } | null;
@@ -390,9 +387,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
   } };
 }
 
-export function contactDisplay(contact: JobContact, address: string): string {
-  return contactCardName(contact.name, address, contact.role);
-}
+export { contactDisplay } from "@/lib/jobs-app/contact-save";
 
 export async function createJobContact(
   business: Business,
@@ -453,6 +448,17 @@ export async function updateJobContact(
 }
 
 export async function patchJob(jobId: string, properties: Record<string, unknown>, fetchImpl?: FetchLike): Promise<boolean> {
+  if (neonPrimaryOn()) {
+    const wrote = await writeNeonJobPatch(jobId, properties).catch(() => false);
+    if (wrote) {
+      await enqueueNotionBackup({
+        kind: "job",
+        notionId: jobId,
+        payload: { properties, title: "", address: "" },
+      });
+      return true;
+    }
+  }
   const response = await notion(`pages/${jobId}`, { method: "PATCH", body: JSON.stringify({ properties }) }, fetchImpl);
   return Boolean(response?.ok);
 }

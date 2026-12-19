@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
-import { contactSaveLine, contactSaved, type JobRecord } from "@/lib/jobs-app/job-record";
+import { contactSaveLine, contactSaved } from "@/lib/jobs-app/contact-save";
+import type { JobRecord } from "@/lib/jobs-app/job-record";
 import { primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { fieldsFor, jobSmsBodyLimit, neighbourBooked, neighbourDateChange, neighbourDone, neighbourFollowUp, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro } from "@/lib/jobs-app/group-messages";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
