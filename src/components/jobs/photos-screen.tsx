@@ -33,6 +33,7 @@ import {
   type PhotoIssue,
 } from "@/lib/jobs-app/photo-book";
 import { afterLocations, photoIsSaved, photoOutboxKey } from "@/lib/jobs-app/photo-outbox";
+import { photoModeStep, photoTag, photosHref, type PhotoTag } from "@/lib/jobs-app/photo-tag";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 
 type ListedJob = { business: Business; jobId: string; title: string; address: string; status: string };
@@ -70,10 +71,12 @@ async function takenStamp(file: File): Promise<string> {
 
 export function PhotosScreen() {
   const router = useRouter();
-  const requestedJob = (useSearchParams().get("job") ?? "").replace(/-/g, "");
-  const [step, setStep] = useState<Step>("mode");
+  const searchParams = useSearchParams();
+  const requestedJob = (searchParams.get("job") ?? "").replace(/-/g, "");
+  const requestedTag = photoTag(searchParams.get("tag"));
+  const [step, setStep] = useState<Step>(requestedTag && !requestedJob ? "job" : "mode");
   const [needsDepart, setNeedsDepart] = useState(false);
-  const [mode, setMode] = useState<Mode>("before");
+  const [mode, setMode] = useState<Mode>(requestedTag || "before");
   const [jobs, setJobs] = useState<ListedJob[] | null>(null);
   const [query, setQuery] = useState("");
   const [job, setJob] = useState<ListedJob | null>(null);
@@ -267,13 +270,14 @@ export function PhotosScreen() {
     };
   }, []);
 
-  async function openJob(next: ListedJob) {
+  async function openJob(next: ListedJob, nextMode: Mode = requestedTag || mode) {
     setBusy("Opening");
     setError("");
     const stored = localStorage.getItem(`${recentKey}.${next.business}`);
     setRecent(stored ? (JSON.parse(stored) as string[]) : []);
     setLastLevel(localStorage.getItem(levelKey) ?? "");
     setJob(next);
+    setMode(nextMode);
     try {
       const data = await postJobs<{ book: PhotoBook }>("/jobs/api/photos", {
         action: "load",
@@ -288,17 +292,32 @@ export function PhotosScreen() {
       setBook((current) => (current?.jobId === next.jobId && current.business === next.business ? current : emptyPhotoBook(next.business, next.jobId, next.title)));
     } finally {
       setBusy("");
-      setStep(mode === "after" ? "places" : "level");
+      setStep(photoModeStep(nextMode));
     }
   }
+
+  function switchPhotoMode(next: PhotoTag) {
+    setMode(next);
+    setIssueId("");
+    setAngleId("");
+    setSwap("");
+    setDetailFor("");
+    setQuoteOffer("");
+    setStep(photoModeStep(next));
+    if (job) router.replace(photosHref(job.jobId, next));
+  }
+
+  useEffect(() => {
+    if (requestedTag) setMode(requestedTag);
+  }, [requestedTag]);
 
   useEffect(() => {
     if (!jobs || !requestedJob || linkedJob.current === requestedJob) return;
     const match = jobs.find((item) => item.jobId.replace(/-/g, "") === requestedJob);
     if (!match) return;
     linkedJob.current = requestedJob;
-    void openJob(match);
-  }, [jobs, requestedJob]);
+    void openJob(match, requestedTag || mode);
+  }, [jobs, requestedJob, requestedTag]);
 
   function chooseLevel(next: string) {
     if (next !== "All levels") {
@@ -534,6 +553,12 @@ export function PhotosScreen() {
         />
       ) : null}
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
+      {job && step !== "camera" && step !== "mode" && step !== "job" ? (
+        <div className="flex gap-2">
+          <JobsButton type="button" variant={mode === "before" ? "solid" : "outline"} onClick={() => switchPhotoMode("before")}>Before</JobsButton>
+          <JobsButton type="button" variant={mode === "after" ? "solid" : "outline"} onClick={() => switchPhotoMode("after")}>After</JobsButton>
+        </div>
+      ) : null}
       {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
       <ErrorBanner message={error} />
       {savedNote ? <p className="rounded-2xl border border-black p-3 text-base font-semibold">Saved</p> : null}

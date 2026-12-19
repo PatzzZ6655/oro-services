@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { CalendarJobMenu, JobPressButton } from "@/components/jobs/calendar-job-menu";
 import { Screen, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
+import { calendarMenuJob, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 import { overlapLayout } from "@/lib/jobs-app/calendar-overlap";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
 import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
@@ -130,6 +132,7 @@ export function CalendarScreen() {
   const [picked, setPicked] = useState("");
   const [note, setNote] = useState("");
   const [open, setOpen] = useState<CalendarCard | null>(null);
+  const [menu, setMenu] = useState<CalendarMenuJob | null>(null);
   const [holidays, setHolidays] = useState<HolidayMark[]>([]);
   const [draft, setDraft] = useState<SlotDraft | null>(null);
   const [found, setFound] = useState<SlotJob[]>([]);
@@ -358,7 +361,18 @@ export function CalendarScreen() {
     openSlot(day, start, job);
   }
 
+  function showMenu(job: CalendarMenuJob) {
+    setOpen(null);
+    setDraft(null);
+    setMenu(job);
+  }
+
+  function menuFromCard(card: CalendarCard): CalendarMenuJob | null {
+    return calendarMenuJob({ jobHref: card.jobHref, address: card.address, title: card.title });
+  }
+
   function showCard(card: CalendarCard) {
+    setMenu(null);
     if (card.own && card.eventId && card.reminderCalendar) {
       const job = jobFromCard(card);
       setOpen(null);
@@ -513,24 +527,26 @@ export function CalendarScreen() {
           <ActionHint id="calendarRefresh" />
         </div>
       </div>
+      {off ? null : <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarHold")}</p>}
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
       {off || tray.length === 0 ? null : (
         <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Unscheduled jobs">
           {tray.map((job) => (
-            <button
+            <JobPressButton
               key={job.id}
-              type="button"
+              job={calendarMenuJob({ jobId: job.id, business: job.business, address: job.address, title: job.title })}
               draggable
               onDragStart={(event) => {
                 const raw = JSON.stringify({ kind: "job", id: job.id });
                 event.dataTransfer.setData("application/x-oro-drag", raw);
                 event.dataTransfer.setData("text/plain", raw);
               }}
-              onClick={() => setPicked((current) => current === job.id ? "" : job.id)}
+              onOpen={() => setPicked((current) => current === job.id ? "" : job.id)}
+              onMenu={showMenu}
               className={`min-h-11 shrink-0 rounded-full border px-3 text-left text-sm font-semibold ${picked === job.id ? "border-brand-orange bg-orange-50" : "border-slate-300 bg-white"}`}
             >
               {job.address || job.title || "Job"}
-            </button>
+            </JobPressButton>
           ))}
         </div>
       )}
@@ -544,12 +560,13 @@ export function CalendarScreen() {
       {draft ? <SlotForm draft={draft} jobs={found} onSearch={(query) => void searchJobs(query)} onChange={setDraft} onLink={(job) => void attachJob(draft, job)} onCancel={() => setDraft(null)} onConfirm={() => void confirmDraft()} onDelete={() => void deleteDraft()} /> : null}
       {off ? null : (
         <div ref={grid} className="touch-pan-y overscroll-y-none">
-          {view === "agenda" ? <Agenda days={days} cards={cards} weather={weather} holidays={holidays} picked={picked} onOpen={showCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
-          {view === "month" ? <Month days={days} cards={cards} weather={weather} holidays={holidays} today={today} anchor={anchor} onOpen={showCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
-          {timed ? <TimeGrid days={days} cards={cards} weather={weather} holidays={holidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} onOpen={showCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+          {view === "agenda" ? <Agenda days={days} cards={cards} weather={weather} holidays={holidays} picked={picked} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+          {view === "month" ? <Month days={days} cards={cards} weather={weather} holidays={holidays} today={today} anchor={anchor} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+          {timed ? <TimeGrid days={days} cards={cards} weather={weather} holidays={holidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
         </div>
       )}
       {open ? <Detail card={open} onClose={() => setOpen(null)} /> : null}
+      {menu ? <CalendarJobMenu job={menu} onClose={() => setMenu(null)} /> : null}
     </Screen>
   );
 }
@@ -571,7 +588,7 @@ function cardDrag(card: CalendarCard): boolean {
   return card.kind === "visit" || card.own === true;
 }
 
-function Agenda({ days, cards, weather, holidays, picked, onOpen, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; picked: string; onOpen: (card: CalendarCard) => void; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
+function Agenda({ days, cards, weather, holidays, picked, onOpen, onMenu, menuFromCard, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; picked: string; onOpen: (card: CalendarCard) => void; onMenu: (job: CalendarMenuJob) => void; menuFromCard: (card: CalendarCard) => CalendarMenuJob | null; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const groups = days.flatMap((day) => {
     const items = cards.filter((card) => melbourneDay(card.startMs) === day);
     return items.length || picked ? [{ day, items }] : [];
@@ -592,11 +609,11 @@ function Agenda({ days, cards, weather, holidays, picked, onOpen, onDrag, onDay,
                 return (
                   <li key={card.id}>
                     {gap ? <p className="pb-1 text-xs text-slate-500">{gap.minutes} min travel</p> : null}
-                    <button type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="w-full rounded-2xl bg-white px-3 py-3 text-left shadow-sm" style={{ boxShadow: `inset 4px 0 0 ${fill(card)}` }}>
+                    <JobPressButton job={menuFromCard(card)} draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onOpen={() => onOpen(card)} onMenu={onMenu} className="w-full rounded-2xl bg-white px-3 py-3 text-left shadow-sm" style={{ boxShadow: `inset 4px 0 0 ${fill(card)}` }}>
                       <span className="block text-sm text-slate-500">{card.allDay ? "All day" : clock(card.startMs)}</span>
                       <span className="block text-base font-semibold">{card.icon ? `${card.icon} ` : ""}{card.title}</span>
                       {card.address && card.address !== card.title ? <span className="block text-sm text-slate-600">{card.address}</span> : null}
-                    </button>
+                    </JobPressButton>
                   </li>
                 );
               })}
@@ -608,7 +625,7 @@ function Agenda({ days, cards, weather, holidays, picked, onOpen, onDrag, onDay,
   );
 }
 
-function Month({ days, cards, weather, holidays, today, anchor, onOpen, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; anchor: string; onOpen: (card: CalendarCard) => void; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
+function Month({ days, cards, weather, holidays, today, anchor, onOpen, onMenu, menuFromCard, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; anchor: string; onOpen: (card: CalendarCard) => void; onMenu: (job: CalendarMenuJob) => void; menuFromCard: (card: CalendarCard) => CalendarMenuJob | null; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return (
     <div>
@@ -621,7 +638,7 @@ function Month({ days, cards, weather, holidays, today, anchor, onOpen, onDrag, 
             <button type="button" className="text-xs" onClick={() => onDay(day)}>{day.slice(8)}{weatherLine(weather, day) ? ` ${weather.find((item) => item.day === day)?.label.slice(0, 1) ?? ""}` : ""}</button>
             {holidayLine(holidays, day) ? <p className="truncate text-[9px] text-slate-400">{holidayLine(holidays, day)}</p> : null}
             {cards.filter((card) => melbourneDay(card.startMs) === day).slice(0, 3).map((card) => (
-              <button key={card.id} type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="mt-1 block w-full truncate rounded px-1 text-left text-[10px] text-white" style={{ background: fill(card) }}>{card.icon} {card.title}</button>
+              <JobPressButton key={card.id} job={menuFromCard(card)} draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onOpen={() => onOpen(card)} onMenu={onMenu} className="mt-1 block w-full truncate rounded px-1 text-left text-[10px] text-white" style={{ background: fill(card) }}>{card.icon} {card.title}</JobPressButton>
             ))}
           </div>
         ))}
@@ -630,7 +647,7 @@ function Month({ days, cards, weather, holidays, today, anchor, onOpen, onDrag, 
   );
 }
 
-function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop, onOpen, onDrag, onEmpty, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; zoom: number; nowDay: string; nowTop: number; onOpen: (card: CalendarCard) => void; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onEmpty: (day: string, start: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
+function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop, onOpen, onMenu, menuFromCard, onDrag, onEmpty, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; zoom: number; nowDay: string; nowTop: number; onOpen: (card: CalendarCard) => void; onMenu: (job: CalendarMenuJob) => void; menuFromCard: (card: CalendarCard) => CalendarMenuJob | null; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onEmpty: (day: string, start: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const lastZoom = useRef(zoom);
   const step = zoom >= 360 ? 5 : zoom >= 160 ? 15 : 60;
@@ -664,7 +681,7 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
         {days.map((day) => (
           <div key={day} className="flex flex-col gap-1 border-l border-slate-100 p-1">
             {cards.filter((card) => card.allDay && melbourneDay(card.startMs) === day).map((card) => (
-              <button key={card.id} type="button" onClick={() => onOpen(card)} className="truncate rounded px-1 text-left text-[10px] text-white" style={{ background: fill(card) }}>{card.title}</button>
+              <JobPressButton key={card.id} job={menuFromCard(card)} onOpen={() => onOpen(card)} onMenu={onMenu} className="truncate rounded px-1 text-left text-[10px] text-white" style={{ background: fill(card) }}>{card.title}</JobPressButton>
             ))}
           </div>
         ))}
@@ -691,10 +708,10 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
                 const box = placed.get(card.id);
                 const gap = travelGaps(dayCards).find((item) => item.beforeId === card.id);
                 return (
-                  <button key={card.id} type="button" draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onClick={() => onOpen(card)} className="absolute overflow-hidden rounded-md border border-white px-1 text-left text-xs leading-4 text-white" style={{ top: (start / 60) * zoom, height: Math.max(18, ((end - start) / 60) * zoom), left: `calc(${(box?.left ?? 0) * 100}% + 2px)`, width: `calc(${(box?.width ?? 1) * 100}% - 4px)`, zIndex: box?.z ?? 1, background: fill(card), boxShadow: `inset 3px 0 0 ${card.accent}` }}>
+                  <JobPressButton key={card.id} job={menuFromCard(card)} draggable={cardDrag(card)} onDragStart={(event) => onDrag(event, card)} onOpen={() => onOpen(card)} onMenu={onMenu} className="absolute overflow-hidden rounded-md border border-white px-1 text-left text-xs leading-4 text-white" style={{ top: (start / 60) * zoom, height: Math.max(18, ((end - start) / 60) * zoom), left: `calc(${(box?.left ?? 0) * 100}% + 2px)`, width: `calc(${(box?.width ?? 1) * 100}% - 4px)`, zIndex: box?.z ?? 1, background: fill(card), boxShadow: `inset 3px 0 0 ${card.accent}` }}>
                     {gap ? <span className="block text-[10px] text-white/80">{gap.minutes} min</span> : null}
                     {card.icon ? `${card.icon} ` : ""}{card.title}
-                  </button>
+                  </JobPressButton>
                 );
               });
             })()}

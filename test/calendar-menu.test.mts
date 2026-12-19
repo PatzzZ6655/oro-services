@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { mapsHref } from "@/lib/jobs-app/address";
+import {
+  calendarHoldMs,
+  calendarJobFromHref,
+  calendarMenuActions,
+  calendarMenuHref,
+  calendarMenuJob,
+  calendarMoved,
+} from "@/lib/jobs-app/calendar-menu";
+import { photoFileName } from "@/lib/jobs-app/photo-book";
+import { photoModeStep, photoTag, photosHref } from "@/lib/jobs-app/photo-tag";
+
+const job = calendarMenuJob({
+  jobHref: "/jobs/job/42691037-f9ca-8108-8198-eee20eec5c6a?business=emoro",
+  address: "12 Test Street, Richmond VIC 3121",
+  title: "TEST tap leak",
+});
+
+test("calendar job menu reads the job link and builds the six actions", () => {
+  assert.ok(job);
+  assert.equal(job?.jobId, "42691037f9ca81088198eee20eec5c6a");
+  assert.equal(job?.business, "emoro");
+  assert.equal(calendarJobFromHref("/jobs/job/abc?business=personal"), null);
+  assert.equal(calendarMenuJob({ address: "12 Test Street" }), null);
+  const tray = calendarMenuJob({ jobId: "aa-bb", business: "emporo", address: "8 Pipe Road", title: "Leak" });
+  assert.equal(tray?.jobId, "aabb");
+  assert.equal(tray?.business, "emporo");
+  const actions = calendarMenuActions(job!);
+  assert.deepEqual(actions.map((item) => item.label), [
+    "Navigate (Maps)",
+    "Copy address",
+    "Depart",
+    "Leave",
+    "Take photo Before",
+    "Take photo After",
+  ]);
+  assert.equal(calendarMenuHref("maps", job!), mapsHref(job!.address));
+  assert.equal(calendarMenuHref("depart", job!), "/jobs/depart?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
+  assert.equal(calendarMenuHref("leave", job!), "/jobs/leave?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
+  assert.equal(calendarMenuHref("before", job!), "/jobs/photos?job=42691037f9ca81088198eee20eec5c6a&tag=before");
+  assert.equal(calendarMenuHref("after", job!), "/jobs/photos?job=42691037f9ca81088198eee20eec5c6a&tag=after");
+  assert.equal(calendarHoldMs >= 400 && calendarHoldMs <= 600, true);
+  assert.equal(calendarMoved(3, 4), false);
+  assert.equal(calendarMoved(12, 0), true);
+});
+
+test("photos tag query selects Before or After and Drive names keep that side", () => {
+  assert.equal(photoTag("before"), "before");
+  assert.equal(photoTag("AFTER"), "after");
+  assert.equal(photoTag("collage"), "");
+  assert.equal(photoTag(""), "");
+  assert.equal(photosHref("42691037-f9ca-8108-8198-eee20eec5c6a", "before"), "/jobs/photos?job=42691037f9ca81088198eee20eec5c6a&tag=before");
+  assert.equal(photosHref("", "after"), "/jobs/photos?tag=after");
+  assert.equal(photoModeStep("before"), "level");
+  assert.equal(photoModeStep("after"), "places");
+  assert.equal(photoFileName("Ground Floor", "Kitchen", photoTag("before") || "before", 0), "Ground Floor Kitchen before 1.jpg");
+  assert.equal(photoFileName("Ground Floor", "Kitchen", photoTag("after") || "after", 1, "2026-12-19-0900"), "Ground Floor Kitchen after 2 2026-12-19-0900.jpg");
+});
+
+test("calendar and photos screens keep tap-to-open and wire the job menu", () => {
+  const calendar = readFileSync(new URL("../src/components/jobs/calendar-screen.tsx", import.meta.url), "utf8");
+  const menu = readFileSync(new URL("../src/components/jobs/calendar-job-menu.tsx", import.meta.url), "utf8");
+  const photos = readFileSync(new URL("../src/components/jobs/photos-screen.tsx", import.meta.url), "utf8");
+  const upload = readFileSync(new URL("../src/app/jobs/api/photos/upload/route.ts", import.meta.url), "utf8");
+  assert.match(calendar, /JobPressButton/);
+  assert.match(calendar, /CalendarJobMenu/);
+  assert.match(calendar, /calendarHold/);
+  assert.match(calendar, /onOpen=\{showCard\}/);
+  assert.match(calendar, /menuFromCard/);
+  assert.match(menu, /Navigate \(Maps\)|calendarMenuActions/);
+  assert.match(menu, /calendarHoldMs/);
+  assert.match(menu, /onContextMenu/);
+  assert.match(menu, /-webkit-touch-callout:none/);
+  assert.match(menu, /clipboard\.writeText/);
+  assert.match(photos, /searchParams\.get\("tag"\)/);
+  assert.match(photos, /switchPhotoMode/);
+  assert.match(photos, /photoModeStep/);
+  assert.match(upload, /photoFileName/);
+  assert.match(upload, /sideField === "before" \|\| sideField === "after"/);
+});

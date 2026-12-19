@@ -189,7 +189,10 @@ test("the photos page is its own installable app and the camera policy is scoped
   assert.match(screen, /Next issue/);
   assert.match(screen, /Choose from library/);
   assert.match(screen, /Add Before/);
-  assert.match(screen, /mode === "after" \? "places" : "level"/);
+  assert.match(screen, /photoModeStep/);
+  assert.match(screen, /photoTag/);
+  assert.match(screen, /switchPhotoMode/);
+  assert.match(screen, /tag/);
   assert.match(screen, /No before photos for this job yet/);
   assert.match(screen, /Go to Before/);
   assert.match(screen, /Choose a location/);
