@@ -57,7 +57,7 @@ test("four and five stars can be quoted, three is stored only, and one or two ne
   assert.match(slack, /property manager was not told/);
 });
 
-test("the rating link signs the test job and rejects a different secret", () => {
+test("the rating link signs the test job and rejects a different secret", async () => {
   const token = signFeedbackToken(testFeedbackJob, secret);
   assert.deepEqual(readFeedbackToken(token, secret), {
     jobId: testFeedbackJob.id,
@@ -67,14 +67,31 @@ test("the rating link signs the test job and rejects a different secret", () => 
   assert.equal(readFeedbackToken(`${token}x`, secret), null);
   assert.equal(readFeedbackToken(token, "another-secret-value"), null);
   assert.equal(signFeedbackToken(testFeedbackJob, "short"), "");
+  const issued = Date.parse("2026-12-01T00:00:00.000Z");
+  const fresh = signFeedbackToken(testFeedbackJob, secret, issued);
+  assert.deepEqual(readFeedbackToken(fresh, secret, issued + 1000), {
+    jobId: testFeedbackJob.id,
+    business: "emoro",
+    address: testFeedbackJob.address,
+  });
+  assert.equal(readFeedbackToken(fresh, secret, issued + 91 * 24 * 60 * 60 * 1000), null);
+  const legacyBody = Buffer.from(JSON.stringify({ j: testFeedbackJob.id, b: "emoro", a: testFeedbackJob.address }), "utf8").toString("base64url");
+  const { createHmac } = await import("node:crypto");
+  const legacy = `${legacyBody}.${createHmac("sha256", secret).update(legacyBody).digest("base64url")}`;
+  assert.deepEqual(readFeedbackToken(legacy, secret), {
+    jobId: testFeedbackJob.id,
+    business: "emoro",
+    address: testFeedbackJob.address,
+  });
 });
 
 test("feedback is saved on the test branch, quoting and resolving update that row, and production is refused", async () => {
   const saved: Record<string, unknown>[] = [];
   const query: Query = async <T,>(text: string, params: unknown[] = []): Promise<T[]> => {
-    if (text.startsWith("CREATE")) return [] as T[];
+    if (text.startsWith("CREATE") || text.startsWith("ALTER")) return [] as T[];
     if (text.startsWith("INSERT")) {
-      if (saved.some((item) => item.token_hash === params[8])) return [] as T[];
+      const jobKey = String(params[1] ?? "").replace(/-/g, "").toLowerCase();
+      if (saved.some((item) => item.token_hash === params[8] || String(item.job_id).replace(/-/g, "").toLowerCase() === jobKey)) return [] as T[];
       const row = {
         id: params[0],
         job_id: params[1],
@@ -86,12 +103,14 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
         address: params[7],
         token_hash: params[8],
         score: params[9] ?? null,
+        outcome: params[10] ?? "",
         received_at: "2026-12-01T03:00:00.000Z",
       };
       saved.push(row);
       return [row] as T[];
     }
-    if (text.includes("token_hash =")) return saved.filter((item) => item.token_hash === params[0]) as T[];
+    if (text.includes("replace(lower(job_id)")) return saved.filter((item) => String(item.job_id).replace(/-/g, "").toLowerCase() === params[0]) as T[];
+    if (text.includes("token_hash =")) return saved.filter((item) => item.token_hash === params[0] || String(item.job_id).replace(/-/g, "").toLowerCase() === params[1]) as T[];
     if (text.startsWith("UPDATE") && text.includes("quoted")) {
       const row = saved.find((item) => item.id === params[0] && item.quote_state === "unquoted");
       if (!row) return [] as T[];
@@ -108,7 +127,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   };
 
   const good = await saveFeedback(
-    { id: "a", jobId: testFeedbackJob.id, business: "emoro", stars: 5, comment: "Quick and tidy.", address: testFeedbackJob.address, tokenHash: "hash-a" },
+    { id: "a", jobId: "job-good-00000000000000000001", business: "emoro", stars: 5, comment: "Quick and tidy.", address: testFeedbackJob.address, tokenHash: "hash-a" },
     query,
     testBranchId,
   );
@@ -123,7 +142,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   assert.equal(feedbackMatches(quoted!, "unquoted"), false);
 
   const low = await saveFeedback(
-    { id: "b", jobId: testFeedbackJob.id, business: "emoro", stars: 2, comment: "Still leaking", address: testFeedbackJob.address, tokenHash: "hash-b" },
+    { id: "b", jobId: "job-low-000000000000000000002", business: "emoro", stars: 2, comment: "Still leaking", address: testFeedbackJob.address, tokenHash: "hash-b" },
     query,
     testBranchId,
   );
@@ -136,7 +155,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   assert.equal(resolved?.followState, "resolved");
 
   const mid = await saveFeedback(
-    { id: "m", jobId: testFeedbackJob.id, business: "emoro", stars: 3, comment: "It was fine.", address: testFeedbackJob.address, tokenHash: "hash-m" },
+    { id: "m", jobId: "job-mid-000000000000000000003", business: "emoro", stars: 3, comment: "It was fine.", address: testFeedbackJob.address, tokenHash: "hash-m" },
     query,
     testBranchId,
   );
@@ -156,7 +175,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   );
   assert.equal(refused.ok, false);
   const again = await saveFeedback(
-    { id: "d", jobId: testFeedbackJob.id, business: "emoro", stars: 5, comment: "later", address: testFeedbackJob.address, tokenHash: "hash-a" },
+    { id: "d", jobId: "job-good-00000000000000000001", business: "emoro", stars: 5, comment: "later", address: testFeedbackJob.address, tokenHash: "hash-a" },
     query,
     testBranchId,
   );
@@ -164,7 +183,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   if (again.ok) assert.equal(again.row.comment, "Quick and tidy.");
 
   const lowScore = await saveFeedback(
-    { id: "s6", jobId: testFeedbackJob.id, business: "emoro", score: 6, comment: "Not great", address: testFeedbackJob.address, tokenHash: "hash-s6" },
+    { id: "s6", jobId: "job-score6-00000000000000006", business: "emoro", score: 6, comment: "Not great", address: testFeedbackJob.address, tokenHash: "hash-s6" },
     query,
     testBranchId,
   );
@@ -173,7 +192,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   assert.equal(lowScore.ok && feedbackMatches(lowScore.row, "mid"), true);
   assert.equal(lowScore.ok && feedbackMatches(lowScore.row, "follow-up"), false);
   const highScore = await saveFeedback(
-    { id: "s10", jobId: testFeedbackJob.id, business: "emoro", score: 10, comment: "Excellent", address: testFeedbackJob.address, tokenHash: "hash-s10" },
+    { id: "s10", jobId: "job-score10-0000000000000010", business: "emoro", score: 10, comment: "Excellent", address: testFeedbackJob.address, tokenHash: "hash-s10" },
     query,
     testBranchId,
   );
@@ -189,7 +208,7 @@ test("feedback is saved on the test branch, quoting and resolving update that ro
   assert.equal(averages.scoreCount, 2);
   assert.equal(averages.scoreMean, 8);
   const zero = await saveFeedback(
-    { id: "s0", jobId: testFeedbackJob.id, business: "emoro", score: 0, comment: "", address: testFeedbackJob.address, tokenHash: "hash-s0" },
+    { id: "s0", jobId: "job-score0-00000000000000000", business: "emoro", score: 0, comment: "", address: testFeedbackJob.address, tokenHash: "hash-s0" },
     query,
     testBranchId,
   );
@@ -271,6 +290,11 @@ test("Leave keeps the personal SMS and shows the company preview beside it", () 
   assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
   assert.match(rate, /Submit/);
   assert.match(rate, /Thanks\. We've got it\./);
+  assert.match(rate, /Already submitted\. Thank you\./);
+  assert.match(rate, /Logged-in staff cannot submit a tenant rating/);
+  const api = readFileSync(new URL("../src/app/api/rate/route.ts", import.meta.url), "utf8");
+  assert.match(api, /staffBlocksRating/);
+  assert.match(api, /staffRateMessage/);
   assert.match(rate, /We may share your feedback with your property manager\./);
   assert.match(rate, /Poor/);
   assert.match(rate, /Excellent/);

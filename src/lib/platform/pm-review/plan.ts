@@ -77,15 +77,17 @@ export function pmReviewLink(input: { jobId: string; business: Business; address
 }
 
 /** Warm letter to the property manager. The comment line is left out when the tenant wrote nothing. */
-export function pmReviewLetter(input: { address: string; score: number; comment: string; link: string; business: Business }): { text: string; html: string } {
+export function pmReviewLetter(input: { address: string; score: number; comment: string; link: string; business: Business; work?: string }): { text: string; html: string } {
   const brand = completionBrand(input.business).name;
   const place = input.address.trim() || "the job";
   const comment = input.comment.trim();
+  const work = (input.work ?? "").trim();
+  const workLine = work ? `\n\nWork: ${work}` : "";
   const commentLine = comment ? `\n\nTenant's comment: "${comment}"` : "";
   const lines = [
     "Hi,",
     "",
-    `Just a quick note to share some great feedback. The tenant at ${place} rated our recent work ${input.score}/10, and we're really pleased the job went well for them.${commentLine}`,
+    `Just a quick note to share some great feedback. The tenant at ${place} rated our recent work ${input.score}/10, and we're really pleased the job went well for them.${workLine}${commentLine}`,
     "",
     "You can view the feedback here, and you're welcome to pass it on to the owner:",
     input.link,
@@ -117,6 +119,16 @@ export function lowScoreAlert(input: { address: string; score: number; comment: 
 
 export function lowScoreButton(jobId: string): string {
   return `hd.low.${jobId.replace(/-/g, "").toLowerCase().slice(0, 32)}`;
+}
+
+/** Silent FYI for an 8–10 score. Title plus at most two detail lines. */
+export function goodScoreAlert(input: { address: string; score: number; comment: string; work?: string }): string {
+  const place = input.address.trim() || "No address";
+  const address = `<a href="${esc(mapsHref(place))}">${esc(place)}</a>`;
+  const comment = esc(input.comment.trim());
+  const work = esc((input.work ?? "").trim());
+  const detail = comment || work || "No comment";
+  return [`⭐ <b>Good review</b>`, `${address} · ${input.score}/10`, detail].join("\n");
 }
 
 /** True when the alert was created before 07:30 Melbourne on the morning of `now`. */

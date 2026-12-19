@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import type { Query } from "@/lib/jobs/queries";
-import { lowScoreAlert, lowScoreButton, nativePmReviewAllowed, pmReviewBand, pmReviewLetter, pmReviewSubject, tenantThanksLetter } from "@/lib/platform/pm-review/plan";
+import { goodScoreAlert, lowScoreAlert, lowScoreButton, nativePmReviewAllowed, pmReviewBand, pmReviewLetter, pmReviewSubject, tenantThanksLetter } from "@/lib/platform/pm-review/plan";
 import { flushPmReviewEmails, placePmReview, type PmReviewMail } from "@/lib/platform/pm-review/run";
 
 const evening = new Date("2026-12-07T07:00:00.000Z");
@@ -96,8 +96,17 @@ test("bands and the two letters stay on the test phone", () => {
   assert.match(noted.text, /Kind regards,\nEmporo Plumbing$/);
   assert.equal(plain.text.includes("Google"), false);
   assert.equal(plain.text.includes("within"), false);
-  const pm = pmReviewLetter({ address: facts.address, score: 8, comment: "The tap is fixed.", link: "https://www.orosvc.com/review/token", business: "emoro" });
-  assert.equal(pm.text, "Hi,\n\nJust a quick note to share some great feedback. The tenant at 99 Native Test St, Testville rated our recent work 8/10, and we're really pleased the job went well for them.\n\nTenant's comment: \"The tap is fixed.\"\n\nYou can view the feedback here, and you're welcome to pass it on to the owner:\nhttps://www.orosvc.com/review/token\n\nThanks again for trusting us with this job. We look forward to helping with the next one.\n\nKind regards,\nEmoro Building");
+  const pm = pmReviewLetter({ address: facts.address, score: 8, comment: "The tap is fixed.", link: "https://www.orosvc.com/review/token", business: "emoro", work: "Replace the kitchen mixer tap." });
+  assert.equal(pm.text, "Hi,\n\nJust a quick note to share some great feedback. The tenant at 99 Native Test St, Testville rated our recent work 8/10, and we're really pleased the job went well for them.\n\nWork: Replace the kitchen mixer tap.\n\nTenant's comment: \"The tap is fixed.\"\n\nYou can view the feedback here, and you're welcome to pass it on to the owner:\nhttps://www.orosvc.com/review/token\n\nThanks again for trusting us with this job. We look forward to helping with the next one.\n\nKind regards,\nEmoro Building");
+  assert.match(pm.text, /99 Native Test St, Testville/);
+  assert.match(pm.text, /Work: Replace the kitchen mixer tap/);
+  assert.match(pm.text, /Tenant's comment: "The tap is fixed."/);
+  assert.match(pm.text, /8\/10/);
+  const fyi = goodScoreAlert({ address: facts.address, score: 9, comment: "The tap is fixed.", work: "Replace the kitchen mixer tap." });
+  assert.equal(fyi.split("\n").length, 3);
+  assert.match(fyi, /⭐ <b>Good review<\/b>/);
+  assert.match(fyi, /9\/10/);
+  assert.match(fyi, /The tap is fixed/);
   const noComment = pmReviewLetter({ address: facts.address, score: 9, comment: "  ", link: "https://www.orosvc.com/review/token", business: "emporo" });
   assert.equal(noComment.text.includes("Tenant's comment"), false);
   assert.match(noComment.text, /Kind regards,\nEmporo Plumbing$/);

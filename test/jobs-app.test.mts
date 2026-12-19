@@ -749,7 +749,7 @@ test("google sign-in uses PKCE and only the allowlist", async () => {
   assert.equal(signedIn.headers.get("location"), "https://orosvc.com/jobs");
   const session = signedIn.headers.getSetCookie().find((cookie) => cookie.startsWith(`${JOBS_COOKIE}=`));
   assert.match(session ?? "", /HttpOnly/i);
-  assert.match(session ?? "", /Path=\/jobs/);
+  assert.match(session ?? "", /Path=\//);
   assert.match(session ?? "", /Max-Age=15552000/);
   assert.equal(typeof callback, "function");
 });

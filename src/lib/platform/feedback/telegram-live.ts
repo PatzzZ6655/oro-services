@@ -5,6 +5,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, assertShadowBranch, testBranchId } from "@/lib/platform/automations/types";
 import { siteUrl } from "@/lib/content";
 import type { FeedbackBusiness } from "@/lib/platform/feedback/copy";
+import { goodScoreAlert } from "@/lib/platform/pm-review/plan";
 import { ensureFollowColumns, restoreFollowUp } from "@/lib/platform/feedback/job-status";
 import { ensureFeedbackTable, resolveOpenFeedback } from "@/lib/platform/feedback/store";
 import {
@@ -81,6 +82,34 @@ export async function sendFollowAlert(
   }
   await query(`UPDATE platform.jobs SET follow_alert_at = now() WHERE notion_id = $1`, [input.jobId]);
   return { sent: true, reason: branchId ? "sent" : "sent" };
+}
+
+export async function sendGoodReviewAlert(
+  input: { address: string; score: number; comment: string; work?: string },
+  fetchImpl: FetchLike = fetch,
+): Promise<{ sent: boolean; reason: string }> {
+  const current = env();
+  if (!alertsEnabled(current)) {
+    console.info(alertsDisabledLog);
+    return { sent: false, reason: "disabled" };
+  }
+  const creds = alertCredentials(current);
+  if (!creds) {
+    console.info(alertSkippedLog);
+    return { sent: false, reason: "unconfigured" };
+  }
+  const sent = await telegram("sendMessage", creds.token, {
+    chat_id: creds.chatId,
+    text: goodScoreAlert(input),
+    parse_mode: "HTML",
+    disable_notification: true,
+    disable_web_page_preview: true,
+  }, fetchImpl);
+  if (!sent) {
+    console.info("Telegram alert was not delivered.");
+    return { sent: false, reason: "delivery" };
+  }
+  return { sent: true, reason: "sent" };
 }
 
 export async function nagFollowAlerts(query: Query, branchId: string, now = new Date(), fetchImpl: FetchLike = fetch): Promise<{ sent: number; reason: string }> {

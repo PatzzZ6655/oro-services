@@ -36,6 +36,14 @@ export function jobsCookieOptions(maxAge = JOBS_MAX_AGE, secure = process.env.NO
   };
 }
 
+/** Session cookie is site-wide so /rate can see a logged-in staff visit. OAuth stays on /jobs. */
+export function jobsSessionCookieOptions(maxAge = JOBS_MAX_AGE, secure = process.env.NODE_ENV === "production") {
+  return {
+    ...jobsCookieOptions(maxAge, secure),
+    path: "/",
+  };
+}
+
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (let index = 0; index < bytes.length; index += 1) binary += String.fromCharCode(bytes[index]!);
