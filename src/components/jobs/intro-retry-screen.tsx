@@ -19,6 +19,7 @@ import {
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import type { JobRecord } from "@/lib/jobs-app/job-record";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
+import { bouncedStepLabel } from "@/lib/intro-chip";
 
 export function IntroRetryScreen({ id, business }: { id: string; business: Business }) {
   const router = useRouter();
@@ -47,7 +48,7 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
         const generated = introTemplateText(template, preview, named, data.job.scheduled, details);
         setSubject(generated.subject);
         setBody(generated.body);
-        setPicked(people.map((row) => Boolean(introEmailAddress(row.email))));
+        setPicked(people.map((row, index) => Boolean(introEmailAddress(row.email)) && data.job.contacts.filter((contact) => contact.role === "tenant")[index]?.emailMuted !== true));
       })
       .catch((reason: unknown) => {
         if (!cancel) setError(reason instanceof JobsClientError ? reason.message : "That job could not be opened.");
@@ -70,7 +71,8 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
   const named = people.find((row) => row.name.trim())?.name ?? "";
   const pmInbox = job.pmEmail.trim();
   const canCcPm = pmInbox.includes("@") && !/\s/.test(pmInbox);
-  const already = introAlready(job.introEmailStatus, job.emailThreadId);
+  const bounced = Boolean(job.introBouncedAt) || (job.introEmailStatus ?? "").trim().toLowerCase() === "bounced";
+  const already = !bounced && introAlready(job.introEmailStatus, job.emailThreadId);
 
   function paint(nextTemplate: IntroTemplate, nextDetails: JobDetails) {
     const generated = introTemplateText(nextTemplate, preview, named, job?.scheduled ?? "", nextDetails);
@@ -94,7 +96,7 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
     const recipients = extraEmail ? [...chosen, { name: "", email: extraEmail }] : chosen;
     try {
       const outcome = await postJobs<{ status: string; message: string }>("/jobs/api/new/intro", {
-        action,
+        action: bounced && action === "send" ? "resend" : action,
         jobId: job?.jobId || id,
         business,
         desc: job?.description ?? "",
@@ -116,6 +118,7 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
 
   return (
     <Screen title="Intro email" back={<BackLink href={`/jobs/job/${id}?business=${business}`} />}>
+      {bounced ? <Alert>{bouncedStepLabel()}. Update the tenant email, then resend the intro.</Alert> : null}
       {already ? <Alert>{introStatusText(job.introEmailStatus || "alreadySent", "This intro was already sent or queued.")}</Alert> : null}
       {error ? <Alert>{error}</Alert> : null}
       <IntroEmailForm
@@ -172,7 +175,7 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
 function introPeople(job: JobRecord): IntroTenant[] {
   return job.contacts
     .filter((contact) => contact.role === "tenant")
-    .map((contact) => ({ name: contact.name, email: contact.email }));
+    .map((contact) => ({ name: contact.name, email: contact.emailMuted ? "" : contact.email }));
 }
 
 function introPreview(job: JobRecord, business: Business, people: IntroTenant[]) {

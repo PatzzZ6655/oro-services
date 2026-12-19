@@ -22,16 +22,13 @@ export function firstBookingTenantPhones(contacts: readonly SmsJobContact[]): st
   return visibleSmsTenants(contacts).map((contact) => contact.phone);
 }
 
-/** Today's default: the matched number, otherwise the only tenant, otherwise none. */
+/** Default is every valid tenant. A matched screenshot number stays first when it is on the job. */
 export function defaultSmsTenants(contacts: readonly SmsJobContact[], wantedPhone = ""): string[] {
   const visible = visibleSmsTenants(contacts);
+  const phones = visible.map((contact) => contact.phone);
   const wanted = normalizePhone(wantedPhone);
-  if (wanted) {
-    const hit = visible.find((contact) => contact.phone === wanted);
-    if (hit) return [hit.phone];
-  }
-  if (visible.length === 1) return [visible[0]!.phone];
-  return [];
+  if (wanted && phones.includes(wanted)) return [wanted, ...phones.filter((phone) => phone !== wanted)];
+  return phones;
 }
 
 export function orderedSmsTenants(contacts: readonly SmsJobContact[], selected: readonly string[]): SmsJobContact[] {

@@ -42,9 +42,10 @@ export function introFrom(business: Business): { fromName: string; alias: string
   return { fromName: "Emoro Building", alias: "info.emoro@orosvc.com", brand: "Emoro Building" };
 }
 
-export function chosenIntroEmails(tenants: readonly { email: string }[]): string[] {
+export function chosenIntroEmails(tenants: readonly { email: string; emailMuted?: boolean }[]): string[] {
   const found = new Set<string>();
   for (const tenant of tenants) {
+    if (tenant.emailMuted) continue;
     const email = introEmailAddress(tenant.email);
     if (email) found.add(email.toLowerCase());
   }

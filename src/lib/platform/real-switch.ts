@@ -43,8 +43,8 @@ export function invoiceDocProperty(type: string): string {
 /** Test jobs stay on the test inbox. A real job uses the real addresses and never CCs anyone here. */
 export function realMailTo(input: { testJob: boolean; real: boolean; addresses: readonly string[]; testInbox: string }): string {
   if (input.testJob || !input.real) return input.testInbox;
-  const found = input.addresses.map((item) => item.trim()).filter((item) => item.includes("@"));
-  return [...new Set(found.map((item) => item.toLowerCase()))].join(", ");
+  const found = input.addresses.map((item) => item.trim().toLowerCase()).filter((item) => item.includes("@"));
+  return [...new Set(found)].join(", ");
 }
 
 /** The first Schedule Created email CCs the PM. A later Schedule Updated email does not. */

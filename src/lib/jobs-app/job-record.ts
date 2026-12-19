@@ -30,6 +30,8 @@ export type JobContact = {
   email: string;
   role: ContactRole;
   googleStatus: string;
+  phoneMuted?: boolean;
+  emailMuted?: boolean;
 };
 
 export type JobRecord = {
@@ -54,6 +56,8 @@ export type JobRecord = {
   createdAt?: string;
   introEmailStatus?: string;
   introEmailAt?: string;
+  introBouncedAt?: string;
+  introBounceRecipient?: string;
   emailThreadId?: string;
   emailMsgId?: string;
   neighbourThreadId?: string;

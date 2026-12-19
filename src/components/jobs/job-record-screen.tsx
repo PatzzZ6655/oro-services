@@ -26,6 +26,8 @@ import { NextStepCard } from "@/components/jobs/next-step-card";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
+import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
+import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { stageLine } from "@/lib/job-status/stage";
@@ -440,6 +442,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                 contact={contact}
                 address={job.address}
                 busy={busy}
+                business={business}
+                jobId={id}
+                pmEmail={job.pmEmail}
+                bounced={Boolean(job.introBouncedAt)}
+                onMute={() => void load()}
                 onSave={(fields) => void run("edit", { pageId: contact.pageId, address: job.address, ...fields }, "Saving")}
                 onRemove={() => void run("remove", { pageId: contact.pageId }, "Removing")}
               />
@@ -548,12 +555,22 @@ function ContactRow({
   contact,
   address,
   busy,
+  business,
+  jobId,
+  pmEmail,
+  bounced,
+  onMute,
   onSave,
   onRemove,
 }: {
   contact: JobContact;
   address: string;
   busy: string;
+  business: Business;
+  jobId: string;
+  pmEmail: string;
+  bounced?: boolean;
+  onMute: () => void;
   onSave: (fields: { role: ContactRole; name: string; phone: string; email: string }) => void;
   onRemove: () => void;
 }) {
@@ -565,7 +582,26 @@ function ContactRow({
   return (
     <div className="rounded-2xl border border-black p-3">
       <p className="text-base font-semibold">{contact.name || roleLabel(contact.role)}</p>
-      <p className="text-sm">{contact.phone}{contact.email ? ` · ${contact.email}` : ""}</p>
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <MutedValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} />
+        {contact.phone && contact.email ? <span>·</span> : null}
+        <MutedValue value={contact.email} muted={contact.emailMuted} badge={wrongEmailLabel} />
+      </p>
+      {contact.role === "tenant" ? (
+        <TenantMuteControls
+          business={business}
+          jobId={jobId}
+          address={address}
+          tenantName={contact.name}
+          phone={contact.phone}
+          email={contact.email}
+          phoneMuted={contact.phoneMuted}
+          emailMuted={contact.emailMuted}
+          pmEmail={pmEmail}
+          bounced={bounced}
+          onChanged={onMute}
+        />
+      ) : null}
       {contactSaveLine(contact.googleStatus) ? <p className="text-sm">{contactSaveLine(contact.googleStatus)}</p> : null}
       <p className="text-sm text-neutral-600">{contactDisplay(contact, address)}</p>
       {editing ? (
@@ -590,7 +626,7 @@ function ContactRow({
 }
 
 function tenantSmsHref(job: JobRecord, business: Business): string {
-  const people = job.contacts.filter((contact) => contact.role === "tenant" && contact.phone.trim());
+  const people = job.contacts.filter((contact) => contact.role === "tenant" && contact.phone.trim() && !contact.phoneMuted);
   const first = people[0];
   if (!first) return "";
   return firstContactChooserHref({
@@ -638,7 +674,7 @@ function stepFacts(job: JobRecord, extra: {
   return {
     status: job.status,
     createdAt: job.createdAt,
-    introStatus: job.introEmailStatus,
+    introStatus: job.introBouncedAt ? "bounced" : job.introEmailStatus,
     introAt: job.introEmailAt,
     emailThreadId: job.emailThreadId,
     emailMsgId: job.emailMsgId,
@@ -653,7 +689,8 @@ function stepFacts(job: JobRecord, extra: {
     invoiceState: extra.invoiceState,
     bookingAllowed: extra.bookingAllowed,
     hasTenantPhone: Boolean(extra.smsHref),
-    hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && contact.email.includes("@")),
+    hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && contact.email.includes("@") && !contact.emailMuted),
+    introBouncedAt: job.introBouncedAt,
     vacant: job.vacant || extra.vacant,
     neighbourInvolved: extra.neighbour,
     invoiceReady: extra.invoiceReady,

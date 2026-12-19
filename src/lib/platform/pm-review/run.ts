@@ -293,14 +293,21 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
   const people = listed.ok ? ((await listed.json().catch(() => null)) as { results?: { properties?: Record<string, unknown> }[] } | null) : null;
   const peopleRows = people?.results ?? [];
   const phones = peopleRows.map((row) => phoneText(row.properties?.Phone)).filter(Boolean);
-  const tenant = peopleRows.find((row) => emailText(row.properties?.Email).includes("@"));
+  const { loadContactMutes } = await import("@/lib/platform/contacts/mute-store");
+  const { emailIsMuted, skipMutedEmails } = await import("@/lib/platform/contacts/mute");
+  const mutes = await loadContactMutes(id).catch(() => []);
+  const tenantEmails = skipMutedEmails(peopleRows.map((row) => emailText(row.properties?.Email)), mutes);
+  const tenant = peopleRows.find((row) => {
+    const email = emailText(row.properties?.Email);
+    return email.includes("@") && !emailIsMuted(email, mutes);
+  });
   const pm = rollupEmail(job.properties["PM Email (rollup)"]) || rollupEmail(job.properties["Customer Email"]) || rollupEmail(job.properties["PM Email"]);
   return {
     phones,
     vacant: checked(job.properties["Vacant Collect Keys"]),
     pmEmail: pm,
     tenantName: plain(tenant?.properties?.Name),
-    tenantEmail: emailText(tenant?.properties?.Email),
+    tenantEmail: tenantEmails[0] ?? "",
     tenantReply: plain(job.properties["Email Msg ID"]),
     scheduleReply: plain(job.properties["Email Thread ID"]),
     work: plain(job.properties["Job Description"]) || plain(job.properties.Job),

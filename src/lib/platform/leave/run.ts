@@ -60,7 +60,7 @@ export type LeaveFacts = {
   address: string;
   vacant?: boolean;
   replyTo?: string;
-  people: { name: string; phone: string; role: string }[];
+  people: { name: string; phone: string; email?: string; role: string }[];
   openVisit: { id: string; number: number; photos: string } | null;
   rework?: boolean;
   hasVoucher?: boolean;
@@ -186,7 +186,10 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
     people: rows.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
       const props = (item as { properties?: Record<string, unknown> }).properties ?? {};
-      return [{ name: titleText(props.Name), phone: phoneOf(props.Phone), role: selectName(props.Select) }];
+      const email = props.Email && typeof props.Email === "object" && typeof (props.Email as { email?: unknown }).email === "string"
+        ? (props.Email as { email: string }).email
+        : "";
+      return [{ name: titleText(props.Name), phone: phoneOf(props.Phone), email, role: selectName(props.Select) }];
     }),
     openVisit: typeof number === "number" && typeof visit?.id === "string"
       ? { id: notionId(visit.id), number, photos: urlOf(visit.properties?.Photos) }
@@ -426,6 +429,9 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       const { openCompletionQuery, queueCompletionEmail } = await import("@/lib/platform/completion/run");
       const database = await openCompletionQuery().catch(() => null);
       if (!database || "refused" in database) return false;
+      const { loadContactMutes } = await import("@/lib/platform/contacts/mute-store");
+      const { skipMutedEmails } = await import("@/lib/platform/contacts/mute");
+      const mutes = await loadContactMutes(jobId).catch(() => []);
       const queued = await queueCompletionEmail({
         phones,
         letter: {
@@ -435,6 +441,7 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
           names: facts.people.map((person) => person.name),
           vacant: facts.vacant === true,
           replyTo: facts.replyTo ?? "",
+          emails: skipMutedEmails(facts.people.filter((person) => person.role !== "owner").map((person) => person.email ?? ""), mutes),
         },
         query: database.query,
         markEmailed: async () => true,

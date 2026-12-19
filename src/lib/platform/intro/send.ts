@@ -135,6 +135,7 @@ export async function sendNativeIntro(
     subject: string;
     body: string;
     tenants: { name: string; email: string }[];
+    resend?: boolean;
   },
   deps: IntroDeps = {},
 ): Promise<JobsResult<IntroEmailOutcome>> {
@@ -155,15 +156,20 @@ export async function sendNativeIntro(
   const stamp = melbourneIntroStamp(now);
   const page = await notion.read(jobId);
   if (!page) return fail(404, "That job was not found.");
-  if (page.status === "sent" || page.threadId?.trim() || page.messageId?.trim()) return done("alreadySent");
-  if (page.status === "queued" && payloadSender(page.payload) !== "platform") return done("queued");
+  const bounced = input.resend === true;
+  if (!bounced && (page.status === "sent" || page.threadId?.trim() || page.messageId?.trim())) return done("alreadySent");
+  if (!bounced && page.status === "queued" && payloadSender(page.payload) !== "platform") return done("queued");
 
-  const name = input.tenants.find((tenant) => tenant.name.trim())?.name ?? "";
+  const { loadContactMutes } = await import("@/lib/platform/contacts/mute-store");
+  const { skipMutedTenants } = await import("@/lib/platform/contacts/mute");
+  const mutes = await loadContactMutes(jobId).catch(() => []);
+  const tenants = skipMutedTenants(input.tenants, mutes);
+  const name = tenants.find((tenant) => tenant.name.trim())?.name ?? "";
   const from = introFrom(input.business);
-  const mail = introMail({ testJob: isTestJob(input.phones), real: realIntro, emails: chosenIntroEmails(input.tenants) });
+  const mail = introMail({ testJob: isTestJob(input.phones), real: realIntro, emails: chosenIntroEmails(tenants) });
   const body = mail.testMode
     ? input.body
-    : introBody({ business: input.business, brand: from.brand, address: input.address, pmAgency: input.pmAgency, desc: input.desc, tenants: input.tenants }, name);
+    : introBody({ business: input.business, brand: from.brand, address: input.address, pmAgency: input.pmAgency, desc: input.desc, tenants }, name);
   const subject = mail.testMode ? input.subject : introSubject(input.address, from.brand);
   const draft = letter({ ...input, subject, body, jobId, name, stamp, toAddress: mail.toAddress, testMode: mail.testMode });
 
@@ -174,7 +180,7 @@ export async function sendNativeIntro(
     return done("skipped", "", stamp);
   }
 
-  if (chosenIntroEmails(input.tenants).length === 0) {
+  if (chosenIntroEmails(tenants).length === 0) {
     const wrote = await notion.write(jobId, introNotionProperties({ status: "skipped", payload: draft.payload, stamp, emailFlag: introNoEmailFlag }));
     if (!wrote) return fail(502, "The intro was not skipped.");
     await store.insert({ jobId, business: input.business, status: "skipped", messageId: "", ...draft });
@@ -184,7 +190,7 @@ export async function sendNativeIntro(
 
   if (!introInWindow(now)) {
     const existing = await store.read(jobId);
-    if (existing?.status === "sent") return done("alreadySent");
+    if (!bounced && existing?.status === "sent") return done("alreadySent");
     if (existing?.status === "sending") return done("queued", draft.toAddress, stamp);
     if (!existing) await store.insert({ jobId, business: input.business, status: "queued", messageId: "", ...draft });
     else await store.update(jobId, { status: "queued", subject: draft.subject, body: draft.body, html: draft.html, payload: draft.payload });
@@ -193,7 +199,16 @@ export async function sendNativeIntro(
     return done("queued", draft.toAddress, stamp);
   }
 
-  return deliverClaimed({ jobId, business: input.business, draft, stamp, store, notion, mail: deps.mail ?? sendIntroFromCompany });
+  if (bounced) {
+    const existing = await store.read(jobId);
+    if (existing) await store.update(jobId, { status: "queued", subject: draft.subject, body: draft.body, html: draft.html, payload: draft.payload });
+  }
+  const delivered = await deliverClaimed({ jobId, business: input.business, draft, stamp, store, notion, mail: deps.mail ?? sendIntroFromCompany, resend: bounced });
+  if (bounced && delivered.body.ok && delivered.body.status === "sent") {
+    const { clearIntroBounce } = await import("@/lib/platform/intro/bounce-store");
+    await clearIntroBounce(jobId).catch(() => undefined);
+  }
+  return delivered;
 }
 
 export async function deliverClaimed(input: {
@@ -204,15 +219,16 @@ export async function deliverClaimed(input: {
   store: IntroStore;
   notion: IntroNotion;
   mail: (message: IntroMail) => Promise<{ sent: boolean; messageId: string }>;
+  resend?: boolean;
 }): Promise<JobsResult<IntroEmailOutcome>> {
   const existing = await input.store.read(input.jobId);
-  if (existing?.status === "sent") return done("alreadySent");
+  if (!input.resend && existing?.status === "sent") return done("alreadySent");
   if (existing?.status === "sending") return done("queued");
   if (!existing) {
     const inserted = await input.store.insert({ jobId: input.jobId, business: input.business, status: "queued", messageId: "", ...input.draft });
     if (!inserted) {
       const again = await input.store.read(input.jobId);
-      if (again?.status === "sent") return done("alreadySent");
+      if (!input.resend && again?.status === "sent") return done("alreadySent");
       if (again?.status === "sending") return done("queued");
     }
   } else if (existing.status !== "queued") {

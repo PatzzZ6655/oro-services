@@ -2,6 +2,10 @@ import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
+import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
+import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
+import { loadIntroBounces } from "@/lib/platform/intro/bounce-store";
+import { muteJobKey } from "@/lib/platform/contacts/mute";
 import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
 import { loadCustomerEmailTitles } from "@/lib/jobs-app/clients";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
@@ -55,7 +59,13 @@ export async function POST(request: Request) {
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
   const loaded = await listDeskNotionJobs(business);
   const marks = await loadJobStepMarks(loaded.map((job) => job.jobId));
-  const jobs = loaded.map((job) => ({
+  const mutes = await loadContactMutesForJobs(loaded.map((job) => job.jobId));
+  const bounces = await loadIntroBounces(loaded.map((job) => job.jobId));
+  const jobs = loaded.map((job) => {
+    const key = muteJobKey(job.jobId);
+    const jobMutes = mutes.get(key) ?? [];
+    const bounce = bounces.get(key);
+    return {
     jobId: job.jobId,
     business: job.business,
     address: job.address,
@@ -64,6 +74,8 @@ export async function POST(request: Request) {
     tenantName: job.tenant ?? "",
     tenantPhone: job.tenantPhone ?? "",
     tenantEmail: job.tenantEmail ?? "",
+    tenantPhoneMuted: phoneIsMuted(job.tenantPhone ?? "", jobMutes),
+    tenantEmailMuted: emailIsMuted(job.tenantEmail ?? "", jobMutes),
     scheduled: (job.scheduled ?? "").slice(0, 10),
     pmEmail: job.pmEmail ?? "",
     vacant: job.vacant === true,
@@ -74,15 +86,17 @@ export async function POST(request: Request) {
     departedOn: (job.departedAt ?? "").slice(0, 10),
     completedOn: (job.completedAt ?? "").slice(0, 10),
     editedAt: job.editedAt ?? "",
-    introStatus: job.introEmailStatus ?? "",
+    introStatus: bounce ? "bounced" : (job.introEmailStatus ?? ""),
     introAt: job.introEmailAt ?? "",
+    introBouncedAt: bounce?.bouncedAt ?? "",
     introSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.introSkippedAt ?? "",
     smsSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.smsSkippedAt ?? "",
     bookSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.bookSkippedAt ?? "",
     departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
     photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
     completionEmailed: job.completionEmailed === true,
-  }));
+    };
+  });
   const [quotes, invoices, customerTitles] = await Promise.all([
     recentDocs(business, "quote"),
     recentDocs(business, "invoice"),

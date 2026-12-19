@@ -149,6 +149,8 @@ export type DeskJob = {
   tenantName?: string;
   tenantPhone?: string;
   tenantEmail?: string;
+  tenantPhoneMuted?: boolean;
+  tenantEmailMuted?: boolean;
   scheduled?: string;
   pmEmail?: string;
   vacant?: boolean;
@@ -161,6 +163,7 @@ export type DeskJob = {
   editedAt?: string;
   introStatus?: string;
   introAt?: string;
+  introBouncedAt?: string;
   introSkippedAt?: string;
   smsSkippedAt?: string;
   bookSkippedAt?: string;
