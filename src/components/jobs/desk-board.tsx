@@ -25,6 +25,8 @@ import {
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
+import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 
 const addressWidth = 248;
 const workWidth = 220;
@@ -144,7 +146,7 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
         <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
         <div className="pl-2">
           {row.test ? <span className="mb-1 inline-flex rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
-          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="block text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
+          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="block break-words text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
             {row.address || row.title}
           </a>
           <div className="mt-1.5"><CompanyBadge business={row.business} /></div>
@@ -210,8 +212,10 @@ function DeskPanelHead({
 
 function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
   const mapped = row.main ? deskMainLabels[row.main] : "";
-  const status = mapped ? `${mapped} · ${row.status}` : row.status;
-  const phone = row.tenantPhone ? formatPhone(row.tenantPhone) : "";
+  const detail = statusDetailShown(mapped, row.status);
+  const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
+  const tenant = hiddenName(row.tenantName ?? "") ? "" : (row.tenantName ?? "");
+  const phone = row.tenantPhone && !hiddenPhone(row.tenantPhone) ? formatPhone(row.tenantPhone) : "";
   const work = formatWorkList(row.description ?? "");
   const steps = deskRowSteps(row);
   return (
@@ -243,7 +247,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
         <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
       </Section>
       <Section title="People">
-        <Field label="Tenant" value={row.tenantName || "—"} />
+        <Field label="Tenant" value={tenant || "—"} />
         <div>
           <p className="text-xs text-slate-500">Tenant phone</p>
           <p className="text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={row.tenantPhoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
@@ -327,11 +331,13 @@ function CompanyBadge({ business }: { business: DeskRow["business"] }) {
 }
 
 function StatusBlock({ status, main }: { status: string; main: DeskRow["main"] }) {
-  if (!main) return <span className="text-sm">{status}</span>;
+  const pill = main ? deskMainLabels[main] : "";
+  const detail = statusDetailShown(pill, status);
+  if (!main) return <span className="text-sm">{statusDisplayLabel(status)}</span>;
   return (
     <span className="block max-w-52 text-left">
-      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{deskMainLabels[main]}</span>
-      <span className="mt-1 block text-[11px] leading-4 text-slate-500">{status}</span>
+      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{pill}</span>
+      {detail ? <span className="mt-1 block text-[11px] leading-4 text-slate-500">{detail}</span> : null}
     </span>
   );
 }
@@ -435,7 +441,8 @@ export function PhoneBoard({ rows, today, customerTitles = {} }: { rows: readonl
 
 function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen: () => void }) {
   const overdue = deskOverdue(row, today);
-  const dial = row.tenantPhone ? normalizePhone(row.tenantPhone) : null;
+  const dial = row.tenantPhone && !hiddenPhone(row.tenantPhone) ? normalizePhone(row.tenantPhone) : null;
+  const tenant = hiddenName(row.tenantName ?? "") ? "" : (row.tenantName ?? "");
   const place = row.address || row.title;
   return (
     <article className={`relative overflow-hidden rounded-2xl border border-slate-200 shadow-sm ${overdue ? "bg-rose-50" : "bg-white"}`}>
@@ -447,9 +454,9 @@ function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen
           <CompanyBadge business={row.business} />
           {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
         </div>
-        <a href={mapsHref(place)} target="_blank" rel="noopener noreferrer" className="pointer-events-auto mt-2 block text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">{place}</a>
+        <a href={mapsHref(place)} target="_blank" rel="noopener noreferrer" className="pointer-events-auto mt-2 block break-words text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">{place}</a>
         <p className="mt-1 text-sm text-slate-800">
-          <span className="font-semibold">{row.tenantName || "—"}</span>
+          <span className="font-semibold">{tenant || "—"}</span>
           {dial ? <> · <a href={`tel:${dial}`} className="pointer-events-auto inline-flex min-h-11 items-center font-medium underline">{formatPhone(row.tenantPhone ?? "")}</a></> : row.tenantPhone ? <span> · {row.tenantPhone}</span> : null}
         </p>
         <div className="mt-1"><Schedule scheduled={row.scheduled ?? ""} today={today} /></div>
@@ -464,7 +471,7 @@ function Flags({ row, today }: { row: DeskRow; today: string }) {
   if (deskOverdue(row, today)) flags.push({ id: "overdue", className: "bg-rose-200 text-rose-950", text: "Invoice overdue" });
   if (deskContactPending(row)) flags.push({ id: "pending", className: "bg-amber-200 text-amber-950", text: "Contact pending" });
   if (deskKeyPickup(row)) flags.push({ id: "keys", className: "bg-slate-800 text-white", text: "Key pickup" });
-  if (flags.length === 0) return <span className="text-sm text-slate-300">—</span>;
+  if (flags.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-1">
       {flags.map((flag) => (

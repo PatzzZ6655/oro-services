@@ -1,4 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { notionMoney } from "@/lib/jobs-app/notion-money";
 import { notionInvoiceDeskState, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { invoiceTypeFromNotion, notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
 
@@ -149,11 +150,7 @@ function dateOf(value: unknown): string {
 }
 
 function moneyOf(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const formula = (value as { formula?: { number?: unknown } }).formula;
-  const raw = formula && typeof formula.number === "number" ? formula.number : (value as { number?: unknown }).number;
-  if (typeof raw !== "number" || !Number.isFinite(raw)) return "";
-  return raw.toFixed(2);
+  return notionMoney(value);
 }
 
 function rollupOf(value: unknown): string {

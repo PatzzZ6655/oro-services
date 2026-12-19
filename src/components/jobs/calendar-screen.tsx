@@ -501,7 +501,7 @@ export function CalendarScreen() {
 
   return (
     <Screen title="Calendar" back={<Link href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</Link>}>
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {views.map((item) => (
           <button key={item.id} type="button" onClick={() => setView(item.id)} className={`min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold ${view === item.id ? "bg-black text-white" : "border border-slate-300 bg-white"}`}>{item.label}</button>
         ))}
@@ -517,20 +517,20 @@ export function CalendarScreen() {
       <div className="flex items-start gap-3">
         {timed ? (
           <>
-            <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" onClick={() => changeZoom(zoom - 12)} aria-label="Zoom out">−</button>
+            <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom - 12)} aria-label="Fewer hours">Hours −</button>
             <p className="mt-3 text-sm text-slate-600">{zoom >= 240 ? "Minutes" : zoom <= 16 ? "Whole day" : "Hours"}</p>
-            <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" onClick={() => changeZoom(zoom + 12)} aria-label="Zoom in">+</button>
+            <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom + 12)} aria-label="More hours">Hours +</button>
           </>
         ) : null}
         <div className="flex flex-col">
-          <button type="button" className="min-h-11 min-w-11 rounded-full border border-slate-300 text-lg" aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "…" : "↻"}</button>
+          <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "…" : "Reload"}</button>
           <ActionHint id="calendarRefresh" />
         </div>
       </div>
       {off ? null : <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarHold")}</p>}
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
       {off || tray.length === 0 ? null : (
-        <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Unscheduled jobs">
+        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Unscheduled jobs">
           {tray.map((job) => (
             <JobPressButton
               key={job.id}

@@ -14,6 +14,7 @@ export type NoteJob = {
   status: string;
   scheduled: string;
   tenant: string;
+  tenantPhone?: string;
   customer: string;
   emergency?: boolean;
   contactParty?: string;

@@ -31,7 +31,7 @@ function docHref(docId: string): string {
 function SortPicker({ sort, choices, onChange }: { sort: DeskSort; choices: { id: DeskSort; label: string }[]; onChange: (next: DeskSort) => void }) {
   return (
     <label className="mt-2 flex w-fit max-w-full flex-col gap-1">
-      <select aria-label="Sort" value={sort} onChange={(event) => onChange(deskSortChoice(event.target.value))} className="h-9 rounded-full border border-slate-300 bg-white px-3 text-sm text-slate-800">
+      <select aria-label="Sort" value={sort} onChange={(event) => onChange(deskSortChoice(event.target.value))} className="h-11 rounded-full border border-slate-300 bg-white px-3 text-sm text-slate-800">
         {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
       </select>
       <span className="text-xs text-slate-500">{deskSortHint}</span>
@@ -51,8 +51,11 @@ export function DeskList() {
   const [sort, setSort] = useState<DeskSort>("status");
   const today = deskMelbourneDay(new Date());
   const search = useSearchParams();
-  const statusRows = deskRowsForMain(rows ?? [], main);
+  const [showTest, setShowTest] = useState(false);
+  const liveRows = (rows ?? []).filter((row) => showTest ? row.test : !row.test);
+  const statusRows = deskRowsForMain(liveRows, main);
   const shown = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
+  const testCount = (rows ?? []).filter((row) => row.test).length;
   const quickChips: { id: DeskQuickChip; label: string }[] = [
     { id: "today", label: "Today" },
     { id: "week", label: "This week" },
@@ -146,43 +149,39 @@ export function DeskList() {
             <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
             <h1 className="text-xl font-semibold">Quotes and invoices</h1>
           </div>
-          <div className="flex gap-2" role="group" aria-label="Business">
+        </header>
+        <div className="flex flex-col gap-1 border-b border-black px-4 py-3">
+          <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filters">
             {(["emoro", "emporo"] as const).map((company) => (
-              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
-          </div>
-        </header>
-        <div className="flex flex-col gap-1 border-b border-black px-4 py-3">
-          <div className="flex gap-2 overflow-x-auto" role="group" aria-label="Status">
-            {deskMainChoices(rows ?? []).map((choice) => (
-              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "bg-black text-white" : "bg-white"}`}>
-                {choice.label}
-              </button>
-            ))}
-          </div>
-          <ActionHint id="deskStatus" />
-          <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
-          <div className="mt-2 flex gap-2 overflow-x-auto" role="group" aria-label="Quick filters">
+            <select aria-label="Status" value={main} onChange={(event) => setMain(event.target.value)} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
+              {deskMainChoices(liveRows).map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            </select>
+            <select aria-label="Sort" value={sort} onChange={(event) => chooseSort(deskSortChoice(event.target.value))} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
+              {sortChoices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            </select>
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
               return (
                 <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "border-brand-navy bg-brand-navy text-white" : "border-slate-300 bg-white text-slate-700"}`}>
                   {chip.label}
-                  <span className="tabular-nums">{deskQuickCount(rows ?? [], chip.id, today)}</span>
+                  <span className="tabular-nums">{deskQuickCount(liveRows, chip.id, today)}</span>
                 </button>
               );
             })}
-            {quick.length > 0 ? <button type="button" onClick={() => setQuick([])} className="min-h-11 shrink-0 px-2 text-sm font-semibold underline">Clear</button> : null}
+            {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`min-h-11 shrink-0 rounded-full border px-3 text-sm font-semibold ${showTest ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST {testCount}</button> : null}
           </div>
+          <ActionHint id="deskStatus" />
           <ActionHint id="deskQuick" />
         </div>
         {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-4 py-3 text-base">{note}</p> : null}
         {rows === null ? <p className="px-4 py-6 text-base">Loading</p> : null}
-        {rows && rows.length === 0 ? <p className="px-4 py-6 text-base">No jobs for this business.</p> : null}
-        {rows && rows.length > 0 && statusRows.length === 0 ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
+        {rows && liveRows.length === 0 ? <p className="px-4 py-6 text-base">{showTest ? "No TEST jobs for this business." : "No jobs for this business."}</p> : null}
+        {rows && liveRows.length > 0 && statusRows.length === 0 ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No jobs match these filters.</p> : null}
         <PhoneBoard rows={shown} today={today} customerTitles={customerTitles} />
       </div>
@@ -190,47 +189,42 @@ export function DeskList() {
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
             <DeskNav current="jobs" />
-            <Link href="/jobs/contacts" className="text-sm font-semibold underline">Contact preview</Link>
-            <Link href="/jobs/library" className="text-sm font-semibold underline">Notes library</Link>
-            <h1 className="text-2xl font-semibold">Quotes and invoices</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Quotes and invoices</h1>
           </div>
-          <div className="flex gap-2" role="group" aria-label="Business">
+        </header>
+        <div className="flex flex-col gap-1 border-b border-black px-6 py-3">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
             {(["emoro", "emporo"] as const).map((company) => (
               <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
-          </div>
-        </header>
-        <div className="flex flex-col gap-1 border-b border-black px-6 py-3">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
-            {deskMainChoices(rows ?? []).map((choice) => (
+            {deskMainChoices(liveRows).map((choice) => (
               <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "bg-black text-white" : "bg-white"}`}>
                 {choice.label}
               </button>
             ))}
-          </div>
-          <ActionHint id="deskStatus" />
-          <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
-          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Quick filters">
+            <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
               return (
                 <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "border-brand-navy bg-brand-navy text-white" : "border-slate-300 bg-white text-slate-700"}`}>
                   {chip.label}
-                  <span className="tabular-nums">{deskQuickCount(rows ?? [], chip.id, today)}</span>
+                  <span className="tabular-nums">{deskQuickCount(liveRows, chip.id, today)}</span>
                 </button>
               );
             })}
             {quick.length > 0 ? <button type="button" onClick={() => setQuick([])} className="min-h-11 px-2 text-sm font-semibold underline">Clear</button> : null}
+            {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${showTest ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST jobs {testCount}</button> : null}
           </div>
+          <ActionHint id="deskStatus" />
           <ActionHint id="deskQuick" />
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
         {rows === null ? <p className="px-6 py-6 text-base">Loading</p> : null}
-        {rows && rows.length === 0 ? <p className="px-6 py-6 text-base">No jobs for this business.</p> : null}
-        {rows && rows.length > 0 && statusRows.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
+        {rows && liveRows.length === 0 ? <p className="px-6 py-6 text-base">{showTest ? "No TEST jobs for this business." : "No jobs for this business."}</p> : null}
+        {rows && liveRows.length > 0 && statusRows.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No jobs match these filters.</p> : null}
         {shown.length > 0 ? (
           <DeskBoard
@@ -569,15 +563,24 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
                 </div>
               ) : null}
               {line[`var:${quote.pageId}`] ? <p>{line[`var:${quote.pageId}`]}</p> : null}
-              {variation && row.business === "emoro" ? <button type="button" className="underline" disabled={Boolean(busy)} onClick={() => {
-                if (busy) return;
-                setBusy(`fence:${quote.pageId}`);
-                void postJobs<{ message: string; changed?: boolean; docId?: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => {
-                  setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: result.message }));
-                  if (result.docId && result.changed === false) setFenceDoc((current) => ({ ...current, [quote.pageId]: result.docId || "" }));
-                  else reloadLists();
-                }).catch(() => setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: "The variation was not filed." }))).finally(() => setBusy(""));
-              }}>Fence</button> : null}
+              {variation && row.business === "emoro" ? <button type="button" className="underline" disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `fence-ask:${quote.pageId}` ? "" : `fence-ask:${quote.pageId}`)}>Fence</button> : null}
+              {confirm === `fence-ask:${quote.pageId}` ? (
+                <div className="flex flex-col gap-1">
+                  <p>{deskConfirmAsk("Fence")}</p>
+                  <p className="text-xs text-neutral-500">{actionHint("deskConfirm")}</p>
+                  <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => {
+                    if (busy) return;
+                    setBusy(`fence:${quote.pageId}`);
+                    void postJobs<{ message: string; changed?: boolean; docId?: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => {
+                      setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: result.message }));
+                      setConfirm("");
+                      if (result.docId && result.changed === false) setFenceDoc((current) => ({ ...current, [quote.pageId]: result.docId || "" }));
+                      else reloadLists();
+                    }).catch(() => setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: "The variation was not filed." }))).finally(() => setBusy(""));
+                  }}>{busy === `fence:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+                  <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                </div>
+              ) : null}
               {fenceDoc[quote.pageId] ? <a href={`https://docs.google.com/document/d/${fenceDoc[quote.pageId]}`} className="w-fit underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
               {fenceDoc[quote.pageId] ? <button type="button" className="underline" onClick={() => setConfirm(confirm === `fence:${quote.pageId}` ? "" : `fence:${quote.pageId}`)}>{fenceRegenLabel}</button> : null}
               {confirm === `fence:${quote.pageId}` ? (

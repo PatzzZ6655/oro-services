@@ -8,6 +8,7 @@ import { DeskNav } from "@/components/jobs/desk-nav";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { deskMoney, deskShortDate } from "@/lib/jobs-app/desk-list";
+import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
@@ -38,7 +39,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
     return () => { cancel = true; };
   }, [kind, business]);
 
-  const chips = docListChips(rows ?? []);
+  const chips = rows === null ? [] : docListChips(rows);
   const shown = useMemo(() => {
     const filtered = (rows ?? []).filter((row) => (chip === "all" || row.chip === chip) && docListMatchesSearch(row, query));
     return docRowsNewestFirst(filtered);
@@ -46,11 +47,43 @@ export function DocList({ kind }: { kind: DocListKind }) {
 
   return (
     <div className="min-h-dvh bg-white text-black">
-      <div className="flex min-h-dvh flex-col min-[1100px]:hidden px-4 py-6">
-        <Link href="/jobs/list" className="text-sm font-semibold underline">Jobs</Link>
-        <h1 className="mt-2 text-xl font-semibold">{title}</h1>
-        <p className="mt-3 text-base">Open this page on a desktop screen.</p>
-        <Link href="/jobs/list" className="mt-3 text-base font-semibold underline">Open the job list</Link>
+      <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
+        <header className="border-b border-black px-4 py-3">
+          <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
+          <h1 className="text-xl font-semibold">{title}</h1>
+        </header>
+        <div className="flex gap-2 overflow-x-auto border-b border-black px-4 py-3" role="group" aria-label="Filters">
+          {(["emoro", "emporo", "all"] as const).map((company) => (
+            <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+              {company === "all" ? "All" : company === "emoro" ? "Emoro" : "Emporo"}
+            </button>
+          ))}
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Number, address, or amount" aria-label="Search" className="h-11 min-w-40 shrink-0 rounded-full border border-slate-300 px-3 text-sm" />
+          {chips.map((choice) => (
+            <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+              {statusDisplayLabel(choice.label) || choice.label}
+              <span className="tabular-nums">{choice.count}</span>
+            </button>
+          ))}
+        </div>
+        {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
+        {rows === null ? <p className="px-4 py-6 text-base">Loading</p> : null}
+        {rows && rows.length === 0 ? <p className="px-4 py-6 text-base">No {kind === "quote" ? "quotes" : "tax invoices"} for this company.</p> : null}
+        {rows && rows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No rows match this search.</p> : null}
+        <ul className="flex flex-col gap-3 px-4 py-4">
+          {shown.map((row) => (
+            <li key={`${row.business}:${row.id}`} className="rounded-2xl border border-slate-200 px-4 py-3">
+              <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="text-base font-semibold underline">{row.number || "—"}</Link>
+              <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
+              <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>
+              <p className="mt-1 text-sm font-semibold tabular-nums">{deskMoney(row.amountInc) || "—"}</p>
+              <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
+                <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="underline">Job</Link>
+                {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="underline">PDF</a> : null}
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
@@ -72,9 +105,9 @@ export function DocList({ kind }: { kind: DocListKind }) {
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Number, address, or amount" className="h-11 rounded-xl border border-slate-300 px-3 text-sm" />
           </label>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
-            {chips.map((choice) => (
+            {rows === null ? <p className="text-sm text-slate-500">Loading</p> : chips.map((choice) => (
               <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
-                {choice.label}
+                {statusDisplayLabel(choice.label) || choice.label}
                 <span className="tabular-nums">{choice.count}</span>
               </button>
             ))}
@@ -82,7 +115,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
-        {rows === null ? <p className="px-6 py-6 text-base">Loading</p> : null}
+        {rows === null ? <p className="px-6 py-6 text-base">Loading quotes and invoices</p> : null}
         {rows && rows.length === 0 ? <p className="px-6 py-6 text-base">No {kind === "quote" ? "quotes" : "tax invoices"} for this company.</p> : null}
         {rows && rows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No rows match this search.</p> : null}
         {shown.length > 0 ? (
@@ -147,7 +180,7 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <Link href={jobHref} className="underline">{row.address || "—"}</Link>
       </td>
-      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.chip}{row.status && row.status !== row.chip ? <span className="mt-1 block text-xs text-slate-500">{row.status}</span> : null}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-right text-sm font-semibold tabular-nums">{deskMoney(row.amountInc) || "—"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">{deskShortDate(row.dueOn) || "—"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
@@ -163,7 +196,7 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
           <div className="flex flex-col gap-2">
             {!row.sent && !row.paidAt ? (
               <div>
-                <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "outside" ? "" : "outside")}>Mark as sent (sent outside system)</button>
+                <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => setConfirm(confirm === "outside" ? "" : "outside")}>Mark as sent (sent outside system)</button>
                 <ActionHint id="invoiceOutside" />
                 {confirm === "outside" ? (
                   <div className="mt-1 flex flex-col gap-1">
@@ -177,7 +210,7 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
             ) : null}
             {row.sent && row.pdfUrl && !row.paidAt ? (
               <div>
-                <button type="button" className="font-semibold underline" onClick={() => { setConfirm(confirm === "paid" ? "" : "paid"); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); setPayComplete(false); }}>Mark as paid</button>
+                <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => { setConfirm(confirm === "paid" ? "" : "paid"); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); setPayComplete(false); }}>Mark as paid</button>
                 <ActionHint id="invoicePaid" />
                 {confirm === "paid" ? (
                   <div className="mt-1 flex flex-col gap-1">
@@ -193,7 +226,7 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
             ) : null}
             {row.paidAt ? (
               <div>
-                <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
+                <button type="button" className="w-fit rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-950" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
                 <ActionHint id="invoiceUndoPaid" />
                 {confirm === "undo" ? (
                   <div className="mt-1 flex flex-col gap-1">
