@@ -34,6 +34,10 @@ export async function POST(request: Request) {
     return jobsJson({ ok: true, rows: filtered, categories: snippetCategories(rows.filter((row) => row.active || input.includeArchived === true)) });
   }
 
+  if (mode === "prices") {
+    return jobsJson({ ok: true, rows: await listPriceIndex() });
+  }
+
   if (mode === "price") {
     const text = typeof input.text === "string" ? input.text : "";
     const business = isBusiness(input.business) ? input.business : "";

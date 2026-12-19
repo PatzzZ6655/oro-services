@@ -1,4 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { notionMoney } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
 
@@ -384,11 +385,7 @@ function dateOf(value: unknown): string {
 }
 
 function moneyOf(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const formula = (value as { formula?: { number?: unknown } }).formula;
-  const raw = formula && typeof formula.number === "number" ? formula.number : (value as { number?: unknown }).number;
-  if (typeof raw !== "number" || !Number.isFinite(raw)) return "";
-  return raw.toFixed(2);
+  return notionMoney(value);
 }
 
 function flagOf(value: unknown): boolean {

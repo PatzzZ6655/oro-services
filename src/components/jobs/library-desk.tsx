@@ -6,6 +6,7 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { fieldClass } from "@/components/jobs/ui";
 import { filterSnippets, snippetCategories, type LibraryBusiness, type LibraryKind, type LibrarySnippet } from "@/lib/jobs-app/notes-library";
+import type { PriceIndexRow } from "@/lib/jobs-app/price-index";
 
 const emptyForm = {
   id: "",
@@ -17,12 +18,20 @@ const emptyForm = {
   body: "",
 };
 
+function money(value: number): string {
+  return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(value);
+}
+
 export function LibraryDesk() {
   const [rows, setRows] = useState<LibrarySnippet[] | null>(null);
+  const [prices, setPrices] = useState<PriceIndexRow[] | null>(null);
+  const [tab, setTab] = useState<"notes" | "prices">("notes");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [business, setBusiness] = useState<LibraryBusiness | "all">("all");
   const [form, setForm] = useState(emptyForm);
+  const [formOpen, setFormOpen] = useState(false);
+  const [openCategory, setOpenCategory] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
 
@@ -38,6 +47,9 @@ export function LibraryDesk() {
 
   useEffect(() => {
     void load();
+    void postJobs<{ rows: PriceIndexRow[] }>("/jobs/api/library", { mode: "prices" })
+      .then((result) => setPrices(result.rows))
+      .catch(() => setPrices([]));
   }, []);
 
   const categories = useMemo(() => snippetCategories(rows ?? []), [rows]);
@@ -47,6 +59,19 @@ export function LibraryDesk() {
     business: business === "all" ? "" : business,
     includeArchived: true,
   }), [rows, query, category, business]);
+  const grouped = useMemo(() => {
+    const map = new Map<string, LibrarySnippet[]>();
+    for (const row of shown) {
+      const key = row.category.trim() || "Uncategorised";
+      map.set(key, [...(map.get(key) ?? []), row]);
+    }
+    return [...map.entries()];
+  }, [shown]);
+  const counts = {
+    wording: (rows ?? []).filter((row) => row.kind === "wording").length,
+    clause: (rows ?? []).filter((row) => row.kind === "clause").length,
+    note: (rows ?? []).filter((row) => row.kind === "note").length,
+  };
 
   async function save() {
     setError("");
@@ -63,6 +88,7 @@ export function LibraryDesk() {
         body: form.body,
       });
       setForm(emptyForm);
+      setFormOpen(false);
       setNote("Snippet saved.");
       await load();
     } catch (reason) {
@@ -82,6 +108,19 @@ export function LibraryDesk() {
     }
   }
 
+  function edit(row: LibrarySnippet) {
+    setForm({
+      id: row.id,
+      kind: row.kind,
+      business: row.business,
+      category: row.category,
+      tags: row.tags.join(", "),
+      title: row.title,
+      body: row.body,
+    });
+    setFormOpen(true);
+  }
+
   return (
     <div className="min-h-dvh bg-white text-black">
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden px-4 py-6">
@@ -96,9 +135,43 @@ export function LibraryDesk() {
             <DeskNav current="jobs" />
             <h1 className="mt-1 text-2xl font-semibold">Notes library</h1>
           </div>
+          <button type="button" className="min-h-11 rounded-full border border-black px-4 text-sm font-semibold" onClick={() => { setForm(emptyForm); setFormOpen(true); }}>Add snippet</button>
         </header>
-        <div className="grid flex-1 grid-cols-[minmax(0,1fr)_22rem] gap-6 px-6 py-4">
-          <section className="flex flex-col gap-3">
+        <div className="flex gap-2 border-b border-black px-6 py-3">
+          <button type="button" aria-pressed={tab === "notes"} onClick={() => setTab("notes")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "notes" ? "border-black bg-black text-white" : "border-slate-300"}`}>Notes {rows ? rows.length : ""}</button>
+          <button type="button" aria-pressed={tab === "prices"} onClick={() => setTab("prices")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "prices" ? "border-black bg-black text-white" : "border-slate-300"}`}>历史价格参考 {prices ? prices.length : ""}</button>
+        </div>
+        {tab === "prices" ? (
+          <section className="px-6 py-4">
+            {prices === null ? <p className="text-base">Loading</p> : null}
+            {prices && prices.length === 0 ? <p className="text-base">No price reference rows.</p> : null}
+            {prices && prices.length > 0 ? (
+              <table className="w-full border-separate border-spacing-0 text-left text-sm">
+                <thead>
+                  <tr className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <th className="border-b border-slate-200 px-3 py-2">Work type</th>
+                    <th className="border-b border-slate-200 px-3 py-2 text-right">Count</th>
+                    <th className="border-b border-slate-200 px-3 py-2 text-right">Min</th>
+                    <th className="border-b border-slate-200 px-3 py-2 text-right">Median</th>
+                    <th className="border-b border-slate-200 px-3 py-2 text-right">Max</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prices.map((row) => (
+                    <tr key={`${row.business}:${row.workType}`}>
+                      <td className="border-b border-slate-200 px-3 py-2">{row.workType}</td>
+                      <td className="border-b border-slate-200 px-3 py-2 text-right tabular-nums">{row.sampleCount}</td>
+                      <td className="border-b border-slate-200 px-3 py-2 text-right tabular-nums">{money(row.minAmount)}</td>
+                      <td className="border-b border-slate-200 px-3 py-2 text-right tabular-nums">{money(row.medianAmount)}</td>
+                      <td className="border-b border-slate-200 px-3 py-2 text-right tabular-nums">{money(row.maxAmount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </section>
+        ) : (
+          <div className="flex flex-1 flex-col gap-3 px-6 py-4">
             <div className="flex flex-wrap gap-2">
               <input value={query} onChange={(event) => setQuery(event.target.value)} className={`${fieldClass} max-w-sm`} placeholder="Search title or wording" />
               <select value={category} onChange={(event) => setCategory(event.target.value)} className={`${fieldClass} max-w-xs`}>
@@ -112,61 +185,65 @@ export function LibraryDesk() {
                 <option value="emporo">Emporo</option>
               </select>
             </div>
+            <p className="text-sm text-slate-600">{rows === null ? "Loading" : `${shown.length} shown · ${counts.wording} wording · ${counts.clause} clause · ${counts.note} note · ${grouped.length} categories`}</p>
             {error ? <p className="text-base">{error}</p> : null}
             {note ? <p className="text-base">{note}</p> : null}
-            {rows === null ? <p className="text-base">Loading</p> : null}
-            {shown.map((row) => (
-              <article key={row.id} className={`rounded-2xl border border-black p-3 ${row.active ? "" : "opacity-60"}`}>
-                <p className="text-sm text-neutral-600">{row.kind} · {row.business} · {row.category || "Uncategorised"}{row.active ? "" : " · Archived"}</p>
-                <h2 className="text-lg font-semibold">{row.title}</h2>
-                <p className="mt-1 text-base">{row.body}</p>
-                <div className="mt-2 flex gap-3">
-                  <button type="button" className="text-sm font-semibold underline" onClick={() => setForm({
-                    id: row.id,
-                    kind: row.kind,
-                    business: row.business,
-                    category: row.category,
-                    tags: row.tags.join(", "),
-                    title: row.title,
-                    body: row.body,
-                  })}>Edit</button>
-                  {row.active ? <button type="button" className="text-sm font-semibold underline" onClick={() => void archive(row.id)}>Archive</button> : null}
-                </div>
-              </article>
+            {grouped.map(([name, items]) => (
+              <section key={name} className="rounded-2xl border border-slate-200">
+                <button type="button" className="flex min-h-11 w-full items-center justify-between px-3 text-left text-sm font-semibold" onClick={() => setOpenCategory((current) => current === name ? "" : name)}>
+                  <span>{name}</span>
+                  <span className="tabular-nums text-slate-500">{items.length}</span>
+                </button>
+                {openCategory === name || category === name || query.trim() ? items.map((row) => (
+                  <article key={row.id} className={`border-t border-slate-200 p-3 ${row.active ? "" : "opacity-60"}`}>
+                    <p className="text-sm text-neutral-600">{row.kind} · {row.business}{row.active ? "" : " · Archived"}</p>
+                    <h2 className="text-lg font-semibold">{row.title}</h2>
+                    <p className="mt-1 text-base">{row.body}</p>
+                    <div className="mt-2 flex gap-3">
+                      <button type="button" className="text-sm font-semibold underline" onClick={() => edit(row)}>Edit</button>
+                      {row.active ? <button type="button" className="text-sm font-semibold underline" onClick={() => void archive(row.id)}>Archive</button> : null}
+                    </div>
+                  </article>
+                )) : null}
+              </section>
             ))}
-          </section>
-          <aside className="flex flex-col gap-3 rounded-2xl border border-black p-4">
-            <h2 className="text-lg font-semibold">{form.id ? "Edit snippet" : "Add snippet"}</h2>
-            <label className="flex flex-col gap-1 text-sm">Kind
-              <select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as LibraryKind })} className={fieldClass}>
-                <option value="note">Note</option>
-                <option value="clause">Clause</option>
-                <option value="wording">Wording</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Business
-              <select value={form.business} onChange={(event) => setForm({ ...form, business: event.target.value as LibraryBusiness })} className={fieldClass}>
-                <option value="both">Both</option>
-                <option value="emoro">Emoro</option>
-                <option value="emporo">Emporo</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Category
-              <input value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className={fieldClass} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Tags
-              <input value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} className={fieldClass} placeholder="leak, moisture" />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Title
-              <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} className={fieldClass} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Wording
-              <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} rows={8} className={`${fieldClass} py-3`} />
-            </label>
-            <button type="button" className="min-h-11 rounded-2xl bg-black px-4 text-base font-semibold text-white" onClick={() => void save()}>Save snippet</button>
-            {form.id ? <button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => setForm(emptyForm)}>Clear</button> : null}
-          </aside>
-        </div>
+          </div>
+        )}
+        {formOpen ? (
+          <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/40">
+            <aside className="flex h-full w-full max-w-md flex-col gap-3 overflow-y-auto bg-white p-4">
+              <h2 className="text-lg font-semibold">{form.id ? "Edit snippet" : "Add snippet"}</h2>
+              <label className="flex flex-col gap-1 text-sm">Kind
+                <select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as LibraryKind })} className={fieldClass}>
+                  <option value="note">Note</option>
+                  <option value="clause">Clause</option>
+                  <option value="wording">Wording</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">Business
+                <select value={form.business} onChange={(event) => setForm({ ...form, business: event.target.value as LibraryBusiness })} className={fieldClass}>
+                  <option value="both">Both</option>
+                  <option value="emoro">Emoro</option>
+                  <option value="emporo">Emporo</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">Category
+                <input value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className={fieldClass} />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">Tags
+                <input value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} className={fieldClass} placeholder="leak, moisture" />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">Title
+                <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} className={fieldClass} />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">Wording
+                <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} rows={8} className={`${fieldClass} py-3`} />
+              </label>
+              <button type="button" className="min-h-11 rounded-2xl bg-black px-4 text-base font-semibold text-white" onClick={() => void save()}>Save snippet</button>
+              <button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setForm(emptyForm); setFormOpen(false); }}>Close</button>
+            </aside>
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -329,6 +329,7 @@ export type TodoJob = JobStepFacts & {
   business: string;
   address: string;
   tenant: string;
+  tenantPhone?: string;
   title?: string;
 };
 

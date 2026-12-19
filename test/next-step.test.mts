@@ -137,8 +137,8 @@ test("a skipped departure uses the depart status, and leave then finishes the jo
   assert.equal(leaveJobStatus("In Progress", "return"), "");
   const skipped = view({ status: "In Progress", departSkippedAt: "2026-12-14T01:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true });
   assert.equal(skipped.items.find((item) => item.id === "depart")?.state, "skipped");
-  assert.equal(skippedStepLabel("depart"), "跳过 Depart");
-  assert.deepEqual(deskStepLines({ status: "Mark as Job Finish", departSkippedAt: "2026-12-14T01:00:00.000Z", completedAt: "2026-12-14T03:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true }), ["✓ Intro email", "✓ Book a time", "跳过 Depart", "✓ Leave", "Completion email"]);
+  assert.equal(skippedStepLabel("depart"), "已跳过出发");
+  assert.deepEqual(deskStepLines({ status: "Mark as Job Finish", departSkippedAt: "2026-12-14T01:00:00.000Z", completedAt: "2026-12-14T03:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true }), ["✓ Intro email", "✓ Book a time", "已跳过出发", "✓ Leave", "Completion email"]);
   const skippedDepart = deskStepItems({ status: "Mark as Job Finish", departSkippedAt: "2026-12-14T01:00:00.000Z", completedAt: "2026-12-14T03:00:00.000Z", scheduled: "2026-12-14T00:00:00.000Z", introStatus: "sent", smsOpened: true }, jobStepLinks({ jobId, business: "emoro" }));
   assert.equal(skippedDepart.find((step) => step.id === "depart")?.skipped, true);
   assert.equal(skippedDepart.find((step) => step.id === "depart")?.href, `/jobs/depart?job=${jobId}&business=emoro`);
@@ -156,10 +156,10 @@ test("a skipped departure uses the depart status, and leave then finishes the jo
   assert.equal(recordedDepart.items.find((item) => item.id === "depart")?.state, "done");
   assert.equal(recordedDepart.items.find((item) => item.id === "leave")?.state, "next");
   const unbooked = deskStepLines({ status: "In Progress", departSkippedAt: "2026-12-14T01:00:00.000Z", visitDepartedAt: "2026-12-14T01:00:00.000Z", introStatus: "sent", smsOpened: true });
-  assert.equal(unbooked.includes("跳过 Depart"), true);
+  assert.equal(unbooked.includes("已跳过出发"), true);
   assert.equal(unbooked.includes("Book a time"), true);
   assert.equal(unbooked.some((line) => line.startsWith("✓ Book a time")), false);
-  assert.equal(deskStepLines({ status: "In Progress", bookSkippedAt: "2026-12-14T00:30:00.000Z", introStatus: "sent", smsOpened: true }).includes("跳过 Book a time"), true);
+  assert.equal(deskStepLines({ status: "In Progress", bookSkippedAt: "2026-12-14T00:30:00.000Z", introStatus: "sent", smsOpened: true }).includes("已跳过预约时间"), true);
   const skippedBook = deskStepItems({ status: "In Progress", bookSkippedAt: "2026-12-14T00:30:00.000Z", introStatus: "sent", smsOpened: true }, jobStepLinks({ jobId, business: "emoro" }));
   assert.equal(skippedBook.find((step) => step.id === "book")?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
   assert.equal(deskStepLines({ status: "Scheduled", introStatus: "sent", smsOpened: true }).includes("✓ Book a time"), true);

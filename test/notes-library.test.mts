@@ -173,7 +173,9 @@ test("quote and invoice editors can insert a snippet, and the desktop list links
   assert.match(quote, /PriceHintLine/);
   assert.match(invoice, /SnippetPicker/);
   assert.match(invoice, /PriceHintLine/);
-  assert.match(desk, /\/jobs\/library/);
+  const nav = readFileSync(new URL("../src/components/jobs/desk-nav.tsx", import.meta.url), "utf8");
+  assert.match(nav, /\/jobs\/library/);
+  assert.match(desk, /DeskNav/);
   assert.match(library, /min-\[1100px\]:hidden/);
   assert.match(library, /Archive/);
   assert.match(quoteRoute, /platformWordingLibrary/);

@@ -33,10 +33,10 @@ test("a forward jump lists the missing steps, and a backward jump saves directly
 });
 
 test("a skipped step keeps its label and a skipped booking is not a visit", () => {
-  assert.equal(skippedStepLabel("intro"), "跳过 Intro email");
-  assert.equal(skippedStepLabel("sms"), "跳过 First booking text");
-  assert.equal(skippedStepLabel("book"), "跳过 Book a time");
-  assert.equal(skippedStepLabel("quote"), "跳过 Quote");
+  assert.equal(skippedStepLabel("intro"), "已跳过介绍邮件");
+  assert.equal(skippedStepLabel("sms"), "已跳过预约短信");
+  assert.equal(skippedStepLabel("book"), "已跳过预约时间");
+  assert.equal(skippedStepLabel("quote"), "已跳过报价");
   const plan = planStepSkip({ step: "book", status: "New Work Order", quoteFirst: false, now: "2026-12-13T01:00:00.000Z" });
   assert.equal(plan.sends, false);
   assert.equal(plan.notion, null);
