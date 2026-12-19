@@ -555,8 +555,8 @@ export function PhotosScreen() {
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
       {job && step !== "camera" && step !== "mode" && step !== "job" ? (
         <div className="flex gap-2">
-          <JobsButton type="button" variant={mode === "before" ? "solid" : "outline"} onClick={() => switchPhotoMode("before")}>Before</JobsButton>
-          <JobsButton type="button" variant={mode === "after" ? "solid" : "outline"} onClick={() => switchPhotoMode("after")}>After</JobsButton>
+          <button type="button" aria-pressed={mode === "before"} className={`min-h-11 flex-1 rounded-full px-3 text-sm font-semibold ${mode === "before" ? "bg-black text-white" : "border border-slate-300 bg-white"}`} onClick={() => switchPhotoMode("before")}>Before</button>
+          <button type="button" aria-pressed={mode === "after"} className={`min-h-11 flex-1 rounded-full px-3 text-sm font-semibold ${mode === "after" ? "bg-black text-white" : "border border-slate-300 bg-white"}`} onClick={() => switchPhotoMode("after")}>After</button>
         </div>
       ) : null}
       {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
