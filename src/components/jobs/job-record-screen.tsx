@@ -27,6 +27,7 @@ import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
+import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { stageLine } from "@/lib/job-status/stage";
 import type { JobFamily } from "@/lib/platform/jobs/job-link";
 
@@ -103,6 +104,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [family, setFamily] = useState<JobFamily | null>(null);
   const [quoteQuery, setQuoteQuery] = useState("");
   const [quoteVariation, setQuoteVariation] = useState(false);
+  const [variationAsk, setVariationAsk] = useState("");
   const [quoteDecision, setQuoteDecision] = useState(false);
   const invoiceWasOpen = useRef(false);
   const jobRef = useRef(job);
@@ -265,6 +267,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         testJob={testInvoice}
         liveInvoice={invoiceLive && !testInvoice}
         showFinal={jobHasInstalment(invoices.map((invoice) => invoice.invoiceType ?? ""))}
+        hideEmail
         fresh
         onBack={() => setInvoiceOpen(false)}
         onDone={() => setInvoiceOpen(false)}
@@ -327,6 +330,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
+              {quote.docId ? <a href={`https://docs.google.com/document/d/${quote.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {quoteDecision && quote.source === "formal" ? (
                 <label className="flex flex-col gap-1 text-base">
@@ -344,9 +348,19 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                 </label>
               ) : null}
               {quoteVariation && quote.source === "formal" ? (
-                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address }).then((result) => setNote(result.message)).catch(() => setError("The variation was not filed."))}>
-                  Variation
-                </JobsButton>
+                variationAsk === quote.pageId ? (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-base">{deskConfirmAsk("Variation")}</p>
+                    <p className="text-xs text-neutral-500">{actionHint("deskConfirm")}</p>
+                    <JobsButton type="button" disabled={Boolean(busy)} onClick={() => {
+                      setBusy("variation");
+                      void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address }).then((result) => { setNote(result.message); setVariationAsk(""); refreshInvoices(job); }).catch(() => setError("The variation was not filed.")).finally(() => setBusy(""));
+                    }}>{busy === "variation" ? deskBusyLabel : deskConfirmYes}</JobsButton>
+                    <JobsButton type="button" variant="outline" onClick={() => setVariationAsk("")}>{deskConfirmNo}</JobsButton>
+                  </div>
+                ) : (
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => setVariationAsk(quote.pageId)}>Variation</JobsButton>
+                )
               ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status !== "accepted" ? (
                 <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message || "Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The quote was not marked accepted."))}>
@@ -376,8 +390,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
               <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : " · Draft"}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
               {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
+              {invoice.docId ? <a href={`https://docs.google.com/document/d/${invoice.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
               {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {invoice.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailFor(invoice.id)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
             </div>
           ))}
         </section>

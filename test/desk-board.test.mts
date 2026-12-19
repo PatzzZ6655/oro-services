@@ -155,7 +155,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(card, /tel:/);
   assert.match(card, /mapsHref/);
   assert.equal(card.includes("sms:"), false);
-  for (const label of ["Write quote", "Import quote from email", "Mark accepted", "Mark as paid", "Undo paid", "Reminder preview", "Variation", "Flourish quote", "Aftercare quote", "Export variation", "Move variation"]) {
+  for (const label of ["Create formal quote", "Create Tax Invoice", "Import quote from email", "Mark accepted", "Mark as paid", "Undo paid", "Reminder preview", "Variation", "Flourish quote", "Aftercare quote", "Export variation", "Move variation"]) {
     assert.equal(desk.includes(label), true, label);
   }
   assert.equal(desk.includes("invoice.sent && invoice.pdfUrl && !invoice.paidAt"), true);

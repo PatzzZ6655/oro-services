@@ -120,6 +120,18 @@ export const actionHints = {
   neighbourTick: "记下有邻居。工单页会出现这一步",
   childIntro: "默认不发。勾上才发介绍邮件",
   childSms: "默认不发。勾上才发预约短信",
+  deskConfirm: "确认后才改这一单。本系统不发邮件。",
+  deskInvoice: "确认后在这里开税票草稿。手机草稿不会带进来。",
+  deskQuote: "确认后另存正式报价文档。本系统不发报价邮件。",
+  deskUpdate: "确认后按文档重做 PDF。不发邮件。",
+  deskEmail: "打开邮件稿。确认前不会发出。",
+  fenceAgain: "确认后另存一份围栏模板。旧文档留在云盘。",
+  quoteNeedText: "还差：Description（报价内容）",
+  quoteNeedAmount: "还差：Amount ex GST（只填数字，如 300.00）",
+  quoteBadAmount: "Amount ex GST 只能填数字，如 300.00",
+  quoteCreateOff: "系统暂未开放创建正式报价",
+  quoteDraftNeed: "先在 Description 或 Notes 写点内容",
+  quoteDraftDone: "AI 已填入 Description，请检查后填写金额",
   keysChip: "去安排取钥匙。打开本身不保存",
   neighbourChip: "去记邻居。打开本身不保存",
 } as const;
@@ -229,6 +241,13 @@ export const deskSortStatusLabel = "按状态";
 export const deskSortEditedLabel = "最近更新";
 export const deskSortScheduledLabel = "预约时间";
 export const deskSortHint = "同一状态里保持现在的顺序。没填预约的排在最后。";
+export const fenceRegenLabel = "重新用 Fence 模板生成";
+export const deskConfirmYes = "确定";
+export const deskConfirmNo = "取消";
+export const deskBusyLabel = "处理中…";
+export function deskConfirmAsk(label: string): string {
+  return `确定要执行「${label}」吗？`;
+}
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";
 export const copyJobLabel = "用这单建新工单";

@@ -193,10 +193,10 @@ function blank(jobId: string, clientName: string, address: string): Saved {
   };
 }
 
-function readSaved(jobId: string, clientName: string, address: string): Saved {
+function readSaved(jobId: string, clientName: string, address: string, draftKey: string): Saved {
   const fresh = blank(jobId, clientName, address);
   try {
-    const raw = sessionStorage.getItem(invoiceDraftKey);
+    const raw = sessionStorage.getItem(draftKey);
     if (!raw) return fresh;
     const value = JSON.parse(raw) as Partial<Saved>;
     if (!value || value.jobId !== jobId) return fresh;
@@ -245,9 +245,12 @@ export function InvoiceWizard({
   liveInvoice = false,
   fresh = false,
   showFinal = false,
+  draftKey = invoiceDraftKey,
+  hideEmail = false,
   onBack,
   onDone,
   onEmailed,
+  onCreated,
 }: {
   business: Business;
   jobId: string;
@@ -258,12 +261,15 @@ export function InvoiceWizard({
   liveInvoice?: boolean;
   fresh?: boolean;
   showFinal?: boolean;
+  draftKey?: string;
+  hideEmail?: boolean;
   onBack: () => void;
   onDone: () => void;
   onEmailed?: () => void;
+  onCreated?: (created: { docId: string; docUrl: string; pdfUrl: string; invoiceNumber: string }) => void;
 }) {
   const router = useRouter();
-  const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address)));
+  const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address, draftKey)));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);
@@ -276,7 +282,7 @@ export function InvoiceWizard({
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(invoiceDraftKey, JSON.stringify(form));
+      sessionStorage.setItem(draftKey, JSON.stringify(form));
     } catch {
       // A blocked store must not stop the invoice.
     }
@@ -490,6 +496,7 @@ export function InvoiceWizard({
           amountSuggestion: created.amountSuggestion || form.amountSuggestion,
           stageAmountsReady: created.stageFilled === false ? false : form.stageAmountsReady,
         });
+        onCreated?.({ docId, docUrl: created.docUrl, pdfUrl, invoiceNumber: created.invoiceNumber || form.invoiceNumber });
         return;
       }
       setError("The document is still generating. Tap Generate Word (Draft) again.");
@@ -843,8 +850,9 @@ export function InvoiceWizard({
           {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
           {(form.invoiceType === "stage1" || form.invoiceType === "stage2") && !form.stageAmountsReady ? <ActionHint id="stageAmounts" /> : null}
           {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose a type and Create. That copies the template.</p> : null}
+          {googleDocId(form.docUrl) ? <a href={`https://docs.google.com/document/d/${googleDocId(form.docUrl)}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
           {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-          {form.pdfUrl ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
+          {form.pdfUrl && !hideEmail ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
           {form.notionUrl ? (
             <JobsLink href={form.notionUrl} variant="outline">
               Open in Notion

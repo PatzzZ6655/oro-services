@@ -11,6 +11,8 @@ import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
 import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
+import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
+import { actionHint } from "@/lib/job-action-hints";
 import type { Business } from "@/lib/jobs-app/types";
 
 type Heard = {
@@ -74,6 +76,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [amountLabel, setAmountLabel] = useState("");
   const [comment, setComment] = useState("");
   const [docUrl, setDocUrl] = useState("");
+  const [draftFilled, setDraftFilled] = useState(false);
   const [docId, setDocId] = useState("");
   const [quoteId, setQuoteId] = useState("");
   const [message, setMessage] = useState("");
@@ -162,13 +165,15 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         title,
         kind,
         pricing,
-        brief,
+        brief: [description.trim(), brief.trim()].filter(Boolean).join("\n\n"),
         photos,
         pmText,
       });
       setSections(result.sections);
       setSuggestions(result.suggestions ?? []);
-      setStep("edit");
+      const filled = quoteDescriptionFromDraft(result.sections);
+      if (filled) setDescription(filled);
+      setDraftFilled(true);
     } catch (reason) {
       fail(reason);
     } finally {
@@ -467,7 +472,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           </label>
           <JobsButton type="button" variant="outline" onClick={() => dictate("description")}>Dictate</JobsButton>
           <JobsButton type="button" disabled={!description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void writeSimple()}>Write email quote</JobsButton>
+          {quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) ? <p className="text-xs text-neutral-500">{actionHint(quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) === "text" ? "quoteNeedText" : quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) === "amount" ? "quoteNeedAmount" : "quoteBadAmount")}</p> : null}
           <JobsButton type="button" variant="outline" disabled={!createEnabled || !description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
+          {quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: true }) ? <p className="text-xs text-neutral-500">{actionHint(({ text: "quoteNeedText", amount: "quoteNeedAmount", bad: "quoteBadAmount", off: "quoteCreateOff" } as const)[quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: true }) as "text" | "amount" | "bad" | "off"])}</p> : null}
+          {draftFilled ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftDone")}</p> : null}
           <p className="text-base">You send the email yourself. Nothing is emailed from here.</p>
           <JobsButton type="button" variant={kind === "rough" ? "solid" : "outline"} onClick={() => setKind("rough")}>Rough quote</JobsButton>
           <JobsButton type="button" variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
@@ -478,7 +486,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, photos, or what you saw. Chinese or English is fine." />
           </label>
           <JobsButton type="button" variant="outline" onClick={() => dictate("notes")}>Dictate</JobsButton>
-          <JobsButton type="button" onClick={() => void draft()}>Draft with AI</JobsButton>
+          <JobsButton type="button" disabled={!description.trim() && !brief.trim() && !photos && !pmText.trim()} onClick={() => void draft()}>Draft with AI</JobsButton>
+          {!description.trim() && !brief.trim() && !photos && !pmText.trim() ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftNeed")}</p> : null}
           <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
         </div>
       ) : null}
@@ -584,7 +593,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} />
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
           {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
-          {docUrl ? <JobsLink href={docUrl} variant="outline">Edit</JobsLink> : null}
+          {docUrl ? <JobsLink href={docUrl} variant="outline">Edit doc</JobsLink> : null}
           {pdfUrl ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
           {docUrl ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
           {quoteId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message || "Saved as accepted.")).catch((reason) => fail(reason))}>Mark accepted</JobsButton> : null}

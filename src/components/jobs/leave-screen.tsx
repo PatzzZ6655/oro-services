@@ -56,6 +56,8 @@ export function LeaveScreen() {
   const [sitePhotos, setSitePhotos] = useState<number | null>(null);
   const [photoSkipped, setPhotoSkipped] = useState(false);
   const [catchBusy, setCatchBusy] = useState(false);
+  const [invoiceLive, setInvoiceLive] = useState(false);
+  const [invoiceChecked, setInvoiceChecked] = useState(false);
   const loaded = ready && !gone ? loadVisit() : null;
   const visit = leaveVisitForRequest(fetched ?? loaded, requestedJob);
   const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
@@ -262,6 +264,23 @@ export function LeaveScreen() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [ready, hydrated, result, visit, visitState, currentDraft]);
 
+  useEffect(() => {
+    if (!invoiceOpen || !result || !current || invoiceChecked) return;
+    let cancel = false;
+    void postJobs<{ live?: boolean }>("/jobs/api/invoice", {
+      mode: "invoiceList",
+      business: result.business,
+      jobId: current.jobId,
+      title: current.title,
+      address: result.address || current.address,
+    }).then((listed) => {
+      if (cancel) return;
+      setInvoiceLive(listed.live === true);
+      setInvoiceChecked(true);
+    }).catch(() => { if (!cancel) setInvoiceChecked(true); });
+    return () => { cancel = true; };
+  }, [invoiceOpen, result, current, invoiceChecked]);
+
   function applyVisit(next: ActiveVisit) {
     saveVisit(next);
     setFetched(next);
@@ -407,6 +426,16 @@ export function LeaveScreen() {
     );
   }
 
+  if (result && current && result.outcome === "complete" && invoiceOpen && !invoiceChecked) {
+    return (
+      <KeepPage>
+        <Screen title="Tax invoice">
+          <Spinner label="Opening" />
+        </Screen>
+      </KeepPage>
+    );
+  }
+
   if (result && current && result.outcome === "complete" && invoiceOpen) {
     return (
       <KeepPage>
@@ -416,6 +445,8 @@ export function LeaveScreen() {
           clientName={result.tenant}
           address={result.address || current.address}
           testJob={result.testLeave === true}
+          liveInvoice={invoiceLive && result.testLeave !== true}
+          hideEmail
           onBack={() => setInvoiceOpen(false)}
           onDone={leaveDone}
         />

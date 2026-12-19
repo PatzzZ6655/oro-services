@@ -1,4 +1,5 @@
 export const invoiceDraftKey = "oro.jobs.invoice";
+export const invoiceDeskDraftKey = "oro.jobs.invoice.desk";
 
 export const invoiceTypes = ["general", "final", "deposit", "stage1", "stage2"] as const;
 export type InvoiceType = (typeof invoiceTypes)[number];

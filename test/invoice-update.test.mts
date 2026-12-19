@@ -128,11 +128,12 @@ test("invoice Update reads the Doc, replaces the PDF, and does not write the Doc
   const invoices = screen.slice(screen.indexOf(">Invoices</h2>"));
   assert.equal(invoices.includes(">Tax Invoice<"), true);
   assert.equal(invoices.includes(">Doc</a>"), false);
-  assert.equal(invoices.includes("Prepare email"), true);
+  assert.equal(invoices.includes("Prepare email"), false);
+  assert.equal(invoices.includes("Edit doc"), true);
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   assert.equal(desk.includes('mode: "invoiceRefresh"'), true);
   assert.equal(desk.includes('mode: "quoteRefresh"'), true);
-  assert.equal(desk.includes(">Edit</a>"), true);
+  assert.equal(desk.includes("Edit doc"), true);
   assert.equal(invoices.includes("setInvoiceOpen(true)"), true);
   assert.equal(screen.includes("fresh"), true);
   assert.equal(screen.includes("Loading invoices"), true);
