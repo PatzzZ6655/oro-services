@@ -5,7 +5,6 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { isBusiness, type Business, type JobsError } from "@/lib/jobs-app/types";
 import { checked, dateStart, rollupEmail, rollupText, selectName } from "@/lib/platform/fields";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
-
 /**
  * Active jobs are read from the Emoro and Emporo Notion Jobs databases,
  * filtered by the status names in sms-job-statuses.ts. Tenant names and

@@ -1,0 +1,211 @@
+import type { Query } from "@/lib/jobs/queries";
+import type { Business } from "@/lib/jobs-app/types";
+import type { JobContact, JobRecord } from "@/lib/jobs-app/job-record";
+import { contactRole } from "@/lib/jobs-app/contact-groups";
+import { neighbourProgress } from "@/lib/jobs-app/contact-groups";
+import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
+import type { TodayRow } from "@/lib/jobs-app/jobs-today";
+
+type JobRow = {
+  notion_id: string;
+  business: string;
+  title: string | null;
+  address: string | null;
+  status: string | null;
+  status_raw: string | null;
+  description: string | null;
+  scheduled_at: string | null;
+  departed_at: string | null;
+  completed_at: string | null;
+  key_pickup_on: string | null;
+  keys_returned: boolean | null;
+  keys_returned_at: string | null;
+  key_email_status: string | null;
+  neighbour_contacted: string | null;
+  contact_party: string | null;
+  intro_email_status: string | null;
+  email_msg_id: string | null;
+  notion_created_at: string | Date | null;
+  customer_name: string | null;
+  pm_email: string | null;
+};
+
+function sameId(value: string): string {
+  return value.replace(/-/g, "").toLowerCase();
+}
+
+function idForms(value: string): [string, string] {
+  const compact = sameId(value);
+  if (compact.length === 32) {
+    return [value, `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`];
+  }
+  return [value, compact];
+}
+
+function stamp(value: string | Date | null | undefined): string {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" ? value : "";
+}
+
+async function openCopy(): Promise<Query | null> {
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened) return null;
+  if (opened.branch === productionBranchId || opened.branch.includes(productionBranchId)) return null;
+  if (opened.branch && opened.branch !== testBranchId && !opened.branch.includes(testBranchId)) return null;
+  return opened.query;
+}
+
+const jobSelect = `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description,
+    j.scheduled_at, j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.keys_returned_at,
+    j.key_email_status, j.neighbour_contacted, j.contact_party, j.intro_email_status, j.email_msg_id, j.notion_created_at,
+    c.name AS customer_name, c.email AS pm_email
+  FROM platform.jobs j
+  LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id`;
+
+export async function loadNeonJob(business: Business, jobId: string, query?: Query | null): Promise<JobRecord | null> {
+  const id = cleanJobId(jobId) ?? "";
+  const db = query === undefined ? await openCopy() : query;
+  if (!db || !id) return null;
+  const forms = idForms(id);
+  const rows = await db<JobRow>(
+    `${jobSelect} WHERE j.business = $1 AND (j.notion_id = $2 OR j.notion_id = $3) LIMIT 1`,
+    [business, forms[0], forms[1]],
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) return null;
+  const tenants = await db<{ id: string; name: string; phone: string | null; email: string | null }>(
+    `SELECT id, name, phone, email FROM platform.job_tenants WHERE job_id = $1 OR job_id = $2`,
+    [forms[0], forms[1]],
+  ).catch(() => []);
+  const contacts: JobContact[] = tenants.map((tenant) => ({
+    pageId: tenant.id,
+    name: tenant.name,
+    phone: tenant.phone ?? "",
+    email: tenant.email ?? "",
+    role: contactRole("tenant"),
+    googleStatus: "",
+  }));
+  return {
+    business,
+    jobId: id,
+    title: row.title ?? "",
+    address: row.address ?? "",
+    status: (row.status_raw || row.status || "").trim(),
+    scheduled: row.scheduled_at ?? "",
+    vacant: (row.contact_party ?? "") === "vacant",
+    contactParty: row.contact_party ?? "",
+    keyPickupDate: row.key_pickup_on ?? "",
+    keyEmailStatus: row.key_email_status ?? "",
+    keysReturned: row.keys_returned === true,
+    keysReturnedAt: row.keys_returned_at ?? "",
+    neighbour: neighbourProgress(row.neighbour_contacted ?? ""),
+    neighbourAt: "",
+    description: row.description ?? "",
+    customer: row.customer_name ?? "",
+    pmEmail: row.pm_email ?? "",
+    pmPhone: "",
+    contacts,
+    createdAt: stamp(row.notion_created_at),
+    introEmailStatus: row.intro_email_status ?? "",
+    emailMsgId: row.email_msg_id ?? "",
+    departedAt: row.departed_at ?? "",
+    completedAt: row.completed_at ?? "",
+  };
+}
+
+export async function listNeonDeskJobs(business: Business, query?: Query | null): Promise<SmsOpenJob[]> {
+  const db = query === undefined ? await openCopy() : query;
+  if (!db) return [];
+  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null }>(
+    `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at,
+            j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.key_email_status, j.contact_party,
+            j.intro_email_status, j.notion_created_at, c.email AS pm_email,
+            t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email
+     FROM platform.jobs j
+     LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
+     LEFT JOIN LATERAL (
+       SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
+     ) t ON true
+     WHERE j.business = $1 AND coalesce(j.inactive, false) = false
+     ORDER BY j.scheduled_at DESC NULLS LAST`,
+    [business],
+  ).catch(() => []);
+  return rows.flatMap((row) => {
+    if (row.business !== "emoro" && row.business !== "emporo") return [];
+    return [{
+      business: row.business,
+      jobId: cleanJobId(row.notion_id) || row.notion_id,
+      title: row.title ?? "",
+      address: row.address ?? "",
+      status: (row.status_raw || row.status || "").trim(),
+      scheduled: row.scheduled_at ?? "",
+      tenant: row.tenant_name ?? "",
+      tenantPhone: row.tenant_phone ?? "",
+      tenantEmail: row.tenant_email ?? "",
+      pmEmail: row.pm_email ?? "",
+      vacant: (row.contact_party ?? "") === "vacant",
+      keyPickupOn: row.key_pickup_on ?? "",
+      keyEmailStatus: row.key_email_status ?? "",
+      keysReturned: row.keys_returned === true,
+      description: row.description ?? "",
+      createdAt: stamp(row.notion_created_at),
+      introEmailStatus: row.intro_email_status ?? "",
+      departedAt: row.departed_at ?? "",
+      completedAt: row.completed_at ?? "",
+    }];
+  });
+}
+
+function notionText(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const row = value as { select?: { name?: string }; status?: { name?: string }; date?: { start?: string }; rich_text?: { text?: { content?: string } }[]; title?: { text?: { content?: string } }[]; checkbox?: boolean };
+  if (row.select?.name) return row.select.name;
+  if (row.status?.name) return row.status.name;
+  if (row.date?.start) return row.date.start;
+  if (typeof row.checkbox === "boolean") return row.checkbox ? "true" : "false";
+  const parts = row.rich_text ?? row.title ?? [];
+  return parts.map((part) => part.text?.content ?? "").join("").trim();
+}
+
+/** Apply a Notion-shaped property patch onto the Neon job row. Empty values are left unchanged. */
+export async function writeNeonJobPatch(jobId: string, properties: Record<string, unknown>, query?: Query | null): Promise<boolean> {
+  const db = query === undefined ? await openCopy() : query;
+  const id = cleanJobId(jobId) ?? "";
+  if (!db || !id) return false;
+  const forms = idForms(id);
+  const status = notionText(properties.Status);
+  const description = notionText(properties["Job Description"]);
+  const scheduled = notionText(properties["Scheduled Date"]);
+  const departed = notionText(properties["Departed At"]);
+  const completed = notionText(properties["Completed At"]);
+  const rows = await db<{ notion_id: string }>(
+    `UPDATE platform.jobs SET
+       status_raw = CASE WHEN $2 <> '' THEN $2 ELSE status_raw END,
+       status = CASE WHEN $2 <> '' THEN $2 ELSE status END,
+       description = CASE WHEN $3 <> '' THEN $3 ELSE description END,
+       scheduled_at = CASE WHEN $4 <> '' THEN $4 ELSE scheduled_at END,
+       departed_at = CASE WHEN $5 <> '' THEN $5 ELSE departed_at END,
+       completed_at = CASE WHEN $6 <> '' THEN $6 ELSE completed_at END,
+       edited_at = now()
+     WHERE notion_id = $1 OR notion_id = $7
+     RETURNING notion_id`,
+    [forms[0], status, description, scheduled, departed, completed, forms[1]],
+  ).catch(() => []);
+  return rows.length > 0;
+}
+
+export async function loadNeonTodayRows(query?: Query | null): Promise<TodayRow[]> {
+  const db = query === undefined ? await openCopy() : query;
+  if (!db) return [];
+  return db<TodayRow>(
+    `SELECT j.notion_id AS id, j.business, COALESCE(j.title, '') AS title, COALESCE(j.address, '') AS address,
+            COALESCE(NULLIF(j.status_raw, ''), NULLIF(j.status, ''), '') AS status,
+            COALESCE(j.scheduled_at, '') AS scheduled_at, COALESCE(j.scheduled_end, '') AS scheduled_end,
+            COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones
+     FROM platform.jobs j
+     WHERE coalesce(j.inactive, false) = false`,
+  ).catch(() => []);
+}

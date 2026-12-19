@@ -229,7 +229,8 @@ export async function listNativeJobsToday(
   if (testOnly && refused) return { status: 503, body: { ok: false, error: "upstream", message: "Refusing to read this database." } };
   if (testOnly && !opened) return { status: 503, body: { ok: false, error: "upstream", message: "The test database is not connected." } };
   if (testOnly && copyFailed) return { status: 502, body: { ok: false, error: "upstream", message: "Today's jobs could not be read." } };
-  const read = testOnly ? { rows: [] as TodayRow[], capped: false } : await notion(today).catch(() => ({ rows: [] as TodayRow[], capped: false }));
+  const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
+  const read = testOnly || neonPrimary ? { rows: [] as TodayRow[], capped: false } : await notion(today).catch(() => ({ rows: [] as TodayRow[], capped: false }));
   const live = read.rows;
   if (copyFailed && live.length === 0) {
     return { status: 503, body: { ok: false, error: "upstream", message: refused ? "Refusing to read this database." : "Today's jobs could not be read." } };

@@ -1,0 +1,130 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { backupSkipReason, type BackupSubject } from "@/lib/platform/cutover/skip";
+
+export type OutboxKind = "job" | "contact" | "quote" | "invoice" | "visit";
+
+export type OutboxRow = {
+  id: string;
+  kind: OutboxKind;
+  business: string;
+  notionId: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  status: string;
+  attempts: number;
+  lastError: string;
+};
+
+export async function ensureBackupSchema(query: Query): Promise<void> {
+  const source = readFileSync(join(process.cwd(), "db/migrations/046_notion_backup_outbox.sql"), "utf8");
+  for (const statement of sqlStatements(source)) {
+    if (!statement.trim()) continue;
+    if (/\bplatform\.price_index\b|\bplatform\.price_reference_stats\b/.test(statement)) continue;
+    await query(statement);
+  }
+}
+
+export async function openBackupQuery(): Promise<Query | null> {
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened) return null;
+  if (opened.branch === productionBranchId || opened.branch.includes(productionBranchId)) return null;
+  if (opened.branch && opened.branch !== testBranchId && !opened.branch.includes(testBranchId)) return null;
+  await ensureBackupSchema(opened.query);
+  return opened.query;
+}
+
+function asPayload(value: unknown): Record<string, unknown> {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+export function backupKey(kind: OutboxKind, notionId: string, payload: Record<string, unknown>): string {
+  return `${kind}:${notionId.replace(/-/g, "").toLowerCase()}:${JSON.stringify(payload)}`;
+}
+
+/** Queue a Notion backup. A failure here must not fail the Neon write that called it. */
+export async function enqueueNotionBackup(input: {
+  kind: OutboxKind;
+  business?: string;
+  notionId: string;
+  payload: Record<string, unknown>;
+  subject?: BackupSubject;
+  query?: Query | null;
+  env?: object;
+}): Promise<{ queued: boolean; skipped: string }> {
+  try {
+    const skip = backupSkipReason(input.subject ?? {}, input.env ?? process.env);
+    if (skip) return { queued: false, skipped: skip };
+    const db = input.query === undefined ? await openBackupQuery() : input.query;
+    if (!db || !input.notionId.trim()) return { queued: false, skipped: "no-database" };
+    const key = backupKey(input.kind, input.notionId, input.payload);
+    await db(
+      `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status)
+       VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [input.kind, input.business ?? "", input.notionId, key, JSON.stringify(input.payload)],
+    );
+    return { queued: true, skipped: "" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "backup queue failed";
+    console.error("notion backup enqueue", message);
+    return { queued: false, skipped: "enqueue-failed" };
+  }
+}
+
+export async function listPendingBackups(query: Query, limit = 20): Promise<OutboxRow[]> {
+  const rows = await query<{
+    id: string;
+    kind: OutboxKind;
+    business: string;
+    notion_id: string;
+    idempotency_key: string;
+    payload: unknown;
+    status: string;
+    attempts: number | string;
+    last_error: string;
+  }>(
+    `SELECT id::text AS id, kind, business, notion_id, idempotency_key, payload, status, attempts, last_error
+     FROM platform.notion_backup_outbox
+     WHERE status IN ('pending', 'failed')
+     ORDER BY created_at
+     LIMIT $1`,
+    [limit],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    business: row.business,
+    notionId: row.notion_id,
+    idempotencyKey: row.idempotency_key,
+    payload: asPayload(row.payload),
+    status: row.status,
+    attempts: Number(row.attempts) || 0,
+    lastError: row.last_error ?? "",
+  }));
+}
+
+export async function markBackup(query: Query, id: string, status: "done" | "skipped" | "failed", error = ""): Promise<void> {
+  await query(
+    `UPDATE platform.notion_backup_outbox
+     SET status = $2,
+         attempts = attempts + 1,
+         last_error = $3,
+         updated_at = now(),
+         backed_up_at = CASE WHEN $2 = 'done' THEN now() ELSE backed_up_at END
+     WHERE id = $1::uuid`,
+    [id, status, error.slice(0, 500)],
+  );
+}
