@@ -191,6 +191,7 @@ export function DeskList() {
           <div>
             <DeskNav current="jobs" />
             <Link href="/jobs/contacts" className="text-sm font-semibold underline">Contact preview</Link>
+            <Link href="/jobs/library" className="text-sm font-semibold underline">Notes library</Link>
             <h1 className="text-2xl font-semibold">Quotes and invoices</h1>
           </div>
           <div className="flex gap-2" role="group" aria-label="Business">

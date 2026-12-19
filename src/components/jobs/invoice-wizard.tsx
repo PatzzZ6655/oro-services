@@ -6,6 +6,8 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { PriceHintLine } from "@/components/jobs/price-hint";
+import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
   amountLayoutLabel,
@@ -660,6 +662,7 @@ export function InvoiceWizard({
             Work done
             <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${fieldClass} min-h-48 py-3`} />
           </label>
+          <PriceHintLine business={business} text={`${form.dictation} ${form.primaryObjective}`} />
           <JobsButton type="button" variant="outline" onClick={() => { if (!dictateInto((said) => setForm((current) => ({ ...current, dictation: current.dictation ? `${current.dictation} ${said}` : said })))) setError("Type the note in the box. This browser has no dictation."); }}>
             Dictate
           </JobsButton>
@@ -732,6 +735,7 @@ export function InvoiceWizard({
             </div>
           ) : null}
           {native ? null : <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} />}
+          {native ? null : <SnippetPicker business={business} onInsert={(text) => addClause(text)} />}
           {native ? null : <label className="flex flex-col gap-2 text-base">
             QA box
             <select value={form.qaBox} onChange={(event) => patch({ qaBox: event.target.value as QaChoice })} className={fieldClass}>
@@ -759,6 +763,7 @@ export function InvoiceWizard({
               ))}
             </div>
           ) : null}
+          <PriceHintLine business={business} text={`${form.primaryObjective} ${form.tasks.map((task) => `${task.label} ${task.text}`).join(" ")} ${form.dictation}`} />
           <div className="flex flex-col gap-2">
             <p className="text-base">Amount layout. Amounts are filled in the document, not here.</p>
             {amountLayouts.map((layout) => (
@@ -829,6 +834,7 @@ export function InvoiceWizard({
                 );
               })}
               {form.modules.customNote ? <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} placeholder="Custom note" /> : null}
+              {form.modules.customNote || form.modules.notesTerms ? <SnippetPicker business={business} onInsert={(text) => addClause(text)} /> : null}
               {form.photoOptions.map((item, index) => (
                 <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
                   <input type="checkbox" className="h-6 w-6 accent-black" checked={item.on} onChange={(event) => patch({ photoOptions: form.photoOptions.map((row, itemIndex) => (itemIndex === index ? { ...row, on: event.target.checked } : row)) })} />

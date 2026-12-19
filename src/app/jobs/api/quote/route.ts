@@ -27,7 +27,7 @@ import {
   writeQuoteDocId,
   saveQuotePdfLink,
 } from "@/lib/jobs-app/quote-doc";
-import { notionWordingLibrary } from "@/lib/jobs-app/wording-library";
+import { platformWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { claimRealQuoteNumber } from "@/lib/platform/billing/quote-number";
@@ -596,7 +596,7 @@ export async function POST(request: Request) {
 
   if (input.mode === "quoteDraft" || input.mode === "quoteRevise") {
     try {
-      const library = notionWordingLibrary();
+      const library = platformWordingLibrary();
       const hint = { text: [title, spoken].filter(Boolean).join("\n"), document: "quote" as const };
       const [examples, clauses, job, facts] = await Promise.all([
         library.examples(business, hint),
