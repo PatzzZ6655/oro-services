@@ -116,7 +116,7 @@ export function DeskBoard({
       {open ? (
         <div className="fixed inset-0 z-40">
           <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-          <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-lg flex-col bg-white shadow-2xl">
+          <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
               <DeskSummary row={open} today={today} customerTitles={customerTitles} />
@@ -146,9 +146,9 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
         <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
         <div className="pl-2">
           {row.test ? <span className="mb-1 inline-flex rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
-          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="block break-words text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
+          <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }} className="block break-words text-left text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
             {row.address || row.title}
-          </a>
+          </button>
           <div className="mt-1.5"><CompanyBadge business={row.business} /></div>
         </div>
       </td>
@@ -198,7 +198,8 @@ function DeskPanelHead({
             <StatusBlock status={row.status} main={row.main} />
           </div>
           <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{row.title || row.address}</h2>
-          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 block text-sm font-medium text-brand-navy underline">{row.address || row.title}</a>
+          <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title}</p>
+          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex text-sm font-semibold underline">Open in Maps</a>
         </div>
         <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
           <X aria-hidden="true" className="h-5 w-5" />

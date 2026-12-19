@@ -1,5 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
-import { notionMoney } from "@/lib/jobs-app/notion-money";
+import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { notionInvoiceDeskState, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { invoiceTypeFromNotion, notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
 
@@ -84,7 +84,8 @@ export function quoteStatusChip(status: string): string {
   const value = status.trim();
   if (!value || /^draft$/i.test(value) || value === "Quote Created") return "Draft";
   if (/reject/i.test(value)) return "Rejected";
-  if (/approv/i.test(value)) return "Accepted";
+  if (/pending/i.test(value) && /approv/i.test(value)) return "Pending approval";
+  if (/approv|accepted/i.test(value)) return "Accepted";
   if (/variation|aftercare/i.test(value)) return "Variation";
   if (/sent|pending|ready to send/i.test(value)) return "Sent";
   return value;
@@ -149,10 +150,6 @@ function dateOf(value: unknown): string {
   return typeof start === "string" ? start.trim().slice(0, 10) : "";
 }
 
-function moneyOf(value: unknown): string {
-  return notionMoney(value);
-}
-
 function rollupOf(value: unknown): string {
   const direct = textOf(value);
   if (direct) return direct;
@@ -191,7 +188,7 @@ export function quoteRowFromNotion(page: { id?: string; created_time?: unknown; 
     title: textOf(properties["Quote ID"]),
     status,
     chip: quoteStatusChip(status),
-    amountInc: moneyOf(properties["Quoted Amount (inc GST)"]),
+    amountInc: quoteAmountInc(properties),
     dueOn: dateOf(properties["Due Date"]),
     createdAt: createdOf(page),
     docId: textOf(properties["Google Doc ID"]),
@@ -223,7 +220,7 @@ export function invoiceRowFromNotion(page: { id?: string; created_time?: unknown
     title: textOf(properties["Invoice ID"]),
     status,
     chip: invoiceStatusChip(status, desk.paidAt, desk.sent),
-    amountInc: moneyOf(properties["Invoice Amount (inc GST)"]),
+    amountInc: invoiceAmountInc(properties, invoiceType),
     dueOn: dateOf(properties["Due Date"]),
     createdAt: createdOf(page),
     docId: invoiceDocKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "",

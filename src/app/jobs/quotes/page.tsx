@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Quotes" };
 
 export default function Page() {
   return (
-    <Suspense fallback={<p className="px-6 py-16 text-base">Opening</p>}>
+    <Suspense fallback={<p className="px-6 py-16 text-base">Loading quotes</p>}>
       <Authed>
         <DocList kind="quote" />
       </Authed>

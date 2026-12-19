@@ -54,7 +54,7 @@ export const actionHints = {
   phoneDeskWork: "报价、发票和改状态请在电脑上操作。",
   calendarBadge: "图标右上角显示今天几号，打开日历时更新。",
   calendarRefresh: "重新读取日历",
-  calendarHold: "长按工单打开快捷菜单",
+  calendarHold: "长按或右键工单打开快捷菜单",
   calendarNavigate: "打开地图导航这一单地址",
   calendarCopy: "复制这一单的地址",
   calendarPhotoBefore: "打开这一单的施工前拍照",

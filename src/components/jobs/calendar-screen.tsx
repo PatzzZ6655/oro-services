@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { DeskNav } from "@/components/jobs/desk-nav";
 import { CalendarJobMenu, JobPressButton } from "@/components/jobs/calendar-job-menu";
 import { Screen, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
@@ -501,6 +502,7 @@ export function CalendarScreen() {
 
   return (
     <Screen title="Calendar" back={<Link href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</Link>}>
+      <div className="hidden min-[1100px]:block"><DeskNav current="jobs" /></div>
       <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {views.map((item) => (
           <button key={item.id} type="button" onClick={() => setView(item.id)} className={`min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold ${view === item.id ? "bg-black text-white" : "border border-slate-300 bg-white"}`}>{item.label}</button>

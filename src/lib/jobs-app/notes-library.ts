@@ -117,6 +117,17 @@ export function snippetCategories(rows: readonly LibrarySnippet[]): string[] {
   return [...new Set(rows.map((row) => row.category.trim()).filter(Boolean))].sort((left, right) => left.localeCompare(right));
 }
 
+/** Display label only. Stored category text is not changed. */
+export function categoryDisplayLabel(category: string): string {
+  const text = category.trim().replace(/\s+/g, " ");
+  if (!text) return "Uncategorised";
+  return text.replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function categoryGroupKey(category: string): string {
+  return categoryDisplayLabel(category).toLowerCase();
+}
+
 /** Append a snippet without wiping text that is already in the note. */
 export function insertSnippetText(existing: string, snippet: string): string {
   const text = snippet.trim();

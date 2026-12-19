@@ -8,6 +8,7 @@ import { JobsButton } from "@/components/jobs/ui";
 import { statusPickerLists } from "@/lib/job-status/common-status";
 import type { BusinessId } from "@/lib/job-status/map";
 import type { CatchStepId } from "@/lib/jobs-app/status-catch-up";
+import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 
 type Step = { id: CatchStepId; label: string; href: string };
 type Choice = "skip" | "do";
@@ -82,26 +83,28 @@ export function StatusCatchUp({
   return (
     <div className="flex flex-col gap-3">
       {preset ? (
-        <JobsButton type="button" disabled={busy} onClick={() => void review(preset)}>Confirm {preset}</JobsButton>
+        <JobsButton type="button" disabled={busy} onClick={() => void review(preset)}>Confirm {statusDisplayLabel(preset)}</JobsButton>
       ) : (
-        <>
+        <div className="grid gap-3 min-[700px]:grid-cols-2">
           <label className="flex flex-col gap-1 text-base">
             Status
             <select value={lists.common.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setSteps(null); setError(""); }} className="min-h-11 rounded-xl border border-black px-3">
               <option value="">Choose</option>
-              {lists.common.map((label) => <option key={label} value={label}>{label}</option>)}
+              {lists.common.map((label) => <option key={label} value={label}>{statusDisplayLabel(label)}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-base">
             More
             <select value={lists.more.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setSteps(null); setError(""); }} className="min-h-11 rounded-xl border border-black px-3">
               <option value="">More</option>
-              {lists.more.map((label) => <option key={label} value={label}>{label}</option>)}
+              {lists.more.map((label) => <option key={label} value={label}>{statusDisplayLabel(label)}</option>)}
             </select>
           </label>
-          <JobsButton type="button" variant="outline" disabled={busy || !sub || sub === from} onClick={() => void review(sub)}>Save status</JobsButton>
-          <ActionHint id="statusSave" />
-        </>
+          <div className="min-[700px]:col-span-2">
+            <JobsButton type="button" variant="outline" disabled={busy || !sub || sub === from} onClick={() => void review(sub)}>Save status</JobsButton>
+            <ActionHint id="statusSave" />
+          </div>
+        </div>
       )}
       {steps && steps.length > 0 ? (
         <div className="flex flex-col gap-3 rounded-2xl border border-black p-3">

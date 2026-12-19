@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
-import { ActionHint } from "@/components/jobs/action-hint";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
-import { deskMoney, deskShortDate } from "@/lib/jobs-app/desk-list";
+import { deskShortDate } from "@/lib/jobs-app/desk-list";
+import { amountShown } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -44,6 +44,15 @@ export function DocList({ kind }: { kind: DocListKind }) {
     const filtered = (rows ?? []).filter((row) => (chip === "all" || row.chip === chip) && docListMatchesSearch(row, query));
     return docRowsNewestFirst(filtered);
   }, [rows, chip, query]);
+  const duplicateNumbers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of rows ?? []) {
+      const key = `${row.business}:${row.number.trim().toLowerCase()}`;
+      if (!row.number.trim()) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [rows]);
 
   return (
     <div className="min-h-dvh bg-white text-black">
@@ -76,10 +85,12 @@ export function DocList({ kind }: { kind: DocListKind }) {
               <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="text-base font-semibold underline">{row.number || "—"}</Link>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
               <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>
-              <p className="mt-1 text-sm font-semibold tabular-nums">{deskMoney(row.amountInc) || "—"}</p>
+              <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc)}</p>
+              {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
+              {(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1 ? <p className="mt-1 text-xs font-semibold text-amber-800">Same number on another row</p> : null}
               <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
                 <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="underline">Job</Link>
-                {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="underline">PDF</a> : null}
+                {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="underline">PDF</a> : <span className="font-medium text-slate-500">No PDF</span>}
               </div>
             </li>
           ))}
@@ -134,7 +145,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
               </thead>
               <tbody>
                 {shown.map((row) => (
-                  <DocListTableRow key={`${row.business}:${row.id}`} row={row} onNote={setNote} onError={setError} onRefresh={() => void load()} />
+                  <DocListTableRow key={`${row.business}:${row.id}`} row={row} duplicate={(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1} onNote={setNote} onError={setError} onRefresh={() => void load()} />
                 ))}
               </tbody>
             </table>
@@ -145,7 +156,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
   );
 }
 
-function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
+function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: DocListRow; duplicate: boolean; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -176,18 +187,19 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
       <td className="border-b border-slate-200 px-3 py-3 text-sm font-semibold">
         <Link href={jobHref} className="underline">{row.number || "—"}</Link>
         {row.business === "emporo" ? <span className="mt-1 block text-xs font-medium text-slate-500">Emporo</span> : <span className="mt-1 block text-xs font-medium text-slate-500">Emoro</span>}
+        {duplicate ? <span className="mt-1 block text-xs font-semibold text-amber-800">Same number on another row</span> : null}
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <Link href={jobHref} className="underline">{row.address || "—"}</Link>
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</td>
-      <td className="border-b border-slate-200 px-3 py-3 text-right text-sm font-semibold tabular-nums">{deskMoney(row.amountInc) || "—"}</td>
-      <td className="border-b border-slate-200 px-3 py-3 text-sm">{deskShortDate(row.dueOn) || "—"}</td>
+      <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc)}</td>
+      <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <div className="flex flex-col gap-1">
           <Link href={jobHref} className="font-semibold underline">Job</Link>
           {row.docId ? <a href={`https://docs.google.com/document/d/${row.docId}`} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Edit doc</a> : null}
-          {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : null}
+          {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : <span className="text-slate-500">No PDF</span>}
           {row.notionUrl ? <a href={row.notionUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Notion</a> : null}
         </div>
       </td>
@@ -197,7 +209,6 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
             {!row.sent && !row.paidAt ? (
               <div>
                 <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => setConfirm(confirm === "outside" ? "" : "outside")}>Mark as sent (sent outside system)</button>
-                <ActionHint id="invoiceOutside" />
                 {confirm === "outside" ? (
                   <div className="mt-1 flex flex-col gap-1">
                     <p>{deskConfirmAsk("Mark as sent (sent outside system)")}</p>
@@ -211,13 +222,13 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
             {row.sent && row.pdfUrl && !row.paidAt ? (
               <div>
                 <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => { setConfirm(confirm === "paid" ? "" : "paid"); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); setPayComplete(false); }}>Mark as paid</button>
-                <ActionHint id="invoicePaid" />
                 {confirm === "paid" ? (
                   <div className="mt-1 flex flex-col gap-1">
                     <p>{deskConfirmAsk("Mark as paid")}</p>
+                    <p className="text-xs text-neutral-500">{actionHint("invoicePaid")}</p>
                     <label className="flex flex-col gap-1">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 max-w-xs rounded-xl border border-black px-3" /></label>
                     {invoiceCompleteTick(row.invoiceType) ? <label className="flex items-center gap-2"><input type="checkbox" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
-                    {invoicePaidJobStatus(row.invoiceType, false) ? <p>The platform job will be set to {invoicePaidJobStatus(row.invoiceType, false)}.</p> : null}
+                    {invoicePaidJobStatus(row.invoiceType, false) ? <p>The platform job will be set to {statusDisplayLabel(invoicePaidJobStatus(row.invoiceType, false) ?? "")}.</p> : null}
                     <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("paid", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => result.message))}>{busy === "paid" ? deskBusyLabel : deskConfirmYes}</button>
                     <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
                   </div>
@@ -227,10 +238,10 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
             {row.paidAt ? (
               <div>
                 <button type="button" className="w-fit rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-950" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
-                <ActionHint id="invoiceUndoPaid" />
                 {confirm === "undo" ? (
                   <div className="mt-1 flex flex-col gap-1">
                     <p>{deskConfirmAsk("Undo paid")}</p>
+                    <p className="text-xs text-neutral-500">{actionHint("invoiceUndoPaid")}</p>
                     <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("undo", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, confirm: true }).then((result) => result.message))}>{busy === "undo" ? deskBusyLabel : deskConfirmYes}</button>
                     <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
                   </div>
@@ -240,7 +251,6 @@ function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow;
             {row.pdfUrl ? (
               <div>
                 <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "email" ? "" : "email")}>Prepare email</button>
-                <ActionHint id="deskEmail" />
                 {confirm === "email" ? (
                   <div className="mt-1 flex flex-col gap-1">
                     <p>{deskConfirmAsk("Prepare email")}</p>

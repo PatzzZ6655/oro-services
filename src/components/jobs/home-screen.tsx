@@ -99,7 +99,9 @@ export function HomeScreen() {
               <div className="mt-3 flex flex-wrap gap-2">
                 {phone ? <a href={`tel:${phone}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
                 <a href={mapsHref(item.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a>
-                <Link href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</Link>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2 border-t border-slate-200 pt-2">
+                <Link href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full bg-black px-3 text-sm font-semibold text-white">Depart</Link>
                 <Link href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</Link>
                 <Link href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</Link>
               </div>

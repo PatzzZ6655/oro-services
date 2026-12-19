@@ -49,12 +49,15 @@ export function DeskList() {
   const [main, setMain] = useState("all");
   const [quick, setQuick] = useState<DeskQuickChip[]>([]);
   const [sort, setSort] = useState<DeskSort>("status");
+  const [find, setFind] = useState("");
   const today = deskMelbourneDay(new Date());
   const search = useSearchParams();
   const [showTest, setShowTest] = useState(false);
   const liveRows = (rows ?? []).filter((row) => showTest ? row.test : !row.test);
   const statusRows = deskRowsForMain(liveRows, main);
-  const shown = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
+  const sorted = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
+  const needle = find.trim().toLowerCase();
+  const shown = needle ? sorted.filter((row) => [row.address, row.title, row.tenantName, row.quote?.number, row.quote?.customer, ...row.invoices.map((invoice) => invoice.number), ...row.invoices.map((invoice) => invoice.customer)].some((value) => (value ?? "").toLowerCase().includes(needle))) : sorted;
   const testCount = (rows ?? []).filter((row) => row.test).length;
   const quickChips: { id: DeskQuickChip; label: string }[] = [
     { id: "today", label: "Today" },
@@ -147,10 +150,14 @@ export function DeskList() {
         <header className="flex items-center justify-between gap-3 border-b border-black px-4 py-3">
           <div>
             <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
-            <h1 className="text-xl font-semibold">Quotes and invoices</h1>
+            <h1 className="text-xl font-semibold">Jobs</h1>
           </div>
         </header>
         <div className="flex flex-col gap-1 border-b border-black px-4 py-3">
+          <label className="mb-2 block">
+            <span className="sr-only">Search jobs</span>
+            <input value={find} onChange={(event) => setFind(event.target.value)} placeholder="Search address, customer, or number" className="h-11 w-full rounded-full border border-slate-300 px-3 text-sm" />
+          </label>
           <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filters">
             {(["emoro", "emporo"] as const).map((company) => (
               <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
@@ -179,7 +186,7 @@ export function DeskList() {
         </div>
         {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-4 py-3 text-base">{note}</p> : null}
-        {rows === null ? <p className="px-4 py-6 text-base">Loading</p> : null}
+        {rows === null ? <p className="px-4 py-6 text-base">Loading jobs</p> : null}
         {rows && liveRows.length === 0 ? <p className="px-4 py-6 text-base">{showTest ? "No TEST jobs for this business." : "No jobs for this business."}</p> : null}
         {rows && liveRows.length > 0 && statusRows.length === 0 ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No jobs match these filters.</p> : null}
@@ -189,10 +196,14 @@ export function DeskList() {
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
             <DeskNav current="jobs" />
-            <h1 className="mt-1 text-2xl font-semibold">Quotes and invoices</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Jobs</h1>
           </div>
         </header>
         <div className="flex flex-col gap-1 border-b border-black px-6 py-3">
+          <label className="mb-2 block max-w-md">
+            <span className="sr-only">Search jobs</span>
+            <input value={find} onChange={(event) => setFind(event.target.value)} placeholder="Search address, customer, or number" className="h-11 w-full rounded-full border border-slate-300 px-3 text-sm" />
+          </label>
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
             {(["emoro", "emporo"] as const).map((company) => (
               <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
@@ -222,7 +233,7 @@ export function DeskList() {
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
-        {rows === null ? <p className="px-6 py-6 text-base">Loading</p> : null}
+        {rows === null ? <p className="px-6 py-6 text-base">Loading jobs</p> : null}
         {rows && liveRows.length === 0 ? <p className="px-6 py-6 text-base">{showTest ? "No TEST jobs for this business." : "No jobs for this business."}</p> : null}
         {rows && liveRows.length > 0 && statusRows.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No jobs match these filters.</p> : null}

@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Tax Invoices" };
 
 export default function Page() {
   return (
-    <Suspense fallback={<p className="px-6 py-16 text-base">Opening</p>}>
+    <Suspense fallback={<p className="px-6 py-16 text-base">Loading tax invoices</p>}>
       <Authed>
         <DocList kind="invoice" />
       </Authed>

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { fieldClass } from "@/components/jobs/ui";
-import { filterSnippets, snippetCategories, type LibraryBusiness, type LibraryKind, type LibrarySnippet } from "@/lib/jobs-app/notes-library";
+import { categoryDisplayLabel, categoryGroupKey, filterSnippets, snippetCategories, type LibraryBusiness, type LibraryKind, type LibrarySnippet } from "@/lib/jobs-app/notes-library";
 import type { PriceIndexRow } from "@/lib/jobs-app/price-index";
 
 const emptyForm = {
@@ -55,14 +55,14 @@ export function LibraryDesk() {
   const categories = useMemo(() => snippetCategories(rows ?? []), [rows]);
   const shown = useMemo(() => filterSnippets(rows ?? [], {
     query,
-    category,
+    category: "",
     business: business === "all" ? "" : business,
     includeArchived: true,
-  }), [rows, query, category, business]);
+  }).filter((row) => !category || categoryGroupKey(row.category) === category), [rows, query, category, business]);
   const grouped = useMemo(() => {
     const map = new Map<string, LibrarySnippet[]>();
     for (const row of shown) {
-      const key = row.category.trim() || "Uncategorised";
+      const key = categoryGroupKey(row.category);
       map.set(key, [...(map.get(key) ?? []), row]);
     }
     return [...map.entries()];
@@ -176,7 +176,7 @@ export function LibraryDesk() {
               <input value={query} onChange={(event) => setQuery(event.target.value)} className={`${fieldClass} max-w-sm`} placeholder="Search title or wording" />
               <select value={category} onChange={(event) => setCategory(event.target.value)} className={`${fieldClass} max-w-xs`}>
                 <option value="">All categories</option>
-                {categories.map((item) => <option key={item} value={item}>{item}</option>)}
+                {[...new Map(categories.map((item) => [categoryGroupKey(item), categoryDisplayLabel(item)])).entries()].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
               <select value={business} onChange={(event) => setBusiness(event.target.value as LibraryBusiness | "all")} className={`${fieldClass} max-w-xs`}>
                 <option value="all">All businesses</option>
@@ -191,7 +191,7 @@ export function LibraryDesk() {
             {grouped.map(([name, items]) => (
               <section key={name} className="rounded-2xl border border-slate-200">
                 <button type="button" className="flex min-h-11 w-full items-center justify-between px-3 text-left text-sm font-semibold" onClick={() => setOpenCategory((current) => current === name ? "" : name)}>
-                  <span>{name}</span>
+                  <span>{categoryDisplayLabel(name)}</span>
                   <span className="tabular-nums text-slate-500">{items.length}</span>
                 </button>
                 {openCategory === name || category === name || query.trim() ? items.map((row) => (

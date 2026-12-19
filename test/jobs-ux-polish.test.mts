@@ -6,7 +6,7 @@ import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-dis
 import { skippedStepLabel } from "@/lib/intro-chip";
 
 test("stored Notion statuses get a readable label and a repeated pill is hidden", () => {
-  assert.equal(statusDisplayLabel("Quote Pending Approve"), "Quote pending approval");
+  assert.equal(statusDisplayLabel("Quote Pending Approve"), "Pending approval");
   assert.equal(statusDisplayLabel("Quote Rejected_Webhook"), "Quote rejected");
   assert.equal(statusDisplayLabel("Invoicing (final)"), "Invoicing, final");
   assert.equal(statusDetailShown("Quoting", "Quoting"), "");
