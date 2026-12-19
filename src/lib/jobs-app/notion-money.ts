@@ -55,8 +55,38 @@ export function invoiceAmountInc(properties: Record<string, unknown>, invoiceTyp
   return full || half;
 }
 
-export function amountShown(amountInc: string): string {
-  const amount = Number(amountInc);
-  if (!amountInc.trim() || !Number.isFinite(amount)) return "Amount missing";
-  return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(amount);
+export function amountShown(amountInc: string, amountEx = "", amountNote = ""): string {
+  const money = (value: string) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(value));
+  const inc = Number(amountInc);
+  if (amountInc.trim() && Number.isFinite(inc)) return money(amountInc);
+  if (amountNote.trim()) return amountNote.trim();
+  const ex = Number(amountEx);
+  if (amountEx.trim() && Number.isFinite(ex)) return `${money(amountEx)} ex GST`;
+  return "Amount missing";
+}
+
+export function invoiceMoneySummary(rows: readonly { chip: string; paidAt: string; amountInc: string; amountNote?: string }[]): {
+  unpaid: string;
+  overdue: string;
+  missing: number;
+  ranged: number;
+} {
+  const money = (value: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(value);
+  let unpaid = 0;
+  let overdue = 0;
+  let missing = 0;
+  let ranged = 0;
+  for (const row of rows) {
+    const amount = Number(row.amountInc);
+    const known = row.amountInc.trim() !== "" && Number.isFinite(amount);
+    if (!known) {
+      if ((row.amountNote ?? "").trim()) ranged += 1;
+      else missing += 1;
+      continue;
+    }
+    if (row.paidAt.trim() || row.chip === "Paid") continue;
+    unpaid += amount;
+    if (row.chip === "Overdue") overdue += amount;
+  }
+  return { unpaid: money(unpaid), overdue: money(overdue), missing, ranged };
 }

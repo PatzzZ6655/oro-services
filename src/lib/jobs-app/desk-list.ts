@@ -134,6 +134,7 @@ export type DeskDoc = {
   pdfUrl: string;
   jobId: string;
   amountInc?: string;
+  amountNote?: string;
   dueOn?: string;
   paidOn?: string;
   docStatus?: string;
@@ -318,6 +319,14 @@ export function deskAmountInc(row: { quote: DeskDoc | null; invoices: readonly D
   return (row.quote?.amountInc ?? "").trim();
 }
 
+/** Display title only. Stored Notion titles stay unchanged. */
+export function readableJobHeading(address: string, description: string, title: string): string {
+  const place = address.trim() || title.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  const work = description.trim();
+  if (place && work && !place.toLowerCase().includes(work.toLowerCase())) return `${place} · ${work}`;
+  return place || title.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+}
+
 const deskMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 export function deskShortDate(value: string): string {
@@ -421,7 +430,8 @@ export function deskInvoiceFromPage(page: { id?: string; properties?: Record<str
   const jobId = relationOf(properties.Job);
   if (!jobId) return null;
   const docId = invoiceDocKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "";
-  const pdfUrl = invoiceUrlKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "";
+  const pdfId = ["PDF ID (Deposit)", "PDF ID (Satge 1)", "PDF ID (Stage 2)", "PDF ID (Final)"].map((key) => textOf(properties[key])).find(Boolean) ?? "";
+  const pdfUrl = invoiceUrlKeys.map((key) => textOf(properties[key])).find(Boolean) || (pdfId ? `https://drive.google.com/file/d/${pdfId}/view` : "");
   return {
     pageId: page.id,
     jobId,
@@ -447,7 +457,7 @@ function deskDocFromPage(page: { id?: string; properties?: Record<string, unknow
     jobId,
     number: textOf(properties[numberKey]),
     docId: textOf(properties[docKey]),
-    pdfUrl: urlKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "",
+    pdfUrl: urlKeys.map((key) => textOf(properties[key])).find(Boolean) || (textOf(properties["PDF ID"]) ? `https://drive.google.com/file/d/${textOf(properties["PDF ID"])}/view` : ""),
     amountInc: quoteAmountInc(properties),
     customer: rollupOf(properties["Customer Name (rollup)"]),
     docStatus: selectOf(properties.Status),

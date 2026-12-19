@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { contactsRowText, contactsSaveConfirm, contactsSaveLabel, contactsSaveProgress } from "@/lib/job-action-hints";
+import { contactsPreviewText, contactsRowText, contactsSaveConfirm, contactsSaveLabel, contactsSaveProgress } from "@/lib/job-action-hints";
+import { DeskNav } from "@/components/jobs/desk-nav";
 import type { ContactDryRow } from "@/lib/platform/contacts/dry-run";
 
 type Preview = { ok: true; rows: ContactDryRow[]; google: string; note: string; syncLive?: boolean; account?: string };
@@ -64,9 +65,9 @@ export function ContactsPreview() {
       <p className="px-6 py-16 text-base min-[1100px]:hidden">Open this list on a desktop screen.</p>
       <div className="hidden min-h-screen flex-col min-[1100px]:flex">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
-          <div className="flex items-center gap-4">
-            <Link href="/jobs/list" className="text-sm font-semibold underline">Quotes and invoices</Link>
-            <h1 className="text-2xl font-semibold">Contact preview</h1>
+          <div>
+            <DeskNav current="contacts" />
+            <h1 className="mt-1 text-2xl font-semibold">Contact preview</h1>
           </div>
         </header>
         <div className="border-b border-black px-6 py-3">
@@ -108,7 +109,7 @@ export function ContactsPreview() {
                     <td className="border-b border-black px-3 py-2">{row.phone || "No mobile"}</td>
                     <td className="border-b border-black px-3 py-2">{row.email}</td>
                     <td className="border-b border-black px-3 py-2">{row.business}</td>
-                    <td className="border-b border-black px-3 py-2">{rowResults[row.notionId] ? contactsRowText(rowResults[row.notionId]) : `${row.outcome}${row.duplicate ? ` ${row.duplicate}` : ""}${row.duplicateWhere ? ` ${row.duplicateWhere}` : ""}`}</td>
+                    <td className="border-b border-black px-3 py-2">{rowResults[row.notionId] ? contactsRowText(rowResults[row.notionId]) : contactsPreviewText(row)}</td>
                   </tr>
                 ))}
               </tbody>

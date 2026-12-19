@@ -12,6 +12,7 @@ import {
 } from "@/lib/jobs-app/doc-list";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
+import { fillMissingDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
 
 export const maxDuration = 60;
 
@@ -213,5 +214,7 @@ export async function POST(request: Request) {
   const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
   const notion = neonPrimary ? await neonDocs(kind, business) : (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
   const billing = await billingDocs(kind, business);
-  return jobsJson({ ok: true, kind, business, rows: mergeDocListRows(notion, billing) });
+  const merged = mergeDocListRows(notion, billing);
+  const rows = await fillMissingDocumentAmounts(merged);
+  return jobsJson({ ok: true, kind, business, rows });
 }

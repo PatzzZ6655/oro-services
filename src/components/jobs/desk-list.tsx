@@ -22,7 +22,7 @@ import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { deskMainChoices, deskMelbourneDay, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import { deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -423,8 +423,9 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
         quoteState={quotes.some((quote) => quote.status === "accepted") ? "accepted" : quotes.some((quote) => quote.status === "sent") ? "sent" : quotes.length > 0 ? "draft" : ""}
         onSaved={(status) => { onStatus(status); say("Status saved."); }}
       />
-      <div className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-        <p className="font-semibold">Quote</p>
+      <details className="rounded-2xl border border-black p-3" open={/quot/i.test(row.status) || quotes.length === 0}>
+        <summary className="cursor-pointer font-semibold">Quote</summary>
+        <div className="mt-2 flex flex-col gap-2">
         <label className="flex flex-col gap-1">Description<textarea value={quoteText} onChange={(event) => { setQuoteText(event.target.value); setQuoteDraftHint(false); }} rows={4} className="rounded-xl border border-black px-3 py-2" /></label>
         <label className="flex flex-col gap-1">Amount ex GST<input value={quoteAmount} onChange={(event) => setQuoteAmount(event.target.value)} inputMode="decimal" className="min-h-11 rounded-xl border border-black px-3" /></label>
         <button type="button" className="w-fit underline disabled:text-neutral-400" disabled={quoteBusy || (!quoteText.trim() && !job?.description)} onClick={() => {
@@ -458,9 +459,11 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
         {quoteAskGap({ description: quoteText, amount: quoteAmount, amountOk: amountsReady("one", { one: quoteAmount, a: "", b: "" }), createEnabled, formal: true }) ? <p className="text-xs text-neutral-500">{actionHint(({ text: "quoteNeedText", amount: "quoteNeedAmount", bad: "quoteBadAmount", off: "quoteCreateOff" } as const)[quoteAskGap({ description: quoteText, amount: quoteAmount, amountOk: amountsReady("one", { one: quoteAmount, a: "", b: "" }), createEnabled, formal: true }) as "text" | "amount" | "bad" | "off"])}</p> : null}
         {line.quote ? <p>{line.quote}</p> : null}
         {createdQuote?.docUrl ? <a href={createdQuote.docUrl} className="w-fit font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
-      </div>
-      <div className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-        <p className="font-semibold">Create Tax Invoice</p>
+        </div>
+      </details>
+      <details className="rounded-2xl border border-black p-3" open={/invoice|complete|finish|progress/i.test(row.status) || invoices.length > 0}>
+        <summary className="cursor-pointer font-semibold">Create Tax Invoice</summary>
+        <div className="mt-2 flex flex-col gap-2">
         {invoiceAsk ? (
           <div className="flex flex-col gap-2">
             <p>{deskConfirmAsk("Create Tax Invoice")}</p>
@@ -522,7 +525,11 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
             onSent={() => { setEmailInvoice(null); reloadLists(); }}
           />
         ) : null}
-      </div>
+        </div>
+      </details>
+      <details>
+        <summary className="cursor-pointer font-semibold">More actions</summary>
+        <div className="mt-2 flex flex-col gap-3">
       {flourish ? (
         <div className="flex flex-col gap-2">
           <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
@@ -544,9 +551,12 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
           </div>
         ) : null}
       </div>
+        </div>
+      </details>
       {quotes.map((quote) => (
         <div key={quote.pageId} className="flex flex-col gap-2">
           <p className="font-semibold">{quote.quoteId || "Quote"} · {quote.status || "draft"}</p>
+          {row.quote && row.quote.number === quote.quoteId && row.quote.amountInc ? <p>{deskMoney(row.quote.amountInc)} inc GST · {deskMoney((Number(row.quote.amountInc) / 1.1).toFixed(2))} ex GST</p> : row.quote?.amountNote ? <p>{row.quote.amountNote}</p> : null}
           {quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className="w-fit font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
           {quote.pdfUrl ? <a href={quote.pdfUrl} className="w-fit font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
           {quote.docId ? <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
