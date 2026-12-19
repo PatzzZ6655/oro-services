@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { companyName } from "@/lib/platform/feedback/copy";
 import { feedbackSecret, readFeedbackToken } from "@/lib/platform/feedback/token";
 import { readSharedReview } from "@/lib/platform/pm-review/run";
@@ -15,6 +16,7 @@ export default function Page({ params }: { params: Promise<{ token: string }> })
 }
 
 async function ReviewPage({ params }: { params: Promise<{ token: string }> }) {
+  await connection();
   const { token } = await params;
   const parsed = readFeedbackToken(decodeURIComponent(token), feedbackSecret());
   if (!parsed) {

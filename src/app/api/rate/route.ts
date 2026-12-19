@@ -1,9 +1,11 @@
 import { connection } from "next/server";
 import { recordPublicFeedback } from "@/lib/platform/feedback/live";
+import { staffBlocksRating, staffRateMessage } from "@/lib/platform/feedback/rate-guard";
 import { feedbackSecret, readFeedbackToken } from "@/lib/platform/feedback/token";
 
 export async function POST(request: Request) {
   await connection();
+  if (await staffBlocksRating(request)) return Response.json({ ok: false, message: staffRateMessage }, { status: 403 });
   const body = (await request.json().catch(() => null)) as { token?: unknown; score?: unknown; comment?: unknown } | null;
   const token = typeof body?.token === "string" ? body.token : "";
   const parsed = readFeedbackToken(token, feedbackSecret());
@@ -23,5 +25,5 @@ export async function POST(request: Request) {
     token,
   });
   if (!saved.ok) return Response.json({ ok: false, message: saved.message }, { status: 503 });
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, already: saved.already });
 }

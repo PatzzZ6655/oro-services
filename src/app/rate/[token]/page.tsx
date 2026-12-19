@@ -1,7 +1,11 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { RateForm } from "@/components/rate/form";
+import { JOBS_COOKIE, readJobsSession } from "@/lib/jobs-app/session";
 import { companyName } from "@/lib/platform/feedback/copy";
+import { loadPublicFeedback } from "@/lib/platform/feedback/live";
 import { feedbackSecret, readFeedbackToken } from "@/lib/platform/feedback/token";
 
 export const metadata: Metadata = { title: "How did we go?", robots: { index: false, follow: false } };
@@ -15,6 +19,7 @@ export default function Page({ params }: { params: Promise<{ token: string }> })
 }
 
 async function RatePage({ params }: { params: Promise<{ token: string }> }) {
+  await connection();
   const { token } = await params;
   const parsed = readFeedbackToken(decodeURIComponent(token), feedbackSecret());
   if (!parsed) {
@@ -24,5 +29,15 @@ async function RatePage({ params }: { params: Promise<{ token: string }> }) {
       </main>
     );
   }
-  return <RateForm token={token} company={companyName(parsed.business)} tone={parsed.business === "emoro" ? "orange" : "blue"} />;
+  const existing = await loadPublicFeedback(parsed.jobId);
+  const staff = Boolean(await readJobsSession((await cookies()).get(JOBS_COOKIE)?.value));
+  return (
+    <RateForm
+      token={token}
+      company={companyName(parsed.business)}
+      tone={parsed.business === "emoro" ? "orange" : "blue"}
+      staff={staff}
+      submitted={existing ? { score: existing.score ?? existing.stars, comment: existing.comment } : null}
+    />
+  );
 }

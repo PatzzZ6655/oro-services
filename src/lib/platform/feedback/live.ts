@@ -6,8 +6,8 @@ import { productionBranchId } from "@/lib/platform/automations/types";
 import { siteUrl } from "@/lib/content";
 import { leaveFeedbackCopy, quietHours, testFeedbackJob, type FeedbackBusiness, type FeedbackCopy } from "@/lib/platform/feedback/copy";
 import { planFollowUp, restoreFollowUp } from "@/lib/platform/feedback/job-status";
-import { sendFollowAlert } from "@/lib/platform/feedback/telegram-live";
-import { listFeedback, markFeedbackQuoted, markFeedbackResolved, saveFeedback, setFollowPlan, type FeedbackRow } from "@/lib/platform/feedback/store";
+import { sendFollowAlert, sendGoodReviewAlert } from "@/lib/platform/feedback/telegram-live";
+import { listFeedback, loadFeedbackByJob, markFeedbackQuoted, markFeedbackResolved, saveFeedback, setFollowPlan, type FeedbackRow } from "@/lib/platform/feedback/store";
 import { feedbackSecret, feedbackTokenHash, signFeedbackToken } from "@/lib/platform/feedback/token";
 
 async function open(): Promise<{ query: Query; branch: string } | { note: string }> {
@@ -29,6 +29,16 @@ export function feedbackLink(input: { jobId: string; business: FeedbackBusiness;
 export function testJobPreview(origin = siteUrl): FeedbackCopy & { link: string } {
   const link = feedbackLink(testFeedbackJob, origin) || "The rating link is not ready.";
   return { ...leaveFeedbackCopy({ business: testFeedbackJob.business, address: testFeedbackJob.address, link }), link };
+}
+
+export async function loadPublicFeedback(jobId: string): Promise<FeedbackRow | null> {
+  try {
+    const opened = await open();
+    if ("note" in opened) return null;
+    return await loadFeedbackByJob(jobId, opened.query);
+  } catch {
+    return null;
+  }
 }
 
 export async function loadFeedback(): Promise<{ rows: FeedbackRow[]; note: string }> {
@@ -98,6 +108,17 @@ export async function recordPublicFeedback(input: {
         });
       } catch {
         // The score is already stored. A missed property-manager letter can be flushed later only if it was queued.
+      }
+      if (saved.row.score >= 8) {
+        try {
+          await sendGoodReviewAlert({
+            address: input.address || saved.row.address,
+            score: saved.row.score,
+            comment: saved.row.comment,
+          });
+        } catch {
+          console.info("Telegram alert was not delivered.");
+        }
       }
     }
     return { ok: true, already: saved.already };

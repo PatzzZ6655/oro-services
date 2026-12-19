@@ -1,6 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
 import { feedbackKind, rowKind, scoreKind, type FeedbackBusiness } from "@/lib/platform/feedback/copy";
+import { plainFeedbackJobId } from "@/lib/platform/feedback/token";
 
 export type QuoteState = "unquoted" | "quoted" | "none";
 export type FollowState = "none" | "open" | "resolved";
@@ -17,6 +18,7 @@ export type FeedbackRow = {
   followState: FollowState;
   address: string;
   followPlan: string;
+  outcome: string;
 };
 
 type DbFeedback = {
@@ -31,6 +33,7 @@ type DbFeedback = {
   follow_state: string;
   address: string;
   follow_plan?: string | null;
+  outcome?: string | null;
 };
 
 const tableSql = `CREATE TABLE IF NOT EXISTS platform.feedback (
@@ -65,7 +68,15 @@ export function mapFeedback(row: DbFeedback): FeedbackRow {
     followState: asState(row.follow_state, ["none", "open", "resolved"], "none") as FollowState,
     address: row.address ?? "",
     followPlan: row.follow_plan ?? "",
+    outcome: row.outcome || rowKind({ stars: Number(row.stars), score: row.score == null ? null : Number(row.score) }),
   };
+}
+
+export function reviewOutcome(score: number | null, stars: number): "good" | "neutral" | "bad" {
+  const kind = score == null ? feedbackKind(stars) : scoreKind(score);
+  if (kind === "good") return "good";
+  if (kind === "mid") return "neutral";
+  return "bad";
 }
 
 function refused(branchId: string): string {
@@ -83,6 +94,12 @@ export async function ensureFeedbackTable(query: Query): Promise<void> {
   await query(tableSql);
   await query(`ALTER TABLE platform.feedback ADD COLUMN IF NOT EXISTS follow_plan text NOT NULL DEFAULT ''`);
   await query(`ALTER TABLE platform.feedback ADD COLUMN IF NOT EXISTS score integer`);
+  await query(`ALTER TABLE platform.feedback ADD COLUMN IF NOT EXISTS outcome text NOT NULL DEFAULT ''`);
+  try {
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS platform_feedback_job_uidx ON platform.feedback ((replace(lower(job_id), '-', '')))`);
+  } catch {
+    // Older duplicate rows stay readable. New submits still keep the first score for that job.
+  }
 }
 
 export async function saveFeedback(
@@ -104,31 +121,46 @@ export async function saveFeedback(
   const quoteState: QuoteState = kind === "good" ? "unquoted" : "none";
   const followState: FollowState = kind === "follow-up" ? "open" : "none";
   const comment = input.comment.trim().slice(0, 500);
+  const outcome = reviewOutcome(score, stars);
   await ensureFeedbackTable(query);
+  const priorJob = await loadFeedbackByJob(input.jobId, query);
+  if (priorJob) return { ok: true, row: priorJob, already: true };
   const inserted = await query<DbFeedback>(
-    `INSERT INTO platform.feedback (id, job_id, business, stars, comment, quote_state, follow_state, address, token_hash, score)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     ON CONFLICT (token_hash) DO NOTHING
-     RETURNING id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan`,
-    [input.id, input.jobId, input.business, stars, comment, quoteState, followState, input.address.slice(0, 160), input.tokenHash, score],
+    `INSERT INTO platform.feedback (id, job_id, business, stars, comment, quote_state, follow_state, address, token_hash, score, outcome)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     ON CONFLICT DO NOTHING
+     RETURNING id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan, outcome`,
+    [input.id, input.jobId, input.business, stars, comment, quoteState, followState, input.address.slice(0, 160), input.tokenHash, score, outcome],
   );
   const row = inserted[0];
   if (row) return { ok: true, row: mapFeedback(row), already: false };
   const existing = await query<DbFeedback>(
-    `SELECT id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan
-     FROM platform.feedback WHERE token_hash = $1`,
-    [input.tokenHash],
+    `SELECT id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan, outcome
+     FROM platform.feedback WHERE token_hash = $1 OR replace(lower(job_id), '-', '') = $2
+     ORDER BY received_at ASC LIMIT 1`,
+    [input.tokenHash, plainFeedbackJobId(input.jobId)],
   );
   const prior = existing[0];
   if (!prior) return { ok: false, message: "The feedback was not saved." };
   return { ok: true, row: mapFeedback(prior), already: true };
 }
 
+export async function loadFeedbackByJob(jobId: string, query: Query): Promise<FeedbackRow | null> {
+  await ensureFeedbackTable(query);
+  const rows = await query<DbFeedback>(
+    `SELECT id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan, outcome
+     FROM platform.feedback WHERE replace(lower(job_id), '-', '') = $1
+     ORDER BY received_at ASC LIMIT 1`,
+    [plainFeedbackJobId(jobId)],
+  );
+  return rows[0] ? mapFeedback(rows[0]) : null;
+}
+
 export async function listFeedback(query: Query, branchId: string): Promise<FeedbackRow[]> {
   if (refused(branchId)) return [];
   await ensureFeedbackTable(query);
   const rows = await query<DbFeedback>(
-    `SELECT id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan
+    `SELECT id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan, outcome
      FROM platform.feedback ORDER BY received_at DESC`,
   );
   return rows.map(mapFeedback);
@@ -140,7 +172,7 @@ export async function markFeedbackQuoted(id: string, query: Query, branchId: str
   const rows = await query<DbFeedback>(
     `UPDATE platform.feedback SET quote_state = 'quoted'
      WHERE id = $1 AND quote_state = 'unquoted'
-     RETURNING id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan`,
+     RETURNING id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan, outcome`,
     [id],
   );
   return rows[0] ? mapFeedback(rows[0]) : null;
@@ -166,7 +198,7 @@ export async function markFeedbackResolved(id: string, query: Query, branchId: s
   const rows = await query<DbFeedback>(
     `UPDATE platform.feedback SET follow_state = 'resolved'
      WHERE id = $1 AND follow_state = 'open'
-     RETURNING id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan`,
+     RETURNING id, job_id, business, stars, score, comment, received_at, quote_state, follow_state, address, follow_plan, outcome`,
     [id],
   );
   return rows[0] ? mapFeedback(rows[0]) : null;

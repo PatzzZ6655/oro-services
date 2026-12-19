@@ -128,6 +128,7 @@ export async function placePmReview(input: {
   tenantEmail: string;
   tenantReply: string;
   scheduleReply: string;
+  work?: string;
   env?: object;
   now?: Date;
   query: Query;
@@ -171,6 +172,7 @@ export async function placePmReview(input: {
       comment: input.comment,
       link: pmReviewLink({ jobId, business: input.business, address: input.address }, env),
       business: input.business,
+      work: input.work,
     });
   const subject = band === "tenant"
     ? tenantThanksSubject(input.address, input.business, replyTo)
@@ -266,6 +268,7 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
   tenantEmail: string;
   tenantReply: string;
   scheduleReply: string;
+  work: string;
 } | null> {
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const id = notionId(jobId);
@@ -300,6 +303,7 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
     tenantEmail: emailText(tenant?.properties?.Email),
     tenantReply: plain(job.properties["Email Msg ID"]),
     scheduleReply: plain(job.properties["Email Thread ID"]),
+    work: plain(job.properties["Job Description"]) || plain(job.properties.Job),
   };
 }
 
@@ -351,6 +355,7 @@ export async function offerPmReview(input: {
     tenantEmail: facts.tenantEmail,
     tenantReply: facts.tenantReply,
     scheduleReply: facts.scheduleReply,
+    work: facts.work,
     env,
     query: opened.query,
     alert: defaultLowAlert(env),

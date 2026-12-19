@@ -9,6 +9,7 @@ import {
   JOBS_OAUTH_COOKIE,
   JOBS_OAUTH_MAX_AGE,
   jobsCookieOptions,
+  jobsSessionCookieOptions,
   jobsCookieValue,
   jobsSessionSecret,
   openJobsOauth,
@@ -191,6 +192,6 @@ export async function finishJobsGoogleSignIn(request: Request, deps: JobsGoogleD
   }
   return redirect(new URL("/jobs", origin).toString(), [
     oauthCookie("", 0),
-    serializeJobsCookie(JOBS_COOKIE, session, jobsCookieOptions(JOBS_MAX_AGE)),
+    serializeJobsCookie(JOBS_COOKIE, session, jobsSessionCookieOptions(JOBS_MAX_AGE)),
   ]);
 }
