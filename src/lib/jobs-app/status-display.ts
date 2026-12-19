@@ -1,5 +1,5 @@
 const labels: Record<string, string> = {
-  "Quote Pending Approve": "Quote pending approval",
+  "Quote Pending Approve": "Pending approval",
   "Quote Sent_Webhook": "Quote sent",
   "Quote Rejected_Webhook": "Quote rejected",
   "Quote Accepted_Webhook": "Quote accepted",

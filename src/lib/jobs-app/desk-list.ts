@@ -1,5 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
-import { notionMoney } from "@/lib/jobs-app/notion-money";
+import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
 
@@ -384,10 +384,6 @@ function dateOf(value: unknown): string {
   return typeof start === "string" ? start.trim().slice(0, 10) : "";
 }
 
-function moneyOf(value: unknown): string {
-  return notionMoney(value);
-}
-
 function flagOf(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   if ((value as { checkbox?: unknown }).checkbox === true) return true;
@@ -432,7 +428,7 @@ export function deskInvoiceFromPage(page: { id?: string; properties?: Record<str
     number: textOf(properties["Invoice ID"]),
     docId,
     pdfUrl,
-    amountInc: moneyOf(properties["Invoice Amount (inc GST)"]),
+    amountInc: invoiceAmountInc(properties),
     dueOn: dateOf(properties["Due Date"]),
     paidOn: dateOf(properties["Paid Date"]),
     docStatus: selectOf(properties.Status),
@@ -452,7 +448,7 @@ function deskDocFromPage(page: { id?: string; properties?: Record<string, unknow
     number: textOf(properties[numberKey]),
     docId: textOf(properties[docKey]),
     pdfUrl: urlKeys.map((key) => textOf(properties[key])).find(Boolean) ?? "",
-    amountInc: moneyOf(properties["Quoted Amount (inc GST)"]),
+    amountInc: quoteAmountInc(properties),
     customer: rollupOf(properties["Customer Name (rollup)"]),
     docStatus: selectOf(properties.Status),
   };
