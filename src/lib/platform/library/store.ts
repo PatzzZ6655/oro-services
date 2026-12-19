@@ -88,9 +88,17 @@ function asPrice(row: PriceRow): PriceIndexRow | null {
 }
 
 export async function ensureLibrarySchema(query: Query): Promise<void> {
-  const source = readFileSync(join(process.cwd(), "db/migrations/044_notes_library_and_price_index.sql"), "utf8");
-  for (const statement of sqlStatements(source)) {
-    if (statement.trim()) await query(statement);
+  const files = [
+    "db/migrations/044_notes_library_and_price_index.sql",
+    "db/migrations/045_price_reference_stats.sql",
+  ];
+  for (const file of files) {
+    const source = readFileSync(join(process.cwd(), file), "utf8");
+    for (const statement of sqlStatements(source)) {
+      if (!statement.trim()) continue;
+      if (/\bplatform\.price_index\b/.test(statement)) continue;
+      await query(statement);
+    }
   }
 }
 
@@ -120,7 +128,7 @@ export async function listPriceIndex(query?: Query | null): Promise<PriceIndexRo
   if (!db) return [...priceIndexSnapshot];
   const rows = await db<PriceRow>(
     `SELECT work_type, business, keywords, sample_count, avg_ex_gst, avg_inc_gst, min_amount, max_amount, median_amount
-     FROM platform.price_index
+     FROM platform.price_reference_stats
      ORDER BY work_type`,
   ).catch(() => []);
   const prices = rows.map(asPrice).filter((row): row is PriceIndexRow => row !== null);
@@ -232,7 +240,7 @@ export async function upsertImportedSnippet(query: Query, row: {
 
 export async function upsertPriceIndex(query: Query, row: PriceIndexRow): Promise<void> {
   await query(
-    `INSERT INTO platform.price_index (work_type, business, keywords, sample_count, avg_ex_gst, avg_inc_gst, min_amount, max_amount, median_amount, updated_at)
+    `INSERT INTO platform.price_reference_stats (work_type, business, keywords, sample_count, avg_ex_gst, avg_inc_gst, min_amount, max_amount, median_amount, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
      ON CONFLICT (work_type, business) DO UPDATE SET
        keywords = EXCLUDED.keywords,
