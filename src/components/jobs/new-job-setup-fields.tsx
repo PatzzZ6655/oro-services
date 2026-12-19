@@ -99,7 +99,7 @@ export function NewJobSetupFields(props: {
       <div className="flex flex-col gap-2">
         <p className="text-base font-semibold">Access</p>
         <div className="flex flex-wrap gap-2">
-          {([["tenant", "Tenant", "accessTenant"], ["vacant", "Vacant collect key", "accessVacant"], ["landlord", "Landlord", "accessLandlord"]] as const).map(([id, label, hint]) => (
+          {([["tenant", "Tenant", "accessTenant"], ["vacant", "Vacant collect key", "accessVacant"], ["landlord", "Owner direct", "accessLandlord"]] as const).map(([id, label, hint]) => (
             <span key={id} className="flex flex-col gap-1">
               <button type="button" className={chip(props.access === id)} onClick={() => props.onAccess(id)}>{label}</button>
               <ActionHint id={hint} />

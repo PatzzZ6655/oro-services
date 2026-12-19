@@ -201,7 +201,7 @@ test("a real leave shows the SMS link and ticks completion only after the email 
     queueCompletion: async () => true,
   });
   assert.equal(queued.body.ok && queued.body.testLeave, true);
-  assert.deepEqual(jobs.at(-1)?.["Completion Emailed"], { checkbox: true });
+  assert.equal(jobs.some((row) => row["Completion Emailed"]), false);
 });
 
 test("a return visit does not finish the job", async () => {
@@ -334,8 +334,8 @@ test("review and voucher ticks are independent and both start off", async () => 
   const returning = leaveSms({ name: "Sam Tenant", brand: "Emoro Building", address: "1 Native St", outcome: "return", reviewLink: link, voucher });
   assert.equal(returning.includes("/rate/"), false);
   assert.equal(returning.includes("voucher"), false);
-  const page = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
-  assert.match(page, /outcome === "complete" \? \([\s\S]*Include \$60 voucher[\s\S]*Include review link/);
-  assert.equal(page.includes('defaultChecked'), false);
+  const page = readFileSync(new URL("../src/components/jobs/leave-completion.tsx", import.meta.url), "utf8");
+  assert.match(page, /Include \$60 voucher[\s\S]*Include review link/);
+  assert.equal(page.includes("defaultChecked"), false);
   assert.equal((page.match(/useState\(false\)/g) ?? []).length >= 2, true);
 });

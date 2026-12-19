@@ -38,12 +38,8 @@ test("the finish text is the job complete message, not the depart message", () =
   assert.equal(full.includes("up next"), false);
 
   const screen = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
-  const finish = screen.indexOf("leaveFinishSms(");
-  const departSms = screen.indexOf("topSms={departOffer.sms}");
-  assert.ok(finish > 0);
-  assert.ok(departSms > finish);
-  assert.match(screen.slice(finish, departSms), /verbatim/);
-  assert.match(screen.slice(0, finish), /outcome === "complete"/);
+  assert.match(screen, /<LeaveCompletion/);
+  assert.equal(screen.includes("leaveFinishSms("), false);
   assert.match(screen, /setDepartOffer\(null\)/);
   const route = readFileSync(new URL("../src/app/jobs/api/leave/open/route.ts", import.meta.url), "utf8");
   assert.match(route, /action === "review-link"/);

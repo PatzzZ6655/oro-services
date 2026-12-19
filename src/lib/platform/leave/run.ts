@@ -344,13 +344,8 @@ export async function runNativeLeave(input: {
     replyTo: input.facts.replyTo,
     testLeave: leaveIsTest(input.phones),
   };
-  if (input.outcome === "complete" && input.queueCompletion) {
-    const queued = await input.queueCompletion().catch(() => null);
-    const status = queued === true ? "sent" : queued && typeof queued === "object" ? queued.status : "";
-    const to = queued && typeof queued === "object" ? queued.to : "";
-    body.completionLine = completionStatusLine(status, to);
-    if (status === "sent" || status === "queued") await input.patchJob({ "Completion Emailed": { checkbox: true } });
-  }
+  // Completion is a separate confirm step after Leave. Recording the visit does not send it.
+  void input.queueCompletion;
   await input.query(`UPDATE platform.leaves SET result_text = $2 WHERE visit_id = $1`, [visit.id, JSON.stringify(body)]);
   return { status: 200, body };
 }
@@ -423,31 +418,7 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     },
     facts: { ...readyFacts, hasVoucher: facts.hasVoucher === true || await jobHasVoucher(business, jobId, call) },
     query: opened.query,
-    queueCompletion: async () => {
-      const { nativeCompletionAllowed } = await import("@/lib/platform/completion/plan");
-      if (!nativeCompletionAllowed(phones)) return false;
-      const { openCompletionQuery, queueCompletionEmail } = await import("@/lib/platform/completion/run");
-      const database = await openCompletionQuery().catch(() => null);
-      if (!database || "refused" in database) return false;
-      const { loadContactMutes } = await import("@/lib/platform/contacts/mute-store");
-      const { skipMutedEmails } = await import("@/lib/platform/contacts/mute");
-      const mutes = await loadContactMutes(jobId).catch(() => []);
-      const queued = await queueCompletionEmail({
-        phones,
-        letter: {
-          jobId: notionId(jobId),
-          business,
-          address: facts.address,
-          names: facts.people.map((person) => person.name),
-          vacant: facts.vacant === true,
-          replyTo: facts.replyTo ?? "",
-          emails: skipMutedEmails(facts.people.filter((person) => person.role !== "owner").map((person) => person.email ?? ""), mutes),
-        },
-        query: database.query,
-        markEmailed: async () => true,
-      }).catch(() => null);
-      return queued ?? { status: "refused", to: "" };
-    },
+    queueCompletion: undefined,
     patchVisit: async (visitId, properties) => {
       const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
         method: "PATCH",

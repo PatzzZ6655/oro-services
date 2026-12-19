@@ -10,7 +10,7 @@ import { KeepPage } from "@/components/jobs/keep-page";
 import { PhotoBurst } from "@/components/jobs/photo-burst";
 import { compressJobPhotos } from "@/components/jobs/resize-image";
 import { SmsPicker } from "@/components/jobs/sms-picker";
-import { LeaveFeedbackPreview } from "@/components/platform/leave-feedback";
+import { LeaveCompletion } from "@/components/jobs/leave-completion";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { FlowCatch } from "@/components/jobs/flow-catch";
@@ -38,7 +38,6 @@ import { leaveJobChoices, type LeaveChoice } from "@/lib/jobs-app/leave-heading"
 import { leaveDepartCatchHidden, leaveSmsReplyHref } from "@/lib/jobs-app/sms-reply-link";
 import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure-pick";
 import { isBusiness, type Business, type Contact } from "@/lib/jobs-app/types";
-import { leaveFinishSms } from "@/lib/platform/leave/sms-text";
 import { clearVisit, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
 
 type Step = "checklist" | "outcome" | "details";
@@ -474,7 +473,15 @@ export function LeaveScreen() {
             {result.voucherExpiry ? <p className="mt-2 text-base">Valid until {result.voucherExpiry}</p> : null}
           </section>
         ) : null}
-        {result.hidePersonalSms ? null : result.testLeave ? null : (
+        {result.outcome === "complete" && result.testLeave !== true ? (
+          <LeaveCompletion
+            business={result.business}
+            jobId={current.jobId}
+            address={result.address || current.address}
+            jobTitle={result.jobTitle || current.title}
+            initial={result.completion}
+          />
+        ) : result.testLeave ? null : (
           <SmsPicker
             jobId={current.jobId}
             contacts={result.contacts}
@@ -482,7 +489,6 @@ export function LeaveScreen() {
             address={result.address || current.address}
             jobTitle={result.jobTitle || current.title}
             allowManual={result.contacts.length === 0}
-            verbatim={result.outcome === "complete"}
             nextVisit={
               result.outcome === "return"
                 ? {
@@ -497,7 +503,6 @@ export function LeaveScreen() {
             }
           />
         )}
-        {result.outcome === "complete" && result.feedbackPreview ? <LeaveFeedbackPreview preview={result.feedbackPreview} /> : null}
         {result.outcome === "complete" ? (
           <>
             <JobsButton type="button" onClick={() => setInvoiceOpen(true)}>
@@ -698,24 +703,7 @@ export function LeaveScreen() {
           onSecondary={() => void catchSkipPhotos()}
         />
       ) : null}
-      {outcome === "complete" ? (
-        <SmsPicker
-          jobId={visit.jobId}
-          contacts={departOffer?.contacts.length ? departOffer.contacts : tenants}
-          topSms={leaveFinishSms({
-            name: tenants[0]?.name || departOffer?.contacts.find((contact) => contact.name)?.name || profile?.tenant || "",
-            business: headerBusiness === "emporo" ? "emporo" : "emoro",
-            address: profile?.address || departOffer?.address || visit.address,
-            jobId: visit.jobId,
-            includeVoucher,
-            reviewLink: includeReview ? reviewLink : "",
-          })}
-          address={profile?.address || departOffer?.address || visit.address}
-          jobTitle={departOffer?.jobTitle || visit.title}
-          allowManual={(departOffer?.contacts.length ?? 0) === 0 && tenants.length === 0}
-          verbatim
-        />
-      ) : departOffer ? (
+      {outcome === "complete" ? null : departOffer ? (
         <SmsPicker
           jobId={visit.jobId}
           contacts={departOffer.contacts}
@@ -793,18 +781,7 @@ export function LeaveScreen() {
 
       {step === "details" && !busy ? (
         <div className="flex flex-col gap-4">
-          {outcome === "complete" ? (
-            <>
-              <label className="flex min-h-14 items-center gap-3 text-base">
-                <input type="checkbox" className="h-6 w-6 accent-black" checked={includeVoucher} onChange={(event) => setIncludeVoucher(event.target.checked)} />
-                Include $60 voucher
-              </label>
-              <label className="flex min-h-14 items-center gap-3 text-base">
-                <input type="checkbox" className="h-6 w-6 accent-black" checked={includeReview} onChange={(event) => setIncludeReview(event.target.checked)} />
-                Include review link
-              </label>
-            </>
-          ) : null}
+          {outcome === "complete" ? <p className="text-sm">The completion message comes after this visit is recorded.</p> : null}
           <label className="flex flex-col gap-2 text-base">
             Notes (optional, dictation works)
             <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className={`${fieldClass} py-3`} />

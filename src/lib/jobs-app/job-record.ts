@@ -42,6 +42,7 @@ export type JobRecord = {
   status: string;
   scheduled: string;
   vacant: boolean;
+  contactParty?: string;
   keyPickupDate: string;
   keyEmailStatus: string;
   keysReturned: boolean;
@@ -364,6 +365,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     status: selectName(properties.Status),
     scheduled: dateStart(properties["Scheduled Date"]),
     vacant: checked(properties["Vacant Collect Keys"]),
+    contactParty: selectName(properties["Contact Party"]).trim().toLowerCase(),
     keyPickupDate: dateStart(properties["Key Pickup Date"]),
     keyEmailStatus: selectName(properties["Key Email Status"]),
     keysReturned: checked(properties["Keys Returned"]),

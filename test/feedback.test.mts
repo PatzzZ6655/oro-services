@@ -272,20 +272,16 @@ test("a low score plans one company reply and a flag, without changing the invoi
   assert.equal(refused.ok, false);
 });
 
-test("Leave keeps the personal SMS and shows the company preview beside it", () => {
+test("Leave keeps one completion step and does not show the old dual preview", () => {
   const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
   const preview = readFileSync(new URL("../src/components/platform/leave-feedback.tsx", import.meta.url), "utf8");
   const rate = readFileSync(new URL("../src/components/rate/form.tsx", import.meta.url), "utf8");
   const route = readFileSync(new URL("../src/app/jobs/api/leave/route.ts", import.meta.url), "utf8");
-  assert.match(leave, /verbatim=\{result\.outcome === "complete"\}/);
-  assert.match(leave, /<SmsPicker/);
-  assert.match(leave, /hidePersonalSms \? null/);
-  assert.match(leave, /<LeaveFeedbackPreview/);
+  assert.match(leave, /<LeaveCompletion/);
+  assert.equal(leave.includes("<LeaveFeedbackPreview"), false);
   assert.match(preview, /不会发送/);
-  assert.equal(preview.includes("不再另发"), false);
-  assert.equal(preview.includes("href=\"sms:"), false);
-  assert.match(route, /PLATFORM_AUTOMATION_LIVE === "1"/);
-  assert.equal(route.includes("PLATFORM_AUTOMATION_LIVE="), false);
+  assert.match(route, /hidePersonalSms: true/);
+  assert.equal(route.includes("feedbackPreview"), false);
   assert.match(rate, /How did we go\?/);
   assert.match(rate, /Anything else you'd like to tell us\? \(optional\)/);
   assert.match(rate, /Submit/);

@@ -7,7 +7,7 @@ import type { ActionHintId } from "@/lib/job-action-hints";
 const choices: { id: Situation; label: string; hint: ActionHintId }[] = [
   { id: "tenant", label: "Tenant", hint: "situationTenant" },
   { id: "vacant", label: "Vacant, collect key", hint: "situationVacant" },
-  { id: "landlord", label: "Landlord", hint: "situationLandlord" },
+  { id: "landlord", label: "Owner direct", hint: "situationLandlord" },
 ];
 
 export function SituationPicker({

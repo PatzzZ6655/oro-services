@@ -32,6 +32,9 @@ export type CompletionLetter = {
   vacant: boolean;
   replyTo: string;
   emails?: readonly string[];
+  text?: string;
+  html?: string;
+  subject?: string;
 };
 
 export type CompletionMail = {
@@ -84,8 +87,8 @@ export async function queueCompletionEmail(input: {
   const realJob = !input.phones.some((phone) => isTestJob(phone));
   const now = input.now ?? new Date();
   const brand = completionBrand(input.letter.business);
-  const subject = completionSubject(input.letter.address, input.letter.business, { replyTo: input.letter.replyTo, vacant: input.letter.vacant });
-  const html = completionHtml(input.letter);
+  const subject = input.letter.subject?.trim() || completionSubject(input.letter.address, input.letter.business, { replyTo: input.letter.replyTo, vacant: input.letter.vacant });
+  const html = input.letter.html?.trim() || completionHtml(input.letter);
   if (realJob) {
     const state = await (input.alreadyEmailed ?? (() => completionWasEmailed(input.letter.jobId)))();
     if (state !== "no") {
