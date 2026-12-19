@@ -343,7 +343,7 @@ export async function nativeDepartResult(business: Business, jobId: string, kind
   await ensure(opened.query);
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const call = fetchImpl ?? fetch;
-  return runNativeDepart({
+  const departed = await runNativeDepart({
     business,
     jobId,
     phones,
@@ -389,6 +389,22 @@ export async function nativeDepartResult(business: Business, jobId: string, kind
       return folder.folderUrl;
     },
   });
+  if (!departed.body.ok || !loaded?.ok || !loaded.job.vacant) return departed;
+  const { fillSmsTemplate } = await import("@/lib/sms-templates");
+  const sms = fillSmsTemplate(
+    "Hi [PM Name], when's a good time to pick up the keys for [Address]? Thanks, Pat – [Brand]",
+    { name: "", pmName: loaded.job.customer, brand: departed.body.brand, agency: "", address: loaded.job.address, day: "", time: "", mins: "", reason: "", issue: "" },
+  );
+  const phone = loaded.job.pmPhone.trim();
+  return {
+    status: departed.status,
+    body: {
+      ...departed.body,
+      contacts: phone ? [{ name: loaded.job.customer, phone, sms }] : [],
+      sms,
+      tenant: loaded.job.customer,
+    },
+  };
 }
 
 /**

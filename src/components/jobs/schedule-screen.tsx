@@ -202,7 +202,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
                 <li key={`${job.business}:${job.id}`}>
                   <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-rose-700 bg-rose-50 text-rose-950" : "border-black"}`}>
                     <span className="block text-lg font-semibold">{job.emergency ? "Emergency · " : ""}{job.address || job.title}</span>
-                    <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Landlord"}` : ""} · {job.status}{awaitingTime(job) ? " · No time booked yet" : job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
+                    <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Owner direct"}` : ""} · {job.status}{awaitingTime(job) ? " · No time booked yet" : job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
                   </button>
                 </li>
               ))}
