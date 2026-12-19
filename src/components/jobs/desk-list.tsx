@@ -40,6 +40,7 @@ function SortPicker({ sort, choices, onChange }: { sort: DeskSort; choices: { id
 export function DeskList() {
   const [business, setBusiness] = useState<Business>("emoro");
   const [rows, setRows] = useState<DeskRow[] | null>(null);
+  const [customerTitles, setCustomerTitles] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
@@ -76,9 +77,9 @@ export function DeskList() {
     let cancel = false;
     setRows(null);
     setError("");
-    postJobs<{ rows: DeskRow[] }>("/jobs/api/desk", { business })
-      .then((result) => { if (!cancel) setRows(result.rows); })
-      .catch(() => { if (!cancel) { setRows([]); setError("The list could not be loaded."); } });
+    postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business })
+      .then((result) => { if (!cancel) { setRows(result.rows); setCustomerTitles(result.customerTitles ?? {}); } })
+      .catch(() => { if (!cancel) { setRows([]); setCustomerTitles({}); setError("The list could not be loaded."); } });
     return () => { cancel = true; };
   }, [business]);
 
@@ -173,7 +174,7 @@ export function DeskList() {
         {rows && rows.length === 0 ? <p className="px-4 py-6 text-base">No jobs for this business.</p> : null}
         {rows && rows.length > 0 && statusRows.length === 0 ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No jobs match these filters.</p> : null}
-        <PhoneBoard rows={shown} today={today} />
+        <PhoneBoard rows={shown} today={today} customerTitles={customerTitles} />
       </div>
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
@@ -225,6 +226,7 @@ export function DeskList() {
             rows={shown}
             openId={openId}
             today={today}
+            customerTitles={customerTitles}
             onOpen={(jobId) => setOpenId(jobId)}
             onClose={() => setOpenId("")}
             panel={(row) => (
@@ -240,8 +242,9 @@ export function DeskList() {
                   onStatus={(status) => setRows((current) => deskRowsWithStatus(current ?? [], row.jobId, status))}
                   onRefresh={() => {
                     const y = window.scrollY;
-                    void postJobs<{ rows: DeskRow[] }>("/jobs/api/desk", { business }).then((result) => {
+                    void postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business }).then((result) => {
                       setRows(result.rows);
+                      setCustomerTitles(result.customerTitles ?? {});
                       requestAnimationFrame(() => window.scrollTo(0, y));
                     }).catch(() => undefined);
                   }}

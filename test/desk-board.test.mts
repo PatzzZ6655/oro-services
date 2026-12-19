@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { customerEmailTitlesFromPages } from "@/lib/jobs-app/clients";
 import {
   deskAmountInc,
   deskContactPending,
@@ -11,6 +12,8 @@ import {
   deskMoney,
   deskOverdue,
   deskPanelAfter,
+  deskMainChoices,
+  deskMainLabels,
   deskPm,
   deskQuoteFromPage,
   deskRowsForQuick,
@@ -97,7 +100,9 @@ test("amount and PM stay blank unless the page actually has them", () => {
   assert.equal(deskMoney(""), "");
   assert.equal(deskPm(priced), "Harbour Property");
   assert.equal(deskPm(row({ status: "Quoting", pmEmail: "pm@agency.example" })), "pm@agency.example");
-  assert.equal(deskPm(row({ status: "Quoting" })), "");
+  assert.equal(deskPm(row({ status: "Quoting", pmEmail: "JGao@BarryPlant.com.au" }), { "jgao@barryplant.com.au": "Barry Plant - Jane Gao" }), "Barry Plant - Jane Gao");
+  assert.equal(deskPm(row({ status: "Quoting", pmEmail: "pm@agency.example" }), { "other@agency.example": "Other Agency" }), "pm@agency.example");
+  assert.equal(deskPm(row({ status: "Quoting" })), "—");
   const quote = deskQuoteFromPage({
     id: "page",
     properties: {
@@ -163,4 +168,41 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(board.includes("Sample data"), false);
   assert.equal(desk.includes("Sample data"), false);
   assert.equal(deskMelbourneDay(new Date("2026-12-13T00:30:00+11:00")), "2026-12-13");
+});
+
+test("the desktop list uses work, steps, and English status chips", () => {
+  const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  const home = readFileSync(new URL("../src/components/internal/portal-home.tsx", import.meta.url), "utf8");
+  assert.match(board, /deskWorkLabel/);
+  assert.match(board, />Steps</);
+  assert.match(board, /Address stays visible/);
+  assert.equal(board.includes(">Tenant</th>"), false);
+  assert.equal(board.includes(">PM / agency</th>"), false);
+  assert.match(board, /sticky left-0/);
+  assert.match(board, /deskMainLabels/);
+  assert.equal(board.includes("mainStatusLabels"), false);
+  assert.match(board, /catchUpDoLabel/);
+  assert.match(board, /line-clamp-3/);
+  assert.match(desk, /customerTitles/);
+  assert.match(route, /bookSkippedAt/);
+  assert.match(route, /smsSkippedAt/);
+  assert.match(route, /completionEmailed/);
+  assert.match(route, /introAt/);
+  assert.match(route, /loadCustomerEmailTitles/);
+  assert.match(home, /mainStatusLabels/);
+  assert.equal(deskMainLabels.new, "New");
+  assert.equal(deskMainLabels.contacting, "Contacting Tenant");
+  assert.equal(deskMainLabels.quoting, "Quoting");
+  assert.equal(deskMainLabels.in_progress, "In Progress");
+  assert.equal(deskMainLabels.finished, "Finished, to invoice");
+  assert.equal(deskMainLabels.invoicing, "Invoicing");
+  assert.equal(deskMainLabels.complete, "Complete");
+  assert.equal(deskMainLabels.closed, "Closed");
+  assert.deepEqual(deskMainChoices([{ main: "quoting" }, { main: "new" }]).map((choice) => choice.label), ["All", "New", "Quoting"]);
+  assert.deepEqual(customerEmailTitlesFromPages([
+    { properties: { Customer: { title: [{ plain_text: "Barry Plant - Jane Gao" }] }, Email: { email: "JGao@BarryPlant.com.au" } } },
+    { properties: { Customer: { title: [{ plain_text: "Skip blank" }] }, Email: { email: "" } } },
+  ]), { "jgao@barryplant.com.au": "Barry Plant - Jane Gao" });
 });

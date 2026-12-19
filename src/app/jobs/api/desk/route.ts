@@ -3,6 +3,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
+import { loadCustomerEmailTitles } from "@/lib/jobs-app/clients";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 
 export const maxDuration = 60;
@@ -74,14 +75,23 @@ export async function POST(request: Request) {
     completedOn: (job.completedAt ?? "").slice(0, 10),
     editedAt: job.editedAt ?? "",
     introStatus: job.introEmailStatus ?? "",
+    introAt: job.introEmailAt ?? "",
     introSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.introSkippedAt ?? "",
+    smsSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.smsSkippedAt ?? "",
+    bookSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.bookSkippedAt ?? "",
     departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
     photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
+    completionEmailed: job.completionEmailed === true,
   }));
-  const [quotes, invoices] = await Promise.all([recentDocs(business, "quote"), recentDocs(business, "invoice")]);
+  const [quotes, invoices, customerTitles] = await Promise.all([
+    recentDocs(business, "quote"),
+    recentDocs(business, "invoice"),
+    loadCustomerEmailTitles(business),
+  ]);
   return jobsJson({
     ok: true,
     business,
+    customerTitles,
     rows: joinDeskRows(jobs, quotes, invoices).map((row) => ({
       ...row,
       address: row.address || row.title,

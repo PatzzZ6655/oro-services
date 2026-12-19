@@ -215,6 +215,7 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const deskWorkLabel = "工作描述";
 export const catchLeaveTitle = "出发还没记";
 export const catchDepartDoLabel = "补做出发";
 export const catchDepartSkipLabel = "跳过，不发短信";

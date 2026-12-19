@@ -415,18 +415,48 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
   return rows.sort((left, right) => createdMs(right.createdAt, at) - createdMs(left.createdAt, at));
 }
 
-/** Checklist lines for the desktop details panel. A tick is a recorded step. A skip keeps its skip label. */
-export function deskStepLines(facts: JobStepFacts): string[] {
-  const view = jobNextView(facts, jobStepLinks({ jobId: "job", business: "emoro" }));
-  return view.items.flatMap((item) => {
-    if (item.state === "skipped") return [skippedStepLabel(item.id)];
-    if (item.state === "done") {
-      const when = item.when ? ` · ${item.when.slice(0, 16)}` : "";
-      return [`✓ ${item.label}${when}`];
+/** Pat's six desktop steps. First booking text, Quote, and Tax Invoice stay off this list. */
+export const deskPatStepIds = ["intro", "book", "depart", "photos", "leave", "completion"] as const;
+
+export type DeskPatStepId = (typeof deskPatStepIds)[number];
+
+export type DeskStepItem = {
+  id: DeskPatStepId;
+  label: string;
+  text: string;
+  skipped: boolean;
+  href: string;
+};
+
+function deskPatStep(id: string): id is DeskPatStepId {
+  return (deskPatStepIds as readonly string[]).includes(id);
+}
+
+function deskCatchUpHref(id: DeskPatStepId, links: JobStepLinks): string {
+  if (id === "intro") return links.intro;
+  if (id === "book") return links.book || links.notion;
+  if (id === "depart") return links.depart;
+  return links.leave;
+}
+
+/** Desktop Steps column and drawer. Dates stay on the facts; the UI does not show them. */
+export function deskStepItems(facts: JobStepFacts, links: JobStepLinks = jobStepLinks({ jobId: "job", business: "emoro" })): DeskStepItem[] {
+  const view = jobNextView(facts, links);
+  return view.items.flatMap((item): DeskStepItem[] => {
+    if (!deskPatStep(item.id)) return [];
+    if (item.state === "skipped") {
+      return [{ id: item.id, label: item.label, text: skippedStepLabel(item.id), skipped: true, href: item.href || deskCatchUpHref(item.id, links) }];
     }
-    if (item.id === "keys" || item.id === "neighbour") return [];
-    return [item.label];
+    if (item.state === "done") {
+      return [{ id: item.id, label: item.label, text: `✓ ${item.label}`, skipped: false, href: "" }];
+    }
+    return [{ id: item.id, label: item.label, text: item.label, skipped: false, href: "" }];
   });
+}
+
+/** Checklist lines for the desktop details panel. A tick is a recorded step. A skip keeps its skip label. Dates stay hidden. */
+export function deskStepLines(facts: JobStepFacts): string[] {
+  return deskStepItems(facts).map((item) => item.text);
 }
 
 export function notionJobHref(jobId: string): string {
