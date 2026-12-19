@@ -131,7 +131,7 @@ export function variationMoveProperties(kind: "variation1" | "variation2"): { qu
   };
 }
 
-export type VariationResult = { ok: boolean; changed: boolean; status: string; message: string; http: number };
+export type VariationResult = { ok: boolean; changed: boolean; status: string; message: string; http: number; docId?: string };
 
 const notionVersion = "2025-09-03";
 
@@ -348,6 +348,7 @@ export async function runVariation(input: {
   jobId: string;
   pageId: string;
   allowRealFile?: boolean;
+  force?: boolean;
   fetchImpl: typeof fetch;
   driveToken: string | null;
   notionToken: string;
@@ -375,9 +376,9 @@ export async function runVariation(input: {
 
   if (input.action === "copy1" || input.action === "copy2" || input.action === "fence") {
     const already = docIdToUse("", kind === "fence" ? facts.googleDoc : kind === "variation1" ? facts.doc1 : facts.doc2);
-    if (already) {
+    if (already && !(input.force === true && kind === "fence")) {
       await rememberDoc(input.jobId, already);
-      return { ok: true, changed: false, status: "", message: "The document is already on the quote. A new copy was not made.", http: 200 };
+      return { ok: true, changed: false, status: "", message: "The document is already on the quote. A new copy was not made.", http: 200, docId: already };
     }
     const templateId = kind === "fence" ? variationTemplate.emoro.fence : variationTemplate[input.business][kind];
     const name = variationFileName({ business: input.business, kind, quoteId: facts.quoteId, address: facts.address, issueDate: facts.issueDate });

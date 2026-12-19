@@ -256,11 +256,12 @@ export async function POST(request: Request) {
       business,
       jobId,
       pageId,
+      force: input.force === true,
       fetchImpl: fetch,
       driveToken,
       notionToken: process.env.NOTION_TOKEN?.trim() ?? "",
     });
-    return jobsJson({ ok: result.ok, mode: "quoteVariation", changed: result.changed, status: result.status, message: result.message, sent: false }, result.http);
+    return jobsJson({ ok: result.ok, mode: "quoteVariation", changed: result.changed, status: result.status, message: result.message, docId: result.docId ?? "", sent: false }, result.http);
   }
 
   if (input.mode === "quotePmSearch" || input.mode === "quoteApproval") {
@@ -511,6 +512,10 @@ export async function POST(request: Request) {
               quoteId: page.quoteId,
               docId: page.docId,
               docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
+              doc1: page.doc1 ?? "",
+              doc2: page.doc2 ?? "",
+              doc1Url: page.doc1 ? `https://docs.google.com/document/d/${page.doc1}` : "",
+              doc2Url: page.doc2 ? `https://docs.google.com/document/d/${page.doc2}` : "",
               pdfUrl: link?.pdfUrl ?? "",
               status: link?.status || page.status || "Draft",
               source: "formal",
@@ -526,6 +531,7 @@ export async function POST(request: Request) {
         driveConnected: await driveIsConnected().catch(() => false),
         decision: quoteDecisionEnabled() && (isJobsTodayTest({ title, address, phones }) || realSwitchOn(process.env, "quoteDecision")),
         variation: variationEnabled() && (isJobsTodayTest({ title, address, phones }) || realSwitchOn(process.env, "variation")),
+        createEnabled: quoteCreateEnabled(),
         flourish: flourishOpen({ testJob: isDepartStyleTestJob({ title, address, phones }), business }),
         variationFile: variationFileOpen(process.env, isDepartStyleTestJob({ title, address, phones })),
         aftercareRun: business === "emoro" && aftercareRunOpen(process.env, isDepartStyleTestJob({ title, address, phones })),

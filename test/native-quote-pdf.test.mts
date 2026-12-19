@@ -52,12 +52,13 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
   const screen = readFileSync(new URL("../src/components/jobs/job-record-screen.tsx", import.meta.url), "utf8");
   assert.equal(screen.includes('mode: "quoteRefresh"'), false);
   assert.equal(screen.includes('mode: "invoiceRefresh"'), false);
-  assert.equal(screen.includes(">Variation<"), false);
+  assert.equal(screen.includes(">Variation<"), true);
   assert.equal(screen.includes("Mark as paid"), false);
   assert.equal(screen.includes('mode: "quoteMarkSent"'), true);
   assert.equal(screen.includes("keyEmail"), true);
   assert.equal(screen.includes(">Tax Invoice<"), true);
-  assert.equal(screen.includes("Prepare email"), true);
+  assert.equal(screen.includes("Prepare email"), false);
+  assert.equal(screen.includes("Edit doc"), true);
   assert.equal(screen.includes("Import quote from email"), false);
   assert.equal(screen.includes("Prepare reminder"), false);
   const wizard = readFileSync(new URL("../src/components/jobs/invoice-wizard.tsx", import.meta.url), "utf8");
@@ -66,7 +67,8 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   assert.equal(desk.includes(">Variation<"), true);
   assert.equal(desk.includes("Mark as paid"), true);
-  assert.equal(desk.includes("Write quote"), true);
+  assert.equal(desk.includes("Create formal quote"), true);
+  assert.equal(desk.includes("Create Tax Invoice"), true);
   assert.equal(desk.includes("keyEmail"), true);
   assert.equal(desk.includes("min-[1100px]:hidden"), true);
   assert.equal(desk.includes("Import quote from email"), true);

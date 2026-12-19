@@ -574,7 +574,7 @@ export async function readJobQuoteContext(business: Business, jobId: string, fet
   };
 }
 
-export type StoredQuote = { pageId: string; quoteId: string; docId: string; issueDate: string; status: string; quotedEx?: string };
+export type StoredQuote = { pageId: string; quoteId: string; docId: string; doc1?: string; doc2?: string; issueDate: string; status: string; quotedEx?: string };
 
 export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exists"; page: StoredQuote } | { action: "reuse"; page: StoredQuote } | { action: "create" } {
   const withDoc = pages.find((page) => page.docId);
@@ -699,6 +699,8 @@ function quoteFromRow(row: { id?: string; properties?: Record<string, unknown> }
     pageId: row.id,
     quoteId: plain(properties["Quote ID"]),
     docId: plain(properties["Google Doc ID"]),
+    doc1: plain(properties["Doc ID (Variation 1)"]),
+    doc2: plain(properties["Doc ID (Variation 2)"]),
     issueDate: dateStart(properties["Issue Date"]),
     status: selectName(properties.Status),
     quotedEx: numberText(properties["Quoted Amount"]),
