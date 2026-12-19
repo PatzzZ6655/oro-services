@@ -1,0 +1,242 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { ActionHint } from "@/components/jobs/action-hint";
+import { DeskNav } from "@/components/jobs/desk-nav";
+import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
+import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
+import { deskMoney, deskShortDate } from "@/lib/jobs-app/desk-list";
+import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
+
+export function DocList({ kind }: { kind: DocListKind }) {
+  const [business, setBusiness] = useState<DocListBusiness>("emoro");
+  const [rows, setRows] = useState<DocListRow[] | null>(null);
+  const [chip, setChip] = useState("all");
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const title = kind === "quote" ? "Quotes" : "Tax Invoices";
+
+  function load() {
+    setError("");
+    return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business })
+      .then((result) => setRows(result.rows))
+      .catch(() => { setRows([]); setError("The list could not be loaded."); });
+  }
+
+  useEffect(() => {
+    let cancel = false;
+    setRows(null);
+    setChip("all");
+    postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business })
+      .then((result) => { if (!cancel) setRows(result.rows); })
+      .catch(() => { if (!cancel) { setRows([]); setError("The list could not be loaded."); } });
+    return () => { cancel = true; };
+  }, [kind, business]);
+
+  const chips = docListChips(rows ?? []);
+  const shown = useMemo(() => {
+    const filtered = (rows ?? []).filter((row) => (chip === "all" || row.chip === chip) && docListMatchesSearch(row, query));
+    return docRowsNewestFirst(filtered);
+  }, [rows, chip, query]);
+
+  return (
+    <div className="min-h-dvh bg-white text-black">
+      <div className="flex min-h-dvh flex-col min-[1100px]:hidden px-4 py-6">
+        <Link href="/jobs/list" className="text-sm font-semibold underline">Jobs</Link>
+        <h1 className="mt-2 text-xl font-semibold">{title}</h1>
+        <p className="mt-3 text-base">Open this page on a desktop screen.</p>
+        <Link href="/jobs/list" className="mt-3 text-base font-semibold underline">Open the job list</Link>
+      </div>
+      <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
+        <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
+          <div>
+            <DeskNav current={kind === "quote" ? "quotes" : "invoices"} />
+            <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
+          </div>
+          <div className="flex gap-2" role="group" aria-label="Business">
+            {(["emoro", "emporo", "all"] as const).map((company) => (
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+                {company === "all" ? "All" : company === "emoro" ? "Emoro" : "Emporo"}
+              </button>
+            ))}
+          </div>
+        </header>
+        <div className="flex flex-col gap-3 border-b border-black px-6 py-3">
+          <label className="flex max-w-md flex-col gap-1 text-sm">
+            Search
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Number, address, or amount" className="h-11 rounded-xl border border-slate-300 px-3 text-sm" />
+          </label>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
+            {chips.map((choice) => (
+              <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+                {choice.label}
+                <span className="tabular-nums">{choice.count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
+        {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
+        {rows === null ? <p className="px-6 py-6 text-base">Loading</p> : null}
+        {rows && rows.length === 0 ? <p className="px-6 py-6 text-base">No {kind === "quote" ? "quotes" : "tax invoices"} for this company.</p> : null}
+        {rows && rows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No rows match this search.</p> : null}
+        {shown.length > 0 ? (
+          <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+            <table className="min-w-max border-separate border-spacing-0 text-left">
+              <thead>
+                <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2">Number</th>
+                  <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2">Address</th>
+                  <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
+                  <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
+                  <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2">Due</th>
+                  <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2">Links</th>
+                  {kind === "invoice" ? <th className="sticky top-0 border-b border-slate-200 bg-slate-50 px-3 py-2">Actions</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((row) => (
+                  <DocListTableRow key={`${row.business}:${row.id}`} row={row} onNote={setNote} onError={setError} onRefresh={() => void load()} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function DocListTableRow({ row, onNote, onError, onRefresh }: { row: DocListRow; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [payOn, setPayOn] = useState("");
+  const [payComplete, setPayComplete] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
+  const jobHref = `/jobs/list?job=${encodeURIComponent(row.jobId)}`;
+  const testJob = isDepartStyleTestJob({ title: row.title, address: row.address });
+
+  function run(id: string, work: () => Promise<string>) {
+    setBusy(id);
+    setFeedback("");
+    onError("");
+    void work().then((message) => {
+      setFeedback(message);
+      onNote(message);
+      setConfirm("");
+      onRefresh();
+    }).catch((reason: unknown) => {
+      const message = reason instanceof JobsClientError ? reason.message : "That action did not finish.";
+      setFeedback(message);
+      onError(message);
+    }).finally(() => setBusy(""));
+  }
+
+  return (
+    <tr className="align-top">
+      <td className="border-b border-slate-200 px-3 py-3 text-sm font-semibold">
+        <Link href={jobHref} className="underline">{row.number || "—"}</Link>
+        {row.business === "emporo" ? <span className="mt-1 block text-xs font-medium text-slate-500">Emporo</span> : <span className="mt-1 block text-xs font-medium text-slate-500">Emoro</span>}
+      </td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">
+        <Link href={jobHref} className="underline">{row.address || "—"}</Link>
+      </td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.chip}{row.status && row.status !== row.chip ? <span className="mt-1 block text-xs text-slate-500">{row.status}</span> : null}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-right text-sm font-semibold tabular-nums">{deskMoney(row.amountInc) || "—"}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">{deskShortDate(row.dueOn) || "—"}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">
+        <div className="flex flex-col gap-1">
+          <Link href={jobHref} className="font-semibold underline">Job</Link>
+          {row.docId ? <a href={`https://docs.google.com/document/d/${row.docId}`} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Edit doc</a> : null}
+          {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : null}
+          {row.notionUrl ? <a href={row.notionUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Notion</a> : null}
+        </div>
+      </td>
+      {row.kind === "invoice" ? (
+        <td className="border-b border-slate-200 px-3 py-3 text-sm">
+          <div className="flex flex-col gap-2">
+            {!row.sent && !row.paidAt ? (
+              <div>
+                <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "outside" ? "" : "outside")}>Mark as sent (sent outside system)</button>
+                <ActionHint id="invoiceOutside" />
+                {confirm === "outside" ? (
+                  <div className="mt-1 flex flex-col gap-1">
+                    <p>{deskConfirmAsk("Mark as sent (sent outside system)")}</p>
+                    <p className="text-xs text-neutral-500">{actionHint("invoiceOutside")}</p>
+                    <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("outside", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceMarkOutside", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, type: row.invoiceType, pdfUrl: row.pdfUrl, confirm: true }).then((result) => result.message))}>{busy === "outside" ? deskBusyLabel : deskConfirmYes}</button>
+                    <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {row.sent && row.pdfUrl && !row.paidAt ? (
+              <div>
+                <button type="button" className="font-semibold underline" onClick={() => { setConfirm(confirm === "paid" ? "" : "paid"); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); setPayComplete(false); }}>Mark as paid</button>
+                <ActionHint id="invoicePaid" />
+                {confirm === "paid" ? (
+                  <div className="mt-1 flex flex-col gap-1">
+                    <p>{deskConfirmAsk("Mark as paid")}</p>
+                    <label className="flex flex-col gap-1">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 max-w-xs rounded-xl border border-black px-3" /></label>
+                    {invoiceCompleteTick(row.invoiceType) ? <label className="flex items-center gap-2"><input type="checkbox" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
+                    {invoicePaidJobStatus(row.invoiceType, false) ? <p>The platform job will be set to {invoicePaidJobStatus(row.invoiceType, false)}.</p> : null}
+                    <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("paid", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => result.message))}>{busy === "paid" ? deskBusyLabel : deskConfirmYes}</button>
+                    <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {row.paidAt ? (
+              <div>
+                <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
+                <ActionHint id="invoiceUndoPaid" />
+                {confirm === "undo" ? (
+                  <div className="mt-1 flex flex-col gap-1">
+                    <p>{deskConfirmAsk("Undo paid")}</p>
+                    <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("undo", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceUndoPaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, confirm: true }).then((result) => result.message))}>{busy === "undo" ? deskBusyLabel : deskConfirmYes}</button>
+                    <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {row.pdfUrl ? (
+              <div>
+                <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "email" ? "" : "email")}>Prepare email</button>
+                <ActionHint id="deskEmail" />
+                {confirm === "email" ? (
+                  <div className="mt-1 flex flex-col gap-1">
+                    <p>{deskConfirmAsk("Prepare email")}</p>
+                    <button type="button" className="w-fit underline" onClick={() => { setEmailOpen(true); setConfirm(""); }}>{deskConfirmYes}</button>
+                    <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {feedback ? <p>{feedback}</p> : null}
+          </div>
+          {emailOpen ? (
+            <InvoiceEmailReview
+              business={row.business}
+              jobId={row.jobId}
+              title={row.title}
+              address={row.address}
+              testJob={testJob}
+              invoiceNumber={row.number}
+              pdfUrl={row.pdfUrl}
+              greetingName={row.title || row.address}
+              invoiceType={row.invoiceType || "general"}
+              alreadySent={row.sent}
+              onBack={() => setEmailOpen(false)}
+              onSent={() => { setEmailOpen(false); onRefresh(); }}
+            />
+          ) : null}
+        </td>
+      ) : null}
+    </tr>
+  );
+}

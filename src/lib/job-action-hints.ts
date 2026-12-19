@@ -125,6 +125,7 @@ export const actionHints = {
   deskQuote: "确认后另存正式报价文档。本系统不发报价邮件。",
   deskUpdate: "确认后按文档重做 PDF。不发邮件。",
   deskEmail: "打开邮件稿。确认前不会发出。",
+  invoiceOutside: "只记为已发。不发邮件。",
   fenceAgain: "确认后另存一份围栏模板。旧文档留在云盘。",
   quoteNeedText: "还差：Description（报价内容）",
   quoteNeedAmount: "还差：Amount ex GST（只填数字，如 300.00）",

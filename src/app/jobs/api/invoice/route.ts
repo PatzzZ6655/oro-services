@@ -17,7 +17,8 @@ import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceLive, invoiceModuleOpen } from "@/lib/platform/test-job";
 import { loadJobPhotoGallery } from "@/lib/jobs-app/visit-photos";
-import { claimInvoiceReminder, claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, keepRealInvoiceNumber, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, recordInvoiceReminder, refreshInvoiceRecord, releaseInvoiceReminder, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
+import { claimInvoiceReminder, claimRealInvoiceNumber, clearInvoicePaid, invoiceFiguresFromText, invoiceSendState, invoiceUpdateAllowed, keepRealInvoiceNumber, lastPaidDetail, listJobInvoices, listStoredInvoiceTypes, loadInvoicePayment, markInvoiceSent, markInvoiceSentOutside, recordInvoiceReminder, refreshInvoiceRecord, releaseInvoiceReminder, saveInvoicePaid, setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
+import { invoiceOutsideSendPlan } from "@/lib/jobs-app/doc-list";
 import { buildInvoiceEmail, invoiceBodyHtml, invoiceMailDate, invoiceMailDefaults, invoiceShowsCompleteToggle, type InvoiceMailTicks, type InvoiceMailVariant } from "@/lib/platform/billing/invoice-mail";
 import { deliverInvoiceEmail, invoicePdfFileId, invoicePdfName, isInvoiceMailVariant } from "@/lib/platform/billing/invoice-send";
 import { emailBodyHtml } from "@/lib/email-signature";
@@ -163,7 +164,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend" || mode === "invoiceMarkOutside") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -191,6 +192,43 @@ export async function POST(request: Request) {
         return invoiceTypeChoice(type, found ? { id: file.id as string, name } : null);
       }));
       return jobsJson({ ok: true, mode: "invoiceTemplates", types });
+    }
+    if (mode === "invoiceMarkOutside") {
+      if (input.confirm !== true) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Confirm the change. Nothing was marked sent." }, 400);
+      const number = typeof input.number === "string" ? input.number.trim() : "";
+      if (!number) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Choose an invoice. Nothing was marked sent." }, 400);
+      const opened = await openBillingQuery();
+      const payment = opened ? await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null) : null;
+      const pages = await listNotionInvoicesForJob({ business, jobId, type: "", token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => []);
+      const page = pages.find((item) => item.number === number);
+      const desk = page ? notionInvoiceDeskState(page.status, page.paidDate ?? "") : null;
+      const invoiceType = payment?.invoiceType || page?.invoiceType || (typeof input.type === "string" ? input.type : "") || "general";
+      const plan = invoiceOutsideSendPlan({
+        status: page?.status ?? "",
+        paidAt: payment?.paidAt || desk?.paidAt || "",
+        sent: payment?.sent === true || desk?.sent === true,
+        invoiceType,
+      });
+      if (!plan.ok) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: plan.message }, 400);
+      if (payment && opened) await markInvoiceSentOutside({ query: opened.query, id: payment.id, number }).catch(() => undefined);
+      const outsideNoted = await writeNotionInvoiceSent({
+        business,
+        jobId,
+        type: invoiceType,
+        number,
+        issueDate: payment?.issueDate || melbourneIssueDate(new Date()),
+        token: process.env.NOTION_TOKEN?.trim() ?? "",
+        fetchImpl: fetch,
+        files: { pdfUrl: typeof input.pdfUrl === "string" ? input.pdfUrl : "", pdfId: payment?.pdfId || page?.pdfId || "", docId: page?.docId || "" },
+      }).catch(() => ({ ok: false, pageId: "", created: false, message: "The invoice page was not updated." }));
+      const previous = opened ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: plan.jobStatus, protectComplete: true }).catch(() => null) : null;
+      const jobWritten = !(previous && invoiceStatusWriteAllowed(previous, plan.jobStatus) && previous !== plan.jobStatus) || await patchJob(jobId, { Status: { select: { name: plan.jobStatus } } }).catch(() => false);
+      const notes = [
+        "Marked as sent outside the system. No email was sent.",
+        outsideNoted.ok ? `Notion status is ${plan.notionStatus}.` : outsideNoted.message,
+        jobWritten ? `The job is ${plan.jobStatus}.` : previous === plan.jobStatus ? `The job is already ${plan.jobStatus}.` : "The job status was not updated.",
+      ];
+      return jobsJson({ ok: true, mode, sent: true, emailed: false, outside: true, notion: outsideNoted.ok, status: plan.notionStatus, message: notes.join(" ") });
     }
     if (mode === "invoicePaid" || mode === "invoiceUndoPaid") {
       const testJob = isDepartStyleTestJob(job);
