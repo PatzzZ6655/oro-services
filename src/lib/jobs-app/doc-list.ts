@@ -17,6 +17,8 @@ export type DocListRow = {
   status: string;
   chip: string;
   amountInc: string;
+  amountEx?: string;
+  amountNote?: string;
   dueOn: string;
   createdAt: string;
   docId: string;

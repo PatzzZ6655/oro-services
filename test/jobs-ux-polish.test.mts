@@ -46,7 +46,7 @@ test("phone lists use cards, quotes wait to show a count, and library prices are
   assert.match(home, />Photos</);
   assert.match(home, />Leave</);
   assert.equal(home.includes("sms:"), false);
-  assert.match(library, /历史价格参考/);
+  assert.match(library, /Price reference/);
   assert.match(library, /mode: "prices"/);
   assert.match(library, /Add snippet/);
   assert.match(calendar, /Hours −/);

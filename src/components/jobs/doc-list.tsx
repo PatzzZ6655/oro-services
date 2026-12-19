@@ -7,7 +7,7 @@ import { DeskNav } from "@/components/jobs/desk-nav";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { deskShortDate } from "@/lib/jobs-app/desk-list";
-import { amountShown } from "@/lib/jobs-app/notion-money";
+import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -85,7 +85,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
               <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="text-base font-semibold underline">{row.number || "—"}</Link>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
               <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>
-              <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc)}</p>
+              <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</p>
               {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
               {(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1 ? <p className="mt-1 text-xs font-semibold text-amber-800">Same number on another row</p> : null}
               <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
@@ -124,6 +124,11 @@ export function DocList({ kind }: { kind: DocListKind }) {
             ))}
           </div>
         </div>
+        {kind === "invoice" && rows && rows.length > 0 ? (
+          <p className="px-6 py-3 text-sm">
+            Unpaid {invoiceMoneySummary(rows).unpaid}. Overdue {invoiceMoneySummary(rows).overdue}. {invoiceMoneySummary(rows).missing} left out because the amount is missing.
+          </p>
+        ) : null}
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
         {rows === null ? <p className="px-6 py-6 text-base">Loading quotes and invoices</p> : null}
@@ -193,14 +198,19 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
         <Link href={jobHref} className="underline">{row.address || "—"}</Link>
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</td>
-      <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc)}</td>
+      <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <div className="flex flex-col gap-1">
           <Link href={jobHref} className="font-semibold underline">Job</Link>
-          {row.docId ? <a href={`https://docs.google.com/document/d/${row.docId}`} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Edit doc</a> : null}
           {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : <span className="text-slate-500">No PDF</span>}
-          {row.notionUrl ? <a href={row.notionUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Notion</a> : null}
+          {row.docId || row.notionUrl ? (
+            <details>
+              <summary className="cursor-pointer font-semibold">More</summary>
+              {row.docId ? <a href={`https://docs.google.com/document/d/${row.docId}`} target="_blank" rel="noopener noreferrer" className="mt-1 block font-semibold underline">Edit doc</a> : null}
+              {row.notionUrl ? <a href={row.notionUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block font-semibold underline">Notion</a> : null}
+            </details>
+          ) : null}
         </div>
       </td>
       {row.kind === "invoice" ? (
@@ -236,8 +246,9 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
               </div>
             ) : null}
             {row.paidAt ? (
-              <div>
-                <button type="button" className="w-fit rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-950" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
+              <details>
+                <summary className="cursor-pointer font-semibold">More</summary>
+                <button type="button" className="mt-1 w-fit rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-950" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
                 {confirm === "undo" ? (
                   <div className="mt-1 flex flex-col gap-1">
                     <p>{deskConfirmAsk("Undo paid")}</p>
@@ -246,7 +257,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
                     <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
                   </div>
                 ) : null}
-              </div>
+              </details>
             ) : null}
             {row.pdfUrl ? (
               <div>

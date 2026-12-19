@@ -47,14 +47,16 @@ export function Screen({
   back,
   action,
   children,
+  wide = false,
 }: {
   title: string;
   back?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
+  wide?: boolean;
 }) {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] min-[1100px]:max-w-5xl">
+    <main className={`mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] ${wide ? "min-[1100px]:max-w-6xl" : "min-[1100px]:max-w-5xl"}`}>
       <header className="grid grid-cols-[4.5rem_1fr_4.5rem] items-center">
         <div className="flex items-center">{back}</div>
         <h1 className="truncate text-center text-xl font-semibold">{title}</h1>

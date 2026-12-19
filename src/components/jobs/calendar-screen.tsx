@@ -501,8 +501,8 @@ export function CalendarScreen() {
   const off = note === "Calendar view is off.";
 
   return (
-    <Screen title="Calendar" back={<Link href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</Link>}>
-      <div className="hidden min-[1100px]:block"><DeskNav current="jobs" /></div>
+    <Screen wide title="Calendar" back={<Link href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</Link>}>
+      <div className="hidden min-[1100px]:block"><DeskNav current="calendar" /></div>
       <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {views.map((item) => (
           <button key={item.id} type="button" onClick={() => setView(item.id)} className={`min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold ${view === item.id ? "bg-black text-white" : "border border-slate-300 bg-white"}`}>{item.label}</button>
@@ -516,20 +516,20 @@ export function CalendarScreen() {
         </div>
         <button type="button" className="min-h-11 min-w-11 text-2xl" onClick={() => move(1)} aria-label="Later">›</button>
       </div>
-      <div className="flex items-start gap-3">
-        {timed ? (
-          <>
-            <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom - 12)} aria-label="Fewer hours">Hours −</button>
-            <p className="mt-3 text-sm text-slate-600">{zoom >= 240 ? "Minutes" : zoom <= 16 ? "Whole day" : "Hours"}</p>
-            <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom + 12)} aria-label="More hours">Hours +</button>
-          </>
-        ) : null}
-        <div className="flex flex-col">
+      <details className="text-sm">
+        <summary className="min-h-11 cursor-pointer font-semibold">Calendar tools</summary>
+        <div className="mt-2 flex items-start gap-3">
+          {timed ? (
+            <>
+              <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom - 12)} aria-label="Fewer hours">Hours −</button>
+              <p className="mt-3 text-sm text-slate-600">{zoom >= 240 ? "Minutes" : zoom <= 16 ? "Whole day" : "Hours"}</p>
+              <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom + 12)} aria-label="More hours">Hours +</button>
+            </>
+          ) : null}
           <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "…" : "Reload"}</button>
-          <ActionHint id="calendarRefresh" />
         </div>
-      </div>
-      {off ? null : <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarHold")}</p>}
+        {off ? null : <p className="mt-2 text-xs leading-snug text-neutral-500">{actionHint("calendarHold")}</p>}
+      </details>
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
       {off || tray.length === 0 ? null : (
         <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Unscheduled jobs">

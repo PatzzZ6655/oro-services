@@ -10,6 +10,7 @@ import { formatWorkList } from "@/lib/jobs-app/tenant-text";
 import { deskStepItems, jobStepLinks, type DeskStepItem } from "@/lib/jobs-app/next-step";
 import {
   deskAmountInc,
+  readableJobHeading,
   deskContactPending,
   deskKeyPickup,
   deskMainBar,
@@ -164,7 +165,7 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
       <td style={{ width: stepsWidth, minWidth: stepsWidth }} className={cell}>
         <StepsBlock steps={deskRowSteps(row)} />
       </td>
-      <td className={`${cell} text-right text-sm font-semibold tabular-nums text-slate-900`}>{deskMoney(deskAmountInc(row)) || "—"}</td>
+      <td className={`${cell} text-right text-sm font-semibold tabular-nums text-slate-900`}>{deskMoney(deskAmountInc(row)) || row.quote?.amountNote || "—"}</td>
       <td className={cell}><Flags row={row} today={today} /></td>
       <td className={cell}>
         <button type="button" className="font-semibold underline" onClick={(event) => { event.stopPropagation(); onOpen(); }}>Details</button>
@@ -197,8 +198,8 @@ function DeskPanelHead({
             {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
             <StatusBlock status={row.status} main={row.main} />
           </div>
-          <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{row.title || row.address}</h2>
-          <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title}</p>
+          <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{readableJobHeading(row.address, row.description ?? "", row.title)}</h2>
+          <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title.replace(/_/g, " ")}</p>
           <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex text-sm font-semibold underline">Open in Maps</a>
         </div>
         <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
@@ -290,7 +291,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
         {row.quote ? (
           <>
             <Field label="Quote" value={row.quote.number || "Quote"} />
-            <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || "—"} />
+            <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || row.quote.amountNote || "Amount missing"} />
           </>
         ) : <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>}
       </Section>

@@ -1,16 +1,19 @@
 import Link from "next/link";
 
 const links = [
-  { href: "/jobs/list", label: "Jobs" },
-  { href: "/jobs/quotes", label: "Quotes" },
-  { href: "/jobs/invoices", label: "Tax Invoices" },
+  { href: "/jobs/list", label: "Jobs", id: "jobs" },
+  { href: "/jobs/quotes", label: "Quotes", id: "quotes" },
+  { href: "/jobs/invoices", label: "Tax Invoices", id: "invoices" },
+  { href: "/jobs/calendar", label: "Calendar", id: "calendar" },
+  { href: "/jobs/contacts", label: "Contact preview", id: "contacts" },
+  { href: "/jobs/library", label: "Notes library", id: "library" },
 ] as const;
 
-export function DeskNav({ current }: { current: "jobs" | "quotes" | "invoices" }) {
+export function DeskNav({ current }: { current: "jobs" | "quotes" | "invoices" | "calendar" | "contacts" | "library" }) {
   return (
     <nav className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Desktop lists">
       {links.map((link, index) => {
-        const on = (current === "jobs" && link.href === "/jobs/list") || (current === "quotes" && link.href === "/jobs/quotes") || (current === "invoices" && link.href === "/jobs/invoices");
+        const on = current === link.id;
         return (
           <span key={link.href} className="inline-flex items-center gap-3">
             {index > 0 ? <span aria-hidden="true" className="text-slate-300">·</span> : null}
@@ -20,10 +23,6 @@ export function DeskNav({ current }: { current: "jobs" | "quotes" | "invoices" }
           </span>
         );
       })}
-      <span aria-hidden="true" className="text-slate-300">·</span>
-      <Link href="/jobs/contacts" className="text-sm font-semibold text-slate-600 underline">Contact preview</Link>
-      <span aria-hidden="true" className="text-slate-300">·</span>
-      <Link href="/jobs/library" className="text-sm font-semibold text-slate-600 underline">Notes library</Link>
     </nav>
   );
 }

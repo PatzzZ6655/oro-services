@@ -17,6 +17,8 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { DeskNav } from "@/components/jobs/desk-nav";
+import { invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
+import type { DocListRow } from "@/lib/jobs-app/doc-list";
 import { clearVisit, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
 
 export function HomeScreen() {
@@ -24,6 +26,7 @@ export function HomeScreen() {
   const [gone, setGone] = useState(false);
   const [query, setQuery] = useState("");
   const [jobs, setJobs] = useState<TodoJob[] | null>(null);
+  const [money, setMoney] = useState<ReturnType<typeof invoiceMoneySummary> | null>(null);
   const visit = ready && !gone ? loadVisit() : null;
   const matches = filterJobSearch((jobs ?? []).map((job) => ({ ...job, title: job.title ?? "" })), query);
   const waiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
@@ -38,6 +41,9 @@ export function HomeScreen() {
     postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {})
       .then((data) => { if (!cancel) setJobs(data.jobs.map(asTodo)); })
       .catch(() => { if (!cancel) setJobs([]); });
+    postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all" })
+      .then((data) => { if (!cancel) setMoney(invoiceMoneySummary(data.rows)); })
+      .catch(() => { if (!cancel) setMoney(null); });
     return () => { cancel = true; };
   }, []);
 
@@ -49,6 +55,7 @@ export function HomeScreen() {
 
   return (
     <Screen
+      wide
       title="Jobs"
       action={
         <form action="/jobs/api/logout" method="post">
@@ -79,8 +86,16 @@ export function HomeScreen() {
           </div>
         </section>
       ) : null}
+      {money ? (
+        <section className="rounded-2xl border border-black px-4 py-3 text-sm">
+          <p className="font-semibold">Money owed</p>
+          <p className="mt-1">Unpaid {money.unpaid}</p>
+          <p>Overdue {money.overdue}</p>
+          <p className="text-slate-600">{money.missing} invoice{money.missing === 1 ? "" : "s"} left out because the amount is missing.</p>
+        </section>
+      ) : null}
       <section className="flex flex-col gap-2">
-        <h2 className="text-lg font-semibold">To do 待处理</h2>
+        <h2 className="text-lg font-semibold">To do</h2>
         {jobs === null ? <p className="text-base">Loading</p> : null}
         {jobs && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
         <ul className="flex flex-col gap-2">
@@ -96,15 +111,16 @@ export function HomeScreen() {
                 <span className="mt-1 block text-sm">{item.stage}</span>
                 <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
               </Link>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {phone ? <a href={`tel:${phone}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
-                <a href={mapsHref(item.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-2 border-t border-slate-200 pt-2">
-                <Link href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full bg-black px-3 text-sm font-semibold text-white">Depart</Link>
-                <Link href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</Link>
-                <Link href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</Link>
-              </div>
+              <details className="mt-3">
+                <summary className="min-h-11 cursor-pointer text-sm font-semibold">More actions</summary>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {phone ? <a href={`tel:${phone}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
+                  <a href={mapsHref(item.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a>
+                  <Link href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</Link>
+                  <Link href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</Link>
+                  <Link href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</Link>
+                </div>
+              </details>
             </li>
             );
           })}

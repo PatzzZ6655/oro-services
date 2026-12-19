@@ -132,14 +132,14 @@ export function LibraryDesk() {
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
-            <DeskNav current="jobs" />
+            <DeskNav current="library" />
             <h1 className="mt-1 text-2xl font-semibold">Notes library</h1>
           </div>
           <button type="button" className="min-h-11 rounded-full border border-black px-4 text-sm font-semibold" onClick={() => { setForm(emptyForm); setFormOpen(true); }}>Add snippet</button>
         </header>
         <div className="flex gap-2 border-b border-black px-6 py-3">
           <button type="button" aria-pressed={tab === "notes"} onClick={() => setTab("notes")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "notes" ? "border-black bg-black text-white" : "border-slate-300"}`}>Notes {rows ? rows.length : ""}</button>
-          <button type="button" aria-pressed={tab === "prices"} onClick={() => setTab("prices")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "prices" ? "border-black bg-black text-white" : "border-slate-300"}`}>历史价格参考 {prices ? prices.length : ""}</button>
+          <button type="button" aria-pressed={tab === "prices"} onClick={() => setTab("prices")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "prices" ? "border-black bg-black text-white" : "border-slate-300"}`}>Price reference {prices ? prices.length : ""}</button>
         </div>
         {tab === "prices" ? (
           <section className="px-6 py-4">

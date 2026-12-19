@@ -183,12 +183,24 @@ export function contactsSaveProgress(done: number, total: number): string {
   return `正在保存 ${done}/${total}`;
 }
 
+export function contactsPreviewText(row: { outcome: string; duplicate?: string; duplicateWhere?: string }): string {
+  if (row.outcome === "would-create") return "Ready to save";
+  if (row.outcome === "already-saved") return "Already saved";
+  if (row.outcome === "no-phone") return row.duplicate === "email" ? "No mobile, email already saved" : "No mobile";
+  if (row.outcome === "duplicate") {
+    const match = row.duplicate === "both" ? "same phone and email" : row.duplicate === "phone" ? "same phone" : row.duplicate === "email" ? "same email" : "already listed";
+    const where = row.duplicateWhere === "both" ? "Google and Notion" : row.duplicateWhere === "google" ? "Google" : row.duplicateWhere === "notion" ? "Notion" : "contacts";
+    return `Duplicate, ${match} in ${where}`;
+  }
+  return row.outcome;
+}
+
 export function contactsRowText(row: { result: string; detail: string; status?: number }): string {
-  if (row.result === "created") return "已新建";
-  if (row.result === "skipped" && row.detail === "duplicate") return "已跳过，通讯录里已有";
-  if (row.result === "skipped") return "已跳过";
+  if (row.result === "created") return "Saved to Google Contacts";
+  if (row.result === "skipped" && row.detail === "duplicate") return "Skipped, already in contacts";
+  if (row.result === "skipped") return "Skipped";
   const status = row.status ? ` ${row.status}` : "";
-  return `失败${status}${row.detail ? ` ${row.detail}` : ""}`;
+  return `Could not save${status}${row.detail ? ` ${row.detail}` : ""}`;
 }
 
 export function actionHint(id: ActionHintId): string {
@@ -221,7 +233,7 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
-export const deskWorkLabel = "工作描述";
+export const deskWorkLabel = "Work";
 export const catchLeaveTitle = "出发还没记";
 export const catchDepartDoLabel = "补做出发";
 export const catchDepartSkipLabel = "跳过，不发短信";
