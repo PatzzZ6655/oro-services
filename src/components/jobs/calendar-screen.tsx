@@ -552,12 +552,6 @@ export function CalendarScreen() {
           ))}
         </div>
       )}
-      {badgeOffer ? (
-        <div className="flex flex-col">
-          <button type="button" className="min-h-11 w-fit text-sm font-semibold underline" onClick={() => { void Notification.requestPermission().then((permission) => { if (permission === "granted") void applyCalendarBadge(); }); }}>{calendarBadgeLabel}</button>
-          <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarBadge")}</p>
-        </div>
-      ) : null}
       {picked ? <p className="text-sm text-slate-600">Tap a day to choose what this time is. Nothing is saved yet.</p> : null}
       {draft ? <SlotForm draft={draft} jobs={found} onSearch={(query) => void searchJobs(query)} onChange={setDraft} onLink={(job) => void attachJob(draft, job)} onCancel={() => setDraft(null)} onConfirm={() => void confirmDraft()} onDelete={() => void deleteDraft()} /> : null}
       {off ? null : (
@@ -567,6 +561,12 @@ export function CalendarScreen() {
           {timed ? <TimeGrid days={days} cards={cards} weather={weather} holidays={holidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
         </div>
       )}
+      {badgeOffer ? (
+        <div className="flex flex-col">
+          <button type="button" className="min-h-11 w-fit text-sm font-semibold underline" onClick={() => { void Notification.requestPermission().then((permission) => { if (permission === "granted") void applyCalendarBadge(); }); }}>{calendarBadgeLabel}</button>
+          <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarBadge")}</p>
+        </div>
+      ) : null}
       {open ? <Detail card={open} onClose={() => setOpen(null)} /> : null}
       {menu ? <CalendarJobMenu job={menu} onClose={() => setMenu(null)} /> : null}
     </Screen>
