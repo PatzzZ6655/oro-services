@@ -324,6 +324,8 @@ test("the desktop list uses work, steps, and English status chips", () => {
   assert.equal(deskMainLabels.complete, "Complete");
   assert.equal(deskMainLabels.closed, "Closed");
   assert.deepEqual(deskMainChoices([{ main: "quoting" }, { main: "new" }]).map((choice) => choice.label), ["All", "New", "Quoting"]);
+  assert.equal(desk.includes("deskListMainChoices"), true);
+  assert.equal(desk.includes("Loading Complete jobs"), true);
   assert.deepEqual(customerEmailTitlesFromPages([
     { properties: { Customer: { title: [{ plain_text: "Barry Plant - Jane Gao" }] }, Email: { email: "JGao@BarryPlant.com.au" } } },
     { properties: { Customer: { title: [{ plain_text: "Skip blank" }] }, Email: { email: "" } } },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
@@ -21,7 +21,7 @@ import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { deskKeyPickup, deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowShown, deskRowsForMain, deskRowsForQuick, deskRowsShown, deskRowsSorted, deskRowsWithStatus, deskShortDate, deskSortChoice, deskSortStorageKey, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import { deskJobScope, deskKeyPickup, deskListMainChoices, deskListScope, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowShown, deskRowsForListMain, deskRowsForMain, deskRowsForQuick, deskRowsShown, deskRowsSorted, deskRowsWithStatus, deskShortDate, deskSortChoice, deskSortStorageKey, mergeDeskRows, type DeskListScope, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 import { fenceQuoteStatusShown } from "@/lib/jobs-app/status-display";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
@@ -36,6 +36,12 @@ function SortPicker({ sort, choices, onChange }: { sort: DeskSort; choices: { id
   );
 }
 
+type DeskScopeCache = Partial<Record<DeskListScope, DeskRow[]>>;
+
+function deskCachedRows(cache: DeskScopeCache): DeskRow[] {
+  return mergeDeskRows(mergeDeskRows(cache.active ?? [], cache.complete ?? []), cache.closed ?? []);
+}
+
 export function DeskList() {
   const [business, setBusiness] = useState<Business>("emoro");
   const [rows, setRows] = useState<DeskRow[] | null>(null);
@@ -43,9 +49,24 @@ export function DeskList() {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
-  const markFenceQuote = useCallback((jobId: string) => {
-    setRows((current) => (current ?? []).map((item) => item.jobId === jobId && item.quote ? deskRowShown({ ...item, quote: { ...item.quote, fenceQuote: true } }) : item));
+  const cacheRef = useRef<Partial<Record<Business, DeskScopeCache>>>({});
+  const titlesRef = useRef<Partial<Record<Business, Record<string, string>>>>({});
+  const businessRef = useRef<Business>("emoro");
+  useEffect(() => {
+    businessRef.current = business;
+  }, [business]);
+  const patchCachedRows = useCallback((businessId: Business, update: (rows: DeskRow[]) => DeskRow[]) => {
+    const cache = cacheRef.current[businessId] ?? {};
+    const next: DeskScopeCache = {};
+    if (cache.active) next.active = update(cache.active);
+    if (cache.complete) next.complete = update(cache.complete);
+    if (cache.closed) next.closed = update(cache.closed);
+    cacheRef.current[businessId] = next;
+    if (businessRef.current === businessId) setRows(deskCachedRows(next));
   }, []);
+  const markFenceQuote = useCallback((jobId: string) => {
+    patchCachedRows(business, (current) => current.map((item) => item.jobId === jobId && item.quote ? deskRowShown({ ...item, quote: { ...item.quote, fenceQuote: true } }) : item));
+  }, [business, patchCachedRows]);
   const [main, setMain] = useState("all");
   const [quick, setQuick] = useState<DeskQuickChip[]>([]);
   const [sort, setSort] = useState<DeskSort>("status");
@@ -53,11 +74,17 @@ export function DeskList() {
   const today = deskMelbourneDay(new Date());
   const search = useSearchParams();
   const [showTest, setShowTest] = useState(false);
+  const [scopeLoad, setScopeLoad] = useState<"" | DeskListScope | "history">("");
+  const [loadedScopes, setLoadedScopes] = useState<Record<DeskListScope, boolean>>({ active: false, complete: false, closed: false });
   const liveRows = (rows ?? []).filter((row) => showTest ? row.test : !row.test);
-  const statusRows = deskRowsForMain(liveRows, main);
+  const openRows = liveRows.filter((row) => deskJobScope(row.status) === "active");
+  const historyReady = loadedScopes.complete && loadedScopes.closed;
+  const searchingAll = Boolean(find.trim()) && (!main || main === "all") && historyReady;
+  const statusRows = searchingAll ? liveRows : (!main || main === "all" ? deskRowsForListMain(liveRows, main) : deskRowsForMain(liveRows, main));
   const sorted = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
   const shown = find.trim() ? sorted.filter((row) => deskRowMatchesSearch(row, find)) : sorted;
   const testCount = (rows ?? []).filter((row) => row.test).length;
+  const historyLoading = scopeLoad === "complete" || scopeLoad === "closed" || scopeLoad === "history";
   const quickChips: { id: DeskQuickChip; label: string }[] = [
     { id: "today", label: "Today" },
     { id: "week", label: "This week" },
@@ -75,43 +102,124 @@ export function DeskList() {
     setSort(deskSortChoice(window.localStorage.getItem(deskSortStorageKey)));
   }, []);
 
+  const applyDocAmounts = useCallback((businessId: Business, seed: DeskRow[]) => {
+    return Promise.all([
+      postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "quote", business: businessId, fill: true }),
+      postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: businessId, fill: true }),
+    ]).then(([quotes, invoices]) => {
+      const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
+      const paint = (row: DeskRow): DeskRow => deskRowShown({
+        ...row,
+        quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc || row.quote.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote || row.quote.amountNote, fenceQuote: amounts.get(row.quote.pageId)?.fenceQuote === true || row.quote.fenceQuote === true } : row.quote,
+        invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
+      });
+      if (cacheRef.current[businessId]) patchCachedRows(businessId, (current) => current.map(paint));
+      else if (businessRef.current === businessId) setRows((current) => (current ?? seed).map(paint));
+    }).catch(() => undefined);
+  }, [patchCachedRows]);
+
+  const rememberScope = useCallback((businessId: Business, scope: DeskListScope, nextRows: DeskRow[], titles?: Record<string, string>) => {
+    const current = cacheRef.current[businessId] ?? {};
+    cacheRef.current[businessId] = { ...current, [scope]: nextRows };
+    if (titles) titlesRef.current[businessId] = titles;
+    if (businessRef.current !== businessId) return;
+    setLoadedScopes({
+      active: Boolean(cacheRef.current[businessId]?.active),
+      complete: Boolean(cacheRef.current[businessId]?.complete),
+      closed: Boolean(cacheRef.current[businessId]?.closed),
+    });
+    setRows(deskCachedRows(cacheRef.current[businessId] ?? {}));
+    if (titles) setCustomerTitles(titles);
+  }, []);
+
+  const loadScope = useCallback((businessId: Business, scope: DeskListScope) => {
+    return postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business: businessId, scope }).then((result) => {
+      const shownRows = deskRowsShown(result.rows);
+      rememberScope(businessId, scope, shownRows, result.customerTitles ?? titlesRef.current[businessId] ?? {});
+      return shownRows;
+    });
+  }, [rememberScope]);
+
   useEffect(() => {
     const job = (search.get("job") ?? "").trim();
     if (!job || !rows) return;
     const match = rows.find((row) => row.jobId.replace(/-/g, "") === job.replace(/-/g, ""));
-    if (match) setOpenId(match.jobId);
-  }, [rows, search]);
+    if (match) {
+      setOpenId(match.jobId);
+      return;
+    }
+    if (historyReady || historyLoading) return;
+    setScopeLoad("history");
+    void Promise.all([loadScope(business, "complete"), loadScope(business, "closed")])
+      .then(() => applyDocAmounts(business, deskCachedRows(cacheRef.current[business] ?? {})))
+      .catch(() => undefined)
+      .finally(() => setScopeLoad(""));
+  }, [applyDocAmounts, business, historyLoading, historyReady, loadScope, rows, search]);
 
   function chooseSort(next: DeskSort) {
     setSort(next);
     window.localStorage.setItem(deskSortStorageKey, next);
   }
 
+  function chooseMain(next: string) {
+    setMain(next);
+    const scope = next === "complete" || next === "closed" ? deskListScope(next) : "";
+    if (!scope || cacheRef.current[business]?.[scope]) return;
+    setScopeLoad(scope);
+    setError("");
+    void loadScope(business, scope)
+      .then((loaded) => applyDocAmounts(business, loaded))
+      .catch(() => setError(scope === "complete" ? "Complete jobs could not be loaded." : "Closed jobs could not be loaded."))
+      .finally(() => setScopeLoad(""));
+  }
+
+  function loadHistory() {
+    if (historyReady || historyLoading) return;
+    setScopeLoad("history");
+    setError("");
+    void Promise.all([
+      cacheRef.current[business]?.complete ? Promise.resolve(cacheRef.current[business]?.complete ?? []) : loadScope(business, "complete"),
+      cacheRef.current[business]?.closed ? Promise.resolve(cacheRef.current[business]?.closed ?? []) : loadScope(business, "closed"),
+    ])
+      .then(() => applyDocAmounts(business, deskCachedRows(cacheRef.current[business] ?? {})))
+      .catch(() => setError("Complete and Closed jobs could not be loaded."))
+      .finally(() => setScopeLoad(""));
+  }
+
+  function refreshDesk() {
+    const y = window.scrollY;
+    const scopes: DeskListScope[] = ["active"];
+    if (cacheRef.current[business]?.complete) scopes.push("complete");
+    if (cacheRef.current[business]?.closed) scopes.push("closed");
+    void Promise.all(scopes.map((scope) => loadScope(business, scope))).then(() => {
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    }).catch(() => undefined);
+  }
+
   useEffect(() => {
     let cancel = false;
-    setRows(null);
+    const cached = cacheRef.current[business];
     setError("");
-    postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business })
-      .then((result) => {
+    setScopeLoad("");
+    setLoadedScopes({
+      active: Boolean(cached?.active),
+      complete: Boolean(cached?.complete),
+      closed: Boolean(cached?.closed),
+    });
+    if (cached?.active) {
+      setRows(deskCachedRows(cached));
+      setCustomerTitles(titlesRef.current[business] ?? {});
+    } else {
+      setRows(null);
+    }
+    void loadScope(business, "active")
+      .then((loaded) => {
         if (cancel) return;
-        setRows(deskRowsShown(result.rows));
-        setCustomerTitles(result.customerTitles ?? {});
-        return Promise.all([
-          postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "quote", business, fill: true }),
-          postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business, fill: true }),
-        ]).then(([quotes, invoices]) => {
-          if (cancel) return;
-          const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
-          setRows((current) => (current ?? result.rows).map((row) => deskRowShown({
-            ...row,
-            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc || row.quote.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote || row.quote.amountNote, fenceQuote: amounts.get(row.quote.pageId)?.fenceQuote === true || row.quote.fenceQuote === true } : row.quote,
-            invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
-          })));
-        }).catch(() => undefined);
+        return applyDocAmounts(business, loaded);
       })
       .catch(() => { if (!cancel) { setRows([]); setCustomerTitles({}); setError("The list could not be loaded."); } });
     return () => { cancel = true; };
-  }, [business]);
+  }, [applyDocAmounts, business, loadScope]);
 
   return (
     <div className="min-h-dvh bg-white text-black">
@@ -133,8 +241,8 @@ export function DeskList() {
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
-            <select aria-label="Status" value={main} onChange={(event) => setMain(event.target.value)} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
-              {deskMainChoices(liveRows).map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            <select aria-label="Status" value={main} onChange={(event) => chooseMain(event.target.value)} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
+              {deskListMainChoices(liveRows).map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
             </select>
             <select aria-label="Sort" value={sort} onChange={(event) => chooseSort(deskSortChoice(event.target.value))} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
               {sortChoices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
@@ -144,7 +252,7 @@ export function DeskList() {
               return (
                 <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "choice-btn choice-on border-black bg-black text-white" : "choice-btn border-slate-300 bg-white text-slate-700"}`}>
                   {chip.label}
-                  <span className="tabular-nums">{deskQuickCount(liveRows, chip.id, today)}</span>
+                  <span className="tabular-nums">{deskQuickCount(openRows, chip.id, today)}</span>
                 </button>
               );
             })}
@@ -155,9 +263,11 @@ export function DeskList() {
         </div>
         {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-4 py-3 text-base">{note}</p> : null}
+        {find.trim() && !historyReady ? <p className="px-4 py-2 text-sm text-slate-700">Search is looking at open jobs. <button type="button" className="font-semibold underline" onClick={loadHistory} disabled={historyLoading}>{historyLoading ? "Loading Complete and Closed jobs" : "Load Complete and Closed to search history"}</button></p> : null}
         {rows === null ? <p className="px-4 py-6 text-base">Loading jobs</p> : null}
+        {historyLoading && (main === "complete" || main === "closed") ? <p className="px-4 py-6 text-base">{scopeLoad === "closed" || main === "closed" ? "Loading Closed jobs" : "Loading Complete jobs"}</p> : null}
         {rows && liveRows.length === 0 ? <p className="px-4 py-6 text-base">{showTest ? "No TEST jobs for this business." : "No jobs for this business."}</p> : null}
-        {rows && liveRows.length > 0 && statusRows.length === 0 ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
+        {rows && liveRows.length > 0 && statusRows.length === 0 && !historyLoading ? <p className="px-4 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No jobs match these filters.</p> : null}
         <PhoneBoard rows={shown} today={today} customerTitles={customerTitles} />
       </div>
@@ -179,8 +289,8 @@ export function DeskList() {
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
-            {deskMainChoices(liveRows).map((choice) => (
-              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`choice-btn min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "choice-on bg-black text-white" : "bg-white"}`}>
+            {deskListMainChoices(liveRows).map((choice) => (
+              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => chooseMain(choice.id)} className={`choice-btn min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {choice.label}
               </button>
             ))}
@@ -190,7 +300,7 @@ export function DeskList() {
               return (
                 <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "choice-btn choice-on border-black bg-black text-white" : "choice-btn border-slate-300 bg-white text-slate-700"}`}>
                   {chip.label}
-                  <span className="tabular-nums">{deskQuickCount(liveRows, chip.id, today)}</span>
+                  <span className="tabular-nums">{deskQuickCount(openRows, chip.id, today)}</span>
                 </button>
               );
             })}
@@ -202,9 +312,11 @@ export function DeskList() {
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
+        {find.trim() && !historyReady ? <p className="px-6 py-2 text-sm text-slate-700">Search is looking at open jobs. <button type="button" className="font-semibold underline" onClick={loadHistory} disabled={historyLoading}>{historyLoading ? "Loading Complete and Closed jobs" : "Load Complete and Closed to search history"}</button></p> : null}
         {rows === null ? <p className="px-6 py-6 text-base">Loading jobs</p> : null}
+        {historyLoading && (main === "complete" || main === "closed") ? <p className="px-6 py-6 text-base">{scopeLoad === "closed" || main === "closed" ? "Loading Closed jobs" : "Loading Complete jobs"}</p> : null}
         {rows && liveRows.length === 0 ? <p className="px-6 py-6 text-base">{showTest ? "No TEST jobs for this business." : "No jobs for this business."}</p> : null}
-        {rows && liveRows.length > 0 && statusRows.length === 0 ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
+        {rows && liveRows.length > 0 && statusRows.length === 0 && !historyLoading ? <p className="px-6 py-6 text-base">No jobs in this status.</p> : null}
         {statusRows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No jobs match these filters.</p> : null}
         {shown.length > 0 ? (
           <DeskBoard
@@ -214,7 +326,7 @@ export function DeskList() {
             customerTitles={customerTitles}
             onOpen={(jobId) => setOpenId(jobId)}
             onClose={() => setOpenId("")}
-            onStatus={(jobId, status) => setRows((current) => deskRowsWithStatus(current ?? [], jobId, status))}
+            onStatus={(jobId, status) => patchCachedRows(business, (current) => deskRowsWithStatus(current, jobId, status))}
             panel={(row) => (
               <div className="flex flex-col gap-4">
                 <DeskDetail
@@ -223,14 +335,7 @@ export function DeskList() {
                   onNote={setNote}
                   onError={setError}
                   onFenceQuote={markFenceQuote}
-                  onRefresh={() => {
-                    const y = window.scrollY;
-                    void postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business }).then((result) => {
-                      setRows(deskRowsShown(result.rows));
-                      setCustomerTitles(result.customerTitles ?? {});
-                      requestAnimationFrame(() => window.scrollTo(0, y));
-                    }).catch(() => undefined);
-                  }}
+                  onRefresh={() => { refreshDesk(); }}
                 />
               </div>
             )}

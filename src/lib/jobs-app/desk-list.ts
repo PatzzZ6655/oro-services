@@ -155,6 +155,70 @@ export function deskMainChoices(rows: readonly { main: string }[]): { id: "all" 
   ];
 }
 
+/** Complete and Closed stay on the filter bar even before those jobs are loaded. */
+export function deskListMainChoices(rows: readonly { main: string }[]): { id: "all" | MainStatus; label: string }[] {
+  const present = new Set(rows.map((row) => row.main));
+  present.add("complete");
+  present.add("closed");
+  return [
+    { id: "all", label: "All" },
+    ...deskMainOrder.filter((id) => present.has(id)).map((id) => ({ id, label: deskMainLabels[id] })),
+  ];
+}
+
+export type DeskListScope = "active" | "complete" | "closed";
+
+/** Closed equivalents of Cancelled on the desk Closed chip. */
+export const deskClosedStatuses = ["Cancelled", "Bad Debt", "Refund", "Combined"] as const;
+
+export function deskListScope(value: unknown): DeskListScope {
+  return value === "complete" || value === "closed" ? value : "active";
+}
+
+/**
+ * Complete is the Complete chip. Aftercare stays with open jobs.
+ * Closed is Cancelled plus Bad Debt, Refund, and Combined.
+ */
+export function deskJobScope(status: string): DeskListScope {
+  const name = status.trim();
+  if (name === "Complete") return "complete";
+  if (deskMainOf(name) === "closed") return "closed";
+  return "active";
+}
+
+export function deskJobInScope(status: string, scope: DeskListScope | "all"): boolean {
+  return scope === "all" || deskJobScope(status) === scope;
+}
+
+export function deskJobsInScope<T extends { status: string }>(jobs: readonly T[], scope: DeskListScope | "all"): T[] {
+  return jobs.filter((job) => deskJobInScope(job.status, scope));
+}
+
+/** Notion Status names for a desk list scope. Active excludes Complete and the Closed statuses. */
+export function deskScopeStatusFilter(scope: DeskListScope, business: Business): { include?: string[]; exclude?: string[] } {
+  const closed = deskClosedStatuses.filter((status) => (business === "emoro" ? status !== "Combined" : status !== "Refund"));
+  if (scope === "complete") return { include: ["Complete"] };
+  if (scope === "closed") return { include: [...closed] };
+  return { exclude: ["Complete", ...closed] };
+}
+
+export function deskDocsForJobs<T extends { jobId: string }>(docs: readonly T[], jobs: readonly { jobId: string }[]): T[] {
+  const ids = new Set(jobs.map((job) => job.jobId.replace(/-/g, "").toLowerCase()).filter(Boolean));
+  return docs.filter((doc) => ids.has(doc.jobId.replace(/-/g, "").toLowerCase()));
+}
+
+export function mergeDeskRows(current: readonly DeskRow[], incoming: readonly DeskRow[]): DeskRow[] {
+  const next = new Map(current.map((row) => [row.jobId.replace(/-/g, ""), row]));
+  for (const row of incoming) next.set(row.jobId.replace(/-/g, ""), row);
+  return [...next.values()];
+}
+
+/** All shows open jobs. Complete and Closed show that chip, including Aftercare under Complete. */
+export function deskRowsForListMain<T extends { status: string; main: string }>(rows: readonly T[], main: string): T[] {
+  if (!main || main === "all") return rows.filter((row) => deskJobScope(row.status) === "active");
+  return deskRowsForMain(rows, main);
+}
+
 export type DeskDoc = {
   pageId: string;
   number: string;

@@ -6,6 +6,7 @@ import { neighbourProgress } from "@/lib/jobs-app/contact-groups";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { deskScopeStatusFilter, type DeskListScope } from "@/lib/jobs-app/desk-list";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import type { TodayRow } from "@/lib/jobs-app/jobs-today";
 
@@ -183,9 +184,17 @@ async function ownJobNotionLink(query: Query, jobId: string): Promise<{ native?:
   };
 }
 
-export async function listNeonDeskJobs(business: Business, query?: Query | null): Promise<SmsOpenJob[]> {
+export async function listNeonDeskJobs(business: Business, query?: Query | null, scope: DeskListScope | "all" = "all"): Promise<SmsOpenJob[]> {
   const db = query === undefined ? await openCopy() : query;
   if (!db) return [];
+  const chosen = scope === "all" ? null : deskScopeStatusFilter(scope, business);
+  const statusSql = "coalesce(nullif(j.status_raw, ''), nullif(j.status, ''), '')";
+  const scopeSql = chosen?.include
+    ? ` AND ${statusSql} = ANY($2::text[])`
+    : chosen?.exclude
+      ? ` AND NOT (${statusSql} = ANY($2::text[]))`
+      : "";
+  const params = chosen?.include || chosen?.exclude ? [business, chosen.include ?? chosen.exclude] : [business];
   const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; native_source: string | null }>(
     `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at,
             j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.key_email_status, j.contact_party,
@@ -196,9 +205,9 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null)
      LEFT JOIN LATERAL (
        SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
      ) t ON true
-     WHERE j.business = $1 AND coalesce(j.inactive, false) = false
+     WHERE j.business = $1 AND coalesce(j.inactive, false) = false${scopeSql}
      ORDER BY j.scheduled_at DESC NULLS LAST`,
-    [business],
+    params,
   ).catch(() => []);
   const listed: SmsOpenJob[] = rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];

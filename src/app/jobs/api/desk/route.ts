@@ -9,10 +9,11 @@ import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
 import { loadIntroBounces } from "@/lib/platform/intro/bounce-store";
 import { muteJobKey } from "@/lib/platform/contacts/mute";
-import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
+import { deskDocsForJobs, deskJobsInScope, deskListScope, deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc, type DeskListScope } from "@/lib/jobs-app/desk-list";
 import { loadCustomerEmailTitles } from "@/lib/jobs-app/clients";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { applyLatestDocumentAmounts, applyStoredDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
+import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 
 export const maxDuration = 60;
 
@@ -49,6 +50,79 @@ async function recentDocs(business: Business, kind: "quote" | "invoice"): Promis
   return found;
 }
 
+async function deskQuotes(
+  rows: DeskDoc[],
+  neonDocs: DeskDoc[],
+  createdByJob: Map<string, string>,
+  jobs: readonly { jobId: string }[],
+): Promise<DeskDoc[]> {
+  const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
+  const scoped = deskDocsForJobs(sourced, jobs);
+  const cached = await applyStoredDocumentAmounts(scoped.map((row) => ({ ...row, amountInc: row.amountInc ?? "", kind: "quote" as const })));
+  const owned = neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
+  const readable = deskDocsForJobs(owned, jobs).map((row) => {
+    if (row.docId && row.pdfUrl) return { ...row, amountInc: row.amountInc ?? "", kind: "quote" as const };
+    const notion = rows.find((item) => item.jobId.replace(/-/g, "") === row.jobId.replace(/-/g, "") && item.number.trim().toLowerCase() === row.number.trim().toLowerCase());
+    return { ...row, amountInc: row.amountInc ?? "", kind: "quote" as const, docId: row.docId || notion?.docId || "", pdfUrl: row.pdfUrl || notion?.pdfUrl || "" };
+  });
+  return applyLatestDocumentAmounts(readable);
+}
+
+async function deskInvoices(
+  rows: DeskDoc[],
+  neonDocs: DeskDoc[],
+  createdByJob: Map<string, string>,
+  jobs: readonly { jobId: string }[],
+): Promise<DeskDoc[]> {
+  const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
+  const scoped = deskDocsForJobs(sourced, jobs);
+  const cached = await applyStoredDocumentAmounts(scoped.map((row) => ({ ...row, amountInc: row.amountInc ?? "", kind: "invoice" as const })));
+  const owned = neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
+  return deskDocsForJobs(owned, jobs);
+}
+
+function deskJobsFromLoaded(loaded: readonly SmsOpenJob[], marks: Awaited<ReturnType<typeof loadJobStepMarks>>, mutes: Awaited<ReturnType<typeof loadContactMutesForJobs>>, bounces: Awaited<ReturnType<typeof loadIntroBounces>>) {
+  return loaded.map((job) => {
+    const key = muteJobKey(job.jobId);
+    const jobMutes = mutes.get(key) ?? [];
+    const bounce = bounces.get(key);
+    return {
+      jobId: job.jobId,
+      business: job.business,
+      address: job.address,
+      title: job.title,
+      status: job.status,
+      tenantName: job.tenant ?? "",
+      tenantPhone: job.tenantPhone ?? "",
+      tenantEmail: job.tenantEmail ?? "",
+      tenantPhoneMuted: phoneIsMuted(job.tenantPhone ?? "", jobMutes),
+      tenantEmailMuted: emailIsMuted(job.tenantEmail ?? "", jobMutes),
+      scheduled: (job.scheduled ?? "").slice(0, 10),
+      pmEmail: job.pmEmail ?? "",
+      vacant: job.vacant === true,
+      keyPickupOn: job.keyPickupOn ?? "",
+      keyEmailStatus: job.keyEmailStatus ?? "",
+      keysReturned: job.keysReturned === true,
+      description: job.description ?? "",
+      departedOn: (job.departedAt ?? "").slice(0, 10),
+      completedOn: (job.completedAt ?? "").slice(0, 10),
+      editedAt: job.editedAt ?? "",
+      introStatus: bounce ? "bounced" : (job.introEmailStatus ?? ""),
+      introAt: job.introEmailAt ?? "",
+      introBouncedAt: bounce?.bouncedAt ?? "",
+      introSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.introSkippedAt ?? "",
+      smsSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.smsSkippedAt ?? "",
+      bookSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.bookSkippedAt ?? "",
+      departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
+      photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
+      statusStepMode: marks.get(job.jobId.replace(/-/g, ""))?.statusStepMode ?? "",
+      completionEmailed: job.completionEmailed === true,
+      native: job.native === true,
+      notionPageId: job.notionPageId ?? "",
+    };
+  });
+}
+
 export async function POST(request: Request) {
   await connection();
   const denied = await requireJobsUser(request);
@@ -59,86 +133,42 @@ export async function POST(request: Request) {
   } catch {
     body = {};
   }
-  const input = body && typeof body === "object" ? body as { business?: unknown } : {};
+  const input = body && typeof body === "object" ? body as { business?: unknown; scope?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
-  const notionJobs = await listDeskNotionJobs(business);
-  const copied = neonPrimaryOn() ? await listNeonDeskJobs(business).catch(() => []) : [];
-  const loaded = chooseDeskJobs(notionJobs, copied);
-  const marks = await loadJobStepMarks(loaded.map((job) => job.jobId));
-  const mutes = await loadContactMutesForJobs(loaded.map((job) => job.jobId));
-  const bounces = await loadIntroBounces(loaded.map((job) => job.jobId));
-  const jobs = loaded.map((job) => {
-    const key = muteJobKey(job.jobId);
-    const jobMutes = mutes.get(key) ?? [];
-    const bounce = bounces.get(key);
-    return {
-    jobId: job.jobId,
-    business: job.business,
-    address: job.address,
-    title: job.title,
-    status: job.status,
-    tenantName: job.tenant ?? "",
-    tenantPhone: job.tenantPhone ?? "",
-    tenantEmail: job.tenantEmail ?? "",
-    tenantPhoneMuted: phoneIsMuted(job.tenantPhone ?? "", jobMutes),
-    tenantEmailMuted: emailIsMuted(job.tenantEmail ?? "", jobMutes),
-    scheduled: (job.scheduled ?? "").slice(0, 10),
-    pmEmail: job.pmEmail ?? "",
-    vacant: job.vacant === true,
-    keyPickupOn: job.keyPickupOn ?? "",
-    keyEmailStatus: job.keyEmailStatus ?? "",
-    keysReturned: job.keysReturned === true,
-    description: job.description ?? "",
-    departedOn: (job.departedAt ?? "").slice(0, 10),
-    completedOn: (job.completedAt ?? "").slice(0, 10),
-    editedAt: job.editedAt ?? "",
-    introStatus: bounce ? "bounced" : (job.introEmailStatus ?? ""),
-    introAt: job.introEmailAt ?? "",
-    introBouncedAt: bounce?.bouncedAt ?? "",
-    introSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.introSkippedAt ?? "",
-    smsSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.smsSkippedAt ?? "",
-    bookSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.bookSkippedAt ?? "",
-    departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
-    photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
-    statusStepMode: marks.get(job.jobId.replace(/-/g, ""))?.statusStepMode ?? "",
-    completionEmailed: job.completionEmailed === true,
-    native: job.native === true,
-    notionPageId: job.notionPageId ?? "",
-    };
-  });
-  const createdByJob = neonPrimaryOn()
-    ? await loadJobCreatedAtMap().catch(() => new Map<string, string>())
-    : new Map<string, string>();
-  if (neonPrimaryOn()) {
+  const scope: DeskListScope = deskListScope(input.scope);
+  const neonOn = neonPrimaryOn();
+  const [notionJobs, copied, createdByJob, customerTitles, quoteRows, invoiceRows, neonQuotes, neonInvoices] = await Promise.all([
+    listDeskNotionJobs(business, undefined, scope),
+    neonOn ? listNeonDeskJobs(business, undefined, scope).catch(() => []) : Promise.resolve([]),
+    neonOn ? loadJobCreatedAtMap().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
+    loadCustomerEmailTitles(business),
+    recentDocs(business, "quote"),
+    recentDocs(business, "invoice"),
+    neonOn ? loadNeonDeskDocs(business, "quote").catch(() => []) : Promise.resolve([]),
+    neonOn ? loadNeonDeskDocs(business, "invoice").catch(() => []) : Promise.resolve([]),
+  ]);
+  const loaded = deskJobsInScope(chooseDeskJobs(notionJobs, copied), scope);
+  const jobIds = loaded.map((job) => job.jobId);
+  const [marks, mutes, bounces] = await Promise.all([
+    loadJobStepMarks(jobIds),
+    loadContactMutesForJobs(jobIds),
+    loadIntroBounces(jobIds),
+  ]);
+  const jobs = deskJobsFromLoaded(loaded, marks, mutes, bounces);
+  if (neonOn) {
     fillMissingJobCreatedAt(createdByJob, notionJobs);
     for (const job of loaded) {
       if (job.createdAt) createdByJob.set(job.jobId.replace(/-/g, "").toLowerCase(), job.createdAt);
     }
   }
-  const [quotes, invoices, customerTitles] = await Promise.all([
-    recentDocs(business, "quote").then(async (rows) => {
-      const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "quote").catch(() => []) : [];
-      const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
-      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "", kind: "quote" as const })));
-      const owned = neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
-      const readable = owned.map((row) => {
-        if (row.docId && row.pdfUrl) return { ...row, amountInc: row.amountInc ?? "", kind: "quote" as const };
-        const notion = rows.find((item) => item.jobId.replace(/-/g, "") === row.jobId.replace(/-/g, "") && item.number.trim().toLowerCase() === row.number.trim().toLowerCase());
-        return { ...row, amountInc: row.amountInc ?? "", kind: "quote" as const, docId: row.docId || notion?.docId || "", pdfUrl: row.pdfUrl || notion?.pdfUrl || "" };
-      });
-      return applyLatestDocumentAmounts(readable);
-    }),
-    recentDocs(business, "invoice").then(async (rows) => {
-      const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "invoice").catch(() => []) : [];
-      const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
-      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "", kind: "invoice" as const })));
-      return neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
-    }),
-    loadCustomerEmailTitles(business),
+  const [quotes, invoices] = await Promise.all([
+    deskQuotes(quoteRows, neonQuotes, createdByJob, loaded),
+    deskInvoices(invoiceRows, neonInvoices, createdByJob, loaded),
   ]);
   return jobsJson({
     ok: true,
     business,
+    scope,
     customerTitles,
     rows: joinDeskRows(jobs, quotes, invoices).map((row) => ({
       ...row,

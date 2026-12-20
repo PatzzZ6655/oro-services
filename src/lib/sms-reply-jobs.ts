@@ -2,6 +2,7 @@ import { contactRole, primarySelectFilter } from "@/lib/jobs-app/contact-groups"
 import { smsAddressesMatch } from "@/lib/sms-address";
 import { isAllowedSmsStatus, isDepartSmsStatus, isSmsTestJob, smsIncludeTestJobs, smsJobStage, smsJobStatuses } from "@/lib/sms-job-statuses";
 import { normalizePhone } from "@/lib/jobs-app/phones";
+import { deskScopeStatusFilter, type DeskListScope } from "@/lib/jobs-app/desk-list";
 import { isBusiness, type Business, type JobsError } from "@/lib/jobs-app/types";
 import { checked, dateStart, rollupEmail, rollupText, selectName } from "@/lib/platform/fields";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
@@ -509,15 +510,24 @@ async function queryBrandJobs(business: Business, token: string, call: FetchLike
   return jobs;
 }
 
-/** Every job for the desktop list, newest first. No status filter. */
-export function deskJobsQuery(business: Business): { url: string; body: string } {
+/** Desktop list jobs, newest first. Pass a scope to skip Complete or Closed jobs in Notion. */
+export function deskJobsQuery(business: Business, scope: DeskListScope | "all" = "all"): { url: string; body: string } {
   const source = jobDatabases[business];
+  const body: Record<string, unknown> = {
+    page_size: 100,
+    sorts: [{ timestamp: "created_time", direction: "descending" }],
+  };
+  if (scope !== "all") {
+    const chosen = deskScopeStatusFilter(scope, business);
+    if (chosen.include) {
+      body.filter = { or: chosen.include.map((name) => ({ property: "Status", select: { equals: name } })) };
+    } else if (chosen.exclude) {
+      body.filter = { and: chosen.exclude.map((name) => ({ property: "Status", select: { does_not_equal: name } })) };
+    }
+  }
   return {
     url: dataSourceQuery(source.dataSource),
-    body: JSON.stringify({
-      page_size: 100,
-      sorts: [{ timestamp: "created_time", direction: "descending" }],
-    }),
+    body: JSON.stringify(body),
   };
 }
 
@@ -547,9 +557,9 @@ async function pageJobs(business: Business, first: { url: string; body: string }
   return jobs;
 }
 
-/** Desktop list: all statuses, newest first. Twenty pages is 2,000 jobs. */
-export async function listDeskNotionJobs(business: Business, fetchImpl?: FetchLike): Promise<SmsOpenJob[]> {
-  return pageJobs(business, deskJobsQuery(business), 20, fetchImpl);
+/** Desktop list: newest first. Twenty pages is 2,000 jobs. Default keeps every status for docs and the portal. */
+export async function listDeskNotionJobs(business: Business, fetchImpl?: FetchLike, scope: DeskListScope | "all" = "all"): Promise<SmsOpenJob[]> {
+  return pageJobs(business, deskJobsQuery(business, scope), 20, fetchImpl);
 }
 
 /** TEST-titled jobs for the desktop list. The day-to-day status filter is not applied. */
