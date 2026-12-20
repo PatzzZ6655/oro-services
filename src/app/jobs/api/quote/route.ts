@@ -548,6 +548,7 @@ export async function POST(request: Request) {
               fencePdfUrl: side?.fencePdfUrl ?? page.fencePdfUrl ?? "",
               pdfUrl: link?.pdfUrl || page.pdfUrl || "",
               status: link?.status || page.status || "Draft",
+              decisionStatus: page.status || "",
               source: "formal",
               description: "",
               amountEx: "",
