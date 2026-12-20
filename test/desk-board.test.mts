@@ -178,6 +178,13 @@ test("the desktop list uses work, steps, and English status chips", () => {
   assert.match(board, /deskWorkLabel/);
   assert.match(board, />Steps</);
   assert.match(board, /Address stays visible/);
+  assert.match(board, /DeskPeopleContacts/);
+  const people = readFileSync(new URL("../src/components/jobs/desk-people-contacts.tsx", import.meta.url), "utf8");
+  assert.match(people, /Temporary contact/);
+  assert.match(people, /Add \{labels\[role\]\.toLowerCase\(\)\}/);
+  assert.match(people, /action: "edit"/);
+  assert.match(people, /action: "add"/);
+  assert.equal(people.includes("sms"), false);
   assert.equal(board.includes(">Tenant</th>"), false);
   assert.equal(board.includes(">PM / agency</th>"), false);
   assert.match(board, /sticky left-0/);

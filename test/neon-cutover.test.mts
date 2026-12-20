@@ -107,6 +107,30 @@ test("Neon primary reads and writes a job without calling Notion", async () => {
   assert.equal(again?.status, "Quoting");
 });
 
+test("an own-database job loads a neighbour and a temporary contact with their real roles", async () => {
+  const query = memoryQuery();
+  await query(`ALTER TABLE platform.contacts ADD COLUMN IF NOT EXISTS business text`);
+  await query(`ALTER TABLE platform.contacts ADD COLUMN IF NOT EXISTS phone text`);
+  await query(`ALTER TABLE platform.contacts ADD COLUMN IF NOT EXISTS role text`);
+  await query(`CREATE TABLE IF NOT EXISTS platform.job_contacts (job_id text, contact_id text, role text)`);
+  const jobId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, status, status_raw, description, contact_party)
+     VALUES ($1, 'emoro', 'TEST tap', '1 Test St', 'Quoting', 'Quoting', 'quote', 'tenant')`,
+    [jobId],
+  );
+  await query(`INSERT INTO platform.job_tenants (id, job_id, name, phone, email) VALUES ('t1', $1, 'Sam', '0430016655', 'sam@example.com')`, [jobId]);
+  await query(`INSERT INTO platform.contacts (notion_id, business, name, phone, email, role) VALUES ('n1', 'emoro', 'Next door', '0411111111', '', 'neighbour')`);
+  await query(`INSERT INTO platform.contacts (notion_id, business, name, phone, email, role) VALUES ('o1', 'emoro', 'Friend with keys', '0422222222', '', 'other')`);
+  await query(`INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, 'n1', 'neighbour')`, [jobId]);
+  await query(`INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, 'o1', 'other')`, [jobId]);
+  const job = await loadNeonJob("emoro", jobId, query);
+  assert.equal(job?.contacts.find((contact) => contact.pageId === "t1")?.role, "tenant");
+  assert.equal(job?.contacts.find((contact) => contact.pageId === "n1")?.role, "neighbour");
+  assert.equal(job?.contacts.find((contact) => contact.pageId === "o1")?.role, "other");
+  assert.equal(job?.contacts.find((contact) => contact.pageId === "o1")?.name, "Friend with keys");
+});
+
 test("outbox enqueue keeps a later repeat of the same status and a queue failure does not throw", async () => {
   const query = memoryQuery();
   await ensureBackupSchema(query);

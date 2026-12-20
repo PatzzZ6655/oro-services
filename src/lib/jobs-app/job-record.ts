@@ -409,11 +409,17 @@ export async function createJobContact(
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return { ok: false, message: "The contact could not be saved." };
     const pageId = crypto.randomUUID();
-    const createdBody = contactCreateBody(business, jobId, { ...input, phone: phone ?? "" });
+    const compactJobId = jobId.replace(/-/g, "");
+    const stored = await opened.query<{ notion_id: string }>(
+      `SELECT notion_id FROM platform.jobs WHERE notion_id = $1 OR notion_id = $2 LIMIT 1`,
+      [jobId, compactJobId],
+    ).catch(() => []);
+    const storedJobId = stored[0]?.notion_id || jobId;
+    const createdBody = contactCreateBody(business, storedJobId, { ...input, phone: phone ?? "" });
     if (input.role === "tenant") {
       await opened.query(
         `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [pageId, jobId, business, input.name, phone ?? "", input.email],
+        [pageId, storedJobId, business, input.name, phone ?? "", input.email],
       );
     }
     await opened.query(
@@ -423,7 +429,7 @@ export async function createJobContact(
     ).catch(() => undefined);
     await opened.query(
       `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [jobId, pageId, input.role],
+      [storedJobId, pageId, input.role],
     ).catch(() => undefined);
     const parent = createdBody.parent && typeof createdBody.parent === "object" ? createdBody.parent as { data_source_id?: string } : {};
     await enqueueNotionBackup({
@@ -484,6 +490,10 @@ export async function updateJobContact(
     await opened.query(
       `UPDATE platform.contacts SET name = $2, phone = $3, email = $4, role = $5 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
       [pageId, input.name, phone ?? "", input.email, input.role],
+    ).catch(() => undefined);
+    await opened.query(
+      `UPDATE platform.job_contacts SET role = $3 WHERE (contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', '')) AND (job_id = $2 OR replace(job_id, '-', '') = replace($2, '-', ''))`,
+      [pageId, jobId, input.role],
     ).catch(() => undefined);
     await enqueueNotionBackup({
       kind: "contact",

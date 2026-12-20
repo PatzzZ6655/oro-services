@@ -28,6 +28,7 @@ import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
+import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
 
 const addressWidth = 248;
 const workWidth = 220;
@@ -272,6 +273,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
           onChanged={() => window.location.reload()}
         />
         <Field label="PM / agency" value={deskPm(row, customerTitles)} />
+        <DeskPeopleContacts business={row.business} jobId={row.jobId} address={row.address || row.title} />
       </Section>
       <section>
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
