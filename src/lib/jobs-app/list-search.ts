@@ -15,6 +15,8 @@ export function rewriteUnitSpellings(value: string): string {
 export function normalizeAddressSearch(value: string): string {
   return expandStreetTypeWords(rewriteUnitSpellings(value.toLowerCase().replace(/\./g, " ")))
     .replace(/[^a-z0-9/]+/g, " ")
+    .replace(/(\d)([a-z])/g, "$1 $2")
+    .replace(/([a-z])(\d)/g, "$1 $2")
     .replace(/\s+/g, " ")
     .trim();
 }
