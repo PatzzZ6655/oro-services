@@ -13,6 +13,7 @@ import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-dra
 import { invoiceDeskDraftKey, jobHasInstalment } from "@/lib/jobs-app/invoice";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision-mark";
+import { variationDecisionMark } from "@/lib/platform/drive/quote-variation-mark";
 import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
@@ -252,6 +253,12 @@ function SideDocEntry(props: {
   onCancel: () => void;
   onUpdate: () => void;
   create?: ReactNode;
+  status?: string;
+  decision?: "" | "approve" | "reject";
+  decisionLabel?: string;
+  onDecision?: (value: "approve" | "reject") => void;
+  decisionConfirm?: boolean;
+  onDecisionConfirm?: () => void;
 }) {
   const created = Boolean(props.docId || props.docUrl);
   return (
@@ -259,7 +266,20 @@ function SideDocEntry(props: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="desk-label">{props.label}</p>
-          <p className="desk-value">{created ? "Created" : "Not created"}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="desk-value">{created ? (props.status || "Created") : "Not created"}</p>
+            {created && props.onDecision ? (
+              <select aria-label={props.decisionLabel || "Approved / Rejected"} value={props.decision ?? ""} disabled={Boolean(props.busy)} onChange={(event) => {
+                const value = event.target.value;
+                if (value !== "approve" && value !== "reject") return;
+                props.onDecision?.(value);
+              }} className="min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900">
+                <option value="">Not marked</option>
+                <option value="approve">Approved</option>
+                <option value="reject">Rejected</option>
+              </select>
+            ) : null}
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           {created && props.pdfUrl ? <a href={props.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : null}
@@ -268,6 +288,14 @@ function SideDocEntry(props: {
           {created ? null : props.create}
         </div>
       </div>
+      {props.decisionConfirm ? (
+        <div className="flex flex-col gap-1">
+          <p>{deskConfirmAsk(props.decisionLabel || "Approved / Rejected")}</p>
+          <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
+          <button type="button" className={quoteAction} disabled={Boolean(props.busy)} onClick={props.onDecisionConfirm}>{props.busy ? deskBusyLabel : deskConfirmYes}</button>
+          <button type="button" className={quoteAction} onClick={props.onCancel}>{deskConfirmNo}</button>
+        </div>
+      ) : null}
       {props.confirm === props.confirmKey ? (
         <div className="flex flex-col gap-1">
           <p>{deskConfirmAsk("Update")}</p>
@@ -281,7 +309,7 @@ function SideDocEntry(props: {
   );
 }
 
-type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string };
+type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; moved1?: boolean; moved2?: boolean; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string };
 type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; docId?: string; docUrl?: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
@@ -291,7 +319,6 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
   const [flourish, setFlourish] = useState(false);
-  const [variationFile, setVariationFile] = useState(false);
   const [aftercareRun, setAftercareRun] = useState(false);
   const [warranties, setWarranties] = useState<ListedWarranty[]>([]);
   const [confirm, setConfirm] = useState("");
@@ -347,7 +374,6 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
       setDecision(quoteList.decision === true);
       setVariation(quoteList.variation === true);
       setFlourish(quoteList.flourish === true);
-      setVariationFile(quoteList.variationFile === true);
       setAftercareRun(quoteList.aftercareRun === true);
       setCreateEnabled(quoteList.createEnabled === true);
       if (quoteList.aftercareRun === true) {
@@ -670,14 +696,8 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
           {quote.source === "formal" ? (
             <div className="flex flex-col gap-2">
               <p className={quoteGroup}>Variation</p>
-              <SideDocEntry label="Variation 1" docId={quote.doc1 ?? ""} docUrl={quote.doc1Url ?? ""} pdfUrl={quote.pdf1Url ?? ""} confirmKey={`side:v1:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:v1:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:v1:${quote.pageId}` ? "" : `side:v1:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:v1:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "variation1", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.doc1, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var1:${quote.pageId}` ? "" : `var1:${quote.pageId}`)}>Create Variation 1</button> : null} />
-              {confirm === `export1:${quote.pageId}` ? <ActionHint id={row.test ? "variationExport" : "variationExportReal"} /> : null}
-              {confirm === `export1:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); reloadLists(); }).catch(() => onError("The variation was not exported."))}>Confirm export Variation 1</button> : null}
-              {confirm === `move1:${quote.pageId}` ? <ActionHint id={row.test ? "variationMove" : "variationMoveReal"} /> : null}
-              {confirm === `move1:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); reloadLists(); }).catch(() => onError("The variation was not moved."))}>Confirm move Variation 1</button> : null}
-              <SideDocEntry label="Variation 2" docId={quote.doc2 ?? ""} docUrl={quote.doc2Url ?? ""} pdfUrl={quote.pdf2Url ?? ""} confirmKey={`side:v2:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:v2:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:v2:${quote.pageId}` ? "" : `side:v2:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:v2:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "variation2", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.doc2, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation && quote.doc1 ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var2:${quote.pageId}` ? "" : `var2:${quote.pageId}`)}>Create Variation 2</button> : null} />
-              {confirm === `export2:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); reloadLists(); }).catch(() => onError("The variation was not exported."))}>Confirm export Variation 2</button> : null}
-              {confirm === `move2:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); reloadLists(); }).catch(() => onError("The variation was not moved."))}>Confirm move Variation 2</button> : null}
+              <SideDocEntry label="Variation 1" docId={quote.doc1 ?? ""} docUrl={quote.doc1Url ?? ""} pdfUrl={quote.pdf1Url ?? ""} status={variationDecisionMark("variation1", quote.status, quote.moved1 === true) === "approve" ? "Approved" : variationDecisionMark("variation1", quote.status, quote.moved1 === true) === "reject" ? "Rejected" : (quote.pdf1Url ? "Pending approved" : "Created")} decision={variationDecisionMark("variation1", quote.status, quote.moved1 === true)} decisionLabel="Variation 1 Approved / Rejected" onDecision={(value) => setConfirm(`vdec1:${quote.pageId}:${value}`)} decisionConfirm={confirm === `vdec1:${quote.pageId}:approve` || confirm === `vdec1:${quote.pageId}:reject`} onDecisionConfirm={() => run(`vdec1:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: confirm.endsWith("reject") ? "reject1" : "move1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => result.message))} confirmKey={`side:v1:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:v1:${quote.pageId}`] || line[`vdec1:${quote.pageId}`] || ""} onAsk={() => setConfirm(confirm === `side:v1:${quote.pageId}` ? "" : `side:v1:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:v1:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "variation1", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.doc1, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var1:${quote.pageId}` ? "" : `var1:${quote.pageId}`)}>Create Variation 1</button> : null} />
+              <SideDocEntry label="Variation 2" docId={quote.doc2 ?? ""} docUrl={quote.doc2Url ?? ""} pdfUrl={quote.pdf2Url ?? ""} status={variationDecisionMark("variation2", quote.status, quote.moved2 === true) === "approve" ? "Approved" : variationDecisionMark("variation2", quote.status, quote.moved2 === true) === "reject" ? "Rejected" : (quote.pdf2Url ? "Pending approved" : "Created")} decision={variationDecisionMark("variation2", quote.status, quote.moved2 === true)} decisionLabel="Variation 2 Approved / Rejected" onDecision={(value) => setConfirm(`vdec2:${quote.pageId}:${value}`)} decisionConfirm={confirm === `vdec2:${quote.pageId}:approve` || confirm === `vdec2:${quote.pageId}:reject`} onDecisionConfirm={() => run(`vdec2:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: confirm.endsWith("reject") ? "reject2" : "move2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => result.message))} confirmKey={`side:v2:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:v2:${quote.pageId}`] || line[`vdec2:${quote.pageId}`] || ""} onAsk={() => setConfirm(confirm === `side:v2:${quote.pageId}` ? "" : `side:v2:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:v2:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "variation2", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.doc2, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation && quote.doc1 ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var2:${quote.pageId}` ? "" : `var2:${quote.pageId}`)}>Create Variation 2</button> : null} />
               {row.business === "emoro" ? <SideDocEntry label="Fence" docId={quote.fenceDocId || fenceDoc[quote.pageId] || ""} docUrl={quote.fenceDocUrl ?? ""} pdfUrl={quote.fencePdfUrl ?? ""} confirmKey={`side:fence:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:fence:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:fence:${quote.pageId}` ? "" : `side:fence:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:fence:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "fence", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.fenceDocId || fenceDoc[quote.pageId], pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `fence-ask:${quote.pageId}` ? "" : `fence-ask:${quote.pageId}`)}>Fence</button> : null} /> : null}
               {confirm === `var1:${quote.pageId}` || confirm === `var2:${quote.pageId}` ? (
                 <div className="flex flex-col gap-1">
@@ -878,10 +898,6 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
           <div key={`more-${quote.pageId}`} className="flex flex-col gap-2">
             {quote.quoteId && showsQuotePdfCheck(row.title, row.address) && quote.status === "draft" ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `sent:${quote.pageId}` ? "" : `sent:${quote.pageId}`)}>Mark sent</button> : null}
             {quote.quoteId && showsQuotePdfCheck(row.title, row.address) && quote.status === "accepted" ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `undo:${quote.pageId}` ? "" : `undo:${quote.pageId}`)}>Undo acceptance</button> : null}
-            {variationFile && quote.doc1 ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `export1:${quote.pageId}` ? "" : `export1:${quote.pageId}`)}>Export variation</button> : null}
-            {variationFile && quote.pdf1Url ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `move1:${quote.pageId}` ? "" : `move1:${quote.pageId}`)}>Move variation</button> : null}
-            {variationFile && quote.doc2 ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `export2:${quote.pageId}` ? "" : `export2:${quote.pageId}`)}>Export variation</button> : null}
-            {variationFile && quote.pdf2Url ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `move2:${quote.pageId}` ? "" : `move2:${quote.pageId}`)}>Move variation</button> : null}
             {aftercareRun && quote.aftercareDocId && !quote.aftercarePdfUrl ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `as:${quote.pageId}` ? "" : `as:${quote.pageId}`)}>Aftercare PDF</button> : null}
             {aftercareRun && quote.aftercarePdfUrl ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `am:${quote.pageId}` ? "" : `am:${quote.pageId}`)}>File aftercare</button> : null}
           </div>

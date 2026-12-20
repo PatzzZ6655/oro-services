@@ -598,7 +598,7 @@ export async function readJobQuoteContext(business: Business, jobId: string, fet
   };
 }
 
-export type StoredQuote = { pageId: string; quoteId: string; docId: string; doc1?: string; doc2?: string; pdfUrl?: string; pdf1Url?: string; pdf2Url?: string; aftercareDocId?: string; aftercarePdfUrl?: string; fenceDocId?: string; fencePdfUrl?: string; issueDate: string; status: string; quotedEx?: string };
+export type StoredQuote = { pageId: string; quoteId: string; docId: string; doc1?: string; doc2?: string; pdfUrl?: string; pdf1Url?: string; pdf2Url?: string; moved1?: boolean; moved2?: boolean; aftercareDocId?: string; aftercarePdfUrl?: string; fenceDocId?: string; fencePdfUrl?: string; issueDate: string; status: string; quotedEx?: string };
 
 export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exists"; page: StoredQuote } | { action: "reuse"; page: StoredQuote } | { action: "create" } {
   const withDoc = pages.find((page) => page.docId);
@@ -728,6 +728,8 @@ function quoteFromRow(row: { id?: string; properties?: Record<string, unknown> }
     pdfUrl: pdfLink(plain(properties["PDF ID"]), notionUrl(properties["URL (Quote)"])),
     pdf1Url: pdfLink(plain(properties["PDF ID (Variation 1)"]), notionUrl(properties["URL (Variation 1)"])),
     pdf2Url: pdfLink(plain(properties["PDF ID (Variation 2)"]), notionUrl(properties["URL (Variation 2)"])),
+    moved1: Boolean(properties["PDF Moved (Variation 1)"] && typeof properties["PDF Moved (Variation 1)"] === "object" && (properties["PDF Moved (Variation 1)"] as { checkbox?: unknown }).checkbox === true),
+    moved2: Boolean(properties["PDF Moved (Variation 2)"] && typeof properties["PDF Moved (Variation 2)"] === "object" && (properties["PDF Moved (Variation 2)"] as { checkbox?: unknown }).checkbox === true),
     aftercareDocId: plain(properties["Doc ID (Aftercare)"]),
     aftercarePdfUrl: pdfLink(plain(properties["PDF (Aftercare)"]), notionUrl(properties["URL (Aftercare)"])),
     issueDate: dateStart(properties["Issue Date"]),
@@ -827,6 +829,8 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
         doc2: variation2.docId,
         pdf1Url: variation1.pdfUrl,
         pdf2Url: variation2.pdfUrl,
+        moved1: false,
+        moved2: false,
         aftercareDocId: aftercare.docId,
         aftercarePdfUrl: aftercare.pdfUrl,
         fenceDocId: fence.docId,
@@ -836,7 +840,7 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
         quotedEx: row.quoted_amount_ex_gst == null ? "" : String(row.quoted_amount_ex_gst),
       };
     });
-    const notion = listed.every((row) => row.docId && row.doc1 && row.aftercareDocId) ? [] : await recentQuotesForJob(business, jobPageId, fetchImpl).catch(() => []);
+    const notion = await recentQuotesForJob(business, jobPageId, fetchImpl).catch(() => []);
     return listed.map((row) => {
       const match = notion.find((item) => item.quoteId.trim().toLowerCase() === row.quoteId.trim().toLowerCase());
       return {
@@ -847,6 +851,9 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
         doc2: row.doc2 || match?.doc2 || "",
         pdf1Url: row.pdf1Url || match?.pdf1Url || "",
         pdf2Url: row.pdf2Url || match?.pdf2Url || "",
+        moved1: row.moved1 || match?.moved1,
+        moved2: row.moved2 || match?.moved2,
+        status: row.status || match?.status || "",
         aftercareDocId: row.aftercareDocId || match?.aftercareDocId || "",
         aftercarePdfUrl: row.aftercarePdfUrl || match?.aftercarePdfUrl || "",
       };

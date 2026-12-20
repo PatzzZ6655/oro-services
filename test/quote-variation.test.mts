@@ -11,6 +11,8 @@ import {
   variationExportProperties,
   variationFileName,
   variationMoveProperties,
+  variationRejectProperties,
+  variationDecisionMark,
   nextVariationStep,
   variationPdfName,
   variationTemplate,
@@ -55,6 +57,12 @@ test("tokens and Notion writes have no date and no email", () => {
   assert.equal(JSON.stringify(moved).includes('"date"'), false);
   assert.equal((moved.quote["PDF Moved (Variation 2)"] as { checkbox: boolean }).checkbox, true);
   assert.equal((moved.job.Status as { select: { name: string } }).select.name, "Variation 2");
+  const rejected = variationRejectProperties("variation1");
+  assert.equal(rejected.status, "Rejected (variation 1)_Webhook");
+  assert.equal(variationDecisionMark("variation1", "Approved (variation 1)_Webhook", false), "approve");
+  assert.equal(variationDecisionMark("variation2", "Rejected (variation 2)_Webhook", false), "reject");
+  assert.equal(variationDecisionMark("variation2", "Approved (variation 1)_Webhook", false), "");
+  assert.equal(variationDecisionMark("variation1", "", true), "approve");
 });
 
 function page(properties: Record<string, unknown>): Response {
@@ -193,6 +201,48 @@ test("variation 1 PDF is exported into Recently and a filed PDF moves to Approve
   });
   assert.equal(moved.ok, true);
   assert.match(moved.message, /Emoro Approved/);
+});
+
+test("rejecting variation 1 moves only that PDF to Cancelled and does not email", async () => {
+  const calls: string[] = [];
+  const rejected = await runVariation({
+    action: "reject1",
+    business: "emoro",
+    jobId,
+    pageId: quoteId,
+    driveToken: "drive-token",
+    notionToken: "notion-token",
+    fetchImpl: (async (url: string, init?: RequestInit) => {
+      const target = String(url);
+      calls.push(`${init?.method ?? "GET"} ${target}`);
+      assert.equal(target.includes("gmail") || target.includes("sms"), false);
+      if ((init?.method ?? "GET") === "GET" && target.includes("api.notion.com") && target.includes(quoteId)) return page(quotePage());
+      if ((init?.method ?? "GET") === "GET" && target.includes("api.notion.com")) return page(jobPage());
+      if ((init?.method ?? "GET") === "GET" && target.includes("drive")) {
+        return Response.json({ id: "pdf-v1", name: "v.pdf", mimeType: "application/pdf", parents: [recentQuoteFolder.emoro], trashed: false });
+      }
+      if (target.includes("addParents=")) {
+        assert.match(target, new RegExp(quoteDecisionFolders.emoro.reject));
+        assert.equal(target.includes(quoteDecisionFolders.emoro.approve), false);
+        return Response.json({ id: "pdf-v1" });
+      }
+      if (init?.method === "PATCH" && target.includes(quoteId)) {
+        const body = JSON.parse(String(init.body)) as { properties: Record<string, { checkbox?: boolean; select?: { name: string } }> };
+        assert.equal(body.properties.Status?.select?.name, "Rejected (variation 1)_Webhook");
+        assert.equal(body.properties["PDF Moved (Variation 1)"], undefined);
+        assert.equal(body.properties["PDF ID (Variation 2)"], undefined);
+        return Response.json({ ok: true });
+      }
+      if (init?.method === "PATCH") {
+        assert.fail("Rejecting a variation must not change the job status.");
+      }
+      return new Response("missing", { status: 500 });
+    }) as typeof fetch,
+  });
+  assert.equal(rejected.ok, true);
+  assert.equal(rejected.status, "Rejected (variation 1)_Webhook");
+  assert.match(rejected.message, /Emoro Cancelled/);
+  assert.equal(calls.some((call) => call.includes("gmail") || call.includes("sms")), false);
 });
 
 test("a variation doc already on the quote is not copied again", async () => {

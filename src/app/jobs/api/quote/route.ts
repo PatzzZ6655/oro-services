@@ -68,7 +68,7 @@ import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 export const maxDuration = 120;
 
 function variationAction(value: unknown): VariationAction | "" {
-  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "next") return value;
+  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "reject1" || value === "reject2" || value === "next") return value;
   return "";
 }
 
@@ -248,7 +248,7 @@ export async function POST(request: Request) {
     const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
     if (!action || !pageId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a variation.", changed: false, sent: false }, 400);
     const variationTest = isDepartStyleTestJob({ title, address, phones });
-    if (action === "export1" || action === "export2" || action === "move1" || action === "move2") {
+    if (action === "export1" || action === "export2" || action === "move1" || action === "move2" || action === "reject1" || action === "reject2") {
       if (!variationFileOpen(process.env, variationTest)) {
         return jobsJson({ ok: false, message: "Export or move of an existing variation is off for this job. Nothing was changed.", changed: false, sent: false }, 403);
       }
@@ -538,6 +538,8 @@ export async function POST(request: Request) {
               doc2Url: docLink(side?.doc2 ?? page.doc2 ?? ""),
               pdf1Url: side?.pdf1Url ?? page.pdf1Url ?? "",
               pdf2Url: side?.pdf2Url ?? page.pdf2Url ?? "",
+              moved1: page.moved1 === true,
+              moved2: page.moved2 === true,
               aftercareDocId: side?.aftercareDocId ?? page.aftercareDocId ?? "",
               aftercareDocUrl: docLink(side?.aftercareDocId ?? page.aftercareDocId ?? ""),
               aftercarePdfUrl: side?.aftercarePdfUrl ?? page.aftercarePdfUrl ?? "",

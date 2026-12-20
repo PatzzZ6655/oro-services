@@ -8,6 +8,9 @@ import { readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { recentQuoteFolder } from "@/lib/platform/drive/quote-pdf";
 import { quoteWordFolder } from "@/lib/platform/drive/quote-word";
 import { rollupText } from "@/lib/platform/fields";
+import { variationRejectedStatus } from "@/lib/platform/drive/quote-variation-mark";
+
+export { variationApprovedStatus, variationRejectedStatus, variationDecisionMark } from "@/lib/platform/drive/quote-variation-mark";
 
 /** Off unless the env is exactly 1. Notion buttons keep calling Make. */
 export function variationEnabled(env: object = process.env): boolean {
@@ -36,7 +39,7 @@ const templateIds = new Set<string>([
 ]);
 
 export type VariationKind = "variation1" | "variation2" | "fence";
-export type VariationAction = "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2" | "next";
+export type VariationAction = "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2" | "reject1" | "reject2" | "next";
 
 /** V1 when that doc id is empty, otherwise V2. Both filled means there is no next variation. */
 export function nextVariationStep(doc1: string, doc2: string): "copy1" | "copy2" | "" {
@@ -46,7 +49,7 @@ export function nextVariationStep(doc1: string, doc2: string): "copy1" | "copy2"
 }
 
 export function variationKind(action: VariationAction): VariationKind {
-  if (action === "copy2" || action === "export2" || action === "move2") return "variation2";
+  if (action === "copy2" || action === "export2" || action === "move2" || action === "reject2") return "variation2";
   if (action === "fence") return "fence";
   return "variation1";
 }
@@ -118,6 +121,11 @@ export function variationExportProperties(kind: "variation1" | "variation2", pdf
   };
 }
 
+export function variationRejectProperties(kind: "variation1" | "variation2"): { quote: Record<string, unknown>; status: string } {
+  const status = variationRejectedStatus(kind);
+  return { quote: { Status: { select: { name: status } } }, status };
+}
+
 export function variationMoveProperties(kind: "variation1" | "variation2"): { quote: Record<string, unknown>; job: Record<string, unknown>; status: string } {
   const which = kind === "variation1" ? "1" : "2";
   const label = `Variation ${which}`;
@@ -162,8 +170,10 @@ async function patchNotion(pageId: string, properties: Record<string, unknown>, 
       : "";
     if (status) {
       await opened.query(`UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [pageId, status]).catch(() => undefined);
-      const { writeNeonJobPatch } = await import("@/lib/platform/cutover/neon-jobs");
-      await writeNeonJobPatch(jobId, properties, opened.query).catch(() => false);
+      if (pageId.replace(/-/g, "") === jobId.replace(/-/g, "")) {
+        const { writeNeonJobPatch } = await import("@/lib/platform/cutover/neon-jobs");
+        await writeNeonJobPatch(jobId, properties, opened.query).catch(() => false);
+      }
     }
     await enqueueNotionBackup({ kind: "quote", notionId: pageId, payload: { properties }, query: opened.query });
     return true;
@@ -426,6 +436,16 @@ export async function runVariation(input: {
   }
 
   const which = kind === "variation2" ? "variation2" : "variation1";
+  if ((input.action === "move1" || input.action === "move2" || input.action === "reject1" || input.action === "reject2") && !(which === "variation1" ? facts.pdf1 : facts.pdf2)) {
+    const exported = await runVariation({ ...input, action: which === "variation1" ? "export1" : "export2" });
+    if (!exported.ok) return exported;
+    const again = await loadJob(input);
+    if ("ok" in again) return again;
+    if (!(which === "variation1" ? again.facts.pdf1 : again.facts.pdf2)) {
+      return { ok: false, changed: true, status: exported.status, message: "The variation PDF is in Recently. It was not filed.", http: 502 };
+    }
+    return runVariation(input);
+  }
   if (input.action === "export1" || input.action === "export2") {
     const docId = which === "variation1" ? facts.doc1 : facts.doc2;
     if (!docId) return { ok: true, changed: false, status: "", message: "This variation has no document. Nothing was changed.", http: 200 };
@@ -444,13 +464,14 @@ export async function runVariation(input: {
     return { ok: true, changed: true, status: which === "variation1" ? "Pending Approved (variation 1)" : "Pending Approved (variation 2)", message: "The variation PDF is in Recently.", http: 200 };
   }
 
+  const rejecting = input.action === "reject1" || input.action === "reject2";
   const movedAlready = which === "variation1" ? facts.moved1 : facts.moved2;
-  if (movedAlready) return { ok: true, changed: false, status: "", message: "This variation PDF is already filed. Nothing was moved.", http: 200 };
+  if (!rejecting && movedAlready) return { ok: true, changed: false, status: "", message: "This variation PDF is already filed. Nothing was moved.", http: 200 };
   const pdfId = which === "variation1" ? facts.pdf1 : facts.pdf2;
   if (!pdfId) return { ok: true, changed: false, status: "", message: "This variation has no PDF. Nothing was changed.", http: 200 };
   const file = await readDriveFile(input.driveToken, pdfId, input.fetchImpl);
   if (!file) return { ok: false, changed: false, status: "", message: "The variation PDF could not be read. Nothing was changed.", http: 502 };
-  const to = quoteDecisionFolders[input.business].approve;
+  const to = rejecting ? quoteDecisionFolders[input.business].reject : quoteDecisionFolders[input.business].approve;
   const plan = quoteParentMove(file.parents, to);
   if ("blocked" in plan) return { ok: false, changed: false, status: "", message: `${plan.blocked} Nothing was changed.`, http: 502 };
   if (!("already" in plan)) {
@@ -461,6 +482,12 @@ export async function runVariation(input: {
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) return { ok: false, changed: false, status: "", message: "The variation PDF was not moved. Nothing was changed.", http: 502 };
+  }
+  if (rejecting) {
+    const writes = variationRejectProperties(which);
+    const quoteSaved = await patchNotion(input.pageId, writes.quote, input.notionToken, input.fetchImpl, input.jobId);
+    if (!quoteSaved) return { ok: false, changed: true, status: "", message: "The PDF is in Cancelled. The quote was not updated.", http: 502 };
+    return { ok: true, changed: true, status: writes.status, message: `The variation PDF is in ${input.business === "emoro" ? "Emoro" : "Emporo"} Cancelled. The variation is rejected.`, http: 200 };
   }
   const writes = variationMoveProperties(which);
   const quoteSaved = await patchNotion(input.pageId, writes.quote, input.notionToken, input.fetchImpl, input.jobId);
