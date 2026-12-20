@@ -164,7 +164,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend" || mode === "invoiceMarkOutside") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend" || mode === "invoiceMarkOutside" || mode === "invoiceStatus") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -192,6 +192,28 @@ export async function POST(request: Request) {
         return invoiceTypeChoice(type, found ? { id: file.id as string, name } : null);
       }));
       return jobsJson({ ok: true, mode: "invoiceTemplates", types });
+    }
+    if (mode === "invoiceStatus") {
+      if (input.confirm !== true) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Confirm the change. The invoice status was not changed." }, 400);
+      const number = typeof input.number === "string" ? input.number.trim() : "";
+      const status = typeof input.status === "string" ? input.status.trim() : "";
+      if (!number || !status) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Choose an invoice and a status. Nothing was changed." }, 400);
+      const { writeInvoiceStatus } = await import("@/lib/platform/invoices/status-write");
+      const written = await writeInvoiceStatus({
+        business,
+        jobId,
+        title,
+        pageId: typeof input.pageId === "string" ? input.pageId.trim() : "",
+        number,
+        invoiceType: typeof input.type === "string" ? input.type : "",
+        status,
+        currentStatus: typeof input.currentStatus === "string" ? input.currentStatus : "",
+        completeJob: input.completeJob === true,
+        paidOn: typeof input.paidOn === "string" ? input.paidOn : "",
+        token: process.env.NOTION_TOKEN?.trim() ?? "",
+        fetchImpl: fetch,
+      });
+      return jobsJson({ ok: written.ok, mode, sent: false, emailed: false, status: written.status, jobStatus: written.jobStatus, owned: written.owned, message: written.message }, written.ok ? 200 : 400);
     }
     if (mode === "invoiceMarkOutside") {
       if (input.confirm !== true) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Confirm the change. Nothing was marked sent." }, 400);
