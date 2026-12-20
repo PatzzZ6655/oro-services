@@ -140,9 +140,8 @@ export async function POST(request: Request) {
     ? keepNeonOwnedDocList(mergeDocListRows(notion, billing), neonRows, createdByJob)
     : mergeDocListRows(notion, billing);
   const cached = await applyStoredDocumentAmounts(merged);
-  const filled = kind === "quote"
-    ? await applyLatestDocumentAmounts(cached)
-    : input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
-  const rows = neonPrimaryOn() ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
+  const filled = kind !== "quote" && input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
+  const owned = neonPrimaryOn() ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
+  const rows = kind === "quote" ? await applyLatestDocumentAmounts(owned) : owned;
   return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });
 }

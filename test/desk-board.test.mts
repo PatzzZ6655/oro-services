@@ -220,7 +220,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.includes("<ActionHint id=\"quoteVariation\" />\n              {confirm"), false);
   assert.match(desk, /aria-label="Accepted \/ Rejected"/);
   assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts/);
-  assert.match(readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8"), /kind === "quote"[\s\S]*applyLatestDocumentAmounts/);
+  assert.match(readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts\(owned\)/);
   assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /notion\?\.docId/);
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
   const jobsLayout = readFileSync(new URL("../src/app/jobs/layout.tsx", import.meta.url), "utf8");
