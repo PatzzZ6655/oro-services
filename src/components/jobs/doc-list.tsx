@@ -12,6 +12,7 @@ import { amountFillHint, amountFillMaxRounds, shouldContinueAmountFill } from "@
 import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
+import { invoiceStatusChoices, invoiceStatusIsPaid, invoiceStatusJobStatus } from "@/lib/jobs-app/invoice-status";
 
 export function DocList({ kind }: { kind: DocListKind }) {
   const [business, setBusiness] = useState<DocListBusiness>("emoro");
@@ -120,7 +121,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
             <li key={`${row.business}:${row.id}`} className="rounded-2xl border border-slate-200 px-4 py-3">
               <a href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} target="_blank" rel="noopener noreferrer" className="text-base font-semibold underline">{row.number || "—"}</a>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
-              <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>
+              {row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={setNote} onError={setError} onRefresh={() => void load()} /> : <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>}
               <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</p>
               {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
               {(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1 ? <p className="mt-1 text-xs font-semibold text-amber-800">Same number on another row</p> : null}
@@ -198,6 +199,79 @@ export function DocList({ kind }: { kind: DocListKind }) {
   );
 }
 
+function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocListRow; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
+  const [choice, setChoice] = useState(row.status);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [completeJob, setCompleteJob] = useState(false);
+  const choices = invoiceStatusChoices(row.business, row.invoiceType, row.status);
+  const nextJob = invoiceStatusJobStatus(row.invoiceType, choice, completeJob);
+
+  function apply() {
+    setBusy(true);
+    setFeedback("");
+    onError("");
+    void postJobs<{ message: string }>("/jobs/api/invoice", {
+      mode: "invoiceStatus",
+      confirm: true,
+      business: row.business,
+      jobId: row.jobId,
+      title: row.title,
+      address: row.address,
+      pageId: row.id,
+      number: row.number,
+      type: row.invoiceType,
+      status: choice,
+      currentStatus: row.status,
+      completeJob,
+      paidOn: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
+    }).then((result) => {
+      setFeedback(result.message);
+      onNote(result.message);
+      setConfirm(false);
+      onRefresh();
+    }).catch((reason: unknown) => {
+      const message = reason instanceof JobsClientError ? reason.message : "The invoice status was not changed.";
+      setFeedback(message);
+      onError(message);
+    }).finally(() => setBusy(false));
+  }
+
+  return (
+    <div className="flex min-w-48 flex-col gap-1">
+      <select
+        aria-label={`Status for ${row.number || "invoice"}`}
+        value={choice}
+        disabled={busy}
+        onChange={(event) => {
+          const next = event.target.value;
+          setChoice(next);
+          setFeedback("");
+          setCompleteJob(false);
+          setConfirm(next !== row.status);
+        }}
+        className="min-h-11 rounded-xl border border-slate-300 bg-white px-2 text-sm"
+      >
+        {choices.map((status) => <option key={status} value={status}>{status}</option>)}
+      </select>
+      {confirm ? (
+        <div className="flex flex-col gap-1">
+          <p>{deskConfirmAsk("Change invoice status")}</p>
+          <p className="text-xs text-neutral-500">{actionHint("statusSave")}</p>
+          {invoiceStatusIsPaid(choice) && invoiceCompleteTick(row.invoiceType) ? (
+            <label className="flex items-center gap-2"><input type="checkbox" checked={completeJob} onChange={(event) => setCompleteJob(event.target.checked)} />Mark the platform job Complete</label>
+          ) : null}
+          {nextJob ? <p>The platform job will be set to {statusDisplayLabel(nextJob) || nextJob}.</p> : <p>The job status stays as it is.</p>}
+          <button type="button" className="w-fit underline" disabled={busy} onClick={() => apply()}>{busy ? deskBusyLabel : deskConfirmYes}</button>
+          <button type="button" className="w-fit underline" onClick={() => { setChoice(row.status); setConfirm(false); }}>{deskConfirmNo}</button>
+        </div>
+      ) : null}
+      {feedback ? <p>{feedback}</p> : null}
+    </div>
+  );
+}
+
 function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: DocListRow; duplicate: boolean; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState("");
@@ -234,7 +308,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <a href={jobHref} target="_blank" rel="noopener noreferrer" className="underline">{row.address || "—"}</a>
       </td>
-      <td className="border-b border-slate-200 px-3 py-3 text-sm">{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={onNote} onError={onError} onRefresh={onRefresh} /> : <>{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</>}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
