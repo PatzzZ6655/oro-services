@@ -18,6 +18,7 @@ test("document number search ignores case, underscores, and leading zeros", () =
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "200"), true);
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "emb_inv_200"), true);
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "test st"), true);
+  assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "test street"), true);
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "110"), true);
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "999"), false);
 });

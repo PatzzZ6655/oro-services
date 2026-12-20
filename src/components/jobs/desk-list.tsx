@@ -22,7 +22,7 @@ import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import { deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
 function docHref(docId: string): string {
@@ -57,8 +57,7 @@ export function DeskList() {
   const liveRows = (rows ?? []).filter((row) => showTest ? row.test : !row.test);
   const statusRows = deskRowsForMain(liveRows, main);
   const sorted = deskRowsSorted(deskRowsForQuick(statusRows, quick, today), sort, today);
-  const needle = find.trim().toLowerCase();
-  const shown = needle ? sorted.filter((row) => [row.address, row.title, row.tenantName, row.quote?.number, row.quote?.customer, ...row.invoices.map((invoice) => invoice.number), ...row.invoices.map((invoice) => invoice.customer)].some((value) => (value ?? "").toLowerCase().includes(needle))) : sorted;
+  const shown = find.trim() ? sorted.filter((row) => deskRowMatchesSearch(row, find)) : sorted;
   const testCount = (rows ?? []).filter((row) => row.test).length;
   const quickChips: { id: DeskQuickChip; label: string }[] = [
     { id: "today", label: "Today" },
