@@ -61,6 +61,25 @@ async function commentNotion(notionId: string, comment: string, fetchImpl: typeo
   return { ok: true };
 }
 
+async function resolveRelationIds(query: Query, properties: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(properties)) {
+    if (!value || typeof value !== "object" || !Array.isArray((value as { relation?: unknown }).relation)) {
+      next[key] = value;
+      continue;
+    }
+    const relation = (value as { relation: { id?: string }[] }).relation;
+    const mapped = [];
+    for (const item of relation) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      const notionId = id ? await mappedNotionId(query, id) : "";
+      mapped.push({ id: notionId || id });
+    }
+    next[key] = { relation: mapped };
+  }
+  return next;
+}
+
 async function mappedNotionId(query: Query, localId: string): Promise<string> {
   if (!localId.trim()) return "";
   const note = await query<{ before_text: string }>(
@@ -101,10 +120,11 @@ async function createNotionPage(
   const bodyParent = parent.databaseId
     ? { database_id: parent.databaseId }
     : { type: "data_source_id", data_source_id: parent.dataSourceId ?? "" };
+  const resolved = await resolveRelationIds(query, properties);
   const response = await fetchImpl("https://api.notion.com/v1/pages", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ parent: bodyParent, properties }),
+    body: JSON.stringify({ parent: bodyParent, properties: resolved }),
     signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
   if (!response?.ok) return { ok: false, error: `Notion create failed (${response?.status ?? 0}).` };

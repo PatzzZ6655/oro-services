@@ -90,4 +90,11 @@ test("remaining Notion paths and the OpenClaw job list apply the cutoff", () => 
   assert.match(quotes, /crypto\.randomUUID/);
   const jobContacts = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
   assert.match(jobContacts, /dataSourceId: parent\.data_source_id/);
+  const copy = readFileSync(new URL("../src/lib/platform/copy.ts", import.meta.url), "utf8");
+  assert.equal(copy.includes("applyOfficeAddressSchema"), false);
+  const vouchers = readFileSync(new URL("../src/lib/platform/vouchers/run.ts", import.meta.url), "utf8");
+  assert.equal(vouchers.includes("CREATE TABLE"), false);
+  const native = readFileSync(new URL("../src/lib/platform/native-job/create.ts", import.meta.url), "utf8");
+  assert.equal(native.includes("api.notion.com"), false);
+  assert.match(native, /crypto\.randomUUID/);
 });

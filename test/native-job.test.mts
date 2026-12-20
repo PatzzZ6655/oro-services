@@ -59,7 +59,7 @@ test("the Notion title, description, and work order match what Make writes", () 
   assert.ok(phoneLookupValues("0430 016 655").includes("+61430016655"));
 });
 
-test("a TEST job is written to Notion and the copy database, and Make is not called", async () => {
+test("a TEST job is written to the copy database and queued for Notion, and Make is not called", async () => {
   const calls: { url: string; body: Record<string, unknown> | null }[] = [];
   const sql: { text: string; params: unknown[] }[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -98,74 +98,53 @@ test("a TEST job is written to Notion and the copy database, and Make is not cal
   assert.equal(result.body.email1, "zhuyubskl@gmail.com");
   assert.equal(result.body.voucherStatus, "error");
   assert.equal(calls.some((call) => /make\.com/i.test(call.url)), false);
-  const created = calls.filter((call) => call.url.endsWith("/v1/pages") && call.body && "parent" in (call.body ?? {}));
-  const contact = created.find((call) => {
-    const properties = call.body?.properties as Record<string, unknown>;
-    return properties?.Name;
-  });
-  assert.ok(contact);
-  const contactProps = contact?.body?.properties as Record<string, unknown>;
-  assert.equal("Property" in contactProps, false);
-  assert.deepEqual(contactProps.Email, { email: "zhuyubskl@gmail.com" });
-  assert.deepEqual(contactProps.Select, { select: { name: "Tenant" } });
-  const job = created.find((call) => {
-    const properties = call.body?.properties as Record<string, unknown>;
-    return properties?.Job;
-  });
-  const jobProps = job?.body?.properties as Record<string, unknown>;
-  assert.deepEqual(jobProps.Status, { select: { name: "New Work Order" } });
+  assert.equal(calls.some((call) => call.url.includes("api.notion.com")), false);
+  const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
+  assert.ok(queued.length >= 4);
+  const contactPayload = queued.map((row) => String(row.params[4] ?? "")).find((payload) => payload.includes("\"Name\""));
+  assert.ok(contactPayload);
+  assert.equal(contactPayload?.includes("\"Property\""), false);
+  assert.match(contactPayload ?? "", /zhuyubskl@gmail.com/);
+  assert.match(contactPayload ?? "", /Tenant/);
+  const jobPayload = queued.map((row) => String(row.params[4] ?? "")).find((payload) => payload.includes("\"Job\""));
+  assert.match(jobPayload ?? "", /New Work Order/);
   const quoted = await createNativeJob(form({ jobType: "quote", access: "vacant" }), {
     env: { PLATFORM_NATIVE_NEW_JOB: "1" },
     fetchImpl,
     open: async () => ({ query, branch: testBranchId }),
   });
   assert.equal(quoted.status, 200);
-  const quotedJob = calls.filter((call) => call.url.endsWith("/v1/pages") && call.body && "parent" in (call.body ?? {})).filter((call) => {
-    const properties = call.body?.properties as Record<string, unknown>;
-    return properties?.Job;
-  }).at(-1);
-  assert.deepEqual((quotedJob?.body?.properties as Record<string, unknown> | undefined)?.Status, { select: { name: "Quoting (Collect Key)" } });
   assert.equal(sql.some((row) => row.params.includes("Quoting (Collect Key)")), true);
-  assert.ok(jobProps.Property);
-  assert.ok(jobProps.Contacts);
-  assert.ok(jobProps.Customer);
+  assert.match(jobPayload ?? "", /Property/);
+  assert.match(jobPayload ?? "", /Contacts/);
+  assert.match(jobPayload ?? "", /Customer/);
   assert.match(sql.map((row) => row.text).join("\n"), /INSERT INTO platform\.jobs/);
   assert.match(sql.map((row) => row.text).join("\n"), /INSERT INTO platform\.job_contacts/);
   assert.match(sql.map((row) => row.text).join("\n"), /native_source = 'native'/);
-  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
-  assert.equal(jobInsert?.params.includes("2026-12-10T01:11:09.704Z"), true);
 });
 
 test("an existing property and tenant are reused, and a blank tenant email is filled", async () => {
-  const calls: { url: string; method: string; body: Record<string, unknown> | null }[] = [];
+  const calls: { url: string; method: string }[] = [];
+  const sql: { text: string; params: unknown[] }[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
-    const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
-    calls.push({ url, method: init?.method ?? "GET", body });
-    if (url.includes("995aadfb-bfee-4b4d-8b92-b39d80304c1a")) {
-      return Response.json({ results: [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", properties: { Address: { title: [{ plain_text: "Unit 9/99 Native Test St, Testville" }] } } }] });
-    }
-    if (url.includes("897728e3-ee66-4be3-89ae-740d896d6b77")) {
-      return Response.json({ results: [{ id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", properties: { Customer: { title: [{ plain_text: "Native Test Agency - Pat Test" }] }, Email: { email: "zhuyubskl@gmail.com" } } }] });
-    }
-    if (url.includes("8df4fd74-0cdb-426e-8c42-d45038551b7d")) {
-      return Response.json({ results: [{ id: "cccccccc-cccc-cccc-cccc-cccccccccccc", properties: { Name: { title: [{ plain_text: "Test Tenant" }] }, Email: { email: null } } }] });
-    }
-    if (init?.method === "PATCH") return Response.json({ id: "cccccccc-cccc-cccc-cccc-cccccccccccc", properties: { Email: { email: "zhuyubskl@gmail.com" } } });
-    return Response.json({ id: "dddddddd-dddd-dddd-dddd-dddddddddddd", url: "https://www.notion.so/job", properties: body?.properties ?? {} });
+    calls.push({ url: String(input), method: init?.method ?? "GET" });
+    return Response.json({ results: [] });
   };
-  const query: Query = async () => [];
+  const query: Query = async (text, params = []) => {
+    sql.push({ text, params });
+    if (text.includes("FROM platform.properties")) return [{ notion_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", address: "Unit 9/99 Native Test St, Testville VIC 3108" }] as never[];
+    if (text.includes("role = 'customer'")) return [{ notion_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Native Test Agency - Pat Test", email: "zhuyubskl@gmail.com" }] as never[];
+    if (text.includes("role = 'tenant'")) return [{ notion_id: "cccccccccccccccccccccccccccccccc", name: "Test Tenant", phone: "0430016655", email: "" }] as never[];
+    return [];
+  };
   const result = await createNativeJob(form(), {
     env: { PLATFORM_NATIVE_NEW_JOB: "1" },
     fetchImpl,
     open: async () => ({ query, branch: testBranchId }),
   });
   assert.equal(result.status, 200);
-  const posts = calls.filter((call) => call.method === "POST" && call.url.endsWith("/pages"));
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0]?.url.includes("make"), false);
-  const patch = calls.find((call) => call.method === "PATCH");
-  assert.deepEqual(patch?.body, { properties: { Email: { email: "zhuyubskl@gmail.com" } } });
+  assert.equal(calls.some((call) => call.url.includes("api.notion.com")), false);
+  assert.equal(sql.some((row) => row.text.includes("UPDATE platform.contacts SET email")), true);
   assert.equal(result.body.ok && result.body.propertyCreated, false);
   assert.equal(result.body.ok && result.body.contact1Created, false);
 });

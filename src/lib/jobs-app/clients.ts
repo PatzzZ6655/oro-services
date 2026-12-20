@@ -79,9 +79,15 @@ export async function findAgencyClients(
       ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; office_address: string | null }>(
         `SELECT notion_id, name, company, email, office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
         [business],
-      ).catch(() => [])
+      ).catch(() => null)
       : [];
-    return matchAgencyClients(agency, hint, rows.map((row) => ({
+    const customerRows = rows ?? (opened
+      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; office_address: string | null }>(
+        `SELECT notion_id, name, company, email, '' AS office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+        [business],
+      ).catch(() => [])
+      : []);
+    return matchAgencyClients(agency, hint, customerRows.map((row) => ({
       id: row.notion_id.replace(/-/g, ""),
       name: row.name ?? "",
       company: row.company ?? "",

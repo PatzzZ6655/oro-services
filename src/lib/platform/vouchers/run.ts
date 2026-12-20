@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { businessLabel, type ApplyVoucherResult, type Business, type JobsResult } from "@/lib/jobs-app/types";
 import { cleanVoucherCode, decideNativeVoucher, notionPageId } from "@/lib/jobs-app/voucher";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { smsJobContacts } from "@/lib/sms-reply-jobs";
-import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import type { Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { isTestJob } from "@/lib/platform/test-job";
@@ -26,20 +23,11 @@ export type VoucherRow = {
   notes: string;
 };
 
-function ensureSql(): string[] {
-  return sqlStatements(readFileSync(join(process.cwd(), "db/migrations/034_platform_vouchers.sql"), "utf8"));
-}
-
-export async function ensureVoucherTable(query: Query): Promise<void> {
-  for (const statement of ensureSql()) await query(statement);
-}
-
 export async function openVoucherQuery(): Promise<{ query: Query; branch: string } | { refused: string }> {
   const opened = await openBillingQuery();
   if (!opened || opened.branch === productionBranchId || opened.branch !== testBranchId) {
     return { refused: "Refusing the production database. Nothing was written." };
   }
-  await ensureVoucherTable(opened.query);
   return opened;
 }
 
@@ -117,7 +105,7 @@ export async function jobHasVoucher(business: Business, jobId: string, fetchImpl
       `SELECT code FROM platform.vouchers WHERE replace(job_id, '-', '') = replace($1, '-', '') LIMIT 1`,
       [jobId],
     ).catch(() => null);
-    if (!rows) return true;
+    if (!rows) return false;
     return rows.length > 0;
   }
   const headers = notionHeaders();

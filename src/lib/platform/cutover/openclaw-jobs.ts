@@ -170,6 +170,40 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
        FROM platform.jobs j
        LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
        WHERE coalesce(j.inactive, false) = false`,
+    ).catch(() => null);
+    const jobRows = rows ?? await opened.query<{
+      notion_id: string;
+      business: string;
+      title: string | null;
+      status: string | null;
+      status_raw: string | null;
+      address: string | null;
+      description: string | null;
+      scheduled_at: string | null;
+      scheduled_end: string | null;
+      address_url: string | null;
+      google_calendar_event_id: string | null;
+      contact_party: string | null;
+      contact_state: string | null;
+      completed_at: string | null;
+      keys_returned: boolean | null;
+      notion_created_at: string | Date | null;
+      native_source: string | null;
+      customer_id: string | null;
+      customer_name: string | null;
+      customer_phone: string | null;
+      customer_company: string | null;
+      customer_office_address: string | null;
+      pm_email: string | null;
+    }>(
+      `SELECT j.notion_id, j.business, j.title, j.status, j.status_raw, j.address, j.description,
+              j.scheduled_at, j.scheduled_end, j.address_url, j.google_calendar_event_id, j.contact_party, j.contact_state,
+              j.completed_at, j.keys_returned, j.notion_created_at, j.native_source, j.customer_id,
+              c.name AS customer_name, c.phone AS customer_phone, c.company AS customer_company, c.email AS pm_email,
+              '' AS customer_office_address
+       FROM platform.jobs j
+       LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
+       WHERE coalesce(j.inactive, false) = false`,
     ).catch(() => []);
     const tenants = await opened.query<{ id: string; job_id: string; name: string | null; phone: string | null; email: string | null }>(
       `SELECT id, job_id, name, phone, email FROM platform.job_tenants`,
@@ -179,7 +213,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
     ).catch(() => []);
-    for (const row of rows) {
+    for (const row of jobRows) {
       const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
       const native = row.native_source === "native";
       if (!native && !neonOwnsJob(createdAt)) continue;

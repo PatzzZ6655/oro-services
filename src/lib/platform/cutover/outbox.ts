@@ -33,7 +33,6 @@ export async function openBackupQuery(): Promise<Query | null> {
   if (!opened) return null;
   if (opened.branch === productionBranchId || opened.branch.includes(productionBranchId)) return null;
   if (opened.branch && opened.branch !== testBranchId && !opened.branch.includes(testBranchId)) return null;
-  await ensureBackupSchema(opened.query);
   return opened.query;
 }
 

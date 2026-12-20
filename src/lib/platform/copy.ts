@@ -6,7 +6,6 @@ import { mapContact, mapCustomer, mapInvoice, mapJob, mapProperty, mapQuote, map
 import { reconcile, reportText, type BusinessSnapshot, type KeyRow, type ReconcileReport } from "@/lib/platform/reconcile";
 import {
   applyPlatformSchema,
-  applyOfficeAddressSchema,
   applyShadowFieldSchema,
   replaceDocuments,
   replaceJobContacts,
@@ -47,7 +46,6 @@ export async function copyPlatform(input: {
 }): Promise<{ report: ReconcileReport; text: string }> {
   await applyPlatformSchema(input.query, input.sql);
   await applyShadowFieldSchema(input.query);
-  await applyOfficeAddressSchema(input.query);
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const selected = input.businesses ?? businesses;
   const snapshots: BusinessSnapshot[] = [];

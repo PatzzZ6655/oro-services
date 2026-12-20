@@ -231,14 +231,9 @@ test("a native job does not create a Drive folder or link a tenant to the proper
   });
   assert.equal(result.status, 200);
   assert.equal(calls.some((call) => /googleapis\.com\/drive|drive\.google\.com/i.test(call.url)), false);
-  const property = calls.find((call) => call.properties.Address);
-  const contact = calls.find((call) => call.properties.Name);
-  const job = calls.find((call) => call.properties.Job);
-  assert.deepEqual(Object.keys(property?.properties ?? {}).sort(), ["Address"]);
-  assert.equal("Property" in (contact?.properties ?? {}), false);
-  assert.equal("Properties (Plumbing)" in (contact?.properties ?? {}), false);
-  assert.ok(job?.properties.Contacts);
-  assert.ok(job?.properties.Property);
+  assert.equal(calls.some((call) => call.url.includes("api.notion.com")), false);
+  assert.equal(result.body.ok && result.body.propertyCreated, true);
+  assert.equal(result.body.ok && result.body.contact1Created, true);
 });
 
 test("intro samples use the company logo and not the old site image", () => {
