@@ -121,7 +121,7 @@ export function DeskBoard({
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} customerTitles={customerTitles} showDocuments={false} />
+              <DeskSummary row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} />
               {panel(open)}
             </div>
           </aside>
@@ -212,7 +212,7 @@ function DeskPanelHead({
   );
 }
 
-function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
+function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, showKeys = true, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; showKeys?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
   const mapped = row.main ? deskMainLabels[row.main] : "";
   const detail = statusDetailShown(mapped, row.status);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
@@ -251,11 +251,11 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
       <Section title="People">
         <Field label="Tenant" value={tenant || "—"} />
         <div>
-          <p className="text-xs text-slate-500">Tenant phone</p>
+          <p className="text-xs font-medium text-slate-500">Tenant phone</p>
           <p className="text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={row.tenantPhoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
         </div>
         <div>
-          <p className="text-xs text-slate-500">Tenant email</p>
+          <p className="text-xs font-medium text-slate-500">Tenant email</p>
           <p className="text-sm text-slate-900">{row.tenantEmail ? <MutedValue value={row.tenantEmail} muted={row.tenantEmailMuted} badge={wrongEmailLabel} /> : "—"}</p>
         </div>
         <TenantMuteControls
@@ -283,11 +283,13 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
           <ScheduleLink status={row.status} scheduled={row.scheduled ?? ""} jobId={row.jobId} business={row.business} />
         </div>
       </section>
-      <Section title="Keys">
-        <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
-        <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
-        <Field label="Key email" value={row.keyEmailStatus || "—"} />
-      </Section>
+      {showKeys ? (
+        <Section title="Keys">
+          <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
+          <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
+          <Field label="Key email" value={row.keyEmailStatus || "—"} />
+        </Section>
+      ) : null}
       {showDocuments ? (
         <>
           <Section title="Quote">

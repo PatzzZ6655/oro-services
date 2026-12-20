@@ -13,6 +13,15 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
+/* Jobs screens share one pointer rule. Disabled controls keep the default cursor. */
+.jobs-ui :is(a[href], button, select, summary, [role="button"]):not(:disabled):not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+.jobs-ui :is(button, select, input, textarea):disabled {
+  cursor: default;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto !important;

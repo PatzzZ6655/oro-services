@@ -34,7 +34,7 @@ export const viewport: Viewport = {
 
 export default function JobsLayout({ children }: { children: ReactNode }) {
   return (
-    <div lang="en" className="min-h-dvh bg-white text-black">
+    <div lang="en" className="jobs-ui min-h-dvh bg-white text-black">
       {children}
     </div>
   );
