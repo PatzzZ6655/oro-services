@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { calendarDragArmMs } from "@/lib/jobs-app/calendar-drag";
 import { calendarHoldMs, calendarMenuActions, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 
 const jobTouchClass = "select-none [-webkit-touch-callout:none] [-webkit-user-select:none]";
@@ -15,6 +17,8 @@ export function JobPressButton({
   onDragStart,
   onOpen,
   onMenu,
+  touchDrag,
+  onTouchDrop,
   children,
 }: {
   job: CalendarMenuJob | null;
@@ -24,36 +28,175 @@ export function JobPressButton({
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void;
   onOpen: () => void;
   onMenu: (job: CalendarMenuJob) => void;
+  touchDrag?: boolean;
+  onTouchDrop?: (clientX: number, clientY: number) => void;
   children: ReactNode;
 }) {
-  const hold = useRef({ timer: 0, x: 0, y: 0, opened: false });
+  const button = useRef<HTMLButtonElement>(null);
+  const hold = useRef({ timer: 0, arm: 0, x: 0, y: 0, opened: false, dragged: false, armed: false, dragging: false, pointer: -1, touch: false });
+  const dropAt = useRef(onTouchDrop);
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  const [lifted, setLifted] = useState(false);
 
-  function clearHold() {
+  useEffect(() => {
+    dropAt.current = onTouchDrop;
+  }, [onTouchDrop]);
+
+  function clearTimers() {
     if (hold.current.timer) window.clearTimeout(hold.current.timer);
+    if (hold.current.arm) window.clearTimeout(hold.current.arm);
     hold.current.timer = 0;
+    hold.current.arm = 0;
+  }
+
+  function restoreDrag() {
+    if (button.current) button.current.draggable = Boolean(draggable);
+  }
+
+  function resetTouch() {
+    hold.current.armed = false;
+    hold.current.dragging = false;
+    hold.current.pointer = -1;
+    hold.current.touch = false;
+    setGhost(null);
+    setLifted(false);
+    restoreDrag();
   }
 
   function openMenu() {
     if (!job) return;
     hold.current.opened = true;
-    clearHold();
+    clearTimers();
+    resetTouch();
     onMenu(job);
+  }
+
+  function armDrag() {
+    hold.current.arm = 0;
+    if (!hold.current.touch || hold.current.opened || hold.current.dragging) return;
+    hold.current.armed = true;
+    setLifted(true);
+    const node = button.current;
+    if (node && hold.current.pointer >= 0) {
+      try {
+        node.setPointerCapture(hold.current.pointer);
+      } catch {
+        /* capture is optional when the browser already tracks the pointer */
+      }
+    }
   }
 
   function onPointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (!job || event.button !== 0) return;
-    hold.current = { timer: 0, x: event.clientX, y: event.clientY, opened: false };
+    clearTimers();
+    hold.current = { timer: 0, arm: 0, x: event.clientX, y: event.clientY, opened: false, dragged: false, armed: false, dragging: false, pointer: event.pointerId, touch: Boolean(touchDrag && event.pointerType !== "mouse") };
     hold.current.timer = window.setTimeout(openMenu, calendarHoldMs);
+    if (!hold.current.touch) return;
+    event.currentTarget.draggable = false;
+    hold.current.arm = window.setTimeout(armDrag, calendarDragArmMs);
   }
 
   function onPointerMove(event: PointerEvent<HTMLButtonElement>) {
-    if (!hold.current.timer) return;
-    if (calendarMoved(event.clientX - hold.current.x, event.clientY - hold.current.y)) clearHold();
+    const dx = event.clientX - hold.current.x;
+    const dy = event.clientY - hold.current.y;
+    if (hold.current.dragging) {
+      event.preventDefault();
+      setGhost({ x: event.clientX, y: event.clientY });
+      return;
+    }
+    if (hold.current.armed && calendarMoved(dx, dy)) {
+      clearTimers();
+      hold.current.dragging = true;
+      hold.current.dragged = true;
+      setGhost({ x: event.clientX, y: event.clientY });
+      event.preventDefault();
+      return;
+    }
+    if (!hold.current.timer && !hold.current.arm) return;
+    if (calendarMoved(dx, dy)) {
+      clearTimers();
+      if (hold.current.touch && !hold.current.armed) resetTouch();
+    }
   }
 
-  function onPointerEnd() {
-    clearHold();
+  function finishPointer(event: PointerEvent<HTMLButtonElement>, drop: boolean) {
+    const dragged = hold.current.dragging;
+    const x = event.clientX;
+    const y = event.clientY;
+    clearTimers();
+    if (dragged && drop) onTouchDrop?.(x, y);
+    if (dragged) hold.current.dragged = true;
+    resetTouch();
   }
+
+  function onPointerUp(event: PointerEvent<HTMLButtonElement>) {
+    finishPointer(event, true);
+  }
+
+  function onPointerCancel(event: PointerEvent<HTMLButtonElement>) {
+    finishPointer(event, false);
+  }
+
+  function onPointerLeave() {
+    if (hold.current.armed || hold.current.dragging) return;
+    clearTimers();
+  }
+
+  useEffect(() => {
+    if (!touchDrag) return;
+    const move = (event: globalThis.PointerEvent) => {
+      if (!hold.current.touch || event.pointerId !== hold.current.pointer) return;
+      const dx = event.clientX - hold.current.x;
+      const dy = event.clientY - hold.current.y;
+      if (hold.current.dragging) {
+        event.preventDefault();
+        setGhost({ x: event.clientX, y: event.clientY });
+        return;
+      }
+      if (hold.current.armed && calendarMoved(dx, dy)) {
+        clearTimers();
+        hold.current.dragging = true;
+        hold.current.dragged = true;
+        setGhost({ x: event.clientX, y: event.clientY });
+        event.preventDefault();
+      }
+    };
+    const up = (event: globalThis.PointerEvent) => {
+      if (!hold.current.touch || event.pointerId !== hold.current.pointer) return;
+      if (!hold.current.armed && !hold.current.dragging) return;
+      const dragged = hold.current.dragging;
+      clearTimers();
+      if (dragged) dropAt.current?.(event.clientX, event.clientY);
+      if (dragged) hold.current.dragged = true;
+      hold.current.armed = false;
+      hold.current.dragging = false;
+      hold.current.pointer = -1;
+      hold.current.touch = false;
+      setGhost(null);
+      setLifted(false);
+      if (button.current) button.current.draggable = Boolean(draggable);
+    };
+    const cancel = (event: globalThis.PointerEvent) => {
+      if (!hold.current.touch || event.pointerId !== hold.current.pointer) return;
+      if (!hold.current.armed && !hold.current.dragging) return;
+      clearTimers();
+      hold.current.armed = false;
+      hold.current.dragging = false;
+      hold.current.pointer = -1;
+      hold.current.touch = false;
+      setGhost(null);
+      setLifted(false);
+      if (button.current) button.current.draggable = Boolean(draggable);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }, [draggable, touchDrag]);
 
   function onContextMenu(event: MouseEvent<HTMLButtonElement>) {
     if (!job) return;
@@ -62,32 +205,55 @@ export function JobPressButton({
   }
 
   function onClick(event: MouseEvent<HTMLButtonElement>) {
-    if (hold.current.opened) {
+    if (hold.current.opened || hold.current.dragged) {
       event.preventDefault();
       event.stopPropagation();
       hold.current.opened = false;
+      hold.current.dragged = false;
       return;
     }
     onOpen();
   }
 
+  useEffect(() => {
+    const node = button.current;
+    if (!node || !touchDrag) return;
+    const blockScroll = (event: TouchEvent) => {
+      if (hold.current.armed || hold.current.dragging) event.preventDefault();
+    };
+    node.addEventListener("touchmove", blockScroll, { passive: false });
+    return () => node.removeEventListener("touchmove", blockScroll);
+  }, [touchDrag]);
+
   return (
-    <button
-      type="button"
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={onPointerEnd}
-      onPointerLeave={onPointerEnd}
-      onContextMenu={onContextMenu}
-      onClick={onClick}
-      className={`${className}${job ? ` ${jobTouchClass}` : ""}`}
-      style={style}
-    >
-      {children}
-    </button>
+    <>
+      <button
+        ref={button}
+        type="button"
+        draggable={draggable}
+        onDragStart={onDragStart}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onPointerLeave={onPointerLeave}
+        onContextMenu={onContextMenu}
+        onClick={onClick}
+        className={`${className}${job ? ` ${jobTouchClass}` : ""}${touchDrag ? " touch-pan-x" : ""}${lifted ? " touch-none ring-2 ring-brand-orange" : ""}`}
+        style={style}
+      >
+        {children}
+      </button>
+      {ghost && typeof document !== "undefined" ? createPortal(
+        <div
+          className="pointer-events-none fixed z-50 max-w-[70vw] truncate rounded-full border border-brand-orange bg-orange-50 px-3 py-2 text-sm font-semibold shadow-lg"
+          style={{ left: ghost.x + 12, top: ghost.y - 28 }}
+        >
+          {children}
+        </div>,
+        document.body,
+      ) : null}
+    </>
   );
 }
 
