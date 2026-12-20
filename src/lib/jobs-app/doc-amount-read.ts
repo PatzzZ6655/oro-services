@@ -1,5 +1,5 @@
 import { amountFromDocumentText, driveFileId, type DocumentAmount } from "@/lib/jobs-app/doc-amount";
-import { readStoredAmounts, writeStoredAmount } from "@/lib/jobs-app/doc-amount-cache";
+import { driveFullAccessToken } from "@/lib/platform/drive/token";
 
 type CacheEntry = { modified: string; amount: DocumentAmount; checkedAt: number };
 type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string };
@@ -23,6 +23,8 @@ function applyAmount(row: AmountRow, amount: DocumentAmount): void {
 }
 
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {
+  const full = await driveFullAccessToken(fetchImpl).catch(() => null);
+  if (full) return full;
   const body = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID?.trim() ?? "",
     client_secret: process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "",
@@ -92,7 +94,6 @@ async function readDriveAmount(fileId: string, token: string, fetchImpl: typeof 
   const amount = amountFromDocumentText(await read());
   if (amount.amountInc || amount.amountEx || amount.note) {
     amountCache.set(fileId, { modified, amount, checkedAt: Date.now() });
-    await writeStoredAmount(fileId, modified, amount);
   }
   return amount;
 }
@@ -123,13 +124,11 @@ async function mapPool<T>(items: T[], limit: number, deadline: number, work: (it
 /** Applies amounts already cached for these files. Does not download documents. */
 export async function applyStoredDocumentAmounts<T extends AmountRow>(rows: T[]): Promise<T[]> {
   const missing = rows.filter((row) => !row.amountInc.trim());
-  const stored = await readStoredAmounts(missing.flatMap(fileIds));
   for (const row of missing) {
     for (const id of fileIds(row)) {
       const memory = amountCache.get(id)?.amount;
-      const saved = memory ?? stored.get(id);
-      if (saved && (saved.amountInc || saved.amountEx || saved.note)) {
-        applyAmount(row, saved);
+      if (memory && (memory.amountInc || memory.amountEx || memory.note)) {
+        applyAmount(row, memory);
         break;
       }
     }
