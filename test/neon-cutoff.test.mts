@@ -17,6 +17,7 @@ import { testBranchId } from "@/lib/platform/automations/types";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import type { DeskDoc } from "@/lib/jobs-app/desk-list";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
+import { loadJob } from "@/lib/jobs-app/job-record";
 
 const migration = readFileSync(new URL("../db/migrations/046_notion_backup_outbox.sql", import.meta.url), "utf8");
 const before = "2026-12-06T03:00:00.000Z";
@@ -51,12 +52,28 @@ function memoryQuery(): Query {
     scheduled_end text,
     departed_at text,
     completed_at text,
+    key_pickup_on text,
+    keys_returned boolean,
+    keys_returned_at text,
+    key_email_status text,
+    neighbour_contacted text,
+    contact_party text,
+    intro_email_status text,
+    email_msg_id text,
+    customer_id text,
     notion_created_at timestamptz,
     inactive boolean DEFAULT false,
     edited_at timestamptz,
     google_calendar_event_id text,
     priority text,
     contact_state text
+  )`);
+  db.public.none(`CREATE TABLE platform.job_tenants (
+    id text PRIMARY KEY,
+    job_id text,
+    name text,
+    phone text,
+    email text
   )`);
   db.public.none(`CREATE TABLE platform.quotes (
     notion_id text PRIMARY KEY,
@@ -596,6 +613,172 @@ test("after the cutoff the backup writes Neon changes to Notion, and the backup 
   assert.match(bodies[0] ?? "", /Quoting/);
 });
 
+test("a single job read uses the Notion creation time when the own database time is empty", async () => {
+  const query = memoryQuery();
+  const jobId = "bbbbbbbbbbbb4bbb8bbbbbbbbbbbbbbb";
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, status, status_raw, notion_created_at)
+     VALUES ($1, 'emoro', 'Neon Calvin', 'Unit 2/17 Calvin Cr', 'Quoting', 'Quoting', NULL)`,
+    [jobId],
+  );
+  const previousFlag = process.env.PLATFORM_NEON_PRIMARY;
+  const previousToken = process.env.NOTION_TOKEN;
+  process.env.NOTION_TOKEN = "test-token";
+  const notionPage = (createdTime: string) => new Response(JSON.stringify({
+    id: jobId,
+    created_time: createdTime,
+    properties: {
+      Job: { title: [{ plain_text: "Notion Calvin" }] },
+      Status: { select: { name: "New Work Order" } },
+      Contacts: { relation: [], has_more: false },
+    },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    process.env.PLATFORM_NEON_PRIMARY = "1";
+    const afterLoad = await loadJob("emoro", jobId, async (url) => {
+      if (String(url).includes(`/pages/${jobId}`)) return notionPage(after);
+      if (String(url).includes("/query")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      return new Response("missing", { status: 404 });
+    }, query);
+    assert.equal(afterLoad.ok, true);
+    if (afterLoad.ok) {
+      assert.equal(afterLoad.job.title, "Neon Calvin");
+      assert.equal(afterLoad.job.createdAt, "");
+    }
+
+    const sameDayLoad = await loadJob("emoro", jobId, async (url) => {
+      if (String(url).includes(`/pages/${jobId}`)) return notionPage(onDay);
+      if (String(url).includes("/query")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      return new Response("missing", { status: 404 });
+    }, query);
+    assert.equal(sameDayLoad.ok, true);
+    if (sameDayLoad.ok) assert.equal(sameDayLoad.job.title, "Notion Calvin");
+
+    delete process.env.PLATFORM_NEON_PRIMARY;
+    const flagsOffLoad = await loadJob("emoro", jobId, async (url) => {
+      if (String(url).includes(`/pages/${jobId}`)) return notionPage(after);
+      if (String(url).includes("/query")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      return new Response("missing", { status: 404 });
+    }, query);
+    assert.equal(flagsOffLoad.ok, true);
+    if (flagsOffLoad.ok) assert.equal(flagsOffLoad.job.title, "Notion Calvin");
+  } finally {
+    if (previousFlag === undefined) delete process.env.PLATFORM_NEON_PRIMARY;
+    else process.env.PLATFORM_NEON_PRIMARY = previousFlag;
+    if (previousToken === undefined) delete process.env.NOTION_TOKEN;
+    else process.env.NOTION_TOKEN = previousToken;
+  }
+});
+
+test("Notion copy does not overwrite existing post-cutoff quotes, invoices, or visits when the own-database job time is empty", async () => {
+  const jobId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const quoteId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const invoiceId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const visitId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const quotePage = {
+    id: quoteId,
+    created_time: after,
+    properties: {
+      "Quote ID": { title: [{ plain_text: "EMB_Q_0090" }] },
+      Status: { select: { name: "Quote Sent_Webhook" } },
+      Job: { relation: [{ id: jobId }] },
+    },
+  };
+  const invoicePage = {
+    id: invoiceId,
+    created_time: after,
+    properties: {
+      "Invoice ID": { title: [{ plain_text: "EMB_INV_0201" }] },
+      Status: { select: { name: "Draft" } },
+      "Invoice Type": { select: { name: "Final" } },
+      Job: { relation: [{ id: jobId }] },
+    },
+  };
+  const visitPage = {
+    id: visitId,
+    created_time: after,
+    properties: {
+      Job: { relation: [{ id: jobId }] },
+      "Visit #": { number: 1 },
+      "Visit Date": { date: { start: "2026-12-12" } },
+    },
+  };
+  const previous = process.env.PLATFORM_NEON_PRIMARY;
+  const fetchFor = (page: unknown, jobCreated: string) => (async (url: string | URL) => {
+    const href = String(url);
+    if (href.includes("/pages/")) return Response.json({ id: jobId, created_time: jobCreated });
+    return Response.json({ results: [page], has_more: false, next_cursor: "" });
+  }) as typeof fetch;
+  try {
+    process.env.PLATFORM_NEON_PRIMARY = "1";
+    for (const [kind, page, table] of [
+      ["quote", quotePage, "platform.quotes"],
+      ["invoice", invoicePage, "platform.invoices"],
+      ["visit", visitPage, "platform.job_visits"],
+    ] as const) {
+      const heldSql: string[] = [];
+      const heldQuery: Query = async (text) => {
+        heldSql.push(text);
+        if (text.includes("FROM platform.jobs") && text.includes("notion_created_at")) return [{ notion_created_at: null }] as never[];
+        if (text.startsWith("SELECT")) return [{ notion_id: "existing" }] as never[];
+        return [];
+      };
+      const held = await runCopySync({
+        dryRun: false,
+        branch: testBranchId,
+        query: heldQuery,
+        token: "token",
+        hour: 10,
+        fetchImpl: fetchFor(page, after),
+        sources: [{ kind, business: "emoro", id: `${kind}-source` }],
+      });
+      assert.equal(held.body.ok, true);
+      assert.equal(heldSql.some((text) => text.startsWith(`INSERT INTO ${table}`)), false);
+
+      const olderSql: string[] = [];
+      const olderQuery: Query = async (text) => {
+        olderSql.push(text);
+        if (text.includes("FROM platform.jobs") && text.includes("notion_created_at")) return [{ notion_created_at: null }] as never[];
+        if (text.startsWith("SELECT")) return [{ notion_id: "existing" }] as never[];
+        return [];
+      };
+      const older = await runCopySync({
+        dryRun: false,
+        branch: testBranchId,
+        query: olderQuery,
+        token: "token",
+        hour: 10,
+        fetchImpl: fetchFor(page, onDay),
+        sources: [{ kind, business: "emoro", id: `${kind}-source` }],
+      });
+      assert.equal(older.body.ok, true);
+      assert.equal(olderSql.some((text) => text.startsWith(`INSERT INTO ${table}`)), true);
+    }
+
+    delete process.env.PLATFORM_NEON_PRIMARY;
+    const openSql: string[] = [];
+    const openQuery: Query = async (text) => {
+      openSql.push(text);
+      if (text.startsWith("SELECT")) return [];
+      return [];
+    };
+    const open = await runCopySync({
+      dryRun: false,
+      branch: testBranchId,
+      query: openQuery,
+      token: "token",
+      hour: 10,
+      fetchImpl: fetchFor(quotePage, after),
+      sources: [{ kind: "quote", business: "emoro", id: "quote-source" }],
+    });
+    assert.equal(open.body.ok, true);
+    assert.equal(openSql.some((text) => text.startsWith("INSERT INTO platform.quotes")), true);
+  } finally {
+    if (previous === undefined) delete process.env.PLATFORM_NEON_PRIMARY;
+    else process.env.PLATFORM_NEON_PRIMARY = previous;
+  }
+});
+
 test("Notion copy leaves an existing post-cutoff Neon job alone only when the primary flag is on", async () => {
   const source: SyncSource = { kind: "job", business: "emoro", id: "jobs-source" };
   const page = {
@@ -658,6 +841,8 @@ test("job reads and writes stay on the flag, and the cutoff helper is what choos
   const today = readFileSync(new URL("../src/lib/jobs-app/jobs-today.ts", import.meta.url), "utf8");
   const copy = readFileSync(new URL("../src/lib/platform/sync/copy.ts", import.meta.url), "utf8");
   assert.match(jobRecord, /neonOwnsJob/);
+  assert.match(jobRecord, /notionCreatedAt/);
+  assert.match(copy, /cutoffJobCreatedAt/);
   assert.match(desk, /chooseDeskJobs/);
   assert.match(docs, /applyCutoffDocList/);
   assert.match(docs, /keepNeonOwnedDocList/);

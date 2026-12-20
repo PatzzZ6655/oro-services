@@ -14,6 +14,7 @@ import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
+import type { Query } from "@/lib/jobs/queries";
 
 const notionVersion = "2025-09-03";
 
@@ -286,18 +287,18 @@ function contactFromPage(item: unknown): JobContact | null {
   };
 }
 
-export async function loadJob(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<{ ok: true; job: JobRecord } | { ok: false; status: number; message: string }> {
+export async function loadJob(business: Business, jobId: string, fetchImpl?: FetchLike, query?: Query | null): Promise<{ ok: true; job: JobRecord } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(jobId);
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
-  if (neonPrimaryOn()) {
-    const copied = await loadNeonJob(business, id).catch(() => null);
-    if (copied && neonOwnsJob(copied.createdAt)) return { ok: true, job: copied };
-  }
+  const copied = neonPrimaryOn() ? await loadNeonJob(business, id, query).catch(() => null) : null;
+  if (copied && neonOwnsJob(copied.createdAt)) return { ok: true, job: copied };
   const page = await notion(`pages/${id}`, { method: "GET" }, fetchImpl);
   if (!page || !page.ok) return { ok: false, status: 404, message: "That job could not be read." };
   const json = (await page.json().catch(() => null)) as { created_time?: unknown; properties?: Record<string, unknown> } | null;
   const properties = json?.properties;
   if (!properties) return { ok: false, status: 404, message: "That job could not be read." };
+  const notionCreatedAt = typeof json.created_time === "string" ? json.created_time : "";
+  if (copied && !(copied.createdAt ?? "").trim() && neonOwnsJob(notionCreatedAt)) return { ok: true, job: copied };
   const source = jobs[business];
   const linked = linkedContactIds(properties.Contacts);
   const fromRelation: JobContact[] = [];

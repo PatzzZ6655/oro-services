@@ -269,8 +269,44 @@ async function rowExists(query: Query, sql: string, id: string): Promise<boolean
   return rows.length > 0;
 }
 
+async function notionJobCreatedAt(jobId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
+  if (!jobId.trim() || !token.trim()) return "";
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${token}`, "notion-version": notionVersion },
+    signal: AbortSignal.timeout(8_000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  const json = (await response.json().catch(() => null)) as { created_time?: unknown } | null;
+  return typeof json?.created_time === "string" ? json.created_time : "";
+}
+
+/** Own-database job time when present; otherwise the Notion job page creation time. Nothing is written. */
+async function cutoffJobCreatedAt(
+  query: Query,
+  jobId: string,
+  token: string,
+  fetchImpl: typeof fetch,
+  notionCreatedByJob: Map<string, string>,
+): Promise<string> {
+  const copied = (await jobCreatedAt(query, jobId)).trim();
+  if (copied) return copied;
+  const key = jobId.replace(/-/g, "").toLowerCase();
+  if (notionCreatedByJob.has(key)) return notionCreatedByJob.get(key) ?? "";
+  const notionCreated = await notionJobCreatedAt(jobId, token, fetchImpl);
+  notionCreatedByJob.set(key, notionCreated);
+  return notionCreated;
+}
+
 /** When Neon owns a post-cutoff job, Notion must not overwrite the existing copy. Missing rows can still be inserted. */
-async function skipNeonOwnedCopy(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
+async function skipNeonOwnedCopy(
+  query: Query,
+  source: SyncSource,
+  page: NotionPage,
+  token: string,
+  fetchImpl: typeof fetch,
+  notionCreatedByJob: Map<string, string>,
+): Promise<boolean> {
   if (!neonPrimaryOn()) return false;
   if (source.kind === "job") {
     if (!ownDatabaseForCreatedAt(createdAt(page))) return false;
@@ -278,19 +314,19 @@ async function skipNeonOwnedCopy(query: Query, source: SyncSource, page: NotionP
   }
   if (source.kind === "quote") {
     const mapped = mapQuote(source.business, page);
-    const created = await jobCreatedAt(query, mapped.jobId);
+    const created = await cutoffJobCreatedAt(query, mapped.jobId, token, fetchImpl, notionCreatedByJob);
     if (!ownDatabaseForCreatedAt(created)) return false;
     return rowExists(query, `SELECT notion_id FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, mapped.notionId);
   }
   if (source.kind === "invoice") {
     const mapped = mapInvoice(source.business, page);
-    const created = await jobCreatedAt(query, mapped.jobId);
+    const created = await cutoffJobCreatedAt(query, mapped.jobId, token, fetchImpl, notionCreatedByJob);
     if (!ownDatabaseForCreatedAt(created)) return false;
     return rowExists(query, `SELECT notion_id FROM platform.invoices WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, mapped.notionId);
   }
   const visit = visitFields(page);
   if (!visit) return false;
-  const created = await jobCreatedAt(query, visit.jobId);
+  const created = await cutoffJobCreatedAt(query, visit.jobId, token, fetchImpl, notionCreatedByJob);
   if (!ownDatabaseForCreatedAt(created)) return false;
   return rowExists(query, `SELECT id AS notion_id FROM platform.job_visits WHERE id = $1 OR replace(id, '-', '') = $2 LIMIT 1`, visit.id);
 }
@@ -341,6 +377,7 @@ export async function runCopySync(input: {
   let state = await readState(input.query, now).catch(() => freshSyncState(now));
   if (state.source === 0 && !state.cursor) state = { ...state, cycleStart: now.toISOString() };
   const counts = emptyCounts();
+  const notionCreatedByJob = new Map<string, string>();
   let resumed = false;
   while (state.source < sources.length) {
     const source = sources[state.source] as SyncSource;
@@ -348,7 +385,7 @@ export async function runCopySync(input: {
     if (!page) return { status: 502, body: { ok: false, message: "Notion did not answer. Nothing more was copied." } };
     for (const item of page.pages) {
       if (!input.dryRun) {
-        if (await skipNeonOwnedCopy(input.query, source, item)) continue;
+        if (await skipNeonOwnedCopy(input.query, source, item, input.token, input.fetchImpl, notionCreatedByJob)) continue;
         const wrote = await writePage(input.query, source, item);
         if (!wrote) continue;
       } else if (source.kind === "visit" && !visitFields(item)) {
