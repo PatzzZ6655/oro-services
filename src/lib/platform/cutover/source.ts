@@ -196,6 +196,46 @@ async function loadStoredDocs(db: Query, kind: "quote" | "invoice"): Promise<Map
   return grouped;
 }
 
+function dayStamp(value: string | Date | null | undefined): string {
+  const text = stamp(value).trim();
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
+}
+
+function sectionText(sections: unknown, key: string): string {
+  if (!sections || typeof sections !== "object") return "";
+  const value = (sections as Record<string, unknown>)[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Copied quote and invoice tables do not store a due date. The own platform keeps it on billing_docs. */
+async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promise<Map<string, string>> {
+  const rows = await db<{
+    business: string;
+    number: string | null;
+    note: string | null;
+    sections: unknown;
+    due_date: string | Date | null;
+    valid_until: string | Date | null;
+  }>(
+    `SELECT business, number, note, sections, due_date, valid_until
+     FROM platform.billing_docs
+     WHERE kind = $1
+     ORDER BY created_at DESC`,
+    [kind],
+  ).catch(() => []);
+  const due = new Map<string, string>();
+  for (const row of rows) {
+    const sections = typeof row.sections === "string" ? (() => { try { return JSON.parse(row.sections) as unknown; } catch { return {}; } })() : row.sections;
+    const number = (row.number ?? "").trim() || sectionText(sections, kind === "quote" ? "quoteNumber" : "invoiceNumber") || (row.note ?? "").trim();
+    if (!number) continue;
+    const key = `${row.business}:${number.toLowerCase()}`;
+    if (due.has(key)) continue;
+    const dueOn = sectionText(sections, "dueDate") || dayStamp(row.due_date) || (kind === "quote" ? dayStamp(row.valid_until) : "");
+    if (dueOn) due.set(key, dueOn);
+  }
+  return due;
+}
+
 function fileFields(docs: readonly StoredDoc[], kind: "quote" | "invoice"): { docId: string; pdfUrl: string } {
   const pick = (labels: readonly string[]) => docs.find((doc) => labels.includes(doc.label));
   const doc = kind === "quote"
@@ -214,6 +254,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
   const db = query === undefined ? await openCopy() : query;
   if (!db) return [];
   const files = await loadStoredDocs(db, kind);
+  const dueDates = await loadBillingDueDates(db, kind);
   if (kind === "quote") {
     const rows = await db<{ notion_id: string; quote_number: string; job_id: string | null; status: string | null; quoted_amount_ex_gst: string | number | null; customer_name: string | null }>(
       `SELECT q.notion_id, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, c.name AS customer_name
@@ -254,6 +295,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
       docId: stored.docId,
       pdfUrl: stored.pdfUrl,
       amountInc: amountIncFromEx(row.amount_ex_gst),
+      dueOn: dueDates.get(`${business}:${row.invoice_number.trim().toLowerCase()}`) ?? "",
       paidOn: row.paid_date ?? "",
       docStatus: row.status ?? "",
       customer: row.customer_name ?? "",
@@ -265,6 +307,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
   const db = query === undefined ? await openCopy() : query;
   if (!db) return [];
   const files = await loadStoredDocs(db, kind);
+  const dueDates = await loadBillingDueDates(db, kind);
   if (kind === "quote") {
     const rows = await db<{
       notion_id: string;
@@ -298,7 +341,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
         status,
         chip: quoteStatusChip(status),
         amountInc: amountIncFromEx(row.quoted_amount_ex_gst),
-        dueOn: "",
+        dueOn: dueDates.get(`${row.business}:${row.quote_number.trim().toLowerCase()}`) ?? "",
         createdAt: stamp(row.notion_created_at),
         docId: stored.docId,
         pdfUrl: stored.pdfUrl,
@@ -345,7 +388,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
       status,
       chip: invoiceStatusChip(status, desk.paidAt, desk.sent),
       amountInc: amountIncFromEx(row.amount_ex_gst),
-      dueOn: "",
+      dueOn: dueDates.get(`${row.business}:${row.invoice_number.trim().toLowerCase()}`) ?? "",
       createdAt: stamp(row.notion_created_at),
       docId: stored.docId,
       pdfUrl: stored.pdfUrl,

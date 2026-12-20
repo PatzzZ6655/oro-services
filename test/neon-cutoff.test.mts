@@ -4,7 +4,7 @@ import test from "node:test";
 import { newDb } from "pg-mem";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { melbourneCreatedDay, ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
-import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, keepNeonOwnedDeskDocs, keepNeonOwnedDocList, mergeTodayRowsByCutoff } from "@/lib/platform/cutover/source";
+import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, keepNeonOwnedDeskDocs, keepNeonOwnedDocList, mergeTodayRowsByCutoff, neonDocList, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
 import { mergeDocListRows, type BillingDocListRow } from "@/lib/jobs-app/doc-list";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { enqueueNotionBackup, listPendingBackups } from "@/lib/platform/cutover/outbox";
@@ -61,10 +61,12 @@ function memoryQuery(): Query {
     business text,
     quote_number text,
     job_id text,
+    customer_id text,
     status text,
     pricing_type text,
     issue_date text,
     quoted_amount_ex_gst numeric,
+    notion_created_at timestamptz,
     inactive boolean DEFAULT false,
     copied_at timestamptz
   )`);
@@ -73,14 +75,17 @@ function memoryQuery(): Query {
     business text,
     invoice_number text,
     job_id text,
+    customer_id text,
     status text,
     invoice_type text,
     issue_date text,
     paid_date text,
     amount_ex_gst numeric,
+    notion_created_at timestamptz,
     inactive boolean DEFAULT false,
     copied_at timestamptz
   )`);
+  db.public.none(`CREATE TABLE platform.contacts (notion_id text PRIMARY KEY, name text, email text)`);
   db.public.none(`CREATE TABLE platform.documents (
     id text PRIMARY KEY,
     business text,
@@ -100,6 +105,18 @@ function memoryQuery(): Query {
     place text,
     event_id text,
     inactive boolean DEFAULT false
+  )`);
+  db.public.none(`CREATE TABLE platform.billing_docs (
+    id text PRIMARY KEY,
+    kind text,
+    business text,
+    job_id text,
+    number text,
+    note text,
+    sections jsonb,
+    due_date date,
+    valid_until date,
+    created_at timestamptz
   )`);
   db.public.none(`CREATE TABLE platform.sync_state (
     id text PRIMARY KEY,
@@ -276,7 +293,7 @@ test("post-cutoff quotes and invoices are shown from the own-database row as a w
     status: "Draft",
     chip: "Draft",
     amountInc: "",
-    dueOn: "",
+    dueOn: "2026-12-28",
     docId: "neon-inv-doc",
     pdfUrl: "",
     sent: false,
@@ -307,11 +324,96 @@ test("post-cutoff quotes and invoices are shown from the own-database row as a w
   assert.equal(kept[0]?.address, "Neon address");
   assert.equal(kept[0]?.docId, "neon-inv-doc");
   assert.equal(kept[0]?.status, "Draft");
+  assert.equal(kept[0]?.dueOn, "2026-12-28");
   assert.equal(kept[0]?.amountNote, undefined);
 
   const missingNeon = applyCutoffDocList([notionInvoice], [], createdByJob, flagsOn);
   assert.deepEqual(missingNeon, [notionInvoice]);
   assert.deepEqual(applyCutoffDocList([notionInvoice], [neonInvoice], createdByJob, flagsOff), [notionInvoice]);
+});
+
+test("post-cutoff quote and invoice lists keep the due date stored in the own database", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, notion_created_at)
+     VALUES ('job-new', 'emoro', 'Calvin', 'Unit 2/17 Calvin Cr', $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.quotes (notion_id, business, quote_number, job_id, status, quoted_amount_ex_gst, notion_created_at)
+     VALUES ('quote-new', 'emoro', 'EMB_Q_0090', 'job-new', 'Quote Pending Approve', NULL, $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, notion_created_at)
+     VALUES ('inv-new', 'emoro', 'EMB_INV_0201', 'job-new', 'Draft', 'Final', NULL, $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.billing_docs (id, kind, business, job_id, number, sections, due_date, valid_until, created_at)
+     VALUES
+       ('bill-quote', 'quote', 'emoro', 'job-new', 'EMB_Q_0090', '{"dueDate":"2026-12-31"}'::jsonb, NULL, '2026-12-30', $1),
+       ('bill-inv', 'invoice', 'emoro', 'job-new', 'EMB_INV_0201', '{}'::jsonb, '2026-12-28', NULL, $1)`,
+    [after],
+  );
+
+  const quotes = await neonDocList("quote", "emoro", query);
+  const invoices = await neonDocList("invoice", "emoro", query);
+  assert.equal(quotes[0]?.dueOn, "2026-12-31");
+  assert.equal(invoices[0]?.dueOn, "2026-12-28");
+  assert.equal(quotes[0]?.amountInc, "");
+  assert.equal(invoices[0]?.amountInc, "");
+
+  const deskInvoices = await loadNeonDeskDocs("emoro", "invoice", query);
+  assert.equal(deskInvoices[0]?.dueOn, "2026-12-28");
+
+  const createdByJob = new Map([["jobnew", after]]);
+  const notionQuote: DocListRow = {
+    ...(quotes[0] as DocListRow),
+    dueOn: "2026-12-01",
+    amountInc: "330.00",
+    address: "Notion address",
+  };
+  const listed = applyCutoffDocList([notionQuote], quotes, createdByJob, flagsOn);
+  assert.equal(listed[0]?.dueOn, "2026-12-31");
+  const billing: BillingDocListRow[] = [{
+    id: "bill-quote",
+    kind: "quote",
+    business: "emoro",
+    jobId: "job-new",
+    number: "EMB_Q_0090",
+    address: "Billing address",
+    amountInc: "480.00",
+    dueOn: "2026-12-15",
+    createdAt: after,
+    docId: "",
+    pdfUrl: "",
+    invoiceType: "",
+    sent: false,
+    paidAt: "",
+    status: "draft",
+  }];
+  const merged = mergeDocListRows(listed, billing);
+  assert.equal(merged[0]?.amountInc, "480.00");
+  const kept = keepNeonOwnedDocList(
+    merged.map((row) => ({ ...row, amountInc: row.amountInc || "480.00", amountNote: "from PDF", dueOn: row.dueOn || "2026-12-15" })),
+    quotes,
+    createdByJob,
+    flagsOn,
+  );
+  assert.equal(kept[0]?.dueOn, "2026-12-31");
+  assert.equal(kept[0]?.amountInc, "");
+
+  const notionInvoice: DocListRow = { ...(invoices[0] as DocListRow), dueOn: "2026-12-01", amountInc: "550.00" };
+  const invoiceListed = applyCutoffDocList([notionInvoice], invoices, createdByJob, flagsOn);
+  const invoiceKept = keepNeonOwnedDocList(
+    mergeDocListRows(invoiceListed, [{ ...billing[0]!, kind: "invoice", number: "EMB_INV_0201", dueOn: "2026-12-15" }]),
+    invoices,
+    createdByJob,
+    flagsOn,
+  );
+  assert.equal(invoiceKept[0]?.dueOn, "2026-12-28");
+  assert.equal(invoiceKept[0]?.amountInc, "");
 });
 
 test("backup still skips locked records, and recent real jobs can queue while the test-only guard stays on", () => {
