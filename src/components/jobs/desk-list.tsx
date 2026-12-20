@@ -529,7 +529,7 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: De
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {quote.pdfUrl ? <a href={quote.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {fenceQuote ? <p className="text-sm text-slate-900">Not created</p> : quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : <p className="text-sm text-slate-900">Not created</p>}
+              {fenceQuote ? null : quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : <p className="text-sm text-slate-900">Not created</p>}
               {!fenceQuote && quote.docId ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
             </div>
           </div>

@@ -26,7 +26,7 @@ import {
 } from "@/lib/jobs-app/desk-list";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
-import { fenceQuoteJobStatusShown, statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
+import { fenceQuoteJobStatusShown, fenceQuoteMainShown, statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 
@@ -154,7 +154,7 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
         <WorkBlock description={row.description ?? ""} />
       </td>
       <td className={cell}>
-        <StatusBlock status={row.status} main={row.main} fenceQuote={row.quote?.fenceQuote === true} />
+        <StatusBlock status={row.status} main={row.main} fenceQuote={row.quote?.fenceQuote === true} quoteStatus={row.quote?.docStatus ?? ""} />
       </td>
       <td className={`${cell} text-sm`}>
         <Schedule scheduled={row.scheduled ?? ""} today={today} />
@@ -195,7 +195,7 @@ function DeskPanelHead({
           <div className="flex flex-wrap items-center gap-2">
             <CompanyBadge business={row.business} />
             {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
-            <StatusBlock status={row.status} main={row.main} fenceQuote={row.quote?.fenceQuote === true} />
+            <StatusBlock status={row.status} main={row.main} fenceQuote={row.quote?.fenceQuote === true} quoteStatus={row.quote?.docStatus ?? ""} />
           </div>
           <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{readableJobHeading(row.address, row.description ?? "", row.title)}</h2>
           {showMaps === false ? null : (
@@ -224,8 +224,10 @@ function deskQuoteState(row: DeskRow): string {
 }
 
 function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, showKeys = true, customerTitles = {}, editStatus = false, onStatusSaved }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; showKeys?: boolean; customerTitles?: Readonly<Record<string, string>>; editStatus?: boolean; onStatusSaved?: (status: string) => void }) {
-  const mapped = row.main ? deskMainLabels[row.main] : "";
-  const shownStatus = fenceQuoteJobStatusShown(row.status, row.quote?.fenceQuote === true);
+  const fenceQuote = row.quote?.fenceQuote === true;
+  const shownMain = fenceQuoteMainShown(row.main, row.status, fenceQuote) as DeskRow["main"];
+  const mapped = shownMain ? deskMainLabels[shownMain] : "";
+  const shownStatus = fenceQuoteJobStatusShown(row.status, fenceQuote, row.quote?.docStatus ?? "");
   const detail = statusDetailShown(mapped, shownStatus);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(shownStatus);
   const work = deskPanelWork(row.address, row.description ?? "", row.title);
@@ -369,13 +371,15 @@ function CompanyBadge({ business }: { business: DeskRow["business"] }) {
   );
 }
 
-function StatusBlock({ status, main, fenceQuote = false }: { status: string; main: DeskRow["main"]; fenceQuote?: boolean }) {
-  const pill = main ? deskMainLabels[main] : "";
-  const detail = statusDetailShown(pill, fenceQuoteJobStatusShown(status, fenceQuote));
-  if (!main) return <span className="text-sm">{statusDisplayLabel(fenceQuoteJobStatusShown(status, fenceQuote))}</span>;
+function StatusBlock({ status, main, fenceQuote = false, quoteStatus = "" }: { status: string; main: DeskRow["main"]; fenceQuote?: boolean; quoteStatus?: string }) {
+  const shownMain = fenceQuoteMainShown(main, status, fenceQuote) as DeskRow["main"];
+  const pill = shownMain ? deskMainLabels[shownMain] : "";
+  const shownStatus = fenceQuoteJobStatusShown(status, fenceQuote, quoteStatus);
+  const detail = statusDetailShown(pill, shownStatus);
+  if (!shownMain) return <span className="text-sm">{statusDisplayLabel(shownStatus)}</span>;
   return (
     <span className="block max-w-52 text-left">
-      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{pill}</span>
+      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[shownMain]}`}>{pill}</span>
       {detail ? <span className="mt-1 block text-[11px] leading-4 text-slate-500">{detail}</span> : null}
     </span>
   );
@@ -490,7 +494,7 @@ function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen
       <button type="button" aria-label={`Open ${place}`} onClick={onOpen} className="absolute inset-0" />
       <div className="pointer-events-none relative z-10 py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBlock status={row.status} main={row.main} fenceQuote={row.quote?.fenceQuote === true} />
+          <StatusBlock status={row.status} main={row.main} fenceQuote={row.quote?.fenceQuote === true} quoteStatus={row.quote?.docStatus ?? ""} />
           <CompanyBadge business={row.business} />
           {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
         </div>

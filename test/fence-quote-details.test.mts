@@ -9,7 +9,7 @@ import {
   fillMissingDocumentAmounts,
 } from "@/lib/jobs-app/doc-amount-read";
 import { useDocumentAmountCacheQueryForTests } from "@/lib/jobs-app/doc-amount-cache";
-import { fenceQuoteJobStatusShown, fenceQuoteStatusShown } from "@/lib/jobs-app/status-display";
+import { fenceQuoteJobStatusShown, fenceQuoteMainShown, fenceQuoteStatusShown, ordinaryQuoteStatusWording } from "@/lib/jobs-app/status-display";
 import { fillQuoteSideDocs, fenceDocName } from "@/lib/jobs-app/quote-side-docs";
 import { quoteWordFileName } from "@/lib/platform/drive/quote-word";
 import { quoteWordFolder } from "@/lib/platform/drive/quote-word";
@@ -47,19 +47,27 @@ test("a fence invoice still reads Property A share and is not treated as a quote
   assert.equal(amount.fenceQuote, false);
 });
 
-test("fence quote display status replaces Variation 1 and leaves stored wording unused", () => {
-  assert.equal(fenceQuoteJobStatusShown("Variation 1", true), "Fence");
-  assert.equal(fenceQuoteJobStatusShown("Variation 1", false), "Variation 1");
-  assert.equal(fenceQuoteStatusShown("Pending Approved (variation 1)", true), "Pending Approved (fence)");
+test("fence quote display uses ordinary quote wording and leaves stored wording unused", () => {
+  assert.equal(ordinaryQuoteStatusWording("Quote Pending Approve"), "Pending approval");
+  assert.equal(ordinaryQuoteStatusWording("Pending Approved (variation 1)"), "Pending approval");
+  assert.equal(fenceQuoteJobStatusShown("Variation 1", true, "Pending Approved (variation 1)"), "Pending approval");
+  assert.equal(fenceQuoteJobStatusShown("Variation 1", false, "Pending Approved (variation 1)"), "Variation 1");
+  assert.equal(fenceQuoteStatusShown("Pending Approved (variation 1)", true), "Pending approval");
   assert.equal(fenceQuoteStatusShown("Pending Approved (variation 1)", false), "Pending Approved (variation 1)");
+  assert.equal(fenceQuoteStatusShown("Quote Pending Approve", false), "Quote Pending Approve");
+  assert.equal(fenceQuoteMainShown("in_progress", "Variation 1", true), "quoting");
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
   assert.match(desk, /fenceQuoteStatusShown/);
-  assert.match(desk, /fenceQuote \? <p className="text-sm text-slate-900">Not created<\/p>/);
+  assert.equal(desk.includes('fenceQuote ? <p className="text-sm text-slate-900">Not created</p>'), false);
+  assert.match(desk, /fenceQuote \? null/);
   assert.match(desk, /label="Fence"/);
   assert.equal(desk.includes('kind: "fence"'), true);
+  assert.match(desk, /label="Fence"[\s\S]*Edit/);
   assert.match(board, /fenceQuoteJobStatusShown/);
   assert.match(board, /from=\{row\.status\}/);
+  assert.equal(board.includes('"Fence"'), false);
+  assert.equal(desk.includes("Pending Approved (fence)"), false);
 });
 
 test("a cached Property A share does not keep showing after the fence total parser", async () => {
