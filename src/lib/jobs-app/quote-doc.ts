@@ -485,6 +485,18 @@ function plain(value: unknown): string {
   return (row.rich_text ?? row.title ?? []).map((part) => part.plain_text ?? "").join("").trim();
 }
 
+function notionUrl(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const url = (value as { url?: unknown }).url;
+  return typeof url === "string" ? url.trim() : "";
+}
+
+function pdfLink(pdfId: string, url: string): string {
+  const id = pdfId.trim();
+  if (id) return `https://drive.google.com/file/d/${id}/view`;
+  return url.trim();
+}
+
 function pageTitle(properties: Record<string, unknown>): string {
   for (const value of Object.values(properties)) {
     if (!value || typeof value !== "object" || !Array.isArray((value as { title?: unknown }).title)) continue;
@@ -586,7 +598,7 @@ export async function readJobQuoteContext(business: Business, jobId: string, fet
   };
 }
 
-export type StoredQuote = { pageId: string; quoteId: string; docId: string; doc1?: string; doc2?: string; issueDate: string; status: string; quotedEx?: string };
+export type StoredQuote = { pageId: string; quoteId: string; docId: string; doc1?: string; doc2?: string; pdfUrl?: string; pdf1Url?: string; pdf2Url?: string; aftercareDocId?: string; aftercarePdfUrl?: string; fenceDocId?: string; fencePdfUrl?: string; issueDate: string; status: string; quotedEx?: string };
 
 export function chooseQuotePage(pages: readonly StoredQuote[]): { action: "exists"; page: StoredQuote } | { action: "reuse"; page: StoredQuote } | { action: "create" } {
   const withDoc = pages.find((page) => page.docId);
@@ -713,6 +725,11 @@ function quoteFromRow(row: { id?: string; properties?: Record<string, unknown> }
     docId: plain(properties["Google Doc ID"]),
     doc1: plain(properties["Doc ID (Variation 1)"]),
     doc2: plain(properties["Doc ID (Variation 2)"]),
+    pdfUrl: pdfLink(plain(properties["PDF ID"]), notionUrl(properties["URL (Quote)"])),
+    pdf1Url: pdfLink(plain(properties["PDF ID (Variation 1)"]), notionUrl(properties["URL (Variation 1)"])),
+    pdf2Url: pdfLink(plain(properties["PDF ID (Variation 2)"]), notionUrl(properties["URL (Variation 2)"])),
+    aftercareDocId: plain(properties["Doc ID (Aftercare)"]),
+    aftercarePdfUrl: pdfLink(plain(properties["PDF (Aftercare)"]), notionUrl(properties["URL (Aftercare)"])),
     issueDate: dateStart(properties["Issue Date"]),
     status: selectName(properties.Status),
     quotedEx: numberText(properties["Quoted Amount"]),
@@ -780,14 +797,60 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
        WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
       [business, jobPageId],
     ).catch(() => []);
-    return rows.map((row) => ({
-      pageId: row.notion_id,
-      quoteId: row.quote_number,
-      docId: "",
-      issueDate: (row.issue_date ?? "").slice(0, 10),
-      status: row.status ?? "",
-      quotedEx: row.quoted_amount_ex_gst == null ? "" : String(row.quoted_amount_ex_gst),
-    }));
+    const files = await opened.query<{ parent_id: string; label: string; external_id: string | null; url: string | null }>(
+      `SELECT parent_id, label, external_id, url FROM platform.documents WHERE parent_kind = 'quote'`,
+    ).catch(() => []);
+    const listed = rows.map((row) => {
+      const mine = files.filter((file) => file.parent_id.replace(/-/g, "") === row.notion_id.replace(/-/g, ""));
+      const doc = mine.find((file) => file.label === "quote_doc");
+      const pdf = mine.find((file) => file.label === "quote_pdf" || file.label === "quote_url");
+      const pdfId = (pdf?.external_id ?? "").trim();
+      const side = (docLabel: string, pdfLabel: string, urlLabel: string) => {
+        const sideDoc = mine.find((file) => file.label === docLabel);
+        const sidePdf = mine.find((file) => file.label === pdfLabel);
+        const sideUrl = mine.find((file) => file.label === urlLabel);
+        return {
+          docId: (sideDoc?.external_id ?? "").trim(),
+          pdfUrl: pdfLink((sidePdf?.external_id ?? "").trim(), (sideUrl?.url ?? sidePdf?.url ?? "").trim()),
+        };
+      };
+      const variation1 = side("variation_1_doc", "variation_1_pdf", "variation_1_url");
+      const variation2 = side("variation_2_doc", "variation_2_pdf", "variation_2_url");
+      const aftercare = side("aftercare_doc", "aftercare_pdf", "aftercare_url");
+      const fence = side("fence_doc", "fence_pdf", "fence_url");
+      return {
+        pageId: row.notion_id,
+        quoteId: row.quote_number,
+        docId: (doc?.external_id ?? "").trim(),
+        pdfUrl: (pdf?.url ?? "").trim() || (pdfId ? `https://drive.google.com/file/d/${pdfId}/view` : ""),
+        doc1: variation1.docId,
+        doc2: variation2.docId,
+        pdf1Url: variation1.pdfUrl,
+        pdf2Url: variation2.pdfUrl,
+        aftercareDocId: aftercare.docId,
+        aftercarePdfUrl: aftercare.pdfUrl,
+        fenceDocId: fence.docId,
+        fencePdfUrl: fence.pdfUrl,
+        issueDate: (row.issue_date ?? "").slice(0, 10),
+        status: row.status ?? "",
+        quotedEx: row.quoted_amount_ex_gst == null ? "" : String(row.quoted_amount_ex_gst),
+      };
+    });
+    const notion = listed.every((row) => row.docId && row.doc1 && row.aftercareDocId) ? [] : await recentQuotesForJob(business, jobPageId, fetchImpl).catch(() => []);
+    return listed.map((row) => {
+      const match = notion.find((item) => item.quoteId.trim().toLowerCase() === row.quoteId.trim().toLowerCase());
+      return {
+        ...row,
+        docId: row.docId || match?.docId || "",
+        pdfUrl: row.pdfUrl || match?.pdfUrl || "",
+        doc1: row.doc1 || match?.doc1 || "",
+        doc2: row.doc2 || match?.doc2 || "",
+        pdf1Url: row.pdf1Url || match?.pdf1Url || "",
+        pdf2Url: row.pdf2Url || match?.pdf2Url || "",
+        aftercareDocId: row.aftercareDocId || match?.aftercareDocId || "",
+        aftercarePdfUrl: row.aftercarePdfUrl || match?.aftercarePdfUrl || "",
+      };
+    });
   }
   for (const id of relationNeedles(jobPageId)) {
     try {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
@@ -235,7 +235,46 @@ export function DeskList() {
   );
 }
 
-type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1Url?: string; doc2Url?: string };
+const quoteAction = "inline-flex w-fit items-center text-sm font-semibold text-slate-900 underline disabled:text-slate-400";
+const quoteGroup = "text-xs font-semibold uppercase tracking-wide text-slate-500";
+
+function SideDocEntry(props: {
+  label: string;
+  docId: string;
+  docUrl: string;
+  pdfUrl: string;
+  confirmKey: string;
+  confirm: string;
+  busy: string;
+  line: string;
+  onAsk: () => void;
+  onCancel: () => void;
+  onUpdate: () => void;
+  create?: ReactNode;
+}) {
+  const created = Boolean(props.docId || props.docUrl);
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs font-medium text-slate-500">{props.label}</p>
+      {created ? null : <p className="text-sm text-slate-900">Not created</p>}
+      {props.pdfUrl ? <a href={props.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : <p className="text-sm text-slate-900">PDF not created</p>}
+      {created ? <a href={props.docUrl || `https://docs.google.com/document/d/${props.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : null}
+      {created ? <button type="button" className={quoteAction} onClick={props.onAsk}>Update</button> : null}
+      {props.confirm === props.confirmKey ? (
+        <div className="flex flex-col gap-1">
+          <p>{deskConfirmAsk("Update")}</p>
+          <p className="text-xs text-slate-500">{actionHint("deskUpdate")}</p>
+          <button type="button" className={quoteAction} disabled={Boolean(props.busy)} onClick={props.onUpdate}>{props.busy === props.confirmKey ? deskBusyLabel : deskConfirmYes}</button>
+          <button type="button" className={quoteAction} onClick={props.onCancel}>{deskConfirmNo}</button>
+        </div>
+      ) : null}
+      {props.line ? <p>{props.line}</p> : null}
+      {created ? null : props.create}
+    </div>
+  );
+}
+
+type ListedQuote = { pageId: string; quoteId: string; status: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string };
 type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; docId?: string; docUrl?: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
@@ -413,40 +452,38 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
       {quotes.map((quote) => (
         <div key={quote.pageId} className="flex flex-col gap-2">
           <p className="text-xs font-medium text-slate-500">{quote.source === "flourish" ? `Flourish · ${quote.quoteId || "Quote"}` : (quote.quoteId || "Quote")}</p>
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm text-slate-900">{quote.status || "draft"}</p>
             {decision && quote.source === "formal" ? (
-              <label className="flex flex-col gap-1 text-xs font-medium text-slate-500">
-                Accepted / Rejected
-                <select value={quoteDecisionMark(quote.status)} disabled={Boolean(busy)} onChange={(event) => {
-                  const value = event.target.value;
-                  if (value !== "approve" && value !== "reject") return;
-                  setConfirm(`dec:${quote.pageId}:${value}`);
-                }} className="min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900">
-                  <option value="">Not marked</option>
-                  <option value="approve">Accepted</option>
-                  <option value="reject">Rejected</option>
-                </select>
-                <ActionHint id="quoteAccept" />
-                {confirm === `dec:${quote.pageId}:approve` || confirm === `dec:${quote.pageId}:reject` ? (
-                  <div className="flex flex-col gap-1">
-                    <p>{deskConfirmAsk("Accepted / Rejected")}</p>
-                    <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
-                    <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => {
-                      const value = confirm.endsWith("reject") ? "reject" : "approve";
-                      run(`dec:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => result.message));
-                    }}>{busy === `dec:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
-                    <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
-                  </div>
-                ) : null}
-                {line[`dec:${quote.pageId}`] ? <p>{line[`dec:${quote.pageId}`]}</p> : null}
-              </label>
+              <select aria-label="Accepted / Rejected" value={quoteDecisionMark(quote.status)} disabled={Boolean(busy)} onChange={(event) => {
+                const value = event.target.value;
+                if (value !== "approve" && value !== "reject") return;
+                setConfirm(`dec:${quote.pageId}:${value}`);
+              }} className="min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900">
+                <option value="">Not marked</option>
+                <option value="approve">Accepted</option>
+                <option value="reject">Rejected</option>
+              </select>
             ) : null}
           </div>
+          {confirm === `dec:${quote.pageId}:approve` || confirm === `dec:${quote.pageId}:reject` ? (
+            <div className="flex flex-col gap-1">
+              <p>{deskConfirmAsk("Accepted / Rejected")}</p>
+              <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
+              <ActionHint id="quoteAccept" />
+              <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => {
+                const value = confirm.endsWith("reject") ? "reject" : "approve";
+                run(`dec:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => result.message));
+              }}>{busy === `dec:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+              <button type="button" className={quoteAction} onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+            </div>
+          ) : null}
+          {line[`dec:${quote.pageId}`] ? <p>{line[`dec:${quote.pageId}`]}</p> : null}
           {row.quote && row.quote.number === quote.quoteId && row.quote.amountInc ? <p className="text-sm text-slate-900">{deskMoney(row.quote.amountInc)} inc GST · {deskMoney((Number(row.quote.amountInc) / 1.1).toFixed(2))} ex GST</p> : row.quote?.amountNote ? <p className="text-sm text-slate-900">{row.quote.amountNote}</p> : null}
-          {quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
-          {quote.pdfUrl ? <a href={quote.pdfUrl} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-          {quote.source !== "flourish" && quote.docId ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
+          {quote.source === "flourish" ? null : <p className={quoteGroup}>Quote</p>}
+          {quote.source === "flourish" ? null : quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit doc</a> : <p className="text-sm text-slate-900">Not created</p>}
+          {quote.source === "flourish" ? null : quote.pdfUrl ? <a href={quote.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : <p className="text-sm text-slate-900">PDF not created</p>}
+          {quote.source !== "flourish" && quote.docId ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
           {confirm === `qu:${quote.pageId}` ? (
             <div className="flex flex-col gap-1">
               <p>{deskConfirmAsk("Update")}</p>
@@ -456,84 +493,21 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
             </div>
           ) : null}
           {line[`qu:${quote.pageId}`] ? <p>{line[`qu:${quote.pageId}`]}</p> : null}
-          {quote.doc1Url ? <a href={quote.doc1Url} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Variation 1</a> : null}
-          {quote.doc2Url ? <a href={quote.doc2Url} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Variation 2</a> : null}
-          {(variation || variationFile) && quote.source === "formal" ? (
-            <div className="flex flex-wrap items-center gap-3">
-              {variation ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var:${quote.pageId}` ? "" : `var:${quote.pageId}`)}>Variation</button> : null}
-              {variation ? <ActionHint id="quoteVariation" /> : null}
-              {confirm === `var:${quote.pageId}` ? (
+          {quote.source === "flourish" ? (
+            <div className="flex flex-col gap-2">
+              <p className={quoteGroup}>Flourish</p>
+              {quote.pdfUrl ? <a href={quote.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : <p className="text-sm text-slate-900">PDF not created</p>}
+              {quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : <p className="text-sm text-slate-900">Not created</p>}
+              {quote.docId ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `side:flourish:${quote.pageId}` ? "" : `side:flourish:${quote.pageId}`)}>Update</button> : null}
+              {confirm === `side:flourish:${quote.pageId}` ? (
                 <div className="flex flex-col gap-1">
-                  <p>{deskConfirmAsk("Variation")}</p>
-                  <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => run(`var:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => result.message))}>{busy === `var:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                  <p>{deskConfirmAsk("Update")}</p>
+                  <p className="text-xs text-slate-500">{actionHint("deskUpdate")}</p>
+                  <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => run(`side:flourish:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "flourish", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.docId, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))}>{busy === `side:flourish:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+                  <button type="button" className={quoteAction} onClick={() => setConfirm("")}>{deskConfirmNo}</button>
                 </div>
               ) : null}
-              {line[`var:${quote.pageId}`] ? <p>{line[`var:${quote.pageId}`]}</p> : null}
-              {variation && row.business === "emoro" ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `fence-ask:${quote.pageId}` ? "" : `fence-ask:${quote.pageId}`)}>Fence</button> : null}
-              {confirm === `fence-ask:${quote.pageId}` ? (
-                <div className="flex flex-col gap-1">
-                  <p>{deskConfirmAsk("Fence")}</p>
-                  <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => {
-                    if (busy) return;
-                    setBusy(`fence:${quote.pageId}`);
-                    void postJobs<{ message: string; changed?: boolean; docId?: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => {
-                      setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: result.message }));
-                      setConfirm("");
-                      if (result.docId && result.changed === false) setFenceDoc((current) => ({ ...current, [quote.pageId]: result.docId || "" }));
-                      else reloadLists();
-                    }).catch(() => setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: "The variation was not filed." }))).finally(() => setBusy(""));
-                  }}>{busy === `fence:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
-                </div>
-              ) : null}
-              {fenceDoc[quote.pageId] ? <a href={`https://docs.google.com/document/d/${fenceDoc[quote.pageId]}`} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
-              {fenceDoc[quote.pageId] ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `fence:${quote.pageId}` ? "" : `fence:${quote.pageId}`)}>{fenceRegenLabel}</button> : null}
-              {confirm === `fence:${quote.pageId}` ? (
-                <div className="flex flex-col gap-1">
-                  <p>{deskConfirmAsk(fenceRegenLabel)}</p>
-                  <p className="text-xs text-slate-500">{actionHint("fenceAgain")}</p>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => run(`fence:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", force: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => { setFenceDoc((current) => ({ ...current, [quote.pageId]: "" })); return result.message; }))}>{busy === `fence:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
-                </div>
-              ) : null}
-              {line[`fence:${quote.pageId}`] ? <p>{line[`fence:${quote.pageId}`]}</p> : null}
-              {variationFile ? (
-                <>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `export:${quote.pageId}` ? "" : `export:${quote.pageId}`)}>Export variation</button>
-                  <ActionHint id={row.test ? "variationExport" : "variationExportReal"} />
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `move:${quote.pageId}` ? "" : `move:${quote.pageId}`)}>Move variation</button>
-                  <ActionHint id={row.test ? "variationMove" : "variationMoveReal"} />
-                </>
-              ) : null}
-            </div>
-          ) : null}
-          {confirm === `export:${quote.pageId}` ? (
-            <div className="flex flex-col gap-2">
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not exported."))}>Export 1</button>
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not exported."))}>Export 2</button>
-            </div>
-          ) : null}
-          {confirm === `move:${quote.pageId}` ? (
-            <div className="flex flex-col gap-2">
-              <p>Move this variation PDF to Approved?</p>
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not moved."))}>Move 1</button>
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not moved."))}>Move 2</button>
-            </div>
-          ) : null}
-          {aftercareRun && quote.source === "formal" ? (
-            <div className="flex flex-col gap-2">
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `aq:${quote.pageId}` ? "" : `aq:${quote.pageId}`)}>Aftercare quote</button>
-              <ActionHint id={row.test ? "aftercareQuote" : "aftercareQuoteReal"} />
-              {confirm === `aq:${quote.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quote", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title, issueDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare quote was not copied."))}>Confirm aftercare quote</button> : null}
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `as:${quote.pageId}` ? "" : `as:${quote.pageId}`)}>Aftercare PDF</button>
-              <ActionHint id={row.test ? "aftercareSend" : "aftercareSendReal"} />
-              {confirm === `as:${quote.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteSend", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not saved."))}>Confirm aftercare PDF</button> : null}
-              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `am:${quote.pageId}` ? "" : `am:${quote.pageId}`)}>File aftercare</button>
-              <ActionHint id={row.test ? "aftercareMove" : "aftercareMoveReal"} />
-              {confirm === `am:${quote.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteMove", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not filed."))}>Confirm file aftercare</button> : null}
+              {line[`side:flourish:${quote.pageId}`] ? <p>{line[`side:flourish:${quote.pageId}`]}</p> : null}
             </div>
           ) : null}
           {quote.quoteId && showsQuotePdfCheck(row.title, row.address) ? (
@@ -549,7 +523,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
                   </div>
                 ) : null}
                 {line[`undo:${quote.pageId}`] ? <p>{line[`undo:${quote.pageId}`]}</p> : null}
-                <ActionHint id="quoteUndo" />
+                {confirm === `undo:${quote.pageId}` ? <ActionHint id="quoteUndo" /> : null}
               </div>
             ) : (
               <div>
@@ -563,7 +537,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
                   </div>
                 ) : null}
                 {line[`acc:${quote.pageId}`] ? <p>{line[`acc:${quote.pageId}`]}</p> : null}
-                <ActionHint id="quoteAccept" />
+                {confirm === `acc:${quote.pageId}` ? <ActionHint id="quoteAccept" /> : null}
               </div>
             )
           ) : null}
@@ -579,7 +553,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
                 </div>
               ) : null}
               {line[`sent:${quote.pageId}`] ? <p>{line[`sent:${quote.pageId}`]}</p> : null}
-              <ActionHint id="quoteMarkSent" />
+              {confirm === `sent:${quote.pageId}` ? <ActionHint id="quoteMarkSent" /> : null}
             </div>
           ) : null}
         </div>
@@ -612,59 +586,10 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
             </div>
           ) : null}
           {line.pm ? <p>{line.pm}</p> : null}
-          <ActionHint id="quoteAccept" />
+          {confirm === "pm" ? <ActionHint id="quoteAccept" /> : null}
         </div>
       ) : null}
-      {aftercareRun ? warranties.map((warranty) => (
-        <div key={warranty.pageId} className="flex flex-col gap-2">
-          <p className="text-sm text-slate-900">{warranty.warrantyId || "Aftercare"}</p>
-          <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `ticket:${warranty.pageId}` ? "" : `ticket:${warranty.pageId}`)}>Aftercare ticket</button>
-          <ActionHint id={row.test ? "aftercareTicket" : "aftercareTicketReal"} />
-          {confirm === `ticket:${warranty.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticket", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not copied."))}>Confirm ticket</button> : null}
-          <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `ts:${warranty.pageId}` ? "" : `ts:${warranty.pageId}`)}>Ticket PDF</button>
-          <ActionHint id={row.test ? "aftercareTicketSend" : "aftercareTicketSendReal"} />
-          {confirm === `ts:${warranty.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticketSend", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The ticket PDF was not saved."))}>Confirm ticket PDF</button> : null}
-          <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `ex:${warranty.pageId}` ? "" : `ex:${warranty.pageId}`)}>Mark expired</button>
-          <ActionHint id={row.test ? "aftercareExpire" : "aftercareExpireReal"} />
-          {confirm === `ex:${warranty.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "expire", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not expired."))}>Confirm expired</button> : null}
-        </div>
-      )) : null}
-      {flourish ? (
-        <div className="flex flex-col gap-2">
-          <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
-          <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} />
-          {confirm === "flourish" ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { setFlourishNote(result.message); setConfirm(""); reloadLists(); }).catch(() => setFlourishNote("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
-          {flourishNote ? <p className="text-sm text-slate-900">{flourishNote}</p> : null}
-        </div>
-      ) : null}
-      <div className="flex flex-col gap-2">
-        <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={quoteImportBusy} onClick={() => {
-          setQuoteImportBusy(true);
-          setQuoteImportNote("");
-          setEmails([]);
-          setImported("");
-          void postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: job?.description ?? "" }).then((listed) => {
-            setEmails(listed.emails);
-            setQuoteImportNote(listed.emails.length === 0 ? quoteImportEmptyLabel : "");
-          }).catch(() => setQuoteImportNote("The email could not be read.")).finally(() => setQuoteImportBusy(false));
-        }}>Import quote from email</button>
-        <ActionHint id="quoteImport" />
-        {quoteImportBusy ? <p className="text-sm text-slate-500">{deskBusyLabel}</p> : null}
-        {quoteImportNote ? <p className="text-sm text-slate-900">{quoteImportNote}</p> : null}
-        {emails.map((email) => (
-          <button key={email.id} type="button" className="w-fit text-left text-sm font-semibold text-slate-900 underline" onClick={() => {
-            setQuoteImportNote("");
-            void postJobs<{ quote: { text: string } }>("/jobs/api/quote", { mode: "quoteImport", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: email.body }).then((split) => setImported(split.quote.text)).catch(() => setQuoteImportNote("The email could not be read."));
-          }}>{email.subject || email.id}</button>
-        ))}
-        {imported ? (
-          <div className="flex flex-col gap-2">
-            <p className="whitespace-pre-wrap text-sm text-slate-900">{imported}</p>
-            <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteImportSave", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: imported }).then(() => { setImported(""); setQuoteImportNote("Quote saved from the email. Nothing was sent."); }).catch(() => setQuoteImportNote("The quote was not saved."))}>Confirm and save</button>
-            <ActionHint id="quoteImport" />
-          </div>
-        ) : null}
-      </div>
+      <p className={quoteGroup}>Create or import</p>
       <details open={/quot/i.test(row.status) || quotes.length === 0}>
         <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-500">Create quote</summary>
         <div className="mt-2 flex flex-col gap-2">
@@ -703,6 +628,149 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
         {createdQuote?.docUrl && !quotes.some((quote) => quote.docId === createdQuote.docId || quote.docUrl === createdQuote.docUrl) ? <a href={createdQuote.docUrl} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
         </div>
       </details>
+      {quotes.some((quote) => quote.source === "flourish") ? null : (
+        <div className="flex flex-col gap-2">
+          <p className={quoteGroup}>Flourish</p>
+          <p className="text-sm text-slate-900">Not created</p>
+          <p className="text-sm text-slate-900">PDF not created</p>
+        </div>
+      )}
+      {flourish ? (
+        <div className="flex flex-col gap-2">
+          <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
+          {confirm === "flourish" ? <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} /> : null}
+          {confirm === "flourish" ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { setFlourishNote(result.message); setConfirm(""); reloadLists(); }).catch(() => setFlourishNote("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
+          {flourishNote ? <p className="text-sm text-slate-900">{flourishNote}</p> : null}
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-2">
+        <button type="button" className={quoteAction} disabled={quoteImportBusy} onClick={() => {
+          setQuoteImportBusy(true);
+          setQuoteImportNote("");
+          setEmails([]);
+          setImported("");
+          void postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: job?.description ?? "" }).then((listed) => {
+            setEmails(listed.emails);
+            setQuoteImportNote(listed.emails.length === 0 ? quoteImportEmptyLabel : "");
+          }).catch(() => setQuoteImportNote("The email could not be read.")).finally(() => setQuoteImportBusy(false));
+        }}>Import quote from email</button>
+        {imported ? <ActionHint id="quoteImport" /> : null}
+        {quoteImportBusy ? <p className="text-sm text-slate-500">{deskBusyLabel}</p> : null}
+        {quoteImportNote ? <p className="text-sm text-slate-900">{quoteImportNote}</p> : null}
+        {emails.map((email) => (
+          <button key={email.id} type="button" className="w-fit text-left text-sm font-semibold text-slate-900 underline" onClick={() => {
+            setQuoteImportNote("");
+            void postJobs<{ quote: { text: string } }>("/jobs/api/quote", { mode: "quoteImport", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: email.body }).then((split) => setImported(split.quote.text)).catch(() => setQuoteImportNote("The email could not be read."));
+          }}>{email.subject || email.id}</button>
+        ))}
+        {imported ? (
+          <div className="flex flex-col gap-2">
+            <p className="whitespace-pre-wrap text-sm text-slate-900">{imported}</p>
+            <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteImportSave", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: imported }).then(() => { setImported(""); setQuoteImportNote("Quote saved from the email. Nothing was sent."); }).catch(() => setQuoteImportNote("The quote was not saved."))}>Confirm and save</button>
+          </div>
+        ) : null}
+      </div>
+      {quotes.map((quote) => (
+        <div key={`${quote.pageId}-more`} className="flex flex-col gap-2">
+          {quote.source === "formal" ? (
+            <div className="flex flex-col gap-2">
+              <p className={quoteGroup}>Variation</p>
+              <SideDocEntry label="Variation 1" docId={quote.doc1 ?? ""} docUrl={quote.doc1Url ?? ""} pdfUrl={quote.pdf1Url ?? ""} confirmKey={`side:v1:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:v1:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:v1:${quote.pageId}` ? "" : `side:v1:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:v1:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "variation1", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.doc1, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var:${quote.pageId}` ? "" : `var:${quote.pageId}`)}>Variation</button> : null} />
+              <SideDocEntry label="Variation 2" docId={quote.doc2 ?? ""} docUrl={quote.doc2Url ?? ""} pdfUrl={quote.pdf2Url ?? ""} confirmKey={`side:v2:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:v2:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:v2:${quote.pageId}` ? "" : `side:v2:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:v2:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "variation2", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.doc2, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation && quote.doc1 ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var:${quote.pageId}` ? "" : `var:${quote.pageId}`)}>Variation</button> : null} />
+              {row.business === "emoro" ? <SideDocEntry label="Fence" docId={quote.fenceDocId || fenceDoc[quote.pageId] || ""} docUrl={quote.fenceDocUrl ?? ""} pdfUrl={quote.fencePdfUrl ?? ""} confirmKey={`side:fence:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:fence:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:fence:${quote.pageId}` ? "" : `side:fence:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:fence:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "fence", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.fenceDocId || fenceDoc[quote.pageId], pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={variation ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `fence-ask:${quote.pageId}` ? "" : `fence-ask:${quote.pageId}`)}>Fence</button> : null} /> : null}
+              {variation ? <button type="button" className={quoteAction} disabled={Boolean(busy)} onClick={() => setConfirm(confirm === `var:${quote.pageId}` ? "" : `var:${quote.pageId}`)}>Variation</button> : null}
+              {confirm === `var:${quote.pageId}` ? (
+                <div className="flex flex-col gap-1">
+                  <p>{deskConfirmAsk("Variation")}</p>
+                  <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
+                  <ActionHint id="quoteVariation" />
+                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => run(`var:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => result.message))}>{busy === `var:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                </div>
+              ) : null}
+              {line[`var:${quote.pageId}`] ? <p>{line[`var:${quote.pageId}`]}</p> : null}
+              {confirm === `fence-ask:${quote.pageId}` ? (
+                <div className="flex flex-col gap-1">
+                  <p>{deskConfirmAsk("Fence")}</p>
+                  <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
+                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => {
+                    if (busy) return;
+                    setBusy(`fence:${quote.pageId}`);
+                    void postJobs<{ message: string; changed?: boolean; docId?: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => {
+                      setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: result.message }));
+                      setConfirm("");
+                      if (result.docId && result.changed === false) setFenceDoc((current) => ({ ...current, [quote.pageId]: result.docId || "" }));
+                      else reloadLists();
+                    }).catch(() => setLine((current) => ({ ...current, [`fence:${quote.pageId}`]: "The variation was not filed." }))).finally(() => setBusy(""));
+                  }}>{busy === `fence:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                </div>
+              ) : null}
+              {fenceDoc[quote.pageId] ? <a href={`https://docs.google.com/document/d/${fenceDoc[quote.pageId]}`} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
+              {fenceDoc[quote.pageId] ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `fence:${quote.pageId}` ? "" : `fence:${quote.pageId}`)}>{fenceRegenLabel}</button> : null}
+              {confirm === `fence:${quote.pageId}` ? (
+                <div className="flex flex-col gap-1">
+                  <p>{deskConfirmAsk(fenceRegenLabel)}</p>
+                  <p className="text-xs text-slate-500">{actionHint("fenceAgain")}</p>
+                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => run(`fence:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "fence", force: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => { setFenceDoc((current) => ({ ...current, [quote.pageId]: "" })); return result.message; }))}>{busy === `fence:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                </div>
+              ) : null}
+              {line[`fence:${quote.pageId}`] ? <p>{line[`fence:${quote.pageId}`]}</p> : null}
+              {variationFile ? (
+                <>
+                  <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `export:${quote.pageId}` ? "" : `export:${quote.pageId}`)}>Export variation</button>
+                  <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `move:${quote.pageId}` ? "" : `move:${quote.pageId}`)}>Move variation</button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          {confirm === `export:${quote.pageId}` ? (
+            <div className="flex flex-col gap-2">
+              <ActionHint id={row.test ? "variationExport" : "variationExportReal"} />
+              <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not exported."))}>Export 1</button>
+              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "export2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not exported."))}>Export 2</button>
+            </div>
+          ) : null}
+          {confirm === `move:${quote.pageId}` ? (
+            <div className="flex flex-col gap-2">
+              <p>Move this variation PDF to Approved?</p>
+              <ActionHint id={row.test ? "variationMove" : "variationMoveReal"} />
+              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move1", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not moved."))}>Move 1</button>
+              <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "move2", business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address, confirm: true }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The variation was not moved."))}>Move 2</button>
+            </div>
+          ) : null}
+          {quote.source === "formal" ? (
+            <div className="flex flex-col gap-2">
+              <p className={quoteGroup}>Aftercare</p>
+              <SideDocEntry label="Aftercare" docId={quote.aftercareDocId ?? ""} docUrl={quote.aftercareDocUrl ?? ""} pdfUrl={quote.aftercarePdfUrl ?? ""} confirmKey={`side:aftercare:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:aftercare:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:aftercare:${quote.pageId}` ? "" : `side:aftercare:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:aftercare:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "aftercare", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.aftercareDocId, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} create={aftercareRun ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `aq:${quote.pageId}` ? "" : `aq:${quote.pageId}`)}>Aftercare quote</button> : null} />
+              {aftercareRun ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `aq:${quote.pageId}` ? "" : `aq:${quote.pageId}`)}>Aftercare quote</button> : null}
+              {aftercareRun && confirm === `aq:${quote.pageId}` ? <ActionHint id={row.test ? "aftercareQuote" : "aftercareQuoteReal"} /> : null}
+              {aftercareRun && confirm === `aq:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quote", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title, issueDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare quote was not copied."))}>Confirm aftercare quote</button> : null}
+              {aftercareRun ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `as:${quote.pageId}` ? "" : `as:${quote.pageId}`)}>Aftercare PDF</button> : null}
+              {aftercareRun && confirm === `as:${quote.pageId}` ? <ActionHint id={row.test ? "aftercareSend" : "aftercareSendReal"} /> : null}
+              {aftercareRun && confirm === `as:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteSend", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not saved."))}>Confirm aftercare PDF</button> : null}
+              {aftercareRun ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `am:${quote.pageId}` ? "" : `am:${quote.pageId}`)}>File aftercare</button> : null}
+              {aftercareRun && confirm === `am:${quote.pageId}` ? <ActionHint id={row.test ? "aftercareMove" : "aftercareMoveReal"} /> : null}
+              {aftercareRun && confirm === `am:${quote.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteMove", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not filed."))}>Confirm file aftercare</button> : null}
+            </div>
+          ) : null}
+        </div>
+      ))}
+      {aftercareRun ? warranties.map((warranty) => (
+        <div key={warranty.pageId} className="flex flex-col gap-2">
+          <p className="text-sm text-slate-900">{warranty.warrantyId || "Aftercare"}</p>
+          <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `ticket:${warranty.pageId}` ? "" : `ticket:${warranty.pageId}`)}>Aftercare ticket</button>
+          {confirm === `ticket:${warranty.pageId}` ? <ActionHint id={row.test ? "aftercareTicket" : "aftercareTicketReal"} /> : null}
+          {confirm === `ticket:${warranty.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticket", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not copied."))}>Confirm ticket</button> : null}
+          <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `ts:${warranty.pageId}` ? "" : `ts:${warranty.pageId}`)}>Ticket PDF</button>
+          {confirm === `ts:${warranty.pageId}` ? <ActionHint id={row.test ? "aftercareTicketSend" : "aftercareTicketSendReal"} /> : null}
+          {confirm === `ts:${warranty.pageId}` ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "ticketSend", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The ticket PDF was not saved."))}>Confirm ticket PDF</button> : null}
+          <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `ex:${warranty.pageId}` ? "" : `ex:${warranty.pageId}`)}>Mark expired</button>
+          {confirm === `ex:${warranty.pageId}` ? <ActionHint id={row.test ? "aftercareExpire" : "aftercareExpireReal"} /> : null}
+          {confirm === `ex:${warranty.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "expire", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not expired."))}>Confirm expired</button> : null}
+        </div>
+      )) : null}
       </div>
       </section>
       <section>

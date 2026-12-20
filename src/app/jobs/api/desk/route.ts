@@ -121,7 +121,12 @@ export async function POST(request: Request) {
       const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
       const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
       const owned = neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
-      return applyLatestDocumentAmounts(owned.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      const readable = owned.map((row) => {
+        if (row.docId && row.pdfUrl) return { ...row, amountInc: row.amountInc ?? "" };
+        const notion = rows.find((item) => item.jobId.replace(/-/g, "") === row.jobId.replace(/-/g, "") && item.number.trim().toLowerCase() === row.number.trim().toLowerCase());
+        return { ...row, amountInc: row.amountInc ?? "", docId: row.docId || notion?.docId || "", pdfUrl: row.pdfUrl || notion?.pdfUrl || "" };
+      });
+      return applyLatestDocumentAmounts(readable);
     }),
     recentDocs(business, "invoice").then(async (rows) => {
       const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "invoice").catch(() => []) : [];

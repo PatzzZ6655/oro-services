@@ -78,6 +78,8 @@ test("Flourish quotes use their own table, template, and Notion database", () =>
   assert.equal(flourish.includes("EMB_Q_"), false);
   assert.match(flourish, /claimFlourishQuoteNumber/);
   assert.match(flourish, /saveFlourishQuote/);
+  assert.match(route, /fillFlourishPdf/);
+  assert.match(desk, /kind: "flourish"/);
   assert.match(flourish, /kind: "flourish"/);
   assert.equal(flourishTemplateId, "1qpsFbrTFPAO3rk26dwwByG3gU6u67bSvhX6n9tj-vOw");
   assert.equal(flourishFolderId, "1Ed-c9LeZ-opZmWMovETC6rupt66QGSjx");
