@@ -3,6 +3,7 @@ import { listSearchMatches } from "@/lib/jobs-app/list-search";
 import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
+import { fenceQuoteMainShown } from "@/lib/jobs-app/status-display";
 import { withoutScreenshotNote, workListLines } from "@/lib/jobs-app/tenant-text";
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
@@ -47,12 +48,37 @@ export function deskMainOf(status: string): MainStatus | "" {
   return mapStatus(status)?.main ?? "";
 }
 
-/** The list and the open drawer share this row. A saved status has to replace both the grey label and the pill. */
-export function deskRowWithStatus<T extends { status: string; main: MainStatus | "" }>(row: T, status: string): T {
-  return { ...row, status, main: deskMainOf(status) };
+export type DeskMainSource = {
+  status: string;
+  quote?: { fenceQuote?: boolean } | null;
+};
+
+/**
+ * Displayed main status for the desktop list. The pill, left colour bar,
+ * filter chip, and status sort all read this same bucket.
+ * A leftover Variation status on a fence quote is shown as Quoting.
+ * Contacting Tenant stays Contacting Tenant even when a quote is already open.
+ */
+export function deskMainShown(row: DeskMainSource): MainStatus | "" {
+  const mapped = deskMainOf(row.status);
+  return (fenceQuoteMainShown(mapped, row.status, row.quote?.fenceQuote === true) || "") as MainStatus | "";
 }
 
-export function deskRowsWithStatus<T extends { jobId: string; status: string; main: MainStatus | "" }>(
+/** Recompute the displayed main status after the stored status or the quote flag changes. */
+export function deskRowShown<T extends DeskMainSource & { main: MainStatus | "" }>(row: T): T {
+  return { ...row, main: deskMainShown(row) };
+}
+
+export function deskRowsShown<T extends DeskMainSource & { main: MainStatus | "" }>(rows: readonly T[]): T[] {
+  return rows.map((row) => deskRowShown(row));
+}
+
+/** The list and the open drawer share this row. A saved status has to replace both the grey label and the pill. */
+export function deskRowWithStatus<T extends DeskMainSource & { main: MainStatus | "" }>(row: T, status: string): T {
+  return deskRowShown({ ...row, status });
+}
+
+export function deskRowsWithStatus<T extends DeskMainSource & { jobId: string; main: MainStatus | "" }>(
   rows: readonly T[],
   jobId: string,
   status: string,
@@ -227,13 +253,16 @@ export function joinDeskRows(
   quotes: readonly DeskDoc[],
   invoices: readonly DeskDoc[],
 ): DeskRow[] {
-  return jobs.map((job) => ({
-    ...job,
-    test: isDeskTestJob(job.title, job.address),
-    main: deskMainOf(job.status),
-    quote: quotes.find((quote) => sameId(quote.jobId, job.jobId)) ?? null,
-    invoices: invoices.filter((invoice) => sameId(invoice.jobId, job.jobId)),
-  }));
+  return jobs.map((job) => {
+    const quote = quotes.find((item) => sameId(item.jobId, job.jobId)) ?? null;
+    return {
+      ...job,
+      test: isDeskTestJob(job.title, job.address),
+      main: deskMainShown({ status: job.status, quote }),
+      quote,
+      invoices: invoices.filter((invoice) => sameId(invoice.jobId, job.jobId)),
+    };
+  });
 }
 
 /** Melbourne calendar day, YYYY-MM-DD. */

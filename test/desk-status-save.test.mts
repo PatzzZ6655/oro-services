@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { deskMainOf, deskRowsWithStatus, joinDeskRows } from "@/lib/jobs-app/desk-list";
+import { deskMainBar, deskMainLabels, deskMainOf, deskMainTone, deskRowsForMain, deskRowsWithStatus, joinDeskRows } from "@/lib/jobs-app/desk-list";
 import { mainStatusLabels } from "@/lib/job-status/map";
 
 const loraine = "43291037-f9ca-808c-a7fb-c3e3895ba6e7";
@@ -27,6 +27,25 @@ test("saving Quoting replaces Draft on that desk row and leaves the other row", 
   assert.equal(next[1]?.status, "Draft");
   assert.equal(next[1]?.main, "new");
   assert.equal(rows[0]?.status, "Draft");
+  assert.equal(deskMainLabels[next[0]?.main || "quoting"], "Quoting");
+  assert.equal(deskMainBar[next[0]?.main || "quoting"], "bg-sky-600");
+  assert.equal(deskMainTone[next[0]?.main || "quoting"], "bg-sky-100 text-sky-950");
+  assert.deepEqual(deskRowsForMain(next, "quoting").map((row) => row.jobId), [loraine]);
+});
+
+test("saving a status on a fence-quote Variation 1 row keeps Quoting until the stored status leaves Variation", () => {
+  const rows = joinDeskRows(
+    [{ jobId: "fence-job", business: "emoro", address: "10 Cumberland Av, Balwyn North", title: "10 Cumberland Av, Balwyn North _Rear fence", status: "Variation 1" }],
+    [{ pageId: "q", jobId: "fence-job", number: "EMB_Q_0091", docId: "doc", pdfUrl: "", fenceQuote: true, docStatus: "Pending Approved (variation 1)" }],
+    [],
+  );
+  assert.equal(rows[0]?.main, "quoting");
+  const kept = deskRowsWithStatus(rows, "fence-job", "Variation 1");
+  assert.equal(kept[0]?.main, "quoting");
+  const moved = deskRowsWithStatus(rows, "fence-job", "In Progress");
+  assert.equal(moved[0]?.status, "In Progress");
+  assert.equal(moved[0]?.main, "in_progress");
+  assert.equal(deskMainBar.in_progress, "bg-violet-600");
 });
 
 test("a status save writes Notion, then the list applies the status that was written", () => {

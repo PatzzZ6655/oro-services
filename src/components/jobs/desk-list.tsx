@@ -21,7 +21,7 @@ import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { deskKeyPickup, deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskShortDate, deskSortChoice, deskSortStorageKey, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import { deskKeyPickup, deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowShown, deskRowsForMain, deskRowsForQuick, deskRowsShown, deskRowsSorted, deskRowsWithStatus, deskShortDate, deskSortChoice, deskSortStorageKey, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 import { fenceQuoteStatusShown } from "@/lib/jobs-app/status-display";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
@@ -44,7 +44,7 @@ export function DeskList() {
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
   const markFenceQuote = useCallback((jobId: string) => {
-    setRows((current) => (current ?? []).map((item) => item.jobId === jobId && item.quote ? { ...item, quote: { ...item.quote, fenceQuote: true } } : item));
+    setRows((current) => (current ?? []).map((item) => item.jobId === jobId && item.quote ? deskRowShown({ ...item, quote: { ...item.quote, fenceQuote: true } }) : item));
   }, []);
   const [main, setMain] = useState("all");
   const [quick, setQuick] = useState<DeskQuickChip[]>([]);
@@ -94,7 +94,7 @@ export function DeskList() {
     postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business })
       .then((result) => {
         if (cancel) return;
-        setRows(result.rows);
+        setRows(deskRowsShown(result.rows));
         setCustomerTitles(result.customerTitles ?? {});
         return Promise.all([
           postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "quote", business, fill: true }),
@@ -102,7 +102,7 @@ export function DeskList() {
         ]).then(([quotes, invoices]) => {
           if (cancel) return;
           const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
-          setRows((current) => (current ?? result.rows).map((row) => ({
+          setRows((current) => (current ?? result.rows).map((row) => deskRowShown({
             ...row,
             quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc || row.quote.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote || row.quote.amountNote, fenceQuote: amounts.get(row.quote.pageId)?.fenceQuote === true || row.quote.fenceQuote === true } : row.quote,
             invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
@@ -226,7 +226,7 @@ export function DeskList() {
                   onRefresh={() => {
                     const y = window.scrollY;
                     void postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business }).then((result) => {
-                      setRows(result.rows);
+                      setRows(deskRowsShown(result.rows));
                       setCustomerTitles(result.customerTitles ?? {});
                       requestAnimationFrame(() => window.scrollTo(0, y));
                     }).catch(() => undefined);
