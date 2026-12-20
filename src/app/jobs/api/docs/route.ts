@@ -14,7 +14,8 @@ import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
 import { applyStoredDocumentAmounts, fillMissingDocumentAmounts, remainingDocumentAmountReads } from "@/lib/jobs-app/doc-amount-read";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
-import { applyCutoffDocList, keepNeonOwnedDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
+import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
+import { applyCutoffDocList, fillMissingJobCreatedAt, keepNeonOwnedDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
 
 export const maxDuration = 60;
 
@@ -129,6 +130,10 @@ export async function POST(request: Request) {
   const notionRows = (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
   const neonRows = neonPrimaryOn() ? await neonDocList(kind, business) : [];
   const createdByJob = neonPrimaryOn() ? await loadJobCreatedAtMap() : new Map<string, string>();
+  if (neonPrimaryOn()) {
+    const notionJobs = (await Promise.all(companies.map((company) => listDeskNotionJobs(company)))).flat();
+    fillMissingJobCreatedAt(createdByJob, notionJobs);
+  }
   const notion = neonPrimaryOn() ? applyCutoffDocList(notionRows, neonRows, createdByJob) : notionRows;
   const billing = await billingDocs(kind, business);
   const merged = neonPrimaryOn()

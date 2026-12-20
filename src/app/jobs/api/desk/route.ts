@@ -3,7 +3,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
-import { applyCutoffDeskDocs, chooseDeskJobs, keepNeonOwnedDeskDocs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
+import { applyCutoffDeskDocs, chooseDeskJobs, fillMissingJobCreatedAt, keepNeonOwnedDeskDocs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
@@ -107,6 +107,7 @@ export async function POST(request: Request) {
     ? await loadJobCreatedAtMap().catch(() => new Map<string, string>())
     : new Map<string, string>();
   if (neonPrimaryOn()) {
+    fillMissingJobCreatedAt(createdByJob, notionJobs);
     for (const job of loaded) {
       if (job.createdAt) createdByJob.set(job.jobId.replace(/-/g, "").toLowerCase(), job.createdAt);
     }

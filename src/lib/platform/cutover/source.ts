@@ -4,6 +4,8 @@ import type { DeskDoc } from "@/lib/jobs-app/desk-list";
 import { drivePdfUrl, invoiceStatusChip, notionPageUrl, quoteStatusChip, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { invoiceTypeFromNotion } from "@/lib/platform/invoices/notion-draft";
 import { notionInvoiceDeskState } from "@/lib/platform/invoices/sent-status";
+import { invoiceRecordDueDate } from "@/lib/platform/billing/invoice-copy";
+import { quoteValidUntil } from "@/lib/jobs-app/quote-doc";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
@@ -171,8 +173,25 @@ export async function loadJobCreatedAtMap(query?: Query | null): Promise<Map<str
   const rows = await db<{ notion_id: string; notion_created_at: string | Date | null }>(
     `SELECT notion_id, notion_created_at FROM platform.jobs`,
   ).catch(() => []);
-  for (const row of rows) created.set(sameId(row.notion_id), stamp(row.notion_created_at));
+  for (const row of rows) {
+    const createdAt = stamp(row.notion_created_at).trim();
+    if (createdAt) created.set(sameId(row.notion_id), createdAt);
+  }
   return created;
+}
+
+/** When the own database has no job creation time, quote and invoice lists use the Notion job time. */
+export function fillMissingJobCreatedAt(
+  createdByJob: Map<string, string>,
+  notionJobs: readonly { jobId: string; createdAt?: string | null }[],
+): Map<string, string> {
+  for (const job of notionJobs) {
+    const key = sameId(job.jobId);
+    if ((createdByJob.get(key) ?? "").trim()) continue;
+    const createdAt = (job.createdAt ?? "").trim();
+    if (createdAt) createdByJob.set(key, createdAt);
+  }
+  return createdByJob;
 }
 
 function amountIncFromEx(value: string | number | null | undefined): string {
@@ -205,6 +224,29 @@ function sectionText(sections: unknown, key: string): string {
   if (!sections || typeof sections !== "object") return "";
   const value = (sections as Record<string, unknown>)[key];
   return typeof value === "string" ? value.trim() : "";
+}
+
+function invoiceDueType(invoiceType: string): string {
+  const fromNotion = invoiceTypeFromNotion(invoiceType);
+  if (fromNotion !== "general") return fromNotion;
+  const trimmed = invoiceType.trim().toLowerCase();
+  if (trimmed === "deposit" || trimmed === "stage1" || trimmed === "stage2" || trimmed === "final" || trimmed === "general") return trimmed;
+  return "general";
+}
+
+/** Keep a stored billing due date. Otherwise use the own-database issue date and the existing due-date rules. */
+export function dueOnFromOwnDatabase(input: {
+  storedDueOn: string;
+  kind: "quote" | "invoice";
+  issueDate: string | Date | null | undefined;
+  invoiceType?: string | null;
+}): string {
+  const stored = input.storedDueOn.trim();
+  if (stored) return stored;
+  const issued = dayStamp(input.issueDate);
+  if (!issued) return "";
+  if (input.kind === "quote") return quoteValidUntil(issued);
+  return invoiceRecordDueDate(invoiceDueType(input.invoiceType ?? ""), issued);
 }
 
 /** Copied quote and invoice tables do not store a due date. The own platform keeps it on billing_docs. */
@@ -256,8 +298,8 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
   const files = await loadStoredDocs(db, kind);
   const dueDates = await loadBillingDueDates(db, kind);
   if (kind === "quote") {
-    const rows = await db<{ notion_id: string; quote_number: string; job_id: string | null; status: string | null; quoted_amount_ex_gst: string | number | null; customer_name: string | null }>(
-      `SELECT q.notion_id, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, c.name AS customer_name
+    const rows = await db<{ notion_id: string; quote_number: string; job_id: string | null; status: string | null; quoted_amount_ex_gst: string | number | null; issue_date: string | Date | null; customer_name: string | null }>(
+      `SELECT q.notion_id, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.issue_date, c.name AS customer_name
        FROM platform.quotes q
        LEFT JOIN platform.contacts c ON c.notion_id = q.customer_id
        WHERE q.business = $1 AND coalesce(q.inactive, false) = false`,
@@ -273,13 +315,18 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
         docId: stored.docId,
         pdfUrl: stored.pdfUrl,
         amountInc: amountIncFromEx(row.quoted_amount_ex_gst),
+        dueOn: dueOnFromOwnDatabase({
+          storedDueOn: dueDates.get(`${business}:${row.quote_number.trim().toLowerCase()}`) ?? "",
+          kind: "quote",
+          issueDate: row.issue_date,
+        }),
         docStatus: row.status ?? "",
         customer: row.customer_name ?? "",
       }];
     });
   }
-  const rows = await db<{ notion_id: string; invoice_number: string; job_id: string | null; status: string | null; amount_ex_gst: string | number | null; paid_date: string | null; customer_name: string | null }>(
-    `SELECT i.notion_id, i.invoice_number, i.job_id, i.status, i.amount_ex_gst, i.paid_date, c.name AS customer_name
+  const rows = await db<{ notion_id: string; invoice_number: string; job_id: string | null; status: string | null; invoice_type: string | null; amount_ex_gst: string | number | null; issue_date: string | Date | null; paid_date: string | null; customer_name: string | null }>(
+    `SELECT i.notion_id, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.issue_date, i.paid_date, c.name AS customer_name
      FROM platform.invoices i
      LEFT JOIN platform.contacts c ON c.notion_id = i.customer_id
      WHERE i.business = $1 AND coalesce(i.inactive, false) = false`,
@@ -295,7 +342,12 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
       docId: stored.docId,
       pdfUrl: stored.pdfUrl,
       amountInc: amountIncFromEx(row.amount_ex_gst),
-      dueOn: dueDates.get(`${business}:${row.invoice_number.trim().toLowerCase()}`) ?? "",
+      dueOn: dueOnFromOwnDatabase({
+        storedDueOn: dueDates.get(`${business}:${row.invoice_number.trim().toLowerCase()}`) ?? "",
+        kind: "invoice",
+        issueDate: row.issue_date,
+        invoiceType: row.invoice_type,
+      }),
       paidOn: row.paid_date ?? "",
       docStatus: row.status ?? "",
       customer: row.customer_name ?? "",
@@ -316,10 +368,11 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
       job_id: string | null;
       status: string | null;
       quoted_amount_ex_gst: string | number | null;
+      issue_date: string | Date | null;
       notion_created_at: string | Date | null;
       address: string | null;
     }>(
-      `SELECT q.notion_id, q.business, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.notion_created_at, j.address
+      `SELECT q.notion_id, q.business, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.issue_date, q.notion_created_at, j.address
        FROM platform.quotes q
        LEFT JOIN platform.jobs j ON j.notion_id = q.job_id
        WHERE coalesce(q.inactive, false) = false AND ($1 = 'all' OR q.business = $1)
@@ -341,7 +394,11 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
         status,
         chip: quoteStatusChip(status),
         amountInc: amountIncFromEx(row.quoted_amount_ex_gst),
-        dueOn: dueDates.get(`${row.business}:${row.quote_number.trim().toLowerCase()}`) ?? "",
+        dueOn: dueOnFromOwnDatabase({
+          storedDueOn: dueDates.get(`${row.business}:${row.quote_number.trim().toLowerCase()}`) ?? "",
+          kind: "quote",
+          issueDate: row.issue_date,
+        }),
         createdAt: stamp(row.notion_created_at),
         docId: stored.docId,
         pdfUrl: stored.pdfUrl,
@@ -360,11 +417,12 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
     status: string | null;
     invoice_type: string | null;
     amount_ex_gst: string | number | null;
+    issue_date: string | Date | null;
     notion_created_at: string | Date | null;
     paid_date: string | null;
     address: string | null;
   }>(
-    `SELECT i.notion_id, i.business, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.notion_created_at, i.paid_date, j.address
+    `SELECT i.notion_id, i.business, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.issue_date, i.notion_created_at, i.paid_date, j.address
      FROM platform.invoices i
      LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
      WHERE coalesce(i.inactive, false) = false AND ($1 = 'all' OR i.business = $1)
@@ -388,7 +446,12 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
       status,
       chip: invoiceStatusChip(status, desk.paidAt, desk.sent),
       amountInc: amountIncFromEx(row.amount_ex_gst),
-      dueOn: dueDates.get(`${row.business}:${row.invoice_number.trim().toLowerCase()}`) ?? "",
+      dueOn: dueOnFromOwnDatabase({
+        storedDueOn: dueDates.get(`${row.business}:${row.invoice_number.trim().toLowerCase()}`) ?? "",
+        kind: "invoice",
+        issueDate: row.issue_date,
+        invoiceType: row.invoice_type,
+      }),
       createdAt: stamp(row.notion_created_at),
       docId: stored.docId,
       pdfUrl: stored.pdfUrl,

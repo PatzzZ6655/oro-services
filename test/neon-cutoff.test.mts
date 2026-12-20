@@ -4,7 +4,9 @@ import test from "node:test";
 import { newDb } from "pg-mem";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { melbourneCreatedDay, ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
-import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, keepNeonOwnedDeskDocs, keepNeonOwnedDocList, mergeTodayRowsByCutoff, neonDocList, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
+import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, keepNeonOwnedDeskDocs, keepNeonOwnedDocList, mergeTodayRowsByCutoff, neonDocList, loadNeonDeskDocs, loadJobCreatedAtMap, fillMissingJobCreatedAt, dueOnFromOwnDatabase } from "@/lib/platform/cutover/source";
+import { quoteValidUntil } from "@/lib/jobs-app/quote-doc";
+import { invoiceRecordDueDate } from "@/lib/platform/billing/invoice-copy";
 import { mergeDocListRows, type BillingDocListRow } from "@/lib/jobs-app/doc-list";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { enqueueNotionBackup, listPendingBackups } from "@/lib/platform/cutover/outbox";
@@ -416,6 +418,122 @@ test("post-cutoff quote and invoice lists keep the due date stored in the own da
   assert.equal(invoiceKept[0]?.amountInc, "");
 });
 
+test("a missing own-database job creation time uses the Notion job time for quote and invoice lists", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, notion_created_at)
+     VALUES ('job-new', 'emoro', 'Calvin', 'Unit 2/17 Calvin Cr', NULL)`,
+  );
+  const createdByJob = await loadJobCreatedAtMap(query);
+  assert.equal(createdByJob.get("jobnew"), undefined);
+
+  fillMissingJobCreatedAt(createdByJob, [{ jobId: "job-new", createdAt: after }]);
+  assert.equal(createdByJob.get("jobnew"), after);
+
+  const notionQuote: DeskDoc = { pageId: "q-new", jobId: "job-new", number: "EMB_Q_0090", docId: "", pdfUrl: "", amountInc: "330.00" };
+  const neonQuote: DeskDoc = { pageId: "q-neon", jobId: "job-new", number: "EMB_Q_0090", docId: "", pdfUrl: "", amountInc: "480.00" };
+  assert.deepEqual(applyCutoffDeskDocs([notionQuote], [neonQuote], createdByJob, flagsOff), [notionQuote]);
+  assert.deepEqual(applyCutoffDeskDocs([notionQuote], [neonQuote], createdByJob, flagsOn), [neonQuote]);
+  assert.deepEqual(keepNeonOwnedDeskDocs([{ ...neonQuote, amountInc: "999.00" }], [neonQuote], createdByJob, flagsOn), [neonQuote]);
+
+  const notionList: DocListRow = {
+    id: "q-new",
+    kind: "quote",
+    business: "emoro",
+    jobId: "job-new",
+    number: "EMB_Q_0090",
+    address: "",
+    title: "EMB_Q_0090",
+    status: "Sent",
+    chip: "Sent",
+    amountInc: "330.00",
+    dueOn: "2026-12-31",
+    createdAt: after,
+    docId: "",
+    pdfUrl: "",
+    notionUrl: "",
+    invoiceType: "",
+    sent: true,
+    paidAt: "",
+  };
+  const neonList: DocListRow = { ...notionList, id: "q-neon", amountInc: "480.00", dueOn: "" };
+  assert.deepEqual(applyCutoffDocList([notionList], [neonList], createdByJob, flagsOn), [neonList]);
+  assert.deepEqual(keepNeonOwnedDocList([{ ...neonList, amountInc: "999.00", dueOn: "2026-12-01" }], [neonList], createdByJob, flagsOn), [neonList]);
+
+  const stillMissing = await loadJobCreatedAtMap(query);
+  fillMissingJobCreatedAt(stillMissing, [{ jobId: "job-new", createdAt: "" }]);
+  assert.equal(applyCutoffDocList([notionList], [neonList], stillMissing, flagsOn)[0]?.amountInc, "330.00");
+});
+
+test("missing billing due dates are calculated from the own-database issue date", async () => {
+  assert.equal(quoteValidUntil("2026-12-10"), "2026-12-24");
+  assert.equal(quoteValidUntil("2026-12-17"), "2026-12-31");
+  assert.equal(invoiceRecordDueDate("stage1", "2026-12-12"), "2026-12-19");
+  assert.equal(invoiceRecordDueDate("deposit", "2026-12-12"), "2027-01-11");
+  assert.equal(invoiceRecordDueDate("final", "2026-12-14"), "2027-01-13");
+  assert.equal(dueOnFromOwnDatabase({ storedDueOn: "2026-12-31", kind: "quote", issueDate: "2026-12-10" }), "2026-12-31");
+  assert.equal(dueOnFromOwnDatabase({ storedDueOn: "", kind: "quote", issueDate: "2026-12-10" }), "2026-12-24");
+  assert.equal(dueOnFromOwnDatabase({ storedDueOn: "", kind: "quote", issueDate: "" }), "");
+  assert.equal(dueOnFromOwnDatabase({ storedDueOn: "", kind: "invoice", issueDate: "2026-12-12", invoiceType: "Stage 1" }), "2026-12-19");
+  assert.equal(dueOnFromOwnDatabase({ storedDueOn: "", kind: "invoice", issueDate: "2026-12-12", invoiceType: "Deposit" }), "2027-01-11");
+  assert.equal(dueOnFromOwnDatabase({ storedDueOn: "", kind: "invoice", issueDate: "", invoiceType: "Final" }), "");
+
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, notion_created_at)
+     VALUES ('job-new', 'emoro', 'Calvin', 'Unit 2/17 Calvin Cr', $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.quotes (notion_id, business, quote_number, job_id, status, issue_date, quoted_amount_ex_gst, notion_created_at)
+     VALUES
+       ('quote-66', 'emoro', 'EMB_Q_0066', 'job-new', 'Quote Pending Approve', '2026-12-10', NULL, $1),
+       ('quote-90', 'emoro', 'EMB_Q_0090', 'job-new', 'Quote Pending Approve', '2026-12-17', NULL, $1),
+       ('quote-blank', 'emoro', 'EMB_Q_0099', 'job-new', 'Draft', NULL, NULL, $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, amount_ex_gst, notion_created_at)
+     VALUES
+       ('inv-177', 'emoro', 'EMB_INV_0177', 'job-new', 'Draft', 'Stage 1', '2027-01-02', NULL, $1),
+       ('inv-200', 'emoro', 'EMB_INV_0200', 'job-new', 'Draft', 'Final', '2026-12-14', NULL, $1),
+       ('inv-blank', 'emoro', 'EMB_INV_0299', 'job-new', 'Draft', 'Final', NULL, NULL, $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.billing_docs (id, kind, business, job_id, number, sections, due_date, valid_until, created_at)
+     VALUES
+       ('bill-quote', 'quote', 'emoro', 'job-new', 'EMB_Q_0090', '{}'::jsonb, NULL, NULL, $1),
+       ('bill-kept', 'invoice', 'emoro', 'job-new', 'EMB_INV_0200', '{"dueDate":"2027-01-13"}'::jsonb, NULL, NULL, $1)`,
+    [after],
+  );
+
+  const quotes = await neonDocList("quote", "emoro", query);
+  const invoices = await neonDocList("invoice", "emoro", query);
+  assert.equal(quotes.find((row) => row.number === "EMB_Q_0066")?.dueOn, "2026-12-24");
+  assert.equal(quotes.find((row) => row.number === "EMB_Q_0090")?.dueOn, "2026-12-31");
+  assert.equal(quotes.find((row) => row.number === "EMB_Q_0099")?.dueOn, "");
+  assert.equal(invoices.find((row) => row.number === "EMB_INV_0177")?.dueOn, "2027-01-09");
+  assert.equal(invoices.find((row) => row.number === "EMB_INV_0200")?.dueOn, "2027-01-13");
+  assert.equal(invoices.find((row) => row.number === "EMB_INV_0299")?.dueOn, "");
+
+  const deskQuotes = await loadNeonDeskDocs("emoro", "quote", query);
+  const deskInvoices = await loadNeonDeskDocs("emoro", "invoice", query);
+  assert.equal(deskQuotes.find((row) => row.number === "EMB_Q_0066")?.dueOn, "2026-12-24");
+  assert.equal(deskInvoices.find((row) => row.number === "EMB_INV_0177")?.dueOn, "2027-01-09");
+
+  const createdByJob = new Map([["jobnew", after]]);
+  const notionQuote: DocListRow = { ...(quotes.find((row) => row.number === "EMB_Q_0066") as DocListRow), dueOn: "2026-12-01" };
+  const listed = applyCutoffDocList([notionQuote], quotes.filter((row) => row.number === "EMB_Q_0066"), createdByJob, flagsOn);
+  const kept = keepNeonOwnedDocList(
+    listed.map((row) => ({ ...row, dueOn: row.dueOn || "2026-12-15" })),
+    quotes.filter((row) => row.number === "EMB_Q_0066"),
+    createdByJob,
+    flagsOn,
+  );
+  assert.equal(kept[0]?.dueOn, "2026-12-24");
+});
+
 test("backup still skips locked records, and recent real jobs can queue while the test-only guard stays on", () => {
   const guard = { PLATFORM_TEST_ONLY_JOBS: "1" };
   assert.equal(backupSkipReason({ title: "Real job", phone: "0411111111", createdAt: before }, guard), "not-test-job");
@@ -543,7 +661,9 @@ test("job reads and writes stay on the flag, and the cutoff helper is what choos
   assert.match(desk, /chooseDeskJobs/);
   assert.match(docs, /applyCutoffDocList/);
   assert.match(docs, /keepNeonOwnedDocList/);
+  assert.match(docs, /fillMissingJobCreatedAt/);
   assert.match(desk, /keepNeonOwnedDeskDocs/);
+  assert.match(desk, /fillMissingJobCreatedAt/);
   assert.match(today, /mergeTodayRowsByCutoff/);
   assert.match(copy, /skipNeonOwnedCopy/);
   assert.equal(copy.includes("if (neonPrimary) input = { ...input, dryRun: true }"), false);
