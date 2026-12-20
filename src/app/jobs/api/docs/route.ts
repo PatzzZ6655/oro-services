@@ -12,7 +12,7 @@ import {
 } from "@/lib/jobs-app/doc-list";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
-import { applyStoredDocumentAmounts, fillMissingDocumentAmounts, remainingDocumentAmountReads } from "@/lib/jobs-app/doc-amount-read";
+import { applyLatestDocumentAmounts, applyStoredDocumentAmounts, fillMissingDocumentAmounts, remainingDocumentAmountReads } from "@/lib/jobs-app/doc-amount-read";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { applyCutoffDocList, fillMissingJobCreatedAt, keepNeonOwnedDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
@@ -140,7 +140,9 @@ export async function POST(request: Request) {
     ? keepNeonOwnedDocList(mergeDocListRows(notion, billing), neonRows, createdByJob)
     : mergeDocListRows(notion, billing);
   const cached = await applyStoredDocumentAmounts(merged);
-  const filled = input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
+  const filled = kind === "quote"
+    ? await applyLatestDocumentAmounts(cached)
+    : input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
   const rows = neonPrimaryOn() ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
   return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });
 }

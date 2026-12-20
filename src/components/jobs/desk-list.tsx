@@ -100,7 +100,7 @@ export function DeskList() {
           const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
           setRows((current) => (current ?? result.rows).map((row) => ({
             ...row,
-            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote } : row.quote,
+            quote: row.quote && amounts.get(row.quote.pageId)?.amountInc ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote || row.quote.amountNote } : row.quote,
             invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
           })));
         }).catch(() => undefined);
