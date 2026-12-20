@@ -70,14 +70,35 @@ function testPhone(phones: readonly string[]): string {
 
 export const voucherDatabaseId = "41e91037-f9ca-8187-aecb-e1fb149c2e1c";
 
-export function notionVoucherBody(input: { code: string; business: Business; jobId: string; address: string; names: string; phones: string; issued: string; expiry: string }): Record<string, unknown> {
+async function ownedJobUrl(jobId: string, business: Business, query: Query | null): Promise<string> {
+  const fallback = `https://www.notion.so/${jobId.replace(/-/g, "")}`;
+  if (!query) return fallback;
+  const { mappedNotionId } = await import("@/lib/platform/cutover/backup");
+  const { jobNotionHref } = await import("@/lib/jobs-app/next-step");
+  const mapped = await mappedNotionId(query, jobId).catch(() => "");
+  const compact = jobId.replace(/-/g, "").toLowerCase();
+  const hyphenated = /^[0-9a-f]{32}$/.test(compact)
+    ? `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`
+    : jobId;
+  const nativeRows = await query<{ native_source: string | null }>(
+    `SELECT native_source FROM platform.jobs WHERE notion_id = $1 OR notion_id = $2 OR notion_id = $3 LIMIT 1`,
+    [jobId, compact, hyphenated],
+  ).catch(() => []);
+  const native = nativeRows[0]?.native_source === "native";
+  if (!native && !mapped) return fallback;
+  const href = jobNotionHref({ jobId, business, native: native || Boolean(mapped), notionPageId: mapped });
+  return href.startsWith("/") ? `https://www.orosvc.com${href}` : href || fallback;
+}
+
+export function notionVoucherBody(input: { code: string; business: Business; jobId: string; address: string; names: string; phones: string; issued: string; expiry: string; jobUrl?: string }): Record<string, unknown> {
   const jobId = input.jobId.replace(/-/g, "");
+  const jobUrl = input.jobUrl?.trim() || `https://www.notion.so/${jobId}`;
   return {
     parent: { database_id: voucherDatabaseId },
     properties: {
       Code: { title: [{ text: { content: input.code } }] },
       Business: { select: { name: input.business === "emporo" ? "Emporo" : "Emoro" } },
-      "Job URL": { url: `https://www.notion.so/${jobId}` },
+      "Job URL": { url: jobUrl },
       "Job ID": { rich_text: [{ text: { content: input.jobId } }] },
       ...(input.business === "emoro" ? { "Job (Emoro)": { relation: [{ id: input.jobId }] } } : {}),
       Address: { rich_text: [{ text: { content: input.address } }] },
@@ -191,6 +212,7 @@ export async function recordIssuedVoucher(input: {
         phones: input.phones.filter((phone) => phone.trim()).join(", "),
         issued: voucherIsoDay(now),
         expiry: voucherIsoDay(expires),
+        jobUrl: await ownedJobUrl(input.jobId, input.business, "refused" in opened ? null : opened.query),
       });
       await enqueueNotionBackup({
         kind: "job",
@@ -286,7 +308,7 @@ export async function redeemNativeVoucher(input: {
     business: input.business,
     brand: businessLabel(input.business),
     jobId,
-    jobUrl: `https://www.notion.so/${jobId}`,
+    jobUrl: await ownedJobUrl(jobId, input.business, opened.query),
     jobTitle: "",
     voucherStatus: "redeemed",
     voucherCode: code,

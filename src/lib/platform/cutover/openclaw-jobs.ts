@@ -47,6 +47,15 @@ function notionUrl(id: string): string {
   return `https://www.notion.so/${id.replace(/-/g, "")}`;
 }
 
+async function ownedOpenClawUrl(query: { (text: string, params?: unknown[]): Promise<unknown[]> }, jobId: string, business: string, native: boolean): Promise<string> {
+  const { mappedNotionId } = await import("@/lib/platform/cutover/backup");
+  const { jobNotionHref } = await import("@/lib/jobs-app/next-step");
+  const mapped = await mappedNotionId(query as never, jobId).catch(() => "");
+  const href = jobNotionHref({ jobId, business, native, notionPageId: mapped });
+  if (href.startsWith("/")) return `https://www.orosvc.com${href}`;
+  return href || notionUrl(jobId);
+}
+
 function sameId(value: string): string {
   return value.replace(/-/g, "").toLowerCase();
 }
@@ -94,7 +103,7 @@ function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, cust
   return {
     brand: job.business,
     id: job.jobId,
-    url: notionUrl(job.jobId),
+    url: job.native ? (job.notionPageId ? notionUrl(job.notionPageId) : `https://www.orosvc.com/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`) : notionUrl(job.jobId),
     title: job.title,
     status: job.status,
     customer: customer?.name || job.customer || "",
@@ -235,7 +244,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
       owned.set(sameId(row.notion_id), {
         brand: row.business,
         id: row.notion_id,
-        url: notionUrl(row.notion_id),
+        url: await ownedOpenClawUrl(opened.query, row.notion_id, row.business, native),
         title: row.title ?? "",
         status: (row.status_raw || row.status || "").trim(),
         customer: row.customer_name ?? "",
