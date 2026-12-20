@@ -16,11 +16,14 @@ import {
   customerTitle,
   jobDescriptionText,
   makeJobTitle,
+  matchScannedCustomer,
   nativeNewJobAllowed,
   platformCopyFailure,
   readNativeNewJob,
   shouldCreateCustomer,
+  shouldLookUpCustomer,
   tenantSelectName,
+  type CustomerRecord,
   type NativeTenant,
 } from "@/lib/platform/native-job/plan";
 
@@ -112,24 +115,31 @@ export async function createNativeJob(
 
   let customerCreated = false;
   let customer: NotionPage | null = null;
-  if (shouldCreateCustomer(input)) {
-    const email = input.pmEmail.includes("@") ? input.pmEmail : "";
+  let customerLinkNote = "";
+  if (shouldLookUpCustomer(input)) {
     const title = customerTitle(input.pmAgency, input.pmName);
-    const existingCustomer = input.customerId
-      ? await opened.query<{ notion_id: string; name: string | null; email: string | null }>(
-        `SELECT notion_id, name, email FROM platform.contacts WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
-        [input.customerId],
-      ).catch(() => [])
-      : await opened.query<{ notion_id: string; name: string | null; email: string | null }>(
-        `SELECT notion_id, name, email FROM platform.contacts
-         WHERE business = $1 AND role = 'customer' AND (($2 <> '' AND lower(coalesce(email, '')) = lower($2)) OR lower(coalesce(name, '')) = lower($3))
-         LIMIT 1`,
-        [business, email, title],
-      ).catch(() => []);
-    customer = existingCustomer[0]
-      ? { id: existingCustomer[0].notion_id, url: "", email: existingCustomer[0].email ?? "", title: existingCustomer[0].name ?? title, createdAt: "" }
-      : null;
-    if (!customer && !input.customerId) {
+    const loaded = await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null; company: string | null }>(
+      `SELECT notion_id, name, phone, email, company FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      [business],
+    ).catch(() => null);
+    const rows = loaded ?? await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null }>(
+      `SELECT notion_id, name, phone, email FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      [business],
+    ).catch(() => []);
+    const customers: CustomerRecord[] = rows.map((row) => ({
+      id: row.notion_id,
+      name: row.name ?? "",
+      phone: row.phone ?? "",
+      email: row.email ?? "",
+      company: "company" in row && typeof row.company === "string" ? row.company : "",
+    }));
+    const match = matchScannedCustomer(customers, input);
+    if (match.status === "missing-id") return fail(502, "The customer could not be saved. The job was not created.");
+    if (match.status === "matched") {
+      customer = { id: match.customer.id, url: "", email: match.customer.email, title: match.customer.name || title, createdAt: "" };
+    } else if (match.status === "ambiguous") {
+      customerLinkNote = "More than one existing customer matched these details. The job was saved without a customer.";
+    } else if (shouldCreateCustomer(input) && !input.customerId) {
       const customerId = crypto.randomUUID();
       const properties: Record<string, unknown> = { Customer: textProp(title) };
       if (input.pmAgency) properties.Company = richProp(input.pmAgency);
@@ -146,7 +156,6 @@ export async function createNativeJob(
         query: opened.query,
       });
     }
-    if (!customer) return fail(502, "The customer could not be saved. The job was not created.");
   }
 
   const contacts: { page: NotionPage; tenant: NativeTenant; created: boolean }[] = [];
@@ -230,7 +239,7 @@ export async function createNativeJob(
 
   try {
     await upsertProperty(opened.query, { notionId: property.id, business, address: input.address, createdAt: "" });
-    if (customer) {
+    if (customer && customerCreated) {
       await upsertContact(opened.query, {
         notionId: customer.id,
         business,
@@ -242,7 +251,7 @@ export async function createNativeJob(
         jobIds: [],
         placeholder: null,
       });
-      await opened.query(`UPDATE platform.contacts SET company = $2 WHERE notion_id = $1`, [customer.id, input.pmAgency || null]);
+      if (input.pmAgency) await opened.query(`UPDATE platform.contacts SET company = $2 WHERE notion_id = $1`, [customer.id, input.pmAgency]);
     }
     for (const row of contacts) {
       await upsertContact(opened.query, {
@@ -342,6 +351,7 @@ export async function createNativeJob(
       customerCreated,
       contact1Created: contacts[0]?.created ?? false,
       keptTypedName,
+      ...(customerLinkNote ? { customerLinkNote } : {}),
       voucherStatus,
       voucherCode: input.voucherCode,
       voucherValue: "",

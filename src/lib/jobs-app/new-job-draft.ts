@@ -188,6 +188,7 @@ export function parseNewJobIntroHold(raw: string | null): NewJobIntroHold | null
         tenants: tenantRows(row.tenants, false),
         propertyCreated: flag(row.propertyCreated),
         customerCreated: flag(row.customerCreated),
+        ...(typeof row.customerLinkNote === "string" && row.customerLinkNote.trim() ? { customerLinkNote: clip(row.customerLinkNote, 200) } : {}),
         contact1Created: flag(row.contact1Created),
         voucherStatus: voucherStatus(row.voucherStatus),
         voucherCode: clip(row.voucherCode, 40),

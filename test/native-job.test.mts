@@ -6,10 +6,12 @@ import {
   customerTitle,
   jobDescriptionText,
   makeJobTitle,
+  matchScannedCustomer,
   nativeNewJobAllowed,
   nativeNewJobEnabled,
   phoneLookupValues,
   storedWorkOrder,
+  type CustomerRecord,
 } from "@/lib/platform/native-job/plan";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import type { Query } from "@/lib/jobs/queries";
@@ -133,7 +135,7 @@ test("an existing property and tenant are reused, and a blank tenant email is fi
   const query: Query = async (text, params = []) => {
     sql.push({ text, params });
     if (text.includes("FROM platform.properties")) return [{ notion_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", address: "Unit 9/99 Native Test St, Testville VIC 3108" }] as never[];
-    if (text.includes("role = 'customer'")) return [{ notion_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Native Test Agency - Pat Test", email: "zhuyubskl@gmail.com" }] as never[];
+    if (text.includes("role = 'customer'")) return [{ notion_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Native Test Agency - Pat Test", phone: "", email: "zhuyubskl@gmail.com", company: "Native Test Agency" }] as never[];
     if (text.includes("role = 'tenant'")) return [{ notion_id: "cccccccccccccccccccccccccccccccc", name: "Test Tenant", phone: "0430016655", email: "" }] as never[];
     return [];
   };
@@ -147,6 +149,107 @@ test("an existing property and tenant are reused, and a blank tenant email is fi
   assert.equal(sql.some((row) => row.text.includes("UPDATE platform.contacts SET email")), true);
   assert.equal(result.body.ok && result.body.propertyCreated, false);
   assert.equal(result.body.ok && result.body.contact1Created, false);
+  assert.equal(result.body.ok && result.body.customerCreated, false);
+  assert.equal(sql.some((row) => row.text.includes("UPDATE platform.contacts SET company")), false);
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params[8], "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+});
+
+const jane: CustomerRecord = {
+  id: "36491037f9ca80228ac5ca4ec03811cd",
+  name: "Barry Plant - Jane Gao",
+  phone: "03 9876 5432",
+  email: "jane.gao@barryplant.example",
+  company: "Barry Plant",
+};
+
+function scan(extra: Partial<{ customerId: string; pmName: string; pmAgency: string; pmEmail: string; pmPhone: string }> = {}) {
+  return { customerId: "", pmName: "", pmAgency: "", pmEmail: "", pmPhone: "", ...extra };
+}
+
+test("a scanned customer matches the same existing customer by email, phone, name, or agency", () => {
+  const rows = [jane, { id: "other", name: "Other Agency - Sam", phone: "0400111222", email: "sam@example.com", company: "Other Agency" }];
+  assert.equal(matchScannedCustomer(rows, scan({ pmEmail: "JANE.GAO@BARRYPLANT.EXAMPLE" })).status, "matched");
+  assert.equal(matchScannedCustomer(rows, scan({ pmPhone: "0398765432" })).status, "matched");
+  assert.equal(matchScannedCustomer(rows, scan({ pmName: "jane gao" })).status, "matched");
+  assert.equal(matchScannedCustomer(rows, scan({ pmAgency: "barry  plant" })).status, "matched");
+  const email = matchScannedCustomer(rows, scan({ pmEmail: "jane.gao@barryplant.example" }));
+  const phone = matchScannedCustomer(rows, scan({ pmPhone: "+61 3 9876 5432" }));
+  const name = matchScannedCustomer(rows, scan({ pmName: "Jane Gao" }));
+  const agency = matchScannedCustomer(rows, scan({ pmAgency: "Barry Plant" }));
+  assert.equal(email.status === "matched" && email.customer.id, jane.id);
+  assert.equal(phone.status === "matched" && phone.customer.id, jane.id);
+  assert.equal(name.status === "matched" && name.customer.id, jane.id);
+  assert.equal(agency.status === "matched" && agency.customer.id, jane.id);
+});
+
+test("a shared customer email stays ambiguous unless another detail identifies one customer", () => {
+  const rows: CustomerRecord[] = [
+    { id: "faney", name: "Optima - Faney", phone: "0400000001", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
+    { id: "krystle", name: "Optima - Krystle", phone: "0400000002", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
+  ];
+  assert.equal(matchScannedCustomer(rows, scan({ pmEmail: "rent.optimarea@email.propertyme.com" })).status, "ambiguous");
+  assert.equal(matchScannedCustomer(rows, scan({ pmAgency: "Optima" })).status, "ambiguous");
+  const named = matchScannedCustomer(rows, scan({ pmEmail: "rent.optimarea@email.propertyme.com", pmName: "Faney" }));
+  assert.equal(named.status === "matched" && named.customer.id, "faney");
+});
+
+async function createWithCustomers(fields: Record<string, string>, customers: CustomerRecord[]) {
+  const sql: { text: string; params: unknown[] }[] = [];
+  const query: Query = async (text, params = []) => {
+    sql.push({ text, params });
+    if (text.includes("role = 'customer'")) {
+      return customers.map((row) => ({ notion_id: row.id, name: row.name, phone: row.phone, email: row.email, company: row.company })) as never[];
+    }
+    return [];
+  };
+  const data = form();
+  data.set("pmName", "");
+  data.set("pmAgency", "");
+  data.set("pmEmail", "");
+  data.set("pmPhone", "");
+  for (const [key, value] of Object.entries(fields)) data.set(key, value);
+  const result = await createNativeJob(data, {
+    env: { PLATFORM_NATIVE_NEW_JOB: "1" },
+    fetchImpl: async () => Response.json({ results: [] }),
+    open: async () => ({ query, branch: testBranchId }),
+  });
+  return { result, sql };
+}
+
+test("a photo scan links the existing customer from email, phone, name, or agency alone", async () => {
+  const scans: Record<string, string>[] = [
+    { pmEmail: "jane.gao@barryplant.example" },
+    { pmPhone: "03 9876 5432" },
+    { pmName: "Jane Gao" },
+    { pmAgency: "Barry Plant" },
+  ];
+  for (const fields of scans) {
+    const { result, sql } = await createWithCustomers(fields, [jane]);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.ok && result.body.customerCreated, false);
+    const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+    assert.equal(jobInsert?.params[8], jane.id);
+    assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[0] === jane.id), false);
+    assert.equal(sql.some((row) => row.text.includes("UPDATE platform.contacts SET company")), false);
+  }
+});
+
+test("a shared email does not create a duplicate customer or pick one at random", async () => {
+  const { result, sql } = await createWithCustomers(
+    { pmEmail: "rent.optimarea@email.propertyme.com", pmAgency: "Optima" },
+    [
+      { id: "faney", name: "Optima - Faney", phone: "", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
+      { id: "krystle", name: "Optima - Krystle", phone: "", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
+    ],
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok && result.body.customerCreated, false);
+  assert.match(result.body.ok ? result.body.customerLinkNote ?? "" : "", /More than one existing customer/);
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params[8], null);
+  const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
+  assert.equal(queued.some((row) => String(row.params[4] ?? "").includes("\"Customer\"")), false);
 });
 
 test("the production database is refused before Notion is called", async () => {
