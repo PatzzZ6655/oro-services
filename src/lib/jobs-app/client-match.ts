@@ -172,3 +172,5 @@ export function lookupScannedClients(scan: ClientScan, clients: AgencyClient[]):
 export function customerChoiceLabel(client: AgencyClient): string {
   return [client.name, client.email, client.phone].map((part) => part?.trim() ?? "").filter(Boolean).join(" · ");
 }
+
+export const addNewCustomerChoice = "add-new";

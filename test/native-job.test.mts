@@ -270,6 +270,34 @@ test("a chosen customer id is saved and is not replaced by another match", async
   assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[0] !== "cccccccccccccccccccccccccccccccc" && String(row.params[5] ?? "") === "customer"), false);
 });
 
+test("choosing Add new creates and links a new customer", async () => {
+  const { result, sql } = await createWithCustomers(
+    { addNewCustomer: "1", pmName: "New Manager", pmAgency: "New Agency", pmEmail: "new.manager@example.com", pmPhone: "0390001111" },
+    [jane],
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok && result.body.customerCreated, true);
+  const customerInsert = sql.find((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[5] === "customer");
+  assert.ok(customerInsert);
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params[8], customerInsert?.params[0]);
+  assert.notEqual(customerInsert?.params[0], jane.id);
+  const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
+  assert.equal(queued.some((row) => String(row.params[4] ?? "").includes("New Agency - New Manager")), true);
+});
+
+test("Add new uses the existing customer when the entered details already match", async () => {
+  const { result, sql } = await createWithCustomers(
+    { addNewCustomer: "1", pmName: "Jane Gao", pmAgency: "Barry Plant", pmEmail: "jane.gao@barryplant.example", pmPhone: "03 9876 5432" },
+    [jane],
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok && result.body.customerCreated, false);
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params[8], jane.id);
+  assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[5] === "customer"), false);
+});
+
 test("an unmatched scan does not create a new customer or a job", async () => {
   const { result, sql } = await createWithCustomers(
     { pmName: "Unknown Manager", pmEmail: "unknown.manager@example.com" },

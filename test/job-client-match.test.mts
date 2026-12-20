@@ -88,6 +88,8 @@ test("the new job check screen asks for a customer before the job is created", (
   assert.match(screen, /No existing customer matches\. Choose the customer, or enter the customer details\./);
   assert.match(screen, /Choose the customer before creating the job\./);
   assert.match(screen, /<select/);
+  assert.match(screen, />Add new</);
+  assert.match(screen, /addNewCustomer/);
   assert.equal(screen.includes("setPmAgency(client.name)"), false);
   assert.equal(screen.includes("found.pick?.name"), false);
 });

@@ -55,7 +55,7 @@ import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
 import { voucherNote } from "@/lib/jobs-app/voucher";
 import { keptCount, NEW_JOB_MAX_EDGE, NEW_JOB_MAX_IMAGES, NEW_JOB_QUALITIES } from "@/lib/jobs-app/photos";
-import { customerChoiceLabel, type AgencyClient, type ClientLookup } from "@/lib/jobs-app/client-match";
+import { addNewCustomerChoice, customerChoiceLabel, type AgencyClient, type ClientLookup } from "@/lib/jobs-app/client-match";
 import type { JobCopyPrefill } from "@/lib/jobs-app/job-copy";
 import { businessLabel, isBusiness, type Business, type Contact, type NewJobResult } from "@/lib/jobs-app/types";
 
@@ -498,6 +498,11 @@ export function NewJobScreen() {
     setClientStatus("one");
   }
 
+  function chooseAddNewCustomer() {
+    clientChosen.current = true;
+    setClientPick(addNewCustomerChoice);
+  }
+
   function customerScan(agency = pmAgency) {
     return { agency, hint: "", name: pmName, email: pmEmail, phone: pmPhone };
   }
@@ -644,6 +649,7 @@ export function NewJobScreen() {
       if (pmAgency.trim()) form.set("pmAgency", pmAgency.trim());
       if (pmEmail.trim()) form.set("pmEmail", pmEmail.trim());
       if (pmPhone.trim()) form.set("pmPhone", pmPhone.trim());
+      const addingNew = clientPick === addNewCustomerChoice;
       if ((pmName.trim() || pmAgency.trim() || pmEmail.trim() || pmPhone.trim()) && !clientPick.trim()) {
         setError(clientStatus === "several"
           ? "More than one existing customer matches. Choose the customer."
@@ -652,7 +658,14 @@ export function NewJobScreen() {
         setBusy(null);
         return;
       }
-      if (clientPick.trim()) form.set("customerId", clientPick.trim());
+      if (addingNew && !pmName.trim() && !pmAgency.trim() && !pmPhone.trim() && !pmEmail.includes("@")) {
+        setError("Enter the customer details before creating the job.");
+        pending.current = false;
+        setBusy(null);
+        return;
+      }
+      if (addingNew) form.set("addNewCustomer", "1");
+      else if (clientPick.trim()) form.set("customerId", clientPick.trim());
       if (!jobType) {
         setError("Choose Quote first or Direct.");
         pending.current = false;
@@ -1161,8 +1174,9 @@ export function NewJobScreen() {
             }}
             pmAgency={pmAgency}
             setPmAgency={(value) => {
-              clientChosen.current = false;
               setPmAgency(value);
+              if (clientPick === addNewCustomerChoice) return;
+              clientChosen.current = false;
               setClientPick("");
               setClientStatus("idle");
             }}
@@ -1170,6 +1184,13 @@ export function NewJobScreen() {
             clientPick={clientPick}
             clientStatus={clientStatus}
             onChooseClient={chooseClient}
+            onAddNewCustomer={chooseAddNewCustomer}
+            pmName={pmName}
+            setPmName={setPmName}
+            pmEmail={pmEmail}
+            setPmEmail={setPmEmail}
+            pmPhone={pmPhone}
+            setPmPhone={setPmPhone}
             onAgencyBlur={() => void matchClients(customerScan())}
             description={description}
             setDescription={(value) => {
@@ -1271,8 +1292,9 @@ export function NewJobScreen() {
             }}
             pmAgency={pmAgency}
             setPmAgency={(value) => {
-              clientChosen.current = false;
               setPmAgency(value);
+              if (clientPick === addNewCustomerChoice) return;
+              clientChosen.current = false;
               setClientPick("");
               setClientStatus("idle");
             }}
@@ -1280,6 +1302,13 @@ export function NewJobScreen() {
             clientPick={clientPick}
             clientStatus={clientStatus}
             onChooseClient={chooseClient}
+            onAddNewCustomer={chooseAddNewCustomer}
+            pmName={pmName}
+            setPmName={setPmName}
+            pmEmail={pmEmail}
+            setPmEmail={setPmEmail}
+            pmPhone={pmPhone}
+            setPmPhone={setPmPhone}
             onAgencyBlur={() => void matchClients(customerScan())}
             description={description}
             setDescription={setDescription}
@@ -1327,6 +1356,13 @@ function DetailFields({
   clientPick = "",
   clientStatus = "idle",
   onChooseClient,
+  onAddNewCustomer,
+  pmName = "",
+  setPmName,
+  pmEmail = "",
+  setPmEmail,
+  pmPhone = "",
+  setPmPhone,
   onAgencyBlur,
   description,
   setDescription,
@@ -1355,6 +1391,13 @@ function DetailFields({
   clientPick?: string;
   clientStatus?: "idle" | "none" | "one" | "several";
   onChooseClient?: (client: AgencyClient) => void;
+  onAddNewCustomer?: () => void;
+  pmName?: string;
+  setPmName?: (value: string) => void;
+  pmEmail?: string;
+  setPmEmail?: (value: string) => void;
+  pmPhone?: string;
+  setPmPhone?: (value: string) => void;
   onAgencyBlur?: () => void;
   description: string;
   setDescription: (value: string) => void;
@@ -1393,17 +1436,25 @@ function DetailFields({
         PM agency
         <input value={pmAgency} onChange={(event) => setPmAgency(event.target.value)} onBlur={onAgencyBlur} maxLength={80} className={fieldClass} />
       </label>
-      {clientStatus === "one" && clientPick ? (
+      {clientStatus === "one" && clientPick && clientPick !== addNewCustomerChoice ? (
         <p className="text-sm text-neutral-700">Existing client: {customerChoiceLabel(clientChoices.find((client) => client.id === clientPick) ?? { id: clientPick, name: pmAgency, company: "", address: "" })}</p>
       ) : null}
-      {clientStatus === "several" || clientStatus === "none" ? (
+      {clientStatus === "one" || clientStatus === "several" || clientStatus === "none" || clientPick === addNewCustomerChoice ? (
         <label className="flex flex-col gap-2 text-base">
-          {clientStatus === "several"
-            ? "More than one existing customer matches. Choose the customer."
-            : "No existing customer matches. Choose the customer, or enter the customer details."}
+          {clientPick === addNewCustomerChoice
+            ? "Add new customer. Check the customer details."
+            : clientStatus === "several"
+              ? "More than one existing customer matches. Choose the customer."
+              : clientStatus === "none"
+                ? "No existing customer matches. Choose the customer, or enter the customer details."
+                : "Customer"}
           <select
             value={clientPick}
             onChange={(event) => {
+              if (event.target.value === addNewCustomerChoice) {
+                onAddNewCustomer?.();
+                return;
+              }
               const chosen = clientChoices.find((client) => client.id === event.target.value);
               if (chosen) onChooseClient?.(chosen);
             }}
@@ -1413,8 +1464,25 @@ function DetailFields({
             {clientChoices.map((client) => (
               <option key={client.id} value={client.id}>{customerChoiceLabel(client)}</option>
             ))}
+            <option value={addNewCustomerChoice}>Add new</option>
           </select>
         </label>
+      ) : null}
+      {clientPick === addNewCustomerChoice ? (
+        <>
+          <label className="flex flex-col gap-2 text-base">
+            PM name
+            <input value={pmName} onChange={(event) => setPmName?.(event.target.value)} maxLength={80} className={fieldClass} />
+          </label>
+          <label className="flex flex-col gap-2 text-base">
+            PM email
+            <input value={pmEmail} onChange={(event) => setPmEmail?.(event.target.value)} inputMode="email" autoComplete="email" maxLength={120} className={fieldClass} />
+          </label>
+          <label className="flex flex-col gap-2 text-base">
+            PM phone
+            <input value={pmPhone} onChange={(event) => setPmPhone?.(event.target.value)} inputMode="tel" autoComplete="tel" maxLength={40} className={fieldClass} />
+          </label>
+        </>
       ) : null}
       <label className="flex flex-col gap-2 text-base">
         Job description

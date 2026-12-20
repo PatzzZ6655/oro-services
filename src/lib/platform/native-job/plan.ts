@@ -41,6 +41,7 @@ export type NativeNewJobInput = {
   pmEmail: string;
   pmPhone: string;
   customerId: string;
+  addNewCustomer: boolean;
   setup: NewJobSetup;
 };
 
@@ -145,6 +146,7 @@ export function readNativeNewJob(form: FormData): { ok: true; input: NativeNewJo
       pmEmail: oneLine(typeof form.get("pmEmail") === "string" ? form.get("pmEmail") as string : "", 120),
       pmPhone: oneLine(typeof form.get("pmPhone") === "string" ? form.get("pmPhone") as string : "", 40),
       customerId: oneLine(typeof form.get("customerId") === "string" ? form.get("customerId") as string : "", 40).replace(/-/g, ""),
+      addNewCustomer: form.get("addNewCustomer") === "1",
       setup: { ...setup, jobType: setup.jobType || "direct" },
     },
   };
@@ -189,8 +191,8 @@ export function shouldCreateCustomer(input: Pick<NativeNewJobInput, "pmName" | "
 }
 
 /** Agency or phone alone can still identify an existing customer. */
-export function shouldLookUpCustomer(input: Pick<NativeNewJobInput, "pmName" | "pmAgency" | "pmEmail" | "pmPhone" | "customerId">): boolean {
-  return Boolean(input.customerId || input.pmName || input.pmAgency || input.pmPhone || input.pmEmail.includes("@"));
+export function shouldLookUpCustomer(input: Pick<NativeNewJobInput, "pmName" | "pmAgency" | "pmEmail" | "pmPhone" | "customerId" | "addNewCustomer">): boolean {
+  return Boolean(input.customerId || input.addNewCustomer || input.pmName || input.pmAgency || input.pmPhone || input.pmEmail.includes("@"));
 }
 
 export type CustomerRecord = {

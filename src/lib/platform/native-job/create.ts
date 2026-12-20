@@ -90,7 +90,7 @@ export async function createNativeJob(
     }
   }
 
-  const customerCreated = false;
+  let customerCreated = false;
   let customer: NotionPage | null = null;
   if (shouldLookUpCustomer(input)) {
     const title = customerTitle(input.pmAgency, input.pmName);
@@ -109,10 +109,29 @@ export async function createNativeJob(
       email: row.email ?? "",
       company: "company" in row && typeof row.company === "string" ? row.company : "",
     }));
-    const match = matchScannedCustomer(customers, input);
+    const match = matchScannedCustomer(customers, input.addNewCustomer ? { ...input, customerId: "" } : input);
     if (match.status === "missing-id") return fail(400, "Choose the customer before creating the job.");
     if (match.status === "matched") {
       customer = { id: match.customer.id, url: "", email: match.customer.email, title: match.customer.name || title, createdAt: "" };
+    } else if (input.addNewCustomer && match.status === "none") {
+      if (!input.pmName && !input.pmAgency && !input.pmPhone && !input.pmEmail.includes("@")) {
+        return fail(400, "Enter the customer details before creating the job.");
+      }
+      const customerId = crypto.randomUUID();
+      const properties: Record<string, unknown> = { Customer: textProp(title) };
+      if (input.pmAgency) properties.Company = richProp(input.pmAgency);
+      if (input.pmEmail.includes("@")) properties.Email = { email: input.pmEmail };
+      if (input.pmPhone) properties.Phone = { phone_number: input.pmPhone };
+      customer = { id: customerId, url: "", email: input.pmEmail, title, createdAt: new Date().toISOString() };
+      customerCreated = true;
+      await enqueueNotionBackup({
+        kind: "contact",
+        business,
+        notionId: customerId,
+        payload: { create: { dataSourceId: platformSources[business].customers, localId: customerId, properties } },
+        subject: { title, address: input.address, phone: input.tenants[0]?.phone ?? "", createdAt: new Date().toISOString() },
+        query: opened.query,
+      });
     } else {
       return fail(400, match.status === "ambiguous"
         ? "More than one existing customer matches. Choose the customer."
@@ -223,6 +242,20 @@ export async function createNativeJob(
 
   try {
     await upsertProperty(opened.query, { notionId: property.id, business, address: input.address, createdAt: "" });
+    if (customer && customerCreated) {
+      await upsertContact(opened.query, {
+        notionId: customer.id,
+        business,
+        name: customer.title || customerTitle(input.pmAgency, input.pmName),
+        phone: input.pmPhone,
+        email: input.pmEmail,
+        role: "customer",
+        createdAt: customer.createdAt,
+        jobIds: [],
+        placeholder: null,
+      });
+      if (input.pmAgency) await opened.query(`UPDATE platform.contacts SET company = $2 WHERE notion_id = $1`, [customer.id, input.pmAgency]);
+    }
     for (const row of contacts) {
       await upsertContact(opened.query, {
         notionId: row.page.id,
