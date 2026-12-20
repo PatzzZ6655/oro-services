@@ -100,3 +100,12 @@ export function driveFileId(url: string): string {
   const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
   return match?.[1] ?? "";
 }
+
+/** Stored quote amounts are excluding GST. Prefer a document ex-GST total, otherwise convert the inc-GST total. */
+export function quotedAmountExFromDocument(amountInc: string, amountEx = ""): string {
+  const stated = Number(amountEx.trim());
+  if (amountEx.trim() && Number.isFinite(stated) && stated > 0) return stated.toFixed(2);
+  const inc = Number(amountInc.trim());
+  if (!Number.isFinite(inc) || inc <= 0) return "";
+  return (inc / 1.1).toFixed(2);
+}

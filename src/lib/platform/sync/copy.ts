@@ -8,6 +8,7 @@ import { productionBranchId, testBranchId } from "@/lib/platform/automations/typ
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
+import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
 
 const notionVersion = "2025-09-03";
 
@@ -198,6 +199,7 @@ async function writeInvoice(query: Query, business: Business, page: NotionPage):
 
 async function writeQuote(query: Query, business: Business, page: NotionPage): Promise<void> {
   const mapped = mapQuote(business, page);
+  const keepAmount = await quoteKeepsDocumentAmount(query, mapped.notionId);
   await query(
     `INSERT INTO platform.quotes (
        notion_id, business, quote_number, job_id, status, pricing_type, issue_date, quoted_amount_ex_gst, inactive
@@ -210,10 +212,10 @@ async function writeQuote(query: Query, business: Business, page: NotionPage): P
        status = EXCLUDED.status,
        pricing_type = EXCLUDED.pricing_type,
        issue_date = EXCLUDED.issue_date,
-       quoted_amount_ex_gst = EXCLUDED.quoted_amount_ex_gst,
+       quoted_amount_ex_gst = CASE WHEN $10 THEN platform.quotes.quoted_amount_ex_gst ELSE EXCLUDED.quoted_amount_ex_gst END,
        inactive = EXCLUDED.inactive,
        copied_at = now()`,
-    [mapped.notionId, business, mapped.quoteNumber, mapped.jobId, mapped.status, mapped.pricingType, mapped.issueDate, money(mapped.quotedAmountExGst), pageIsInactive(page)],
+    [mapped.notionId, business, mapped.quoteNumber, mapped.jobId, mapped.status, mapped.pricingType, mapped.issueDate, money(mapped.quotedAmountExGst), pageIsInactive(page), keepAmount],
   );
   await writeDocuments(query, business, "quote", mapped.notionId, mapped.documents);
 }

@@ -193,9 +193,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.includes(">Edit</a>"), true);
   assert.equal(desk.indexOf("desk-label\">Quote") < desk.indexOf("Create or import"), true);
   assert.equal(desk.indexOf("Create or import") < desk.indexOf("Create quote"), true);
-  assert.equal(desk.indexOf("Create quote") < desk.indexOf("Flourish quote"), true);
-  assert.equal(desk.indexOf("Flourish quote") < desk.indexOf("Import quote from email"), true);
-  assert.equal(desk.indexOf("Import quote from email") < desk.indexOf('quoteGroup}>Variation'), true);
+  assert.equal(desk.indexOf("Create quote") < desk.indexOf("Import quote from email"), true);
+  assert.equal(desk.indexOf("Import quote from email") < desk.indexOf("Flourish quote"), true);
+  assert.equal(desk.indexOf("Flourish quote") < desk.indexOf('quoteGroup}>Variation'), true);
   assert.equal(desk.indexOf('quoteGroup}>Variation') < desk.indexOf('quoteGroup}>Aftercare'), true);
   assert.equal(desk.includes('label="Variation 1"'), true);
   assert.equal(desk.includes("Create Variation 1"), true);
@@ -220,6 +220,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.includes("<ActionHint id=\"quoteVariation\" />\n              {confirm"), false);
   assert.match(desk, /aria-label="Accepted \/ Rejected"/);
   assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts/);
+  assert.match(readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts\(owned\)/);
   assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /notion\?\.docId/);
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
   const jobsLayout = readFileSync(new URL("../src/app/jobs/layout.tsx", import.meta.url), "utf8");
@@ -292,6 +293,7 @@ test("the desktop list uses work, steps, and English status chips", () => {
   assert.match(readFileSync(new URL("../src/lib/jobs-app/desk-tenants.ts", import.meta.url), "utf8"), /export function deskTenantsShown/);
   assert.match(peoplePanel, /TenantMuteControls/);
   assert.match(peoplePanel, /tenants.length > 1 \? `Tenant \$\{index \+ 1\}` : "Tenant"/);
+  assert.equal(peoplePanel.indexOf("PM / agency") < peoplePanel.indexOf("tenants.map"), true);
   const people = readFileSync(new URL("../src/components/jobs/desk-people-contacts.tsx", import.meta.url), "utf8");
   assert.match(people, /Temporary contact/);
   assert.match(people, /Add \{labels\[role\]\.toLowerCase\(\)\}/);

@@ -104,7 +104,7 @@ export function DeskList() {
           const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
           setRows((current) => (current ?? result.rows).map((row) => ({
             ...row,
-            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote, fenceQuote: amounts.get(row.quote.pageId)?.fenceQuote === true || row.quote.fenceQuote === true } : row.quote,
+            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc || row.quote.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote || row.quote.amountNote, fenceQuote: amounts.get(row.quote.pageId)?.fenceQuote === true || row.quote.fenceQuote === true } : row.quote,
             invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
           })));
         }).catch(() => undefined);
@@ -660,22 +660,6 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: De
         </div>
       </details>
       <div className="flex flex-col gap-2">
-        <p className={quoteGroup}>Flourish</p>
-        {quotes.filter((quote) => quote.source === "flourish").map((quote) => (
-          <SideDocEntry key={quote.pageId} label={quote.quoteId || "Flourish"} docId={quote.docId ?? ""} docUrl={quote.docUrl ?? ""} pdfUrl={quote.pdfUrl ?? ""} confirmKey={`side:flourish:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:flourish:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:flourish:${quote.pageId}` ? "" : `side:flourish:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:flourish:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "flourish", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.docId, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} />
-        ))}
-        {quotes.some((quote) => quote.source === "flourish") ? null : (
-          <>
-            <p className="text-sm text-slate-900">Not created</p>
-            <p className="text-sm text-slate-900">PDF not created</p>
-          </>
-        )}
-        {flourish && !quotes.some((quote) => quote.source === "flourish") ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button> : null}
-        {confirm === "flourish" ? <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} /> : null}
-        {confirm === "flourish" ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { setFlourishNote(result.message); setConfirm(""); reloadLists(); }).catch(() => setFlourishNote("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
-        {flourishNote ? <p className="text-sm text-slate-900">{flourishNote}</p> : null}
-      </div>
-      <div className="flex flex-col gap-2">
         <button type="button" className={quoteAction} disabled={quoteImportBusy} onClick={() => {
           setQuoteImportBusy(true);
           setQuoteImportNote("");
@@ -701,6 +685,22 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: De
             <button type="button" className={quoteAction} onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteImportSave", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: imported }).then(() => { setImported(""); setQuoteImportNote("Quote saved from the email. Nothing was sent."); }).catch(() => setQuoteImportNote("The quote was not saved."))}>Confirm and save</button>
           </div>
         ) : null}
+      </div>
+      <div className="flex flex-col gap-2">
+        <p className={quoteGroup}>Flourish</p>
+        {quotes.filter((quote) => quote.source === "flourish").map((quote) => (
+          <SideDocEntry key={quote.pageId} label={quote.quoteId || "Flourish"} docId={quote.docId ?? ""} docUrl={quote.docUrl ?? ""} pdfUrl={quote.pdfUrl ?? ""} confirmKey={`side:flourish:${quote.pageId}`} confirm={confirm} busy={busy} line={line[`side:flourish:${quote.pageId}`] ?? ""} onAsk={() => setConfirm(confirm === `side:flourish:${quote.pageId}` ? "" : `side:flourish:${quote.pageId}`)} onCancel={() => setConfirm("")} onUpdate={() => run(`side:flourish:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDocRefresh", confirm: true, kind: "flourish", business: row.business, jobId: row.jobId, title: row.title, address: row.address, docId: quote.docId, pageId: quote.pageId, number: quote.quoteId }).then((result) => result.message))} />
+        ))}
+        {quotes.some((quote) => quote.source === "flourish") ? null : (
+          <>
+            <p className="text-sm text-slate-900">Not created</p>
+            <p className="text-sm text-slate-900">PDF not created</p>
+          </>
+        )}
+        {flourish && !quotes.some((quote) => quote.source === "flourish") ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button> : null}
+        {confirm === "flourish" ? <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} /> : null}
+        {confirm === "flourish" ? <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { setFlourishNote(result.message); setConfirm(""); reloadLists(); }).catch(() => setFlourishNote("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
+        {flourishNote ? <p className="text-sm text-slate-900">{flourishNote}</p> : null}
       </div>
       {quotes.map((quote) => (
         <div key={`${quote.pageId}-more`} className="flex flex-col gap-2">

@@ -14,6 +14,7 @@ import {
   clearDocumentAmountCache,
   fillBudgetMs,
   fillConcurrency,
+  applyLatestDocumentAmounts,
   fillMissingDocumentAmounts,
   remainingDocumentAmountReads,
 } from "@/lib/jobs-app/doc-amount-read";
@@ -150,6 +151,21 @@ test("DB cache batch-loads and upserts amounts in one ANY query", async () => {
   await applyStoredDocumentAmounts(rows);
   assert.equal(rows[0]?.amountInc, "110.00");
   assert.equal(rows[1]?.amountInc, "220.00");
+});
+
+test("a stored quote amount is replaced by the document amount", async () => {
+  useDocumentAmountCacheQueryForTests(null);
+  const previous = process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
+  process.env.GOOGLE_DRIVE_REFRESH_TOKEN = "refresh";
+  process.env.GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "client";
+  process.env.GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || "secret";
+  const rows = [{ amountInc: "330.00", docId: "calvin-doc", pdfUrl: "", amountNote: "" }];
+  await applyLatestDocumentAmounts(rows, driveFetch({
+    doc: { status: 200, text: "Estimated Total (incl. GST): $480.00" },
+  }));
+  assert.equal(rows[0]?.amountInc, "480.00");
+  if (previous === undefined) delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
+  else process.env.GOOGLE_DRIVE_REFRESH_TOKEN = previous;
 });
 
 test("readable empty files cache none, failed reads do not", async () => {

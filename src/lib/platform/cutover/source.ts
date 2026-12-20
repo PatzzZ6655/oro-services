@@ -162,6 +162,14 @@ export function keepNeonOwnedDocList(
     const copied = neonById.get(sameId(row.id)) ?? neonByNumber.get(`${row.business}:${row.number.trim().toLowerCase()}`);
     const createdAt = createdAtForJob(row.jobId, createdByJob) || createdAtForJob(copied?.jobId ?? "", createdByJob);
     if (!copied || !neonOwnsJob(createdAt, env)) return row;
+    if (row.kind === "quote" && (row.amountInc.trim() || row.amountNote?.trim())) {
+      return {
+        ...copied,
+        amountInc: row.amountInc.trim() || copied.amountInc,
+        amountEx: row.amountEx ?? copied.amountEx,
+        amountNote: row.amountNote ?? copied.amountNote,
+      };
+    }
     return copied;
   });
 }

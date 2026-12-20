@@ -444,7 +444,7 @@ test("post-cutoff quote and invoice lists keep the due date stored in the own da
     flagsOn,
   );
   assert.equal(kept[0]?.dueOn, "2026-12-31");
-  assert.equal(kept[0]?.amountInc, "");
+  assert.equal(kept[0]?.amountInc, "480.00");
 
   const notionInvoice: DocListRow = { ...(invoices[0] as DocListRow), dueOn: "2026-12-01", amountInc: "550.00" };
   const invoiceListed = applyCutoffDocList([notionInvoice], invoices, createdByJob, flagsOn);
@@ -498,7 +498,8 @@ test("a missing own-database job creation time uses the Notion job time for quot
   };
   const neonList: DocListRow = { ...notionList, id: "q-neon", amountInc: "480.00", dueOn: "" };
   assert.deepEqual(applyCutoffDocList([notionList], [neonList], createdByJob, flagsOn), [neonList]);
-  assert.deepEqual(keepNeonOwnedDocList([{ ...neonList, amountInc: "999.00", dueOn: "2026-12-01" }], [neonList], createdByJob, flagsOn), [neonList]);
+  assert.equal(keepNeonOwnedDocList([{ ...neonList, amountInc: "999.00", dueOn: "2026-12-01" }], [neonList], createdByJob, flagsOn)[0]?.dueOn, "");
+  assert.equal(keepNeonOwnedDocList([{ ...neonList, amountInc: "999.00", dueOn: "2026-12-01" }], [neonList], createdByJob, flagsOn)[0]?.amountInc, "999.00");
 
   const stillMissing = await loadJobCreatedAtMap(query);
   fillMissingJobCreatedAt(stillMissing, [{ jobId: "job-new", createdAt: "" }]);
@@ -1027,6 +1028,37 @@ test("a later job write keeps an existing creation time and fills one only when 
   assert.equal(new Date(filled[0]?.notion_created_at ?? "").toISOString(), "2026-12-11T00:00:00.000Z");
 });
 
+test("own-database replacement keeps the quote document amount", () => {
+  const createdByJob = new Map([["jobnew", after]]);
+  const stored: DocListRow = {
+    id: "q-neon",
+    kind: "quote",
+    business: "emoro",
+    jobId: "job-new",
+    number: "EMB_Q_0090",
+    address: "Unit 2/17 Calvin Cr",
+    title: "EMB_Q_0090",
+    status: "Quote Pending Approve",
+    chip: "Sent",
+    amountInc: "330.00",
+    dueOn: "2026-12-31",
+    createdAt: after,
+    docId: "1zMshNNl4ExnrDqPR1_qpS63hYXNeUpg0M1-ioObO0XA",
+    pdfUrl: "",
+    notionUrl: "",
+    invoiceType: "",
+    sent: true,
+    paidAt: "",
+  };
+  const documented = { ...stored, amountInc: "480.00" };
+  const kept = keepNeonOwnedDocList([documented], [stored], createdByJob, flagsOn);
+  assert.equal(kept[0]?.amountInc, "480.00");
+  assert.equal(kept[0]?.id, "q-neon");
+  assert.equal(kept[0]?.dueOn, "2026-12-31");
+  const docs = readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8");
+  assert.equal(docs.lastIndexOf("applyLatestDocumentAmounts") > docs.lastIndexOf("keepNeonOwnedDocList"), true);
+});
+
 test("job reads and writes stay on the flag, and the cutoff helper is what chooses Neon", () => {
   const jobRecord = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
   const desk = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
@@ -1044,6 +1076,7 @@ test("job reads and writes stay on the flag, and the cutoff helper is what choos
   assert.match(desk, /fillMissingJobCreatedAt/);
   assert.match(today, /mergeTodayRowsByCutoff/);
   assert.match(copy, /skipNeonOwnedCopy/);
+  assert.match(copy, /quoteKeepsDocumentAmount/);
   assert.match(copy, /notion_created_at/);
   assert.match(copy, /fillMissingJobCreatedAt/);
   const store = readFileSync(new URL("../src/lib/platform/store.ts", import.meta.url), "utf8");
