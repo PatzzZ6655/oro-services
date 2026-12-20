@@ -192,6 +192,62 @@ export async function POST(request: Request) {
     return jobsJson({ ok: true, status: next, main: mapStatus(next)?.main ?? "", href: first?.href ?? "", sends: false });
   }
 
+  if (action === "statusRedoSend") {
+    if (body?.confirm !== true) return jobsJson({ ok: false, message: "Confirm before sending. Nothing was sent.", sends: false }, 400);
+    const step = body?.step === "intro" || body?.step === "sms" || body?.step === "completion" ? body.step : "";
+    const text = typeof body?.body === "string" ? body.body.trim() : "";
+    if (!step || !text) return jobsJson({ ok: false, message: "Enter the message. Nothing was sent.", sends: false }, 400);
+    const loaded = await loadJob(business, jobId);
+    if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message, sends: false }, loaded.status);
+    const contacts = await withJobMutes(loaded.job.jobId, loaded.job.contacts);
+    const tenants = contacts.filter((contact) => contact.role === "tenant");
+    if (step === "sms") {
+      const phones = tenants.filter((contact) => contact.phone && !contact.phoneMuted).map((contact) => contact.phone);
+      const { smsHref } = await import("@/lib/jobs-app/sms");
+      const link = smsHref(phones, text);
+      if (!link) return jobsJson({ ok: false, message: "No tenant mobile is ready. Nothing was sent.", sends: false }, 400);
+      return jobsJson({ ok: true, sends: false, manual: true, href: link.href, message: "Messages opens with this text. It is sent only if you send it there." });
+    }
+    if (step === "completion") {
+      const { sendCompletionMessage } = await import("@/lib/platform/leave/completion-send");
+      const sent = await sendCompletionMessage({ business, jobId, includeVoucher: false, includeReview: false, confirm: true, text, resend: true });
+      return jobsJson({ ...sent, sends: sent.ok }, sent.ok ? 200 : 400);
+    }
+    const phones = loaded.job.contacts.map((contact) => contact.phone);
+    const subject = typeof body?.subject === "string" ? body.subject : "";
+    const { nativeIntroAllowed, nativeIntroEnabled } = await import("@/lib/platform/intro/plan");
+    const { sendNativeIntro } = await import("@/lib/platform/intro/send");
+    if (nativeIntroEnabled() && nativeIntroAllowed(phones)) {
+      const sent = await sendNativeIntro({
+        phones,
+        action: "send",
+        business,
+        jobId,
+        address: loaded.job.address,
+        pmAgency: loaded.job.customer,
+        desc: loaded.job.description,
+        subject,
+        body: text,
+        tenants: tenants.map((contact) => ({ name: contact.name, email: contact.emailMuted ? "" : contact.email })),
+        resend: true,
+      });
+      return jobsJson({ ...sent.body, sends: sent.body.ok && sent.body.status === "sent" }, sent.status);
+    }
+    const { sendIntroEmail } = await import("@/lib/jobs-app/webhooks");
+    const sent = await sendIntroEmail({
+      jobId,
+      business,
+      desc: loaded.job.description,
+      address: loaded.job.address,
+      pmAgency: loaded.job.customer,
+      tenants: tenants.map((contact) => ({ name: contact.name, email: contact.emailMuted ? "" : contact.email })),
+      action: "send",
+      subject,
+      body: text,
+    });
+    return jobsJson({ ...sent.body, sends: sent.body.ok }, sent.status);
+  }
+
   if (action === "status") {
     const next = typeof body?.status === "string" ? body.status.trim() : "";
     if (!next) return jobsJson({ ok: false, message: "There is no next status." }, 400);

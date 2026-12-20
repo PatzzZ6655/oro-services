@@ -201,7 +201,7 @@ export async function sendNativeIntro(
   const name = tenants.find((tenant) => tenant.name.trim())?.name ?? "";
   const from = introFrom(input.business);
   const mail = introMail({ testJob: isTestJob(input.phones), real: realIntro, emails: chosenIntroEmails(tenants) });
-  const body = mail.testMode
+  const body = mail.testMode || (bounced && input.body.trim())
     ? input.body
     : introBody({ business: input.business, brand: from.brand, address: input.address, pmAgency: input.pmAgency, desc: input.desc, tenants }, name);
   const subject = mail.testMode ? input.subject : introSubject(input.address, from.brand);

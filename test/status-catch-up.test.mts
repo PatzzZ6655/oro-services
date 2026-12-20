@@ -53,6 +53,12 @@ test("a backward move from In Progress to Quoting reopens later steps and keeps 
   const route = readFileSync(new URL("../src/app/jobs/api/job/route.ts", import.meta.url), "utf8");
   assert.equal(route.includes("sends: false"), true);
   assert.equal(route.includes("calendar"), false);
+  assert.equal(route.includes('action === "statusRedoSend"'), true);
+  assert.equal(route.includes("resend: true"), true);
+  assert.equal(route.includes("confirm !== true"), true);
+  assert.equal(screen.includes("statusRedoSend"), true);
+  assert.equal(screen.includes("skippedMessages"), true);
+  assert.equal(screen.includes("/jobs/api/new/intro"), false);
   const migration = readFileSync(new URL("../db/migrations/052_status_step_mode.sql", import.meta.url), "utf8");
   assert.match(migration, /status_step_mode/);
   assert.equal(migration.includes("DROP TABLE"), false);

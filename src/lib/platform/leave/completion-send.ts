@@ -49,6 +49,8 @@ export async function sendCompletionMessage(input: {
   includeVoucher: boolean;
   includeReview: boolean;
   confirm: boolean;
+  text?: string;
+  resend?: boolean;
 }): Promise<{ ok: true; channel: "email" | "sms"; message: string; sms?: string; phone?: string; to?: string } | { ok: false; message: string }> {
   if (!input.confirm) return { ok: false, message: "Confirm before sending. Nothing was sent." };
   const plan = await loadCompletionPlan(input);
@@ -88,11 +90,12 @@ export async function sendCompletionMessage(input: {
       vacant: plan.kind === "vacant",
       replyTo,
       emails: [plan.target.email],
-      text: plan.email,
-      html: plan.email.replace(/\n/g, "<br>"),
+      text: input.text?.trim() || plan.email,
+      html: (input.text?.trim() || plan.email).replace(/\n/g, "<br>"),
       subject: completionSubject(loaded && loaded.ok ? loaded.job.address : "", input.business, { replyTo, vacant: plan.kind === "vacant" }),
     },
     query: database.query,
+    resend: input.resend === true,
   });
   if (queued.status === "refused" || queued.status === "skipped") {
     return { ok: false, message: "The completion email was not sent." };

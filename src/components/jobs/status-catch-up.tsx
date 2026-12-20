@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { backwardAsk, backwardKeepLabel, backwardRedoLabel, catchUpDoLabel, redoCompletionNote, redoEditLabel, redoSendLabel, redoSentNote, redoSkipLabel, redoSkippedNote, redoSmsNote } from "@/lib/job-action-hints";
+import { backwardAsk, backwardKeepLabel, backwardRedoLabel, catchUpDoLabel, redoEditLabel, redoSendLabel, redoSentNote, redoSkipLabel, redoSkippedNote } from "@/lib/job-action-hints";
 import { JobsButton } from "@/components/jobs/ui";
 import { openWebPage } from "@/lib/jobs-app/web-page-link";
 import { statusPickerLists } from "@/lib/job-status/common-status";
@@ -49,6 +49,7 @@ export function StatusCatchUp({
   const [editing, setEditing] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [messageNote, setMessageNote] = useState<Record<string, string>>({});
+  const [skippedMessages, setSkippedMessages] = useState<Record<string, boolean>>({});
 
   async function review(to: string) {
     if (!to || to === from) return;
@@ -92,23 +93,16 @@ export function StatusCatchUp({
   async function sendRedo(message: RedoMessage) {
     const body = (drafts[message.id] ?? message.body).trim();
     if (!body) return;
-    if (message.channel === "sms") {
-      openWebPage(`/jobs/job/${encodeURIComponent(jobId)}/sms?business=${business}`);
-      setMessageNote((current) => ({ ...current, [message.id]: redoSmsNote }));
-      return;
-    }
-    if (message.id !== "intro") {
-      setMessageNote((current) => ({ ...current, [message.id]: redoCompletionNote }));
-      return;
-    }
-    const sent = await postJobs<{ message?: string }>("/jobs/api/new/intro", {
-      action: "send",
+    const sent = await postJobs<{ message?: string; href?: string; manual?: boolean }>("/jobs/api/job", {
+      action: "statusRedoSend",
+      confirm: true,
       business,
       jobId,
+      step: message.id,
       subject: message.subject,
       body,
-      desc: body,
     });
+    if (sent.href) openWebPage(sent.href);
     setMessageNote((current) => ({ ...current, [message.id]: sent.message || redoSentNote }));
   }
 
@@ -169,9 +163,9 @@ export function StatusCatchUp({
               ) : (
                 <p className={`whitespace-pre-wrap ${desk ? "text-sm text-slate-900" : "text-base"}`}>{drafts[message.id] ?? message.body}</p>
               )}
-              <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => setMessageNote((current) => ({ ...current, [message.id]: redoSkippedNote }))}>{redoSkipLabel}</button>
-              <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => setEditing(message.id)}>{redoEditLabel}</button>
-              <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => void sendRedo(message)}>{redoSendLabel}</button>
+              {skippedMessages[message.id] ? null : <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => { setSkippedMessages((current) => ({ ...current, [message.id]: true })); setMessageNote((current) => ({ ...current, [message.id]: redoSkippedNote })); }}>{redoSkipLabel}</button>}
+              {skippedMessages[message.id] ? null : <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => setEditing(message.id)}>{redoEditLabel}</button>}
+              {skippedMessages[message.id] ? null : <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => void sendRedo(message)}>{redoSendLabel}</button>}
               {messageNote[message.id] ? <p className={desk ? "text-sm text-slate-900" : "text-base"}>{messageNote[message.id]}</p> : null}
             </div>
           ))}
