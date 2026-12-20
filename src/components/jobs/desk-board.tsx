@@ -26,7 +26,7 @@ import {
 } from "@/lib/jobs-app/desk-list";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
-import { fenceQuoteJobStatusShown, fenceQuoteMainShown, statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
+import { fenceQuoteJobStatusShown, statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 
@@ -225,8 +225,7 @@ function deskQuoteState(row: DeskRow): string {
 
 function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, showKeys = true, customerTitles = {}, editStatus = false, onStatusSaved }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; showKeys?: boolean; customerTitles?: Readonly<Record<string, string>>; editStatus?: boolean; onStatusSaved?: (status: string) => void }) {
   const fenceQuote = row.quote?.fenceQuote === true;
-  const shownMain = fenceQuoteMainShown(row.main, row.status, fenceQuote) as DeskRow["main"];
-  const mapped = shownMain ? deskMainLabels[shownMain] : "";
+  const mapped = row.main ? deskMainLabels[row.main] : "";
   const shownStatus = fenceQuoteJobStatusShown(row.status, fenceQuote, row.quote?.docStatus ?? "");
   const detail = statusDetailShown(mapped, shownStatus);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(shownStatus);
@@ -372,14 +371,13 @@ function CompanyBadge({ business }: { business: DeskRow["business"] }) {
 }
 
 function StatusBlock({ status, main, fenceQuote = false, quoteStatus = "" }: { status: string; main: DeskRow["main"]; fenceQuote?: boolean; quoteStatus?: string }) {
-  const shownMain = fenceQuoteMainShown(main, status, fenceQuote) as DeskRow["main"];
-  const pill = shownMain ? deskMainLabels[shownMain] : "";
+  const pill = main ? deskMainLabels[main] : "";
   const shownStatus = fenceQuoteJobStatusShown(status, fenceQuote, quoteStatus);
   const detail = statusDetailShown(pill, shownStatus);
-  if (!shownMain) return <span className="text-sm">{statusDisplayLabel(shownStatus)}</span>;
+  if (!main) return <span className="text-sm">{statusDisplayLabel(shownStatus)}</span>;
   return (
     <span className="block max-w-52 text-left">
-      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[shownMain]}`}>{pill}</span>
+      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${deskMainTone[main]}`}>{pill}</span>
       {detail ? <span className="mt-1 block text-[11px] leading-4 text-slate-500">{detail}</span> : null}
     </span>
   );

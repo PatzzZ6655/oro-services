@@ -58,6 +58,8 @@ test("fence quote display uses ordinary quote wording and leaves stored wording 
   assert.equal(fenceQuoteMainShown("in_progress", "Variation 1", true), "quoting");
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
+  assert.equal(board.includes("fenceQuoteMainShown"), false);
+  assert.match(desk, /deskRowShown/);
   assert.match(desk, /fenceQuoteStatusShown/);
   assert.equal(desk.includes('fenceQuote ? <p className="text-sm text-slate-900">Not created</p>'), false);
   assert.match(desk, /fenceQuote \? null/);
