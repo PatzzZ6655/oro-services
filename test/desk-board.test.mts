@@ -140,7 +140,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(board, /aria-label="Close details"/);
   assert.match(desk, /<DeskBoard/);
   assert.match(desk, /<DeskDetail/);
-  assert.match(desk, /<DocActions/);
+  assert.equal(desk.includes("<DocActions"), false);
   assert.match(desk, /min-\[1100px\]:hidden/);
   assert.match(desk, /<PhoneBoard/);
   assert.match(desk, /overflow-x-auto/);
@@ -159,7 +159,15 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(phone, /copyJobLabel/);
   const desktopPanel = board.slice(board.indexOf("export function DeskBoard"), board.indexOf("function DeskTableRow"));
   assert.equal(desktopPanel.includes("copyJobLabel"), false);
-  assert.equal(desktopPanel.includes(">Actions<"), true);
+  assert.equal(desktopPanel.includes(">Actions<"), false);
+  assert.equal(desktopPanel.includes("showDocuments={false}"), true);
+  assert.match(desk, />Status</);
+  assert.match(desk, />Quote</);
+  assert.match(desk, />Tax Invoice</);
+  assert.equal(desk.indexOf(">Quote<") < desk.indexOf("Create quote"), true);
+  assert.equal(desk.indexOf("{quotes.map") < desk.indexOf("Create quote"), true);
+  assert.equal(desk.indexOf("{invoices.map") < desk.indexOf(">Create Tax Invoice</summary>"), true);
+  assert.equal(desk.includes("rounded-2xl border border-black p-3"), false);
   const more = desk.slice(desk.indexOf("More actions"), desk.indexOf("Import quote from email"));
   assert.match(more, /copyJobLabel/);
   assert.match(more, /\/jobs\/new\?from=/);

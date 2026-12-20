@@ -121,11 +121,8 @@ export function DeskBoard({
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} customerTitles={customerTitles} />
-              <section className="flex flex-col gap-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
-                {panel(open)}
-              </section>
+              <DeskSummary row={open} today={today} customerTitles={customerTitles} showDocuments={false} />
+              {panel(open)}
             </div>
           </aside>
         </div>
@@ -215,7 +212,7 @@ function DeskPanelHead({
   );
 }
 
-function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
+function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
   const mapped = row.main ? deskMainLabels[row.main] : "";
   const detail = statusDetailShown(mapped, row.status);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
@@ -291,19 +288,23 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
         <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
         <Field label="Key email" value={row.keyEmailStatus || "—"} />
       </Section>
-      <Section title="Quote">
-        {row.quote ? (
-          <>
-            <Field label="Quote" value={row.quote.number || "Quote"} />
-            <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || row.quote.amountNote || "Amount missing"} />
-          </>
-        ) : <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>}
-      </Section>
-      <Section title="Invoices">
-        {row.invoices.length > 0 ? row.invoices.map((invoice) => (
-          <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), showInvoiceStatus ? (invoice.docStatus ?? "").trim() : "", invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
-        )) : <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>}
-      </Section>
+      {showDocuments ? (
+        <>
+          <Section title="Quote">
+            {row.quote ? (
+              <>
+                <Field label="Quote" value={row.quote.number || "Quote"} />
+                <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || row.quote.amountNote || "Amount missing"} />
+              </>
+            ) : <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>}
+          </Section>
+          <Section title="Invoices">
+            {row.invoices.length > 0 ? row.invoices.map((invoice) => (
+              <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), showInvoiceStatus ? (invoice.docStatus ?? "").trim() : "", invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
+            )) : <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>}
+          </Section>
+        </>
+      ) : null}
     </>
   );
 }
