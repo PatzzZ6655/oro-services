@@ -379,6 +379,13 @@ export function departJobStatuses(business: Business): string[] {
 
 /** One job page, used when a Depart link points at a status the list query missed. */
 export async function readSmsJobPage(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<SmsOpenJob | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(jobId)) {
+    const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
+    const jobs = await listNeonDeskJobs(business).catch(() => []);
+    const wanted = jobId.replace(/-/g, "").toLowerCase();
+    return jobs.find((job) => job.jobId.replace(/-/g, "").toLowerCase() === wanted) ?? null;
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   const id = cleanJobId(jobId);
   if (!token || !id) return null;
