@@ -107,7 +107,7 @@ test("Neon primary reads and writes a job without calling Notion", async () => {
   assert.equal(again?.status, "Quoting");
 });
 
-test("outbox enqueue is idempotent and a queue failure does not throw", async () => {
+test("outbox enqueue keeps a later repeat of the same status and a queue failure does not throw", async () => {
   const query = memoryQuery();
   await ensureBackupSchema(query);
   const payload = { properties: { Status: { select: { name: "Quoting" } } }, title: "TEST tap", phone: "0430016655" };
@@ -116,8 +116,8 @@ test("outbox enqueue is idempotent and a queue failure does not throw", async ()
   assert.equal(first.queued, true);
   assert.equal(second.queued, true);
   const pending = await listPendingBackups(query);
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0]?.idempotencyKey, backupKey("job", "job-1", payload));
+  assert.equal(pending.length, 2);
+  assert.equal(pending[0]?.idempotencyKey.startsWith(backupKey("job", "job-1", payload)), true);
   const broken: Query = async () => {
     throw new Error("database down");
   };
@@ -215,7 +215,91 @@ test("the backup migration is additive and the cron route stays off Vercel cron"
   assert.match(route, /CRON_SECRET/);
   assert.match(route, /dry_run/);
   assert.equal(vercel.includes("notion-backup"), false);
+  const warrantyKind = readFileSync(new URL("../db/migrations/050_warranty_backup_kind.sql", import.meta.url), "utf8");
+  assert.match(warrantyKind, /warranty/);
+  assert.doesNotMatch(warrantyKind, /DROP TABLE|DELETE FROM/);
   const job = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
   assert.match(job, /neonPrimaryOn/);
   assert.match(job, /enqueueNotionBackup/);
+});
+
+test("a post-cutoff job is queued even when the caller omitted the creation time", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, notion_created_at) VALUES ('job-after', 'emoro', 'Kitchen tap', '2026-12-10T01:00:00.000Z')`,
+  );
+  const queued = await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-after",
+    payload: { properties: { Status: { select: { name: "Waiting" } } } },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  assert.equal(queued.queued, true);
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
+});
+
+test("returning to an earlier status queues another backup", async () => {
+  const query = memoryQuery();
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1" };
+  await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload: { properties: { Status: { select: { name: "In Progress" } } } }, subject, query, env });
+  await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload: { properties: { Status: { select: { name: "Waiting" } } } }, subject, query, env });
+  await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload: { properties: { Status: { select: { name: "In Progress" } } } }, subject, query, env });
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 3);
+});
+
+test("failed backups past the retry limit do not hide a newer pending backup", async () => {
+  const query = memoryQuery();
+  for (let index = 0; index < 20; index += 1) {
+    await query(
+      `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, attempts)
+       VALUES ('job', 'emoro', $1, $2, '{}'::jsonb, 'failed', 8)`,
+      [`old-${index}`, `failed-${index}`],
+    );
+  }
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-new",
+    payload: { properties: { Status: { select: { name: "Waiting" } } }, title: "TEST tap", phone: "0430016655" },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]?.notionId, "job-new");
+});
+
+test("a backup patch replaces a local relation id with the mapped Notion id", async () => {
+  const query = memoryQuery();
+  await query(`CREATE TABLE IF NOT EXISTS platform.job_edits (id text PRIMARY KEY, job_id text, business text, actor text, action text, reason text, before_text text, after_text text, at timestamptz DEFAULT now())`);
+  await query(
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
+     VALUES ('notion-page-id:local-customer', 'local-customer', '', 'platform', 'notion-page-id', '', 'notion-customer', 'notion-customer')`,
+  );
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-rel",
+    payload: { properties: { Customer: { relation: [{ id: "local-customer" }] } }, title: "TEST tap", phone: "0430016655" },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.match(bodies[0] ?? "", /notion-customer/);
+  assert.equal((bodies[0] ?? "").includes("local-customer"), false);
 });

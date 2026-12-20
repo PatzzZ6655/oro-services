@@ -115,7 +115,7 @@ async function createNotionPage(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (localId) {
     const existing = await mappedNotionId(query, localId);
-    if (existing) return patchNotion(existing, properties, fetchImpl, token);
+    if (existing) return patchNotion(existing, properties, fetchImpl, token, false, query);
   }
   const bodyParent = parent.databaseId
     ? { database_id: parent.databaseId }
@@ -134,11 +134,12 @@ async function createNotionPage(
   return { ok: true };
 }
 
-async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string, archive = false): Promise<{ ok: true } | { ok: false; error: string }> {
+async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string, archive = false, query?: Query): Promise<{ ok: true } | { ok: false; error: string }> {
+  const resolved = query && !archive ? await resolveRelationIds(query, properties) : properties;
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${notionId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify(archive ? { archived: true } : { properties }),
+    body: JSON.stringify(archive ? { archived: true } : { properties: resolved }),
     signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
   if (!response?.ok) return { ok: false, error: `Notion patch failed (${response?.status ?? 0}).` };
@@ -184,7 +185,7 @@ export async function runNotionBackup(input: {
       ? await commentNotion(targetId, comment, fetchImpl, token)
       : create && (create.dataSourceId || create.databaseId)
         ? await createNotionPage({ dataSourceId: create.dataSourceId, databaseId: create.databaseId }, create.properties ?? propertiesOf(row.payload), fetchImpl, token, input.query, create.localId ?? row.notionId)
-        : await patchNotion(targetId, propertiesOf(row.payload), fetchImpl, token, row.payload.archive === true);
+        : await patchNotion(targetId, propertiesOf(row.payload), fetchImpl, token, row.payload.archive === true, input.query);
     if (!patched.ok) {
       await markBackup(input.query, row.id, "failed", patched.error);
       failed += 1;

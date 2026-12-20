@@ -76,6 +76,7 @@ export async function createNativeJob(
   const fetchImpl = deps.fetchImpl ?? fetch;
   const business = input.business;
   const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+  const pendingBackups: Parameters<typeof enqueueNotionBackup>[0][] = [];
   if (input.setup.parentJobId && input.setup.inheritParent !== false) {
     const parent = await loadJob(business, input.setup.parentJobId, fetchImpl).catch(() => null);
     if (parent?.ok) {
@@ -124,7 +125,7 @@ export async function createNativeJob(
       if (input.pmPhone) properties.Phone = { phone_number: input.pmPhone };
       customer = { id: customerId, url: "", email: input.pmEmail, title, createdAt: new Date().toISOString() };
       customerCreated = true;
-      await enqueueNotionBackup({
+      pendingBackups.push({
         kind: "contact",
         business,
         notionId: customerId,
@@ -151,7 +152,7 @@ export async function createNativeJob(
     const propertyId = crypto.randomUUID();
     property = { id: propertyId, url: "", email: "", title: input.address, createdAt: new Date().toISOString() };
     propertyCreated = true;
-    await enqueueNotionBackup({
+    pendingBackups.push({
       kind: "job",
       business,
       notionId: propertyId,
@@ -185,7 +186,7 @@ export async function createNativeJob(
       if (tenant.email.includes("@")) properties.Email = { email: tenant.email };
       page = { id: contactId, url: "", email: tenant.email, title: tenant.name, createdAt: new Date().toISOString() };
       created = true;
-      await enqueueNotionBackup({
+      pendingBackups.push({
         kind: "contact",
         business,
         notionId: contactId,
@@ -195,7 +196,7 @@ export async function createNativeJob(
       });
     } else if (tenant.email.includes("@") && !page.email) {
       await opened.query(`UPDATE platform.contacts SET email = $2 WHERE notion_id = $1`, [page.id, tenant.email]).catch(() => undefined);
-      await enqueueNotionBackup({
+      pendingBackups.push({
         kind: "contact",
         business,
         notionId: page.id,
@@ -230,8 +231,8 @@ export async function createNativeJob(
   if (customer) properties.Customer = { relation: [{ id: customer.id }] };
   const jobId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
-  const job: NotionPage = { id: jobId, url: `https://www.notion.so/${jobId}`, email: "", title, createdAt };
-  await enqueueNotionBackup({
+  const job: NotionPage = { id: jobId, url: `/jobs/job/${jobId}`, email: "", title, createdAt };
+  pendingBackups.push({
     kind: "job",
     business,
     notionId: jobId,
@@ -324,6 +325,7 @@ export async function createNativeJob(
     console.error("platform job copy failed", code || "error");
     return fail(502, platformCopyFailure);
   }
+  for (const backup of pendingBackups) await enqueueNotionBackup(backup);
 
   const first = input.tenants[0];
   const second = input.tenants[1];
@@ -332,7 +334,7 @@ export async function createNativeJob(
     status: 200,
     body: {
       ok: true,
-      jobUrl: job.url || `https://www.notion.so/${job.id}`,
+      jobUrl: job.url || `/jobs/job/${job.id}`,
       jobId: job.id,
       jobTitle: title,
       brand,

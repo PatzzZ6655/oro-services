@@ -890,7 +890,7 @@ export function NewJobScreen() {
           />
           {result.jobUrl ? (
             <a href={result.jobUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-sm underline">
-              Open in Notion
+              {result.jobUrl.includes("notion.so") ? "Open in Notion" : "Open job"}
             </a>
           ) : null}
         </Screen>
@@ -1102,7 +1102,7 @@ export function NewJobScreen() {
         />
         {result.jobUrl ? (
           <JobsLink href={result.jobUrl} variant="outline">
-            Open in Notion
+            {result.jobUrl.includes("notion.so") ? "Open in Notion" : "Open job"}
           </JobsLink>
         ) : null}
       </Screen>
