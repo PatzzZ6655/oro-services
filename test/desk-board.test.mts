@@ -146,7 +146,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.includes("<DocActions"), false);
   assert.match(desk, /min-\[1100px\]:hidden/);
   assert.match(desk, /<PhoneBoard/);
-  assert.match(desk, /overflow-x-auto/);
+  assert.match(desk, /flex flex-wrap items-center gap-2/);
   assert.equal(desk.includes("Open this list on a desktop screen"), false);
   const phone = board.slice(board.indexOf("export function PhoneBoard"), board.indexOf("function PhoneCard"));
   assert.match(phone, /Open job/);

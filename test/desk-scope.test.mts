@@ -170,3 +170,37 @@ test("the desk page loads Complete and Closed on demand, and the API scopes quot
   const quotes = route.slice(route.indexOf("async function deskQuotes"), route.indexOf("async function deskInvoices"));
   assert.equal(quotes.indexOf("deskDocsForJobs") < quotes.indexOf("applyLatestDocumentAmounts"), true);
 });
+
+test("desktop jobs list toolbar keeps controls, status chips, and quick filters on three rows", () => {
+  const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
+  const desktop = desk.slice(desk.indexOf("hidden min-h-dvh min-[1100px]:flex"));
+  const controls = desktop.indexOf('aria-label="List controls"');
+  const status = desktop.indexOf('aria-label="Status filters"');
+  const quick = desktop.indexOf('aria-label="Quick filters"');
+  assert.equal(controls >= 0 && status > controls && quick > status, true);
+  const row1 = desktop.slice(controls, status);
+  const row2 = desktop.slice(status, quick);
+  const row3 = desktop.slice(quick);
+  assert.equal(row1.indexOf("Emoro") < row1.indexOf("Emporo"), true);
+  assert.equal(row1.indexOf("Emporo") < row1.indexOf("SortPicker"), true);
+  assert.equal(row1.indexOf("SortPicker") < row1.indexOf("Search address, customer, or number"), true);
+  assert.match(row1, /items-center/);
+  assert.equal(row1.includes("deskListMainChoices"), false);
+  assert.equal(row1.includes("quickChips"), false);
+  const hintLine = desktop.indexOf("{deskSortHint}");
+  assert.equal(hintLine > controls && hintLine < status, true);
+  assert.match(row2, /deskListMainChoices/);
+  assert.equal(row2.includes("quickChips"), false);
+  assert.equal(row2.includes("Search address, customer, or number"), false);
+  assert.match(row3, /quickChips/);
+  assert.match(row3, /TEST jobs/);
+  assert.equal(row3.includes("deskListMainChoices"), false);
+  assert.equal(desk.includes("mt-2 flex w-fit max-w-full flex-col"), false);
+  assert.deepEqual(deskListMainChoices([
+    { main: "quoting", status: "Quoting" },
+    { main: "in_progress", status: "In Progress" },
+    { main: "finished", status: "Mark as Job Finish" },
+    { main: "invoicing", status: "Invoicing (final)" },
+    { main: "contacting", status: "Contacting Tenant 1" },
+  ]).map((choice) => choice.label), ["All", "Contacting Tenant", "Quoting", "Combined", "In Progress", "Finished, to invoice", "Invoicing", "Complete", "Aftercare", "Closed"]);
+});
