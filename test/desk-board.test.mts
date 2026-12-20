@@ -193,9 +193,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.includes(">Edit</a>"), true);
   assert.equal(desk.indexOf("desk-label\">Quote") < desk.indexOf("Create or import"), true);
   assert.equal(desk.indexOf("Create or import") < desk.indexOf("Create quote"), true);
-  assert.equal(desk.indexOf("Create quote") < desk.indexOf("Flourish quote"), true);
-  assert.equal(desk.indexOf("Flourish quote") < desk.indexOf("Import quote from email"), true);
-  assert.equal(desk.indexOf("Import quote from email") < desk.indexOf('quoteGroup}>Variation'), true);
+  assert.equal(desk.indexOf("Create quote") < desk.indexOf("Import quote from email"), true);
+  assert.equal(desk.indexOf("Import quote from email") < desk.indexOf("Flourish quote"), true);
+  assert.equal(desk.indexOf("Flourish quote") < desk.indexOf('quoteGroup}>Variation'), true);
   assert.equal(desk.indexOf('quoteGroup}>Variation') < desk.indexOf('quoteGroup}>Aftercare'), true);
   assert.equal(desk.includes('label="Variation 1"'), true);
   assert.equal(desk.includes("Create Variation 1"), true);
