@@ -124,7 +124,7 @@ export function DeskBoard({
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
+              <DeskSummary key={open.jobId} row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
               {panel(open)}
             </div>
           </aside>

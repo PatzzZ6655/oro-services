@@ -178,6 +178,10 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(board, /Collapse \$\{title\}/);
   assert.match(board, /useState\(true\)/);
   assert.match(board, /open \? "▾" : "▸"/);
+  assert.match(desk, /useState\(false\)/);
+  assert.match(desk, /aria-label=\{keysOpen \? "Collapse Keys" : "Expand Keys"\}/);
+  assert.match(desk, /keysOpen \? "▾" : "▸"/);
+  assert.match(desk, /hidden=\{!keysOpen\}/);
   assert.equal(board.indexOf("StatusCatchUp") < board.indexOf('title="People"'), true);
   assert.equal(phone.includes("StatusCatchUp"), false);
   assert.equal(desk.indexOf("Key pickup date") < desk.indexOf("More actions"), true);

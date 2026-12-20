@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
@@ -213,6 +213,7 @@ export function DeskList() {
             panel={(row) => (
               <div className="flex flex-col gap-4">
                 <DeskDetail
+                  key={row.jobId}
                   row={row}
                   onNote={setNote}
                   onError={setError}
@@ -257,6 +258,8 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
   const [payComplete, setPayComplete] = useState(false);
   const [undoFor, setUndoFor] = useState("");
   const [pickup, setPickup] = useState("");
+  const [keysOpen, setKeysOpen] = useState(false);
+  const keysBodyId = useId();
   const [nativeKey, setNativeKey] = useState(false);
   const [confirmKey, setConfirmKey] = useState(false);
   const [forceKey, setForceKey] = useState(false);
@@ -350,7 +353,20 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
     <div className="flex flex-col gap-6 text-sm text-slate-900">
       {drawerNote ? <p className="text-sm text-slate-900">{drawerNote}</p> : null}
       <section>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Keys</h3>
+        <h3>
+          <button
+            type="button"
+            aria-expanded={keysOpen}
+            aria-controls={keysBodyId}
+            aria-label={keysOpen ? "Collapse Keys" : "Expand Keys"}
+            onClick={() => setKeysOpen((current) => !current)}
+            className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500"
+          >
+            Keys
+            <span aria-hidden="true">{keysOpen ? "▾" : "▸"}</span>
+          </button>
+        </h3>
+        <div id={keysBodyId} hidden={!keysOpen}>
         <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">
           <div>
             <p className="text-xs font-medium text-slate-500">Key pickup</p>
@@ -382,6 +398,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
           <p className="text-sm text-slate-900">Key email: {job.keyEmailStatus || "none"}</p>
         </div>
       ) : null}
+        </div>
       </section>
       <section>
       <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Quote</h3>
