@@ -33,18 +33,20 @@ test("saving Quoting replaces Draft on that desk row and leaves the other row", 
   assert.deepEqual(deskRowsForMain(next, "quoting").map((row) => row.jobId), [loraine]);
 });
 
-test("saving a status on a fence-quote Variation 1 row keeps Quoting until the stored status leaves Variation", () => {
+test("saving a status on a fence-quote Variation 1 row keeps In Progress until the stored status changes", () => {
   const rows = joinDeskRows(
     [{ jobId: "fence-job", business: "emoro", address: "10 Cumberland Av, Balwyn North", title: "10 Cumberland Av, Balwyn North _Rear fence", status: "Variation 1" }],
     [{ pageId: "q", jobId: "fence-job", number: "EMB_Q_0091", docId: "doc", pdfUrl: "", fenceQuote: true, docStatus: "Pending Approved (variation 1)" }],
     [],
   );
-  assert.equal(rows[0]?.main, "quoting");
+  assert.equal(rows[0]?.status, "Variation 1");
+  assert.equal(rows[0]?.main, "in_progress");
   const kept = deskRowsWithStatus(rows, "fence-job", "Variation 1");
-  assert.equal(kept[0]?.main, "quoting");
-  const moved = deskRowsWithStatus(rows, "fence-job", "In Progress");
-  assert.equal(moved[0]?.status, "In Progress");
-  assert.equal(moved[0]?.main, "in_progress");
+  assert.equal(kept[0]?.main, "in_progress");
+  const moved = deskRowsWithStatus(rows, "fence-job", "Quoting");
+  assert.equal(moved[0]?.status, "Quoting");
+  assert.equal(moved[0]?.main, "quoting");
+  assert.equal(deskMainBar.quoting, "bg-sky-600");
   assert.equal(deskMainBar.in_progress, "bg-violet-600");
 });
 
