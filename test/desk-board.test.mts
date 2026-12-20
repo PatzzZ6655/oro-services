@@ -189,7 +189,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(phone.includes("StatusCatchUp"), false);
   assert.equal(desk.indexOf("Key pickup date") < desk.indexOf("More actions"), true);
   assert.equal(desk.indexOf("Accepted / Rejected") < desk.indexOf(">Tax Invoice</h3>"), true);
-  assert.equal(desk.indexOf("{quote.status || \"draft\"}") < desk.indexOf("Accepted / Rejected"), true);
+  assert.equal(desk.indexOf("{quoteStatus}") < desk.indexOf("Accepted / Rejected"), true);
   assert.equal(desk.includes(">Edit</a>"), true);
   assert.equal(desk.indexOf("desk-label\">Quote") < desk.indexOf("Create or import"), true);
   assert.equal(desk.indexOf("Create or import") < desk.indexOf("Create quote"), true);

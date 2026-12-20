@@ -29,3 +29,15 @@ export function statusDetailShown(pill: string, status: string): string {
   if (detail.toLowerCase() === pill.trim().toLowerCase()) return "";
   return detail;
 }
+
+/** Fence quotes keep the stored Variation status. The panel shows Fence instead. */
+export function fenceQuoteJobStatusShown(status: string, fenceQuote: boolean): string {
+  if (!fenceQuote) return status;
+  return /^variation [12]$/i.test(status.trim()) ? "Fence" : status;
+}
+
+/** Fence quotes keep the stored variation quote status. The panel shows fence instead. */
+export function fenceQuoteStatusShown(status: string, fenceQuote: boolean): string {
+  if (!fenceQuote) return status;
+  return status.replace(/variation [12]/gi, "fence");
+}

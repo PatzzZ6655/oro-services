@@ -6,6 +6,7 @@ import { quoteDecisionFolders } from "@/lib/platform/drive/quote-decision";
 import { recentQuoteFolder } from "@/lib/platform/drive/quote-pdf";
 import { variationFileName, variationPdfName } from "@/lib/platform/drive/quote-variation";
 import { quoteWordFolder } from "@/lib/platform/drive/quote-word";
+import { isFenceQuoteText } from "@/lib/jobs-app/doc-amount";
 import type { Business } from "@/lib/jobs-app/types";
 
 export type SideDoc = { docId: string; docUrl: string; pdfUrl: string };
@@ -50,6 +51,23 @@ export async function driveFileName(token: string, fileId: string, fetchImpl: ty
   if (!token || !fileId.trim()) return "";
   const json = await driveJson(token, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId.trim())}?fields=name&supportsAllDrives=true`, fetchImpl);
   return typeof json?.name === "string" ? json.name : "";
+}
+
+/** Reads a Google Doc as plain text. A failed read stays blank. */
+export async function driveDocText(token: string, fileId: string, fetchImpl: typeof fetch): Promise<string> {
+  if (!token || !fileId.trim()) return "";
+  const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId.trim())}/export?mimeType=${encodeURIComponent("text/plain")}`, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  return await response.text().catch(() => "");
+}
+
+async function fenceQuoteFile(token: string, fileId: string, fetchImpl: typeof fetch): Promise<boolean> {
+  const text = await driveDocText(token, fileId, fetchImpl);
+  return isFenceQuoteText(text);
 }
 
 /** Finds one Drive file by exact name. Nothing is created or moved. */
@@ -113,15 +131,14 @@ export async function fillQuoteSideDocs(input: {
   let fenceDocId = input.fenceDocId.trim();
   const fenceName = fenceDocName(input.quoteId, input.address, input.issueDate);
   if (token && docId && !fenceDocId && input.business === "emoro") {
-    const name = await driveFileName(token, docId, fetchImpl);
-    if (name.trim() === fenceName) {
+    if (await fenceQuoteFile(token, docId, fetchImpl)) {
       fenceDocId = docId;
       docId = "";
     }
   }
   if (token && !fenceDocId && input.business === "emoro") {
     const found = await findDriveFile(token, fenceName, quoteWordFolder.emoro, "application/vnd.google-apps.document", fetchImpl);
-    fenceDocId = found.id;
+    if (found.id && await fenceQuoteFile(token, found.id, fetchImpl)) fenceDocId = found.id;
   }
   const v1 = variationPdfName(variationFileName({ business: input.business, kind: "variation1", quoteId: input.quoteId, address: input.address, issueDate: input.issueDate }));
   const v2 = variationPdfName(variationFileName({ business: input.business, kind: "variation2", quoteId: input.quoteId, address: input.address, issueDate: input.issueDate }));
