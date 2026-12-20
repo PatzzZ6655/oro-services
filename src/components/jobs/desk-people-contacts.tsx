@@ -8,6 +8,7 @@ import type { JobContact } from "@/lib/jobs-app/job-record";
 import type { Business } from "@/lib/jobs-app/types";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+import { sameDeskTenant } from "@/lib/jobs-app/desk-tenants";
 
 type DeskTenant = {
   pageId: string;
@@ -104,13 +105,6 @@ export function DeskPeopleContacts({ business, jobId, address, pmEmail, pm, boun
       ))}
     </div>
   );
-}
-
-function sameDeskTenant(left: DeskTenant, right: DeskTenant): boolean {
-  const phone = (value: string) => value.replace(/\D/g, "");
-  return left.name.trim().toLowerCase() === right.name.trim().toLowerCase()
-    && phone(left.phone) === phone(right.phone)
-    && left.email.trim().toLowerCase() === right.email.trim().toLowerCase();
 }
 
 function DeskTenantBlock({ tenant, label, business, jobId, address, pmEmail, bounced, onChanged }: {

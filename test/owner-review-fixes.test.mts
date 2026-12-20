@@ -12,6 +12,7 @@ test("document totals are read and placeholders stay missing", () => {
   assert.equal(amountFromDocumentText("Stage 1\n$ 4,875\nTOTAL\n$ 9,750\nAMOUNT DUE THIS STAGE:\n$ 4,875").amountInc, "4875.00");
   assert.equal(amountFromDocumentText("Project Total (excl. GST): $ 10,222\nBALANCE DUE (incl. GST) — AMOUNT DUE NOW: $ 5622.10").amountInc, "5622.10");
   assert.equal(amountFromDocumentText("ESTIMATED TOTAL (incl. GST): $286").amountInc, "286.00");
+  assert.equal(amountFromDocumentText("Window Covering Upgrade (3 windows)    $ 480 (Inc. GST)").amountInc, "480.00");
   assert.equal(amountFromDocumentText("TOTAL (incl. GST) — AMOUNT DUE: $ total_inc_gst").amountInc, "");
   assert.match(amountFromDocumentText("Estimated Total: $1,710 (Inc. GST)\nEstimated Total: $2,090 (Inc. GST)").note, /inc GST/);
   assert.match(amountFromDocumentText("Estimated Total: $18,200– $18,700  (Inc. GST)\nEstimated Total: $19,800– $21,200  (Inc. GST)").note, /18,200\.00.*21,200\.00/);
@@ -37,6 +38,9 @@ test("job headings and contact results are readable", () => {
   assert.equal(deskPanelWork("Unit 2/17 Calvin Cr, Doncaster East", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Jane_ Unit 2/17 Calvin Cr, Doncaster East _quote for failed items"), "");
   assert.equal(deskPanelWork("12 Tap St", "Tap", "12 Tap St"), "Tap");
   assert.equal(deskPanelWork("8 King St", "1. Tap\n2. Lock", "8 King St"), "");
+  assert.equal(readableJobHeading("8 King St", "1. Tap\n2. Lock", "8 King St").includes("Tap"), true);
+  assert.equal(readableJobHeading("8 King St", "1. Tap\n2. Lock", "8 King St").includes("Lock"), true);
+  assert.equal(deskPanelWork("12 Tap St", "Tap", "12 Tap St"), "Tap");
   assert.equal(contactsPreviewText({ outcome: "no-phone", duplicate: "email", duplicateWhere: "both" }), "No mobile, email already saved");
   assert.equal(contactsPreviewText({ outcome: "duplicate", duplicate: "both", duplicateWhere: "google" }), "Duplicate, same phone and email in Google");
 });

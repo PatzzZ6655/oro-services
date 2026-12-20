@@ -413,7 +413,36 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
       {quotes.map((quote) => (
         <div key={quote.pageId} className="flex flex-col gap-2">
           <p className="text-xs font-medium text-slate-500">{quote.source === "flourish" ? `Flourish · ${quote.quoteId || "Quote"}` : (quote.quoteId || "Quote")}</p>
-          <p className="text-sm text-slate-900">{quote.status || "draft"}</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <p className="text-sm text-slate-900">{quote.status || "draft"}</p>
+            {decision && quote.source === "formal" ? (
+              <label className="flex flex-col gap-1 text-xs font-medium text-slate-500">
+                Accepted / Rejected
+                <select value={quoteDecisionMark(quote.status)} disabled={Boolean(busy)} onChange={(event) => {
+                  const value = event.target.value;
+                  if (value !== "approve" && value !== "reject") return;
+                  setConfirm(`dec:${quote.pageId}:${value}`);
+                }} className="min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900">
+                  <option value="">Not marked</option>
+                  <option value="approve">Accepted</option>
+                  <option value="reject">Rejected</option>
+                </select>
+                <ActionHint id="quoteAccept" />
+                {confirm === `dec:${quote.pageId}:approve` || confirm === `dec:${quote.pageId}:reject` ? (
+                  <div className="flex flex-col gap-1">
+                    <p>{deskConfirmAsk("Accepted / Rejected")}</p>
+                    <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
+                    <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => {
+                      const value = confirm.endsWith("reject") ? "reject" : "approve";
+                      run(`dec:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => result.message));
+                    }}>{busy === `dec:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
+                    <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                  </div>
+                ) : null}
+                {line[`dec:${quote.pageId}`] ? <p>{line[`dec:${quote.pageId}`]}</p> : null}
+              </label>
+            ) : null}
+          </div>
           {row.quote && row.quote.number === quote.quoteId && row.quote.amountInc ? <p className="text-sm text-slate-900">{deskMoney(row.quote.amountInc)} inc GST · {deskMoney((Number(row.quote.amountInc) / 1.1).toFixed(2))} ex GST</p> : row.quote?.amountNote ? <p className="text-sm text-slate-900">{row.quote.amountNote}</p> : null}
           {quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
           {quote.pdfUrl ? <a href={quote.pdfUrl} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
@@ -506,33 +535,6 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
               <ActionHint id={row.test ? "aftercareMove" : "aftercareMoveReal"} />
               {confirm === `am:${quote.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "quoteMove", confirm: true, business: row.business, jobId: row.jobId, pageId: quote.pageId, quoteId: quote.quoteId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare PDF was not filed."))}>Confirm file aftercare</button> : null}
             </div>
-          ) : null}
-          {decision && quote.source === "formal" ? (
-            <label className="flex flex-col gap-1 text-xs font-medium text-slate-500">
-              Accepted / Rejected
-              <select value={quoteDecisionMark(quote.status)} disabled={Boolean(busy)} onChange={(event) => {
-                const value = event.target.value;
-                if (value !== "approve" && value !== "reject") return;
-                setConfirm(`dec:${quote.pageId}:${value}`);
-              }} className="min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900">
-                <option value="">Not marked</option>
-                <option value="approve">Accepted</option>
-                <option value="reject">Rejected</option>
-              </select>
-              <ActionHint id="quoteAccept" />
-              {confirm === `dec:${quote.pageId}:approve` || confirm === `dec:${quote.pageId}:reject` ? (
-                <div className="flex flex-col gap-1">
-                  <p>{deskConfirmAsk("Accepted / Rejected")}</p>
-                  <p className="text-xs text-slate-500">{actionHint("deskConfirm")}</p>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" disabled={Boolean(busy)} onClick={() => {
-                    const value = confirm.endsWith("reject") ? "reject" : "approve";
-                    run(`dec:${quote.pageId}`, () => postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business: row.business, jobId: row.jobId, pageId: quote.pageId, title: row.title, address: row.address }).then((result) => result.message));
-                  }}>{busy === `dec:${quote.pageId}` ? deskBusyLabel : deskConfirmYes}</button>
-                  <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
-                </div>
-              ) : null}
-              {line[`dec:${quote.pageId}`] ? <p>{line[`dec:${quote.pageId}`]}</p> : null}
-            </label>
           ) : null}
           {quote.quoteId && showsQuotePdfCheck(row.title, row.address) ? (
             quote.status === "accepted" ? (

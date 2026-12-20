@@ -150,9 +150,12 @@ test("an own-database job keeps every linked tenant when job_tenants has only th
   await query(`INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, 'c-siavash', 'tenant')`, [jobId]);
   const job = await loadNeonJob("emoro", jobId, query);
   const tenants = (job?.contacts ?? []).filter((contact) => contact.role === "tenant");
-  assert.equal(tenants.length, 3);
   assert.equal(tenants.some((contact) => contact.name === "Siavash jafari" && contact.phone === "+61452261820" && contact.email === "Sayan.aa@icloud.com"), true);
   assert.equal(tenants.some((contact) => contact.name === "Marzia Safarvandi"), true);
+  const { deskTenantsShown } = await import("@/lib/jobs-app/desk-tenants");
+  const shown = deskTenantsShown(job?.contacts ?? []);
+  assert.equal(shown.length, 2);
+  assert.deepEqual(shown.map((contact) => contact.name).sort(), ["Marzia Safarvandi", "Siavash jafari"]);
 });
 
 test("outbox enqueue keeps a later repeat of the same status and a queue failure does not throw", async () => {

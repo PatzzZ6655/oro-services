@@ -186,6 +186,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(phone.includes("StatusCatchUp"), false);
   assert.equal(desk.indexOf("Key pickup date") < desk.indexOf("More actions"), true);
   assert.equal(desk.indexOf("Accepted / Rejected") < desk.indexOf(">Tax Invoice</h3>"), true);
+  assert.equal(desk.indexOf("{quote.status || \"draft\"}") < desk.indexOf("Accepted / Rejected"), true);
+  assert.equal(desk.indexOf("Accepted / Rejected") < desk.indexOf("Edit doc"), true);
+  assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts/);
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
   const jobsLayout = readFileSync(new URL("../src/app/jobs/layout.tsx", import.meta.url), "utf8");
   assert.match(jobsLayout, /jobs-ui/);
@@ -254,6 +257,7 @@ test("the desktop list uses work, steps, and English status chips", () => {
   const peoplePanel = readFileSync(new URL("../src/components/jobs/desk-people-contacts.tsx", import.meta.url), "utf8");
   assert.match(peoplePanel, /contact.role === "tenant"/);
   assert.match(peoplePanel, /sameDeskTenant/);
+  assert.match(readFileSync(new URL("../src/lib/jobs-app/desk-tenants.ts", import.meta.url), "utf8"), /export function deskTenantsShown/);
   assert.match(peoplePanel, /TenantMuteControls/);
   assert.match(peoplePanel, /tenants.length > 1 \? `Tenant \$\{index \+ 1\}` : "Tenant"/);
   const people = readFileSync(new URL("../src/components/jobs/desk-people-contacts.tsx", import.meta.url), "utf8");
