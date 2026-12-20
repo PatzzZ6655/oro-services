@@ -119,7 +119,7 @@ export function DeskBoard({
         <div className="fixed inset-0 z-40">
           <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
-            <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} />
+            <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
               <DeskSummary row={open} today={today} customerTitles={customerTitles} />
               <section className="flex flex-col gap-3">
@@ -181,12 +181,14 @@ function DeskPanelHead({
   titleId,
   closeRef,
   onClose,
+  showMaps,
 }: {
   row: DeskRow;
   today: string;
   titleId: string;
   closeRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
+  showMaps?: boolean;
 }) {
   const overdue = deskOverdue(row, today);
   return (
@@ -200,8 +202,12 @@ function DeskPanelHead({
             <StatusBlock status={row.status} main={row.main} />
           </div>
           <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{readableJobHeading(row.address, row.description ?? "", row.title)}</h2>
-          <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title.replace(/_/g, " ")}</p>
-          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex text-sm font-semibold underline">Open in Maps</a>
+          {showMaps === false ? null : (
+            <>
+              <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title.replace(/_/g, " ")}</p>
+              <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex text-sm font-semibold underline">Open in Maps</a>
+            </>
+          )}
         </div>
         <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
           <X aria-hidden="true" className="h-5 w-5" />

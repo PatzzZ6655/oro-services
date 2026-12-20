@@ -30,6 +30,7 @@ import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { stageLine } from "@/lib/job-status/stage";
 import type { JobFamily } from "@/lib/platform/jobs/job-link";
@@ -155,7 +156,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     setNativeKey(data.nativeKeyEmail === true);
     setNativeNeighbour(data.nativeNeighbourEmail === true);
     setPickup(data.job.keyPickupDate.slice(0, 10));
-    setNeighbourSummary(data.job.description);
+    setNeighbourSummary(withoutScreenshotNote(data.job.description));
     setNeighbourDate(data.job.scheduled.slice(0, 10));
     const neighbour = data.job.contacts.find((contact) => contact.role === "neighbour" && contact.email);
     setNeighbourId(neighbour?.pageId ?? "");
@@ -401,7 +402,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       ) : null}
       <QuoteEntry
         prominent={quotingStatus(job.status)}
-        href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}
+        href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(withoutScreenshotNote(job.description))}`}
         busy={Boolean(busy)}
       />
       <section className="flex flex-col gap-2 rounded-2xl border border-black p-4">

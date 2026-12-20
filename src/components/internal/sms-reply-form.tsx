@@ -6,6 +6,7 @@ import { isSmsTestJob, smsJobSearchAfter } from "@/lib/sms-job-statuses";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { smsBackDepartLabel, smsSkipLeaveLabel } from "@/lib/job-action-hints";
 import { departStepLine, leaveStageMessages, pickLinkedSmsJob, smsJobDepartPrompt, smsJobInProgress, statusSmsDefault, type DayStep } from "@/lib/jobs-app/sms-reply-link";
@@ -490,7 +491,7 @@ export function SmsReplyForm({
     setContacts([]);
     setSelectedPhones([]);
     selectedRef.current = [];
-    introRef.current = { description: job.description ?? "", area: "", time: "", visits: "" };
+    introRef.current = { description: withoutScreenshotNote(job.description ?? ""), area: "", time: "", visits: "" };
     setBrand(job.business);
     setJobStatus(job.status);
     setMobile("");

@@ -17,6 +17,8 @@ test("a work list drops numbering, uses a bullet only when there are several, an
   );
   assert.equal(formatWorkList("• Already marked\n- Second"), "• Already marked\n• Second");
   assert.equal(formatWorkList("Notes: staff only\n1. Real work"), "Real work");
+  assert.equal(formatWorkList("quote for failed items Created by ORO Jobs from a screenshot - please verify"), "quote for failed items");
+  assert.equal(formatWorkList("quote for failed items\nCreated by ORO Jobs from a screenshot - please verify"), "quote for failed items");
 });
 
 test("the 9 Para St first booking and intro use one unmarked line and a blank line before the next sentence", () => {

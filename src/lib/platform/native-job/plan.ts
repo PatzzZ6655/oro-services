@@ -7,6 +7,7 @@ import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { cleanVoucherCode, type VoucherStatus } from "@/lib/jobs-app/voucher";
 import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 /** Off unless the env is exactly 1. Real jobs stay on Make even when this is on. */
 export function nativeNewJobEnabled(env: object = process.env): boolean {
@@ -83,7 +84,7 @@ export function jobDescriptionText(input: {
   voucherCode: string;
   voucherStatus: VoucherStatus;
 }): string {
-  const desc = oneLine(input.description, 1500);
+  const desc = oneLine(withoutScreenshotNote(input.description), 1500);
   const notes = input.notes.replace(/\r\n/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, 1800);
   const lines = [desc];
   if (input.voucherCode && input.voucherStatus !== "none" && input.voucherStatus !== "redeemed") {

@@ -4,6 +4,7 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import type { Business } from "@/lib/jobs-app/types";
 import { melbourneIntroStamp } from "@/lib/platform/intro/plan";
 import { jobIsTest, keptThreadId, planKeyPickupLetter, planNeighbourLetter } from "@/lib/platform/job-mail/letters";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 type Mail = typeof sendIntroFromCompany;
 
@@ -92,7 +93,7 @@ export async function runNativeNeighbourEmail(input: {
   const letter = planNeighbourLetter({
     business: input.business,
     address: job.address,
-    summary: input.summary?.trim() || job.description,
+    summary: input.summary?.trim() || withoutScreenshotNote(job.description),
     date: input.date || job.scheduled,
     impactLine: input.impactLine ?? "",
     toName: contact?.name ?? "",

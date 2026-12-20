@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, fenceRegenLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
@@ -446,7 +447,7 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
         <label className="flex flex-col gap-1">Amount ex GST<input value={quoteAmount} onChange={(event) => setQuoteAmount(event.target.value)} inputMode="decimal" className="min-h-11 rounded-xl border border-black px-3" /></label>
         <button type="button" className="w-fit underline disabled:text-neutral-400" disabled={quoteBusy || (!quoteText.trim() && !job?.description)} onClick={() => {
           setQuoteBusy(true);
-          void postJobs<{ sections: { serviceOverview?: string; workItems?: { title?: string; desc?: string }[] } }>("/jobs/api/quote", { mode: "quoteDraft", business: row.business, jobId: row.jobId, title: row.title, address: row.address, kind: "rough", pricing: "one", brief: [quoteText.trim(), job?.description ?? ""].filter(Boolean).join("\n\n") }).then((result) => {
+          void postJobs<{ sections: { serviceOverview?: string; workItems?: { title?: string; desc?: string }[] } }>("/jobs/api/quote", { mode: "quoteDraft", business: row.business, jobId: row.jobId, title: row.title, address: row.address, kind: "rough", pricing: "one", brief: [quoteText.trim(), withoutScreenshotNote(job?.description ?? "")].filter(Boolean).join("\n\n") }).then((result) => {
             const filled = quoteDescriptionFromDraft(result.sections);
             if (filled) setQuoteText(filled);
             setQuoteDraftHint(true);

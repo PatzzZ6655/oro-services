@@ -3,6 +3,7 @@ import { listSearchMatches } from "@/lib/jobs-app/list-search";
 import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
 
@@ -336,7 +337,7 @@ export function deskAmountInc(row: { quote: DeskDoc | null; invoices: readonly D
 /** Display title only. Stored Notion titles stay unchanged. */
 export function readableJobHeading(address: string, description: string, title: string): string {
   const place = address.trim() || title.replace(/_/g, " ").replace(/\s+/g, " ").trim();
-  const work = description.trim();
+  const work = withoutScreenshotNote(description);
   if (place && work && !place.toLowerCase().includes(work.toLowerCase())) return `${place} · ${work}`;
   return place || title.replace(/_/g, " ").replace(/\s+/g, " ").trim();
 }

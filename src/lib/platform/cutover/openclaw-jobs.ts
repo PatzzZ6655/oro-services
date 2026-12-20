@@ -5,6 +5,7 @@ import { platformSources } from "@/lib/platform/catalog";
 import { listAllNotionJobs } from "@/lib/sms-reply-jobs";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { jobNotionHref } from "@/lib/jobs-app/next-step";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 export type OpenClawContact = { id: string; name: string; phone: string; email: string; role: string };
 
@@ -115,8 +116,8 @@ function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, cust
     status: job.status,
     customer: customer?.name || job.customer || "",
     address: job.address,
-    work: job.description ?? "",
-    description: job.description ?? "",
+    work: withoutScreenshotNote(job.description ?? ""),
+    description: withoutScreenshotNote(job.description ?? ""),
     phone: first?.phone || job.tenantPhone || "",
     tenant: first?.name || job.tenant || "",
     contact_ids: ids,
@@ -256,8 +257,8 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         status: (row.status_raw || row.status || "").trim(),
         customer: row.customer_name ?? "",
         address: row.address ?? "",
-        work: row.description ?? "",
-        description: row.description ?? "",
+        work: withoutScreenshotNote(row.description ?? ""),
+        description: withoutScreenshotNote(row.description ?? ""),
         phone: first?.phone ?? "",
         tenant: first?.name ?? "",
         contact_ids: [...jobTenants, ...jobContacts].map((contact) => contact.id),
