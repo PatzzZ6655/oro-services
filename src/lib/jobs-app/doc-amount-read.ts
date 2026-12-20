@@ -1,5 +1,8 @@
 import { amountFromDocumentText, driveFileId, type DocumentAmount } from "@/lib/jobs-app/doc-amount";
-import { driveFullAccessToken } from "@/lib/platform/drive/token";
+import { driveFullClient } from "@/lib/platform/drive/consent";
+
+/** Read-only Drive access. This is enough to export older quote and invoice files. */
+export const driveReadonlyScope = "https://www.googleapis.com/auth/drive.readonly";
 
 type CacheEntry = { modified: string; amount: DocumentAmount; checkedAt: number };
 type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string };
@@ -22,9 +25,28 @@ function applyAmount(row: AmountRow, amount: DocumentAmount): void {
   if (amount.note) row.amountNote = amount.note;
 }
 
+async function refreshAccessToken(fetchImpl: typeof fetch, clientId: string, clientSecret: string, refreshToken: string): Promise<string> {
+  if (!clientId || !clientSecret || !refreshToken) return "";
+  const response = await fetchImpl("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: "refresh_token" }),
+    signal: AbortSignal.timeout(8_000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  const json = (await response.json()) as { access_token?: string };
+  return json.access_token?.trim() ?? "";
+}
+
 async function googleToken(fetchImpl: typeof fetch): Promise<string> {
-  const full = await driveFullAccessToken(fetchImpl).catch(() => null);
-  if (full) return full;
+  const readonlyClient = driveFullClient();
+  const readonly = await refreshAccessToken(
+    fetchImpl,
+    readonlyClient.clientId,
+    readonlyClient.clientSecret,
+    process.env.GOOGLE_DRIVE_READONLY_REFRESH_TOKEN?.trim() ?? "",
+  );
+  if (readonly) return readonly;
   const body = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID?.trim() ?? "",
     client_secret: process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "",
