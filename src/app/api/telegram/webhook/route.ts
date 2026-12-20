@@ -99,7 +99,7 @@ export async function POST(request: Request): Promise<Response> {
         },
         send,
       });
-      if (reason === "paused" || reason === "resumed") await stampHandledMessage({ update, expectedChatId: chatId, send });
+      if (reason === "resumed") await stampHandledMessage({ update, expectedChatId: chatId, send });
       return Response.json({ ok: reason !== "chat", reason });
     }
     if (family === "key") {
@@ -125,7 +125,7 @@ export async function POST(request: Request): Promise<Response> {
         },
         send,
       });
-      if (reason !== "chat" && reason !== "unknown" && reason !== "ignored") await stampHandledMessage({ update, expectedChatId: chatId, send });
+      if (reason === "collected") await stampHandledMessage({ update, expectedChatId: chatId, send });
       return Response.json({ ok: reason !== "chat", reason });
     }
     const reason = await applyChaseCallback({
@@ -157,7 +157,7 @@ export async function POST(request: Request): Promise<Response> {
         await query(`UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [chase.jobId]);
       },
     });
-    if (reason === "book" || reason === "next" || reason === "replied") await stampHandledMessage({ update, expectedChatId: chatId, send });
+    if (reason === "replied") await stampHandledMessage({ update, expectedChatId: chatId, send });
     return Response.json({ ok: reason !== "chat", reason });
   } catch {
     return Response.json({ ok: false }, { status: 503 });

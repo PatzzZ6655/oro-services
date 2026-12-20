@@ -345,12 +345,14 @@ test("a chase reminder stays inside the allow-list and never sends from the test
   assert.equal(readChaseCallback(keys[1]?.callback_data ?? "", secret)?.kind, "replied");
   assert.equal(readChaseCallback(keys[2]?.callback_data ?? "", secret)?.kind, "book");
   assert.match(chaseReminderText({ step: 1, address: "TEST 1 Test Street", tenantName: "Lumi", phone: testChasePhone }), /还没回/);
-  const opened: string[] = [];
+  const opened: { method: string; body: Record<string, unknown> }[] = [];
+  const reminder = "联系租客 · 第 1 次还没回\nTEST 1 Test Street\n租客：Lumi\n电话：0430016655";
   const book = await applyChaseCallback({
-    update: { callback_query: { id: "q1", data: chaseCallback("book", id, secret), message: { chat: { id: 99 } } } },
+    update: { callback_query: { id: "q1", data: chaseCallback("book", id, secret), message: { message_id: 11, text: reminder, chat: { id: 99 } } } },
     secret,
     expectedChatId: "99",
     origin: "https://www.orosvc.com",
+    now: Date.parse("2026-12-20T03:00:00.000Z"),
     lookup: async () => ({
       jobId: "job-1",
       step: 1,
@@ -364,12 +366,19 @@ test("a chase reminder stays inside the allow-list and never sends from the test
       subject: "Repair Request At TEST 1 Test Street – Emoro Building",
     }),
     send: async (method, body) => {
-      if (method === "sendMessage") opened.push(String(body.text));
+      opened.push({ method, body });
       return true;
     },
   });
   assert.equal(book, "book");
-  assert.match(opened[0] ?? "", /https:\/\/www\.orosvc\.com\/jobs\/schedule\?job=job-1&t=/);
+  assert.equal(opened.some((call) => call.method === "sendMessage"), false);
+  const bookEdit = opened.find((call) => call.method === "editMessageText")?.body;
+  assert.equal(String(bookEdit?.text).includes("https://"), false);
+  assert.equal(bookEdit?.disable_web_page_preview, true);
+  assert.match(String(bookEdit?.text), /✅ 已处理/);
+  const bookButton = (bookEdit?.reply_markup as { inline_keyboard: { text: string; url?: string }[][] }).inline_keyboard[0]?.[0];
+  assert.equal(bookButton?.text, "约好了");
+  assert.match(bookButton?.url ?? "", /https:\/\/www\.orosvc\.com\/jobs\/schedule\?job=job-1&t=/);
   const repliedUrls: string[] = [];
   let replied = false;
   const marked = await applyChaseCallback({

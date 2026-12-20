@@ -4,6 +4,7 @@ import { emergencyHelpDraft, tenantChaseEmail, tenantChaseSms } from "@/lib/job-
 import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
 import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
+import { editOriginalReminder, pageUrlKeyboard } from "@/lib/job-status/telegram-handled";
 
 /** How long a chase waits with no status change before the reminder. */
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
@@ -13,7 +14,7 @@ export const testChasePhone = "0430016655";
 
 export const alertSkippedLog = "Telegram alert skipped: bot token or chat id is not set.";
 
-/** A Telegram link stays valid for two hours. */
+/** A Telegram page link stays valid for two hours from the moment the button is tapped. */
 export const chasePageTtlMs = 2 * 60 * 60 * 1000;
 
 export type ChaseStep = 1 | 2 | 3;
@@ -375,7 +376,7 @@ export function insertChase(input: {
 type CallbackQuery = {
   id?: unknown;
   data?: unknown;
-  message?: { message_id?: unknown; text?: unknown; chat?: { id?: unknown } };
+  message?: { message_id?: unknown; text?: unknown; entities?: unknown; chat?: { id?: unknown } };
 };
 
 export async function applyChaseCallback(input: {
@@ -421,10 +422,12 @@ export async function applyChaseCallback(input: {
     : `${origin}/chase/next/${page}`;
   const label = parsed.kind === "book" ? "约好了" : "还没回";
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
-  await input.send("sendMessage", {
-    chat_id: input.expectedChatId,
-    text: url,
-    reply_markup: { inline_keyboard: [[{ text: label, url }]] },
+  await editOriginalReminder({
+    send: input.send,
+    chatId: input.expectedChatId,
+    message: query.message,
+    now: new Date(input.now ?? Date.now()),
+    replyMarkup: pageUrlKeyboard(label, url),
   });
   return parsed.kind;
 }
@@ -492,7 +495,7 @@ export async function runChaseNag(input: {
       continue;
     }
     const text = chaseReminderText({ step: row.step, address: row.address ?? "", tenantName: row.tenant_name ?? "", phone: row.phone ?? "" });
-    const delivered = await input.send("sendMessage", { chat_id: chatId, text, reply_markup: chaseKeyboard(row.id, secret) });
+    const delivered = await input.send("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, reply_markup: chaseKeyboard(row.id, secret) });
     if (!delivered) continue;
     await input.query(`UPDATE platform.tenant_chases SET reminded_at = now() WHERE id = $1`, [row.id]);
     sent += 1;

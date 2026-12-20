@@ -100,6 +100,7 @@ export async function sendOpportunityReminders(input: {
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
       text,
+      disable_web_page_preview: true,
       reply_markup: opportunityKeyboard(token, secret),
     });
     if (!delivered) continue;
