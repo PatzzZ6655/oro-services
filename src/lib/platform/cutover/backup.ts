@@ -1,7 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { notionBackupOn } from "@/lib/platform/cutover/flags";
-import { listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
+import { hasNewerBackup, listExhaustedBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
 
 const notionVersion = "2025-09-03";
 
@@ -153,12 +153,19 @@ export async function runNotionBackup(input: {
   fetchImpl?: typeof fetch;
   token?: string;
   limit?: number;
-}): Promise<{ ok: true; dryRun: boolean; wrote: boolean; planned: BackupPlan[]; done: number; skipped: number; failed: number }> {
+}): Promise<{ ok: true; dryRun: boolean; wrote: boolean; planned: BackupPlan[]; done: number; skipped: number; failed: number; exhausted: { id: string; notionId: string; attempts: number; lastError: string }[] }> {
   const env = input.env ?? process.env;
   const rows = await listPendingBackups(input.query, input.limit ?? 20);
+  const exhausted = (await listExhaustedBackups(input.query)).map((row) => ({
+    id: row.id,
+    notionId: row.notionId,
+    attempts: row.attempts,
+    lastError: row.lastError,
+  }));
+  if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
   const planned = rows.map((row) => planBackup(row, env));
   if (input.dryRun || !notionBackupOn(env)) {
-    return { ok: true, dryRun: true, wrote: false, planned, done: 0, skipped: planned.filter((item) => item.action === "skip").length, failed: 0 };
+    return { ok: true, dryRun: true, wrote: false, planned, done: 0, skipped: planned.filter((item) => item.action === "skip").length, failed: 0, exhausted };
   }
   const token = (input.token ?? process.env.NOTION_TOKEN ?? "").trim();
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -166,6 +173,11 @@ export async function runNotionBackup(input: {
   let skipped = 0;
   let failed = 0;
   for (const row of rows) {
+    if (row.status === "failed" && await hasNewerBackup(input.query, row)) {
+      await markBackup(input.query, row.id, "skipped", "superseded");
+      skipped += 1;
+      continue;
+    }
     const plan = planBackup(row, env);
     if (plan.action === "skip") {
       await markBackup(input.query, row.id, "skipped", plan.reason);
@@ -194,5 +206,5 @@ export async function runNotionBackup(input: {
     await markBackup(input.query, row.id, "done");
     done += 1;
   }
-  return { ok: true, dryRun: false, wrote: done > 0, planned, done, skipped, failed };
+  return { ok: true, dryRun: false, wrote: done > 0, planned, done, skipped, failed, exhausted };
 }

@@ -203,6 +203,7 @@ test("a successful backup patches Notion once and a skipped locked row is not pa
     status: "pending",
     attempts: 0,
     lastError: "",
+    createdAt: "2026-12-10T00:00:00.000Z",
   }, { PLATFORM_TEST_ONLY_JOBS: "0" }).action, "skip");
 });
 
@@ -302,4 +303,85 @@ test("a backup patch replaces a local relation id with the mapped Notion id", as
   assert.equal(result.done, 1);
   assert.match(bodies[0] ?? "", /notion-customer/);
   assert.equal((bodies[0] ?? "").includes("local-customer"), false);
+});
+
+test("a newer pending backup is not overwritten by an older failed retry", async () => {
+  const query = memoryQuery();
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1", PLATFORM_NOTION_BACKUP: "1" };
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-order",
+    payload: { properties: { Status: { select: { name: "Waiting" } } } },
+    subject,
+    query,
+    env,
+  });
+  const first = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async () => new Response("no", { status: 502 }),
+  });
+  assert.equal(first.failed, 1);
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-order",
+    payload: { properties: { Status: { select: { name: "In Progress" } } } },
+    subject,
+    query,
+    env,
+  });
+  const bodies: string[] = [];
+  const second = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(second.done, 1);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0] ?? "", /In Progress/);
+  assert.equal((bodies[0] ?? "").includes("Waiting"), false);
+  const leftover = await listPendingBackups(query);
+  assert.equal(leftover.length, 0);
+});
+
+test("a backup that has failed 8 times stays visible and is not retried", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, attempts, last_error)
+     VALUES ('job', 'emoro', 'job-stuck', 'stuck', '{"properties":{"Status":{"select":{"name":"Waiting"}}},"title":"TEST tap","phone":"0430016655"}'::jsonb, 'failed', 8, 'Notion patch failed (502).')`,
+  );
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 0);
+  const result = await runNotionBackup({
+    query,
+    dryRun: true,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  assert.equal(result.exhausted.length, 1);
+  assert.equal(result.exhausted[0]?.notionId, "job-stuck");
+  assert.equal(result.exhausted[0]?.attempts, 8);
+  const still = await query<{ status: string; attempts: number }>(
+    `SELECT status, attempts FROM platform.notion_backup_outbox WHERE notion_id = 'job-stuck'`,
+  );
+  assert.equal(still[0]?.status, "failed");
+  assert.equal(Number(still[0]?.attempts), 8);
+});
+
+test("the same backup comment is queued once", async () => {
+  const query = memoryQuery();
+  const payload = { comment: "Left a note", title: "TEST tap", phone: "0430016655" };
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1" };
+  await enqueueNotionBackup({ kind: "job", notionId: "job-note", payload, subject, query, env });
+  await enqueueNotionBackup({ kind: "job", notionId: "job-note", payload, subject, query, env });
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
 });

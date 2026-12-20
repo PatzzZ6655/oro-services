@@ -18,6 +18,7 @@ export type OutboxRow = {
   status: string;
   attempts: number;
   lastError: string;
+  createdAt: string;
 };
 
 export async function ensureBackupSchema(query: Query): Promise<void> {
@@ -129,7 +130,10 @@ export async function enqueueNotionBackup(input: {
     if (!(typeof payload.number === "string" && payload.number) && input.subject?.number) payload.number = input.subject.number;
     if (!(typeof payload.phone === "string" && payload.phone) && typeof input.subject?.phone === "string" && input.subject.phone) payload.phone = input.subject.phone;
     if (!(typeof payload.createdAt === "string" && payload.createdAt) && subject.createdAt) payload.createdAt = subject.createdAt;
-    const key = `${backupKey(input.kind, input.notionId, payload)}:${crypto.randomUUID()}`;
+    const comment = typeof payload.comment === "string" && payload.comment.trim();
+    const key = comment
+      ? backupKey(input.kind, input.notionId, payload)
+      : `${backupKey(input.kind, input.notionId, payload)}:${crypto.randomUUID()}`;
     await db(
       `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status)
        VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')
@@ -155,15 +159,31 @@ export async function listPendingBackups(query: Query, limit = 20): Promise<Outb
     status: string;
     attempts: number | string;
     last_error: string;
+    created_at: string | Date;
   }>(
-    `SELECT id::text AS id, kind, business, notion_id, idempotency_key, payload, status, attempts, last_error
+    `SELECT id::text AS id, kind, business, notion_id, idempotency_key, payload, status, attempts, last_error, created_at
      FROM platform.notion_backup_outbox
      WHERE status = 'pending' OR (status = 'failed' AND attempts < $2)
-     ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at
+     ORDER BY created_at
      LIMIT $1`,
     [limit, backupAttemptLimit],
   );
-  return rows.map((row) => ({
+  return rows.map(asOutboxRow);
+}
+
+function asOutboxRow(row: {
+  id: string;
+  kind: OutboxKind;
+  business: string;
+  notion_id: string;
+  idempotency_key: string;
+  payload: unknown;
+  status: string;
+  attempts: number | string;
+  last_error: string;
+  created_at: string | Date;
+}): OutboxRow {
+  return {
     id: row.id,
     kind: row.kind,
     business: row.business,
@@ -173,7 +193,42 @@ export async function listPendingBackups(query: Query, limit = 20): Promise<Outb
     status: row.status,
     attempts: Number(row.attempts) || 0,
     lastError: row.last_error ?? "",
-  }));
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? ""),
+  };
+}
+
+/** Failed rows that have stopped retrying. They stay failed so Notion drift remains visible. */
+export async function listExhaustedBackups(query: Query): Promise<OutboxRow[]> {
+  const rows = await query<{
+    id: string;
+    kind: OutboxKind;
+    business: string;
+    notion_id: string;
+    idempotency_key: string;
+    payload: unknown;
+    status: string;
+    attempts: number | string;
+    last_error: string;
+    created_at: string | Date;
+  }>(
+    `SELECT id::text AS id, kind, business, notion_id, idempotency_key, payload, status, attempts, last_error, created_at
+     FROM platform.notion_backup_outbox
+     WHERE status = 'failed' AND attempts >= $1
+     ORDER BY created_at`,
+    [backupAttemptLimit],
+  );
+  return rows.map(asOutboxRow);
+}
+
+/** True when a later backup exists for the same Notion record. */
+export async function hasNewerBackup(query: Query, row: OutboxRow): Promise<boolean> {
+  const rows = await query<{ id: string }>(
+    `SELECT id::text AS id FROM platform.notion_backup_outbox
+     WHERE notion_id = $1 AND id <> $2::uuid AND created_at > $3::timestamptz
+     LIMIT 1`,
+    [row.notionId, row.id, row.createdAt],
+  );
+  return rows.length > 0;
 }
 
 export async function markBackup(query: Query, id: string, status: "done" | "skipped" | "failed", error = ""): Promise<void> {
