@@ -208,10 +208,10 @@ export function CalendarScreen() {
   useEffect(() => {
     const update = () => {
       if (document.visibilityState === "hidden") return;
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") void applyCalendarBadge();
+      if (calendarBadgeSupported()) void applyCalendarBadge();
     };
     update();
-    setBadgeOffer(calendarBadgeSupported() && (typeof Notification === "undefined" || Notification.permission !== "granted"));
+    setBadgeOffer(calendarBadgeSupported());
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
@@ -576,7 +576,7 @@ export function CalendarScreen() {
       )}
       {badgeOffer ? (
         <div className="flex flex-col">
-          <button type="button" className="min-h-11 w-fit text-sm font-semibold underline" onClick={() => { void Notification.requestPermission().then((permission) => { if (permission === "granted") void applyCalendarBadge(); }); }}>{calendarBadgeLabel}</button>
+          <button type="button" className="min-h-11 w-fit text-sm font-semibold underline" onClick={() => { void (async () => { if (typeof Notification !== "undefined" && typeof Notification.requestPermission === "function" && Notification.permission !== "granted") { try { await Notification.requestPermission(); } catch { /* The badge can still be set when the prompt is unavailable. */ } } await applyCalendarBadge(); })(); }}>{calendarBadgeLabel}</button>
           <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarBadge")}</p>
         </div>
       ) : null}
@@ -680,7 +680,7 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
     node.scrollTop = Math.max(0, (melbourneMinutes(Date.now()) / 60) * zoom - 80);
   }, [days, today, zoom]);
   return (
-    <div ref={scroller} className="max-h-[70vh] overflow-auto overscroll-y-contain rounded-2xl border border-slate-200 bg-white">
+    <div ref={scroller} className="max-h-[52vh] overflow-auto overscroll-y-auto rounded-2xl border border-slate-200 bg-white min-[1100px]:max-h-[70vh]">
       <div className="sticky top-0 z-10 grid border-b border-slate-200 bg-white" style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(5.5rem, 1fr))` }}>
         <div />
         {days.map((day) => (

@@ -54,9 +54,15 @@ test("a reminder has no guests, does not notify, and a holiday is only a day lab
   const gridAt = screen.indexOf("ref={grid}");
   const badgeAt = screen.indexOf("{badgeOffer ?");
   assert.ok(trayAt >= 0 && gridAt > trayAt && badgeAt > gridAt);
+  assert.match(screen, /setBadgeOffer\(calendarBadgeSupported\(\)\)/);
+  assert.match(screen, /if \(calendarBadgeSupported\(\)\) void applyCalendarBadge\(\)/);
+  assert.equal(screen.includes('Notification.permission === "granted"'), false);
+  assert.match(screen, /await applyCalendarBadge\(\)/);
   assert.match(screen, /aria-label="Refresh"/);
   assert.match(screen, /overscrollBehaviorY = "none"/);
-  assert.match(screen, /overscroll-y-contain/);
+  assert.match(screen, /overscroll-y-auto/);
+  assert.match(screen, /max-h-\[52vh\]/);
+  assert.match(screen, /min-\[1100px\]:max-h-\[70vh\]/);
   assert.equal(readFileSync(new URL("../src/app/jobs/layout.tsx", import.meta.url), "utf8").includes("overscroll"), false);
   assert.match(page, /\/jobs\/calendar\/manifest\.webmanifest/);
   assert.match(manifest, /"start_url": "\/jobs\/calendar"/);
