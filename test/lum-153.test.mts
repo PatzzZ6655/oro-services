@@ -18,7 +18,8 @@ test("desktop list keeps the phone invoice draft separate and Fence can replace 
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   assert.equal(desk.includes("invoiceDeskDraftKey"), true);
   assert.equal(desk.includes("hideEmail"), true);
-  assert.equal(desk.includes("force: true"), true);
+  assert.equal(desk.includes("Fence Approved / Rejected"), true);
+  assert.equal(desk.includes("force: true"), false);
   const leave = readFileSync(new URL("../src/components/jobs/leave-screen.tsx", import.meta.url), "utf8");
   assert.equal(leave.includes("liveInvoice={invoiceLive && result.testLeave !== true}"), true);
   const variation = readFileSync(new URL("../src/lib/platform/drive/quote-variation.ts", import.meta.url), "utf8");

@@ -12,7 +12,7 @@ import { muteJobKey } from "@/lib/platform/contacts/mute";
 import { deskInvoiceFromPage, deskQuoteFromPage, joinDeskRows, type DeskDoc } from "@/lib/jobs-app/desk-list";
 import { loadCustomerEmailTitles } from "@/lib/jobs-app/clients";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
-import { applyStoredDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
+import { applyLatestDocumentAmounts, applyStoredDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
 
 export const maxDuration = 60;
 
@@ -120,7 +120,13 @@ export async function POST(request: Request) {
       const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "quote").catch(() => []) : [];
       const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
       const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
-      return neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
+      const owned = neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
+      const readable = owned.map((row) => {
+        if (row.docId && row.pdfUrl) return { ...row, amountInc: row.amountInc ?? "" };
+        const notion = rows.find((item) => item.jobId.replace(/-/g, "") === row.jobId.replace(/-/g, "") && item.number.trim().toLowerCase() === row.number.trim().toLowerCase());
+        return { ...row, amountInc: row.amountInc ?? "", docId: row.docId || notion?.docId || "", pdfUrl: row.pdfUrl || notion?.pdfUrl || "" };
+      });
+      return applyLatestDocumentAmounts(readable);
     }),
     recentDocs(business, "invoice").then(async (rows) => {
       const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "invoice").catch(() => []) : [];

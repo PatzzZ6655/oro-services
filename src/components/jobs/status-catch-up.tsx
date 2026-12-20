@@ -35,8 +35,8 @@ export function StatusCatchUp({
 }) {
   const desk = tone === "desk";
   const labelClass = desk ? "text-xs font-medium text-slate-500" : "text-base";
-  const fieldClass = desk ? "min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" : "min-h-11 rounded-xl border border-black px-3";
-  const actionClass = desk ? "w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" : "";
+  const fieldClass = desk ? "min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900" : "min-h-11 rounded-xl border border-black px-3";
+  const actionClass = desk ? "inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:text-slate-400" : "";
   const lists = statusPickerLists(business);
   const [sub, setSub] = useState("");
   const [target, setTarget] = useState(preset ?? "");
@@ -123,17 +123,17 @@ export function StatusCatchUp({
       {preset ? (
         desk ? <button type="button" className={actionClass} disabled={busy} onClick={() => void review(preset)}>Confirm {statusDisplayLabel(preset)}</button> : <JobsButton type="button" disabled={busy} onClick={() => void review(preset)}>Confirm {statusDisplayLabel(preset)}</JobsButton>
       ) : (
-        <div className="grid gap-3 min-[700px]:grid-cols-2">
+        <div className={desk ? "grid gap-2 min-[700px]:grid-cols-2" : "grid gap-3 min-[700px]:grid-cols-2"}>
           <label className={`flex flex-col gap-1 ${labelClass}`}>
-            Status
-            <select value={lists.common.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setSteps(null); setError(""); }} className={fieldClass}>
+            {desk ? null : "Status"}
+            <select aria-label="Status" value={lists.common.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setSteps(null); setError(""); }} className={fieldClass}>
               <option value="">Choose</option>
               {lists.common.map((label) => <option key={label} value={label}>{statusDisplayLabel(label)}</option>)}
             </select>
           </label>
           <label className={`flex flex-col gap-1 ${labelClass}`}>
-            More
-            <select value={lists.more.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setSteps(null); setError(""); }} className={fieldClass}>
+            {desk ? null : "More"}
+            <select aria-label="More" value={lists.more.includes(sub) ? sub : ""} onChange={(event) => { setSub(event.target.value); setSteps(null); setError(""); }} className={fieldClass}>
               <option value="">More</option>
               {lists.more.map((label) => <option key={label} value={label}>{statusDisplayLabel(label)}</option>)}
             </select>

@@ -131,6 +131,33 @@ test("an own-database job loads a neighbour and a temporary contact with their r
   assert.equal(job?.contacts.find((contact) => contact.pageId === "o1")?.name, "Friend with keys");
 });
 
+test("an own-database job keeps every linked tenant when job_tenants has only the first", async () => {
+  const query = memoryQuery();
+  await query(`ALTER TABLE platform.contacts ADD COLUMN IF NOT EXISTS business text`);
+  await query(`ALTER TABLE platform.contacts ADD COLUMN IF NOT EXISTS phone text`);
+  await query(`ALTER TABLE platform.contacts ADD COLUMN IF NOT EXISTS role text`);
+  await query(`CREATE TABLE IF NOT EXISTS platform.job_contacts (job_id text, contact_id text, role text)`);
+  const jobId = "43291037f9ca812aa160c198413b3d74";
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, status, status_raw, description, contact_party)
+     VALUES ($1, 'emoro', 'TEST Calvin', 'Unit 2/17 Calvin Cr, Doncaster East', 'Quoting', 'Quoting', 'quote for failed items', 'tenant')`,
+    [jobId],
+  );
+  await query(`INSERT INTO platform.job_tenants (id, job_id, name, phone, email) VALUES ('t-marzia', $1, 'Marzia Safarvandi', '+61451091376', 'Marziasafarvandi621@gmail.com')`, [jobId]);
+  await query(`INSERT INTO platform.contacts (notion_id, business, name, phone, email, role) VALUES ('c-marzia', 'emoro', 'Marzia Safarvandi', '+61451091376', 'Marziasafarvandi621@gmail.com', 'tenant')`);
+  await query(`INSERT INTO platform.contacts (notion_id, business, name, phone, email, role) VALUES ('c-siavash', 'emoro', 'Siavash jafari', '+61452261820', 'Sayan.aa@icloud.com', 'tenant')`);
+  await query(`INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, 'c-marzia', 'tenant')`, [jobId]);
+  await query(`INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, 'c-siavash', 'tenant')`, [jobId]);
+  const job = await loadNeonJob("emoro", jobId, query);
+  const tenants = (job?.contacts ?? []).filter((contact) => contact.role === "tenant");
+  assert.equal(tenants.some((contact) => contact.name === "Siavash jafari" && contact.phone === "+61452261820" && contact.email === "Sayan.aa@icloud.com"), true);
+  assert.equal(tenants.some((contact) => contact.name === "Marzia Safarvandi"), true);
+  const { deskTenantsShown } = await import("@/lib/jobs-app/desk-tenants");
+  const shown = deskTenantsShown(job?.contacts ?? []);
+  assert.equal(shown.length, 2);
+  assert.deepEqual(shown.map((contact) => contact.name).sort(), ["Marzia Safarvandi", "Siavash jafari"]);
+});
+
 test("outbox enqueue keeps a later repeat of the same status and a queue failure does not throw", async () => {
   const query = memoryQuery();
   await ensureBackupSchema(query);

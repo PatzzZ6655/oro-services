@@ -68,6 +68,9 @@ export function amountFromDocumentText(text: string): DocumentAmount {
     || lineAmount(lines, /subtotal \(excl|estimated total \(excl/i).amount;
   if (chosen?.amount) return { amountInc: chosen.amount, amountEx, note: "", source: chosen.source };
   if (optionAmounts[0]) return { amountInc: optionAmounts[0], amountEx, note: "", source: "Estimated Total" };
+  const incGstLines = lines.filter((line) => /inc\.?\s*gst/i.test(line));
+  const incGstAmounts = [...new Set(incGstLines.flatMap((line) => figures(line)))];
+  if (incGstAmounts.length === 1) return { amountInc: incGstAmounts[0]!, amountEx, note: "", source: incGstLines.find((line) => figures(line).includes(incGstAmounts[0]!)) ?? "Inc GST line" };
   if (amountEx) return { amountInc: "", amountEx, note: "", source: "ex GST line" };
   return empty;
 }

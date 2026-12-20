@@ -48,6 +48,9 @@ import { claimFlourishQuoteNumber, flourishNotionCreate, listFlourishQuotes, sav
 import { aftercareRunOpen, realVariationFileEnabled, variationFileOpen } from "@/lib/platform/drive/aftercare-actions";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { flourishFolderId } from "@/lib/platform/drive/flourish-quote";
+import { fillFlourishPdf, fillQuoteSideDocs, docLink } from "@/lib/jobs-app/quote-side-docs";
+import { aftercareQuoteRecentFolder } from "@/lib/platform/drive/aftercare-actions";
 import { copyQuoteWord, nativeQuoteWordAllowed, quoteWordBlocked, quoteWordFileName, quoteWordReplacements, writeQuoteWordTokens } from "@/lib/platform/drive/quote-word";
 import { smsJobContacts } from "@/lib/sms-reply-jobs";
 import { testOnlyJobs } from "@/lib/platform/test-job";
@@ -65,7 +68,7 @@ import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 export const maxDuration = 120;
 
 function variationAction(value: unknown): VariationAction | "" {
-  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "next") return value;
+  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "reject1" || value === "reject2" || value === "moveFence" || value === "rejectFence" || value === "next") return value;
   return "";
 }
 
@@ -245,7 +248,7 @@ export async function POST(request: Request) {
     const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
     if (!action || !pageId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a variation.", changed: false, sent: false }, 400);
     const variationTest = isDepartStyleTestJob({ title, address, phones });
-    if (action === "export1" || action === "export2" || action === "move1" || action === "move2") {
+    if (action === "export1" || action === "export2" || action === "move1" || action === "move2" || action === "reject1" || action === "reject2" || action === "moveFence" || action === "rejectFence") {
       if (!variationFileOpen(process.env, variationTest)) {
         return jobsJson({ ok: false, message: "Export or move of an existing variation is off for this job. Nothing was changed.", changed: false, sent: false }, 403);
       }
@@ -489,24 +492,77 @@ export async function POST(request: Request) {
       const links = opened ? await listQuoteShadowLinks(opened.query, jobId).catch(() => []) : [];
       const flourishQuotes = opened ? await listFlourishQuotes(opened.query, jobId) : [];
       const linkFor = (quoteId: string) => links.find((link) => link.number === quoteId.trim());
+      const driveToken = await driveFullAccessToken(fetch).catch(() => null);
+      const flourishListed = await Promise.all(flourishQuotes.map(async (quote) => ({
+        pageId: quote.id,
+        quoteId: quote.quoteNumber,
+        docId: quote.docId,
+        docUrl: quote.docUrl || docLink(quote.docId),
+        pdfUrl: driveToken ? await fillFlourishPdf(driveToken, quote.quoteNumber, "", fetch) : "",
+        status: quote.status || "Quote Created",
+        source: "flourish",
+        description: "",
+        amountEx: "",
+        amountInc: "",
+        emailText: "",
+        notionUrl: "",
+      })));
+      const formalListed = await Promise.all(pages.map(async (page) => {
+            const link = linkFor(page.quoteId);
+            const side = driveToken ? await fillQuoteSideDocs({
+              business,
+              quoteId: page.quoteId,
+              address,
+              issueDate: page.issueDate,
+              docId: page.docId,
+              doc1: page.doc1 ?? "",
+              doc2: page.doc2 ?? "",
+              pdf1Url: page.pdf1Url ?? "",
+              pdf2Url: page.pdf2Url ?? "",
+              aftercareDocId: page.aftercareDocId ?? "",
+              aftercarePdfUrl: page.aftercarePdfUrl ?? "",
+              fenceDocId: page.fenceDocId ?? "",
+              fencePdfUrl: page.fencePdfUrl ?? "",
+              token: driveToken,
+              fetchImpl: fetch,
+            }) : null;
+            const docId = side?.docId ?? page.docId;
+            return {
+              pageId: page.pageId,
+              quoteId: page.quoteId,
+              docId,
+              docUrl: docId ? `https://docs.google.com/document/d/${docId}` : "",
+              doc1: side?.doc1 ?? page.doc1 ?? "",
+              doc2: side?.doc2 ?? page.doc2 ?? "",
+              doc1Url: docLink(side?.doc1 ?? page.doc1 ?? ""),
+              doc2Url: docLink(side?.doc2 ?? page.doc2 ?? ""),
+              pdf1Url: side?.pdf1Url ?? page.pdf1Url ?? "",
+              pdf2Url: side?.pdf2Url ?? page.pdf2Url ?? "",
+              moved1: page.moved1 === true,
+              moved2: page.moved2 === true,
+              aftercareDocId: side?.aftercareDocId ?? page.aftercareDocId ?? "",
+              aftercareDocUrl: docLink(side?.aftercareDocId ?? page.aftercareDocId ?? ""),
+              aftercarePdfUrl: side?.aftercarePdfUrl ?? page.aftercarePdfUrl ?? "",
+              fenceDocId: side?.fenceDocId ?? page.fenceDocId ?? "",
+              fenceDocUrl: docLink(side?.fenceDocId ?? page.fenceDocId ?? ""),
+              fencePdfUrl: side?.fencePdfUrl ?? page.fencePdfUrl ?? "",
+              fenceFiled: side?.fenceFiled ?? "",
+              pdfUrl: link?.pdfUrl || page.pdfUrl || "",
+              status: link?.status || page.status || "Draft",
+              decisionStatus: page.status || "",
+              source: "formal",
+              description: "",
+              amountEx: "",
+              amountInc: "",
+              emailText: "",
+              notionUrl: notionPageUrl(page.pageId),
+            };
+          }));
       return jobsJson({
         ok: true,
         mode: "quoteList",
         quotes: [
-          ...flourishQuotes.map((quote) => ({
-            pageId: quote.id,
-            quoteId: quote.quoteNumber,
-            docId: quote.docId,
-            docUrl: quote.docUrl,
-            pdfUrl: "",
-            status: quote.status || "Quote Created",
-            source: "flourish",
-            description: "",
-            amountEx: "",
-            amountInc: "",
-            emailText: "",
-            notionUrl: "",
-          })),
+          ...flourishListed,
           ...simple.map((quote) => ({
             pageId: quote.id,
             quoteId: quote.number,
@@ -521,27 +577,7 @@ export async function POST(request: Request) {
             emailText: quote.emailText,
             notionUrl: "",
           })),
-          ...pages.map((page) => {
-            const link = linkFor(page.quoteId);
-            return {
-              pageId: page.pageId,
-              quoteId: page.quoteId,
-              docId: page.docId,
-              docUrl: page.docId ? `https://docs.google.com/document/d/${page.docId}` : "",
-              doc1: page.doc1 ?? "",
-              doc2: page.doc2 ?? "",
-              doc1Url: page.doc1 ? `https://docs.google.com/document/d/${page.doc1}` : "",
-              doc2Url: page.doc2 ? `https://docs.google.com/document/d/${page.doc2}` : "",
-              pdfUrl: link?.pdfUrl ?? "",
-              status: link?.status || page.status || "Draft",
-              source: "formal",
-              description: "",
-              amountEx: "",
-              amountInc: "",
-              emailText: "",
-              notionUrl: notionPageUrl(page.pageId),
-            };
-          }),
+          ...formalListed,
         ],
         sent: false,
         driveConnected: await driveIsConnected().catch(() => false),
@@ -1010,6 +1046,31 @@ export async function POST(request: Request) {
       const message = error instanceof Error ? error.message : "The quote could not be created.";
       if (pageId) return kept(message, { pageId, quoteId, docId });
       return jobsJson({ ok: false, error: "upstream", message }, 502);
+    }
+  }
+
+  if (input.mode === "quoteDocRefresh") {
+    if (input.confirm !== true) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Confirm the update. The PDF was not changed." }, 400);
+    const kind = input.kind === "variation1" || input.kind === "variation2" || input.kind === "fence" || input.kind === "aftercare" || input.kind === "flourish" ? input.kind : "";
+    const docId = typeof input.docId === "string" ? input.docId.trim() : "";
+    const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
+    if (!kind || !docId || !pageId) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Open that document first. The PDF was not changed." }, 400);
+    try {
+      const full = await driveFullAccessToken(fetch);
+      if (!full) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Drive is not connected. The PDF was not changed." }, 503);
+      const named = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}?fields=name&supportsAllDrives=true`, {
+        headers: { authorization: `Bearer ${full}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const file = named.ok ? await named.json() as { name?: unknown } : null;
+      const titleName = typeof file?.name === "string" ? file.name : "";
+      if (!titleName) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "That document could not be read. The PDF was not changed." }, 502);
+      const folderId = kind === "flourish" ? flourishFolderId : kind === "aftercare" ? aftercareQuoteRecentFolder : undefined;
+      const replaced = await replaceQuotePdf({ token: full, docId, title: kind === "flourish" ? `${(typeof input.number === "string" ? input.number : titleName).trim()}.pdf` : titleName, business, folderId, fetchImpl: fetch });
+      return jobsJson({ ok: true, mode: "quoteDocRefresh", sent: false, pdfUrl: replaced.webViewLink, message: `PDF saved for this document. Nothing was sent.` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The PDF was not changed.";
+      return jobsJson({ ok: false, mode: "quoteDocRefresh", message }, 502);
     }
   }
 

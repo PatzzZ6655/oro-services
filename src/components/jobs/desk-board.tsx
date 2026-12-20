@@ -10,6 +10,7 @@ import { formatWorkList } from "@/lib/jobs-app/tenant-text";
 import { deskStepItems, jobStepLinks, type DeskStepItem } from "@/lib/jobs-app/next-step";
 import {
   deskAmountInc,
+  deskPanelWork,
   readableJobHeading,
   deskContactPending,
   deskKeyPickup,
@@ -24,16 +25,14 @@ import {
   type DeskRow,
 } from "@/lib/jobs-app/desk-list";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
-import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
-import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 
-const addressWidth = 248;
-const workWidth = 220;
-const stepsWidth = 196;
+const addressWidth = 200;
+const workWidth = 168;
+const stepsWidth = 148;
 
 function deskFacts(row: DeskRow) {
   return {
@@ -97,18 +96,18 @@ export function DeskBoard({
     <>
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         <div className="h-full overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-max border-separate border-spacing-0 text-left">
+          <table className="w-full border-separate border-spacing-0 text-left">
             <caption className="sr-only">Jobs. Address stays visible. Open a row for quotes, invoices, and the rest of the job.</caption>
             <thead>
               <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th style={{ width: addressWidth, minWidth: addressWidth, maxWidth: addressWidth }} className="sticky left-0 top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)]">Address</th>
                 <th style={{ width: workWidth, minWidth: workWidth, maxWidth: workWidth }} className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2 normal-case tracking-normal">{deskWorkLabel}</th>
-                <th className="sticky top-0 z-20 min-w-44 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
-                <th className="sticky top-0 z-20 min-w-28 border-b border-slate-200 bg-slate-50 px-3 py-2">Scheduled</th>
+                <th className="sticky top-0 z-20 min-w-32 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
+                <th className="sticky top-0 z-20 min-w-24 border-b border-slate-200 bg-slate-50 px-3 py-2">Scheduled</th>
                 <th style={{ width: stepsWidth, minWidth: stepsWidth }} className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">Steps</th>
-                <th className="sticky top-0 z-20 min-w-24 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
-                <th className="sticky top-0 z-20 min-w-40 border-b border-slate-200 bg-slate-50 px-3 py-2">Flags</th>
-                <th className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">More</th>
+                <th className="sticky top-0 z-20 min-w-20 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
+                <th className="sticky top-0 z-20 min-w-28 border-b border-slate-200 bg-slate-50 px-3 py-2">Flags</th>
+                <th className="sticky right-0 top-0 z-30 min-w-20 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[-4px_0_8px_-6px_rgba(15,23,42,0.45)]">More</th>
               </tr>
             </thead>
             <tbody>
@@ -124,8 +123,8 @@ export function DeskBoard({
           <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
-            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
+            <div className="desk-panel min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <DeskSummary key={open.jobId} row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
               {panel(open)}
             </div>
           </aside>
@@ -165,7 +164,7 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
       </td>
       <td className={`${cell} text-right text-sm font-semibold tabular-nums text-slate-900`}>{deskMoney(deskAmountInc(row)) || row.quote?.amountNote || "—"}</td>
       <td className={cell}><Flags row={row} today={today} /></td>
-      <td className={cell}>
+      <td className={`sticky right-0 z-10 ${cell}`}>
         <button type="button" className="font-semibold underline" onClick={(event) => { event.stopPropagation(); onOpen(); }}>Details</button>
       </td>
     </tr>
@@ -206,12 +205,12 @@ function DeskPanelHead({
             </>
           )}
         </div>
-        <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
+        <button ref={closeRef} type="button" onClick={onClose} className="desk-icon inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
           <X aria-hidden="true" className="h-5 w-5" />
           <span className="sr-only">Close</span>
         </button>
       </div>
-      <div className="px-4 pb-3"><ActionHint id="deskPanel" /></div>
+        {showMaps === false ? null : <div className="px-4 pb-3"><ActionHint id="deskPanel" /></div>}
     </div>
   );
 }
@@ -228,9 +227,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
   const mapped = row.main ? deskMainLabels[row.main] : "";
   const detail = statusDetailShown(mapped, row.status);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
-  const tenant = hiddenName(row.tenantName ?? "") ? "" : (row.tenantName ?? "");
-  const phone = row.tenantPhone && !hiddenPhone(row.tenantPhone) ? formatPhone(row.tenantPhone) : "";
-  const work = formatWorkList(row.description ?? "");
+  const work = deskPanelWork(row.address, row.description ?? "", row.title);
   const steps = deskRowSteps(row);
   return (
     <>
@@ -244,8 +241,8 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
       ) : null}
       {work ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{work}</p> : null}
       {steps.length > 0 ? (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Steps</h3>
+        <section className="desk-section">
+          <h3 className="desk-heading">Steps</h3>
           <ul className="mt-2 flex flex-col gap-1">
             {steps.map((step) => (
               <li key={step.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-900">
@@ -259,7 +256,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
       <Section title="Job">
         <Field label="Status" value={status || "—"} />
         {editStatus ? (
-          <div className="col-span-2">
+          <div className="col-span-2 border-t border-slate-100 pt-3">
             <StatusCatchUp
               tone="desk"
               business={row.business}
@@ -270,36 +267,26 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
             />
           </div>
         ) : null}
-        <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
       </Section>
-      <Section title="People">
-        <Field label="Tenant" value={tenant || "—"} />
-        <div>
-          <p className="text-xs font-medium text-slate-500">Tenant phone</p>
-          <p className="text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={row.tenantPhoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
-        </div>
-        <div>
-          <p className="text-xs font-medium text-slate-500">Tenant email</p>
-          <p className="text-sm text-slate-900">{row.tenantEmail ? <MutedValue value={row.tenantEmail} muted={row.tenantEmailMuted} badge={wrongEmailLabel} /> : "—"}</p>
-        </div>
-        <TenantMuteControls
+      <Section title="People" collapsible={editStatus}>
+        <DeskPeopleContacts
           business={row.business}
           jobId={row.jobId}
           address={row.address || row.title}
-          tenantName={row.tenantName ?? ""}
-          phone={row.tenantPhone ?? ""}
-          email={row.tenantEmail ?? ""}
-          phoneMuted={row.tenantPhoneMuted}
-          emailMuted={row.tenantEmailMuted}
           pmEmail={row.pmEmail}
           bounced={Boolean(row.introBouncedAt)}
-          onChanged={() => window.location.reload()}
+          fallback={{
+            name: row.tenantName ?? "",
+            phone: row.tenantPhone ?? "",
+            email: row.tenantEmail ?? "",
+            phoneMuted: row.tenantPhoneMuted,
+            emailMuted: row.tenantEmailMuted,
+          }}
+          pm={deskPm(row, customerTitles)}
         />
-        <Field label="PM / agency" value={deskPm(row, customerTitles)} />
-        <DeskPeopleContacts business={row.business} jobId={row.jobId} address={row.address || row.title} />
       </Section>
-      <section>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
+      <section className="desk-section">
+        <h3 className="desk-heading">Schedule</h3>
         <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">
           <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
           <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
@@ -335,11 +322,29 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, collapsible = false }: { title: string; children: ReactNode; collapsible?: boolean }) {
+  const [open, setOpen] = useState(true);
+  const bodyId = useId();
   return (
-    <section>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
-      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
+    <section className="desk-section">
+      {collapsible ? (
+        <h3>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            aria-label={open ? `Collapse ${title}` : `Expand ${title}`}
+            onClick={() => setOpen((current) => !current)}
+            className="desk-heading inline-flex items-center gap-1"
+          >
+            {title}
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+          </button>
+        </h3>
+      ) : (
+        <h3 className="desk-heading">{title}</h3>
+      )}
+      <div id={collapsible ? bodyId : undefined} hidden={collapsible && !open} className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
     </section>
   );
 }
@@ -347,8 +352,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className={value.length > 42 ? "col-span-2" : ""}>
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-0.5 text-sm text-slate-900">{value}</p>
+      <p className="desk-label">{label}</p>
+      <p className={`desk-value ${/amount/i.test(label) || value.startsWith("$") ? "tabular-nums" : ""}`}>{value}</p>
     </div>
   );
 }
@@ -404,7 +409,7 @@ function ScheduleLink({ status, scheduled, jobId, business }: { status: string; 
   return (
     <div>
       <p className="text-xs font-medium text-slate-500">Booking</p>
-      <a href={scheduleHref(jobId, business)} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline">{label}</a>
+      <a href={scheduleHref(jobId, business)} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900">{label}</a>
     </div>
   );
 }

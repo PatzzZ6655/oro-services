@@ -226,6 +226,37 @@ export async function applyStoredDocumentAmounts<T extends AmountRow>(rows: T[])
   return rows;
 }
 
+/** Uses the quote document amount for display, even when a stored amount is already present. Does not write the quote. */
+export async function applyLatestDocumentAmounts<T extends AmountRow>(
+  rows: T[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<T[]> {
+  const ids = rows.flatMap(fileIds);
+  const stored = await loadDocumentAmountCache(ids);
+  for (const [fileId, cached] of stored) applyCacheRow(fileId, cached);
+  const token = await googleToken(fetchImpl);
+  if (!token) {
+    for (const row of rows) {
+      for (const id of fileIds(row)) {
+        const memory = amountCache.get(id);
+        if (memory && memory.cacheSource !== "none" && memory.amount.amountInc) {
+          row.amountInc = memory.amount.amountInc;
+          break;
+        }
+      }
+    }
+    return rows;
+  }
+  const deadline = Date.now() + fillBudgetMs;
+  await mapPool(rows.filter((row) => fileIds(row).length > 0), fillConcurrency, deadline, async (row) => {
+    if (Date.now() >= deadline) return;
+    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), token, fetchImpl).catch(() => emptyAmount);
+    if (found.amountInc) row.amountInc = found.amountInc;
+    else if (found.note) row.amountNote = found.note;
+  });
+  return rows;
+}
+
 /** Downloads linked files for rows that are still blank. Failed reads are not cached. */
 export async function fillMissingDocumentAmounts<T extends AmountRow>(
   rows: T[],
