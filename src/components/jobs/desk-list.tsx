@@ -21,7 +21,7 @@ import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { deskJobScope, deskKeyPickup, deskListMainChoices, deskListScope, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowShown, deskRowsForListMain, deskRowsForMain, deskRowsForQuick, deskRowsShown, deskRowsSorted, deskRowsWithStatus, deskShortDate, deskSortChoice, deskSortStorageKey, mergeDeskRows, type DeskListScope, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import { deskDeleteAfterCancel, deskDeleteAfterClick, deskDeleteAfterConfirm, deskDeleteAsk, deskDeleteBusyLabel, deskDeleteCancelLabel, deskDeleteConfirmLabel, deskDeleteDoneLabel, deskDeleteLabel, deskJobScope, deskKeyPickup, deskListMainChoices, deskListScope, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowShown, deskRowsForListMain, deskRowsForMain, deskRowsForQuick, deskRowsShown, deskRowsSorted, deskRowsWithStatus, deskRowsWithoutJob, deskShortDate, deskSortChoice, deskSortStorageKey, mergeDeskRows, type DeskDeleteStep, type DeskListScope, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 import { fenceQuoteStatusShown } from "@/lib/jobs-app/status-display";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
@@ -346,6 +346,13 @@ export function DeskList() {
                   onError={setError}
                   onFenceQuote={markFenceQuote}
                   onRefresh={() => { refreshDesk(); }}
+                  onDeleted={(jobId) => {
+                    patchCachedRows(business, (current) => deskRowsWithoutJob(current, jobId));
+                    setOpenId("");
+                    setError("");
+                    setNote(deskDeleteDoneLabel);
+                    refreshDesk();
+                  }}
                 />
               </div>
             )}
@@ -357,6 +364,7 @@ export function DeskList() {
 }
 
 const quoteAction = "inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:cursor-default disabled:text-slate-400";
+const deleteAction = "inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-red-200 bg-white px-3 text-sm font-semibold text-red-800 disabled:cursor-default disabled:text-slate-400";
 const quoteGroup = "desk-subgroup";
 const deskHeading = "desk-heading";
 
@@ -434,7 +442,7 @@ type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; docId?: string; docUrl?: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
 
-function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onRefresh: () => void; onFenceQuote?: (jobId: string) => void }) {
+function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onRefresh: () => void; onFenceQuote?: (jobId: string) => void; onDeleted: (jobId: string) => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
@@ -480,6 +488,7 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: De
   const [line, setLine] = useState<Record<string, string>>({});
   const [fenceDoc, setFenceDoc] = useState<Record<string, string>>({});
   const [listsLoaded, setListsLoaded] = useState(false);
+  const [deleteStep, setDeleteStep] = useState<DeskDeleteStep>("idle");
 
   useEffect(() => {
     let cancel = false;
@@ -1026,6 +1035,29 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: De
             {invoice.paidAt ? <button type="button" className={quoteAction} onClick={() => { setUndoFor(invoice.id); setPayFor(""); }}>Undo paid</button> : null}
           </div>
         ))}
+        {deleteStep === "idle" ? (
+          <button type="button" className={deleteAction} disabled={Boolean(busy)} onClick={() => setDeleteStep(deskDeleteAfterClick(deleteStep))}>{deskDeleteLabel}</button>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <p>{deskDeleteAsk(row.address, row.title)}</p>
+            <p className="text-xs text-slate-500">{actionHint("deskDelete")}</p>
+            <button type="button" className={deleteAction} disabled={deleteStep === "deleting" || Boolean(busy)} onClick={() => {
+              const next = deskDeleteAfterConfirm(deleteStep);
+              if (next !== "deleting") return;
+              setDeleteStep(next);
+              setBusy("delete");
+              onError("");
+              void postJobs<{ message?: string }>("/jobs/api/job-delete", { business: row.business, jobId: row.jobId, confirm: true }).then((result) => {
+                onDeleted(row.jobId);
+                onNote(result.message || deskDeleteDoneLabel);
+              }).catch((reason: unknown) => {
+                setDeleteStep("confirm");
+                onError(reason instanceof JobsClientError ? reason.message : "The job could not be deleted.");
+              }).finally(() => setBusy(""));
+            }}>{deleteStep === "deleting" || busy === "delete" ? deskDeleteBusyLabel : deskDeleteConfirmLabel}</button>
+            <button type="button" className={quoteAction} disabled={deleteStep === "deleting"} onClick={() => setDeleteStep(deskDeleteAfterCancel())}>{deskDeleteCancelLabel}</button>
+          </div>
+        )}
       </div>
         </div>
       </details>

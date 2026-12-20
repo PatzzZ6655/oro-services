@@ -83,6 +83,40 @@ export function deskRowsWithStatus<T extends DeskMainSource & { jobId: string; m
   return rows.map((row) => (row.jobId.replace(/-/g, "") === id ? deskRowWithStatus(row, status) : row));
 }
 
+/** Drop one job from the desktop list after a confirmed delete. */
+export function deskRowsWithoutJob<T extends { jobId: string }>(rows: readonly T[], jobId: string): T[] {
+  const id = jobId.replace(/-/g, "");
+  return rows.filter((row) => row.jobId.replace(/-/g, "") !== id);
+}
+
+export const deskDeleteLabel = "Delete";
+export const deskDeleteConfirmLabel = "Confirm Delete";
+export const deskDeleteCancelLabel = "Cancel";
+export const deskDeleteBusyLabel = "Deleting…";
+export const deskDeleteDoneLabel = "Job deleted.";
+
+export function deskDeleteAsk(address: string, title: string): string {
+  const place = address.trim() || title.trim();
+  const name = title.trim();
+  if (place && name && place !== name) return `Delete ${place} (${name})?`;
+  return `Delete ${place || "this job"}?`;
+}
+
+export type DeskDeleteStep = "idle" | "confirm" | "deleting";
+
+/** First click only opens the confirm step. Delete runs only from Confirm Delete. */
+export function deskDeleteAfterClick(step: DeskDeleteStep): DeskDeleteStep {
+  return step === "idle" ? "confirm" : step;
+}
+
+export function deskDeleteAfterCancel(): DeskDeleteStep {
+  return "idle";
+}
+
+export function deskDeleteAfterConfirm(step: DeskDeleteStep): DeskDeleteStep {
+  return step === "confirm" ? "deleting" : step;
+}
+
 /** Lazy-loaded Closed statuses. Combined stays on the default open list. */
 export const deskClosedStatuses = ["Cancelled", "Bad Debt", "Refund"] as const;
 
