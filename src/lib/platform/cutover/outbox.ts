@@ -220,15 +220,69 @@ export async function listExhaustedBackups(query: Query): Promise<OutboxRow[]> {
   return rows.map(asOutboxRow);
 }
 
-/** True when a later backup exists for the same Notion record. */
-export async function hasNewerBackup(query: Query, row: OutboxRow): Promise<boolean> {
-  const rows = await query<{ id: string }>(
-    `SELECT id::text AS id FROM platform.notion_backup_outbox
-     WHERE notion_id = $1 AND id <> $2::uuid AND created_at > $3::timestamptz
-     LIMIT 1`,
-    [row.notionId, row.id, row.createdAt],
+function commentText(payload: Record<string, unknown>): string {
+  return typeof payload.comment === "string" ? payload.comment.trim() : "";
+}
+
+function propertyNames(payload: Record<string, unknown>): string[] {
+  const names = (value: unknown): string[] => {
+    if (!value || typeof value !== "object") return [];
+    return Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item != null)
+      .map(([key]) => key);
+  };
+  const direct = names(payload.properties);
+  if (direct.length > 0) return direct;
+  const create = payload.create;
+  if (create && typeof create === "object") return names((create as { properties?: unknown }).properties);
+  return [];
+}
+
+/** Later rows for the same Notion record and kind, oldest first. */
+export async function listLaterBackups(query: Query, row: OutboxRow): Promise<OutboxRow[]> {
+  const rows = await query<{
+    id: string;
+    kind: OutboxKind;
+    business: string;
+    notion_id: string;
+    idempotency_key: string;
+    payload: unknown;
+    status: string;
+    attempts: number | string;
+    last_error: string;
+    created_at: string | Date;
+  }>(
+    `SELECT id::text AS id, kind, business, notion_id, idempotency_key, payload, status, attempts, last_error, created_at
+     FROM platform.notion_backup_outbox
+     WHERE notion_id = $1 AND kind = $2 AND id <> $3::uuid AND created_at > $4::timestamptz
+     ORDER BY created_at`,
+    [row.notionId, row.kind, row.id, row.createdAt],
   );
-  return rows.length > 0;
+  return rows.map(asOutboxRow);
+}
+
+/**
+ * True when a later backup replaces every property on this row.
+ * Comments never replace property updates, and property updates never replace comments.
+ */
+export function backupCovers(older: OutboxRow, later: OutboxRow): boolean {
+  if (older.kind !== later.kind || older.notionId !== later.notionId) return false;
+  if (commentText(older.payload) || commentText(later.payload)) return false;
+  if (older.payload.archive === true) return later.payload.archive === true;
+  if (later.payload.archive === true) return false;
+  const olderProps = propertyNames(older.payload);
+  if (olderProps.length === 0) return false;
+  const laterProps = new Set(propertyNames(later.payload));
+  return olderProps.every((name) => laterProps.has(name));
+}
+
+/** A later row can replace an older failure only after it wrote, or while it can still be written. */
+export function laterBackupCanReplace(later: OutboxRow, processable: boolean): boolean {
+  if (later.status === "done") return true;
+  if (later.status === "skipped") return false;
+  if (later.status === "failed" && later.attempts >= backupAttemptLimit) return false;
+  if (later.status !== "pending" && later.status !== "failed") return false;
+  return processable;
 }
 
 export async function markBackup(query: Query, id: string, status: "done" | "skipped" | "failed", error = ""): Promise<void> {

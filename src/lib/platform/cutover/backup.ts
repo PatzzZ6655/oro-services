@@ -1,7 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { notionBackupOn } from "@/lib/platform/cutover/flags";
-import { hasNewerBackup, listExhaustedBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
+import { backupCovers, laterBackupCanReplace, listExhaustedBackups, listLaterBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
 
 const notionVersion = "2025-09-03";
 
@@ -48,6 +48,11 @@ export function planBackup(row: OutboxRow, env: object = process.env): BackupPla
   if (payload.archive === true) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
   if (Object.keys(propertiesOf(payload)).length === 0) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "empty-patch" };
   return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+}
+
+async function supersededByLaterBackup(query: Query, row: OutboxRow, env: object): Promise<boolean> {
+  const later = await listLaterBackups(query, row);
+  return later.some((item) => backupCovers(row, item) && laterBackupCanReplace(item, planBackup(item, env).action === "patch"));
 }
 
 async function commentNotion(notionId: string, comment: string, fetchImpl: typeof fetch, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -173,7 +178,7 @@ export async function runNotionBackup(input: {
   let skipped = 0;
   let failed = 0;
   for (const row of rows) {
-    if (row.status === "failed" && await hasNewerBackup(input.query, row)) {
+    if (row.status === "failed" && await supersededByLaterBackup(input.query, row, env)) {
       await markBackup(input.query, row.id, "skipped", "superseded");
       skipped += 1;
       continue;
