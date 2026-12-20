@@ -1,10 +1,12 @@
 import type { Business } from "@/lib/jobs-app/types";
 import type { Query } from "@/lib/jobs/queries";
 import { platformSources } from "@/lib/platform/catalog";
-import { dateStart, notionId, plain, relationIds, selectName, type NotionPage } from "@/lib/platform/fields";
+import { createdAt, dateStart, notionId, plain, relationIds, selectName, type NotionPage } from "@/lib/platform/fields";
 import { mapInvoice, mapJob, mapQuote } from "@/lib/platform/map";
 import { syncAllowed } from "@/lib/platform/parallel/report";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 
 const notionVersion = "2025-09-03";
 
@@ -249,6 +251,50 @@ async function writeVisit(query: Query, page: NotionPage): Promise<boolean> {
   return true;
 }
 
+async function jobCreatedAt(query: Query, jobId: string): Promise<string> {
+  if (!jobId.trim()) return "";
+  const compact = jobId.replace(/-/g, "").toLowerCase();
+  const rows = await query<{ notion_created_at: string | Date | null }>(
+    `SELECT notion_created_at FROM platform.jobs WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`,
+    [jobId, compact],
+  ).catch(() => []);
+  const value = rows[0]?.notion_created_at;
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" ? value : "";
+}
+
+async function rowExists(query: Query, sql: string, id: string): Promise<boolean> {
+  const compact = id.replace(/-/g, "").toLowerCase();
+  const rows = await query<{ notion_id: string }>(sql, [id, compact]).catch(() => []);
+  return rows.length > 0;
+}
+
+/** When Neon owns a post-cutoff job, Notion must not overwrite the existing copy. Missing rows can still be inserted. */
+async function skipNeonOwnedCopy(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
+  if (!neonPrimaryOn()) return false;
+  if (source.kind === "job") {
+    if (!ownDatabaseForCreatedAt(createdAt(page))) return false;
+    return rowExists(query, `SELECT notion_id FROM platform.jobs WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, notionId(page.id) || String(page.id ?? ""));
+  }
+  if (source.kind === "quote") {
+    const mapped = mapQuote(source.business, page);
+    const created = await jobCreatedAt(query, mapped.jobId);
+    if (!ownDatabaseForCreatedAt(created)) return false;
+    return rowExists(query, `SELECT notion_id FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, mapped.notionId);
+  }
+  if (source.kind === "invoice") {
+    const mapped = mapInvoice(source.business, page);
+    const created = await jobCreatedAt(query, mapped.jobId);
+    if (!ownDatabaseForCreatedAt(created)) return false;
+    return rowExists(query, `SELECT notion_id FROM platform.invoices WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, mapped.notionId);
+  }
+  const visit = visitFields(page);
+  if (!visit) return false;
+  const created = await jobCreatedAt(query, visit.jobId);
+  if (!ownDatabaseForCreatedAt(created)) return false;
+  return rowExists(query, `SELECT id AS notion_id FROM platform.job_visits WHERE id = $1 OR replace(id, '-', '') = $2 LIMIT 1`, visit.id);
+}
+
 async function writePage(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
   if (source.kind === "job") {
     await writeJob(query, source.business, page);
@@ -286,8 +332,6 @@ export async function runCopySync(input: {
     return { status: 503, body: { ok: false, message: "Refusing to write this database." } };
   }
   if (!input.token.trim()) return { status: 503, body: { ok: false, message: "Notion is not connected. Nothing was copied." } };
-  const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
-  if (neonPrimary) input = { ...input, dryRun: true };
   const sources = input.sources ?? syncSources;
   const budget = input.budgetMs ?? syncBudgetMs;
   const started = Date.now();
@@ -304,6 +348,7 @@ export async function runCopySync(input: {
     if (!page) return { status: 502, body: { ok: false, message: "Notion did not answer. Nothing more was copied." } };
     for (const item of page.pages) {
       if (!input.dryRun) {
+        if (await skipNeonOwnedCopy(input.query, source, item)) continue;
         const wrote = await writePage(input.query, source, item);
         if (!wrote) continue;
       } else if (source.kind === "visit" && !visitFields(item)) {

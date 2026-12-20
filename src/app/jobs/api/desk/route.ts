@@ -3,6 +3,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
+import { applyCutoffDeskDocs, chooseDeskJobs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
@@ -60,8 +61,9 @@ export async function POST(request: Request) {
   }
   const input = body && typeof body === "object" ? body as { business?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
+  const notionJobs = await listDeskNotionJobs(business);
   const copied = neonPrimaryOn() ? await listNeonDeskJobs(business).catch(() => []) : [];
-  const loaded = copied.length > 0 ? copied : await listDeskNotionJobs(business);
+  const loaded = chooseDeskJobs(notionJobs, copied);
   const marks = await loadJobStepMarks(loaded.map((job) => job.jobId));
   const mutes = await loadContactMutesForJobs(loaded.map((job) => job.jobId));
   const bounces = await loadIntroBounces(loaded.map((job) => job.jobId));
@@ -101,9 +103,27 @@ export async function POST(request: Request) {
     completionEmailed: job.completionEmailed === true,
     };
   });
+  const createdByJob = neonPrimaryOn()
+    ? await loadJobCreatedAtMap().catch(() => new Map<string, string>())
+    : new Map<string, string>();
+  if (neonPrimaryOn()) {
+    for (const job of loaded) {
+      if (job.createdAt) createdByJob.set(job.jobId.replace(/-/g, "").toLowerCase(), job.createdAt);
+    }
+  }
   const [quotes, invoices, customerTitles] = await Promise.all([
-    recentDocs(business, "quote").then((rows) => applyStoredDocumentAmounts(rows.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })))),
-    recentDocs(business, "invoice").then((rows) => applyStoredDocumentAmounts(rows.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })))),
+    recentDocs(business, "quote").then(async (rows) => {
+      const sourced = neonPrimaryOn()
+        ? applyCutoffDeskDocs(rows, await loadNeonDeskDocs(business, "quote").catch(() => []), createdByJob)
+        : rows;
+      return applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+    }),
+    recentDocs(business, "invoice").then(async (rows) => {
+      const sourced = neonPrimaryOn()
+        ? applyCutoffDeskDocs(rows, await loadNeonDeskDocs(business, "invoice").catch(() => []), createdByJob)
+        : rows;
+      return applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+    }),
     loadCustomerEmailTitles(business),
   ]);
   return jobsJson({

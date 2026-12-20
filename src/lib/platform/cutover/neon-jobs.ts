@@ -65,6 +65,30 @@ const jobSelect = `SELECT j.notion_id, j.business, j.title, j.address, j.status,
   FROM platform.jobs j
   LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id`;
 
+export async function loadNeonJobMeta(jobId: string, query?: Query | null): Promise<{ createdAt: string; title: string; address: string; phone: string; business: string } | null> {
+  const id = cleanJobId(jobId) ?? "";
+  const db = query === undefined ? await openCopy() : query;
+  if (!db || !id) return null;
+  const forms = idForms(id);
+  const rows = await db<{ notion_created_at: string | Date | null; title: string | null; address: string | null; business: string; phone: string | null }>(
+    `SELECT j.notion_created_at, j.title, j.address, j.business,
+            (SELECT t.phone FROM platform.job_tenants t WHERE t.job_id = j.notion_id OR t.job_id = $3 LIMIT 1) AS phone
+     FROM platform.jobs j
+     WHERE j.notion_id = $1 OR j.notion_id = $2
+     LIMIT 1`,
+    [forms[0], forms[1], forms[1]],
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    createdAt: stamp(row.notion_created_at),
+    title: row.title ?? "",
+    address: row.address ?? "",
+    phone: row.phone ?? "",
+    business: row.business,
+  };
+}
+
 export async function loadNeonJob(business: Business, jobId: string, query?: Query | null): Promise<JobRecord | null> {
   const id = cleanJobId(jobId) ?? "";
   const db = query === undefined ? await openCopy() : query;
@@ -204,7 +228,8 @@ export async function loadNeonTodayRows(query?: Query | null): Promise<TodayRow[
     `SELECT j.notion_id AS id, j.business, COALESCE(j.title, '') AS title, COALESCE(j.address, '') AS address,
             COALESCE(NULLIF(j.status_raw, ''), NULLIF(j.status, ''), '') AS status,
             COALESCE(j.scheduled_at, '') AS scheduled_at, COALESCE(j.scheduled_end, '') AS scheduled_end,
-            COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones
+            COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones,
+            COALESCE(j.notion_created_at::text, '') AS created_at
      FROM platform.jobs j
      WHERE coalesce(j.inactive, false) = false`,
   ).catch(() => []);

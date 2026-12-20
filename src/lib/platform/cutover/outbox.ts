@@ -69,12 +69,18 @@ export async function enqueueNotionBackup(input: {
     if (skip) return { queued: false, skipped: skip };
     const db = input.query === undefined ? await openBackupQuery() : input.query;
     if (!db || !input.notionId.trim()) return { queued: false, skipped: "no-database" };
-    const key = backupKey(input.kind, input.notionId, input.payload);
+    const payload = { ...input.payload };
+    if (!(typeof payload.title === "string" && payload.title) && input.subject?.title) payload.title = input.subject.title;
+    if (!(typeof payload.address === "string" && payload.address) && input.subject?.address) payload.address = input.subject.address;
+    if (!(typeof payload.number === "string" && payload.number) && input.subject?.number) payload.number = input.subject.number;
+    if (!(typeof payload.phone === "string" && payload.phone) && typeof input.subject?.phone === "string" && input.subject.phone) payload.phone = input.subject.phone;
+    if (!(typeof payload.createdAt === "string" && payload.createdAt) && input.subject?.createdAt) payload.createdAt = input.subject.createdAt;
+    const key = backupKey(input.kind, input.notionId, payload);
     await db(
       `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status)
        VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')
        ON CONFLICT (idempotency_key) DO NOTHING`,
-      [input.kind, input.business ?? "", input.notionId, key, JSON.stringify(input.payload)],
+      [input.kind, input.business ?? "", input.notionId, key, JSON.stringify(payload)],
     );
     return { queued: true, skipped: "" };
   } catch (error) {

@@ -11,7 +11,8 @@ import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
-import { loadNeonJob, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
+import { neonOwnsJob } from "@/lib/platform/cutover/source";
+import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 
 const notionVersion = "2025-09-03";
@@ -290,7 +291,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
   if (neonPrimaryOn()) {
     const copied = await loadNeonJob(business, id).catch(() => null);
-    if (copied) return { ok: true, job: copied };
+    if (copied && neonOwnsJob(copied.createdAt)) return { ok: true, job: copied };
   }
   const page = await notion(`pages/${id}`, { method: "GET" }, fetchImpl);
   if (!page || !page.ok) return { ok: false, status: 404, message: "That job could not be read." };
@@ -447,16 +448,28 @@ export async function updateJobContact(
   return { ok: true, sync: sync.skipped ? "skipped" : "sent" };
 }
 
+async function notionCreatedAt(jobId: string, fetchImpl?: FetchLike): Promise<string> {
+  const page = await notion(`pages/${jobId}`, { method: "GET" }, fetchImpl);
+  if (!page || !page.ok) return "";
+  const json = (await page.json().catch(() => null)) as { created_time?: unknown } | null;
+  return typeof json?.created_time === "string" ? json.created_time : "";
+}
+
 export async function patchJob(jobId: string, properties: Record<string, unknown>, fetchImpl?: FetchLike): Promise<boolean> {
   if (neonPrimaryOn()) {
-    const wrote = await writeNeonJobPatch(jobId, properties).catch(() => false);
-    if (wrote) {
-      await enqueueNotionBackup({
-        kind: "job",
-        notionId: jobId,
-        payload: { properties, title: "", address: "" },
-      });
-      return true;
+    const meta = await loadNeonJobMeta(jobId).catch(() => null);
+    const createdAt = meta?.createdAt || await notionCreatedAt(jobId, fetchImpl);
+    if (neonOwnsJob(createdAt)) {
+      const wrote = await writeNeonJobPatch(jobId, properties).catch(() => false);
+      if (wrote) {
+        await enqueueNotionBackup({
+          kind: "job",
+          notionId: jobId,
+          payload: { properties, title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
+          subject: { title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
+        });
+        return true;
+      }
     }
   }
   const response = await notion(`pages/${jobId}`, { method: "PATCH", body: JSON.stringify({ properties }) }, fetchImpl);
