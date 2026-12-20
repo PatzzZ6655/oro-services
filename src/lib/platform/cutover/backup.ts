@@ -1,7 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { notionBackupOn } from "@/lib/platform/cutover/flags";
-import { listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
+import { backupCovers, laterBackupCanReplace, listExhaustedBackups, listLaterBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
 
 const notionVersion = "2025-09-03";
 
@@ -48,6 +48,11 @@ export function planBackup(row: OutboxRow, env: object = process.env): BackupPla
   if (payload.archive === true) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
   if (Object.keys(propertiesOf(payload)).length === 0) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "empty-patch" };
   return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+}
+
+async function supersededByLaterBackup(query: Query, row: OutboxRow, env: object): Promise<boolean> {
+  const later = await listLaterBackups(query, row);
+  return later.some((item) => backupCovers(row, item) && laterBackupCanReplace(item, planBackup(item, env).action === "patch"));
 }
 
 async function commentNotion(notionId: string, comment: string, fetchImpl: typeof fetch, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -115,7 +120,7 @@ async function createNotionPage(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (localId) {
     const existing = await mappedNotionId(query, localId);
-    if (existing) return patchNotion(existing, properties, fetchImpl, token);
+    if (existing) return patchNotion(existing, properties, fetchImpl, token, false, query);
   }
   const bodyParent = parent.databaseId
     ? { database_id: parent.databaseId }
@@ -134,11 +139,12 @@ async function createNotionPage(
   return { ok: true };
 }
 
-async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string, archive = false): Promise<{ ok: true } | { ok: false; error: string }> {
+async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string, archive = false, query?: Query): Promise<{ ok: true } | { ok: false; error: string }> {
+  const resolved = query && !archive ? await resolveRelationIds(query, properties) : properties;
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${notionId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify(archive ? { archived: true } : { properties }),
+    body: JSON.stringify(archive ? { archived: true } : { properties: resolved }),
     signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
   if (!response?.ok) return { ok: false, error: `Notion patch failed (${response?.status ?? 0}).` };
@@ -152,12 +158,19 @@ export async function runNotionBackup(input: {
   fetchImpl?: typeof fetch;
   token?: string;
   limit?: number;
-}): Promise<{ ok: true; dryRun: boolean; wrote: boolean; planned: BackupPlan[]; done: number; skipped: number; failed: number }> {
+}): Promise<{ ok: true; dryRun: boolean; wrote: boolean; planned: BackupPlan[]; done: number; skipped: number; failed: number; exhausted: { id: string; notionId: string; attempts: number; lastError: string }[] }> {
   const env = input.env ?? process.env;
   const rows = await listPendingBackups(input.query, input.limit ?? 20);
+  const exhausted = (await listExhaustedBackups(input.query)).map((row) => ({
+    id: row.id,
+    notionId: row.notionId,
+    attempts: row.attempts,
+    lastError: row.lastError,
+  }));
+  if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
   const planned = rows.map((row) => planBackup(row, env));
   if (input.dryRun || !notionBackupOn(env)) {
-    return { ok: true, dryRun: true, wrote: false, planned, done: 0, skipped: planned.filter((item) => item.action === "skip").length, failed: 0 };
+    return { ok: true, dryRun: true, wrote: false, planned, done: 0, skipped: planned.filter((item) => item.action === "skip").length, failed: 0, exhausted };
   }
   const token = (input.token ?? process.env.NOTION_TOKEN ?? "").trim();
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -165,6 +178,11 @@ export async function runNotionBackup(input: {
   let skipped = 0;
   let failed = 0;
   for (const row of rows) {
+    if (row.status === "failed" && await supersededByLaterBackup(input.query, row, env)) {
+      await markBackup(input.query, row.id, "skipped", "superseded");
+      skipped += 1;
+      continue;
+    }
     const plan = planBackup(row, env);
     if (plan.action === "skip") {
       await markBackup(input.query, row.id, "skipped", plan.reason);
@@ -184,7 +202,7 @@ export async function runNotionBackup(input: {
       ? await commentNotion(targetId, comment, fetchImpl, token)
       : create && (create.dataSourceId || create.databaseId)
         ? await createNotionPage({ dataSourceId: create.dataSourceId, databaseId: create.databaseId }, create.properties ?? propertiesOf(row.payload), fetchImpl, token, input.query, create.localId ?? row.notionId)
-        : await patchNotion(targetId, propertiesOf(row.payload), fetchImpl, token, row.payload.archive === true);
+        : await patchNotion(targetId, propertiesOf(row.payload), fetchImpl, token, row.payload.archive === true, input.query);
     if (!patched.ok) {
       await markBackup(input.query, row.id, "failed", patched.error);
       failed += 1;
@@ -193,5 +211,5 @@ export async function runNotionBackup(input: {
     await markBackup(input.query, row.id, "done");
     done += 1;
   }
-  return { ok: true, dryRun: false, wrote: done > 0, planned, done, skipped, failed };
+  return { ok: true, dryRun: false, wrote: done > 0, planned, done, skipped, failed, exhausted };
 }

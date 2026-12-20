@@ -107,7 +107,7 @@ test("Neon primary reads and writes a job without calling Notion", async () => {
   assert.equal(again?.status, "Quoting");
 });
 
-test("outbox enqueue is idempotent and a queue failure does not throw", async () => {
+test("outbox enqueue keeps a later repeat of the same status and a queue failure does not throw", async () => {
   const query = memoryQuery();
   await ensureBackupSchema(query);
   const payload = { properties: { Status: { select: { name: "Quoting" } } }, title: "TEST tap", phone: "0430016655" };
@@ -116,8 +116,8 @@ test("outbox enqueue is idempotent and a queue failure does not throw", async ()
   assert.equal(first.queued, true);
   assert.equal(second.queued, true);
   const pending = await listPendingBackups(query);
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0]?.idempotencyKey, backupKey("job", "job-1", payload));
+  assert.equal(pending.length, 2);
+  assert.equal(pending[0]?.idempotencyKey.startsWith(backupKey("job", "job-1", payload)), true);
   const broken: Query = async () => {
     throw new Error("database down");
   };
@@ -203,6 +203,7 @@ test("a successful backup patches Notion once and a skipped locked row is not pa
     status: "pending",
     attempts: 0,
     lastError: "",
+    createdAt: "2026-12-10T00:00:00.000Z",
   }, { PLATFORM_TEST_ONLY_JOBS: "0" }).action, "skip");
 });
 
@@ -215,7 +216,320 @@ test("the backup migration is additive and the cron route stays off Vercel cron"
   assert.match(route, /CRON_SECRET/);
   assert.match(route, /dry_run/);
   assert.equal(vercel.includes("notion-backup"), false);
+  const warrantyKind = readFileSync(new URL("../db/migrations/050_warranty_backup_kind.sql", import.meta.url), "utf8");
+  assert.match(warrantyKind, /warranty/);
+  assert.doesNotMatch(warrantyKind, /DROP TABLE|DELETE FROM/);
   const job = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
   assert.match(job, /neonPrimaryOn/);
   assert.match(job, /enqueueNotionBackup/);
+});
+
+test("a post-cutoff job is queued even when the caller omitted the creation time", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, notion_created_at) VALUES ('job-after', 'emoro', 'Kitchen tap', '2026-12-10T01:00:00.000Z')`,
+  );
+  const queued = await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-after",
+    payload: { properties: { Status: { select: { name: "Waiting" } } } },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  assert.equal(queued.queued, true);
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
+});
+
+test("returning to an earlier status queues another backup", async () => {
+  const query = memoryQuery();
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1" };
+  await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload: { properties: { Status: { select: { name: "In Progress" } } } }, subject, query, env });
+  await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload: { properties: { Status: { select: { name: "Waiting" } } } }, subject, query, env });
+  await enqueueNotionBackup({ kind: "job", notionId: "job-1", payload: { properties: { Status: { select: { name: "In Progress" } } } }, subject, query, env });
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 3);
+});
+
+test("failed backups past the retry limit do not hide a newer pending backup", async () => {
+  const query = memoryQuery();
+  for (let index = 0; index < 20; index += 1) {
+    await query(
+      `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, attempts)
+       VALUES ('job', 'emoro', $1, $2, '{}'::jsonb, 'failed', 8)`,
+      [`old-${index}`, `failed-${index}`],
+    );
+  }
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-new",
+    payload: { properties: { Status: { select: { name: "Waiting" } } }, title: "TEST tap", phone: "0430016655" },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]?.notionId, "job-new");
+});
+
+test("a backup patch replaces a local relation id with the mapped Notion id", async () => {
+  const query = memoryQuery();
+  await query(`CREATE TABLE IF NOT EXISTS platform.job_edits (id text PRIMARY KEY, job_id text, business text, actor text, action text, reason text, before_text text, after_text text, at timestamptz DEFAULT now())`);
+  await query(
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
+     VALUES ('notion-page-id:local-customer', 'local-customer', '', 'platform', 'notion-page-id', '', 'notion-customer', 'notion-customer')`,
+  );
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-rel",
+    payload: { properties: { Customer: { relation: [{ id: "local-customer" }] } }, title: "TEST tap", phone: "0430016655" },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.match(bodies[0] ?? "", /notion-customer/);
+  assert.equal((bodies[0] ?? "").includes("local-customer"), false);
+});
+
+test("a newer pending backup is not overwritten by an older failed retry", async () => {
+  const query = memoryQuery();
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1", PLATFORM_NOTION_BACKUP: "1" };
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-order",
+    payload: { properties: { Status: { select: { name: "Waiting" } } } },
+    subject,
+    query,
+    env,
+  });
+  const first = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async () => new Response("no", { status: 502 }),
+  });
+  assert.equal(first.failed, 1);
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-order",
+    payload: { properties: { Status: { select: { name: "In Progress" } } } },
+    subject,
+    query,
+    env,
+  });
+  const bodies: string[] = [];
+  const second = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(second.done, 1);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0] ?? "", /In Progress/);
+  assert.equal((bodies[0] ?? "").includes("Waiting"), false);
+  const leftover = await listPendingBackups(query);
+  assert.equal(leftover.length, 0);
+});
+
+test("a backup that has failed 8 times stays visible and is not retried", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, attempts, last_error)
+     VALUES ('job', 'emoro', 'job-stuck', 'stuck', '{"properties":{"Status":{"select":{"name":"Waiting"}}},"title":"TEST tap","phone":"0430016655"}'::jsonb, 'failed', 8, 'Notion patch failed (502).')`,
+  );
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 0);
+  const result = await runNotionBackup({
+    query,
+    dryRun: true,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  assert.equal(result.exhausted.length, 1);
+  assert.equal(result.exhausted[0]?.notionId, "job-stuck");
+  assert.equal(result.exhausted[0]?.attempts, 8);
+  const still = await query<{ status: string; attempts: number }>(
+    `SELECT status, attempts FROM platform.notion_backup_outbox WHERE notion_id = 'job-stuck'`,
+  );
+  assert.equal(still[0]?.status, "failed");
+  assert.equal(Number(still[0]?.attempts), 8);
+});
+
+test("the same backup comment is queued once", async () => {
+  const query = memoryQuery();
+  const payload = { comment: "Left a note", title: "TEST tap", phone: "0430016655" };
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1" };
+  await enqueueNotionBackup({ kind: "job", notionId: "job-note", payload, subject, query, env });
+  await enqueueNotionBackup({ kind: "job", notionId: "job-note", payload, subject, query, env });
+  const pending = await listPendingBackups(query);
+  assert.equal(pending.length, 1);
+});
+
+async function failThenQueue(query: Query, notionId: string, first: Record<string, unknown>, later: Record<string, unknown>) {
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1", PLATFORM_NOTION_BACKUP: "1" };
+  await enqueueNotionBackup({ kind: "job", notionId, payload: first, subject, query, env });
+  const failed = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async () => new Response("no", { status: 502 }),
+  });
+  assert.equal(failed.failed, 1);
+  await enqueueNotionBackup({ kind: "job", notionId, payload: later, subject, query, env });
+  return env;
+}
+
+test("a later comment does not discard an earlier failed property update", async () => {
+  const query = memoryQuery();
+  const env = await failThenQueue(
+    query,
+    "job-comment-order",
+    { properties: { Status: { select: { name: "Waiting" } } } },
+    { comment: "Left a note" },
+  );
+  const calls: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async (input, init) => {
+      calls.push(`${String(input)} ${String(init?.body ?? "")}`);
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 2);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0] ?? "", /Waiting/);
+  assert.match(calls[1] ?? "", /Left a note/);
+  const status = await query<{ status: string; last_error: string }>(
+    `SELECT status, last_error FROM platform.notion_backup_outbox WHERE notion_id = 'job-comment-order' ORDER BY created_at`,
+  );
+  assert.equal(status[0]?.status, "done");
+  assert.equal(status[1]?.status, "done");
+});
+
+test("a later update of a different property does not discard an earlier failed property", async () => {
+  const query = memoryQuery();
+  const env = await failThenQueue(
+    query,
+    "job-other-prop",
+    { properties: { Status: { select: { name: "Waiting" } } } },
+    { properties: { Priority: { select: { name: "High" } } } },
+  );
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 2);
+  assert.equal(bodies.length, 2);
+  assert.match(bodies[0] ?? "", /Waiting/);
+  assert.match(bodies[1] ?? "", /High/);
+});
+
+test("a later update of the same property supersedes the older failed one", async () => {
+  const query = memoryQuery();
+  const env = await failThenQueue(
+    query,
+    "job-same-prop",
+    { properties: { Status: { select: { name: "Waiting" } } } },
+    { properties: { Status: { select: { name: "In Progress" } } } },
+  );
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0] ?? "", /In Progress/);
+  assert.equal((bodies[0] ?? "").includes("Waiting"), false);
+  const rows = await query<{ status: string; last_error: string }>(
+    `SELECT status, last_error FROM platform.notion_backup_outbox WHERE notion_id = 'job-same-prop' ORDER BY created_at`,
+  );
+  assert.equal(rows[0]?.status, "skipped");
+  assert.equal(rows[0]?.last_error, "superseded");
+  assert.equal(rows[1]?.status, "done");
+});
+
+test("a later skipped row does not supersede an earlier failed property update", async () => {
+  const query = memoryQuery();
+  const subject = { title: "TEST tap", phone: "0430016655" };
+  const env = { PLATFORM_TEST_ONLY_JOBS: "1", PLATFORM_NOTION_BACKUP: "1" };
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-skipped-later",
+    payload: { properties: { Status: { select: { name: "Waiting" } } } },
+    subject,
+    query,
+    env,
+  });
+  const failed = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async () => new Response("no", { status: 502 }),
+  });
+  assert.equal(failed.failed, 1);
+  await query(
+    `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, last_error, created_at)
+     VALUES ('job', 'emoro', 'job-skipped-later', 'later-skipped', '{"properties":{"Status":{"select":{"name":"In Progress"}}},"title":"TEST tap","phone":"0430016655"}'::jsonb, 'skipped', 'locked', now() + interval '1 second')`,
+  );
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env,
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0] ?? "", /Waiting/);
+  const rows = await query<{ status: string }>(
+    `SELECT status FROM platform.notion_backup_outbox WHERE notion_id = 'job-skipped-later' ORDER BY created_at`,
+  );
+  assert.equal(rows[0]?.status, "done");
+  assert.equal(rows[1]?.status, "skipped");
 });

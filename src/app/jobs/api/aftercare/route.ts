@@ -126,7 +126,7 @@ export async function POST(request: Request) {
       replacements: aftercareReplacements({ customer, address, quoteId, issueDate }),
       fetchImpl: fetch,
     });
-    const noted = pageId ? await writeAftercareDocId(pageId, copied.id) : false;
+    const noted = pageId ? await writeAftercareDocId(pageId, copied.id, jobId) : false;
     return jobsJson({
       ok: true,
       docId: copied.id,
@@ -140,7 +140,11 @@ export async function POST(request: Request) {
   }
 }
 
-async function writeAftercareDocId(pageId: string, docId: string): Promise<boolean> {
+async function writeAftercareDocId(pageId: string, docId: string, jobId = ""): Promise<boolean> {
+  if (jobId) {
+    const { writeOwnedAftercare } = await import("@/lib/platform/drive/aftercare-owned");
+    if (await writeOwnedAftercare(jobId, pageId, { "Doc ID (Aftercare)": { rich_text: [{ text: { content: docId } }] } })) return true;
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return false;
   const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {

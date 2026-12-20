@@ -43,7 +43,7 @@ function plain(value: unknown): string {
   const parts = (value as { rich_text?: { plain_text?: string }[]; title?: { plain_text?: string }[] }).rich_text
     ?? (value as { title?: { plain_text?: string }[] }).title
     ?? [];
-  return parts.map((part) => part.plain_text ?? "").join("").trim();
+  return parts.map((part) => part.plain_text ?? (part as { text?: { content?: string } }).text?.content ?? "").join("").trim();
 }
 
 function dateStart(value: unknown): string {
@@ -141,8 +141,13 @@ export async function runAftercareAction(input: {
   fetchImpl: typeof fetch;
 }): Promise<RunResult> {
   if (!input.driveToken) return { ok: false, message: "Drive is not connected. Nothing was changed.", http: 503 };
-  const properties = await readPage(input.pageId, input.notionToken, input.fetchImpl);
+  const { ownedAftercarePage, writeOwnedAftercare } = await import("@/lib/platform/drive/aftercare-owned");
+  const owned = await ownedAftercarePage(input.jobId, input.pageId);
+  const properties = owned ?? await readPage(input.pageId, input.notionToken, input.fetchImpl);
   if (!properties) return { ok: false, message: "The page could not be read. Nothing was changed.", http: 502 };
+  const notePage = async (next: Record<string, unknown>) => owned
+    ? writeOwnedAftercare(input.jobId, input.pageId, next)
+    : patchPage(input.pageId, input.notionToken, next, input.fetchImpl);
 
   if (input.action === "quote") {
     const copied = await copyAftercareQuote({
@@ -157,9 +162,9 @@ export async function runAftercareAction(input: {
       replacements: aftercareReplacements({ customer: input.customer, address: input.address, quoteId: input.quoteId, issueDate: input.issueDate }),
       fetchImpl: input.fetchImpl,
     });
-    const noted = await patchPage(input.pageId, input.notionToken, {
+    const noted = await notePage({
       "Doc ID (Aftercare)": { rich_text: [{ type: "text", text: { content: copied.id } }] },
-    }, input.fetchImpl);
+    });
     const job = await patchJob(input.jobId, { Status: { select: { name: "Aftercare" } } }).catch(() => false);
     if (!noted || !job) return { ok: false, message: "The copy was made. The page or the job was not updated.", http: 502 };
     return { ok: true, message: "The aftercare quote is in Draft. Nothing was sent.", http: 200 };
@@ -170,11 +175,11 @@ export async function runAftercareAction(input: {
     if (!docId) return { ok: false, message: "This quote has no aftercare document. Nothing was changed.", http: 400 };
     const uploaded = await exportPdf(input.driveToken, docId, `${input.quoteId || "aftercare"}.pdf`, aftercareQuoteRecentFolder, input.fetchImpl);
     if (!uploaded) return { ok: false, message: "The aftercare PDF was not saved. Nothing was changed.", http: 502 };
-    const noted = await patchPage(input.pageId, input.notionToken, {
+    const noted = await notePage({
       Status: { select: { name: aftercareQuoteSentStatus } },
       "PDF (Aftercare)": { rich_text: [{ type: "text", text: { content: uploaded.id } }] },
       "URL (Aftercare)": { url: uploaded.url },
-    }, input.fetchImpl);
+    });
     if (!noted) return { ok: false, message: "The PDF is in Recently. The quote was not updated.", http: 502 };
     return { ok: true, message: "The aftercare PDF is in Recently.", http: 200 };
   }
@@ -192,7 +197,7 @@ export async function runAftercareAction(input: {
       ? { moved: false, already: true, message: "The PDF is already in that folder." }
       : await movePdfParent({ token: input.driveToken, file, from, to: aftercareApprovedFolder, fetchImpl: input.fetchImpl });
     if (!moved.moved && !moved.already) return { ok: false, message: moved.message, http: 409 };
-    const noted = await patchPage(input.pageId, input.notionToken, { "PDF Moved (Aftercare)": { checkbox: true } }, input.fetchImpl);
+    const noted = await notePage({ "PDF Moved (Aftercare)": { checkbox: true } });
     if (!noted) return { ok: false, message: "The PDF was filed. The quote was not updated.", http: 502 };
     return { ok: true, message: moved.already ? "PDF already moved." : "PDF moved to Approved.", http: 200 };
   }
@@ -210,7 +215,7 @@ export async function runAftercareAction(input: {
       replacements: aftercareTicketReplacements({ address, warrantyId, issueDate: start, expiryDate: expiry }),
       fetchImpl: input.fetchImpl,
     });
-    const noted = await patchPage(input.pageId, input.notionToken, aftercareTicketDocProperties(docId), input.fetchImpl);
+    const noted = await notePage(aftercareTicketDocProperties(docId));
     const job = await patchJob(input.jobId, { Status: { select: { name: "Aftercare" } } }).catch(() => false);
     if (!noted || !job) return { ok: false, message: "The ticket was copied. The page or the job was not updated.", http: 502 };
     return { ok: true, message: "The aftercare ticket is in Draft. Nothing was sent.", http: 200 };
@@ -221,7 +226,7 @@ export async function runAftercareAction(input: {
     if (!docId) return { ok: false, message: "This warranty has no aftercare ticket. Nothing was changed.", http: 400 };
     const uploaded = await exportPdf(input.driveToken, docId, "aftercare-ticket.pdf", aftercareTicketRecentFolder, input.fetchImpl);
     if (!uploaded) return { ok: false, message: "The ticket PDF was not saved. Nothing was changed.", http: 502 };
-    const noted = await patchPage(input.pageId, input.notionToken, aftercareTicketPdfProperties(uploaded.id, uploaded.url), input.fetchImpl);
+    const noted = await notePage(aftercareTicketPdfProperties(uploaded.id, uploaded.url));
     if (!noted) return { ok: false, message: "The PDF is in Recently. The warranty was not updated.", http: 502 };
     return { ok: true, message: "The ticket PDF is in Recently.", http: 200 };
   }
@@ -238,7 +243,7 @@ export async function runAftercareAction(input: {
     ? { moved: false, already: true, message: "The PDF is already in that folder." }
     : await movePdfParent({ token: input.driveToken, file, from, to: aftercareExpiredFolder, fetchImpl: input.fetchImpl });
   if (!moved.moved && !moved.already) return { ok: false, message: moved.message, http: 409 };
-  const noted = await patchPage(input.pageId, input.notionToken, aftercareExpireProperties(), input.fetchImpl);
+  const noted = await notePage(aftercareExpireProperties());
   const job = await patchJob(input.jobId, { Status: { select: { name: "Complete" } } }).catch(() => false);
   if (!noted || !job) return { ok: false, message: "The PDF was filed. The warranty or the job was not updated.", http: 502 };
   return { ok: true, message: moved.already ? "PDF already moved. Aftercare is expired." : "PDF moved to Expired. Aftercare is expired.", http: 200 };

@@ -107,6 +107,7 @@ test("a TEST job is written to the copy database and queued for Notion, and Make
   const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
   assert.ok(queued.length >= 3);
   assert.equal(result.body.customerCreated, false);
+  assert.equal(result.body.jobUrl.startsWith("/jobs/job/"), true);
   const contactPayload = queued.map((row) => String(row.params[4] ?? "")).find((payload) => payload.includes("\"Name\""));
   assert.ok(contactPayload);
   assert.equal(contactPayload?.includes("\"Property\""), false);
@@ -333,6 +334,25 @@ test("an unmatched scan does not create a new customer or a job", async () => {
   assert.match(result.body.ok ? "" : result.body.message, /Choose the customer/);
   assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.jobs")), false);
   assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.contacts")), false);
+});
+
+test("a failed own-database write does not queue a Notion backup", async () => {
+  const sql: string[] = [];
+  const query: Query = async (text) => {
+    sql.push(text);
+    if (text.includes("role = 'customer'")) {
+      return [{ notion_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Native Test Agency - Pat Test", phone: "", email: "zhuyubskl@gmail.com", company: "Native Test Agency" }] as never[];
+    }
+    if (text.includes("INSERT INTO platform.jobs")) throw new Error("job write failed");
+    return [];
+  };
+  const result = await createNativeJob(form(), {
+    env: { PLATFORM_NATIVE_NEW_JOB: "1" },
+    fetchImpl: async () => Response.json({ results: [] }),
+    open: async () => ({ query, branch: testBranchId }),
+  });
+  assert.equal(result.status, 502);
+  assert.equal(sql.some((text) => text.includes("INSERT INTO platform.notion_backup_outbox")), false);
 });
 
 test("the production database is refused before Notion is called", async () => {
