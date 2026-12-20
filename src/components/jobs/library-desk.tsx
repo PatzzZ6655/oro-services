@@ -132,8 +132,8 @@ export function LibraryDesk() {
           <button type="button" className="min-h-11 rounded-full border border-black px-4 text-sm font-semibold" onClick={() => { setForm(emptyForm); setFormOpen(true); }}>Add snippet</button>
         </header>
         <div className="flex gap-2 border-b border-black px-6 py-3">
-          <button type="button" aria-pressed={tab === "notes"} onClick={() => setTab("notes")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "notes" ? "border-black bg-black text-white" : "border-slate-300"}`}>Notes {rows ? rows.length : ""}</button>
-          <button type="button" aria-pressed={tab === "prices"} onClick={() => setTab("prices")} className={`min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "prices" ? "border-black bg-black text-white" : "border-slate-300"}`}>Price history</button>
+          <button type="button" aria-pressed={tab === "notes"} onClick={() => setTab("notes")} className={`choice-btn min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "notes" ? "choice-on border-black bg-black text-white" : "border-slate-300"}`}>Notes {rows ? rows.length : ""}</button>
+          <button type="button" aria-pressed={tab === "prices"} onClick={() => setTab("prices")} className={`choice-btn min-h-11 rounded-full border px-4 text-sm font-semibold ${tab === "prices" ? "choice-on border-black bg-black text-white" : "border-slate-300"}`}>Price history</button>
         </div>
         {tab === "prices" ? (
           <PriceHistoryPanel />

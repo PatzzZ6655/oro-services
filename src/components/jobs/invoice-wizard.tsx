@@ -8,6 +8,7 @@ import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
+import { choiceButtonClass } from "@/components/jobs/choice-style";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
   amountLayoutLabel,
@@ -285,9 +286,7 @@ export function InvoiceWizard({
   const inputClass = desk ? "min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-900" : fieldClass;
   const checkClass = desk ? "flex items-center gap-2 text-sm text-slate-900" : "flex min-h-14 items-center gap-3 text-base";
   const linkClass = desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline";
-  const choiceClass = (on: boolean, off = false) => desk
-    ? `w-fit text-left text-sm font-semibold underline ${off ? "text-slate-400" : "text-slate-900"}`
-    : `min-h-14 rounded-2xl border border-black text-lg font-semibold ${off ? "border-neutral-300 text-neutral-500" : on ? "bg-black text-white" : "bg-white text-black"}`;
+  const choiceClass = (on: boolean, off = false) => choiceButtonClass(on, desk ? "desk" : "jobs", off);
   const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address, draftKey)));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -619,6 +618,7 @@ export function InvoiceWizard({
                 <button
                   type="button"
                   disabled={off}
+                  aria-pressed={form.invoiceType === type}
                   onClick={() => { if (!off) patch({ invoiceType: type }); }}
                   className={choiceClass(form.invoiceType === type, off)}
                 >
@@ -785,7 +785,7 @@ export function InvoiceWizard({
           <div className="flex flex-col gap-2">
             <p className={textClass}>Amount layout. Amounts are filled in the document, not here.</p>
             {amountLayouts.map((layout) => (
-              <button key={layout} type="button" onClick={() => patch({ amountLayout: layout })} className={choiceClass(form.amountLayout === layout)}>
+              <button key={layout} type="button" aria-pressed={form.amountLayout === layout} onClick={() => patch({ amountLayout: layout })} className={choiceClass(form.amountLayout === layout)}>
                 {amountLayoutLabel(layout)}
               </button>
             ))}

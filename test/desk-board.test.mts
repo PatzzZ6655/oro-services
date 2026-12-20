@@ -234,7 +234,8 @@ test("the desktop board opens one panel and keeps every current action", () => {
   const mute = readFileSync(new URL("../src/components/jobs/tenant-mute.tsx", import.meta.url), "utf8");
   assert.match(mute, /tone === "desk"/);
   assert.match(mute, /col-span-2/);
-  assert.match(mute, /rounded-xl border border-slate-200 bg-white/);
+  assert.match(mute, /choiceButtonClass/);
+  assert.match(mute, /aria-pressed=\{Boolean\(phoneMuted\)\}/);
   assert.match(board, /tone="desk"/);
   assert.match(people, /rounded-xl border border-slate-200/);
   const hint = readFileSync(new URL("../src/components/jobs/action-hint.tsx", import.meta.url), "utf8");

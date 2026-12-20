@@ -99,13 +99,13 @@ export function DocList({ kind }: { kind: DocListKind }) {
         </header>
         <div className="flex gap-2 overflow-x-auto border-b border-black px-4 py-3" role="group" aria-label="Filters">
           {(["emoro", "emporo", "all"] as const).map((company) => (
-            <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+            <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`choice-btn min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "choice-on bg-black text-white" : "bg-white"}`}>
               {company === "all" ? "All" : company === "emoro" ? "Emoro" : "Emporo"}
             </button>
           ))}
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Number, address, or amount" aria-label="Search" className="h-11 min-w-40 shrink-0 rounded-full border border-slate-300 px-3 text-sm" />
           {chips.map((choice) => (
-            <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+            <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`choice-btn inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
               {statusDisplayLabel(choice.label) || choice.label}
               <span className="tabular-nums">{choice.count}</span>
             </button>
@@ -141,7 +141,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
           </div>
           <div className="flex gap-2" role="group" aria-label="Business">
             {(["emoro", "emporo", "all"] as const).map((company) => (
-              <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => setBusiness(company)} className={`choice-btn min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {company === "all" ? "All" : company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
@@ -154,7 +154,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
           </label>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
             {rows === null ? <p className="text-sm text-slate-500">Loading</p> : chips.map((choice) => (
-              <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+              <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`choice-btn inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
                 {statusDisplayLabel(choice.label) || choice.label}
                 <span className="tabular-nums">{choice.count}</span>
               </button>

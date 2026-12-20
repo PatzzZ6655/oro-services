@@ -6,7 +6,7 @@ import { postJobs } from "@/components/jobs/api";
 import type { AccessChoice, JobTypeChoice, LinkChoice } from "@/lib/jobs-app/new-job-setup";
 
 const chip = (on: boolean) =>
-  `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+  `choice-btn min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
 
 export type ParentPick = { jobId: string; title: string; address: string; stage: string };
 

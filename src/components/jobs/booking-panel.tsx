@@ -18,7 +18,7 @@ const visitForChoices: { id: VisitFor; label: string }[] = [
 ];
 
 const chip = (on: boolean) =>
-  `min-h-12 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+  `choice-btn min-h-12 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
 
 export function BookingPanel({
   jobId,

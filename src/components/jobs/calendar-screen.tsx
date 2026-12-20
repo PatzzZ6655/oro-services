@@ -516,7 +516,7 @@ export function CalendarScreen() {
       <div className="hidden min-[1100px]:block"><DeskNav current="calendar" /></div>
       <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {views.map((item) => (
-          <button key={item.id} type="button" onClick={() => setView(item.id)} className={`min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold ${view === item.id ? "bg-black text-white" : "border border-slate-300 bg-white"}`}>{item.label}</button>
+          <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => setView(item.id)} className={`choice-btn min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold ${view === item.id ? "choice-on bg-black text-white" : "border border-slate-300 bg-white"}`}>{item.label}</button>
         ))}
       </div>
       <div className="flex items-center justify-between">
@@ -806,7 +806,7 @@ function SlotForm({ draft, jobs, onSearch, onChange, onLink, onCancel, onConfirm
           {draft.situation ? <p className="text-sm">{slotStatusLine(draft.situation, draft.when)}</p> : null}
           {choices.map((choice) => (
             <div key={choice} className="flex flex-col">
-              <button type="button" aria-pressed={draft.choice === choice} className={`min-h-11 rounded-full border px-3 text-left text-sm font-semibold ${draft.choice === choice ? "border-black bg-black text-white" : "border-slate-300"}`} onClick={() => onChange({ ...draft, choice, confirm: false })}>{slotChoiceLabel(choice, draft.situation ?? "none", draft.when)}</button>
+              <button type="button" aria-pressed={draft.choice === choice} className={`choice-btn min-h-11 rounded-full border px-3 text-left text-sm font-semibold ${draft.choice === choice ? "choice-on border-black bg-black text-white" : "border-slate-300"}`} onClick={() => onChange({ ...draft, choice, confirm: false })}>{slotChoiceLabel(choice, draft.situation ?? "none", draft.when)}</button>
               <ActionHint id={slotChoiceHint(choice, draft.situation ?? "none")} />
             </div>
           ))}

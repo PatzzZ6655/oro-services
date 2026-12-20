@@ -86,7 +86,7 @@ export function IntroEmailForm({
   }, [body]);
 
   const chip = (on: boolean) =>
-    `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+    `choice-btn min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
 
   return (
     <>

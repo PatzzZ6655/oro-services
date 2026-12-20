@@ -324,16 +324,18 @@ export function ViewNotesScreen() {
           <button
             key={value}
             type="button"
+            aria-pressed={kind === value}
             onClick={() => setKind(value)}
-            className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${kind === value ? "bg-black text-white" : "bg-white"}`}
+            className={`choice-btn min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${kind === value ? "choice-on bg-black text-white" : "bg-white"}`}
           >
             {label}
           </button>
         ))}
         <button
           type="button"
+          aria-pressed={week}
           onClick={() => setWeek((current) => !current)}
-          className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${week ? "bg-black text-white" : "bg-white"}`}
+          className={`choice-btn min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${week ? "choice-on bg-black text-white" : "bg-white"}`}
         >
           This week
         </button>

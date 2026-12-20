@@ -4,6 +4,7 @@ import { useState } from "react";
 import { postJobs } from "@/components/jobs/api";
 import { pmDraftHref, pmWrongEmailDraft, type MuteKind } from "@/lib/platform/contacts/mute";
 import type { Business } from "@/lib/jobs-app/types";
+import { choiceButtonClass } from "@/components/jobs/choice-style";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 
 export function TenantMuteControls({
@@ -34,9 +35,9 @@ export function TenantMuteControls({
   tone?: "jobs" | "desk";
 }) {
   const desk = tone === "desk";
-  const muteClass = desk
-    ? "inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:text-slate-400"
-    : "";
+  const muteClass = (on: boolean) => desk
+    ? choiceButtonClass(on, "desk")
+    : `min-h-11 rounded-full border px-3 text-sm font-semibold ${on ? "choice-btn choice-on border-slate-900 bg-slate-900 text-white" : "choice-btn border-slate-200 bg-white text-slate-900"}`;
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
 
@@ -68,7 +69,8 @@ export function TenantMuteControls({
           <button
             type="button"
             disabled={Boolean(busy)}
-            className={desk ? muteClass : `min-h-11 rounded-full border px-3 text-sm font-semibold ${phoneMuted ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`}
+            aria-pressed={Boolean(phoneMuted)}
+            className={muteClass(Boolean(phoneMuted))}
             onClick={() => void toggle("phone", phone, !phoneMuted)}
           >
             {phoneMuted ? `Clear ${wrongPhoneLabel}` : wrongPhoneLabel}
@@ -78,7 +80,8 @@ export function TenantMuteControls({
           <button
             type="button"
             disabled={Boolean(busy)}
-            className={desk ? muteClass : `min-h-11 rounded-full border px-3 text-sm font-semibold ${emailMuted ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`}
+            aria-pressed={Boolean(emailMuted)}
+            className={muteClass(Boolean(emailMuted))}
             onClick={() => void toggle("email", email, !emailMuted)}
           >
             {emailMuted ? `Clear ${wrongEmailLabel}` : wrongEmailLabel}

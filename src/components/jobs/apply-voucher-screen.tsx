@@ -120,7 +120,8 @@ export function ApplyVoucherScreen() {
                 setPasted("");
                 setResult(null);
               }}
-              className={`w-full rounded-2xl border border-black px-4 py-4 text-left ${active ? "bg-black text-white" : "bg-white"}`}
+              aria-pressed={active}
+              className={`choice-btn w-full rounded-2xl border border-black px-4 py-4 text-left ${active ? "choice-on bg-black text-white" : "bg-white"}`}
             >
               <span className="block text-sm">{businessLabel(job.business)}</span>
               <span className="mt-1 block text-lg font-semibold">{job.title}</span>
@@ -147,7 +148,8 @@ export function ApplyVoucherScreen() {
               key={id}
               type="button"
               onClick={() => setBusinessPick(id)}
-              className={`min-h-14 rounded-2xl border border-black text-base font-semibold ${businessPick === id ? "bg-black text-white" : "bg-white"}`}
+              aria-pressed={businessPick === id}
+              className={`choice-btn min-h-14 rounded-2xl border border-black text-base font-semibold ${businessPick === id ? "choice-on bg-black text-white" : "bg-white"}`}
             >
               {businessLabel(id)}
             </button>

@@ -3,7 +3,7 @@
 import { emptyJobDetails, type JobDetails, type WorkArea, type WorkSpan, type WorkVisits } from "@/lib/jobs-app/job-details";
 
 const chip = (on: boolean) =>
-  `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+  `choice-btn min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
 
 function Group<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: { id: T; label: string }[]; onPick: (id: T) => void }) {
   return (

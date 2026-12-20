@@ -52,8 +52,8 @@ const fieldClass =
   "mt-1 w-full min-h-12 rounded-xl border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-navy";
 
 const brandClass = (on: boolean) =>
-  `flex min-h-12 items-center justify-center rounded-xl border px-2 text-center text-sm font-semibold ${
-    on ? "border-brand-navy bg-slate-50 text-brand-navy" : "border-slate-300 bg-white text-slate-700"
+  `choice-btn flex min-h-12 items-center justify-center rounded-xl border px-2 text-center text-sm font-semibold ${
+    on ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"
   }`;
 
 type Shot = {

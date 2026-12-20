@@ -38,9 +38,9 @@ function choiceLabel(option: string): string {
 }
 
 function chipClass(on: boolean, tone: "portal" | "jobs"): string {
-  const selected = tone === "jobs" ? "border-black bg-black text-white" : "border-brand-navy bg-brand-navy text-white";
+  const selected = tone === "jobs" ? "choice-on border-black bg-black text-white" : "choice-on border-brand-navy bg-brand-navy text-white";
   const idle = "border-slate-300 bg-white text-slate-800";
-  return `min-h-11 rounded-full border px-3 text-sm font-semibold ${on ? selected : idle}`;
+  return `choice-btn min-h-11 rounded-full border px-3 text-sm font-semibold ${on ? selected : idle}`;
 }
 
 export function StatusSmsChooser({

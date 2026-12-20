@@ -481,10 +481,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: true }) ? <p className="text-xs text-neutral-500">{actionHint(({ text: "quoteNeedText", amount: "quoteNeedAmount", bad: "quoteBadAmount", off: "quoteCreateOff" } as const)[quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: true }) as "text" | "amount" | "bad" | "off"])}</p> : null}
           {draftFilled ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftDone")}</p> : null}
           <p className="text-base">You send the email yourself. Nothing is emailed from here.</p>
-          <JobsButton type="button" variant={kind === "rough" ? "solid" : "outline"} onClick={() => setKind("rough")}>Rough quote</JobsButton>
-          <JobsButton type="button" variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
-          <JobsButton type="button" variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
-          <JobsButton type="button" variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
+          <JobsButton type="button" aria-pressed={kind === "rough"} variant={kind === "rough" ? "solid" : "outline"} onClick={() => setKind("rough")}>Rough quote</JobsButton>
+          <JobsButton type="button" aria-pressed={kind === "inspection"} variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
+          <JobsButton type="button" aria-pressed={pricing === "one"} variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
+          <JobsButton type="button" aria-pressed={pricing === "two"} variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
           <label className="flex flex-col gap-2 text-base">
             Notes
             <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, photos, or what you saw. Chinese or English is fine." />

@@ -129,7 +129,7 @@ export function DeskList() {
           </label>
           <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filters">
             {(["emoro", "emporo"] as const).map((company) => (
-              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`choice-btn min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
@@ -142,13 +142,13 @@ export function DeskList() {
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
               return (
-                <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "border-brand-navy bg-brand-navy text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+                <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "choice-btn choice-on border-black bg-black text-white" : "choice-btn border-slate-300 bg-white text-slate-700"}`}>
                   {chip.label}
                   <span className="tabular-nums">{deskQuickCount(liveRows, chip.id, today)}</span>
                 </button>
               );
             })}
-            {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`min-h-11 shrink-0 rounded-full border px-3 text-sm font-semibold ${showTest ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST {testCount}</button> : null}
+            {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`choice-btn min-h-11 shrink-0 rounded-full border px-3 text-sm font-semibold ${showTest ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST {testCount}</button> : null}
           </div>
           <ActionHint id="deskStatus" />
           <ActionHint id="deskQuick" />
@@ -175,12 +175,12 @@ export function DeskList() {
           </label>
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
             {(["emoro", "emporo"] as const).map((company) => (
-              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "bg-black text-white" : "bg-white"}`}>
+              <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`choice-btn min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
             {deskMainChoices(liveRows).map((choice) => (
-              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "bg-black text-white" : "bg-white"}`}>
+              <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => setMain(choice.id)} className={`choice-btn min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {choice.label}
               </button>
             ))}
@@ -188,14 +188,14 @@ export function DeskList() {
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
               return (
-                <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "border-brand-navy bg-brand-navy text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+                <button key={chip.id} type="button" aria-pressed={on} onClick={() => setQuick((current) => current.includes(chip.id) ? current.filter((item) => item !== chip.id) : [...current, chip.id])} className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${on ? "choice-btn choice-on border-black bg-black text-white" : "choice-btn border-slate-300 bg-white text-slate-700"}`}>
                   {chip.label}
                   <span className="tabular-nums">{deskQuickCount(liveRows, chip.id, today)}</span>
                 </button>
               );
             })}
             {quick.length > 0 ? <button type="button" onClick={() => setQuick([])} className="min-h-11 px-2 text-sm font-semibold underline">Clear</button> : null}
-            {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${showTest ? "border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST jobs {testCount}</button> : null}
+            {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`choice-btn min-h-11 rounded-full border px-3 text-sm font-semibold ${showTest ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST jobs {testCount}</button> : null}
           </div>
           <ActionHint id="deskStatus" />
           <ActionHint id="deskQuick" />
