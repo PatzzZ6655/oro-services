@@ -12,7 +12,7 @@ import {
 } from "@/lib/jobs-app/doc-list";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
-import { applyStoredDocumentAmounts, fillMissingDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
+import { applyStoredDocumentAmounts, fillMissingDocumentAmounts, remainingDocumentAmountReads } from "@/lib/jobs-app/doc-amount-read";
 
 export const maxDuration = 60;
 
@@ -217,5 +217,5 @@ export async function POST(request: Request) {
   const merged = mergeDocListRows(notion, billing);
   const cached = await applyStoredDocumentAmounts(merged);
   const rows = input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
-  return jobsJson({ ok: true, kind, business, rows });
+  return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });
 }

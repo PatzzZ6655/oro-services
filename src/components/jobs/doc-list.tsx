@@ -9,6 +9,7 @@ import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYe
 import { deskShortDate } from "@/lib/jobs-app/desk-list";
 import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
+import { amountFillHint, amountFillMaxRounds, shouldContinueAmountFill } from "@/lib/jobs-app/doc-amount-fill";
 import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
@@ -20,29 +21,57 @@ export function DocList({ kind }: { kind: DocListKind }) {
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [fillNote, setFillNote] = useState("");
   const title = kind === "quote" ? "Quotes" : "Tax Invoices";
+
+  async function fillMissingAmounts(startRemaining: number, cancelled: () => boolean) {
+    let remaining = startRemaining;
+    let rounds = 0;
+    if (remaining <= 0 || cancelled()) {
+      if (!cancelled()) setFillNote("");
+      return;
+    }
+    setFillNote(amountFillHint(remaining));
+    while (remaining > 0 && rounds < amountFillMaxRounds && !cancelled()) {
+      const previousRemaining = remaining;
+      rounds += 1;
+      try {
+        const filled = await postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind, business, fill: true });
+        if (cancelled()) return;
+        setRows(filled.rows);
+        remaining = filled.remaining ?? 0;
+        setFillNote(amountFillHint(remaining));
+        if (!shouldContinueAmountFill({ remaining, previousRemaining, roundsCompleted: rounds, cancelled: cancelled() })) break;
+      } catch {
+        break;
+      }
+    }
+    if (!cancelled()) setFillNote("");
+  }
 
   function load() {
     setError("");
-    return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business })
+    setFillNote("");
+    return postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind, business })
       .then((result) => {
         setRows(result.rows);
-        return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business, fill: true }).then((filled) => setRows(filled.rows)).catch(() => undefined);
+        return fillMissingAmounts(result.remaining ?? 0, () => false);
       })
-      .catch(() => { setRows([]); setError("The list could not be loaded."); });
+      .catch(() => { setRows([]); setError("The list could not be loaded."); setFillNote(""); });
   }
 
   useEffect(() => {
     let cancel = false;
     setRows(null);
     setChip("all");
-    postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business })
+    setFillNote("");
+    postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind, business })
       .then((result) => {
         if (cancel) return;
         setRows(result.rows);
-        return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind, business, fill: true }).then((filled) => { if (!cancel) setRows(filled.rows); });
+        return fillMissingAmounts(result.remaining ?? 0, () => cancel);
       })
-      .catch(() => { if (!cancel) { setRows([]); setError("The list could not be loaded."); } });
+      .catch(() => { if (!cancel) { setRows([]); setError("The list could not be loaded."); setFillNote(""); } });
     return () => { cancel = true; };
   }, [kind, business]);
 
@@ -83,6 +112,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
           ))}
         </div>
         {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
+        {fillNote ? <p className="px-4 py-2 text-sm text-slate-500">{fillNote}</p> : null}
         {rows === null ? <p className="px-4 py-6 text-base">Loading</p> : null}
         {rows && rows.length === 0 ? <p className="px-4 py-6 text-base">No {kind === "quote" ? "quotes" : "tax invoices"} for this company.</p> : null}
         {rows && rows.length > 0 && shown.length === 0 ? <p className="px-4 py-6 text-base">No rows match this search.</p> : null}
@@ -138,6 +168,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
         ) : null}
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
+        {fillNote ? <p className="px-6 py-2 text-sm text-slate-500">{fillNote}</p> : null}
         {rows === null ? <p className="px-6 py-6 text-base">Loading quotes and invoices</p> : null}
         {rows && rows.length === 0 ? <p className="px-6 py-6 text-base">No {kind === "quote" ? "quotes" : "tax invoices"} for this company.</p> : null}
         {rows && rows.length > 0 && shown.length === 0 ? <p className="px-6 py-6 text-base">No rows match this search.</p> : null}

@@ -52,6 +52,8 @@ test("office pages share navigation and keep secondary actions available", () =>
   const reader = readFileSync(new URL("../src/lib/jobs-app/doc-amount-read.ts", import.meta.url), "utf8");
   assert.match(docsRoute, /applyStoredDocumentAmounts/);
   assert.match(docsRoute, /input.fill === true/);
+  assert.match(docsRoute, /remaining: remainingDocumentAmountReads\(rows\)/);
+  assert.match(docs, /amountFillHint/);
   assert.match(reader, /driveFullAccessToken/);
   assert.equal(reader.includes("GOOGLE_DRIVE_READONLY_REFRESH_TOKEN"), false);
   assert.equal(reader.includes("driveAuthUrl"), false);
