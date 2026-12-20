@@ -74,6 +74,7 @@ export async function sendFollowAlert(
   const sent = await telegram("sendMessage", creds.token, {
     chat_id: creds.chatId,
     text,
+    disable_web_page_preview: true,
     reply_markup: secret.length >= 16 ? resolveKeyboard(id, secret) : undefined,
   }, fetchImpl);
   if (!sent) {

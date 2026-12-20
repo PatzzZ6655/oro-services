@@ -96,9 +96,9 @@ test("every progress reminder can pause, and Waiting opens a date page", async (
   assert.deepEqual(chaseKeys, ["还没回", "已回复，时间待确定", "约好了"]);
   assert.equal(keyKeys.includes("PM 让等 / Waiting"), true);
   const paused: string[] = [];
-  const sent: string[] = [];
+  const sent: { method: string; body: Record<string, unknown> }[] = [];
   const result = await applyWaitCallback({
-    update: { callback_query: { id: "q1", data: signedCallback("kw", id, secret), message: { message_id: 3, chat: { id: 99 } } } },
+    update: { callback_query: { id: "q1", data: signedCallback("kw", id, secret), message: { message_id: 3, text: "钥匙拿到了吗？\nTEST 1 Test Street", chat: { id: 99 } } } },
     secret,
     expectedChatId: "99",
     origin: "https://www.orosvc.com",
@@ -107,15 +107,22 @@ test("every progress reminder can pause, and Waiting opens a date page", async (
       paused.push(status);
     },
     resume: async () => {},
-    send: async (_method, body) => {
-      sent.push(String(body.text ?? ""));
+    send: async (method, body) => {
+      sent.push({ method, body });
       return true;
     },
   });
   assert.equal(result, "paused");
   assert.deepEqual(paused, ["In Progress (Waiting)"]);
-  assert.match(sent.join("\n"), /\/chase\/wait\//);
-  assert.match(sent.join("\n"), /14/);
+  assert.equal(sent.some((call) => call.method === "sendMessage"), false);
+  const waitEdit = sent.find((call) => call.method === "editMessageText")?.body;
+  assert.match(String(waitEdit?.text), /14/);
+  assert.equal(String(waitEdit?.text).includes("https://"), false);
+  assert.equal(waitEdit?.disable_web_page_preview, true);
+  const waitRows = (waitEdit?.reply_markup as { inline_keyboard: { text: string; url?: string }[][] }).inline_keyboard;
+  assert.equal(waitRows[0]?.[0]?.text, "选跟进日期");
+  assert.match(waitRows[0]?.[0]?.url ?? "", /\/chase\/wait\//);
+  assert.equal(waitRows[1]?.[0]?.text, "可以开工 / Resume");
   const cron = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8")) as { crons: { path: string }[] };
   assert.equal(cron.crons.length, 1);
   assert.equal(cron.crons.some((row) => row.path.includes("/api/platform/chase/check")), false);

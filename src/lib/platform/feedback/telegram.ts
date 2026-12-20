@@ -98,6 +98,7 @@ export async function applyResolveCallback(input: {
       chat_id: input.expectedChatId,
       message_id: parsed.messageId,
       text: resolvedText(parsed.text),
+      disable_web_page_preview: true,
       reply_markup: { inline_keyboard: [] },
     });
   }

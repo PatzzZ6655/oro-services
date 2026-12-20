@@ -68,7 +68,7 @@ export async function runReminderCheck(input: {
     if (!reminderAllowed([row.phone ?? "", ...(await jobPhones(input.query, row.job_id ?? ""))], input.env)) continue;
     const flow: KeyFlow = row.flow === "return" ? "return" : "collect";
     const text = keyCheckText({ flow, address: row.address ?? "", whenLabel: visitWhenLabel(row.when_date ?? "", row.when_time ?? "") });
-    const delivered = await input.send("sendMessage", { chat_id: chatId, text, reply_markup: keyCheckKeyboard(row.id, secret, signedCallback, flow === "return") });
+    const delivered = await input.send("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, reply_markup: keyCheckKeyboard(row.id, secret, signedCallback, flow === "return") });
     if (!delivered) continue;
     await input.query(`UPDATE platform.tenant_chases SET asked_at = now() WHERE id = $1`, [row.id]);
     keys += 1;
@@ -91,6 +91,7 @@ export async function runReminderCheck(input: {
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
       text: `空置工单\n${job.address || "（没有地址）"}\n收钥匙，还是联系房东？`,
+      disable_web_page_preview: true,
       reply_markup: vacantKeyboard(id, secret, signedCallback),
     });
     if (delivered) keys += 1;
@@ -113,6 +114,7 @@ export async function runReminderCheck(input: {
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
       text: `钥匙要还了\n${job.address || "（没有地址）"}\n先选日期。这时不给物业发邮件。`,
+      disable_web_page_preview: true,
       reply_markup: { inline_keyboard: [[{ text: "选还钥匙时间", callback_data: signedCallback("kt", id, secret) }], [{ text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) }]] },
     });
     if (delivered) keys += 1;
@@ -155,6 +157,7 @@ export async function runReminderCheck(input: {
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
       text: `还在等\n${job.address || "（没有地址）"}\n可以开工，或再选一个日期。`,
+      disable_web_page_preview: true,
       reply_markup: chaseId ? resumeKeyboard(chaseId, secret, signedCallback) : { inline_keyboard: [] },
     });
     if (!delivered) continue;

@@ -2,6 +2,9 @@ import { chasePageToken, chasePageTtlMs, readSignedCallback, type ChasePageKind 
 import { collectedStatus, resumeKeyboard, resumeWorkStatus, waitingStatus, type KeyFlow } from "@/lib/job-status/keys";
 import { signedCallback } from "@/lib/job-status/chase";
 import { finishStatus } from "@/lib/job-status/map";
+import { editOriginalReminder, handledEditBody, pageUrlKeyboard, type InlineKeyboard } from "@/lib/job-status/telegram-handled";
+
+export { handledEditBody, handledLine, melbourneHandledStamp, textWithHandled } from "@/lib/job-status/telegram-handled";
 
 export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | "opportunity" | "handled" | "unknown" {
   if (data.startsWith("hd.")) return "handled";
@@ -11,49 +14,6 @@ export function callbackFamily(data: string): "ok" | "chase" | "key" | "wait" | 
   if (data.startsWith("kw.") || data.startsWith("kr.")) return "wait";
   if (data.startsWith("od.") || data.startsWith("os.")) return "opportunity";
   return "unknown";
-}
-
-export function melbourneHandledStamp(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Melbourne",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
-  const pick = (type: Intl.DateTimeFormatPartTypes) => {
-    const value = parts.find((part) => part.type === type)?.value ?? "00";
-    return value === "24" ? "00" : value;
-  };
-  return `${pick("hour")}:${pick("minute")}`;
-}
-
-export function handledLine(now = new Date()): string {
-  return `✅ 已处理 ${melbourneHandledStamp(now)}`;
-}
-
-/** Appends the done line once. A second tap keeps the first time. */
-export function textWithHandled(text: string, now = new Date()): string {
-  if (text.includes("✅ 已处理")) return text;
-  const trimmed = text.replace(/\s+$/, "");
-  return trimmed ? `${trimmed}\n${handledLine(now)}` : handledLine(now);
-}
-
-export function handledEditBody(input: {
-  chatId: string;
-  messageId: number;
-  text: string;
-  entities?: unknown;
-  now?: Date;
-}): Record<string, unknown> {
-  const body: Record<string, unknown> = {
-    chat_id: input.chatId,
-    message_id: input.messageId,
-    text: textWithHandled(input.text, input.now),
-    disable_web_page_preview: true,
-    reply_markup: { inline_keyboard: [] },
-  };
-  if (Array.isArray(input.entities) && input.entities.length > 0) body.entities = input.entities;
-  return body;
 }
 
 type CallbackQuery = {
@@ -106,20 +66,21 @@ export async function stampHandledMessage(input: {
   expectedChatId: string;
   now?: Date;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
+  extraLines?: readonly string[];
+  replyMarkup?: InlineKeyboard;
 }): Promise<void> {
   const query = callbackQuery(input.update);
   if (!query || chatOf(query) !== input.expectedChatId) return;
-  const messageId = messageIdOf(query);
-  if (messageId === null) return;
   const text = typeof query.message?.text === "string" ? query.message.text : "";
-  if (text.includes("✅ 已处理")) return;
-  await input.send("editMessageText", handledEditBody({
+  if (text.includes("✅ 已处理") && !input.replyMarkup) return;
+  await editOriginalReminder({
+    send: input.send,
     chatId: input.expectedChatId,
-    messageId,
-    text,
-    entities: query.message?.entities,
+    message: query.message,
     now: input.now,
-  }));
+    extraLines: input.extraLines,
+    replyMarkup: input.replyMarkup,
+  });
 }
 
 function chatOf(query: CallbackQuery): string {
@@ -163,6 +124,7 @@ export async function applyOkCallback(input: {
       chat_id: input.expectedChatId,
       message_id: messageId,
       text: text.includes("✅ 已解决") ? text : `${text.trim()}\n\n✅ 已解决`,
+      disable_web_page_preview: true,
       reply_markup: { inline_keyboard: [] },
     });
   }
@@ -172,6 +134,15 @@ export async function applyOkCallback(input: {
 function pageUrl(origin: string, kind: ChasePageKind, jobId: string, chaseId: string, secret: string, now: number, reschedule = false): string {
   const token = chasePageToken({ jobId, chaseId, kind, step: 1, reschedule }, secret, now + chasePageTtlMs);
   return `${origin.replace(/\/$/, "")}/chase/${kind}/${token}`;
+}
+
+export function keyPageButtonLabel(prefix: string, messageText = ""): string {
+  if (prefix === "kc") return "收钥匙";
+  if (prefix === "kl") return "联系房东";
+  if (prefix === "ky") return "还了";
+  if (prefix === "kn") return "还没有";
+  if (prefix === "kt") return messageText.includes("钥匙要还了") ? "选还钥匙时间" : "改时间";
+  return "打开";
 }
 
 /** kc/kl open a form. ky on collect sets In Progress. ky on return opens the draft. kn/kt reschedule. */
@@ -208,11 +179,14 @@ export async function applyKeyCallback(input: {
   const kind: ChasePageKind = parsed.prefix === "kl" ? "landlord" : parsed.prefix === "ky" ? "draft" : "when";
   const reschedule = parsed.prefix === "kn" || parsed.prefix === "kt";
   const url = pageUrl(input.origin, kind, row.jobId, parsed.id, input.secret, now, reschedule);
+  const messageText = typeof query.message?.text === "string" ? query.message.text : "";
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: "打开页面" });
-  await input.send("sendMessage", {
-    chat_id: input.expectedChatId,
-    text: url,
-    reply_markup: { inline_keyboard: [[{ text: "打开", url }]] },
+  await editOriginalReminder({
+    send: input.send,
+    chatId: input.expectedChatId,
+    message: query.message,
+    now: new Date(now),
+    replyMarkup: pageUrlKeyboard(keyPageButtonLabel(parsed.prefix, messageText), url),
   });
   if (parsed.prefix === "kc") return "collect";
   if (parsed.prefix === "kl") return "landlord";
@@ -256,12 +230,16 @@ export async function applyWaitCallback(input: {
   }
   const status = waitingStatus(row.business);
   await input.pause(row.jobId, parsed.id, status, row.statusNow);
-  const url = pageUrl(input.origin, "wait", row.jobId, parsed.id, input.secret, input.now ?? Date.now());
+  const now = input.now ?? Date.now();
+  const url = pageUrl(input.origin, "wait", row.jobId, parsed.id, input.secret, now);
   await input.send("answerCallbackQuery", { callback_query_id: query.id, text: `已暂停：${status}` });
-  await input.send("sendMessage", {
-    chat_id: input.expectedChatId,
-    text: `已暂停。可以选一个跟进日期，也可以不选，14 天后再提醒。\n${url}`,
-    reply_markup: resumeKeyboard(parsed.id, input.secret, signedCallback),
+  await editOriginalReminder({
+    send: input.send,
+    chatId: input.expectedChatId,
+    message: query.message,
+    now: new Date(now),
+    extraLines: ["已暂停。可以选一个跟进日期，也可以不选，14 天后再提醒。"],
+    replyMarkup: pageUrlKeyboard("选跟进日期", url, resumeKeyboard(parsed.id, input.secret, signedCallback).inline_keyboard),
   });
   return "paused";
 }

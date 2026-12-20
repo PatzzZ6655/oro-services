@@ -210,6 +210,7 @@ export async function runPreVisitAlerts(input: {
       chat_id: chatId,
       text: preVisitText({ date: start.date, time: start.time, address: row.address ?? "", tenants, status: row.status ?? "", business }),
       parse_mode: "HTML",
+      disable_web_page_preview: true,
       reply_markup: preVisitKeyboard({ jobId: row.job_id, business, origin: input.origin }),
     });
     if (!delivered) continue;
