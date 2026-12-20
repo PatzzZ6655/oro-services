@@ -50,6 +50,10 @@ test("a reminder has no guests, does not notify, and a holiday is only a day lab
   assert.equal(screen.includes("Saving the visit"), false);
   assert.match(screen, /openSlot/);
   assert.match(screen, /applyCalendarBadge/);
+  const trayAt = screen.indexOf('aria-label="Unscheduled jobs"');
+  const gridAt = screen.indexOf("ref={grid}");
+  const badgeAt = screen.indexOf("{badgeOffer ?");
+  assert.ok(trayAt >= 0 && gridAt > trayAt && badgeAt > gridAt);
   assert.match(screen, /aria-label="Refresh"/);
   assert.match(screen, /overscrollBehaviorY = "none"/);
   assert.match(screen, /overscroll-y-contain/);
