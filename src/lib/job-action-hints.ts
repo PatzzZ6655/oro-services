@@ -52,7 +52,7 @@ export const actionHints = {
   deskCopyJob: "打开新建工单，地址、租客和中介已填好。不改这一单。",
   phoneOpenJob: "打开这一单的工单页。不改报价、发票或状态。",
   phoneDeskWork: "报价、发票和改状态请在电脑上操作。",
-  calendarBadge: "图标右上角显示今天几号，打开日历时更新。",
+  calendarBadge: "从主屏幕打开后，图标显示今天几号。",
   calendarRefresh: "重新读取日历",
   calendarHold: "长按或右键工单打开快捷菜单",
   calendarNavigate: "打开地图导航这一单地址",

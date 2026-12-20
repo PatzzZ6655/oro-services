@@ -1,6 +1,6 @@
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 import { calendarOAuthClient } from "@/lib/platform/calendar/write";
-import { holidayMarks, oroRemindersCalendarId, victoriaHolidaysCalendarId, type HolidayMark } from "@/lib/platform/calendar/own-event";
+import { chinaHolidaysCalendarId, holidayItemsFromGoogle, holidayMarks, oroRemindersCalendarId, victoriaHolidaysCalendarId, type HolidayMark } from "@/lib/platform/calendar/own-event";
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
 
@@ -140,16 +140,11 @@ export async function readGoogleEvents(input: { timeMin: string; timeMax: string
       });
     }
   }
-  const holidayItems = await listItems(fetchImpl, token, victoriaHolidaysCalendarId, input.timeMin, input.timeMax);
-  const holidays = holidayItems === "fail" ? [] : holidayMarks(holidayItems.flatMap((item) => {
-    const start = item.start && typeof item.start === "object" ? (item.start as { date?: unknown }).date : "";
-    const end = item.end && typeof item.end === "object" ? (item.end as { date?: unknown }).date : "";
-    return [{
-      summary: typeof item.summary === "string" ? item.summary : "",
-      status: typeof item.status === "string" ? item.status : "",
-      startDate: typeof start === "string" ? start : "",
-      endDate: typeof end === "string" ? end : "",
-    }];
-  }));
+  const vicItems = await listItems(fetchImpl, token, victoriaHolidaysCalendarId, input.timeMin, input.timeMax);
+  const chinaItems = await listItems(fetchImpl, token, chinaHolidaysCalendarId, input.timeMin, input.timeMax);
+  const holidays = [
+    ...(vicItems === "fail" ? [] : holidayMarks(holidayItemsFromGoogle(vicItems), "vic")),
+    ...(chinaItems === "fail" ? [] : holidayMarks(holidayItemsFromGoogle(chinaItems), "china")),
+  ];
   return { events: out, holidays };
 }

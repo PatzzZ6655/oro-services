@@ -38,7 +38,8 @@ test("a reminder has no guests, does not notify, and a holiday is only a day lab
     { summary: "Tentative Day", status: "tentative", startDate: "2026-12-26", endDate: "2026-12-27" },
     { summary: "Cancelled Day", status: "cancelled", startDate: "2026-12-27", endDate: "2026-12-28" },
   ]);
-  assert.deepEqual(marks, [{ day: "2026-12-25", name: "Christmas Day" }, { day: "2026-12-26", name: "Tentative Day" }]);
+  assert.deepEqual(marks, [{ day: "2026-12-25", name: "Christmas Day", source: "vic" }, { day: "2026-12-26", name: "Tentative Day", source: "vic" }]);
+  assert.deepEqual(holidayMarks([{ summary: "National Day", status: "confirmed", startDate: "2026-10-01", endDate: "2026-10-02" }], "china"), [{ day: "2026-10-01", name: "National Day", source: "china" }]);
   assert.equal(melbourneDayNumber(new Date("2026-12-13T14:00:00Z")), 14);
   const route = readFileSync(new URL("../src/app/jobs/api/calendar/route.ts", import.meta.url), "utf8");
   const screen = readFileSync(new URL("../src/components/jobs/calendar-screen.tsx", import.meta.url), "utf8");
@@ -52,17 +53,19 @@ test("a reminder has no guests, does not notify, and a holiday is only a day lab
   assert.match(screen, /applyCalendarBadge/);
   const trayAt = screen.indexOf('aria-label="Unscheduled jobs"');
   const gridAt = screen.indexOf("ref={grid}");
-  const badgeAt = screen.indexOf("{badgeOffer ?");
-  assert.ok(trayAt >= 0 && gridAt > trayAt && badgeAt > gridAt);
-  assert.match(screen, /setBadgeOffer\(calendarBadgeSupported\(\)\)/);
+  const menuAt = screen.indexOf('aria-label="Calendar menu"');
+  const badgeAt = screen.indexOf("{calendarBadgeLabel}");
+  assert.ok(trayAt >= 0 && gridAt > trayAt && menuAt > gridAt && badgeAt > menuAt);
+  assert.match(screen, /enableCalendarBadge/);
   assert.match(screen, /if \(calendarBadgeSupported\(\)\) void applyCalendarBadge\(\)/);
   assert.equal(screen.includes('Notification.permission === "granted"'), false);
-  assert.match(screen, /await applyCalendarBadge\(\)/);
+  assert.match(readFileSync(new URL("../src/lib/jobs-app/calendar-badge.ts", import.meta.url), "utf8"), /await applyCalendarBadge\(now\)/);
   assert.match(screen, /aria-label="Refresh"/);
   assert.match(screen, /overscrollBehaviorY = "none"/);
   assert.match(screen, /overscroll-y-auto/);
-  assert.match(screen, /max-h-\[52vh\]/);
-  assert.match(screen, /min-\[1100px\]:max-h-\[70vh\]/);
+  assert.match(screen, /h-dvh/);
+  assert.match(screen, /max-h-\[70vh\]/);
+  assert.equal(screen.includes("max-h-[52vh]"), false);
   assert.equal(readFileSync(new URL("../src/app/jobs/layout.tsx", import.meta.url), "utf8").includes("overscroll"), false);
   assert.match(page, /\/jobs\/calendar\/manifest\.webmanifest/);
   assert.match(manifest, /"start_url": "\/jobs\/calendar"/);

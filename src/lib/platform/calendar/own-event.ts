@@ -3,6 +3,7 @@ import { calendarOAuthClient } from "@/lib/platform/calendar/write";
 
 export const oroRemindersCalendarId = "c_213caf4dabe9c1ee8fd6ff3f167e31cd1fea1cf3ff2689092a918ede40b64e19@group.calendar.google.com";
 export const victoriaHolidaysCalendarId = "7a8e788si2j3qrc12lpq97jktr1q6oi9@import.calendar.google.com";
+export const chinaHolidaysCalendarId = "en.china#holiday@group.v.calendar.google.com";
 
 export const emoroCalendarId = "c_b4565175fe1c131942f0c08d05f4520023ca4a55886bf25f0a371754ba515ae0@group.calendar.google.com";
 export const emporoCalendarId = "c_07c83fe3717a456f6c0bcc881ed4f4583d4ece64faadf992026db9c5df28c10d@group.calendar.google.com";
@@ -78,10 +79,11 @@ export function ownReminderUrl(calendarId: string, eventId = ""): string {
   return `${path}?sendUpdates=none`;
 }
 
-export type HolidayMark = { day: string; name: string };
+export type HolidaySource = "vic" | "china";
+export type HolidayMark = { day: string; name: string; source: HolidaySource };
 
 /** Inclusive start date, exclusive end date. Cancelled items are skipped. Tentative items stay. */
-export function holidayMarks(items: readonly { summary?: string; status?: string; startDate?: string; endDate?: string }[]): HolidayMark[] {
+export function holidayMarks(items: readonly { summary?: string; status?: string; startDate?: string; endDate?: string }[], source: HolidaySource = "vic"): HolidayMark[] {
   const marks: HolidayMark[] = [];
   for (const item of items) {
     const name = (item.summary ?? "").trim();
@@ -91,11 +93,24 @@ export function holidayMarks(items: readonly { summary?: string; status?: string
     const stop = end > start ? end : nextDay(start);
     let day = start;
     for (let guard = 0; day < stop && guard < 14; guard += 1) {
-      marks.push({ day, name });
+      marks.push({ day, name, source });
       day = nextDay(day);
     }
   }
   return marks;
+}
+
+export function holidayItemsFromGoogle(items: readonly Record<string, unknown>[]): { summary: string; status: string; startDate: string; endDate: string }[] {
+  return items.flatMap((item) => {
+    const start = item.start && typeof item.start === "object" ? (item.start as { date?: unknown }).date : "";
+    const end = item.end && typeof item.end === "object" ? (item.end as { date?: unknown }).date : "";
+    return [{
+      summary: typeof item.summary === "string" ? item.summary : "",
+      status: typeof item.status === "string" ? item.status : "",
+      startDate: typeof start === "string" ? start : "",
+      endDate: typeof end === "string" ? end : "",
+    }];
+  });
 }
 
 type TokenEnv = {
