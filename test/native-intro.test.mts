@@ -161,6 +161,17 @@ test("an intro that was already sent is not sent again", async () => {
   assert.equal(tools.sent.length, 0);
 });
 
+test("an explicit redo resends the edited intro and a normal send still does not", async () => {
+  const tools = harness({ status: "sent", payload: "" }, morning);
+  await tools.store.insert({ jobId: base.jobId, business: "emoro", status: "sent", messageId: "<old>", toAddress: introTestInbox, subject, body, html: "", payload: "" });
+  const edited = "Edited redo intro for the second visit.";
+  const again = await sendNativeIntro({ ...base, body: edited, resend: true }, { ...tools, env: { PLATFORM_NATIVE_INTRO: "1" } });
+  assert.equal(again.body.ok && again.body.status, "sent");
+  assert.equal(tools.sent.length, 1);
+  assert.equal(tools.sent[0]?.text, edited);
+  assert.equal(tools.sent[0]?.to, introTestInbox);
+});
+
 test("skip writes skipped and does not change the job status", async () => {
   const tools = harness({ status: "", payload: "" }, morning);
   const result = await sendNativeIntro({ ...base, action: "skip" }, { ...tools, env: { PLATFORM_NATIVE_INTRO: "1" } });

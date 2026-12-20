@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import Link from "next/link";
 import { Key, X } from "lucide-react";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { JobShadowEdit } from "@/components/platform/job-edit";
 import { StatusEditor } from "@/components/platform/status-edit";
 import { stageLine } from "@/lib/job-status/stage";
@@ -559,7 +560,7 @@ function JobPanel({
             Vacant. Pick up the keys.
           </p>
         ) : null}
-        <p className="text-sm leading-6 text-slate-700">{job.description}</p>
+        <p className="text-sm leading-6 text-slate-700">{withoutScreenshotNote(job.description)}</p>
         <Section title="Job">
           {job.needsFollowUp ? <FollowBadge /> : null}
           <Field label="Status in the workflow" value={job.notionStatus} />

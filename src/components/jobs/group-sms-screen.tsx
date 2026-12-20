@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { contactSaveLine, contactSaved } from "@/lib/jobs-app/contact-save";
 import type { JobRecord } from "@/lib/jobs-app/job-record";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { fieldsFor, jobSmsBodyLimit, neighbourBooked, neighbourDateChange, neighbourDone, neighbourFollowUp, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro } from "@/lib/jobs-app/group-messages";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
@@ -38,7 +39,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
     postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id })
       .then((data) => {
         setJob(data.job);
-        setSummary(data.job.description);
+        setSummary(withoutScreenshotNote(data.job.description));
         setDate(data.job.scheduled.slice(0, 10));
       })
       .catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."));

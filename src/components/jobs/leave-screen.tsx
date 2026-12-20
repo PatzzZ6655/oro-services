@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, getJobs, postJobs, postJobsForm } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
@@ -544,9 +543,9 @@ export function LeaveScreen() {
               onSecondary={() => void catchSkipDepart()}
             />
             {error ? <Alert>{error}</Alert> : null}
-            <Link href={leaveSmsReplyHref(requestedJob, headerBusiness, "leave")} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
+            <a href={leaveSmsReplyHref(requestedJob, headerBusiness, "leave")} target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
               Go to SMS reply
-            </Link>
+            </a>
           </>
         ) : blocked ? (
           <Alert>

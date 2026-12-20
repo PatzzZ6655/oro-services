@@ -2,6 +2,7 @@ import { finishStatus } from "@/lib/job-status/map";
 import { planActions } from "@/lib/platform/automations/actions";
 import { australianSmsNumber } from "@/lib/sms-link";
 import type { FlowResult, PlannedAction, ShadowAction } from "@/lib/platform/automations/types";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 export type InvoiceShadow = {
   id: string;
@@ -110,7 +111,7 @@ export function overdueActions(row: InvoiceShadow, asOf: string): PlannedAction[
 /** Make scenario 8728051, daily at 08:00 Melbourne, no hook. */
 export function introActions(row: IntroShadow): PlannedAction[] {
   const email = row.tenantEmail.trim();
-  const description = row.description.trim();
+  const description = withoutScreenshotNote(row.description);
   if (row.status !== "queued" || !description || !email.includes("@")) return [];
   return planActions([
     {

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { chaseSmsKind } from "@/lib/job-status/chase";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
@@ -103,7 +104,7 @@ export function StatusSmsChooser({
         brand: job.brand.trim(),
         address: job.address.trim(),
         agency: company,
-        description: job.description ?? "",
+        description: withoutScreenshotNote(job.description ?? ""),
         details: { area: job.area, time: job.time, visits: job.visits },
       })
     : "";
@@ -266,7 +267,7 @@ export function StatusSmsChooser({
         <MessageSentButton language={tone === "jobs" ? "en" : "zh"} business={job.business} jobId={job.jobId} phone={phone} name={job.name} />
       ) : null}
       {job.jobId ? (
-        <a href={scheduleHref(job.jobId)} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+        <a href={scheduleHref(job.jobId)} target="_blank" rel="noopener noreferrer" className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
           Schedule
         </a>
       ) : null}

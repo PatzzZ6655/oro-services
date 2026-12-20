@@ -33,6 +33,7 @@ test("money summary leaves missing amounts out of the totals", () => {
 
 test("job headings and contact results are readable", () => {
   assert.equal(readableJobHeading("10 Cumberland Av, Balwyn North", "Rear fence", "Jane_ 10 Cumberland Av, Balwyn North _Rear fence"), "10 Cumberland Av, Balwyn North · Rear fence");
+  assert.equal(readableJobHeading("Unit 2/17 Calvin Cr, Doncaster East", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Jane_ Unit 2/17 Calvin Cr, Doncaster East _quote for failed items"), "Unit 2/17 Calvin Cr, Doncaster East · quote for failed items");
   assert.equal(contactsPreviewText({ outcome: "no-phone", duplicate: "email", duplicateWhere: "both" }), "No mobile, email already saved");
   assert.equal(contactsPreviewText({ outcome: "duplicate", duplicate: "both", duplicateWhere: "google" }), "Duplicate, same phone and email in Google");
 });

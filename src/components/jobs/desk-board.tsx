@@ -28,6 +28,8 @@ import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
+import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
+import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 
 const addressWidth = 248;
 const workWidth = 220;
@@ -50,6 +52,7 @@ function deskFacts(row: DeskRow) {
     completionEmailed: row.completionEmailed,
     visitDepartedAt: row.departSkippedAt ? "" : row.departedOn,
     vacant: row.vacant,
+    statusStepMode: row.statusStepMode,
   };
 }
 
@@ -64,6 +67,7 @@ export function DeskBoard({
   customerTitles = {},
   onOpen,
   onClose,
+  onStatus,
   panel,
 }: {
   rows: readonly DeskRow[];
@@ -72,6 +76,7 @@ export function DeskBoard({
   customerTitles?: Readonly<Record<string, string>>;
   onOpen: (jobId: string) => void;
   onClose: () => void;
+  onStatus?: (jobId: string, status: string) => void;
   panel: (row: DeskRow) => ReactNode;
 }) {
   const open = rows.find((row) => row.jobId === openId) ?? null;
@@ -118,17 +123,10 @@ export function DeskBoard({
         <div className="fixed inset-0 z-40">
           <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
-            <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} />
+            <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-              <DeskSummary row={open} today={today} customerTitles={customerTitles} />
-              <section className="flex flex-col gap-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
-                <div className="flex flex-col">
-                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
-                  <ActionHint id="deskCopyJob" />
-                </div>
-                {panel(open)}
-              </section>
+              <DeskSummary row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
+              {panel(open)}
             </div>
           </aside>
         </div>
@@ -180,12 +178,14 @@ function DeskPanelHead({
   titleId,
   closeRef,
   onClose,
+  showMaps,
 }: {
   row: DeskRow;
   today: string;
   titleId: string;
   closeRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
+  showMaps?: boolean;
 }) {
   const overdue = deskOverdue(row, today);
   return (
@@ -199,8 +199,12 @@ function DeskPanelHead({
             <StatusBlock status={row.status} main={row.main} />
           </div>
           <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{readableJobHeading(row.address, row.description ?? "", row.title)}</h2>
-          <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title.replace(/_/g, " ")}</p>
-          <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex text-sm font-semibold underline">Open in Maps</a>
+          {showMaps === false ? null : (
+            <>
+              <p className="mt-1 text-sm font-medium text-brand-navy">{row.address || row.title.replace(/_/g, " ")}</p>
+              <a href={mapsHref(row.address || row.title)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex text-sm font-semibold underline">Open in Maps</a>
+            </>
+          )}
         </div>
         <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
           <X aria-hidden="true" className="h-5 w-5" />
@@ -212,7 +216,15 @@ function DeskPanelHead({
   );
 }
 
-function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {} }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; customerTitles?: Readonly<Record<string, string>> }) {
+function deskQuoteState(row: DeskRow): string {
+  const status = (row.quote?.docStatus ?? "").trim().toLowerCase();
+  if (!row.quote) return "";
+  if (status.includes("accepted")) return "accepted";
+  if (status.includes("sent")) return "sent";
+  return "draft";
+}
+
+function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, showKeys = true, customerTitles = {}, editStatus = false, onStatusSaved }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; showKeys?: boolean; customerTitles?: Readonly<Record<string, string>>; editStatus?: boolean; onStatusSaved?: (status: string) => void }) {
   const mapped = row.main ? deskMainLabels[row.main] : "";
   const detail = statusDetailShown(mapped, row.status);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
@@ -238,7 +250,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
             {steps.map((step) => (
               <li key={step.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-900">
                 <span>{step.text}</span>
-                {step.skipped && step.href ? <a href={step.href} className="font-semibold underline">{catchUpDoLabel}</a> : null}
+                {(step.skipped || step.redo) && step.href ? <a href={step.href} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-slate-900 underline">{catchUpDoLabel}</a> : null}
               </li>
             ))}
           </ul>
@@ -246,16 +258,28 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
       ) : null}
       <Section title="Job">
         <Field label="Status" value={status || "—"} />
+        {editStatus ? (
+          <div className="col-span-2">
+            <StatusCatchUp
+              tone="desk"
+              business={row.business}
+              jobId={row.jobId}
+              from={row.status}
+              quoteState={deskQuoteState(row)}
+              onSaved={(next) => onStatusSaved?.(next)}
+            />
+          </div>
+        ) : null}
         <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
       </Section>
       <Section title="People">
         <Field label="Tenant" value={tenant || "—"} />
         <div>
-          <p className="text-xs text-slate-500">Tenant phone</p>
+          <p className="text-xs font-medium text-slate-500">Tenant phone</p>
           <p className="text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={row.tenantPhoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
         </div>
         <div>
-          <p className="text-xs text-slate-500">Tenant email</p>
+          <p className="text-xs font-medium text-slate-500">Tenant email</p>
           <p className="text-sm text-slate-900">{row.tenantEmail ? <MutedValue value={row.tenantEmail} muted={row.tenantEmailMuted} badge={wrongEmailLabel} /> : "—"}</p>
         </div>
         <TenantMuteControls
@@ -272,6 +296,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
           onChanged={() => window.location.reload()}
         />
         <Field label="PM / agency" value={deskPm(row, customerTitles)} />
+        <DeskPeopleContacts business={row.business} jobId={row.jobId} address={row.address || row.title} />
       </Section>
       <section>
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
@@ -279,27 +304,33 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
           <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
           <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
           <Field label="Completed" value={deskShortDate(row.completedOn ?? "") || "—"} />
+          <ScheduleLink status={row.status} scheduled={row.scheduled ?? ""} jobId={row.jobId} business={row.business} />
         </div>
-        <ScheduleLink status={row.status} scheduled={row.scheduled ?? ""} jobId={row.jobId} business={row.business} />
       </section>
-      <Section title="Keys">
-        <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
-        <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
-        <Field label="Key email" value={row.keyEmailStatus || "—"} />
-      </Section>
-      <Section title="Quote">
-        {row.quote ? (
-          <>
-            <Field label="Quote" value={row.quote.number || "Quote"} />
-            <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || row.quote.amountNote || "Amount missing"} />
-          </>
-        ) : <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>}
-      </Section>
-      <Section title="Invoices">
-        {row.invoices.length > 0 ? row.invoices.map((invoice) => (
-          <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), showInvoiceStatus ? (invoice.docStatus ?? "").trim() : "", invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
-        )) : <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>}
-      </Section>
+      {showKeys ? (
+        <Section title="Keys">
+          <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
+          <Field label="Keys returned" value={row.keysReturned ? "Yes" : "—"} />
+          <Field label="Key email" value={row.keyEmailStatus || "—"} />
+        </Section>
+      ) : null}
+      {showDocuments ? (
+        <>
+          <Section title="Quote">
+            {row.quote ? (
+              <>
+                <Field label="Quote" value={row.quote.number || "Quote"} />
+                <Field label="Amount inc GST" value={deskMoney(row.quote.amountInc ?? "") || row.quote.amountNote || "Amount missing"} />
+              </>
+            ) : <p className="col-span-2 text-sm text-slate-500">No quote on this job.</p>}
+          </Section>
+          <Section title="Invoices">
+            {row.invoices.length > 0 ? row.invoices.map((invoice) => (
+              <Field key={invoice.pageId} label={invoice.number || "Invoice"} value={[deskMoney(invoice.amountInc ?? ""), showInvoiceStatus ? (invoice.docStatus ?? "").trim() : "", invoice.dueOn ? `due ${deskShortDate(invoice.dueOn)}` : "", invoice.paidOn ? `paid ${deskShortDate(invoice.paidOn)}` : ""].filter(Boolean).join(" · ") || "—"} />
+            )) : <p className="col-span-2 text-sm text-slate-500">No invoice on this job.</p>}
+          </Section>
+        </>
+      ) : null}
     </>
   );
 }
@@ -357,8 +388,8 @@ function StepsBlock({ steps }: { steps: readonly DeskStepItem[] }) {
       {steps.map((step) => (
         <li key={step.id} className="flex flex-wrap items-baseline gap-x-1 text-xs leading-4 text-slate-800">
           <span>{step.text}</span>
-          {step.skipped && step.href ? (
-            <a href={step.href} onClick={(event) => event.stopPropagation()} className="font-semibold underline">{catchUpDoLabel}</a>
+          {(step.skipped || step.redo) && step.href ? (
+            <a href={step.href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="font-semibold underline">{catchUpDoLabel}</a>
           ) : null}
         </li>
       ))}
@@ -369,10 +400,11 @@ function StepsBlock({ steps }: { steps: readonly DeskStepItem[] }) {
 function ScheduleLink({ status, scheduled, jobId, business }: { status: string; scheduled: string; jobId: string; business: DeskRow["business"] }) {
   const offer = schedulePanelOffer(status, scheduled);
   if (!offer) return null;
+  const label = offer === "change" ? deskChangeTimeLabel : deskBookLabel;
   return (
-    <div className="mt-3 flex flex-col">
-      <a href={scheduleHref(jobId, business)} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{offer === "change" ? deskChangeTimeLabel : deskBookLabel}</a>
-      <ActionHint id="deskSchedule" />
+    <div>
+      <p className="text-xs font-medium text-slate-500">Booking</p>
+      <a href={scheduleHref(jobId, business)} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline">{label}</a>
     </div>
   );
 }
@@ -424,11 +456,11 @@ export function PhoneBoard({ rows, today, customerTitles = {} }: { rows: readonl
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
                 <div className="flex flex-col">
-                  <a href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">Open job</a>
+                  <a href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-slate-900 underline">Open job</a>
                   <ActionHint id="phoneOpenJob" />
                 </div>
                 <div className="flex flex-col">
-                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
+                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-slate-900 underline">{copyJobLabel}</a>
                   <ActionHint id="deskCopyJob" />
                 </div>
                 <ActionHint id="phoneDeskWork" />

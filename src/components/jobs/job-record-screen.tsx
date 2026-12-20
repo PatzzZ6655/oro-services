@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
@@ -30,6 +29,7 @@ import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { stageLine } from "@/lib/job-status/stage";
 import type { JobFamily } from "@/lib/platform/jobs/job-link";
@@ -155,7 +155,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     setNativeKey(data.nativeKeyEmail === true);
     setNativeNeighbour(data.nativeNeighbourEmail === true);
     setPickup(data.job.keyPickupDate.slice(0, 10));
-    setNeighbourSummary(data.job.description);
+    setNeighbourSummary(withoutScreenshotNote(data.job.description));
     setNeighbourDate(data.job.scheduled.slice(0, 10));
     const neighbour = data.job.contacts.find((contact) => contact.role === "neighbour" && contact.email);
     setNeighbourId(neighbour?.pageId ?? "");
@@ -286,14 +286,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     <Screen title="Job" back={<BackLink href="/jobs" />}>
       <header className="flex flex-col gap-1">
         <p className="text-sm">{businessLabel(business)}</p>
-        <a href={mapsHref(job.address)} className="text-2xl font-semibold underline">{job.address || job.title}</a>
+        <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="text-2xl font-semibold underline">{job.address || job.title}</a>
         <p className="text-base">{stageLine(job.status, { chaseStep: job.chaseStep })}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
         {job.vacant || family?.access === "vacant" ? <p className="text-sm font-semibold">Vacant</p> : null}
-        {family?.parent ? <a className="text-sm font-semibold underline" href={`/jobs/job/${family.parent.jobId}?business=${business}`}>Parent · {family.parent.stage || family.parent.address || "Open"}</a> : null}
+        {family?.parent ? <a className="text-sm font-semibold underline" href={`/jobs/job/${family.parent.jobId}?business=${business}`} target="_blank" rel="noopener noreferrer">Parent · {family.parent.stage || family.parent.address || "Open"}</a> : null}
         {family && family.children.length > 0 ? (
           <ul className="mt-2 flex flex-col gap-1">
             {family.children.map((child) => (
-              <li key={child.jobId}><a className="text-sm underline" href={`/jobs/job/${child.jobId}?business=${business}`}>{child.address || child.title} · {child.stage}</a></li>
+              <li key={child.jobId}><a className="text-sm underline" href={`/jobs/job/${child.jobId}?business=${business}`} target="_blank" rel="noopener noreferrer">{child.address || child.title} · {child.stage}</a></li>
             ))}
           </ul>
         ) : null}
@@ -401,7 +401,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       ) : null}
       <QuoteEntry
         prominent={quotingStatus(job.status)}
-        href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(job.description)}`}
+        href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(withoutScreenshotNote(job.description))}`}
         busy={Boolean(busy)}
       />
       <section className="flex flex-col gap-2 rounded-2xl border border-black p-4">
@@ -531,9 +531,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           ) : null}
         </section>
       ) : null}
-      <Link href={`/jobs/job/${id}/sms?business=${business}`} className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
+      <a href={`/jobs/job/${id}/sms?business=${business}`} target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
         Text this job
-      </Link>
+      </a>
       <ActionHint id="textJob" />
       {note ? <p className="text-base">{note}</p> : null}
       {failed !== "add" ? <ErrorBanner message={error} /> : null}
@@ -543,9 +543,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 }
 
 function QuoteEntry({ prominent, href }: { prominent: boolean; href: string; busy: boolean }) {
-  const button = <a href={href} className="flex min-h-14 items-center justify-center rounded-2xl bg-black px-4 text-lg font-semibold text-white">Create Quote</a>;
+  const button = <a href={href} target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-2xl bg-black px-4 text-lg font-semibold text-white">Create Quote</a>;
   if (prominent) return button;
-  return <a href={href} className="text-base font-semibold underline">Create Quote</a>;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="text-base font-semibold underline">Create Quote</a>;
 }
 
 function contactRoleValue(value: string): ContactRole {
@@ -702,5 +702,6 @@ function stepFacts(job: JobRecord, extra: {
     departSkippedAt: job.departSkippedAt,
     photoSkippedAt: job.photoSkippedAt,
     chaseStep: job.chaseStep,
+    statusStepMode: job.statusStepMode,
   };
 }

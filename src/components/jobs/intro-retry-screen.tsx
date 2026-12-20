@@ -18,6 +18,7 @@ import {
 } from "@/lib/jobs-app/intro-email";
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import type { JobRecord } from "@/lib/jobs-app/job-record";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { bouncedStepLabel } from "@/lib/intro-chip";
 
@@ -99,7 +100,7 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
         action: bounced && action === "send" ? "resend" : action,
         jobId: job?.jobId || id,
         business,
-        desc: job?.description ?? "",
+        desc: withoutScreenshotNote(job?.description ?? ""),
         address: job?.address ?? "",
         pmAgency: job?.customer ?? "",
         tenants: action === "send" ? recipients : people,
@@ -184,7 +185,7 @@ function introPreview(job: JobRecord, business: Business, people: IntroTenant[])
     brand: businessLabel(business),
     address: job.address,
     pmAgency: job.customer,
-    desc: job.description,
+    desc: withoutScreenshotNote(job.description),
     tenants: people,
   };
 }

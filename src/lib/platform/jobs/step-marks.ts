@@ -17,16 +17,17 @@ export type JobStepMarks = {
   departSkippedAt: string;
   photoSkippedAt: string;
   chaseStep: number;
+  statusStepMode: string;
 };
 
-const emptyMarks = (): JobStepMarks => ({ introSkippedAt: "", smsSkippedAt: "", bookSkippedAt: "", quoteSkippedAt: "", departSkippedAt: "", photoSkippedAt: "", chaseStep: 0 });
+const emptyMarks = (): JobStepMarks => ({ introSkippedAt: "", smsSkippedAt: "", bookSkippedAt: "", quoteSkippedAt: "", departSkippedAt: "", photoSkippedAt: "", chaseStep: 0, statusStepMode: "" });
 
 function compact(id: string): string {
   return id.replace(/-/g, "");
 }
 
 async function ensure(query: Query): Promise<void> {
-  for (const file of ["039_step_skips.sql", "040_quote_skip.sql", "041_flow_skips.sql"]) {
+    for (const file of ["039_step_skips.sql", "040_quote_skip.sql", "041_flow_skips.sql"]) {
     const source = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
     for (const statement of sqlStatements(source)) {
       if (statement.trim()) await query(statement);
@@ -61,7 +62,16 @@ export async function loadJobStepMarks(jobIds: readonly string[]): Promise<Map<s
         departSkippedAt: stamp(row.depart_skipped_at),
         photoSkippedAt: stamp(row.photo_skipped_at),
         chaseStep: 0,
+        statusStepMode: "",
       });
+    }
+    const modes = await opened.query<{ id: string; status_step_mode: string | null }>(
+      `SELECT replace(notion_id, '-', '') AS id, status_step_mode FROM platform.jobs WHERE replace(notion_id, '-', '') = ANY($1::text[])`,
+      [ids],
+    ).catch(() => []);
+    for (const row of modes) {
+      const current = marks.get(row.id) ?? emptyMarks();
+      marks.set(row.id, { ...current, statusStepMode: row.status_step_mode ?? "" });
     }
     for (const row of chases) {
       const current = marks.get(row.id) ?? emptyMarks();
@@ -123,6 +133,21 @@ export async function recordFlowSkip(input: { jobId: string; step: "depart" | "p
   const saved = await saveSkip(input.jobId, input.step, at);
   if (!saved) return { ok: false, message: "The step was not skipped. Nothing was sent." };
   return { ok: true, at, sends: false };
+}
+
+/** Saves the backward display choice. Completion timestamps stay. Nothing is sent. */
+export async function saveStatusStepMode(jobId: string, mode: "" | "kept" | "redo"): Promise<boolean> {
+  try {
+    const opened = await openBillingQuery();
+    if (!opened || opened.branch !== testBranchId) return false;
+    await opened.query(
+      `UPDATE platform.jobs SET status_step_mode = $2 WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
+      [jobId, mode],
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function saveSkip(jobId: string, step: SkippableStep | "depart" | "photo", at: string): Promise<boolean> {

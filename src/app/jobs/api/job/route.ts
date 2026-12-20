@@ -9,7 +9,7 @@ import { nativeKeyEmailEnabled, nativeNeighbourEmailEnabled } from "@/lib/platfo
 import { runNativeKeyPickup, runNativeNeighbourEmail } from "@/lib/platform/job-mail/send";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
 import { loadJobFamily } from "@/lib/platform/jobs/job-link";
-import { loadJobStepMarks, recordStepSkip } from "@/lib/platform/jobs/step-marks";
+import { loadJobStepMarks, recordStepSkip, saveStatusStepMode } from "@/lib/platform/jobs/step-marks";
 import type { SkippableStep } from "@/lib/jobs-app/step-skip";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
@@ -18,7 +18,12 @@ import { mapStatus } from "@/lib/job-status/map";
 import { statusShown } from "@/lib/job-status/shown-status";
 import { latestHandStatus, savePlatformStatus } from "@/lib/job-status/status-store";
 import { jobCopyPrefill } from "@/lib/jobs-app/job-copy";
-import { catchUpSteps, type CatchStepId } from "@/lib/jobs-app/status-catch-up";
+import { backwardAsk, backwardKeepLabel, backwardRedoLabel } from "@/lib/job-action-hints";
+import { catchUpSteps, statusMove, stepIsAfterStatus, type CatchStepId } from "@/lib/jobs-app/status-catch-up";
+import { introBody, introSubject } from "@/lib/jobs-app/intro-email";
+import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booking";
+import { completionHtml, completionPlain } from "@/lib/platform/completion/plan";
+import { businessLabel } from "@/lib/jobs-app/types";
 import { jobStepLinks } from "@/lib/jobs-app/next-step";
 import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
 import { setContactMute, withJobMutes } from "@/lib/platform/contacts/mute-store";
@@ -158,7 +163,22 @@ export async function POST(request: Request) {
     const loaded = await loadJob(business, jobId);
     if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message }, loaded.status);
     const planned = await planCatchUp(loaded.job, next, body?.quoteState);
-    if (action === "statusCatchUp") return jobsJson({ ok: true, direct: planned.steps.length === 0, steps: planned.steps });
+    const backward = statusMove(loaded.job.status, next) === "back";
+    if (action === "statusCatchUp") {
+      if (backward) return jobsJson({ ok: true, direct: false, backward: true, prompt: backwardAsk, redoLabel: backwardRedoLabel, keepLabel: backwardKeepLabel, steps: [] });
+      return jobsJson({ ok: true, direct: planned.steps.length === 0, steps: planned.steps });
+    }
+    if (backward) {
+      const choice = body?.backward === "redo" || body?.backward === "keep" ? body.backward : "";
+      if (!choice) return jobsJson({ ok: false, message: backwardAsk, sends: false }, 400);
+      const ok = await patchJob(jobId, { Status: { select: { name: next } } });
+      if (!ok) return jobsJson({ ok: false, message: "The status could not be saved." }, 502);
+      await rememberStatus(business, jobId, loaded.job.status, next);
+      await saveStatusStepMode(jobId, choice === "redo" ? "redo" : "kept");
+      const messages = choice === "redo" ? redoMessages(loaded.job, next) : [];
+      return jobsJson({ ok: true, status: next, main: mapStatus(next)?.main ?? "", href: "", sends: false, messages });
+    }
+    await saveStatusStepMode(jobId, "");
     for (const step of planned.steps) {
       const choice = choiceFor(body?.choices, step.id);
       if (choice === "do") continue;
@@ -170,6 +190,62 @@ export async function POST(request: Request) {
     await rememberStatus(business, jobId, loaded.job.status, next);
     const first = planned.steps.find((step) => choiceFor(body?.choices, step.id) === "do");
     return jobsJson({ ok: true, status: next, main: mapStatus(next)?.main ?? "", href: first?.href ?? "", sends: false });
+  }
+
+  if (action === "statusRedoSend") {
+    if (body?.confirm !== true) return jobsJson({ ok: false, message: "Confirm before sending. Nothing was sent.", sends: false }, 400);
+    const step = body?.step === "intro" || body?.step === "sms" || body?.step === "completion" ? body.step : "";
+    const text = typeof body?.body === "string" ? body.body.trim() : "";
+    if (!step || !text) return jobsJson({ ok: false, message: "Enter the message. Nothing was sent.", sends: false }, 400);
+    const loaded = await loadJob(business, jobId);
+    if (!loaded.ok) return jobsJson({ ok: false, message: loaded.message, sends: false }, loaded.status);
+    const contacts = await withJobMutes(loaded.job.jobId, loaded.job.contacts);
+    const tenants = contacts.filter((contact) => contact.role === "tenant");
+    if (step === "sms") {
+      const phones = tenants.filter((contact) => contact.phone && !contact.phoneMuted).map((contact) => contact.phone);
+      const { smsHref } = await import("@/lib/jobs-app/sms");
+      const link = smsHref(phones, text);
+      if (!link) return jobsJson({ ok: false, message: "No tenant mobile is ready. Nothing was sent.", sends: false }, 400);
+      return jobsJson({ ok: true, sends: false, manual: true, href: link.href, message: "Messages opens with this text. It is sent only if you send it there." });
+    }
+    if (step === "completion") {
+      const { sendCompletionMessage } = await import("@/lib/platform/leave/completion-send");
+      const sent = await sendCompletionMessage({ business, jobId, includeVoucher: false, includeReview: false, confirm: true, text, resend: true });
+      return jobsJson({ ...sent, sends: sent.ok }, sent.ok ? 200 : 400);
+    }
+    const phones = loaded.job.contacts.map((contact) => contact.phone);
+    const subject = typeof body?.subject === "string" ? body.subject : "";
+    const { nativeIntroAllowed, nativeIntroEnabled } = await import("@/lib/platform/intro/plan");
+    const { sendNativeIntro } = await import("@/lib/platform/intro/send");
+    if (nativeIntroEnabled() && nativeIntroAllowed(phones)) {
+      const sent = await sendNativeIntro({
+        phones,
+        action: "send",
+        business,
+        jobId,
+        address: loaded.job.address,
+        pmAgency: loaded.job.customer,
+        desc: loaded.job.description,
+        subject,
+        body: text,
+        tenants: tenants.map((contact) => ({ name: contact.name, email: contact.emailMuted ? "" : contact.email })),
+        resend: true,
+      });
+      return jobsJson({ ...sent.body, sends: sent.body.ok && sent.body.status === "sent" }, sent.status);
+    }
+    const { sendIntroEmail } = await import("@/lib/jobs-app/webhooks");
+    const sent = await sendIntroEmail({
+      jobId,
+      business,
+      desc: loaded.job.description,
+      address: loaded.job.address,
+      pmAgency: loaded.job.customer,
+      tenants: tenants.map((contact) => ({ name: contact.name, email: contact.emailMuted ? "" : contact.email })),
+      action: "send",
+      subject,
+      body: text,
+    });
+    return jobsJson({ ...sent.body, sends: sent.body.ok }, sent.status);
   }
 
   if (action === "status") {
@@ -262,6 +338,34 @@ async function planCatchUp(job: JobRecord, to: string, quoteState: unknown): Pro
     quoteRecorded: (quotes?.quoteCount ?? 0) > 0 || quoteName === "draft" || quoteName === "sent" || quoteName === "accepted" || quoteName === "variation",
   });
   return { steps: steps.map((step) => ({ ...step, href: href[step.id] })) };
+}
+
+function redoMessages(job: JobRecord, to: string): { id: string; label: string; channel: "email" | "sms"; subject: string; body: string }[] {
+  const tenants = job.contacts.filter((contact) => contact.role === "tenant");
+  const rows: { id: string; label: string; channel: "email" | "sms"; subject: string; body: string }[] = [];
+  if (stepIsAfterStatus("intro", to) && !job.vacant) {
+    rows.push({
+      id: "intro",
+      label: "Intro email",
+      channel: "email",
+      subject: introSubject(job.address || job.title, businessLabel(job.business)),
+      body: introBody({ business: job.business, brand: businessLabel(job.business), address: job.address || job.title, pmAgency: job.customer, desc: job.description, tenants: tenants.map((contact) => ({ name: contact.name, email: contact.email })) }, tenants[0]?.name ?? ""),
+    });
+  }
+  if (stepIsAfterStatus("sms", to) && !job.vacant) {
+    rows.push({
+      id: "sms",
+      label: "First booking text",
+      channel: "sms",
+      subject: "",
+      body: firstBookingSms({ greetingName: firstBookingGreetingName(tenants), brand: businessLabel(job.business), address: job.address || job.title, description: job.description, agency: job.customer }),
+    });
+  }
+  if (stepIsAfterStatus("completion", to)) {
+    const html = completionHtml({ business: job.business, address: job.address || job.title, names: tenants.map((contact) => contact.name), vacant: job.vacant });
+    rows.push({ id: "completion", label: "Completion email", channel: "email", subject: "", body: completionPlain(html) });
+  }
+  return rows;
 }
 
 /** Best effort. A real job has no test-copy row, and the Notion status is already saved. */

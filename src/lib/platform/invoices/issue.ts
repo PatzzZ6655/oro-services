@@ -1,5 +1,6 @@
 import { issueInvoice, type InvoiceBusiness, type NumberLedger } from "@/lib/platform/invoices/numbering";
 import { invoiceDueDate, printedInvoiceNumber, taxInvoiceTokens, type InvoiceKind, type TokenFill } from "@/lib/platform/invoices/tokens";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 export type IssueJob = {
   id: string;
@@ -52,7 +53,7 @@ export function issueDraft(ledger: NumberLedger, input: { job: IssueJob; kind: I
     invoiceId: issued.number,
     issueDate,
     amountExGst: input.amountEx,
-    scopeArea: input.job.description,
+    scopeArea: withoutScreenshotNote(input.job.description),
   });
   const gst = tokens.find((token) => token.token === "gst_amount" || token.token === "project_gst" || token.token === "gst_on_deposit")?.value ?? "";
   const total = tokens.find((token) => token.token === "total_inc_gst" || token.token === "project_total_inc_gst" || token.token === "deposit_total_incl")?.value ?? "";

@@ -62,7 +62,7 @@ export function TenantMuteControls({
           <button
             type="button"
             disabled={Boolean(busy)}
-            className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${phoneMuted ? "border-black bg-black text-white" : "border-black bg-white"}`}
+            className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${phoneMuted ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`}
             onClick={() => void toggle("phone", phone, !phoneMuted)}
           >
             {phoneMuted ? `Clear ${wrongPhoneLabel}` : wrongPhoneLabel}
@@ -72,7 +72,7 @@ export function TenantMuteControls({
           <button
             type="button"
             disabled={Boolean(busy)}
-            className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${emailMuted ? "border-black bg-black text-white" : "border-black bg-white"}`}
+            className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${emailMuted ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`}
             onClick={() => void toggle("email", email, !emailMuted)}
           >
             {emailMuted ? `Clear ${wrongEmailLabel}` : wrongEmailLabel}
@@ -81,7 +81,7 @@ export function TenantMuteControls({
       </div>
       {(emailMuted || bounced) && email.trim() ? (
         href ? (
-          <a href={href} className="w-fit text-sm font-semibold underline">Ask PM for the correct email</a>
+          <a href={href} className="w-fit text-sm font-semibold text-slate-900 underline">Ask PM for the correct email</a>
         ) : (
           <p className="whitespace-pre-line text-sm text-neutral-700">{draft.body}</p>
         )

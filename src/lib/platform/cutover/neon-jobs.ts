@@ -100,18 +100,7 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
   ).catch(() => []);
   const row = rows[0];
   if (!row) return null;
-  const tenants = await db<{ id: string; name: string; phone: string | null; email: string | null }>(
-    `SELECT id, name, phone, email FROM platform.job_tenants WHERE job_id = $1 OR job_id = $2`,
-    [forms[0], forms[1]],
-  ).catch(() => []);
-  const contacts: JobContact[] = tenants.map((tenant) => ({
-    pageId: tenant.id,
-    name: tenant.name,
-    phone: tenant.phone ?? "",
-    email: tenant.email ?? "",
-    role: contactRole("tenant"),
-    googleStatus: "",
-  }));
+  const contacts = await loadOwnedContacts(db, forms);
   return {
     business,
     jobId: id,
@@ -139,6 +128,44 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
     completedAt: row.completed_at ?? "",
     ...(await ownJobNotionLink(db, row.notion_id || id)),
   };
+}
+
+/** Own-database contacts keep the role saved on the job. Tenants already stored only in job_tenants stay tenants. */
+async function loadOwnedContacts(db: Query, forms: [string, string]): Promise<JobContact[]> {
+  const linked = await db<{ id: string; name: string | null; phone: string | null; email: string | null; role: string | null }>(
+    `SELECT c.notion_id AS id, c.name, c.phone, c.email, jc.role
+     FROM platform.job_contacts jc
+     JOIN platform.contacts c ON c.notion_id = jc.contact_id
+     WHERE (jc.job_id = $1 OR jc.job_id = $2) AND jc.role <> 'customer'`,
+    [forms[0], forms[1]],
+  ).catch(() => []);
+  const contacts: JobContact[] = linked.map((row) => ({
+    pageId: row.id,
+    name: row.name ?? "",
+    phone: row.phone ?? "",
+    email: row.email ?? "",
+    role: contactRole(row.role ?? ""),
+    googleStatus: "",
+  }));
+  const seen = new Set(contacts.map((contact) => contact.pageId.replace(/-/g, "").toLowerCase()));
+  const tenants = await db<{ id: string; name: string; phone: string | null; email: string | null }>(
+    `SELECT id, name, phone, email FROM platform.job_tenants WHERE job_id = $1 OR job_id = $2`,
+    [forms[0], forms[1]],
+  ).catch(() => []);
+  for (const tenant of tenants) {
+    const key = tenant.id.replace(/-/g, "").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    contacts.push({
+      pageId: tenant.id,
+      name: tenant.name,
+      phone: tenant.phone ?? "",
+      email: tenant.email ?? "",
+      role: contactRole("tenant"),
+      googleStatus: "",
+    });
+  }
+  return contacts;
 }
 
 async function ownJobNotionLink(query: Query, jobId: string): Promise<{ native?: boolean; notionPageId?: string }> {

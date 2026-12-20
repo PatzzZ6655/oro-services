@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
@@ -34,6 +34,11 @@ import type { Business } from "@/lib/jobs-app/types";
 import { invoiceKeptNote, invoiceModulesOff, optionalModulesFor, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
+
+function WizardButton({ desk, variant = "solid", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { desk: boolean; variant?: "solid" | "outline" | "text" }) {
+  if (!desk) return <JobsButton variant={variant} {...props} />;
+  return <button className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" {...props} />;
+}
 
 function googleDocId(url: string): string {
   return /\/document\/d\/([A-Za-z0-9_-]+)/.exec(url)?.[1] ?? "";
@@ -249,6 +254,7 @@ export function InvoiceWizard({
   showFinal = false,
   draftKey = invoiceDraftKey,
   hideEmail = false,
+  tone = "jobs",
   onBack,
   onDone,
   onEmailed,
@@ -265,12 +271,23 @@ export function InvoiceWizard({
   showFinal?: boolean;
   draftKey?: string;
   hideEmail?: boolean;
+  tone?: "jobs" | "desk";
   onBack: () => void;
   onDone: () => void;
   onEmailed?: () => void;
   onCreated?: (created: { docId: string; docUrl: string; pdfUrl: string; invoiceNumber: string }) => void;
 }) {
   const router = useRouter();
+  const desk = tone === "desk";
+  const textClass = desk ? "text-sm text-slate-900" : "text-base";
+  const headingClass = desk ? "text-sm font-semibold text-slate-900" : "text-lg font-semibold";
+  const labelClass = desk ? "flex flex-col gap-1 text-xs font-medium text-slate-500" : "flex flex-col gap-2 text-base";
+  const inputClass = desk ? "min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-900" : fieldClass;
+  const checkClass = desk ? "flex items-center gap-2 text-sm text-slate-900" : "flex min-h-14 items-center gap-3 text-base";
+  const linkClass = desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline";
+  const choiceClass = (on: boolean, off = false) => desk
+    ? `w-fit text-left text-sm font-semibold underline ${off ? "text-slate-400" : "text-slate-900"}`
+    : `min-h-14 rounded-2xl border border-black text-lg font-semibold ${off ? "border-neutral-300 text-neutral-500" : on ? "bg-black text-white" : "bg-white text-black"}`;
   const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address, draftKey)));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -562,6 +579,7 @@ export function InvoiceWizard({
         pdfUrl={form.pdfUrl}
         greetingName={clientName}
         invoiceType={form.invoiceType}
+        tone={tone}
         prefill={{ completed, additional: form.tasks.find((task) => task.label.trim().toLowerCase() === "additional work")?.text ?? "" }}
         onSent={onEmailed}
         onBack={() => setEmailOpen(false)}
@@ -573,7 +591,7 @@ export function InvoiceWizard({
   const back = (
     <button
       type="button"
-      className="min-h-11 text-base font-semibold underline"
+      className={desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "min-h-11 text-base font-semibold underline"}
       onClick={() => {
         setError("");
         if (form.step === "type") onBack();
@@ -587,12 +605,12 @@ export function InvoiceWizard({
   );
 
   return (
-    <Screen title="Tax invoice" back={back}>
-      {busy ? <Spinner label={busy} /> : null}
-      {error ? <Alert>{error}</Alert> : null}
+    <InvoiceFrame desk={desk} back={back}>
+      {busy ? (desk ? <p className="text-sm text-slate-500">{busy}</p> : <Spinner label={busy} />) : null}
+      {error ? (desk ? <p className="text-sm text-slate-900">{error}</p> : <Alert>{error}</Alert>) : null}
       {form.step === "type" && !busy ? (
         <div className="flex flex-col gap-3">
-          <p className="text-base">What kind of invoice is this?</p>
+          <p className={textClass}>What kind of invoice is this?</p>
           {(native ? nativeInvoiceTypeList(showFinal) : invoiceTypes).map((type) => {
             const choice = typeChoices.find((item) => item.type === type);
             const off = native && choice ? !choice.available : false;
@@ -602,51 +620,51 @@ export function InvoiceWizard({
                   type="button"
                   disabled={off}
                   onClick={() => { if (!off) patch({ invoiceType: type }); }}
-                  className={`min-h-14 rounded-2xl border border-black text-lg font-semibold ${off ? "border-neutral-300 text-neutral-500" : form.invoiceType === type ? "bg-black text-white" : "bg-white text-black"}`}
+                  className={choiceClass(form.invoiceType === type, off)}
                 >
                   {native ? nativeInvoiceChoiceLabel(type) : invoiceTypeLabel(type)}
                 </button>
-                {off && choice?.note ? <p className="text-base">{choice.note}</p> : null}
+                {off && choice?.note ? <p className={textClass}>{choice.note}</p> : null}
               </div>
             );
           })}
-          <JobsButton type="button" onClick={loadContext} disabled={typeChoices.some((item) => item.type === form.invoiceType && !item.available)}>
+          <WizardButton desk={desk} type="button" onClick={loadContext} disabled={typeChoices.some((item) => item.type === form.invoiceType && !item.available)}>
             Continue
-          </JobsButton>
+          </WizardButton>
         </div>
       ) : null}
       {form.step === "context" && !busy ? (
         <div className="flex flex-col gap-4">
-          {form.existingWarning ? <Alert>{form.existingWarning}</Alert> : null}
-          <label className="flex flex-col gap-2 text-base">
+          {form.existingWarning ? (desk ? <p className="text-sm text-slate-900">{form.existingWarning}</p> : <Alert>{form.existingWarning}</Alert>) : null}
+          <label className={labelClass}>
             Invoice number
-            <input value={form.invoiceNumber} onChange={(event) => patch({ invoiceNumber: event.target.value })} className={fieldClass} />
+            <input value={form.invoiceNumber} onChange={(event) => patch({ invoiceNumber: event.target.value })} className={inputClass} />
           </label>
-          {form.numberNote ? <p className="text-base">{form.numberNote}</p> : null}
-          {form.numberHint ? <p className="text-base">{form.numberHint}</p> : null}
+          {form.numberNote ? <p className={textClass}>{form.numberNote}</p> : null}
+          {form.numberHint ? <p className={textClass}>{form.numberHint}</p> : null}
           <p>
-            <span className="text-sm text-neutral-600">Client</span>
-            <span className="mt-1 block text-lg">{form.clientName}</span>
+            <span className={desk ? "text-xs font-medium text-slate-500" : "text-sm text-neutral-600"}>Client</span>
+            <span className={desk ? "mt-0.5 block text-sm text-slate-900" : "mt-1 block text-lg"}>{form.clientName}</span>
           </p>
           <p>
-            <span className="text-sm text-neutral-600">Address</span>
-            <span className="mt-1 block text-lg">{form.address}</span>
+            <span className={desk ? "text-xs font-medium text-slate-500" : "text-sm text-neutral-600"}>Address</span>
+            <span className={desk ? "mt-0.5 block text-sm text-slate-900" : "mt-1 block text-lg"}>{form.address}</span>
           </p>
-          <JobsButton type="button" onClick={() => patch({ step: "dictate" })}>
+          <WizardButton desk={desk} type="button" onClick={() => patch({ step: "dictate" })}>
             Continue
-          </JobsButton>
+          </WizardButton>
         </div>
       ) : null}
       {form.step === "dictate" && !busy ? (
         <div className="flex flex-col gap-4">
-          <p className="text-base">{hint.english}</p>
-          <p className="text-base">{hint.chinese}</p>
-          <p className="text-base">{native ? "The job and leave notes are in the box. Photo notes stay out until you tick them." : "The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it."}</p>
+          <p className={textClass}>{hint.english}</p>
+          <p className={textClass}>{hint.chinese}</p>
+          <p className={textClass}>{native ? "The job and leave notes are in the box. Photo notes stay out until you tick them." : "The job, leave notes, and photo notes are in the box. Add a short note of the work, or dictate it."}</p>
           {native && form.photoOptions.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <p className="text-base font-semibold">Photo notes</p>
+              <p className={desk ? "text-sm font-semibold text-slate-900" : "text-base font-semibold"}>Photo notes</p>
               {form.photoOptions.map((item, index) => (
-                <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
+                <label key={`${item.label}-${index}`} className={checkClass}>
                   <input
                     type="checkbox"
                     className="h-6 w-6 accent-black"
@@ -658,57 +676,57 @@ export function InvoiceWizard({
               ))}
             </div>
           ) : null}
-          <label className="flex flex-col gap-2 text-base">
+          <label className={labelClass}>
             Work done
-            <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${fieldClass} min-h-48 py-3`} />
+            <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${inputClass} min-h-48 py-3`} />
           </label>
           <PriceHintLine business={business} text={`${form.dictation} ${form.primaryObjective}`} />
-          <JobsButton type="button" variant="outline" onClick={() => { if (!dictateInto((said) => setForm((current) => ({ ...current, dictation: current.dictation ? `${current.dictation} ${said}` : said })))) setError("Type the note in the box. This browser has no dictation."); }}>
+          <WizardButton desk={desk} type="button" variant="outline" onClick={() => { if (!dictateInto((said) => setForm((current) => ({ ...current, dictation: current.dictation ? `${current.dictation} ${said}` : said })))) setError("Type the note in the box. This browser has no dictation."); }}>
             Dictate
-          </JobsButton>
-          <JobsButton type="button" onClick={draft}>
+          </WizardButton>
+          <WizardButton desk={desk} type="button" onClick={draft}>
             Draft with AI
-          </JobsButton>
+          </WizardButton>
         </div>
       ) : null}
       {form.step === "edit" && !busy ? (
         <div className="flex flex-col gap-4">
-          {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc. They are not written for you.</p> : null}
+          {form.amountSuggestion ? <p className={textClass}>Quoted {form.amountSuggestion}. Type the amounts in the Doc. They are not written for you.</p> : null}
           {differences.length > 0 ? (
-            <section className="rounded-2xl border border-black p-3 text-sm">
+            <section className={desk ? "text-sm text-slate-900" : "rounded-2xl border border-black p-3 text-sm"}>
               <p className="font-semibold">Different from the quote</p>
               {differences.map((row) => <p key={row.label} className="mt-1">{row.label}: quote {row.quote}, invoice {row.invoice}</p>)}
             </section>
           ) : null}
-          <label className="flex flex-col gap-2 text-base">
+          <label className={labelClass}>
             Primary objective
-            <textarea value={form.primaryObjective} onChange={(event) => patch({ primaryObjective: event.target.value })} rows={3} className={`${fieldClass} py-3`} />
+            <textarea value={form.primaryObjective} onChange={(event) => patch({ primaryObjective: event.target.value })} rows={3} className={`${inputClass} py-3`} />
           </label>
           <div className="flex flex-col gap-3">
-            <p className="text-lg font-semibold">Tasks</p>
+            <p className={headingClass}>Tasks</p>
             {form.tasks.map((task, index) => (
-              <div key={index} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-                <input value={task.label} onChange={(event) => patch({ tasks: form.tasks.map((row, item) => (item === index ? { ...row, label: event.target.value } : row)) })} placeholder="Label" className={fieldClass} />
-                <textarea value={task.text} onChange={(event) => patch({ tasks: form.tasks.map((row, item) => (item === index ? { ...row, text: event.target.value } : row)) })} rows={3} className={`${fieldClass} py-3`} />
-                <button type="button" className="min-h-11 self-start text-base font-semibold underline" onClick={() => patch({ tasks: form.tasks.length === 1 ? [{ label: "", text: "" }] : form.tasks.filter((_, item) => item !== index) })}>
+              <div key={index} className={desk ? "flex flex-col gap-2" : "flex flex-col gap-2 rounded-2xl border border-black p-3"}>
+                <input value={task.label} onChange={(event) => patch({ tasks: form.tasks.map((row, item) => (item === index ? { ...row, label: event.target.value } : row)) })} placeholder="Label" className={inputClass} />
+                <textarea value={task.text} onChange={(event) => patch({ tasks: form.tasks.map((row, item) => (item === index ? { ...row, text: event.target.value } : row)) })} rows={3} className={`${inputClass} py-3`} />
+                <button type="button" className={desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "min-h-11 self-start text-base font-semibold underline"} onClick={() => patch({ tasks: form.tasks.length === 1 ? [{ label: "", text: "" }] : form.tasks.filter((_, item) => item !== index) })}>
                   Remove
                 </button>
               </div>
             ))}
-            <button type="button" className="min-h-14 rounded-2xl border border-black text-lg font-semibold" onClick={() => patch({ tasks: [...form.tasks, { label: "", text: "" }] })}>
+            <button type="button" className={desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "min-h-14 rounded-2xl border border-black text-lg font-semibold"} onClick={() => patch({ tasks: [...form.tasks, { label: "", text: "" }] })}>
               Add task
             </button>
           </div>
-          <label className="flex min-h-14 items-center gap-3 text-base">
+          <label className={checkClass}>
             <input type="checkbox" className="h-6 w-6 accent-black" checked={form.recommendationOn} onChange={(event) => patch({ recommendationOn: event.target.checked })} />
             Include recommendation
           </label>
           {form.recommendationOn ? (
-            <textarea value={form.recommendation} onChange={(event) => patch({ recommendation: event.target.value })} rows={3} className={`${fieldClass} py-3`} />
+            <textarea value={form.recommendation} onChange={(event) => patch({ recommendation: event.target.value })} rows={3} className={`${inputClass} py-3`} />
           ) : null}
-          {native ? null : <label className="flex flex-col gap-2 text-base">
+          {native ? null : <label className={labelClass}>
             Notes
-            <select value={form.notesMode} onChange={(event) => patch({ notesMode: event.target.value as NotesMode })} className={fieldClass}>
+            <select value={form.notesMode} onChange={(event) => patch({ notesMode: event.target.value as NotesMode })} className={inputClass}>
               <option value="remove">Remove</option>
               <option value="custom">Custom</option>
               <option value="append">Append</option>
@@ -717,9 +735,9 @@ export function InvoiceWizard({
           </label>}
           {form.suggestions.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <p className="text-lg font-semibold">Suggested additions</p>
+              <p className={headingClass}>Suggested additions</p>
               {form.suggestions.map((item) => (
-                <button key={item} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => addClause(item)}>
+                <button key={item} type="button" className={desk ? "w-fit text-left text-sm font-semibold text-slate-900 underline" : "min-h-11 rounded-2xl border border-black px-3 text-left text-base"} onClick={() => addClause(item)}>
                   {item}
                 </button>
               ))}
@@ -728,26 +746,26 @@ export function InvoiceWizard({
           {form.clauses.length > 0 ? (
             <div className="flex flex-col gap-2">
               {form.clauses.map((clause) => (
-                <button key={clause} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => addClause(clause)}>
+                <button key={clause} type="button" className={desk ? "w-fit text-left text-sm font-semibold text-slate-900 underline" : "min-h-11 rounded-2xl border border-black px-3 text-left text-base"} onClick={() => addClause(clause)}>
                   {clause}
                 </button>
               ))}
             </div>
           ) : null}
-          {native ? null : <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} />}
-          {native ? null : <SnippetPicker business={business} onInsert={(text) => addClause(text)} />}
-          {native ? null : <label className="flex flex-col gap-2 text-base">
+          {native ? null : <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${inputClass} py-3`} />}
+          {native ? null : <SnippetPicker business={business} tone={tone} onInsert={(text) => addClause(text)} />}
+          {native ? null : <label className={labelClass}>
             QA box
-            <select value={form.qaBox} onChange={(event) => patch({ qaBox: event.target.value as QaChoice })} className={fieldClass}>
+            <select value={form.qaBox} onChange={(event) => patch({ qaBox: event.target.value as QaChoice })} className={inputClass}>
               <option value="keep">Keep</option>
               <option value="remove">Remove</option>
             </select>
           </label>}
           {form.missing.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <p className="text-lg font-semibold">Might be missing</p>
+              <p className={headingClass}>Might be missing</p>
               {form.missing.map((item) => (
-                <button key={item} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => addClause(item)}>
+                <button key={item} type="button" className={desk ? "w-fit text-left text-sm font-semibold text-slate-900 underline" : "min-h-11 rounded-2xl border border-black px-3 text-left text-base"} onClick={() => addClause(item)}>
                   {item}
                 </button>
               ))}
@@ -755,9 +773,9 @@ export function InvoiceWizard({
           ) : null}
           {form.questions.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <p className="text-lg font-semibold">Questions</p>
+              <p className={headingClass}>Questions</p>
               {form.questions.map((item) => (
-                <button key={item} type="button" className="min-h-11 rounded-2xl border border-black px-3 text-left text-base" onClick={() => addClause(item)}>
+                <button key={item} type="button" className={desk ? "w-fit text-left text-sm font-semibold text-slate-900 underline" : "min-h-11 rounded-2xl border border-black px-3 text-left text-base"} onClick={() => addClause(item)}>
                   {item}
                 </button>
               ))}
@@ -765,41 +783,41 @@ export function InvoiceWizard({
           ) : null}
           <PriceHintLine business={business} text={`${form.primaryObjective} ${form.tasks.map((task) => `${task.label} ${task.text}`).join(" ")} ${form.dictation}`} />
           <div className="flex flex-col gap-2">
-            <p className="text-base">Amount layout. Amounts are filled in the document, not here.</p>
+            <p className={textClass}>Amount layout. Amounts are filled in the document, not here.</p>
             {amountLayouts.map((layout) => (
-              <button key={layout} type="button" onClick={() => patch({ amountLayout: layout })} className={`min-h-14 rounded-2xl border border-black text-lg font-semibold ${form.amountLayout === layout ? "bg-black text-white" : "bg-white"}`}>
+              <button key={layout} type="button" onClick={() => patch({ amountLayout: layout })} className={choiceClass(form.amountLayout === layout)}>
                 {amountLayoutLabel(layout)}
               </button>
             ))}
           </div>
           {form.amountLayout === "separate" ? (
-            <label className="flex flex-col gap-2 text-base">
+            <label className={labelClass}>
               Labour label
-              <input value={form.labourLabel} onChange={(event) => patch({ labourLabel: event.target.value })} className={fieldClass} />
+              <input value={form.labourLabel} onChange={(event) => patch({ labourLabel: event.target.value })} className={inputClass} />
             </label>
           ) : null}
           {form.amountLayout === "callout" ? (
-            <label className="flex min-h-14 items-center gap-3 text-base">
+            <label className={checkClass}>
               <input type="checkbox" className="h-6 w-6 accent-black" checked={form.keepCallout} onChange={(event) => patch({ keepCallout: event.target.checked })} />
               Keep the callout
             </label>
           ) : null}
-          <label className="flex flex-col gap-2 text-base">
+          <label className={labelClass}>
             Variation reason (optional)
-            <textarea value={form.variationDesc} onChange={(event) => patch({ variationDesc: event.target.value })} rows={2} className={`${fieldClass} py-3`} />
+            <textarea value={form.variationDesc} onChange={(event) => patch({ variationDesc: event.target.value })} rows={2} className={`${inputClass} py-3`} />
           </label>
           {form.invoiceType === "deposit" ? (
             <div className="flex flex-col gap-3">
-              <label className="flex flex-col gap-2 text-base">
+              <label className={labelClass}>
                 Scope area
-                <input value={form.scopeArea} onChange={(event) => patch({ scopeArea: event.target.value })} className={fieldClass} />
+                <input value={form.scopeArea} onChange={(event) => patch({ scopeArea: event.target.value })} className={inputClass} />
               </label>
-              <label className="flex flex-col gap-2 text-base">
+              <label className={labelClass}>
                 Deposit objective
-                <textarea value={form.depositObjective} onChange={(event) => patch({ depositObjective: event.target.value })} rows={2} className={`${fieldClass} py-3`} />
+                <textarea value={form.depositObjective} onChange={(event) => patch({ depositObjective: event.target.value })} rows={2} className={`${inputClass} py-3`} />
               </label>
               {form.conditions.map((item, index) => (
-                <label key={`${item.text}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
+                <label key={`${item.text}-${index}`} className={checkClass}>
                   <input
                     type="checkbox"
                     className="h-6 w-6 accent-black"
@@ -811,64 +829,67 @@ export function InvoiceWizard({
               ))}
             </div>
           ) : null}
-          <ReviseBox busy={busy !== ""} rounds={form.rounds} onRevise={(message) => void revise(message)} />
+          <ReviseBox busy={busy !== ""} rounds={form.rounds} tone={tone} onRevise={(message) => void revise(message)} />
           {form.invoiceType === "final" && form.priorInvoices.length > 0 ? (
             <div className="flex flex-col gap-1">
-              <p className="text-base font-semibold">Earlier invoices on this job</p>
-              {form.priorInvoices.map((item) => <p key={item} className="text-base">{item}</p>)}
-              <p className="text-base">These are a hint only. They are not written into the Doc.</p>
+              <p className={desk ? "text-sm font-semibold text-slate-900" : "text-base font-semibold"}>Earlier invoices on this job</p>
+              {form.priorInvoices.map((item) => <p key={item} className={textClass}>{item}</p>)}
+              <p className={textClass}>These are a hint only. They are not written into the Doc.</p>
             </div>
           ) : null}
           {native ? (
             <div className="flex flex-col gap-2">
-              <p className="text-base font-semibold">Keep in the Doc</p>
-              <p className="text-base">{invoiceKeptNote(form.invoiceType)}</p>
+              <p className={desk ? "text-sm font-semibold text-slate-900" : "text-base font-semibold"}>Keep in the Doc</p>
+              <p className={textClass}>{invoiceKeptNote(form.invoiceType)}</p>
               {(form.invoiceType === "stage1" || form.invoiceType === "stage2") && !form.stageAmountsReady ? <ActionHint id="stageAmounts" /> : null}
               {optionalModulesFor(form.invoiceType).map((key) => {
                 const label = key === "materials" ? "Materials row" : key === "callout" ? "Call-out Fee row" : key === "variation" ? "Other / Variation row" : key === "deduction" ? "Call-out deduction row" : key === "qa" ? "QA box" : key === "notesTerms" ? "NOTES terms" : key === "investigative" ? "Investigative Repairs" : "Custom note";
                 return (
-                <label key={key} className="flex min-h-14 items-center gap-3 text-base">
+                <label key={key} className={checkClass}>
                   <input type="checkbox" className="h-6 w-6 accent-black" checked={form.modules[key]} onChange={(event) => patch({ modules: { ...form.modules, [key]: event.target.checked } })} />
                   {label}
                 </label>
                 );
               })}
-              {form.modules.customNote ? <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${fieldClass} py-3`} placeholder="Custom note" /> : null}
-              {form.modules.customNote || form.modules.notesTerms ? <SnippetPicker business={business} onInsert={(text) => addClause(text)} /> : null}
+              {form.modules.customNote ? <textarea value={form.notesText} onChange={(event) => patch({ notesText: event.target.value })} rows={3} className={`${inputClass} py-3`} placeholder="Custom note" /> : null}
+              {form.modules.customNote || form.modules.notesTerms ? <SnippetPicker business={business} tone={tone} onInsert={(text) => addClause(text)} /> : null}
               {form.photoOptions.map((item, index) => (
-                <label key={`${item.label}-${index}`} className="flex min-h-14 items-center gap-3 text-base">
+                <label key={`${item.label}-${index}`} className={checkClass}>
                   <input type="checkbox" className="h-6 w-6 accent-black" checked={item.on} onChange={(event) => patch({ photoOptions: form.photoOptions.map((row, itemIndex) => (itemIndex === index ? { ...row, on: event.target.checked } : row)) })} />
                   {item.label}
                 </label>
               ))}
             </div>
           ) : null}
-          <JobsButton type="button" onClick={generate} disabled={busy !== ""}>
+          <WizardButton desk={desk} type="button" onClick={generate} disabled={busy !== ""}>
             Create
-          </JobsButton>
+          </WizardButton>
         </div>
       ) : null}
       {form.step === "ready" && !busy ? (
         <div className="flex flex-col gap-4">
-          <p className="text-lg font-semibold">{form.createdMessage || "Word draft is ready."}</p>
-          {form.isTest ? <p className="text-base">Test document.</p> : null}
-          {form.templateCheck ? <p className="text-base">{form.templateCheck}</p> : null}
-          {form.amountSuggestion ? <p className="text-base">Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
+          <p className={headingClass}>{form.createdMessage || "Word draft is ready."}</p>
+          {form.isTest ? <p className={textClass}>Test document.</p> : null}
+          {form.templateCheck ? <p className={textClass}>{form.templateCheck}</p> : null}
+          {form.amountSuggestion ? <p className={textClass}>Quoted {form.amountSuggestion}. Type the amounts in the Doc.</p> : null}
           {(form.invoiceType === "stage1" || form.invoiceType === "stage2") && !form.stageAmountsReady ? <ActionHint id="stageAmounts" /> : null}
-          {form.isTest && !googleDocId(form.docUrl) ? <p className="text-base">Choose a type and Create. That copies the template.</p> : null}
-          {googleDocId(form.docUrl) ? <a href={`https://docs.google.com/document/d/${googleDocId(form.docUrl)}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
-          {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-          {form.pdfUrl && !hideEmail ? <><JobsButton type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</JobsButton><ActionHint id="invoicePrepare" /></> : null}
+          {form.isTest && !googleDocId(form.docUrl) ? <p className={textClass}>Choose a type and Create. That copies the template.</p> : null}
+          {googleDocId(form.docUrl) ? <a href={`https://docs.google.com/document/d/${googleDocId(form.docUrl)}`} className={linkClass} target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
+          {form.pdfUrl ? <a key={form.pdfUrl} href={form.pdfUrl} className={linkClass} target="_blank" rel="noopener noreferrer">PDF</a> : null}
+          {form.pdfUrl && !hideEmail ? <><WizardButton desk={desk} type="button" variant="outline" onClick={() => setEmailOpen(true)}>Prepare email</WizardButton><ActionHint id="invoicePrepare" /></> : null}
           {form.notionUrl ? (
-            <JobsLink href={form.notionUrl} variant="outline">
-              Open in Notion
-            </JobsLink>
+            desk ? <a href={form.notionUrl} target="_blank" rel="noopener noreferrer" className={linkClass}>Open in Notion</a> : <JobsLink href={form.notionUrl} variant="outline">Open in Notion</JobsLink>
           ) : null}
-          <JobsButton type="button" variant="text" onClick={onDone}>
+          <WizardButton desk={desk} type="button" variant="text" onClick={onDone}>
             Done
-          </JobsButton>
+          </WizardButton>
         </div>
       ) : null}
-    </Screen>
+    </InvoiceFrame>
   );
+}
+
+function InvoiceFrame({ desk, back, children }: { desk: boolean; back: ReactNode; children: ReactNode }) {
+  if (desk) return <div className="flex flex-col gap-3 text-sm text-slate-900">{back}{children}</div>;
+  return <Screen title="Tax invoice" back={back}>{children}</Screen>;
 }

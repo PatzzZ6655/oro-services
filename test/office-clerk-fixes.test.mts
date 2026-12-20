@@ -50,6 +50,7 @@ test("office screens search jobs, open details from the address, and keep risky 
   assert.equal(desk.includes("New job"), false);
   assert.match(board, /onOpen\(\)/);
   assert.match(board, /Open in Maps/);
+  assert.match(board, /showMaps=\{false\}/);
   assert.match(board, /max-w-3xl/);
   assert.match(docs, /amountShown/);
   assert.match(docs, /No PDF/);

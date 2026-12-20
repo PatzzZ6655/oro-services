@@ -80,6 +80,7 @@ export async function queueCompletionEmail(input: {
   markEmailed?: () => Promise<boolean>;
   clearEmailed?: () => Promise<boolean>;
   alreadyEmailed?: () => Promise<"yes" | "no" | "unknown">;
+  resend?: boolean;
 }): Promise<{ status: "sent" | "queued" | "skipped" | "refused"; to: string }> {
   if (!nativeCompletionAllowed(input.phones, input.env)) return { status: "refused", to: "" };
   const to = completionRecipient(input.phones, input.letter.emails, input.env);
@@ -89,7 +90,7 @@ export async function queueCompletionEmail(input: {
   const brand = completionBrand(input.letter.business);
   const subject = input.letter.subject?.trim() || completionSubject(input.letter.address, input.letter.business, { replyTo: input.letter.replyTo, vacant: input.letter.vacant });
   const html = input.letter.html?.trim() || completionHtml(input.letter);
-  if (realJob) {
+  if (realJob && input.resend !== true) {
     const state = await (input.alreadyEmailed ?? (() => completionWasEmailed(input.letter.jobId)))();
     if (state !== "no") {
       console.info(`completion email skipped; Completion Emailed ${state === "yes" ? "is already ticked" : "could not be read"} for ${input.letter.jobId}`);
@@ -97,7 +98,12 @@ export async function queueCompletionEmail(input: {
     }
   }
   const existing = await input.query<Row>(`SELECT job_id, business, status, subject, html, message_id FROM platform.completion_emails WHERE job_id = $1`, [input.letter.jobId]);
-  if (existing[0]?.status === "sent" || (realJob && existing[0]?.status === "queued")) {
+  if (input.resend === true && existing[0]) {
+    await input.query(
+      `UPDATE platform.completion_emails SET status = 'queued', subject = $2, html = $3, to_address = $4 WHERE job_id = $1`,
+      [input.letter.jobId, subject, html, to],
+    );
+  } else if (existing[0]?.status === "sent" || (realJob && existing[0]?.status === "queued")) {
     console.info(`completion email skipped; a native email is already ${existing[0]?.status} for ${input.letter.jobId}`);
     return { status: "skipped", to };
   }

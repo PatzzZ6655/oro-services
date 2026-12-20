@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Business } from "@/lib/jobs-app/types";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { emailBodyHtml } from "@/lib/email-signature";
 import { sendIntroFromCompany } from "@/lib/gmail";
@@ -283,7 +284,7 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
       tenantEmail: job.contacts[0]?.email ?? "",
       tenantReply: job.emailMsgId ?? "",
       scheduleReply: "",
-      work: job.description,
+      work: withoutScreenshotNote(job.description),
     };
   }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
@@ -326,7 +327,7 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
     tenantEmail: tenantEmails[0] ?? "",
     tenantReply: plain(job.properties["Email Msg ID"]),
     scheduleReply: plain(job.properties["Email Thread ID"]),
-    work: plain(job.properties["Job Description"]) || plain(job.properties.Job),
+    work: withoutScreenshotNote(plain(job.properties["Job Description"]) || plain(job.properties.Job)),
   };
 }
 

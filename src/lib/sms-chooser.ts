@@ -1,4 +1,4 @@
-import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
+import { tenantWorkDescription, withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
 export type SmsPerson = { name: string; phone: string };
 
@@ -171,6 +171,6 @@ export function smsPickToChooser(job: {
     tenantPhone: tenants[0]?.phone || job.tenantPhone,
     pmPhone: job.pmPhone,
     tenants,
-    description: job.description ?? "",
+    description: withoutScreenshotNote(job.description ?? ""),
   };
 }

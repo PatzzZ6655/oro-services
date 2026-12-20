@@ -233,6 +233,16 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const backwardAsk = "相应的 steps 要重新做，还是只改状态？";
+export const backwardRedoLabel = "steps 也重做";
+export const backwardKeepLabel = "只改状态";
+export const keptStepLabel = "保留";
+export const redoSkipLabel = "跳过";
+export const redoEditLabel = "编辑";
+export const redoSendLabel = "发送";
+export const redoSkippedNote = "已跳过，没有发送。";
+export const redoSmsNote = "Messages opens with this text. It is sent only if you send it there.";
+export const redoSentNote = "已按你的选择发送。";
 export const deskWorkLabel = "Work";
 export const catchLeaveTitle = "出发还没记";
 export const catchDepartDoLabel = "补做出发";
@@ -270,5 +280,6 @@ export function deskConfirmAsk(label: string): string {
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";
 export const copyJobLabel = "用这单建新工单";
+export const quoteImportEmptyLabel = "无可引用的相关email";
 export const copyOwnLabel = "独立一单";
 export const copyChildLabel = "挂在原单下面";
