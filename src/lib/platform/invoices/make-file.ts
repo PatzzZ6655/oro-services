@@ -75,10 +75,31 @@ export async function tickNotionReminder(input: {
   }).catch(() => []);
   const page = rows.find((row) => row.number === input.number.trim());
   if (!page) return false;
+  const properties = notionReminderSentProperties(input.overdue);
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(input.jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return false;
+    await opened.query(
+      `UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+      [page.pageId],
+    );
+    await enqueueNotionBackup({
+      kind: "invoice",
+      business: input.business,
+      notionId: page.pageId,
+      payload: { properties, number: input.number },
+      subject: { number: input.number },
+      query: opened.query,
+    });
+    return true;
+  }
   const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${page.pageId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ properties: notionReminderSentProperties(input.overdue) }),
+    body: JSON.stringify({ properties }),
     signal: AbortSignal.timeout(20_000),
   });
   return response.ok;
@@ -117,6 +138,35 @@ async function patchInvoicePage(input: {
   }).catch(() => []);
   const page = rows.find((row) => row.number === input.number.trim());
   if (!page) return false;
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(input.jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return false;
+    const status = typeof (input.properties.Status as { select?: { name?: string } } | undefined)?.select?.name === "string"
+      ? (input.properties.Status as { select: { name: string } }).select.name
+      : "";
+    const paid = (input.properties["Paid Date"] as { date?: { start?: string } | null } | undefined)?.date;
+    const paidDate = paid && typeof paid.start === "string" ? paid.start.slice(0, 10) : input.properties["Paid Date"] === undefined ? null : "";
+    await opened.query(
+      `UPDATE platform.invoices SET
+         status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
+         paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,
+         reminder_send = CASE WHEN $5 THEN true ELSE reminder_send END
+       WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
+      [page.pageId, page.pageId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties],
+    );
+    await enqueueNotionBackup({
+      kind: "invoice",
+      business: input.business,
+      notionId: page.pageId,
+      payload: { properties: input.properties, number: input.number },
+      subject: { number: input.number },
+      query: opened.query,
+    });
+    return true;
+  }
   const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${page.pageId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },

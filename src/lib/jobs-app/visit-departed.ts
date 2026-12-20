@@ -48,6 +48,23 @@ function rowFrom(properties: Record<string, unknown> | undefined): VisitDepartRo
 
 /** Reads visit Departed At. Nothing is written. */
 export async function loadVisitDepartedAt(business: Business, jobId: string, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<string> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return "";
+    const job = await opened.query<{ departed_at: string | null }>(
+      `SELECT departed_at FROM platform.jobs WHERE replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [jobId],
+    ).catch(() => []);
+    const rows = await opened.query<{ position: number | null; visit_date: string | null }>(
+      `SELECT position, visit_date FROM platform.job_visits
+       WHERE replace(coalesce(job_id, ''), '-', '') = replace($1, '-', '')`,
+      [jobId],
+    ).catch(() => []);
+    const departed = (job[0]?.departed_at ?? "").trim();
+    return departTickAt(rows.map((row) => ({ number: row.position ?? 0, departedAt: departed, on: row.visit_date ?? "" })), now);
+  }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const source = visits[business];
   const id = jobId.trim();

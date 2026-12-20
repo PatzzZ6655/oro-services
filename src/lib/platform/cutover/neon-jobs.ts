@@ -205,6 +205,10 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
   const scheduled = notionText(properties["Scheduled Date"]);
   const departed = notionText(properties["Departed At"]);
   const completed = notionText(properties["Completed At"]);
+  const intro = notionText(properties["Intro Email status"]);
+  const thread = notionText(properties["Email Thread ID"]);
+  const message = notionText(properties["Email Msg ID"]);
+  const calendar = notionText(properties["Google Calendar Event ID"]);
   const rows = await db<{ notion_id: string }>(
     `UPDATE platform.jobs SET
        status_raw = CASE WHEN $2 <> '' THEN $2 ELSE status_raw END,
@@ -213,10 +217,14 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
        scheduled_at = CASE WHEN $4 <> '' THEN $4 ELSE scheduled_at END,
        departed_at = CASE WHEN $5 <> '' THEN $5 ELSE departed_at END,
        completed_at = CASE WHEN $6 <> '' THEN $6 ELSE completed_at END,
+       intro_email_status = CASE WHEN $8 <> '' THEN $8 ELSE intro_email_status END,
+       email_thread_id = CASE WHEN $9 <> '' THEN $9 ELSE email_thread_id END,
+       email_msg_id = CASE WHEN $10 <> '' THEN $10 ELSE email_msg_id END,
+       google_calendar_event_id = CASE WHEN $11 <> '' THEN $11 ELSE google_calendar_event_id END,
        edited_at = now()
      WHERE notion_id = $1 OR notion_id = $7
      RETURNING notion_id`,
-    [forms[0], status, description, scheduled, departed, completed, forms[1]],
+    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar],
   ).catch(() => []);
   return rows.length > 0;
 }

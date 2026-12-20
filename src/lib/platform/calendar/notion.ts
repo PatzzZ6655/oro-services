@@ -84,8 +84,17 @@ export async function writeCalendarNotion(input: {
 }): Promise<boolean> {
   const secret = (input.token ?? process.env.NOTION_TOKEN ?? "").trim();
   const jobId = input.jobId.replace(/-/g, "").trim();
-  if (!secret || !jobId) return false;
+  if (!jobId) return false;
   if (!input.clear && !(input.eventId ?? "").trim()) return false;
+  const { neonOwnsJobId, writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(jobId)) {
+    return writeOwnedJobPatch({
+      jobId,
+      properties: calendarNotionProperties(input),
+      notionPatch: async () => false,
+    });
+  }
+  if (!secret) return false;
   const response = await (input.fetchImpl ?? fetch)(`https://api.notion.com/v1/pages/${jobId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion },

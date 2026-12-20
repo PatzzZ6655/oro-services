@@ -140,20 +140,24 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 async function writeNotionStatus(pageId: string, body: ReturnType<typeof notionStatusBody>): Promise<{ ok: boolean }> {
+  const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return { ok: false };
-  try {
-    const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
-      method: "PATCH",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      redirect: "manual",
-    });
-    return { ok: response.ok };
-  } catch {
-    return { ok: false };
-  }
+  const notionPatch = async () => {
+    if (!token) return false;
+    try {
+      const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        redirect: "manual",
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  };
+  return { ok: await writeOwnedJobPatch({ jobId: pageId, properties: body.properties, notionPatch }) };
 }
 
 async function oneJob(jobId: string, businessRaw: string) {

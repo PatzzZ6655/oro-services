@@ -603,6 +603,15 @@ export async function listTestNotionJobs(business: Business, fetchImpl?: FetchLi
 }
 
 /** Every job row, including closed ones. Callers apply their own filters. */
+async function withCutoffJobs(notionJobs: SmsOpenJob[]): Promise<SmsOpenJob[]> {
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (!neonPrimaryOn()) return notionJobs;
+  const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
+  const { chooseDeskJobs } = await import("@/lib/platform/cutover/source");
+  const copied = (await Promise.all((["emoro", "emporo"] as const).map((business) => listNeonDeskJobs(business).catch(() => [])))).flat();
+  return chooseDeskJobs(notionJobs, copied);
+}
+
 export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
@@ -610,7 +619,7 @@ export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status
   try {
     const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call), queryBrandJobs("emporo", token, call)]);
     if (!emoro || !emporo) return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
-    return { status: 200, body: { ok: true, jobs: [...emoro, ...emporo] } };
+    return { status: 200, body: { ok: true, jobs: await withCutoffJobs([...emoro, ...emporo]) } };
   } catch (error) {
     const name = error instanceof Error ? error.name : "Error";
     console.error(`sms-reply notion list ${name}`);
@@ -625,7 +634,7 @@ export async function listSmsJobs(fetchImpl?: FetchLike, includeTest = false, de
   try {
     const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call, depart), queryBrandJobs("emporo", token, call, depart)]);
     if (!emoro || !emporo) return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
-    const jobs = keepActiveSmsJobs([...emoro, ...emporo], includeTest, depart).sort(compareSmsJobs);
+    const jobs = keepActiveSmsJobs(await withCutoffJobs([...emoro, ...emporo]), includeTest, depart).sort(compareSmsJobs);
     return { status: 200, body: { ok: true, jobs } };
   } catch (error) {
     const name = error instanceof Error ? error.name : "Error";

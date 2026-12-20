@@ -80,11 +80,37 @@ function selectName(value: unknown): string {
   return typeof select?.name === "string" ? select.name : "";
 }
 
+async function readOwnedIntro(jobId: string): Promise<{ status: string; payload: string; threadId: string; messageId: string } | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (!(await neonOwnsJobId(jobId))) return null;
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened) return { status: "", payload: "", threadId: "", messageId: "" };
+  const rows = await opened.query<{ intro_email_status: string | null; email_thread_id: string | null; email_msg_id: string | null }>(
+    `SELECT intro_email_status, email_thread_id, email_msg_id FROM platform.jobs WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+    [jobId],
+  ).catch(() => []);
+  const queued = await opened.query<{ status: string | null; payload: string | null; message_id: string | null }>(
+    `SELECT status, payload, message_id FROM platform.intro_emails WHERE replace(job_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+    [jobId],
+  ).catch(() => []);
+  const row = rows[0];
+  const intro = queued[0];
+  if (!row && !intro) return { status: "", payload: "", threadId: "", messageId: "" };
+  return {
+    status: (intro?.status || row?.intro_email_status || "").trim(),
+    payload: intro?.payload ?? "",
+    threadId: row?.email_thread_id ?? "",
+    messageId: intro?.message_id || row?.email_msg_id || "",
+  };
+}
+
 export function notionIntro(fetchImpl: FetchLike = fetch): IntroNotion {
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const headers = { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion };
   return {
     async read(jobId) {
+      const owned = await readOwnedIntro(jobId);
+      if (owned) return owned;
       if (!secret) return null;
       const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, { method: "GET", headers, cache: "no-store", signal: AbortSignal.timeout(20_000) });
       if (!response.ok) return null;
@@ -99,6 +125,14 @@ export function notionIntro(fetchImpl: FetchLike = fetch): IntroNotion {
       };
     },
     async write(jobId, properties) {
+      const { neonOwnsJobId, writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+      if (await neonOwnsJobId(jobId)) {
+        return writeOwnedJobPatch({
+          jobId,
+          properties,
+          notionPatch: async () => false,
+        });
+      }
       if (!secret) return false;
       const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
         method: "PATCH",

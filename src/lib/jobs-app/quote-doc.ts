@@ -757,6 +757,26 @@ async function recentQuotesForJob(business: Business, jobPageId: string, fetchIm
 }
 
 export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(jobPageId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return [];
+    const rows = await opened.query<{ notion_id: string; quote_number: string; status: string | null; issue_date: string | null; quoted_amount_ex_gst: string | number | null }>(
+      `SELECT notion_id, quote_number, status, issue_date, quoted_amount_ex_gst
+       FROM platform.quotes
+       WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
+      [business, jobPageId],
+    ).catch(() => []);
+    return rows.map((row) => ({
+      pageId: row.notion_id,
+      quoteId: row.quote_number,
+      docId: "",
+      issueDate: (row.issue_date ?? "").slice(0, 10),
+      status: row.status ?? "",
+      quotedEx: row.quoted_amount_ex_gst == null ? "" : String(row.quoted_amount_ex_gst),
+    }));
+  }
   for (const id of relationNeedles(jobPageId)) {
     try {
       const found = await quotesForRelation(business, id, fetchImpl);

@@ -247,7 +247,40 @@ async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionI
   return recentInvoicesForJob(input);
 }
 
-/** Invoice pages already linked to this job. */
+async function listOwnedInvoicesForJob(input: { business: InvoiceBusiness; jobId: string; type: string }): Promise<NotionInvoiceRow[] | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  if (!(await neonOwnsJobId(input.jobId))) return null;
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened) return [];
+  const rows = await opened.query<{
+    notion_id: string;
+    invoice_number: string;
+    status: string | null;
+    invoice_type: string | null;
+    paid_date: string | null;
+  }>(
+    `SELECT notion_id, invoice_number, status, invoice_type, paid_date
+     FROM platform.invoices
+     WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
+    [input.business, input.jobId],
+  ).catch(() => []);
+  const wanted = input.type.trim().toLowerCase();
+  return rows.flatMap((row) => {
+    const invoiceType = (row.invoice_type ?? "").trim();
+    if (wanted && invoiceType.toLowerCase() !== wanted && invoiceTypeFromNotion(invoiceType) !== wanted) return [];
+    return [{
+      pageId: row.notion_id,
+      number: row.invoice_number,
+      status: row.status ?? "",
+      invoiceType,
+      docId: "",
+      paidDate: row.paid_date ?? "",
+    }];
+  });
+}
+
+/** Invoice pages already linked to this job. Post-cutoff jobs are read from the own database. */
 export async function listNotionInvoicesForJob(input: {
   business: InvoiceBusiness;
   jobId: string;
@@ -255,6 +288,8 @@ export async function listNotionInvoicesForJob(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<NotionInvoiceRow[]> {
+  const owned = await listOwnedInvoicesForJob(input);
+  if (owned) return owned;
   return (await queryNotionInvoicePages(input)) ?? [];
 }
 

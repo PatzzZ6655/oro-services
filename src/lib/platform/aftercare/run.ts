@@ -9,6 +9,7 @@ import { findMissedSteps, missedStepThresholds, type MissedAlert, type MissedJob
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 import { platformSources } from "@/lib/platform/catalog";
 import type { Business } from "@/lib/jobs-app/types";
+import { neonOwnsJobId } from "@/lib/platform/cutover/owned";
 
 export const missedStepCron = {
   path: "/api/platform/missed-steps",
@@ -218,7 +219,13 @@ export async function runMissedSteps(input: {
 }): Promise<{ ok: true; dryRun: boolean; flag: boolean; skipped?: string; thresholds: typeof missedStepThresholds; alerts: (MissedAlert & { reply_markup?: MissedReplyMarkup })[]; sent: number }> {
   const env = input.env ?? process.env;
   const flag = nativeAftercareEnabled(env);
-  const jobs = mergeFinishedJobs(await loadMissedJobs(input.query), await readFinishedJobs(fetch).catch(() => []));
+  const notionFinished = await readFinishedJobs(fetch).catch(() => []);
+  const olderFinished = [];
+  for (const job of notionFinished) {
+    if (await neonOwnsJobId(job.id, input.query)) continue;
+    olderFinished.push(job);
+  }
+  const jobs = mergeFinishedJobs(await loadMissedJobs(input.query), olderFinished);
   let dismissed = new Set<string>();
   try {
     await ensureDismissals(input.query);
