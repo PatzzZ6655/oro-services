@@ -28,24 +28,25 @@ function row(patch: Partial<DeskRow> & Pick<DeskRow, "jobId" | "status" | "main"
   };
 }
 
-test("desk scopes keep Aftercare open, and Closed covers Cancelled plus the other closed statuses", () => {
+test("desk scopes keep Aftercare and Combined open, and Closed covers Cancelled, Bad Debt, and Refund", () => {
   assert.equal(deskListScope(undefined), "active");
   assert.equal(deskListScope("complete"), "complete");
   assert.equal(deskListScope("closed"), "closed");
   assert.equal(deskJobScope("Quoting"), "active");
   assert.equal(deskJobScope("Aftercare (Scheduled)"), "active");
+  assert.equal(deskJobScope("Combined"), "active");
   assert.equal(deskJobScope("Complete"), "complete");
   assert.equal(deskJobScope("Cancelled"), "closed");
   assert.equal(deskJobScope("Bad Debt"), "closed");
   assert.equal(deskJobScope("Refund"), "closed");
-  assert.equal(deskJobScope("Combined"), "closed");
-  assert.deepEqual(deskJobsInScope([{ status: "In Progress" }, { status: "Complete" }, { status: "Cancelled" }], "active").map((job) => job.status), ["In Progress"]);
+  assert.deepEqual(deskJobsInScope([{ status: "In Progress" }, { status: "Complete" }, { status: "Cancelled" }, { status: "Combined" }], "active").map((job) => job.status), ["In Progress", "Combined"]);
   assert.deepEqual(deskScopeStatusFilter("complete", "emoro"), { include: ["Complete"] });
   assert.deepEqual(deskScopeStatusFilter("closed", "emoro").include, ["Cancelled", "Bad Debt", "Refund"]);
-  assert.deepEqual(deskScopeStatusFilter("closed", "emporo").include, ["Cancelled", "Bad Debt", "Combined"]);
+  assert.deepEqual(deskScopeStatusFilter("closed", "emporo").include, ["Cancelled", "Bad Debt"]);
   assert.equal(deskScopeStatusFilter("active", "emoro").exclude?.includes("Complete"), true);
   assert.equal(deskScopeStatusFilter("active", "emoro").exclude?.includes("Cancelled"), true);
   assert.equal(deskScopeStatusFilter("active", "emoro").exclude?.includes("Aftercare"), false);
+  assert.equal(deskScopeStatusFilter("active", "emporo").exclude?.includes("Combined"), false);
 });
 
 test("Complete and Closed stay on the filter bar, All hides history, and docs stay with the returned jobs", () => {
@@ -54,15 +55,17 @@ test("Complete and Closed stay on the filter bar, All hides history, and docs st
   const aftercare = row({ jobId: "care", status: "Aftercare", main: "complete" });
   const done = row({ jobId: "done", status: "Complete", main: "complete" });
   const cancelled = row({ jobId: "gone", status: "Cancelled", main: "closed" });
-  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled], "all").map((item) => item.jobId), ["open", "care"]);
-  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled], "complete").map((item) => item.jobId), ["care", "done"]);
-  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled], "closed").map((item) => item.jobId), ["gone"]);
+  const combined = row({ jobId: "pair", status: "Combined", main: "closed" });
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "all").map((item) => item.jobId), ["open", "care", "pair"]);
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "complete").map((item) => item.jobId), ["care", "done"]);
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "closed").map((item) => item.jobId), ["gone", "pair"]);
   assert.deepEqual(deskDocsForJobs([{ jobId: "open-1" }, { jobId: "done" }], [{ jobId: "open1" }]).map((doc) => doc.jobId), ["open-1"]);
   assert.equal(mergeDeskRows([open], [done, open]).length, 2);
 });
 
 test("Notion and Neon desk queries skip Complete and Cancelled unless that scope is requested", async () => {
   const active = JSON.parse(deskJobsQuery("emoro", "active").body) as { filter?: { and?: { select?: { does_not_equal?: string } }[] } };
+  const emporoActive = JSON.parse(deskJobsQuery("emporo", "active").body) as { filter?: { and?: { select?: { does_not_equal?: string } }[] } };
   const complete = JSON.parse(deskJobsQuery("emoro", "complete").body) as { filter?: { or?: { select?: { equals?: string } }[] } };
   const closed = JSON.parse(deskJobsQuery("emporo", "closed").body) as { filter?: { or?: { select?: { equals?: string } }[] } };
   const all = JSON.parse(deskJobsQuery("emoro").body) as { filter?: unknown };
@@ -71,7 +74,8 @@ test("Notion and Neon desk queries skip Complete and Cancelled unless that scope
   assert.equal(active.filter?.and?.some((item) => item.select?.does_not_equal === "Cancelled"), true);
   assert.deepEqual(complete.filter?.or?.map((item) => item.select?.equals), ["Complete"]);
   assert.equal(closed.filter?.or?.some((item) => item.select?.equals === "Cancelled"), true);
-  assert.equal(closed.filter?.or?.some((item) => item.select?.equals === "Combined"), true);
+  assert.equal(closed.filter?.or?.some((item) => item.select?.equals === "Combined"), false);
+  assert.equal(emporoActive.filter?.and?.some((item) => item.select?.does_not_equal === "Combined"), false);
 
   const previous = process.env.NOTION_TOKEN;
   process.env.NOTION_TOKEN = "token";
@@ -94,18 +98,22 @@ test("Notion and Neon desk queries skip Complete and Cancelled unless that scope
     return [];
   };
   await listNeonDeskJobs("emoro", query, "active");
+  await listNeonDeskJobs("emporo", query, "active");
   await listNeonDeskJobs("emoro", query, "complete");
   await listNeonDeskJobs("emporo", query, "closed");
   await listNeonDeskJobs("emoro", query);
   const jobSql = seen.filter((item) => item.text.includes("FROM platform.jobs j"));
   const activeSql = jobSql.find((item) => item.text.includes("NOT (") && item.params?.[0] === "emoro");
   const completeSql = jobSql.find((item) => item.params?.[0] === "emoro" && Array.isArray(item.params?.[1]) && (item.params[1] as string[]).length === 1);
-  const closedSql = jobSql.find((item) => item.params?.[0] === "emporo");
+  const emporoActiveSql = jobSql.find((item) => item.text.includes("NOT (") && item.params?.[0] === "emporo");
+  const closedSql = jobSql.find((item) => item.params?.[0] === "emporo" && item.text.includes("= ANY($2::text[])") && !item.text.includes("NOT ("));
   const allSql = jobSql.filter((item) => item.params?.[0] === "emoro" && (item.params?.length ?? 0) === 1);
   assert.equal(Boolean(activeSql), true);
   assert.equal((activeSql?.params?.[1] as string[] | undefined)?.includes("Cancelled"), true);
   assert.deepEqual(completeSql?.params?.[1], ["Complete"]);
   assert.equal((closedSql?.params?.[1] as string[] | undefined)?.includes("Cancelled"), true);
+  assert.equal((closedSql?.params?.[1] as string[] | undefined)?.includes("Combined"), false);
+  assert.equal((emporoActiveSql?.params?.[1] as string[] | undefined)?.includes("Combined"), false);
   assert.equal(allSql.length > 0, true);
 });
 

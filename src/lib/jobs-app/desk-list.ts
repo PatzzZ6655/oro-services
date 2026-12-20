@@ -168,21 +168,21 @@ export function deskListMainChoices(rows: readonly { main: string }[]): { id: "a
 
 export type DeskListScope = "active" | "complete" | "closed";
 
-/** Closed equivalents of Cancelled on the desk Closed chip. */
-export const deskClosedStatuses = ["Cancelled", "Bad Debt", "Refund", "Combined"] as const;
+/** Lazy-loaded Closed statuses. Combined stays on the default open list. */
+export const deskClosedStatuses = ["Cancelled", "Bad Debt", "Refund"] as const;
 
 export function deskListScope(value: unknown): DeskListScope {
   return value === "complete" || value === "closed" ? value : "active";
 }
 
 /**
- * Complete is the Complete chip. Aftercare stays with open jobs.
- * Closed is Cancelled plus Bad Debt, Refund, and Combined.
+ * Complete is the Complete chip. Aftercare and Combined stay with open jobs.
+ * Closed is Cancelled plus Bad Debt and Refund.
  */
 export function deskJobScope(status: string): DeskListScope {
   const name = status.trim();
   if (name === "Complete") return "complete";
-  if (deskMainOf(name) === "closed") return "closed";
+  if ((deskClosedStatuses as readonly string[]).includes(name)) return "closed";
   return "active";
 }
 
@@ -196,7 +196,7 @@ export function deskJobsInScope<T extends { status: string }>(jobs: readonly T[]
 
 /** Notion Status names for a desk list scope. Active excludes Complete and the Closed statuses. */
 export function deskScopeStatusFilter(scope: DeskListScope, business: Business): { include?: string[]; exclude?: string[] } {
-  const closed = deskClosedStatuses.filter((status) => (business === "emoro" ? status !== "Combined" : status !== "Refund"));
+  const closed = deskClosedStatuses.filter((status) => business === "emporo" ? status !== "Refund" : true);
   if (scope === "complete") return { include: ["Complete"] };
   if (scope === "closed") return { include: [...closed] };
   return { exclude: ["Complete", ...closed] };
@@ -213,7 +213,7 @@ export function mergeDeskRows(current: readonly DeskRow[], incoming: readonly De
   return [...next.values()];
 }
 
-/** All shows open jobs. Complete and Closed show that chip, including Aftercare under Complete. */
+/** All shows open jobs, including Aftercare and Combined. Complete and Closed show that chip. */
 export function deskRowsForListMain<T extends { status: string; main: string }>(rows: readonly T[], main: string): T[] {
   if (!main || main === "all") return rows.filter((row) => deskJobScope(row.status) === "active");
   return deskRowsForMain(rows, main);
