@@ -32,6 +32,7 @@ export type SmsOpenJob = {
   completedAt?: string;
   completionEmailed?: boolean;
   native?: boolean;
+  notionPageId?: string;
   contactIds?: string[];
   addressLink?: string;
   calId?: string;

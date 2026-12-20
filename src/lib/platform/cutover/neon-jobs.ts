@@ -137,6 +137,21 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
     emailMsgId: row.email_msg_id ?? "",
     departedAt: row.departed_at ?? "",
     completedAt: row.completed_at ?? "",
+    ...(await ownJobNotionLink(db, row.notion_id || id)),
+  };
+}
+
+async function ownJobNotionLink(query: Query, jobId: string): Promise<{ native?: boolean; notionPageId?: string }> {
+  const forms = idForms(jobId);
+  const rows = await query<{ native_source: string | null }>(
+    `SELECT native_source FROM platform.jobs WHERE notion_id = $1 OR notion_id = $2 LIMIT 1`,
+    [forms[0], forms[1]],
+  ).catch(() => []);
+  const { mappedNotionId } = await import("@/lib/platform/cutover/backup");
+  const notionPageId = await mappedNotionId(query, jobId).catch(() => "");
+  return {
+    native: rows[0]?.native_source === "native",
+    notionPageId,
   };
 }
 
@@ -157,7 +172,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null)
      ORDER BY j.scheduled_at DESC NULLS LAST`,
     [business],
   ).catch(() => []);
-  return rows.flatMap((row) => {
+  const listed: SmsOpenJob[] = rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];
     return [{
       business: row.business,
@@ -180,8 +195,12 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null)
       introEmailStatus: row.intro_email_status ?? "",
       departedAt: row.departed_at ?? "",
       completedAt: row.completed_at ?? "",
+      notionPageId: "",
     }];
   });
+  const { loadNotionPageMap } = await import("@/lib/platform/cutover/backup");
+  const pages = await loadNotionPageMap(db, listed.map((row) => row.jobId)).catch(() => new Map<string, string>());
+  return listed.map((row) => ({ ...row, notionPageId: pages.get(row.jobId.replace(/-/g, "").toLowerCase()) ?? "" }));
 }
 
 function notionText(value: unknown): string {

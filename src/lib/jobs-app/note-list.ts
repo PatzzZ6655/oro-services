@@ -134,7 +134,7 @@ export function noteSwipeEnd(offset: number, width = noteDeleteWidth): "open" | 
 
 export function jobLink(
   note: Pick<ViewNote, "jobId">,
-  jobs: Array<Pick<NoteJob, "jobId" | "title" | "address" | "business">>,
+  jobs: Array<Pick<NoteJob, "jobId" | "title" | "address" | "business" | "native" | "notionPageId">>,
 ): { href: string; label: string } | null {
   if (!note.jobId) return null;
   const job = jobs.find((item) => sameJob(item.jobId, note.jobId));

@@ -71,6 +71,7 @@ export function makeJobTitle(tenantName: string, address: string, description: s
 export function customerTitle(agency: string, name: string): string {
   const company = oneLine(agency, 80);
   const person = oneLine(name, 80);
+  if (company && person && company.toLocaleLowerCase() === person.toLocaleLowerCase()) return company.slice(0, 200);
   if (company && person) return `${company} - ${person}`.slice(0, 200);
   return (person || company || "Unknown PM").slice(0, 200);
 }

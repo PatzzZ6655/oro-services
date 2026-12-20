@@ -45,6 +45,8 @@ test("the Notion title, description, and work order match what Make writes", () 
   assert.equal(makeJobTitle("Test Tenant", "Unit 9/99 Native Test St, Testville", "Leaking tap under the kitchen sink"), "Test_ Unit 9/99 Native Test St, Testville _Leaking tap under the kitchen sink");
   assert.equal(customerTitle("Native Test Agency", "Pat Test"), "Native Test Agency - Pat Test");
   assert.equal(customerTitle("Native Test Agency", ""), "Native Test Agency");
+  assert.equal(customerTitle("TEST Backup Customer", "TEST Backup Customer"), "TEST Backup Customer");
+  assert.equal(customerTitle("test backup customer", "TEST Backup Customer"), "test backup customer");
   const described = jobDescriptionText({
     description: "Leaking tap",
     notes: "Dog in the yard",

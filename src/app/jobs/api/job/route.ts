@@ -248,7 +248,7 @@ async function planCatchUp(job: JobRecord, to: string, quoteState: unknown): Pro
   const quotes = opened ? await quoteAcceptance(opened.query, job.jobId).catch(() => null) : null;
   const quoteName = typeof quoteState === "string" ? quoteState : "";
   const phone = job.contacts.find((contact) => contact.role === "tenant" && contact.phone)?.phone ?? "";
-  const links = jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: `/jobs/job/${job.jobId}/sms?business=${job.business}`, bookingAllowed: bookingConfirmAllowed(phone).allowed });
+  const links = jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: `/jobs/job/${job.jobId}/sms?business=${job.business}`, bookingAllowed: bookingConfirmAllowed(phone).allowed, native: job.native === true, notionPageId: job.notionPageId });
   const href: Record<CatchStepId, string> = { intro: links.intro, sms: links.sms, book: links.book || links.notion, quote: links.quote };
   const steps = catchUpSteps({
     from: job.status,

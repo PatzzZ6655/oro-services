@@ -23,6 +23,9 @@ test("the voucher flag is off unless it is exactly 1, and only the test phone is
   assert.equal(properties.Status?.select?.name, "Active");
   assert.equal(properties.Issued?.date?.start, "2026-12-09");
   assert.equal(properties.Expiry?.date?.start, "2027-03-09");
+  const mapped = notionVoucherBody({ code: "EMB-787543", business: "emoro", jobId: "1cabe1cd-39e0-475a-880c-22de0128d77f", address: "1 Native St", names: "Sam", phones: "0411111111", issued: "2026-12-09", expiry: "2027-03-09", jobUrl: "https://www.notion.so/43c91037f9ca816ba7f1d64dd546d191" });
+  const mappedProperties = (mapped.properties ?? {}) as Record<string, { url?: string }>;
+  assert.equal(mappedProperties["Job URL"]?.url, "https://www.notion.so/43c91037f9ca816ba7f1d64dd546d191");
 });
 
 test("an unknown, used, expired, or void voucher is refused, and a different phone only warns", () => {

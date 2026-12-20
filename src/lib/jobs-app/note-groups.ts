@@ -31,6 +31,8 @@ export type NoteJob = {
   smsSkippedAt?: string;
   bookSkippedAt?: string;
   chaseStep?: number;
+  native?: boolean;
+  notionPageId?: string;
 };
 
 export { contactingTenantStatusOrder };

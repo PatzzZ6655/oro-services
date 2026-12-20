@@ -4,6 +4,7 @@ import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { platformSources } from "@/lib/platform/catalog";
 import { listAllNotionJobs } from "@/lib/sms-reply-jobs";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
+import { jobNotionHref } from "@/lib/jobs-app/next-step";
 
 export type OpenClawContact = { id: string; name: string; phone: string; email: string; role: string };
 
@@ -45,6 +46,21 @@ export type OpenClawJob = {
 
 function notionUrl(id: string): string {
   return `https://www.notion.so/${id.replace(/-/g, "")}`;
+}
+
+function openClawJobUrl(job: { jobId: string; business: string; native?: boolean; notionPageId?: string }): string {
+  const href = jobNotionHref(job);
+  if (href.startsWith("/")) return `https://www.orosvc.com${href}`;
+  return href || notionUrl(job.jobId);
+}
+
+async function ownedOpenClawUrl(query: { (text: string, params?: unknown[]): Promise<unknown[]> }, jobId: string, business: string, native: boolean): Promise<string> {
+  const { mappedNotionId } = await import("@/lib/platform/cutover/backup");
+  const { jobNotionHref } = await import("@/lib/jobs-app/next-step");
+  const mapped = await mappedNotionId(query as never, jobId).catch(() => "");
+  const href = jobNotionHref({ jobId, business, native, notionPageId: mapped });
+  if (href.startsWith("/")) return `https://www.orosvc.com${href}`;
+  return href || notionUrl(jobId);
 }
 
 function sameId(value: string): string {
@@ -94,7 +110,7 @@ function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, cust
   return {
     brand: job.business,
     id: job.jobId,
-    url: notionUrl(job.jobId),
+    url: openClawJobUrl(job),
     title: job.title,
     status: job.status,
     customer: customer?.name || job.customer || "",
@@ -235,7 +251,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
       owned.set(sameId(row.notion_id), {
         brand: row.business,
         id: row.notion_id,
-        url: notionUrl(row.notion_id),
+        url: await ownedOpenClawUrl(opened.query, row.notion_id, row.business, native),
         title: row.title ?? "",
         status: (row.status_raw || row.status || "").trim(),
         customer: row.customer_name ?? "",

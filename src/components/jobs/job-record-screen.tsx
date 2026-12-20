@@ -314,7 +314,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           smsHref: tenantSmsHref(job, business),
           vacant: family?.access === "vacant",
           neighbour: family?.neighbour === true,
-        }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed }))}
+        }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed, native: job.native === true, notionPageId: job.notionPageId }))}
       />
       {listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
         <section className="flex flex-col gap-3">
