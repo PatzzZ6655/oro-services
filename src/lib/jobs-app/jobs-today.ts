@@ -8,6 +8,8 @@ import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
+import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { mergeTodayRowsByCutoff } from "@/lib/platform/cutover/source";
 
 /** Off unless the env is exactly 1. The Make list stays in place. */
 export function jobsTodayEnabled(env: object = process.env): boolean {
@@ -51,6 +53,7 @@ export type TodayRow = {
   scheduled_at: string | null;
   scheduled_end: string | null;
   phones: string | null;
+  createdAt?: string | null;
 };
 
 /** Emoro first, then Emporo. Inside each brand, the earliest start comes first. */
@@ -91,7 +94,8 @@ const todaySql = `SELECT j.notion_id AS id, j.business, COALESCE(j.title, '') AS
       COALESCE(NULLIF(j.status_raw, ''), NULLIF(j.status, ''), '') AS status,
       COALESCE(j.scheduled_at, '') AS scheduled_at, COALESCE(j.scheduled_end, '') AS scheduled_end,
       COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '')
-        || ',' || COALESCE(j.schedule_contact_phone, '') AS phones
+        || ',' || COALESCE(j.schedule_contact_phone, '') AS phones,
+      COALESCE(j.notion_created_at::text, '') AS "createdAt"
     FROM platform.jobs j`;
 
 export async function loadTodayRows(query: Query): Promise<TodayRow[]> {
@@ -151,7 +155,7 @@ export async function notionTodayRows(today: string, fetchImpl: typeof fetch = f
         signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) break;
-      const json = (await response.json()) as { results?: { id?: unknown; properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
+      const json = (await response.json()) as { results?: { id?: unknown; created_time?: unknown; properties?: Record<string, unknown> }[]; has_more?: unknown; next_cursor?: unknown };
       for (const item of json.results ?? []) {
         if (typeof item.id !== "string") continue;
         const properties = item.properties ?? {};
@@ -164,6 +168,7 @@ export async function notionTodayRows(today: string, fetchImpl: typeof fetch = f
           scheduled_at: dateStart(properties["Scheduled Date"]),
           scheduled_end: dateEnd(properties["Scheduled Date"]),
           phones: rollupText(properties["Contact Phone"]),
+          createdAt: typeof item.created_time === "string" ? item.created_time : "",
         });
       }
       cursor = json.has_more === true && typeof json.next_cursor === "string" ? json.next_cursor : "";
@@ -229,14 +234,15 @@ export async function listNativeJobsToday(
   if (testOnly && refused) return { status: 503, body: { ok: false, error: "upstream", message: "Refusing to read this database." } };
   if (testOnly && !opened) return { status: 503, body: { ok: false, error: "upstream", message: "The test database is not connected." } };
   if (testOnly && copyFailed) return { status: 502, body: { ok: false, error: "upstream", message: "Today's jobs could not be read." } };
-  const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
-  const read = testOnly || neonPrimary ? { rows: [] as TodayRow[], capped: false } : await notion(today).catch(() => ({ rows: [] as TodayRow[], capped: false }));
+  const neonPrimary = neonPrimaryOn();
+  const read = testOnly ? { rows: [] as TodayRow[], capped: false } : await notion(today).catch(() => ({ rows: [] as TodayRow[], capped: false }));
   const live = read.rows;
   if (copyFailed && live.length === 0) {
     return { status: 503, body: { ok: false, error: "upstream", message: refused ? "Refusing to read this database." : "Today's jobs could not be read." } };
   }
   const copyJobs = todayJobsFromRows(rows, today, testOnly);
-  const jobs = todayJobsFromRows(mergeTodayRows(rows, live), today, testOnly);
+  const merged = neonPrimary && !testOnly ? mergeTodayRowsByCutoff(rows, live) : mergeTodayRows(rows, live);
+  const jobs = todayJobsFromRows(merged, today, testOnly);
   const added = jobs.some((job) => !copyJobs.some((item) => sameJob(item.jobId) === sameJob(job.jobId)));
   const message = copyFailed ? "The copy database could not be read. These jobs were read from Notion." : added ? "Some of today's jobs were read from Notion because the copy is behind." : "";
   return { status: 200, body: { ok: true, date: today, jobs, ...(message ? { message } : {}) } };

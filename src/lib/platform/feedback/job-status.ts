@@ -1,6 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
 import type { FeedbackBusiness } from "@/lib/platform/feedback/copy";
+import { createdAtForOwnJob } from "@/lib/platform/jobs/created-at";
 
 const columnSql = [
   `ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS needs_follow_up boolean NOT NULL DEFAULT false`,
@@ -48,9 +49,9 @@ export async function planFollowUp(
   const current = found[0];
   if (!current) {
     await query(
-      `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, keys_returned, rework, needs_follow_up, follow_email_state, address)
-       VALUES ($1, $2, $3, '', 'has_contact', false, false, true, $4, $5)`,
-      [input.jobId, input.business, input.address.slice(0, 160) || "Job", state, input.address.slice(0, 160)],
+      `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, keys_returned, rework, needs_follow_up, follow_email_state, address, notion_created_at)
+       VALUES ($1, $2, $3, '', 'has_contact', false, false, true, $4, $5, $6::timestamptz)`,
+      [input.jobId, input.business, input.address.slice(0, 160) || "Job", state, input.address.slice(0, 160), await createdAtForOwnJob(input.jobId)],
     );
     return { ok: true, plan: state };
   }
@@ -59,9 +60,10 @@ export async function planFollowUp(
     `UPDATE platform.jobs SET
        needs_follow_up = true,
        follow_email_state = COALESCE(NULLIF(follow_email_state, ''), $2),
-       address = CASE WHEN address IS NULL OR address = '' THEN $3 ELSE address END
+       address = CASE WHEN address IS NULL OR address = '' THEN $3 ELSE address END,
+       notion_created_at = COALESCE(notion_created_at, $4::timestamptz)
      WHERE notion_id = $1`,
-    [input.jobId, state, input.address.slice(0, 160)],
+    [input.jobId, state, input.address.slice(0, 160), await createdAtForOwnJob(input.jobId)],
   );
   return { ok: true, plan: already ? "already" : state };
 }

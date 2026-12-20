@@ -12,6 +12,7 @@ import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
 import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, scopedVisitId, type VisitFor } from "@/lib/job-status/visit-for";
 import { planNativeScheduleEmail, scheduleKey } from "@/lib/platform/schedule/native-mail";
+import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 
 export type BookingWrite = {
   query: Query;
@@ -274,12 +275,13 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
     return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
   }
   const end = plan.payload.end;
+  const bookedCreatedAt = await createdAtForOwnJob(jobId);
   await rows(
     input.query,
-    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, google_calendar_event_id)
-     VALUES ($1, $2, $3, '', 'has_contact', $4, $5, $6)
-     ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END`,
-    [jobId, input.business, address || "Untitled job", start, address, written.eventId],
+    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, google_calendar_event_id, notion_created_at)
+     VALUES ($1, $2, $3, '', 'has_contact', $4, $5, $6, $7::timestamptz)
+     ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END, ${keepJobCreatedAtSql}`,
+    [jobId, input.business, address || "Untitled job", start, address, written.eventId, bookedCreatedAt],
   );
   const ready = await loadStoredVisits(input.query, jobId);
   const audience = ready.columns ? cleanVisitFor(input.visitFor) : "tenant";
@@ -408,14 +410,16 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const first = next[0];
   const scheduled = first ? stamp(first.date, first.time) : "";
   const title = address || "Untitled job";
+  const visitCreatedAt = await createdAtForOwnJob(jobId);
   await rows(input.query, `
-    INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address)
-    VALUES ($1, $2, $3, $4, 'has_contact', $5, $6)
+    INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, notion_created_at)
+    VALUES ($1, $2, $3, $4, 'has_contact', $5, $6, $7::timestamptz)
     ON CONFLICT (notion_id) DO UPDATE SET
       status = CASE WHEN $4 <> '' THEN EXCLUDED.status ELSE platform.jobs.status END,
       scheduled_at = EXCLUDED.scheduled_at,
       address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END,
-      edited_at = now()`, [jobId, input.business, title, stored, scheduled, address]);
+      edited_at = now(),
+      ${keepJobCreatedAtSql}`, [jobId, input.business, title, stored, scheduled, address, visitCreatedAt]);
   const mapped = status ? mapStatus(status) : null;
   if (status && mapped) {
     await rows(input.query, `UPDATE platform.jobs SET status_raw = $2, status_main = $3, status_sub = $4 WHERE notion_id = $1`, [jobId, status, mapped.main, mapped.sub]);

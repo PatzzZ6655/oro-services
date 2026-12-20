@@ -5,6 +5,7 @@ import type { BillingBusiness } from "@/lib/platform/billing/types";
 import { mapStatus } from "@/lib/job-status/map";
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
+import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 
 const invoiceNumberPattern = /TEST_INV_S\d+|TEST_CN_S\d+|EMB_INV_\d+|EMP_INV_\d+/;
 
@@ -483,10 +484,10 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
   );
   if (updated.length > 0 || !mapped) return before;
   await input.query(
-    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, status_raw, status_main)
-     VALUES ($1, $2, $3, $4, 'has_contact', $4, $5)
-     ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, status_raw = EXCLUDED.status_raw, status_main = EXCLUDED.status_main`,
-    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job", mapped.label, mapped.main],
+    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, status_raw, status_main, notion_created_at)
+     VALUES ($1, $2, $3, $4, 'has_contact', $4, $5, $6::timestamptz)
+     ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, status_raw = EXCLUDED.status_raw, status_main = EXCLUDED.status_main, ${keepJobCreatedAtSql}`,
+    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job", mapped.label, mapped.main, await createdAtForOwnJob(input.jobId)],
   );
   return before;
 }

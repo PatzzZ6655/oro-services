@@ -116,6 +116,7 @@ test("a dry run counts the page and does not write, and a real run is idempotent
   assert.equal(live.body.wrote, true);
   const insert = sql.find((text) => text.startsWith("INSERT INTO platform.jobs"));
   assert.equal(Boolean(insert), true);
+  assert.match(insert ?? "", /notion_created_at/);
   const again = await runCopySync({
     dryRun: false,
     branch: testBranchId,

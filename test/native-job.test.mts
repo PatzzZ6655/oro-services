@@ -71,10 +71,11 @@ test("a TEST job is written to Notion and the copy database, and Make is not cal
       return Response.json({ results: [] });
     }
     if (url.endsWith("/pages") && init?.method === "POST") {
-      const kind = properties.Address ? "property" : properties.Customer ? "customer" : properties.Name ? "contact" : "job";
+      const kind = properties.Job ? "job" : properties.Address ? "property" : properties.Customer ? "customer" : properties.Name ? "contact" : "job";
       return Response.json({
         id: `11111111-1111-1111-1111-11111111111${kind === "property" ? "1" : kind === "customer" ? "2" : kind === "contact" ? "3" : "4"}`,
         url: `https://www.notion.so/${kind}`,
+        created_time: kind === "job" ? "2026-12-10T01:11:09.704Z" : "2026-12-01T00:00:00.000Z",
         properties,
       });
     }
@@ -131,6 +132,8 @@ test("a TEST job is written to Notion and the copy database, and Make is not cal
   assert.match(sql.map((row) => row.text).join("\n"), /INSERT INTO platform\.jobs/);
   assert.match(sql.map((row) => row.text).join("\n"), /INSERT INTO platform\.job_contacts/);
   assert.match(sql.map((row) => row.text).join("\n"), /native_source = 'native'/);
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params.includes("2026-12-10T01:11:09.704Z"), true);
 });
 
 test("an existing property and tenant are reused, and a blank tenant email is filled", async () => {

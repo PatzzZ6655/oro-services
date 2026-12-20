@@ -1,10 +1,13 @@
 import type { Business } from "@/lib/jobs-app/types";
 import type { Query } from "@/lib/jobs/queries";
 import { platformSources } from "@/lib/platform/catalog";
-import { dateStart, notionId, plain, relationIds, selectName, type NotionPage } from "@/lib/platform/fields";
+import { createdAt, dateStart, notionId, plain, relationIds, selectName, type NotionPage } from "@/lib/platform/fields";
 import { mapInvoice, mapJob, mapQuote } from "@/lib/platform/map";
 import { syncAllowed } from "@/lib/platform/parallel/report";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
+import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
+import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 
 const notionVersion = "2025-09-03";
 
@@ -136,8 +139,8 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
   await query(
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, status_raw, priority, contact_state,
-       scheduled_at, scheduled_end, address, inactive, google_calendar_event_id
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
+       scheduled_at, scheduled_end, address, inactive, google_calendar_event_id, notion_created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), NULLIF($14, '')::timestamptz)
      ON CONFLICT (notion_id) DO UPDATE SET
        status = EXCLUDED.status,
        status_raw = EXCLUDED.status_raw,
@@ -148,8 +151,9 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
        inactive = EXCLUDED.inactive,
        copied_at = now(),
        title = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.title ELSE platform.jobs.title END,
-       description = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.description ELSE platform.jobs.description END`,
-    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive, mapped.googleCalendarEventId],
+       description = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.description ELSE platform.jobs.description END,
+       ${keepJobCreatedAtSql}`,
+    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive, mapped.googleCalendarEventId, mapped.createdAt],
   );
   if (mapped.googleCalendarEventId) {
     await query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [mapped.notionId, mapped.googleCalendarEventId]);
@@ -249,6 +253,101 @@ async function writeVisit(query: Query, page: NotionPage): Promise<boolean> {
   return true;
 }
 
+async function jobCreatedAt(query: Query, jobId: string): Promise<string> {
+  if (!jobId.trim()) return "";
+  const compact = jobId.replace(/-/g, "").toLowerCase();
+  const rows = await query<{ notion_created_at: string | Date | null }>(
+    `SELECT notion_created_at FROM platform.jobs WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`,
+    [jobId, compact],
+  ).catch(() => []);
+  const value = rows[0]?.notion_created_at;
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" ? value : "";
+}
+
+async function rowExists(query: Query, sql: string, id: string): Promise<boolean> {
+  const compact = id.replace(/-/g, "").toLowerCase();
+  const rows = await query<{ notion_id: string }>(sql, [id, compact]).catch(() => []);
+  return rows.length > 0;
+}
+
+async function notionJobCreatedAt(jobId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
+  if (!jobId.trim() || !token.trim()) return "";
+  const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${token}`, "notion-version": notionVersion },
+    signal: AbortSignal.timeout(8_000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  const json = (await response.json().catch(() => null)) as { created_time?: unknown } | null;
+  return typeof json?.created_time === "string" ? json.created_time : "";
+}
+
+/** Own-database job time when present; otherwise the Notion job page creation time. Nothing is written. */
+async function cutoffJobCreatedAt(
+  query: Query,
+  jobId: string,
+  token: string,
+  fetchImpl: typeof fetch,
+  notionCreatedByJob: Map<string, string>,
+): Promise<string> {
+  const copied = (await jobCreatedAt(query, jobId)).trim();
+  if (copied) return copied;
+  const key = jobId.replace(/-/g, "").toLowerCase();
+  if (notionCreatedByJob.has(key)) return notionCreatedByJob.get(key) ?? "";
+  const notionCreated = await notionJobCreatedAt(jobId, token, fetchImpl);
+  notionCreatedByJob.set(key, notionCreated);
+  return notionCreated;
+}
+
+/** When Neon owns a post-cutoff job, Notion must not overwrite the existing copy. Missing rows can still be inserted. */
+async function skipNeonOwnedCopy(
+  query: Query,
+  source: SyncSource,
+  page: NotionPage,
+  token: string,
+  fetchImpl: typeof fetch,
+  notionCreatedByJob: Map<string, string>,
+): Promise<boolean> {
+  if (!neonPrimaryOn()) return false;
+  if (source.kind === "job") {
+    if (!ownDatabaseForCreatedAt(createdAt(page))) return false;
+    return rowExists(query, `SELECT notion_id FROM platform.jobs WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, notionId(page.id) || String(page.id ?? ""));
+  }
+  if (source.kind === "quote") {
+    const mapped = mapQuote(source.business, page);
+    const created = await cutoffJobCreatedAt(query, mapped.jobId, token, fetchImpl, notionCreatedByJob);
+    if (!ownDatabaseForCreatedAt(created)) return false;
+    return rowExists(query, `SELECT notion_id FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, mapped.notionId);
+  }
+  if (source.kind === "invoice") {
+    const mapped = mapInvoice(source.business, page);
+    const created = await cutoffJobCreatedAt(query, mapped.jobId, token, fetchImpl, notionCreatedByJob);
+    if (!ownDatabaseForCreatedAt(created)) return false;
+    return rowExists(query, `SELECT notion_id FROM platform.invoices WHERE notion_id = $1 OR replace(notion_id, '-', '') = $2 LIMIT 1`, mapped.notionId);
+  }
+  const visit = visitFields(page);
+  if (!visit) return false;
+  const created = await cutoffJobCreatedAt(query, visit.jobId, token, fetchImpl, notionCreatedByJob);
+  if (!ownDatabaseForCreatedAt(created)) return false;
+  return rowExists(query, `SELECT id AS notion_id FROM platform.job_visits WHERE id = $1 OR replace(id, '-', '') = $2 LIMIT 1`, visit.id);
+}
+
+/** Fill a missing job creation time from the Notion page. Other job fields stay as they are. */
+async function fillMissingJobCreatedAt(query: Query, page: NotionPage): Promise<void> {
+  const created = createdAt(page).trim();
+  const id = notionId(page.id) || String(page.id ?? "");
+  if (!created || !id) return;
+  const compact = id.replace(/-/g, "").toLowerCase();
+  await query(
+    `UPDATE platform.jobs
+     SET notion_created_at = $2::timestamptz
+     WHERE (notion_id = $1 OR replace(notion_id, '-', '') = $3)
+       AND notion_created_at IS NULL`,
+    [id, created, compact],
+  );
+}
+
 async function writePage(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
   if (source.kind === "job") {
     await writeJob(query, source.business, page);
@@ -286,8 +385,6 @@ export async function runCopySync(input: {
     return { status: 503, body: { ok: false, message: "Refusing to write this database." } };
   }
   if (!input.token.trim()) return { status: 503, body: { ok: false, message: "Notion is not connected. Nothing was copied." } };
-  const neonPrimary = (process.env.PLATFORM_NEON_PRIMARY ?? "") === "1";
-  if (neonPrimary) input = { ...input, dryRun: true };
   const sources = input.sources ?? syncSources;
   const budget = input.budgetMs ?? syncBudgetMs;
   const started = Date.now();
@@ -297,6 +394,7 @@ export async function runCopySync(input: {
   let state = await readState(input.query, now).catch(() => freshSyncState(now));
   if (state.source === 0 && !state.cursor) state = { ...state, cycleStart: now.toISOString() };
   const counts = emptyCounts();
+  const notionCreatedByJob = new Map<string, string>();
   let resumed = false;
   while (state.source < sources.length) {
     const source = sources[state.source] as SyncSource;
@@ -304,6 +402,10 @@ export async function runCopySync(input: {
     if (!page) return { status: 502, body: { ok: false, message: "Notion did not answer. Nothing more was copied." } };
     for (const item of page.pages) {
       if (!input.dryRun) {
+        if (await skipNeonOwnedCopy(input.query, source, item, input.token, input.fetchImpl, notionCreatedByJob)) {
+          if (source.kind === "job") await fillMissingJobCreatedAt(input.query, item);
+          continue;
+        }
         const wrote = await writePage(input.query, source, item);
         if (!wrote) continue;
       } else if (source.kind === "visit" && !visitFields(item)) {

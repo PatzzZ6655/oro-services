@@ -7,6 +7,7 @@ import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/plat
 import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 import type { Query } from "@/lib/jobs/queries";
+import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 
 export type JobAudit = {
   jobId: string;
@@ -102,15 +103,16 @@ export async function importUneditedJobs(jobs: readonly SampleJob[], query: Quer
       );
     }
     const amount = job.invoice?.amountExGst ? job.invoice.amountExGst.toFixed(2) : job.quote?.amountExGst ? job.quote.amountExGst.toFixed(2) : null;
+    const createdAt = await createdAtForOwnJob(job.id);
     await guarded.query(
       `INSERT INTO platform.jobs (
          notion_id, business, title, description, status, priority, contact_state, property_id,
          scheduled_at, scheduled_end, address, amount_ex_gst, google_calendar_event_id, email_thread_id,
-         email_msg_id, last_schedule_emailed, schedule_recipient, rework, keys_returned
+         email_msg_id, last_schedule_emailed, schedule_recipient, rework, keys_returned, notion_created_at
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7, $8,
          $9, $10, $11, $12, $13, $14,
-         '', '', $15, $16, $17
+         '', '', $15, $16, $17, $18::timestamptz
        )
        ON CONFLICT (notion_id) DO UPDATE SET
          title = EXCLUDED.title,
@@ -127,7 +129,8 @@ export async function importUneditedJobs(jobs: readonly SampleJob[], query: Quer
          email_thread_id = EXCLUDED.email_thread_id,
          schedule_recipient = EXCLUDED.schedule_recipient,
          rework = EXCLUDED.rework,
-         keys_returned = EXCLUDED.keys_returned
+         keys_returned = EXCLUDED.keys_returned,
+         ${keepJobCreatedAtSql}
        WHERE platform.jobs.edited_at IS NULL`,
       [
         job.id,
@@ -147,7 +150,12 @@ export async function importUneditedJobs(jobs: readonly SampleJob[], query: Quer
         job.pmEmail.includes("@") ? job.pmEmail : "",
         job.rework,
         job.keysReturned,
+        createdAt,
       ],
+    );
+    await guarded.query(
+      `UPDATE platform.jobs SET notion_created_at = $2::timestamptz WHERE notion_id = $1 AND notion_created_at IS NULL`,
+      [job.id, createdAt],
     );
     await guarded.query(
       `DELETE FROM platform.job_tenants
@@ -246,19 +254,21 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return { recorded: false, reason: guarded.reason };
   const previous = await readStoredTimes(guarded.query, row.jobId);
+  const createdAt = await createdAtForOwnJob(row.jobId);
   await guarded.query(
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, priority, contact_state,
        scheduled_at, scheduled_end, address, amount_ex_gst, google_calendar_event_id,
-       email_thread_id, schedule_recipient, rework, keys_returned, edited_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, false, now())
+       email_thread_id, schedule_recipient, rework, keys_returned, edited_at, notion_created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, false, now(), $16::timestamptz)
      ON CONFLICT (notion_id) DO UPDATE SET
        description = EXCLUDED.description,
        status = EXCLUDED.status,
        scheduled_at = EXCLUDED.scheduled_at,
        address = EXCLUDED.address,
        amount_ex_gst = EXCLUDED.amount_ex_gst,
-       edited_at = now()`,
+       edited_at = now(),
+       ${keepJobCreatedAtSql}`,
     [
       row.jobId,
       row.business,
@@ -275,6 +285,7 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
       row.emailThreadId,
       row.pmEmail.includes("@") ? row.pmEmail : "",
       row.rework,
+      createdAt,
     ],
   );
   await guarded.query(`DELETE FROM platform.job_tenants WHERE job_id = $1`, [row.jobId]);

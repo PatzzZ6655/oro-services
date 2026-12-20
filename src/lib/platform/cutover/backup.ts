@@ -31,6 +31,7 @@ export function planBackup(row: OutboxRow, env: object = process.env): BackupPla
     address: typeof payload.address === "string" ? payload.address : "",
     number: typeof payload.number === "string" ? payload.number : "",
     phone: typeof payload.phone === "string" ? payload.phone : "",
+    createdAt: typeof payload.createdAt === "string" ? payload.createdAt : "",
   }, env);
   if (reason) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason };
   if (!row.notionId.trim()) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "missing-id" };
