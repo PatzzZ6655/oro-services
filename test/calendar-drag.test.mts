@@ -35,6 +35,9 @@ test("unscheduled chips keep desktop drag and add a phone touch drop onto calend
   assert.match(calendar, /data-drop-timed="1"/);
   assert.match(calendar, /openSlot\(day, start, job\)/);
   assert.match(calendar, /touch-pan-x/);
+  assert.match(calendar, /aria-label="Unscheduled jobs"/);
+  assert.match(calendar, /min-\[1100px\]:flex-wrap/);
+  assert.match(calendar, /min-\[1100px\]:overflow-x-visible/);
   assert.match(menu, /calendarDragArmMs/);
   assert.match(menu, /setPointerCapture/);
   assert.match(menu, /touch-pan-x/);

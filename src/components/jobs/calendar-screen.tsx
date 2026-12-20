@@ -543,7 +543,7 @@ export function CalendarScreen() {
       </details>
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
       {off || tray.length === 0 ? null : (
-        <div className="flex touch-pan-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Unscheduled jobs">
+        <div className="flex touch-pan-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1100px]:flex-wrap min-[1100px]:overflow-x-visible" aria-label="Unscheduled jobs">
           {tray.map((job) => (
             <JobPressButton
               key={job.id}
