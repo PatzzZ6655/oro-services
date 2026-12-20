@@ -7,6 +7,7 @@ import { syncAllowed } from "@/lib/platform/parallel/report";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
+import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 
 const notionVersion = "2025-09-03";
 
@@ -138,8 +139,8 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
   await query(
     `INSERT INTO platform.jobs (
        notion_id, business, title, description, status, status_raw, priority, contact_state,
-       scheduled_at, scheduled_end, address, inactive, google_calendar_event_id
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
+       scheduled_at, scheduled_end, address, inactive, google_calendar_event_id, notion_created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), NULLIF($14, '')::timestamptz)
      ON CONFLICT (notion_id) DO UPDATE SET
        status = EXCLUDED.status,
        status_raw = EXCLUDED.status_raw,
@@ -150,8 +151,9 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
        inactive = EXCLUDED.inactive,
        copied_at = now(),
        title = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.title ELSE platform.jobs.title END,
-       description = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.description ELSE platform.jobs.description END`,
-    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive, mapped.googleCalendarEventId],
+       description = CASE WHEN platform.jobs.edited_at IS NULL THEN EXCLUDED.description ELSE platform.jobs.description END,
+       ${keepJobCreatedAtSql}`,
+    [mapped.notionId, business, mapped.title, mapped.description, mapped.status, raw, mapped.priority, mapped.contactState, mapped.scheduledAt, mapped.scheduledEnd, mapped.address, inactive, mapped.googleCalendarEventId, mapped.createdAt],
   );
   if (mapped.googleCalendarEventId) {
     await query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [mapped.notionId, mapped.googleCalendarEventId]);
@@ -331,6 +333,21 @@ async function skipNeonOwnedCopy(
   return rowExists(query, `SELECT id AS notion_id FROM platform.job_visits WHERE id = $1 OR replace(id, '-', '') = $2 LIMIT 1`, visit.id);
 }
 
+/** Fill a missing job creation time from the Notion page. Other job fields stay as they are. */
+async function fillMissingJobCreatedAt(query: Query, page: NotionPage): Promise<void> {
+  const created = createdAt(page).trim();
+  const id = notionId(page.id) || String(page.id ?? "");
+  if (!created || !id) return;
+  const compact = id.replace(/-/g, "").toLowerCase();
+  await query(
+    `UPDATE platform.jobs
+     SET notion_created_at = $2::timestamptz
+     WHERE (notion_id = $1 OR replace(notion_id, '-', '') = $3)
+       AND notion_created_at IS NULL`,
+    [id, created, compact],
+  );
+}
+
 async function writePage(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
   if (source.kind === "job") {
     await writeJob(query, source.business, page);
@@ -385,7 +402,10 @@ export async function runCopySync(input: {
     if (!page) return { status: 502, body: { ok: false, message: "Notion did not answer. Nothing more was copied." } };
     for (const item of page.pages) {
       if (!input.dryRun) {
-        if (await skipNeonOwnedCopy(input.query, source, item, input.token, input.fetchImpl, notionCreatedByJob)) continue;
+        if (await skipNeonOwnedCopy(input.query, source, item, input.token, input.fetchImpl, notionCreatedByJob)) {
+          if (source.kind === "job") await fillMissingJobCreatedAt(input.query, item);
+          continue;
+        }
         const wrote = await writePage(input.query, source, item);
         if (!wrote) continue;
       } else if (source.kind === "visit" && !visitFields(item)) {

@@ -38,6 +38,7 @@ type NotionPage = {
   url: string;
   email: string;
   title: string;
+  createdAt: string;
 };
 
 type OpenDatabase = () => Promise<{ query: Query; branch: string } | null>;
@@ -70,7 +71,7 @@ function emailValue(value: unknown): string {
 
 function pageOf(payload: unknown): NotionPage | null {
   if (!payload || typeof payload !== "object") return null;
-  const row = payload as { id?: unknown; url?: unknown; properties?: Record<string, unknown> };
+  const row = payload as { id?: unknown; url?: unknown; created_time?: unknown; properties?: Record<string, unknown> };
   const id = notionId(row.id);
   if (!id) return null;
   const properties = row.properties ?? {};
@@ -79,6 +80,7 @@ function pageOf(payload: unknown): NotionPage | null {
     url: typeof row.url === "string" ? row.url : "",
     email: emailValue(properties.Email),
     title: titleValue(properties.Address) || titleValue(properties.Customer) || titleValue(properties.Name) || titleValue(properties.Job),
+    createdAt: typeof row.created_time === "string" ? row.created_time : "",
   };
 }
 
@@ -354,7 +356,7 @@ export async function createNativeJob(
       introEmailStatus: "",
       addressUrl: "",
       totalCostIncGst: "",
-      createdAt: "",
+      createdAt: job.createdAt || new Date().toISOString(),
       contactIds: contacts.map((row) => row.page.id),
       address: input.address,
       contactParty: input.setup.access === "landlord" ? "landlord" : "tenant",

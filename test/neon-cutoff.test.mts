@@ -18,6 +18,9 @@ import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import type { DeskDoc } from "@/lib/jobs-app/desk-list";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
 import { loadJob } from "@/lib/jobs-app/job-record";
+import { upsertJob } from "@/lib/platform/store";
+import { keepJobCreatedAtSql, ownPlatformCreatedAt } from "@/lib/platform/jobs/created-at";
+import type { MappedJob } from "@/lib/platform/map";
 
 const migration = readFileSync(new URL("../db/migrations/046_notion_backup_outbox.sql", import.meta.url), "utf8");
 const before = "2026-12-06T03:00:00.000Z";
@@ -61,13 +64,31 @@ function memoryQuery(): Query {
     intro_email_status text,
     email_msg_id text,
     customer_id text,
+    property_id text,
+    scheduled_email_send boolean,
+    email_thread_id text,
+    schedule_contact_name text,
+    schedule_contact_phone text,
+    schedule_recipient text,
+    neighbour_contacted_at text,
+    rework boolean,
+    address_url text,
+    total_cost_inc_gst text,
+    emergency boolean,
     notion_created_at timestamptz,
     inactive boolean DEFAULT false,
     edited_at timestamptz,
     google_calendar_event_id text,
     priority text,
-    contact_state text
+    contact_state text,
+    copied_at timestamptz
   )`);
+  db.public.registerFunction({
+    name: "nullif",
+    args: ["text", "text"] as never,
+    returns: "text" as never,
+    implementation: (value: string, blank: string) => (value === blank ? null : value),
+  });
   db.public.none(`CREATE TABLE platform.job_tenants (
     id text PRIMARY KEY,
     job_id text,
@@ -834,6 +855,110 @@ test("Notion copy leaves an existing post-cutoff Neon job alone only when the pr
   }
 });
 
+test("copying a Notion job stores created_time, and a skipped post-cutoff job can still fill a missing time", async () => {
+  const query = memoryQuery();
+  const jobId = "aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa";
+  const page = {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    created_time: after,
+    properties: {
+      Job: { title: [{ plain_text: "Notion title" }] },
+      Status: { select: { name: "In Progress" } },
+      "Scheduled Date": { date: { start: "2026-12-09T09:00:00+11:00" } },
+      "Property Address (rollup)": { rollup: { array: [{ title: [{ plain_text: "1 Test St" }] }] } },
+    },
+  };
+  const fetchImpl = (async () => Response.json({ results: [page], has_more: false, next_cursor: "" })) as typeof fetch;
+  const source: SyncSource = { kind: "job", business: "emoro", id: "jobs-source" };
+  const copied = await runCopySync({ dryRun: false, branch: testBranchId, query, token: "token", hour: 10, fetchImpl, sources: [source] });
+  assert.equal(copied.body.ok, true);
+  const stored = await query<{ notion_created_at: string | Date | null; title: string | null }>(
+    `SELECT notion_created_at, title FROM platform.jobs WHERE notion_id = $1`,
+    [jobId],
+  );
+  assert.equal(new Date(stored[0]?.notion_created_at ?? "").toISOString(), after);
+  assert.equal(stored[0]?.title, "Notion title");
+
+  await query(`UPDATE platform.jobs SET notion_created_at = NULL, title = 'Own title', edited_at = now() WHERE notion_id = $1`, [jobId]);
+  const previous = process.env.PLATFORM_NEON_PRIMARY;
+  process.env.PLATFORM_NEON_PRIMARY = "1";
+  try {
+    const skipped = await runCopySync({ dryRun: false, branch: testBranchId, query, token: "token", hour: 10, fetchImpl, sources: [source] });
+    assert.equal(skipped.body.ok, true);
+    const filled = await query<{ notion_created_at: string | Date | null; title: string | null }>(
+      `SELECT notion_created_at, title FROM platform.jobs WHERE notion_id = $1`,
+      [jobId],
+    );
+    assert.equal(new Date(filled[0]?.notion_created_at ?? "").toISOString(), after);
+    assert.equal(filled[0]?.title, "Own title");
+  } finally {
+    if (previous === undefined) delete process.env.PLATFORM_NEON_PRIMARY;
+    else process.env.PLATFORM_NEON_PRIMARY = previous;
+  }
+});
+
+test("a later job write keeps an existing creation time and fills one only when it is missing", async () => {
+  assert.equal(ownPlatformCreatedAt("2026-12-10T01:11:09.704Z"), "2026-12-10T01:11:09.704Z");
+  assert.match(ownPlatformCreatedAt(""), /^\d{4}-\d{2}-\d{2}T/);
+  const query = memoryQuery();
+  const row = {
+    notionId: "job-keep",
+    business: "emoro",
+    title: "First",
+    description: "",
+    status: "Quoting",
+    priority: "",
+    contactState: "has_contact",
+    propertyId: "",
+    customerId: "",
+    scheduledAt: "",
+    scheduledEnd: "",
+    googleCalendarEventId: "",
+    scheduledEmailSent: false,
+    emailThreadId: "",
+    scheduleContactName: "",
+    scheduleContactPhone: "",
+    scheduleRecipient: "",
+    completedAt: "",
+    departedAt: "",
+    keyPickupOn: "",
+    keysReturned: false,
+    keysReturnedAt: "",
+    keyEmailStatus: "",
+    neighbourContacted: "",
+    neighbourContactedAt: "",
+    rework: false,
+    introEmailStatus: "",
+    addressUrl: "",
+    totalCostIncGst: "",
+    createdAt: "2026-12-10T01:11:09.704Z",
+    contactIds: [],
+    address: "1 Test St",
+    contactParty: "tenant",
+    emergency: false,
+  } as MappedJob;
+  await upsertJob(query, row);
+  await upsertJob(query, { ...row, title: "Second", createdAt: "2026-12-18T00:00:00.000Z" });
+  const kept = await query<{ notion_created_at: string | Date | null; title: string | null }>(
+    `SELECT notion_created_at, title FROM platform.jobs WHERE notion_id = 'job-keep'`,
+  );
+  assert.equal(new Date(kept[0]?.notion_created_at ?? "").toISOString(), "2026-12-10T01:11:09.704Z");
+  assert.equal(kept[0]?.title, "Second");
+
+  await query(`UPDATE platform.jobs SET notion_created_at = NULL WHERE notion_id = 'job-keep'`);
+  await upsertJob(query, { ...row, createdAt: "" });
+  const stillEmpty = await query<{ notion_created_at: string | Date | null }>(
+    `SELECT notion_created_at FROM platform.jobs WHERE notion_id = 'job-keep'`,
+  );
+  assert.equal(stillEmpty[0]?.notion_created_at, null);
+
+  await upsertJob(query, { ...row, createdAt: "2026-12-11T00:00:00.000Z" });
+  const filled = await query<{ notion_created_at: string | Date | null }>(
+    `SELECT notion_created_at FROM platform.jobs WHERE notion_id = 'job-keep'`,
+  );
+  assert.equal(new Date(filled[0]?.notion_created_at ?? "").toISOString(), "2026-12-11T00:00:00.000Z");
+});
+
 test("job reads and writes stay on the flag, and the cutoff helper is what chooses Neon", () => {
   const jobRecord = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
   const desk = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
@@ -851,6 +976,21 @@ test("job reads and writes stay on the flag, and the cutoff helper is what choos
   assert.match(desk, /fillMissingJobCreatedAt/);
   assert.match(today, /mergeTodayRowsByCutoff/);
   assert.match(copy, /skipNeonOwnedCopy/);
+  assert.match(copy, /notion_created_at/);
+  assert.match(copy, /fillMissingJobCreatedAt/);
+  const store = readFileSync(new URL("../src/lib/platform/store.ts", import.meta.url), "utf8");
+  const shadow = readFileSync(new URL("../src/lib/platform/jobs/shadow-record.ts", import.meta.url), "utf8");
+  const booking = readFileSync(new URL("../src/lib/job-status/booking-apply.ts", import.meta.url), "utf8");
+  const feedback = readFileSync(new URL("../src/lib/platform/feedback/job-status.ts", import.meta.url), "utf8");
+  const invoiceDoc = readFileSync(new URL("../src/lib/platform/billing/invoice-doc.ts", import.meta.url), "utf8");
+  const native = readFileSync(new URL("../src/lib/platform/native-job/create.ts", import.meta.url), "utf8");
+  assert.match(store, /keepJobCreatedAtSql/);
+  assert.match(shadow, /notion_created_at/);
+  assert.match(booking, /notion_created_at/);
+  assert.match(feedback, /notion_created_at/);
+  assert.match(invoiceDoc, /notion_created_at/);
+  assert.match(native, /job\.createdAt/);
+  assert.equal(keepJobCreatedAtSql.includes("COALESCE"), true);
   assert.equal(copy.includes("if (neonPrimary) input = { ...input, dryRun: true }"), false);
   const flags = readFileSync(new URL("../src/lib/platform/cutover/flags.ts", import.meta.url), "utf8");
   assert.equal(flags.includes("PLATFORM_AUTOMATION_LIVE"), false);

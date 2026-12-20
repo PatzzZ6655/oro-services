@@ -10,6 +10,7 @@ import type {
   MappedQuote,
   MappedWarranty,
 } from "@/lib/platform/map";
+import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 
 function empty(value: string): string | null {
   const trimmed = value.trim();
@@ -80,7 +81,7 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
        keys_returned_at = EXCLUDED.keys_returned_at, key_email_status = EXCLUDED.key_email_status,
        neighbour_contacted = EXCLUDED.neighbour_contacted, neighbour_contacted_at = EXCLUDED.neighbour_contacted_at,
        rework = EXCLUDED.rework, intro_email_status = EXCLUDED.intro_email_status, address_url = EXCLUDED.address_url,
-       total_cost_inc_gst = EXCLUDED.total_cost_inc_gst, notion_created_at = EXCLUDED.notion_created_at,
+       total_cost_inc_gst = EXCLUDED.total_cost_inc_gst, ${keepJobCreatedAtSql},
        contact_party = EXCLUDED.contact_party, emergency = EXCLUDED.emergency, copied_at = now()`,
     [
       row.notionId, row.business, row.title, empty(row.description), empty(row.status), empty(row.priority), row.contactState,
