@@ -87,9 +87,37 @@ export function deskRowsWithStatus<T extends DeskMainSource & { jobId: string; m
   return rows.map((row) => (row.jobId.replace(/-/g, "") === id ? deskRowWithStatus(row, status) : row));
 }
 
-/** All, or one Main status. An unknown status stays in All. */
-export function deskRowsForMain<T extends { main: string }>(rows: readonly T[], main: string): T[] {
+/** Lazy-loaded Closed statuses. Combined stays on the default open list. */
+export const deskClosedStatuses = ["Cancelled", "Bad Debt", "Refund"] as const;
+
+export type DeskListFilter = "all" | MainStatus | "aftercare" | "combined";
+
+export const deskListFilterOrder: readonly Exclude<DeskListFilter, "all">[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "aftercare", "complete", "combined", "closed"];
+
+export const deskListFilterLabels: Record<Exclude<DeskListFilter, "all">, string> = {
+  ...deskMainLabels,
+  aftercare: "Aftercare",
+  combined: "Combined",
+};
+
+/** Aftercare and the Aftercare contact steps. */
+export function deskIsAftercareStatus(status: string): boolean {
+  const name = status.trim();
+  return name === "Aftercare" || name.startsWith("Aftercare (");
+}
+
+/** All, or one list chip. Aftercare and Combined match the stored status. An unknown status stays in All. */
+export function deskRowsForMain<T extends { main: string; status?: string }>(rows: readonly T[], main: string): T[] {
   if (!main || main === "all") return [...rows];
+  if (main === "aftercare") return rows.filter((row) => deskIsAftercareStatus(row.status ?? ""));
+  if (main === "combined") return rows.filter((row) => (row.status ?? "").trim() === "Combined");
+  if (main === "complete") return rows.filter((row) => ((row.status ?? "").trim() ? (row.status ?? "").trim() === "Complete" : row.main === "complete"));
+  if (main === "closed") {
+    return rows.filter((row) => {
+      const status = (row.status ?? "").trim();
+      return status ? (deskClosedStatuses as readonly string[]).includes(status) : row.main === "closed";
+    });
+  }
   return rows.filter((row) => row.main === main);
 }
 
@@ -147,12 +175,77 @@ export function deskRowsSorted<T extends { main: string; editedAt?: string; sche
   return ranked.map((item) => item.row);
 }
 
-export function deskMainChoices(rows: readonly { main: string }[]): { id: "all" | MainStatus; label: string }[] {
-  const present = new Set(rows.map((row) => row.main));
+function deskFilterPresent(rows: readonly { main: string; status?: string }[], id: Exclude<DeskListFilter, "all">): boolean {
+  if (id === "aftercare") return rows.some((row) => deskIsAftercareStatus(row.status ?? ""));
+  if (id === "combined") return rows.some((row) => (row.status ?? "").trim() === "Combined");
+  if (id === "complete") return rows.some((row) => (row.status ?? "").trim() === "Complete" || (!(row.status ?? "").trim() && row.main === "complete"));
+  if (id === "closed") return rows.some((row) => (deskClosedStatuses as readonly string[]).includes((row.status ?? "").trim()) || (!(row.status ?? "").trim() && row.main === "closed"));
+  return rows.some((row) => row.main === id);
+}
+
+export function deskMainChoices(rows: readonly { main: string; status?: string }[]): { id: DeskListFilter; label: string }[] {
   return [
     { id: "all", label: "All" },
-    ...deskMainOrder.filter((id) => present.has(id)).map((id) => ({ id, label: deskMainLabels[id] })),
+    ...deskListFilterOrder.filter((id) => deskFilterPresent(rows, id)).map((id) => ({ id, label: deskListFilterLabels[id] })),
   ];
+}
+
+/** Complete and Closed stay on the filter bar even before those jobs are loaded. Aftercare and Combined show when those open jobs are present. */
+export function deskListMainChoices(rows: readonly { main: string; status?: string }[]): { id: DeskListFilter; label: string }[] {
+  return [
+    { id: "all", label: "All" },
+    ...deskListFilterOrder.filter((id) => id === "complete" || id === "closed" || deskFilterPresent(rows, id)).map((id) => ({ id, label: deskListFilterLabels[id] })),
+  ];
+}
+
+export type DeskListScope = "active" | "complete" | "closed";
+
+export function deskListScope(value: unknown): DeskListScope {
+  return value === "complete" || value === "closed" ? value : "active";
+}
+
+/**
+ * Complete is the Complete chip. Aftercare and Combined stay with open jobs.
+ * Closed is Cancelled plus Bad Debt and Refund.
+ */
+export function deskJobScope(status: string): DeskListScope {
+  const name = status.trim();
+  if (name === "Complete") return "complete";
+  if ((deskClosedStatuses as readonly string[]).includes(name)) return "closed";
+  return "active";
+}
+
+export function deskJobInScope(status: string, scope: DeskListScope | "all"): boolean {
+  return scope === "all" || deskJobScope(status) === scope;
+}
+
+export function deskJobsInScope<T extends { status: string }>(jobs: readonly T[], scope: DeskListScope | "all"): T[] {
+  return jobs.filter((job) => deskJobInScope(job.status, scope));
+}
+
+/** Notion Status names for a desk list scope. Active excludes Complete and the Closed statuses. */
+export function deskScopeStatusFilter(scope: DeskListScope, business: Business): { include?: string[]; exclude?: string[] } {
+  const closed = deskClosedStatuses.filter((status) => business === "emporo" ? status !== "Refund" : true);
+  if (scope === "complete") return { include: ["Complete"] };
+  if (scope === "closed") return { include: [...closed] };
+  return { exclude: ["Complete", ...closed] };
+}
+
+export function deskDocsForJobs<T extends { jobId: string }>(docs: readonly T[], jobs: readonly { jobId: string }[]): T[] {
+  const ids = new Set(jobs.map((job) => job.jobId.replace(/-/g, "").toLowerCase()).filter(Boolean));
+  return docs.filter((doc) => ids.has(doc.jobId.replace(/-/g, "").toLowerCase()));
+}
+
+export function mergeDeskRows(current: readonly DeskRow[], incoming: readonly DeskRow[]): DeskRow[] {
+  const next = new Map(current.map((row) => [row.jobId.replace(/-/g, ""), row]));
+  for (const row of incoming) next.set(row.jobId.replace(/-/g, ""), row);
+  return [...next.values()];
+}
+
+/** All shows open jobs, including Aftercare and Combined. Other chips use deskRowsForMain. */
+export function deskRowsForListMain<T extends { status: string; main: string }>(rows: readonly T[], main: string): T[] {
+  if (!main || main === "all") return rows.filter((row) => deskJobScope(row.status) === "active");
+  return deskRowsForMain(rows, main);
 }
 
 export type DeskDoc = {

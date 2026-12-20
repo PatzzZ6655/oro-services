@@ -64,8 +64,9 @@ function assertSynced(row: DeskRow, expected: MainStatus | "") {
     assert.equal(shown.label, deskMainLabels[expected]);
     assert.equal(shown.bar, deskMainBar[expected]);
     assert.equal(shown.tone, deskMainTone[expected]);
-    assert.equal(deskRowsForMain([row], expected).length, 1);
-    assert.equal(deskRowsForMain([row], expected === "quoting" ? "in_progress" : "quoting").length, 0);
+    const filter = row.status === "Combined" ? "combined" : row.status === "Aftercare" || row.status.startsWith("Aftercare (") ? "aftercare" : expected;
+    assert.equal(deskRowsForMain([row], filter).length, 1);
+    assert.equal(deskRowsForMain([row], filter === "quoting" ? "in_progress" : "quoting").length, 0);
     assert.equal(shown.sort, deskStatusSortOrder.indexOf(expected));
   }
 }
