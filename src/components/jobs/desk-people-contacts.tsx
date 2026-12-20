@@ -74,6 +74,10 @@ export function DeskPeopleContacts({ business, jobId, address, pmEmail, pm, boun
   return (
     <div className="col-span-2 flex flex-col gap-3">
       {error ? <p className="text-sm text-rose-800">{error}</p> : null}
+      <div>
+        <p className="text-xs font-medium text-slate-500">PM / agency</p>
+        <p className="mt-0.5 text-sm text-slate-900">{pm || "—"}</p>
+      </div>
       {contacts === null && !error ? <p className="text-sm text-slate-500">Loading tenants</p> : null}
       {tenants.map((tenant, index) => (
         <DeskTenantBlock
@@ -88,10 +92,6 @@ export function DeskPeopleContacts({ business, jobId, address, pmEmail, pm, boun
           onChanged={() => void reload().catch(() => setError("Contacts could not be loaded."))}
         />
       ))}
-      <div>
-        <p className="text-xs font-medium text-slate-500">PM / agency</p>
-        <p className="mt-0.5 text-sm text-slate-900">{pm || "—"}</p>
-      </div>
       {(["neighbour", "other"] as const).map((role) => (
         <ExtraContacts
           key={role}

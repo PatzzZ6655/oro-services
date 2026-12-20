@@ -292,6 +292,7 @@ test("the desktop list uses work, steps, and English status chips", () => {
   assert.match(readFileSync(new URL("../src/lib/jobs-app/desk-tenants.ts", import.meta.url), "utf8"), /export function deskTenantsShown/);
   assert.match(peoplePanel, /TenantMuteControls/);
   assert.match(peoplePanel, /tenants.length > 1 \? `Tenant \$\{index \+ 1\}` : "Tenant"/);
+  assert.equal(peoplePanel.indexOf("PM / agency") < peoplePanel.indexOf("tenants.map"), true);
   const people = readFileSync(new URL("../src/components/jobs/desk-people-contacts.tsx", import.meta.url), "utf8");
   assert.match(people, /Temporary contact/);
   assert.match(people, /Add \{labels\[role\]\.toLowerCase\(\)\}/);
