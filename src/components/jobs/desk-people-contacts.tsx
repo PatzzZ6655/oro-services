@@ -2,9 +2,29 @@
 
 import { useEffect, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
+import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { formatPhone } from "@/lib/jobs-app/phones";
 import type { JobContact } from "@/lib/jobs-app/job-record";
 import type { Business } from "@/lib/jobs-app/types";
+import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
+import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+
+type DeskTenant = {
+  pageId: string;
+  name: string;
+  phone: string;
+  email: string;
+  phoneMuted?: boolean;
+  emailMuted?: boolean;
+};
+
+type TenantFallback = {
+  name: string;
+  phone: string;
+  email: string;
+  phoneMuted?: boolean;
+  emailMuted?: boolean;
+};
 
 type ExtraRole = "neighbour" | "other";
 
@@ -13,28 +33,64 @@ const labels: Record<ExtraRole, string> = {
   other: "Temporary contact",
 };
 
-export function DeskPeopleContacts({ business, jobId, address }: { business: Business; jobId: string; address: string }) {
+export function DeskPeopleContacts({ business, jobId, address, pmEmail, pm, bounced, fallback }: { business: Business; jobId: string; address: string; pmEmail?: string; pm: string; bounced?: boolean; fallback: TenantFallback }) {
   const [contacts, setContacts] = useState<JobContact[] | null>(null);
+  const [loadedPmEmail, setLoadedPmEmail] = useState(pmEmail ?? "");
+  const [bounceRecipient, setBounceRecipient] = useState("");
   const [error, setError] = useState("");
 
   async function reload() {
-    const loaded = await postJobs<{ job: { contacts: JobContact[] } }>("/jobs/api/job", { action: "load", business, jobId });
+    const loaded = await postJobs<{ job: { contacts: JobContact[]; pmEmail?: string; introBounceRecipient?: string } }>("/jobs/api/job", { action: "load", business, jobId });
     setContacts(loaded.job.contacts ?? []);
+    setLoadedPmEmail(loaded.job.pmEmail || pmEmail || "");
+    setBounceRecipient(loaded.job.introBounceRecipient ?? "");
   }
 
   useEffect(() => {
     let cancel = false;
     setContacts(null);
     setError("");
-    postJobs<{ job: { contacts: JobContact[] } }>("/jobs/api/job", { action: "load", business, jobId })
-      .then((loaded) => { if (!cancel) setContacts(loaded.job.contacts ?? []); })
+    postJobs<{ job: { contacts: JobContact[]; pmEmail?: string; introBounceRecipient?: string } }>("/jobs/api/job", { action: "load", business, jobId })
+      .then((loaded) => {
+        if (cancel) return;
+        setContacts(loaded.job.contacts ?? []);
+        setLoadedPmEmail(loaded.job.pmEmail || pmEmail || "");
+        setBounceRecipient(loaded.job.introBounceRecipient ?? "");
+      })
       .catch(() => { if (!cancel) setError("Contacts could not be loaded."); });
     return () => { cancel = true; };
-  }, [business, jobId]);
+  }, [business, jobId, pmEmail]);
+
+  const linked = (contacts ?? []).filter((contact) => contact.role === "tenant");
+  const tenants: DeskTenant[] = [];
+  for (const contact of linked) {
+    const next = { pageId: contact.pageId, name: contact.name, phone: contact.phone, email: contact.email, phoneMuted: contact.phoneMuted, emailMuted: contact.emailMuted };
+    if (tenants.some((tenant) => sameDeskTenant(tenant, next))) continue;
+    tenants.push(next);
+  }
+  if (tenants.length === 0 && (contacts !== null || error)) tenants.push({ pageId: "fallback", ...fallback });
 
   return (
     <div className="col-span-2 flex flex-col gap-3">
       {error ? <p className="text-sm text-rose-800">{error}</p> : null}
+      {contacts === null && !error ? <p className="text-sm text-slate-500">Loading tenants</p> : null}
+      {tenants.map((tenant, index) => (
+        <DeskTenantBlock
+          key={tenant.pageId || `${tenant.name}-${index}`}
+          tenant={tenant}
+          label={tenants.length > 1 ? `Tenant ${index + 1}` : "Tenant"}
+          business={business}
+          jobId={jobId}
+          address={address}
+          pmEmail={loadedPmEmail}
+          bounced={Boolean(bounced) && (!bounceRecipient || bounceRecipient.trim().toLowerCase() === tenant.email.trim().toLowerCase())}
+          onChanged={() => void reload().catch(() => setError("Contacts could not be loaded."))}
+        />
+      ))}
+      <div>
+        <p className="text-xs font-medium text-slate-500">PM / agency</p>
+        <p className="mt-0.5 text-sm text-slate-900">{pm || "—"}</p>
+      </div>
       {(["neighbour", "other"] as const).map((role) => (
         <ExtraContacts
           key={role}
@@ -46,6 +102,57 @@ export function DeskPeopleContacts({ business, jobId, address }: { business: Bus
           onSaved={() => void reload().catch(() => setError("Contacts could not be loaded."))}
         />
       ))}
+    </div>
+  );
+}
+
+function sameDeskTenant(left: DeskTenant, right: DeskTenant): boolean {
+  const phone = (value: string) => value.replace(/\D/g, "");
+  return left.name.trim().toLowerCase() === right.name.trim().toLowerCase()
+    && phone(left.phone) === phone(right.phone)
+    && left.email.trim().toLowerCase() === right.email.trim().toLowerCase();
+}
+
+function DeskTenantBlock({ tenant, label, business, jobId, address, pmEmail, bounced, onChanged }: {
+  tenant: DeskTenant;
+  label: string;
+  business: Business;
+  jobId: string;
+  address: string;
+  pmEmail: string;
+  bounced: boolean;
+  onChanged: () => void;
+}) {
+  const name = hiddenName(tenant.name) ? "" : tenant.name;
+  const phone = tenant.phone && !hiddenPhone(tenant.phone) ? formatPhone(tenant.phone) : "";
+  return (
+    <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+      <div>
+        <p className="text-xs font-medium text-slate-500">{label}</p>
+        <p className="mt-0.5 text-sm text-slate-900">{name || "—"}</p>
+      </div>
+      <div>
+        <p className="text-xs font-medium text-slate-500">Tenant phone</p>
+        <p className="mt-0.5 text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={tenant.phoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
+      </div>
+      <div className="col-span-2">
+        <p className="text-xs font-medium text-slate-500">Tenant email</p>
+        <p className="mt-0.5 text-sm text-slate-900">{tenant.email ? <MutedValue value={tenant.email} muted={tenant.emailMuted} badge={wrongEmailLabel} /> : "—"}</p>
+      </div>
+      <TenantMuteControls
+        business={business}
+        jobId={jobId}
+        address={address}
+        tenantName={tenant.name}
+        phone={tenant.phone}
+        email={tenant.email}
+        phoneMuted={tenant.phoneMuted}
+        emailMuted={tenant.emailMuted}
+        pmEmail={pmEmail}
+        bounced={bounced}
+        onChanged={onChanged}
+        tone="desk"
+      />
     </div>
   );
 }
@@ -62,7 +169,7 @@ function ExtraContacts({ role, business, jobId, address, contacts, onSaved }: {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs font-medium text-slate-500">{labels[role]}</p>
-      {contacts.length === 0 ? <p className="text-sm text-slate-900">—</p> : null}
+      {contacts.length === 0 ? <p className="mt-0.5 text-sm text-slate-900">—</p> : null}
       {contacts.map((contact) => (
         <ContactEditor key={contact.pageId} contact={contact} role={role} business={business} jobId={jobId} address={address} onSaved={onSaved} />
       ))}
@@ -76,7 +183,7 @@ function ExtraContacts({ role, business, jobId, address, contacts, onSaved }: {
           onSaved={() => { setAdding(false); onSaved(); }}
         />
       ) : (
-        <button type="button" className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-slate-900 underline" onClick={() => setAdding(true)}>
+        <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setAdding(true)}>
           Add {labels[role].toLowerCase()}
         </button>
       )}

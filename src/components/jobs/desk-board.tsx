@@ -10,6 +10,7 @@ import { formatWorkList } from "@/lib/jobs-app/tenant-text";
 import { deskStepItems, jobStepLinks, type DeskStepItem } from "@/lib/jobs-app/next-step";
 import {
   deskAmountInc,
+  deskPanelWork,
   readableJobHeading,
   deskContactPending,
   deskKeyPickup,
@@ -24,8 +25,6 @@ import {
   type DeskRow,
 } from "@/lib/jobs-app/desk-list";
 import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
-import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
-import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
@@ -228,9 +227,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
   const mapped = row.main ? deskMainLabels[row.main] : "";
   const detail = statusDetailShown(mapped, row.status);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
-  const tenant = hiddenName(row.tenantName ?? "") ? "" : (row.tenantName ?? "");
-  const phone = row.tenantPhone && !hiddenPhone(row.tenantPhone) ? formatPhone(row.tenantPhone) : "";
-  const work = formatWorkList(row.description ?? "");
+  const work = deskPanelWork(row.address, row.description ?? "", row.title);
   const steps = deskRowSteps(row);
   return (
     <>
@@ -270,33 +267,23 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
             />
           </div>
         ) : null}
-        <Field label="Scheduled" value={deskShortDate(row.scheduled ?? "") || "—"} />
       </Section>
-      <Section title="People">
-        <Field label="Tenant" value={tenant || "—"} />
-        <div>
-          <p className="text-xs font-medium text-slate-500">Tenant phone</p>
-          <p className="text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={row.tenantPhoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
-        </div>
-        <div>
-          <p className="text-xs font-medium text-slate-500">Tenant email</p>
-          <p className="text-sm text-slate-900">{row.tenantEmail ? <MutedValue value={row.tenantEmail} muted={row.tenantEmailMuted} badge={wrongEmailLabel} /> : "—"}</p>
-        </div>
-        <TenantMuteControls
+      <Section title="People" collapsible={editStatus}>
+        <DeskPeopleContacts
           business={row.business}
           jobId={row.jobId}
           address={row.address || row.title}
-          tenantName={row.tenantName ?? ""}
-          phone={row.tenantPhone ?? ""}
-          email={row.tenantEmail ?? ""}
-          phoneMuted={row.tenantPhoneMuted}
-          emailMuted={row.tenantEmailMuted}
           pmEmail={row.pmEmail}
           bounced={Boolean(row.introBouncedAt)}
-          onChanged={() => window.location.reload()}
+          fallback={{
+            name: row.tenantName ?? "",
+            phone: row.tenantPhone ?? "",
+            email: row.tenantEmail ?? "",
+            phoneMuted: row.tenantPhoneMuted,
+            emailMuted: row.tenantEmailMuted,
+          }}
+          pm={deskPm(row, customerTitles)}
         />
-        <Field label="PM / agency" value={deskPm(row, customerTitles)} />
-        <DeskPeopleContacts business={row.business} jobId={row.jobId} address={row.address || row.title} />
       </Section>
       <section>
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
@@ -335,11 +322,29 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, collapsible = false }: { title: string; children: ReactNode; collapsible?: boolean }) {
+  const [open, setOpen] = useState(true);
+  const bodyId = useId();
   return (
     <section>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
-      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
+      {collapsible ? (
+        <h3>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            aria-label={open ? `Collapse ${title}` : `Expand ${title}`}
+            onClick={() => setOpen((current) => !current)}
+            className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500"
+          >
+            {title}
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+          </button>
+        </h3>
+      ) : (
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
+      )}
+      <div id={collapsible ? bodyId : undefined} hidden={collapsible && !open} className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
     </section>
   );
 }

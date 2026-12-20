@@ -3,7 +3,7 @@ import { listSearchMatches } from "@/lib/jobs-app/list-search";
 import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
-import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
+import { withoutScreenshotNote, workListLines } from "@/lib/jobs-app/tenant-text";
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
 
@@ -341,6 +341,22 @@ export function readableJobHeading(address: string, description: string, title: 
   const work = withoutScreenshotNote(description);
   if (place && work && !place.toLowerCase().includes(work.toLowerCase())) return `${place} · ${work}`;
   return place || title.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Work lines the panel heading does not already show. Stored descriptions stay unchanged. */
+export function deskPanelWork(address: string, description: string, title: string): string {
+  const place = address.trim() || title.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  const heading = readableJobHeading(address, description, title);
+  const lines = workListLines(description);
+  const shown = heading !== place && heading !== title.replace(/_/g, " ").replace(/\s+/g, " ").trim()
+    ? lines.filter((line) => {
+      const text = line.replace(/^•\s+/, "").trim();
+      return Boolean(text) && !heading.toLowerCase().includes(text.toLowerCase());
+    })
+    : lines;
+  if (shown.length === 0) return "";
+  if (shown.length === 1) return shown[0]!.replace(/^•\s+/, "");
+  return shown.map((line) => (line.startsWith("• ") ? line : `• ${line}`)).join("\n");
 }
 
 const deskMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;

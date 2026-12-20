@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { amountFromDocumentText } from "@/lib/jobs-app/doc-amount";
-import { readableJobHeading } from "@/lib/jobs-app/desk-list";
+import { deskPanelWork, readableJobHeading } from "@/lib/jobs-app/desk-list";
 import { contactsPreviewText } from "@/lib/job-action-hints";
 import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 
@@ -34,6 +34,9 @@ test("money summary leaves missing amounts out of the totals", () => {
 test("job headings and contact results are readable", () => {
   assert.equal(readableJobHeading("10 Cumberland Av, Balwyn North", "Rear fence", "Jane_ 10 Cumberland Av, Balwyn North _Rear fence"), "10 Cumberland Av, Balwyn North · Rear fence");
   assert.equal(readableJobHeading("Unit 2/17 Calvin Cr, Doncaster East", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Jane_ Unit 2/17 Calvin Cr, Doncaster East _quote for failed items"), "Unit 2/17 Calvin Cr, Doncaster East · quote for failed items");
+  assert.equal(deskPanelWork("Unit 2/17 Calvin Cr, Doncaster East", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Jane_ Unit 2/17 Calvin Cr, Doncaster East _quote for failed items"), "");
+  assert.equal(deskPanelWork("12 Tap St", "Tap", "12 Tap St"), "Tap");
+  assert.equal(deskPanelWork("8 King St", "1. Tap\n2. Lock", "8 King St"), "");
   assert.equal(contactsPreviewText({ outcome: "no-phone", duplicate: "email", duplicateWhere: "both" }), "No mobile, email already saved");
   assert.equal(contactsPreviewText({ outcome: "duplicate", duplicate: "both", duplicateWhere: "google" }), "Duplicate, same phone and email in Google");
 });
