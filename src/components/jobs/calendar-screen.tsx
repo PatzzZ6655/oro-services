@@ -2,19 +2,21 @@
 
 import type { DragEvent } from "react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CalendarDays, Check, EyeOff, Menu, PenLine, Search, X } from "lucide-react";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { CalendarJobMenu, JobPressButton } from "@/components/jobs/calendar-job-menu";
-import { Screen, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
+import { Screen, dateTimeFieldClass, fieldClass, webPageLinkProps } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
 import { calendarDropDay, calendarDropStart } from "@/lib/jobs-app/calendar-drag";
 import { calendarMenuJob, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 import { overlapLayout } from "@/lib/jobs-app/calendar-overlap";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
 import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
-import { applyCalendarBadge, calendarBadgeSupported } from "@/lib/jobs-app/calendar-badge";
+import { applyCalendarBadge, calendarBadgeSupported, calendarHomeScreenApp, enableCalendarBadge } from "@/lib/jobs-app/calendar-badge";
+import { calendarCompanyFill, calendarQueryMatch, calendarSources, durationLabel, holidayVisible, isoWeekNumber, melbourneGmtLabel, readHiddenCalendars, writeHiddenCalendars, type CalendarSource } from "@/lib/jobs-app/calendar-layout";
 import { slotChoiceHint, slotChoiceLabel, slotChoices, slotConfirmLine, slotStatusLine, type SlotChoice, type SlotSituation } from "@/lib/job-status/slot-ask";
 import { plusHour, reminderCalendarChoices, type ReminderCalendarKey } from "@/lib/platform/calendar/own-event";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
@@ -30,9 +32,9 @@ const views: { id: View; label: string; days: number }[] = [
   { id: "1", label: "Day", days: 1 },
 ];
 
-const companyFill = { emoro: "#ea580c", emporo: "#2563eb", personal: "#94a3b8", reminder: "#0f766e" } as const;
+const companyFill = calendarCompanyFill;
 
-type HolidayMark = { day: string; name: string };
+type HolidayMark = { day: string; name: string; source?: "vic" | "china" };
 type SlotJob = { id: string; business: "emoro" | "emporo"; address: string; tenant: string; status: string; phone: string; email: string; pmEmail: string };
 type SlotDraft = {
   date: string;
@@ -105,6 +107,10 @@ function dayLabel(day: string): string {
   return new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric" }).format(new Date(`${day}T00:00:00Z`));
 }
 
+function monthTitle(day: string): string {
+  return new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", month: "long" }).format(new Date(`${day}T00:00:00Z`));
+}
+
 function rangeLabel(view: View, anchor: string, days: string[]): string {
   if (view === "month") {
     return new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(`${anchor}T00:00:00Z`));
@@ -116,6 +122,16 @@ function rangeLabel(view: View, anchor: string, days: string[]): string {
     return new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(`${first}T00:00:00Z`));
   }
   return `${format.format(new Date(`${first}T00:00:00Z`))} – ${format.format(new Date(`${last}T00:00:00Z`))}`;
+}
+
+function subscribeWide(onStoreChange: () => void) {
+  const media = window.matchMedia("(min-width: 1100px)");
+  media.addEventListener("change", onStoreChange);
+  return () => media.removeEventListener("change", onStoreChange);
+}
+
+function wideCalendar(): boolean {
+  return window.matchMedia("(min-width: 1100px)").matches;
 }
 
 function melbourneMinutes(ms: number): number {
@@ -138,9 +154,15 @@ export function CalendarScreen() {
   const [holidays, setHolidays] = useState<HolidayMark[]>([]);
   const [draft, setDraft] = useState<SlotDraft | null>(null);
   const [found, setFound] = useState<SlotJob[]>([]);
-  const [badgeOffer, setBadgeOffer] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [phoneMenu, setPhoneMenu] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [hidden, setHidden] = useState<CalendarSource[]>(() => readHiddenCalendars());
+  const [badgeNote, setBadgeNote] = useState("");
+  const wide = useSyncExternalStore(subscribeWide, wideCalendar, () => false);
   const grid = useRef<HTMLDivElement>(null);
   const gesture = useRef({ x: 0, y: 0, pinch: 0, pinched: false });
   const span = views.find((item) => item.id === view)?.days ?? 3;
@@ -211,10 +233,30 @@ export function CalendarScreen() {
       if (calendarBadgeSupported()) void applyCalendarBadge();
     };
     update();
-    setBadgeOffer(calendarBadgeSupported());
     document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
+    window.addEventListener("pageshow", update);
+    return () => {
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("pageshow", update);
+    };
   }, []);
+
+  async function turnOnBadge() {
+    const ok = await enableCalendarBadge();
+    if (ok) {
+      setBadgeNote("Today’s date is on the home-screen icon.");
+      return;
+    }
+    setBadgeNote(calendarHomeScreenApp() ? "The date badge could not be set on this device." : "Open ORO Calendar from the home screen to put today’s date on the icon.");
+  }
+
+  function toggleSource(id: CalendarSource) {
+    setHidden((current) => {
+      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+      writeHiddenCalendars(next);
+      return next;
+    });
+  }
 
   function move(direction: number) {
     setAnchor((current) => (view === "month" ? addMonths(current, direction) : addDays(current, direction * span)));
@@ -266,7 +308,7 @@ export function CalendarScreen() {
       node.removeEventListener("touchmove", moveTouch);
       node.removeEventListener("touchend", end);
     };
-  }, [view, span]);
+  }, [view, span, wide]);
 
   function blankDraft(date: string, start: string, job: SlotJob | null = null): SlotDraft {
     return { date, start, end: plusHour(start), title: job?.address || "", note: "", calendar: "reminders", job, situation: null, when: "", choice: "remind", confirm: false, confirmDelete: false, eventId: "" };
@@ -510,6 +552,115 @@ export function CalendarScreen() {
   const nowDay = melbourneDay(now);
   const nowTop = (melbourneMinutes(now) / 60) * zoom;
   const off = note === "Calendar view is off.";
+  const shownCards = cards.filter((card) => !(card.company === "emoro" || card.company === "emporo") || !hidden.includes(card.company)).filter((card) => calendarQueryMatch(query, card.title, card.address, card.tenantName));
+  const shownTray = tray.filter((job) => !hidden.includes(job.business) && calendarQueryMatch(query, job.address, job.title));
+  const shownHolidays = holidays.filter((item) => holidayVisible(item.source, hidden));
+  const weekDay = days[0] ?? anchor;
+  const gmtLabel = melbourneGmtLabel(weekDay);
+  const todayNumber = today.slice(8).replace(/^0/, "");
+
+  const trayRow = off || shownTray.length === 0 ? null : (
+    <div className="flex touch-pan-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1100px]:flex-wrap min-[1100px]:overflow-x-visible" aria-label="Unscheduled jobs">
+      {shownTray.map((job) => (
+        <JobPressButton
+          key={job.id}
+          job={calendarMenuJob({ jobId: job.id, business: job.business, address: job.address, title: job.title })}
+          draggable
+          touchDrag
+          onDragStart={(event) => {
+            const raw = JSON.stringify({ kind: "job", id: job.id });
+            event.dataTransfer.setData("application/x-oro-drag", raw);
+            event.dataTransfer.setData("text/plain", raw);
+          }}
+          onTouchDrop={(clientX, clientY) => dropTrayAt(job.id, clientX, clientY)}
+          onOpen={() => setPicked((current) => current === job.id ? "" : job.id)}
+          onMenu={showMenu}
+          className={`min-h-11 shrink-0 rounded-full border px-3 text-left text-sm font-semibold ${picked === job.id ? "choice-btn choice-on border-black bg-black text-white" : "border-slate-300 bg-white"}`}
+        >
+          {job.address || job.title || "Job"}
+        </JobPressButton>
+      ))}
+    </div>
+  );
+
+  const gridBlock = off ? null : (
+    <div ref={grid} className={`touch-pan-y overscroll-y-none ${wide ? "" : "min-h-0 flex-1 overflow-auto"}`}>
+      {view === "agenda" ? <Agenda days={days} cards={shownCards} weather={weather} holidays={shownHolidays} picked={picked} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+      {view === "month" ? <Month days={days} cards={shownCards} weather={weather} holidays={shownHolidays} today={today} anchor={anchor} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+      {timed ? <TimeGrid days={days} cards={shownCards} weather={weather} holidays={shownHolidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} nowMs={now} phone={!wide} gmtLabel={gmtLabel} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
+    </div>
+  );
+
+  const overlays = (
+    <>
+      {draft ? <SlotForm draft={draft} jobs={found} sheet={!wide} onSearch={(next) => void searchJobs(next)} onChange={setDraft} onLink={(job) => void attachJob(draft, job)} onCancel={() => setDraft(null)} onConfirm={() => void confirmDraft()} onDelete={() => void deleteDraft()} /> : null}
+      {open ? <Detail card={open} sheet={!wide} onClose={() => setOpen(null)} /> : null}
+      {menu ? <CalendarJobMenu job={menu} onClose={() => setMenu(null)} /> : null}
+      {manageOpen ? <ManageCalendars hidden={hidden} onToggle={toggleSource} onClose={() => setManageOpen(false)} /> : null}
+    </>
+  );
+
+  if (!wide) {
+    return (
+      <main className="relative flex h-dvh w-full flex-col overflow-hidden bg-white text-black">
+        <header className="shrink-0 px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
+          <div className="flex items-center justify-between gap-2">
+            <Link href="/jobs" className="min-h-11 text-sm font-semibold underline">Jobs</Link>
+            <div className="flex items-center gap-1">
+              <button type="button" className="flex min-h-11 min-w-11 items-center justify-center" aria-label="Search" onClick={() => setSearchOpen((current) => !current)}><Search className="h-5 w-5" /></button>
+              <button type="button" className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-300 text-sm font-semibold" aria-label="Today" onClick={() => setAnchor(today)}>{todayNumber}</button>
+            </div>
+          </div>
+          <div className="flex items-end justify-between gap-3 pb-2">
+            <div>
+              <p className="text-3xl font-semibold leading-none">{monthTitle(weekDay)}</p>
+              <p className="mt-1 text-sm text-slate-500">Week {isoWeekNumber(weekDay)}</p>
+            </div>
+            <div className="flex items-center gap-1">
+              <button type="button" className="min-h-11 min-w-11 text-2xl" onClick={() => move(-1)} aria-label="Earlier">‹</button>
+              <button type="button" className="min-h-11 min-w-11 text-2xl" onClick={() => move(1)} aria-label="Later">›</button>
+            </div>
+          </div>
+          {searchOpen ? <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search jobs and events" className="mb-2 min-h-11 w-full rounded-2xl border border-black px-3 text-base" /> : null}
+          {note ? <p className="pb-2 text-sm text-slate-600">{note}</p> : null}
+          {trayRow}
+          {picked ? <p className="pb-2 text-sm text-slate-600">Tap a day to choose what this time is. Nothing is saved yet.</p> : null}
+        </header>
+        {gridBlock}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <button type="button" className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-slate-300 bg-white shadow-md" aria-label="Calendar menu" aria-expanded={phoneMenu} onClick={() => setPhoneMenu((current) => !current)}>
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-1 shadow-md">
+            <button type="button" className="flex h-11 w-11 items-center justify-center" aria-label="Today" onClick={() => setAnchor(today)}><CalendarDays className="h-5 w-5" /></button>
+            <button type="button" className="flex h-11 w-11 items-center justify-center" aria-label="New reminder" onClick={() => openSlot(today, timeValue(Date.now() + 60 * 60 * 1000), picked ? jobFromTray(picked) : null)}><PenLine className="h-5 w-5" /></button>
+          </div>
+        </div>
+        {phoneMenu ? (
+          <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setPhoneMenu(false)}>
+            <nav className="absolute bottom-[max(4.5rem,calc(env(safe-area-inset-bottom)+3.75rem))] left-4 max-h-[min(40rem,78dvh)] w-[min(18rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl" aria-label="Calendar menu" onClick={(event) => event.stopPropagation()}>
+              <button type="button" className="flex min-h-12 w-full items-center px-4 text-left text-base font-semibold" onClick={() => { void turnOnBadge(); }}>{calendarBadgeLabel}</button>
+              <p className="px-4 pb-2 text-xs leading-snug text-slate-500">{badgeNote || actionHint("calendarBadge")}</p>
+              <button type="button" className="flex min-h-12 w-full items-center border-t border-slate-100 px-4 text-left text-base font-semibold" onClick={() => { setManageOpen(true); setPhoneMenu(false); }}>Manage calendars</button>
+              {timed ? (
+                <div className="flex items-center gap-2 border-t border-slate-100 px-4 py-2">
+                  <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom - 12)} aria-label="Fewer hours">Hours −</button>
+                  <p className="text-sm text-slate-600">{zoom >= 240 ? "Minutes" : zoom <= 16 ? "Whole day" : "Hours"}</p>
+                  <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom + 12)} aria-label="More hours">Hours +</button>
+                </div>
+              ) : null}
+              <button type="button" className="flex min-h-12 w-full items-center border-t border-slate-100 px-4 text-left text-base font-semibold" aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "…" : "Reload"}</button>
+              {off ? null : <p className="px-4 pb-2 text-xs leading-snug text-slate-500">{actionHint("calendarHold")}</p>}
+              {views.map((item) => (
+                <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => { setView(item.id); setPhoneMenu(false); }} className={`choice-btn flex min-h-12 w-full items-center px-4 text-left text-base font-semibold ${view === item.id ? "choice-on bg-black text-white" : "border-t border-slate-100"}`}>{item.label}{view === item.id ? " ✓" : ""}</button>
+              ))}
+            </nav>
+          </div>
+        ) : null}
+        {overlays}
+      </main>
+    );
+  }
 
   return (
     <Screen wide title="Calendar" back={<Link href="/jobs" className="min-h-11 text-base font-semibold underline">Jobs</Link>}>
@@ -523,13 +674,13 @@ export function CalendarScreen() {
         <button type="button" className="min-h-11 min-w-11 text-2xl" onClick={() => move(-1)} aria-label="Earlier">‹</button>
         <div className="text-center">
           <p className="text-base font-semibold">{rangeLabel(view, anchor, days)}</p>
-          <button type="button" className="min-h-11 text-sm font-semibold text-brand-orange" onClick={() => setAnchor(today)}>Today</button>
+          <button type="button" className="min-h-11 text-sm font-semibold text-black underline" onClick={() => setAnchor(today)}>Today</button>
         </div>
         <button type="button" className="min-h-11 min-w-11 text-2xl" onClick={() => move(1)} aria-label="Later">›</button>
       </div>
       <details className="text-sm">
         <summary className="min-h-11 cursor-pointer font-semibold">Calendar tools</summary>
-        <div className="mt-2 flex items-start gap-3">
+        <div className="mt-2 flex flex-wrap items-start gap-3">
           {timed ? (
             <>
               <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => changeZoom(zoom - 12)} aria-label="Fewer hours">Hours −</button>
@@ -538,50 +689,19 @@ export function CalendarScreen() {
             </>
           ) : null}
           <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "…" : "Reload"}</button>
+          <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => setManageOpen(true)}>Manage calendars</button>
+          <button type="button" className="min-h-11 rounded-full border border-slate-300 px-3 text-sm font-semibold" onClick={() => { void turnOnBadge(); }}>{calendarBadgeLabel}</button>
         </div>
+        {badgeNote ? <p className="mt-2 text-xs leading-snug text-neutral-500">{badgeNote}</p> : null}
         {off ? null : <p className="mt-2 text-xs leading-snug text-neutral-500">{actionHint("calendarHold")}</p>}
+        <p className="mt-2 text-xs leading-snug text-neutral-500">{actionHint("calendarBadge")}</p>
       </details>
+      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search jobs and events" className="min-h-11 w-full max-w-md rounded-2xl border border-slate-300 px-3 text-sm" />
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
-      {off || tray.length === 0 ? null : (
-        <div className="flex touch-pan-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[1100px]:flex-wrap min-[1100px]:overflow-x-visible" aria-label="Unscheduled jobs">
-          {tray.map((job) => (
-            <JobPressButton
-              key={job.id}
-              job={calendarMenuJob({ jobId: job.id, business: job.business, address: job.address, title: job.title })}
-              draggable
-              touchDrag
-              onDragStart={(event) => {
-                const raw = JSON.stringify({ kind: "job", id: job.id });
-                event.dataTransfer.setData("application/x-oro-drag", raw);
-                event.dataTransfer.setData("text/plain", raw);
-              }}
-              onTouchDrop={(clientX, clientY) => dropTrayAt(job.id, clientX, clientY)}
-              onOpen={() => setPicked((current) => current === job.id ? "" : job.id)}
-              onMenu={showMenu}
-              className={`min-h-11 shrink-0 rounded-full border px-3 text-left text-sm font-semibold ${picked === job.id ? "border-brand-orange bg-orange-50" : "border-slate-300 bg-white"}`}
-            >
-              {job.address || job.title || "Job"}
-            </JobPressButton>
-          ))}
-        </div>
-      )}
+      {trayRow}
       {picked ? <p className="text-sm text-slate-600">Tap a day to choose what this time is. Nothing is saved yet.</p> : null}
-      {draft ? <SlotForm draft={draft} jobs={found} onSearch={(query) => void searchJobs(query)} onChange={setDraft} onLink={(job) => void attachJob(draft, job)} onCancel={() => setDraft(null)} onConfirm={() => void confirmDraft()} onDelete={() => void deleteDraft()} /> : null}
-      {off ? null : (
-        <div ref={grid} className="touch-pan-y overscroll-y-none">
-          {view === "agenda" ? <Agenda days={days} cards={cards} weather={weather} holidays={holidays} picked={picked} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
-          {view === "month" ? <Month days={days} cards={cards} weather={weather} holidays={holidays} today={today} anchor={anchor} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onDay={(day) => openSlot(day, "09:00", picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
-          {timed ? <TimeGrid days={days} cards={cards} weather={weather} holidays={holidays} today={today} zoom={zoom} nowDay={nowDay} nowTop={nowTop} onOpen={showCard} onMenu={showMenu} menuFromCard={menuFromCard} onDrag={startDrag} onEmpty={(day, start) => openSlot(day, start, picked ? jobFromTray(picked) : null)} onDrop={dropOn} /> : null}
-        </div>
-      )}
-      {badgeOffer ? (
-        <div className="flex flex-col">
-          <button type="button" className="min-h-11 w-fit text-sm font-semibold underline" onClick={() => { void (async () => { if (typeof Notification !== "undefined" && typeof Notification.requestPermission === "function" && Notification.permission !== "granted") { try { await Notification.requestPermission(); } catch { /* The badge can still be set when the prompt is unavailable. */ } } await applyCalendarBadge(); })(); }}>{calendarBadgeLabel}</button>
-          <p className="text-xs leading-snug text-neutral-500">{actionHint("calendarBadge")}</p>
-        </div>
-      ) : null}
-      {open ? <Detail card={open} onClose={() => setOpen(null)} /> : null}
-      {menu ? <CalendarJobMenu job={menu} onClose={() => setMenu(null)} /> : null}
+      {gridBlock}
+      {overlays}
     </Screen>
   );
 }
@@ -617,7 +737,7 @@ function Agenda({ days, cards, weather, holidays, picked, onOpen, onMenu, menuFr
           <section key={group.day} data-drop-day={group.day} data-drop-timed="0" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(group.day, event, false)}>
             <h2 className="text-sm font-semibold text-slate-500">{dayLabel(group.day)}{weatherLine(weather, group.day) ? ` · ${weatherLine(weather, group.day)}` : ""}</h2>
             {holidayLine(holidays, group.day) ? <p className="text-[11px] text-slate-400">{holidayLine(holidays, group.day)}</p> : null}
-            <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-brand-orange" onClick={() => onDay(group.day)}>Add a reminder</button>
+            <button type="button" className="mt-1 min-h-11 text-sm font-semibold underline" onClick={() => onDay(group.day)}>Add a reminder</button>
             <ul className="mt-2 flex flex-col gap-2">
               {group.items.map((card) => {
                 const gap = gaps.find((item) => item.beforeId === card.id);
@@ -649,7 +769,7 @@ function Month({ days, cards, weather, holidays, today, anchor, onOpen, onMenu, 
       </div>
       <div className="grid grid-cols-7 gap-1">
         {days.map((day) => (
-          <div key={day} data-drop-day={day} data-drop-timed="0" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, false)} className={`min-h-16 rounded-lg border p-1 ${day === today ? "border-brand-orange" : "border-slate-200"} ${day.slice(0, 7) === anchor.slice(0, 7) ? "bg-white" : "bg-slate-50"}`}>
+          <div key={day} data-drop-day={day} data-drop-timed="0" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, false)} className={`min-h-16 rounded-lg border p-1 ${day === today ? "border-black" : "border-slate-200"} ${day.slice(0, 7) === anchor.slice(0, 7) ? "bg-white" : "bg-slate-50"}`}>
             <button type="button" className="text-xs" onClick={() => onDay(day)}>{day.slice(8)}{weatherLine(weather, day) ? ` ${weather.find((item) => item.day === day)?.label.slice(0, 1) ?? ""}` : ""}</button>
             {holidayLine(holidays, day) ? <p className="truncate text-[9px] text-slate-400">{holidayLine(holidays, day)}</p> : null}
             {cards.filter((card) => melbourneDay(card.startMs) === day).slice(0, 3).map((card) => (
@@ -662,7 +782,7 @@ function Month({ days, cards, weather, holidays, today, anchor, onOpen, onMenu, 
   );
 }
 
-function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop, onOpen, onMenu, menuFromCard, onDrag, onEmpty, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; zoom: number; nowDay: string; nowTop: number; onOpen: (card: CalendarCard) => void; onMenu: (job: CalendarMenuJob) => void; menuFromCard: (card: CalendarCard) => CalendarMenuJob | null; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onEmpty: (day: string, start: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
+function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop, nowMs, phone, gmtLabel, onOpen, onMenu, menuFromCard, onDrag, onEmpty, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; today: string; zoom: number; nowDay: string; nowTop: number; nowMs: number; phone: boolean; gmtLabel: string; onOpen: (card: CalendarCard) => void; onMenu: (job: CalendarMenuJob) => void; menuFromCard: (card: CalendarCard) => CalendarMenuJob | null; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onEmpty: (day: string, start: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const lastZoom = useRef(zoom);
   const step = zoom >= 360 ? 5 : zoom >= 160 ? 15 : 60;
@@ -680,18 +800,23 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
     node.scrollTop = Math.max(0, (melbourneMinutes(Date.now()) / 60) * zoom - 80);
   }, [days, today, zoom]);
   return (
-    <div ref={scroller} className="max-h-[52vh] overflow-auto overscroll-y-auto rounded-2xl border border-slate-200 bg-white min-[1100px]:max-h-[70vh]">
-      <div className="sticky top-0 z-10 grid border-b border-slate-200 bg-white" style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(5.5rem, 1fr))` }}>
-        <div />
+    <div ref={scroller} className={phone ? "h-full overflow-auto overscroll-y-auto bg-white pb-20" : "max-h-[70vh] overflow-auto overscroll-y-auto rounded-2xl border border-slate-200 bg-white"}>
+      <div className="sticky top-0 z-10 grid border-b border-slate-200 bg-white" style={{ gridTemplateColumns: `${phone ? "3.25rem" : "3rem"} repeat(${days.length}, minmax(${phone ? "0" : "5.5rem"}, 1fr))` }}>
+        <p className="px-1 py-2 text-[10px] leading-tight text-slate-400">{phone ? gmtLabel.replace(" Melbourne", "") : ""}</p>
         {days.map((day) => (
-          <button key={day} type="button" onClick={() => onEmpty(day, "09:00")} className={`px-1 py-2 text-center text-xs font-semibold ${day === today ? "text-brand-orange" : ""}`}>
-            {dayLabel(day)}
+          <button key={day} type="button" onClick={() => onEmpty(day, "09:00")} className={`px-1 py-2 text-center text-xs font-semibold ${day === today ? "text-black" : ""}`}>
+            {phone ? (
+              <>
+                <span className="block text-[10px] font-semibold text-slate-500">{new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short" }).format(new Date(`${day}T00:00:00Z`))}</span>
+                <span className={`mx-auto mt-1 flex h-7 w-7 items-center justify-center rounded-full ${day === today ? "bg-black text-white" : ""}`}>{day.slice(8).replace(/^0/, "")}</span>
+              </>
+            ) : dayLabel(day)}
             {weatherLine(weather, day) ? <span className="block font-normal text-slate-500">{weatherLine(weather, day)}</span> : null}
             {holidayLine(holidays, day) ? <span className="block text-[10px] font-normal text-slate-400">{holidayLine(holidays, day)}</span> : null}
           </button>
         ))}
       </div>
-      <div className="grid border-b border-slate-100" style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(5.5rem, 1fr))` }}>
+      <div className="grid border-b border-slate-100" style={{ gridTemplateColumns: `${phone ? "3.25rem" : "3rem"} repeat(${days.length}, minmax(${phone ? "0" : "5.5rem"}, 1fr))` }}>
         <p className="px-1 py-1 text-[10px] text-slate-400">All day</p>
         {days.map((day) => (
           <div key={day} className="flex flex-col gap-1 border-l border-slate-100 p-1">
@@ -701,11 +826,12 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
           </div>
         ))}
       </div>
-      <div className="grid" style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(5.5rem, 1fr))` }}>
+      <div className="grid" style={{ gridTemplateColumns: `${phone ? "3.25rem" : "3rem"} repeat(${days.length}, minmax(${phone ? "0" : "5.5rem"}, 1fr))` }}>
         <div className="relative" style={{ height: zoom * 24 }}>
           {marks.filter((minute) => minute % 60 === 0 || (zoom >= 360 ? minute % 5 === 0 : zoom >= 160 && minute % 15 === 0)).map((minute) => (
             <p key={minute} className="absolute right-1 -translate-y-1/2 text-[10px] text-slate-400" style={{ top: (minute / 60) * zoom }}>{String(Math.floor(minute / 60)).padStart(2, "0")}:{String(minute % 60).padStart(2, "0")}</p>
           ))}
+          {days.includes(nowDay) ? <p className="absolute right-0 z-20 -translate-y-1/2 rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white" style={{ top: nowTop }}>{new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).format(new Date(nowMs))}</p> : null}
         </div>
         {days.map((day) => (
           <div key={day} data-drop-day={day} data-drop-timed="1" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, true)} onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; const rect = event.currentTarget.getBoundingClientRect(); const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24))); onEmpty(day, `${String(hour).padStart(2, "0")}:00`); }} className="relative border-l border-slate-100" style={{ height: zoom * 24 }}>
@@ -738,14 +864,42 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
   );
 }
 
-function Detail({ card, onClose }: { card: CalendarCard; onClose: () => void }) {
-  const company = card.company === "emporo" ? "Emporo" : card.company === "personal" ? "Personal" : card.company === "reminder" ? "ORO Reminders" : "Emoro";
+function ManageCalendars({ hidden, onToggle, onClose }: { hidden: CalendarSource[]; onToggle: (id: CalendarSource) => void; onClose: () => void }) {
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
+    <div className="fixed inset-0 z-40 bg-white pt-[max(0.75rem,env(safe-area-inset-top))] text-black">
+      <section className="mx-auto flex h-full w-full max-w-md flex-col px-4 pb-[max(1rem,env(safe-area-inset-bottom))]" aria-label="Manage calendars">
+        <div className="mb-4 grid grid-cols-[2.75rem_1fr_2.75rem] items-center">
+          <button type="button" className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-300" aria-label="Close" onClick={onClose}><X className="h-5 w-5" /></button>
+          <p className="text-center text-lg font-semibold">Manage calendars</p>
+          <span />
+        </div>
+        <ul className="flex flex-col">
+          {calendarSources.map((source) => {
+            const off = hidden.includes(source.id);
+            return (
+              <li key={source.id}>
+                <button type="button" aria-pressed={!off} onClick={() => onToggle(source.id)} className={`choice-btn flex min-h-14 w-full items-center gap-3 px-1 text-left text-base font-semibold ${off ? "text-slate-400" : "text-black"}`}>
+                  <span className="h-3.5 w-3.5 rounded-sm" style={{ background: source.fill }} />
+                  <span className="flex-1">{source.label}</span>
+                  {off ? <EyeOff className="h-5 w-5" aria-label="Hidden" /> : null}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+function Detail({ card, sheet, onClose }: { card: CalendarCard; sheet: boolean; onClose: () => void }) {
+  const company = card.company === "emporo" ? "Emporo" : card.company === "personal" ? "Personal" : card.company === "reminder" ? "ORO Reminders" : "Emoro";
+  const body = (
+    <section className={`bg-white px-4 py-4 ${sheet ? "w-full rounded-t-2xl pb-[max(1rem,env(safe-area-inset-bottom))]" : "rounded-2xl border border-slate-200 shadow-sm"}`}>
       <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{company}</p>
       <p className="mt-1 text-lg font-semibold">{card.title}</p>
       <p className="mt-1 text-sm text-slate-600">{card.allDay ? "All day" : `${clock(card.startMs)} – ${clock(card.endMs)}`}</p>
-      {card.mapsHref ? <a className="mt-3 block text-base font-semibold underline" href={card.mapsHref}>{card.address || "Directions"}</a> : null}
+      {card.mapsHref ? <a className="mt-3 block text-base font-semibold underline" href={card.mapsHref} {...webPageLinkProps(card.mapsHref)}>{card.address || "Directions"}</a> : null}
       {card.tenantName ? <p className="mt-2">{card.tenantName}</p> : null}
       {card.tenantPhone ? <a className="block underline" href={`tel:${card.tenantPhone}`}>{card.tenantPhone}</a> : null}
       {card.smsHref ? <a className="mt-2 block font-semibold underline" href={card.smsHref}>Text</a> : null}
@@ -753,11 +907,14 @@ function Detail({ card, onClose }: { card: CalendarCard; onClose: () => void }) 
       <button type="button" className="mt-3 min-h-11 underline" onClick={onClose}>Close</button>
     </section>
   );
+  if (!sheet) return body;
+  return <div className="fixed inset-0 z-40 flex items-end bg-black/30" onClick={onClose}><div onClick={(event) => event.stopPropagation()}>{body}</div></div>;
 }
 
-function SlotForm({ draft, jobs, onSearch, onChange, onLink, onCancel, onConfirm, onDelete }: {
+function SlotForm({ draft, jobs, sheet, onSearch, onChange, onLink, onCancel, onConfirm, onDelete }: {
   draft: SlotDraft;
   jobs: SlotJob[];
+  sheet: boolean;
   onSearch: (query: string) => void;
   onChange: (next: SlotDraft) => void;
   onLink: (job: SlotJob) => void;
@@ -769,13 +926,21 @@ function SlotForm({ draft, jobs, onSearch, onChange, onLink, onCancel, onConfirm
   const confirm = draft.job && draft.situation
     ? slotConfirmLine({ choice: draft.choice, situation: draft.situation, address: draft.job.address, greeting: draft.job.tenant.split(/\s+/)[0] || "there", tenantEmail: draft.job.email, pmEmail: draft.job.pmEmail, business: draft.job.business, date: draft.date, time: draft.start })
     : slotConfirmLine({ choice: "remind", situation: "none", address: "", greeting: "", tenantEmail: "", pmEmail: "", business: "emoro", date: draft.date, time: draft.start });
-  return (
-    <form className="flex flex-col gap-3 rounded-2xl border border-black p-4" onSubmit={(event) => { event.preventDefault(); onChange({ ...draft, confirm: true, confirmDelete: false }); }}>
-      <p className="text-lg font-semibold">{draft.eventId ? "Reminder" : "New reminder"}</p>
-      <p className="text-sm text-slate-600">{draft.date} · {draft.start}–{draft.end}</p>
+  const form = (
+    <form className={`flex flex-col gap-3 bg-white p-4 ${sheet ? "h-full overflow-auto pb-[max(1rem,env(safe-area-inset-bottom))]" : "rounded-2xl border border-black"}`} onSubmit={(event) => { event.preventDefault(); onChange({ ...draft, confirm: true, confirmDelete: false }); }}>
+      {sheet ? (
+        <div className="grid grid-cols-[2.75rem_1fr_2.75rem] items-center">
+          <button type="button" className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-300" aria-label="Close" onClick={onCancel}><X className="h-5 w-5" /></button>
+          <p className="text-center text-lg font-semibold">{draft.eventId ? "Reminder" : "New reminder"}</p>
+          <button type="submit" className="flex h-11 w-11 items-center justify-center rounded-full bg-black text-white" aria-label="Save"><Check className="h-5 w-5" /></button>
+        </div>
+      ) : (
+        <p className="text-lg font-semibold">{draft.eventId ? "Reminder" : "New reminder"}</p>
+      )}
       <label className="text-sm font-semibold">Title
         <input required value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value, confirm: false })} className={fieldClass} />
       </label>
+      <p className="text-sm text-slate-600">{draft.start} → {draft.end} · {durationLabel(draft.start, draft.end)}</p>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-sm font-semibold">Start
           <input type="time" value={draft.start} onChange={(event) => onChange({ ...draft, start: event.target.value, end: plusHour(event.target.value), confirm: false })} className={dateTimeFieldClass} />
@@ -784,6 +949,10 @@ function SlotForm({ draft, jobs, onSearch, onChange, onLink, onCancel, onConfirm
           <input type="time" value={draft.end} onChange={(event) => onChange({ ...draft, end: event.target.value, confirm: false })} className={dateTimeFieldClass} />
         </label>
       </div>
+      <label className="text-sm font-semibold">Date
+        <input type="date" value={draft.date} onChange={(event) => onChange({ ...draft, date: event.target.value, confirm: false })} className={dateTimeFieldClass} />
+      </label>
+      <p className="text-sm text-slate-600">{melbourneGmtLabel(draft.date)}</p>
       <label className="text-sm font-semibold">Note
         <textarea value={draft.note} onChange={(event) => onChange({ ...draft, note: event.target.value, confirm: false })} className={fieldClass} />
       </label>
@@ -837,4 +1006,6 @@ function SlotForm({ draft, jobs, onSearch, onChange, onLink, onCancel, onConfirm
       <button type="button" className="min-h-11 w-fit underline" onClick={onCancel}>Cancel</button>
     </form>
   );
+  if (!sheet) return form;
+  return <div className="fixed inset-0 z-40 bg-white pt-[max(0.5rem,env(safe-area-inset-top))]">{form}</div>;
 }
