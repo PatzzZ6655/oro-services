@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { actionHint, copyJobLabel, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, fenceRegenLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel, quoteImportEmptyLabel } from "@/lib/job-action-hints";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
@@ -210,13 +209,13 @@ export function DeskList() {
             customerTitles={customerTitles}
             onOpen={(jobId) => setOpenId(jobId)}
             onClose={() => setOpenId("")}
+            onStatus={(jobId, status) => setRows((current) => deskRowsWithStatus(current ?? [], jobId, status))}
             panel={(row) => (
               <div className="flex flex-col gap-4">
                 <DeskDetail
                   row={row}
                   onNote={setNote}
                   onError={setError}
-                  onStatus={(status) => setRows((current) => deskRowsWithStatus(current ?? [], row.jobId, status))}
                   onRefresh={() => {
                     const y = window.scrollY;
                     void postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business }).then((result) => {
@@ -240,7 +239,7 @@ type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; docId?: string; docUrl?: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
 
-function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onStatus: (status: string) => void; onRefresh: () => void }) {
+function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onRefresh: () => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
@@ -383,19 +382,6 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
           <p className="text-sm text-slate-900">Key email: {job.keyEmailStatus || "none"}</p>
         </div>
       ) : null}
-      </section>
-      <section>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Status</h3>
-      <div className="mt-2">
-      <StatusCatchUp
-        tone="desk"
-        business={row.business}
-        jobId={row.jobId}
-        from={row.status}
-        quoteState={quotes.some((quote) => quote.status === "accepted") ? "accepted" : quotes.some((quote) => quote.status === "sent") ? "sent" : quotes.length > 0 ? "draft" : ""}
-        onSaved={(status) => { onStatus(status); say("Status saved."); }}
-      />
-      </div>
       </section>
       <section>
       <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Quote</h3>
@@ -782,6 +768,7 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
             fresh
             draftKey={invoiceDeskDraftKey}
             hideEmail
+            tone="desk"
             showFinal={jobHasInstalment(invoices.map((invoice) => invoice.invoiceType ?? ""))}
             onBack={() => setInvoiceOpen(false)}
             onDone={() => { setInvoiceOpen(false); reloadLists(); }}
@@ -817,6 +804,7 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
             greetingName={job?.customer || row.tenantName || ""}
             invoiceType={emailInvoice.invoiceType ?? ""}
             pmEmail={job?.pmEmail}
+            tone="desk"
             onBack={() => setEmailInvoice(null)}
             onSent={() => { setEmailInvoice(null); reloadLists(); }}
           />

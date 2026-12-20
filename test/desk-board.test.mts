@@ -162,7 +162,14 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desktopPanel.includes(">Actions<"), false);
   assert.equal(desktopPanel.includes("showDocuments={false}"), true);
   assert.equal(desktopPanel.includes("showKeys={false}"), true);
-  assert.equal(desk.indexOf(">Keys</h3>") < desk.indexOf(">Status</h3>"), true);
+  assert.equal(desk.includes(">Status</h3>"), false);
+  assert.equal(desk.includes("StatusCatchUp"), false);
+  const jobSection = board.slice(board.indexOf('title="Job"'), board.indexOf('title="People"'));
+  assert.match(jobSection, /label="Status"/);
+  assert.match(jobSection, /StatusCatchUp/);
+  assert.match(jobSection, /tone="desk"/);
+  assert.equal(board.indexOf("StatusCatchUp") < board.indexOf('title="People"'), true);
+  assert.equal(phone.includes("StatusCatchUp"), false);
   assert.equal(desk.indexOf("Key pickup date") < desk.indexOf("More actions"), true);
   assert.equal(desk.indexOf("Accepted / Rejected") < desk.indexOf(">Tax Invoice</h3>"), true);
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
@@ -178,7 +185,6 @@ test("the desktop board opens one panel and keeps every current action", () => {
   const hint = readFileSync(new URL("../src/components/jobs/action-hint.tsx", import.meta.url), "utf8");
   assert.equal(hint.includes("text-neutral-500"), false);
   assert.match(hint, /text-slate-500/);
-  assert.match(desk, />Status</);
   assert.match(desk, />Quote</);
   assert.match(desk, />Tax Invoice</);
   assert.equal(desk.indexOf(">Quote<") < desk.indexOf("Create quote"), true);
