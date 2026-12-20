@@ -113,7 +113,7 @@ export async function createNativeJob(
     if (match.status === "missing-id") return fail(400, "Choose the customer before creating the job.");
     if (match.status === "matched") {
       customer = { id: match.customer.id, url: "", email: match.customer.email, title: match.customer.name || title, createdAt: "" };
-    } else if (input.addNewCustomer && match.status === "none") {
+    } else if (input.addNewCustomer && (match.status === "none" || match.status === "ambiguous")) {
       if (!input.pmName && !input.pmAgency && !input.pmPhone && !input.pmEmail.includes("@")) {
         return fail(400, "Enter the customer details before creating the job.");
       }

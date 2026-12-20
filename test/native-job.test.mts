@@ -286,6 +286,31 @@ test("choosing Add new creates and links a new customer", async () => {
   assert.equal(queued.some((row) => String(row.params[4] ?? "").includes("New Agency - New Manager")), true);
 });
 
+test("Add new creates a customer when the details match several existing customers", async () => {
+  const barry = [
+    { id: "jane", name: "Barry Plant - Jane Gao", phone: "0398765432", email: "jane.gao@barryplant.example", company: "Barry Plant" },
+    { id: "darren", name: "Barry Plant - Darren Wang", phone: "0398765400", email: "darren.wang@barryplant.example", company: "Barry Plant" },
+  ];
+  const blocked = await createWithCustomers({ pmAgency: "Barry Plant" }, barry);
+  assert.equal(blocked.result.status, 400);
+  assert.equal(blocked.sql.some((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[5] === "customer"), false);
+
+  const { result, sql } = await createWithCustomers(
+    { addNewCustomer: "1", pmAgency: "Barry Plant", pmName: "New Manager" },
+    barry,
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok && result.body.customerCreated, true);
+  const customerInsert = sql.find((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[5] === "customer");
+  assert.ok(customerInsert);
+  assert.equal(customerInsert?.params[2], "Barry Plant - New Manager");
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params[8], customerInsert?.params[0]);
+  assert.equal(customerInsert?.params[0] === "jane" || customerInsert?.params[0] === "darren", false);
+  const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
+  assert.equal(queued.some((row) => String(row.params[4] ?? "").includes("Barry Plant - New Manager")), true);
+});
+
 test("Add new uses the existing customer when the entered details already match", async () => {
   const { result, sql } = await createWithCustomers(
     { addNewCustomer: "1", pmName: "Jane Gao", pmAgency: "Barry Plant", pmEmail: "jane.gao@barryplant.example", pmPhone: "03 9876 5432" },
