@@ -38,6 +38,10 @@ export function planBackup(row: OutboxRow, env: object = process.env): BackupPla
   if (typeof payload.comment === "string" && payload.comment.trim()) {
     return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
   }
+  const create = payload.create;
+  if (create && typeof create === "object" && typeof (create as { dataSourceId?: unknown }).dataSourceId === "string") {
+    return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+  }
   if (Object.keys(propertiesOf(payload)).length === 0) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "empty-patch" };
   return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
 }
@@ -50,6 +54,33 @@ async function commentNotion(notionId: string, comment: string, fetchImpl: typeo
     signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
   if (!response?.ok) return { ok: false, error: `Notion comment failed (${response?.status ?? 0}).` };
+  return { ok: true };
+}
+
+async function createNotionPage(
+  dataSourceId: string,
+  properties: Record<string, unknown>,
+  fetchImpl: typeof fetch,
+  token: string,
+  query: Query,
+  localId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (localId) {
+    const existing = await query<{ before_text: string }>(`SELECT before_text FROM platform.job_edits WHERE id = $1`, [localId]).catch(() => []);
+    if (existing[0]?.before_text?.trim()) return patchNotion(existing[0].before_text, properties, fetchImpl, token);
+  }
+  const response = await fetchImpl("https://api.notion.com/v1/pages", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ parent: { type: "data_source_id", data_source_id: dataSourceId }, properties }),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) return { ok: false, error: `Notion create failed (${response?.status ?? 0}).` };
+  const json = (await response.json().catch(() => null)) as { id?: unknown } | null;
+  const notionId = typeof json?.id === "string" ? json.id : "";
+  if (localId && notionId) {
+    await query(`UPDATE platform.job_edits SET before_text = $2 WHERE id = $1`, [localId, notionId]).catch(() => undefined);
+  }
   return { ok: true };
 }
 
@@ -96,9 +127,12 @@ export async function runNotionBackup(input: {
       continue;
     }
     const comment = typeof row.payload.comment === "string" ? row.payload.comment.trim() : "";
+    const create = row.payload.create && typeof row.payload.create === "object" ? row.payload.create as { dataSourceId?: string; properties?: Record<string, unknown>; localId?: string } : null;
     const patched = comment
       ? await commentNotion(row.notionId, comment, fetchImpl, token)
-      : await patchNotion(row.notionId, propertiesOf(row.payload), fetchImpl, token);
+      : create?.dataSourceId
+        ? await createNotionPage(create.dataSourceId, create.properties ?? propertiesOf(row.payload), fetchImpl, token, input.query, create.localId ?? "")
+        : await patchNotion(row.notionId, propertiesOf(row.payload), fetchImpl, token);
     if (!patched.ok) {
       await markBackup(input.query, row.id, "failed", patched.error);
       failed += 1;

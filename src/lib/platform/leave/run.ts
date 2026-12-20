@@ -148,6 +148,9 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
       ).catch(() => [])
       : [];
     const visit = visits[0];
+    const { readOwnedLeave } = await import("@/lib/platform/cutover/owned-visit");
+    const leave = opened ? await readOwnedLeave(jobId, opened.query) : null;
+    const open = visit && !(leave && leave.visitId.replace(/-/g, "") === visit.id.replace(/-/g, "") && leave.leftAt);
     return {
       title: job.title,
       address: job.address,
@@ -155,7 +158,7 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
       replyTo: job.emailMsgId ?? "",
       status: job.status,
       people: job.contacts.map((contact) => ({ name: contact.name, phone: contact.phone, email: contact.email, role: "Tenant" })),
-      openVisit: visit ? { id: visit.id, number: visit.position ?? 0, photos: "" } : null,
+      openVisit: open && visit ? { id: visit.id, number: visit.position ?? 0, photos: leave?.photos ?? "" } : null,
     };
   }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";

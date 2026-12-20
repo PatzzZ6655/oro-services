@@ -74,4 +74,14 @@ test("remaining Notion paths and the OpenClaw job list apply the cutoff", () => 
   const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
   assert.equal(vercel.includes("notion-backup"), false);
   assert.equal(vercel.includes("cutoff-jobs"), false);
+  const notes = readFileSync(new URL("../src/lib/jobs-app/job-notes-store.ts", import.meta.url), "utf8");
+  assert.equal(notes.includes("CREATE TABLE IF NOT EXISTS platform.job_notes"), false);
+  assert.match(notes, /platform\.job_edits/);
+  assert.match(notes, /crypto\.randomUUID/);
+  const visit = readFileSync(new URL("../src/lib/platform/cutover/owned-visit.ts", import.meta.url), "utf8");
+  assert.match(visit, /platform\.leaves/);
+  assert.match(visit, /platform\.departures/);
+  assert.match(visit, /Left At/);
+  const leave = readFileSync(new URL("../src/lib/platform/leave/run.ts", import.meta.url), "utf8");
+  assert.match(leave, /readOwnedLeave/);
 });

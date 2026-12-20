@@ -3,12 +3,36 @@ import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import { writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
 
-function notionText(value: unknown): string {
+function notionDate(value: unknown): string {
   if (!value || typeof value !== "object") return "";
-  const row = value as { date?: { start?: string }; url?: string; rich_text?: { text?: { content?: string } }[] };
-  if (typeof row.date?.start === "string") return row.date.start;
-  if (typeof row.url === "string") return row.url;
-  return "";
+  const start = (value as { date?: { start?: unknown } }).date?.start;
+  return typeof start === "string" ? start : "";
+}
+
+function notionUrl(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const url = (value as { url?: unknown }).url;
+  return typeof url === "string" ? url : "";
+}
+
+function notionSelect(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const name = (value as { select?: { name?: unknown } }).select?.name;
+  return typeof name === "string" ? name : "";
+}
+
+function notionRich(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const parts = (value as { rich_text?: { text?: { content?: string } }[] }).rich_text;
+  if (!Array.isArray(parts)) return "";
+  return parts.map((part) => part.text?.content ?? "").join("");
+}
+
+function stampOrEmpty(value: string | Date | null | undefined): string {
+  if (!value) return "";
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  if (!text || text.startsWith("1970-01-01")) return "";
+  return text;
 }
 
 /** Write a visit change for a post-cutoff job to the own database and queue the Notion backup. */
@@ -20,13 +44,47 @@ export async function writeOwnedVisitPatch(input: {
   notionPatch: () => Promise<boolean>;
 }): Promise<boolean> {
   if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionPatch();
-  const departed = notionText(input.properties["Departed At"]);
-  const photos = notionText(input.properties.Photos);
-  if (departed) await writeNeonJobPatch(input.jobId, { "Departed At": input.properties["Departed At"] }, input.query).catch(() => false);
-  if (photos) {
+  const departed = notionDate(input.properties["Departed At"]);
+  const leftAt = notionDate(input.properties["Left At"]);
+  const photos = notionUrl(input.properties.Photos);
+  const outcome = notionSelect(input.properties.Outcome);
+  const notes = notionRich(input.properties.Notes);
+  const checklist = notionRich(input.properties.Checklist);
+  const issues = notionRich(input.properties["Issues Found"]);
+  const resultText = notes || checklist || issues
+    ? JSON.stringify({ notes, checklist, issues })
+    : "";
+  if (departed) {
+    await writeNeonJobPatch(input.jobId, { "Departed At": input.properties["Departed At"] }, input.query).catch(() => false);
+    const visits = await input.query<{ position: number | null }>(
+      `SELECT position FROM platform.job_visits WHERE replace(id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [input.visitId],
+    ).catch(() => []);
     await input.query(
-      `UPDATE platform.leaves SET photo_links = $2 WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
-      [input.jobId, photos],
+      `INSERT INTO platform.departures (job_id, visit_number, departed_at, notion_visit_id, result_text)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (job_id) DO UPDATE SET
+         departed_at = EXCLUDED.departed_at,
+         notion_visit_id = EXCLUDED.notion_visit_id,
+         result_text = CASE WHEN EXCLUDED.result_text <> '' THEN EXCLUDED.result_text ELSE platform.departures.result_text END`,
+      [input.jobId, visits[0]?.position ?? 0, departed, input.visitId, resultText],
+    ).catch(() => undefined);
+  } else if (resultText) {
+    await input.query(
+      `UPDATE platform.departures SET result_text = $2 WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
+      [input.jobId, resultText],
+    ).catch(() => undefined);
+  }
+  if (leftAt || outcome || photos || resultText) {
+    await input.query(
+      `INSERT INTO platform.leaves (visit_id, job_id, outcome, left_at, result_text, photo_links)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (visit_id) DO UPDATE SET
+         outcome = CASE WHEN EXCLUDED.outcome <> '' THEN EXCLUDED.outcome ELSE platform.leaves.outcome END,
+         left_at = CASE WHEN EXCLUDED.left_at > '1970-01-01'::timestamptz THEN EXCLUDED.left_at ELSE platform.leaves.left_at END,
+         result_text = CASE WHEN EXCLUDED.result_text <> '' THEN EXCLUDED.result_text ELSE platform.leaves.result_text END,
+         photo_links = CASE WHEN EXCLUDED.photo_links <> '' THEN EXCLUDED.photo_links ELSE platform.leaves.photo_links END`,
+      [input.visitId, input.jobId, outcome, leftAt || "1970-01-01T00:00:00.000Z", resultText, photos],
     ).catch(() => undefined);
   }
   await enqueueNotionBackup({
@@ -36,6 +94,24 @@ export async function writeOwnedVisitPatch(input: {
     query: input.query,
   });
   return true;
+}
+
+/** Read the latest leave row for a post-cutoff job. */
+export async function readOwnedLeave(jobId: string, query: Query): Promise<{ visitId: string; leftAt: string; photos: string; outcome: string } | null> {
+  const rows = await query<{ visit_id: string; left_at: string | Date | null; photo_links: string | null; outcome: string | null }>(
+    `SELECT visit_id, left_at, photo_links, outcome FROM platform.leaves
+     WHERE replace(job_id, '-', '') = replace($1, '-', '')
+     ORDER BY left_at DESC LIMIT 1`,
+    [jobId],
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    visitId: row.visit_id,
+    leftAt: stampOrEmpty(row.left_at),
+    photos: row.photo_links ?? "",
+    outcome: row.outcome ?? "",
+  };
 }
 
 /** Save a job comment in the own database and queue the Notion backup comment. */
