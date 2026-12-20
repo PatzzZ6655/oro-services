@@ -56,13 +56,13 @@ export function TenantMuteControls({
   const href = pmDraftHref(pmEmail ?? "", draft);
 
   return (
-    <div className="mt-2 flex flex-col gap-2">
-      <div className="flex flex-wrap gap-2">
+    <div className="col-span-2 flex flex-col gap-2">
+      <div className="flex flex-wrap gap-3">
         {phone.trim() ? (
           <button
             type="button"
             disabled={Boolean(busy)}
-            className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${phoneMuted ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`}
+            className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400"
             onClick={() => void toggle("phone", phone, !phoneMuted)}
           >
             {phoneMuted ? `Clear ${wrongPhoneLabel}` : wrongPhoneLabel}
@@ -72,7 +72,7 @@ export function TenantMuteControls({
           <button
             type="button"
             disabled={Boolean(busy)}
-            className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${emailMuted ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`}
+            className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400"
             onClick={() => void toggle("email", email, !emailMuted)}
           >
             {emailMuted ? `Clear ${wrongEmailLabel}` : wrongEmailLabel}

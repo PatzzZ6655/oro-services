@@ -259,7 +259,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
       <Section title="Job">
         <Field label="Status" value={status || "—"} />
         {editStatus ? (
-          <div className="col-span-2">
+          <div className="col-span-2 border-t border-slate-100 pt-3">
             <StatusCatchUp
               tone="desk"
               business={row.business}

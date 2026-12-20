@@ -184,6 +184,10 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(people.includes("rounded-lg border border-slate-300"), false);
   assert.equal(people.includes("text-sm font-semibold underline"), false);
   assert.match(people, /text-sm font-semibold text-slate-900 underline/);
+  const mute = readFileSync(new URL("../src/components/jobs/tenant-mute.tsx", import.meta.url), "utf8");
+  assert.equal(mute.includes("rounded-full border"), false);
+  assert.match(mute, /col-span-2/);
+  assert.match(mute, /text-sm font-semibold text-slate-900 underline/);
   assert.match(people, /rounded-xl border border-slate-200/);
   const hint = readFileSync(new URL("../src/components/jobs/action-hint.tsx", import.meta.url), "utf8");
   assert.equal(hint.includes("text-neutral-500"), false);
