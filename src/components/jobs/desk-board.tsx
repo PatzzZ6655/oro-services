@@ -123,7 +123,7 @@ export function DeskBoard({
           <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
-            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
+            <div className="desk-panel min-h-0 flex-1 overflow-y-auto px-4 py-4">
               <DeskSummary key={open.jobId} row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
               {panel(open)}
             </div>
@@ -205,12 +205,12 @@ function DeskPanelHead({
             </>
           )}
         </div>
-        <button ref={closeRef} type="button" onClick={onClose} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
+        <button ref={closeRef} type="button" onClick={onClose} className="desk-icon inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700">
           <X aria-hidden="true" className="h-5 w-5" />
           <span className="sr-only">Close</span>
         </button>
       </div>
-      <div className="px-4 pb-3"><ActionHint id="deskPanel" /></div>
+        {showMaps === false ? null : <div className="px-4 pb-3"><ActionHint id="deskPanel" /></div>}
     </div>
   );
 }
@@ -241,8 +241,8 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
       ) : null}
       {work ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{work}</p> : null}
       {steps.length > 0 ? (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Steps</h3>
+        <section className="desk-section">
+          <h3 className="desk-heading">Steps</h3>
           <ul className="mt-2 flex flex-col gap-1">
             {steps.map((step) => (
               <li key={step.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-900">
@@ -285,8 +285,8 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
           pm={deskPm(row, customerTitles)}
         />
       </Section>
-      <section>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Schedule</h3>
+      <section className="desk-section">
+        <h3 className="desk-heading">Schedule</h3>
         <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">
           <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
           <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
@@ -326,7 +326,7 @@ function Section({ title, children, collapsible = false }: { title: string; chil
   const [open, setOpen] = useState(true);
   const bodyId = useId();
   return (
-    <section>
+    <section className="desk-section">
       {collapsible ? (
         <h3>
           <button
@@ -335,14 +335,14 @@ function Section({ title, children, collapsible = false }: { title: string; chil
             aria-controls={bodyId}
             aria-label={open ? `Collapse ${title}` : `Expand ${title}`}
             onClick={() => setOpen((current) => !current)}
-            className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500"
+            className="desk-heading inline-flex items-center gap-1"
           >
             {title}
             <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           </button>
         </h3>
       ) : (
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h3>
+        <h3 className="desk-heading">{title}</h3>
       )}
       <div id={collapsible ? bodyId : undefined} hidden={collapsible && !open} className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">{children}</div>
     </section>
@@ -352,8 +352,8 @@ function Section({ title, children, collapsible = false }: { title: string; chil
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className={value.length > 42 ? "col-span-2" : ""}>
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-0.5 text-sm text-slate-900">{value}</p>
+      <p className="desk-label">{label}</p>
+      <p className={`desk-value ${/amount/i.test(label) || value.startsWith("$") ? "tabular-nums" : ""}`}>{value}</p>
     </div>
   );
 }
@@ -409,7 +409,7 @@ function ScheduleLink({ status, scheduled, jobId, business }: { status: string; 
   return (
     <div>
       <p className="text-xs font-medium text-slate-500">Booking</p>
-      <a href={scheduleHref(jobId, business)} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline">{label}</a>
+      <a href={scheduleHref(jobId, business)} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900">{label}</a>
     </div>
   );
 }

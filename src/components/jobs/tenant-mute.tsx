@@ -35,7 +35,7 @@ export function TenantMuteControls({
 }) {
   const desk = tone === "desk";
   const muteClass = desk
-    ? "w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400"
+    ? "inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:text-slate-400"
     : "";
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");

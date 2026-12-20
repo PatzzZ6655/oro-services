@@ -36,7 +36,7 @@ export function StatusCatchUp({
   const desk = tone === "desk";
   const labelClass = desk ? "text-xs font-medium text-slate-500" : "text-base";
   const fieldClass = desk ? "min-h-11 max-w-xs rounded-xl border border-slate-200 px-3 text-sm text-slate-900" : "min-h-11 rounded-xl border border-black px-3";
-  const actionClass = desk ? "w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" : "";
+  const actionClass = desk ? "inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:text-slate-400" : "";
   const lists = statusPickerLists(business);
   const [sub, setSub] = useState("");
   const [target, setTarget] = useState(preset ?? "");

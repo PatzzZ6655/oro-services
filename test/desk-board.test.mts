@@ -158,7 +158,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(board, /function ScheduleLink/);
   const schedule = board.slice(board.indexOf(">Schedule</h3>"), board.indexOf('title="Keys"'));
   assert.match(schedule, /<ScheduleLink/);
-  assert.match(board, /target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline"/);
+  assert.match(board, /target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900"/);
   assert.match(phone, /copyJobLabel/);
   const desktopPanel = board.slice(board.indexOf("export function DeskBoard"), board.indexOf("function DeskTableRow"));
   assert.equal(desktopPanel.includes("copyJobLabel"), false);
@@ -178,6 +178,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(board, /Collapse \$\{title\}/);
   assert.match(board, /useState\(true\)/);
   assert.match(board, /open \? "▾" : "▸"/);
+  assert.match(board, /desk-heading/);
+  assert.match(board, /desk-panel/);
+  assert.match(desk, /desk-amount/);
   assert.match(desk, /useState\(false\)/);
   assert.match(desk, /aria-label=\{keysOpen \? "Collapse Keys" : "Expand Keys"\}/);
   assert.match(desk, /keysOpen \? "▾" : "▸"/);
@@ -187,8 +190,8 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.indexOf("Key pickup date") < desk.indexOf("More actions"), true);
   assert.equal(desk.indexOf("Accepted / Rejected") < desk.indexOf(">Tax Invoice</h3>"), true);
   assert.equal(desk.indexOf("{quote.status || \"draft\"}") < desk.indexOf("Accepted / Rejected"), true);
-  assert.equal(desk.indexOf("Accepted / Rejected") < desk.indexOf("Edit doc"), true);
-  assert.equal(desk.indexOf('quoteGroup}>Quote') < desk.indexOf("Create or import"), true);
+  assert.equal(desk.includes(">Edit</a>"), true);
+  assert.equal(desk.indexOf("desk-label\">Quote") < desk.indexOf("Create or import"), true);
   assert.equal(desk.indexOf("Create or import") < desk.indexOf("Create quote"), true);
   assert.equal(desk.indexOf("Create quote") < desk.indexOf("Flourish quote"), true);
   assert.equal(desk.indexOf("Flourish quote") < desk.indexOf("Import quote from email"), true);
@@ -226,11 +229,11 @@ test("the desktop board opens one panel and keeps every current action", () => {
   const people = readFileSync(new URL("../src/components/jobs/desk-people-contacts.tsx", import.meta.url), "utf8");
   assert.equal(people.includes("rounded-lg border border-slate-300"), false);
   assert.equal(people.includes("text-sm font-semibold underline"), false);
-  assert.match(people, /text-sm font-semibold text-slate-900 underline/);
+  assert.match(people, /rounded-xl border border-slate-200 bg-white/);
   const mute = readFileSync(new URL("../src/components/jobs/tenant-mute.tsx", import.meta.url), "utf8");
   assert.match(mute, /tone === "desk"/);
   assert.match(mute, /col-span-2/);
-  assert.match(mute, /text-sm font-semibold text-slate-900 underline/);
+  assert.match(mute, /rounded-xl border border-slate-200 bg-white/);
   assert.match(board, /tone="desk"/);
   assert.match(people, /rounded-xl border border-slate-200/);
   const hint = readFileSync(new URL("../src/components/jobs/action-hint.tsx", import.meta.url), "utf8");

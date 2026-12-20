@@ -22,6 +22,76 @@
   cursor: default;
 }
 
+.desk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.desk-panel > section,
+.desk-panel section.desk-section {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 1rem;
+  margin-top: 1rem;
+}
+
+.desk-panel > section:first-child,
+.desk-panel section.desk-section:first-child {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
+}
+
+.desk-heading {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.desk-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.desk-value {
+  margin-top: 0.125rem;
+  font-size: 0.875rem;
+  color: #0f172a;
+}
+
+.desk-amount {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.desk-subgroup {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.desk-panel :is(a[href], button):not(.desk-heading):not(.desk-icon) {
+  display: inline-flex;
+  width: fit-content;
+  min-height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  background: #fff;
+  padding: 0 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #0f172a;
+  text-decoration: none;
+}
+
+.desk-panel :is(a[href], button):not(.desk-heading):not(.desk-icon):disabled {
+  cursor: default;
+  color: #94a3b8;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto !important;

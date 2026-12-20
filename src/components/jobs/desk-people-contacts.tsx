@@ -177,7 +177,7 @@ function ExtraContacts({ role, business, jobId, address, contacts, onSaved }: {
           onSaved={() => { setAdding(false); onSaved(); }}
         />
       ) : (
-        <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setAdding(true)}>
+        <button type="button" className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900" onClick={() => setAdding(true)}>
           Add {labels[role].toLowerCase()}
         </button>
       )}
@@ -213,7 +213,7 @@ function ContactEditor({ contact, role, business, jobId, address, onSaved }: {
     <div className="text-sm text-slate-900">
       <p>{contact.name || "—"}</p>
       <p>{phone || "No phone"}{contact.email ? ` · ${contact.email}` : ""}</p>
-      <button type="button" className="inline-flex min-h-11 items-center text-sm font-semibold text-slate-900 underline" onClick={() => setEditing(true)}>Edit</button>
+      <button type="button" className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900" onClick={() => setEditing(true)}>Edit</button>
     </div>
   );
 }
@@ -254,8 +254,8 @@ function ContactForm({ role, business, jobId, address, pageId, initial, onCancel
       <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className="min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" />
       {error ? <p className="text-sm text-rose-800">{error}</p> : null}
       <div className="flex gap-3">
-        <button type="submit" disabled={busy} className="inline-flex min-h-11 items-center text-sm font-semibold text-slate-900 underline disabled:text-slate-400">Save</button>
-        <button type="button" className="inline-flex min-h-11 items-center text-sm font-semibold text-slate-900 underline" onClick={onCancel}>Cancel</button>
+        <button type="submit" disabled={busy} className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:text-slate-400">Save</button>
+        <button type="button" className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900" onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );
