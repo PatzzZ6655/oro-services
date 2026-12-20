@@ -50,21 +50,50 @@ test("desk scopes keep Aftercare and Combined open, and Closed covers Cancelled,
 });
 
 test("Complete and Closed stay on the filter bar, All hides history, and docs stay with the returned jobs", () => {
-  assert.deepEqual(deskListMainChoices([{ main: "quoting" }]).map((choice) => choice.id), ["all", "quoting", "complete", "closed"]);
+  assert.deepEqual(deskListMainChoices([{ main: "quoting" }]).map((choice) => choice.id), ["all", "quoting", "combined", "complete", "aftercare", "closed"]);
   const open = row({ jobId: "open", status: "Quoting", main: "quoting" });
   const aftercare = row({ jobId: "care", status: "Aftercare (Scheduled)", main: "complete" });
   const done = row({ jobId: "done", status: "Complete", main: "complete" });
   const cancelled = row({ jobId: "gone", status: "Cancelled", main: "closed" });
   const combined = row({ jobId: "pair", status: "Combined", main: "closed" });
-  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.id), ["all", "quoting", "aftercare", "complete", "combined", "closed"]);
-  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.label), ["All", "Quoting", "Aftercare", "Complete", "Combined", "Closed"]);
+  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.id), ["all", "quoting", "combined", "complete", "aftercare", "closed"]);
+  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.label), ["All", "Quoting", "Combined", "Complete", "Aftercare", "Closed"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "all").map((item) => item.jobId), ["open", "care", "pair"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "aftercare").map((item) => item.jobId), ["care"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "combined").map((item) => item.jobId), ["pair"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "complete").map((item) => item.jobId), ["done"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "closed").map((item) => item.jobId), ["gone"]);
+  assert.deepEqual(deskRowsForListMain([open], "aftercare").map((item) => item.jobId), []);
+  assert.deepEqual(deskRowsForListMain([open], "combined").map((item) => item.jobId), []);
   assert.deepEqual(deskDocsForJobs([{ jobId: "open-1" }, { jobId: "done" }], [{ jobId: "open1" }]).map((doc) => doc.jobId), ["open-1"]);
   assert.equal(mergeDeskRows([open], [done, open]).length, 2);
+});
+
+test("Combined and Aftercare chips stay visible with 0 matching jobs, Combined after Quoting, Aftercare after Complete", () => {
+  const empty = deskListMainChoices([]);
+  assert.deepEqual(empty.map((choice) => choice.id), ["all", "combined", "complete", "aftercare", "closed"]);
+  assert.deepEqual(empty.map((choice) => choice.label), ["All", "Combined", "Complete", "Aftercare", "Closed"]);
+
+  const quotingOnly = deskListMainChoices([{ main: "quoting", status: "Quoting" }]);
+  const quotingIds = quotingOnly.map((choice) => choice.id);
+  assert.equal(quotingIds.includes("combined"), true);
+  assert.equal(quotingIds.includes("aftercare"), true);
+  assert.equal(quotingIds.indexOf("combined"), quotingIds.indexOf("quoting") + 1);
+  assert.equal(quotingIds.indexOf("aftercare"), quotingIds.indexOf("complete") + 1);
+  assert.equal(quotingIds.indexOf("closed"), quotingIds.indexOf("aftercare") + 1);
+
+  const full = deskListMainChoices([
+    { main: "new", status: "New Work Order" },
+    { main: "contacting", status: "Contacting Tenant 1" },
+    { main: "quoting", status: "Quoting" },
+    { main: "in_progress", status: "In Progress" },
+    { main: "finished", status: "Mark as Job Finish" },
+    { main: "invoicing", status: "Invoicing (final)" },
+    { main: "complete", status: "Complete" },
+    { main: "closed", status: "Cancelled" },
+  ]);
+  assert.deepEqual(full.map((choice) => choice.id), ["all", "new", "contacting", "quoting", "combined", "in_progress", "finished", "invoicing", "complete", "aftercare", "closed"]);
+  assert.deepEqual(full.map((choice) => choice.label), ["All", "New", "Contacting Tenant", "Quoting", "Combined", "In Progress", "Finished, to invoice", "Invoicing", "Complete", "Aftercare", "Closed"]);
 });
 
 test("Notion and Neon desk queries skip Complete and Cancelled unless that scope is requested", async () => {
@@ -140,4 +169,38 @@ test("the desk page loads Complete and Closed on demand, and the API scopes quot
   assert.equal(route.includes("applyLatestDocumentAmounts"), true);
   const quotes = route.slice(route.indexOf("async function deskQuotes"), route.indexOf("async function deskInvoices"));
   assert.equal(quotes.indexOf("deskDocsForJobs") < quotes.indexOf("applyLatestDocumentAmounts"), true);
+});
+
+test("desktop jobs list toolbar keeps controls, status chips, and quick filters on three rows", () => {
+  const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
+  const desktop = desk.slice(desk.indexOf("hidden min-h-dvh min-[1100px]:flex"));
+  const controls = desktop.indexOf('aria-label="List controls"');
+  const status = desktop.indexOf('aria-label="Status filters"');
+  const quick = desktop.indexOf('aria-label="Quick filters"');
+  assert.equal(controls >= 0 && status > controls && quick > status, true);
+  const row1 = desktop.slice(controls, status);
+  const row2 = desktop.slice(status, quick);
+  const row3 = desktop.slice(quick);
+  assert.equal(row1.indexOf("Emoro") < row1.indexOf("Emporo"), true);
+  assert.equal(row1.indexOf("Emporo") < row1.indexOf("SortPicker"), true);
+  assert.equal(row1.indexOf("SortPicker") < row1.indexOf("Search address, customer, or number"), true);
+  assert.match(row1, /items-center/);
+  assert.equal(row1.includes("deskListMainChoices"), false);
+  assert.equal(row1.includes("quickChips"), false);
+  const hintLine = desktop.indexOf("{deskSortHint}");
+  assert.equal(hintLine > controls && hintLine < status, true);
+  assert.match(row2, /deskListMainChoices/);
+  assert.equal(row2.includes("quickChips"), false);
+  assert.equal(row2.includes("Search address, customer, or number"), false);
+  assert.match(row3, /quickChips/);
+  assert.match(row3, /TEST jobs/);
+  assert.equal(row3.includes("deskListMainChoices"), false);
+  assert.equal(desk.includes("mt-2 flex w-fit max-w-full flex-col"), false);
+  assert.deepEqual(deskListMainChoices([
+    { main: "quoting", status: "Quoting" },
+    { main: "in_progress", status: "In Progress" },
+    { main: "finished", status: "Mark as Job Finish" },
+    { main: "invoicing", status: "Invoicing (final)" },
+    { main: "contacting", status: "Contacting Tenant 1" },
+  ]).map((choice) => choice.label), ["All", "Contacting Tenant", "Quoting", "Combined", "In Progress", "Finished, to invoice", "Invoicing", "Complete", "Aftercare", "Closed"]);
 });

@@ -27,11 +27,11 @@ import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
 function SortPicker({ sort, choices, onChange }: { sort: DeskSort; choices: { id: DeskSort; label: string }[]; onChange: (next: DeskSort) => void }) {
   return (
-    <label className="mt-2 flex w-fit max-w-full flex-col gap-1">
-      <select aria-label="Sort" value={sort} onChange={(event) => onChange(deskSortChoice(event.target.value))} className="h-11 rounded-full border border-slate-300 bg-white px-3 text-sm text-slate-800">
+    <label className="inline-flex h-11 items-center">
+      <span className="sr-only">Sort</span>
+      <select aria-label="Sort" title={deskSortHint} value={sort} onChange={(event) => onChange(deskSortChoice(event.target.value))} className="h-11 rounded-full border border-slate-300 bg-white px-3 text-sm text-slate-800">
         {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
       </select>
-      <span className="text-xs text-slate-500">{deskSortHint}</span>
     </label>
   );
 }
@@ -230,23 +230,29 @@ export function DeskList() {
             <h1 className="text-xl font-semibold">Jobs</h1>
           </div>
         </header>
-        <div className="flex flex-col gap-1 border-b border-black px-4 py-3">
-          <label className="mb-2 block">
-            <span className="sr-only">Search jobs</span>
-            <input value={find} onChange={(event) => setFind(event.target.value)} placeholder="Search address, customer, or number" className="h-11 w-full rounded-full border border-slate-300 px-3 text-sm" />
-          </label>
-          <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filters">
+        <div className="flex flex-col gap-2 border-b border-black px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="List controls">
             {(["emoro", "emporo"] as const).map((company) => (
               <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`choice-btn min-h-11 shrink-0 rounded-full border border-black px-3 text-sm font-semibold ${business === company ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
-            <select aria-label="Status" value={main} onChange={(event) => chooseMain(event.target.value)} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
-              {deskListMainChoices(liveRows).map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-            </select>
-            <select aria-label="Sort" value={sort} onChange={(event) => chooseSort(deskSortChoice(event.target.value))} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
+            <select aria-label="Sort" title={deskSortHint} value={sort} onChange={(event) => chooseSort(deskSortChoice(event.target.value))} className="h-11 shrink-0 rounded-full border border-slate-300 bg-white px-3 text-sm">
               {sortChoices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
             </select>
+            <label className="min-w-[min(100%,16rem)] flex-1 basis-56">
+              <span className="sr-only">Search jobs</span>
+              <input value={find} onChange={(event) => setFind(event.target.value)} placeholder="Search address, customer, or number" className="h-11 w-full rounded-full border border-slate-300 px-3 text-sm" />
+            </label>
+          </div>
+          <p className="text-xs leading-snug text-slate-500">{deskSortHint}</p>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Status filters">
+            <select aria-label="Status" value={main} onChange={(event) => chooseMain(event.target.value)} className="h-11 max-w-full rounded-full border border-slate-300 bg-white px-3 text-sm">
+              {deskListMainChoices(liveRows).map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            </select>
+          </div>
+          <ActionHint id="deskStatus" />
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick filters">
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
               return (
@@ -258,7 +264,6 @@ export function DeskList() {
             })}
             {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`choice-btn min-h-11 shrink-0 rounded-full border px-3 text-sm font-semibold ${showTest ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST {testCount}</button> : null}
           </div>
-          <ActionHint id="deskStatus" />
           <ActionHint id="deskQuick" />
         </div>
         {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
@@ -278,23 +283,29 @@ export function DeskList() {
             <h1 className="mt-1 text-2xl font-semibold">Jobs</h1>
           </div>
         </header>
-        <div className="flex flex-col gap-1 border-b border-black px-6 py-3">
-          <label className="mb-2 block max-w-md">
-            <span className="sr-only">Search jobs</span>
-            <input value={find} onChange={(event) => setFind(event.target.value)} placeholder="Search address, customer, or number" className="h-11 w-full rounded-full border border-slate-300 px-3 text-sm" />
-          </label>
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
+        <div className="flex flex-col gap-2 border-b border-black px-6 py-3">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="List controls">
             {(["emoro", "emporo"] as const).map((company) => (
               <button key={company} type="button" aria-pressed={business === company} onClick={() => { setBusiness(company); setMain("all"); }} className={`choice-btn min-h-11 rounded-full border border-black px-4 text-sm font-semibold ${business === company ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {company === "emoro" ? "Emoro" : "Emporo"}
               </button>
             ))}
+            <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
+            <label className="min-w-[min(100%,18rem)] flex-1 basis-72">
+              <span className="sr-only">Search jobs</span>
+              <input value={find} onChange={(event) => setFind(event.target.value)} placeholder="Search address, customer, or number" className="h-11 w-full rounded-full border border-slate-300 px-3 text-sm" />
+            </label>
+          </div>
+          <p className="text-xs leading-snug text-slate-500">{deskSortHint}</p>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Status filters">
             {deskListMainChoices(liveRows).map((choice) => (
               <button key={choice.id} type="button" aria-pressed={main === choice.id} onClick={() => chooseMain(choice.id)} className={`choice-btn min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${main === choice.id ? "choice-on bg-black text-white" : "bg-white"}`}>
                 {choice.label}
               </button>
             ))}
-            <SortPicker sort={sort} choices={sortChoices} onChange={chooseSort} />
+          </div>
+          <ActionHint id="deskStatus" />
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick filters">
             {quickChips.map((chip) => {
               const on = quick.includes(chip.id);
               return (
@@ -307,7 +318,6 @@ export function DeskList() {
             {quick.length > 0 ? <button type="button" onClick={() => setQuick([])} className="min-h-11 px-2 text-sm font-semibold underline">Clear</button> : null}
             {testCount > 0 ? <button type="button" aria-pressed={showTest} onClick={() => setShowTest((current) => !current)} className={`choice-btn min-h-11 rounded-full border px-3 text-sm font-semibold ${showTest ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white"}`}>TEST jobs {testCount}</button> : null}
           </div>
-          <ActionHint id="deskStatus" />
           <ActionHint id="deskQuick" />
         </div>
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
