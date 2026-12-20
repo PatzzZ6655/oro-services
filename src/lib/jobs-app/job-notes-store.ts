@@ -204,6 +204,11 @@ export async function saveJobNote(
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
   if (note.jobId && !cleanJobId(note.jobId)) return { ok: false, status: 400, message: "That job was not recognised." };
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (note.jobId && await neonOwnsJobId(note.jobId)) {
+    const saved = await saveOwnedNote(note, fetchImpl, now, source, token);
+    if (saved) return saved;
+  }
   try {
     const response = await fetchImpl("https://api.notion.com/v1/pages", {
       method: "POST",
@@ -301,10 +306,86 @@ export function notesFromNotion(payload: unknown): ReadNote[] {
   return notes;
 }
 
+async function ensureOwnedNotes(): Promise<import("@/lib/jobs/queries").Query | null> {
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened) return null;
+  await opened.query(`CREATE TABLE IF NOT EXISTS platform.job_notes (
+    id text PRIMARY KEY,
+    job_id text NOT NULL,
+    title text NOT NULL DEFAULT '',
+    items jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`).catch(() => undefined);
+  return opened.query;
+}
+
+async function saveOwnedNote(
+  note: StoredNote,
+  fetchImpl: typeof fetch,
+  now: Date,
+  source: string,
+  token: string,
+): Promise<{ ok: true; pageId: string } | { ok: false; status: number; message: string } | null> {
+  const query = await ensureOwnedNotes();
+  if (!query) return { ok: false, status: 503, message: "The note could not be saved." };
+  let pageId = "";
+  if (source && token) {
+    const response = await fetchImpl("https://api.notion.com/v1/pages", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+      body: JSON.stringify({ parent: { type: "data_source_id", data_source_id: source }, properties: noteNotionProperties({ ...note, title: note.title || noteTitle(note.text) }, now) }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    const json = response?.ok ? (await response.json().catch(() => null)) as { id?: unknown } | null : null;
+    pageId = cleanJobId(typeof json?.id === "string" ? json.id : "") ?? "";
+  }
+  if (!pageId) pageId = crypto.randomUUID();
+  await query(
+    `INSERT INTO platform.job_notes (id, job_id, title, items) VALUES ($1, $2, $3, $4::jsonb)
+     ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, items = EXCLUDED.items`,
+    [pageId, note.jobId, note.title || noteTitle(note.text), JSON.stringify(note)],
+  );
+  clearJobNoteListCache();
+  return { ok: true, pageId };
+}
+
+async function ownedNotes(jobId = ""): Promise<ReadNote[]> {
+  const query = await ensureOwnedNotes();
+  if (!query) return [];
+  const rows = jobId
+    ? await query<{ id: string; job_id: string; title: string; items: unknown; created_at: string | Date }>(
+      `SELECT id, job_id, title, items, created_at FROM platform.job_notes WHERE replace(job_id, '-', '') = replace($1, '-', '') ORDER BY created_at DESC`,
+      [jobId],
+    ).catch(() => [])
+    : await query<{ id: string; job_id: string; title: string; items: unknown; created_at: string | Date }>(
+      `SELECT id, job_id, title, items, created_at FROM platform.job_notes ORDER BY created_at DESC LIMIT 100`,
+    ).catch(() => []);
+  return rows.map((row) => {
+    const items = row.items && typeof row.items === "object" ? row.items as ReadNote["items"] : fallbackNote("");
+    const created = row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? "");
+    return {
+      id: row.id,
+      title: row.title,
+      jobId: row.job_id,
+      type: "job" as const,
+      items,
+      cost: 0,
+      created,
+      savedAt: created,
+      needsReview: false,
+      open: (items as { deleted?: boolean }).deleted !== true,
+    };
+  });
+}
+
 export async function readJobNotes(
   query: { jobId?: string; openTodos?: boolean },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; notes: ReadNote[] } | { ok: false; status: number; message: string }> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (query.jobId && await neonOwnsJobId(query.jobId)) return { ok: true, notes: await ownedNotes(query.jobId) };
   const source = noteDataSource();
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
@@ -374,9 +455,12 @@ export async function listJobNotes(
       cursor = payload && typeof payload.next_cursor === "string" ? payload.next_cursor : "";
       if (!payload || payload.has_more !== true || !cursor) break;
     }
-    notes.sort((left, right) => (left.savedAt < right.savedAt ? 1 : left.savedAt > right.savedAt ? -1 : 0));
-    listCache = { source, at: nowMs, notes };
-    return { ok: true, notes };
+    const owned = await ownedNotes();
+    const ownedJobs = new Set(owned.map((note) => note.jobId.replace(/-/g, "").toLowerCase()));
+    const merged = [...owned, ...notes.filter((note) => !ownedJobs.has(note.jobId.replace(/-/g, "").toLowerCase()))];
+    merged.sort((left, right) => (left.savedAt < right.savedAt ? 1 : left.savedAt > right.savedAt ? -1 : 0));
+    listCache = { source, at: nowMs, notes: merged };
+    return { ok: true, notes: merged };
   } catch {
     return { ok: false, status: 502, message: "The notes could not be read." };
   }
@@ -420,6 +504,19 @@ export async function hideJobNote(
   beforeHide?: (items: ReadNote["items"]) => Promise<void>,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
+  const owned = (await ownedNotes()).find((note) => note.id.replace(/-/g, "") === id);
+  if (owned) {
+    const query = await ensureOwnedNotes();
+    if (!query) return { ok: false, status: 503, message: "The note could not be hidden." };
+    if (beforeHide) await beforeHide(owned.items);
+    const content = deletedNoteItems(owned.items);
+    if (!content) return { ok: false, status: 400, message: "The note could not be hidden." };
+    await query(`UPDATE platform.job_notes SET items = $2::jsonb WHERE replace(id, '-', '') = replace($1, '-', '')`, [id, content]);
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    await enqueueNotionBackup({ kind: "job", notionId: id, payload: { properties: { Items: { rich_text: [{ type: "text", text: { content } }] } } }, query });
+    clearJobNoteListCache();
+    return { ok: true };
+  }
   const source = noteDataSource();
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
@@ -469,6 +566,8 @@ export async function loadJobNote(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; id: string; jobId: string; title: string; items: ReadNote["items"] } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
+  const owned = (await ownedNotes()).find((note) => note.id.replace(/-/g, "") === id);
+  if (owned) return { ok: true, id: owned.id, jobId: owned.jobId.replace(/-/g, "").slice(0, 32), title: owned.title, items: owned.items };
   const source = noteDataSource();
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
@@ -501,6 +600,18 @@ export async function patchJobNoteItems(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
+  const owned = (await ownedNotes()).find((note) => note.id.replace(/-/g, "") === id);
+  if (owned) {
+    const query = await ensureOwnedNotes();
+    if (!query) return { ok: false, status: 503, message: "The note could not be updated." };
+    const content = JSON.stringify({ ...owned.items, ...patch });
+    if (content.length > 1900) return { ok: false, status: 400, message: "The note could not be updated." };
+    await query(`UPDATE platform.job_notes SET items = $2::jsonb WHERE replace(id, '-', '') = replace($1, '-', '')`, [id, content]);
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    await enqueueNotionBackup({ kind: "job", notionId: id, payload: { properties: { Items: { rich_text: [{ type: "text", text: { content } }] } } }, query });
+    clearJobNoteListCache();
+    return { ok: true };
+  }
   const source = noteDataSource();
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };

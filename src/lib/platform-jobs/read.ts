@@ -21,6 +21,57 @@ export async function readNotionBoard(token: string, today: string, fetchImpl: F
   if (!secret) return { status: "unconfigured" };
   try {
     const read = await loadSources(secret, fetchImpl);
+    const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+    if (neonPrimaryOn()) {
+      const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
+      const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
+      const copied = (await Promise.all((["emoro", "emporo"] as const).map((business) => listNeonDeskJobs(business).catch(() => [])))).flat();
+      const owned = new Map(copied.filter((job) => job.native === true || neonOwnsJob(job.createdAt || "")).map((job) => [job.jobId.replace(/-/g, "").toLowerCase(), job]));
+      read.source.jobs = read.source.jobs.map((job) => {
+        const own = owned.get(job.notionId.replace(/-/g, "").toLowerCase());
+        if (!own) return job;
+        return { ...job, title: own.title || job.title, address: own.address || job.address, status: own.status || job.status, description: own.description || job.description, scheduledAt: own.scheduled || job.scheduledAt };
+      });
+      for (const job of owned.values()) {
+        if (read.source.jobs.some((item) => item.notionId.replace(/-/g, "").toLowerCase() === job.jobId.replace(/-/g, "").toLowerCase())) continue;
+        read.source.jobs.push({
+          notionId: job.jobId,
+          business: job.business,
+          title: job.title,
+          description: job.description ?? "",
+          status: job.status,
+          priority: "",
+          contactState: job.vacant ? "vacant_key_pickup" : "has_contact",
+          propertyId: "",
+          customerId: "",
+          scheduledAt: job.scheduled,
+          scheduledEnd: "",
+          googleCalendarEventId: "",
+          scheduledEmailSent: false,
+          emailThreadId: "",
+          scheduleContactName: job.tenant ?? "",
+          scheduleContactPhone: job.tenantPhone ?? "",
+          scheduleRecipient: job.pmEmail ?? "",
+          completedAt: job.completedAt ?? "",
+          departedAt: job.departedAt ?? "",
+          keyPickupOn: job.keyPickupOn ?? "",
+          keysReturned: job.keysReturned === true,
+          keysReturnedAt: "",
+          keyEmailStatus: job.keyEmailStatus ?? "",
+          neighbourContacted: "",
+          neighbourContactedAt: "",
+          rework: false,
+          introEmailStatus: job.introEmailStatus ?? "",
+          addressUrl: "",
+          totalCostIncGst: "",
+          createdAt: job.createdAt ?? "",
+          contactIds: [],
+          address: job.address,
+          contactParty: "tenant",
+          emergency: job.emergency === true,
+        });
+      }
+    }
     return { status: "ready", read: presentBoard(read.source, today), unreadable: read.unreadable };
   } catch {
     console.error("jobs board notion read failed");

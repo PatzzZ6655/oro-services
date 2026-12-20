@@ -35,8 +35,22 @@ export function planBackup(row: OutboxRow, env: object = process.env): BackupPla
   }, env);
   if (reason) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason };
   if (!row.notionId.trim()) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "missing-id" };
+  if (typeof payload.comment === "string" && payload.comment.trim()) {
+    return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+  }
   if (Object.keys(propertiesOf(payload)).length === 0) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "empty-patch" };
   return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+}
+
+async function commentNotion(notionId: string, comment: string, fetchImpl: typeof fetch, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const response = await fetchImpl("https://api.notion.com/v1/comments", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ parent: { page_id: notionId }, rich_text: [{ type: "text", text: { content: comment.slice(0, 1900) } }] }),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) return { ok: false, error: `Notion comment failed (${response?.status ?? 0}).` };
+  return { ok: true };
 }
 
 async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -81,7 +95,10 @@ export async function runNotionBackup(input: {
       failed += 1;
       continue;
     }
-    const patched = await patchNotion(row.notionId, propertiesOf(row.payload), fetchImpl, token);
+    const comment = typeof row.payload.comment === "string" ? row.payload.comment.trim() : "";
+    const patched = comment
+      ? await commentNotion(row.notionId, comment, fetchImpl, token)
+      : await patchNotion(row.notionId, propertiesOf(row.payload), fetchImpl, token);
     if (!patched.ok) {
       await markBackup(input.query, row.id, "failed", patched.error);
       failed += 1;

@@ -49,7 +49,21 @@ async function createGoogleContact(access: string, row: ContactDryRow, fetchImpl
   return { status: response.status, message: "Google did not return a contact id" };
 }
 
-async function writeNotionSaved(token: string, id: string, resourceName: string, fetchImpl: typeof fetch): Promise<boolean> {
+async function writeNotionSaved(token: string, id: string, resourceName: string, fetchImpl: typeof fetch, jobId = ""): Promise<boolean> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (jobId && await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return false;
+    await enqueueNotionBackup({
+      kind: "contact",
+      notionId: id,
+      payload: { properties: notionContactSavedProperties(resourceName) },
+      query: opened.query,
+    });
+    return true;
+  }
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${id}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
@@ -89,7 +103,7 @@ export async function runContactSyncOne(rawId: string, fetchImpl: typeof fetch =
       notionGoogleId: dry.googleContactId,
       googleDuplicate: duplicate,
       create: () => createGoogleContact(access, planned, fetchImpl),
-      writeNotion: (resourceName) => writeNotionSaved(notion, id, resourceName, fetchImpl),
+      writeNotion: (resourceName) => writeNotionSaved(notion, id, resourceName, fetchImpl, link?.jobId ?? ""),
     });
     return { ok: true, live: true, result, message: "Finished. Existing contacts were not changed." };
   }

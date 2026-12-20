@@ -54,13 +54,14 @@ async function noteJob(jobId: string, text: string, fetchImpl: typeof fetch = fe
   if (await neonOwnsJobId(jobId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);
-    if (opened) {
-      await opened.query(
-        `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
-         VALUES ($1, $2, '', 'platform', 'voucher-note', $3, '', $3)`,
-        [crypto.randomUUID(), jobId, text.slice(0, 1900)],
-      ).catch(() => undefined);
-    }
+    if (!opened) return false;
+    const { writeOwnedJobComment } = await import("@/lib/platform/cutover/owned-visit");
+    return writeOwnedJobComment({
+      jobId,
+      text,
+      query: opened.query,
+      notionComment: async () => false,
+    });
   }
   const headers = notionHeaders();
   const id = notionPageId(jobId) ?? jobId.replace(/-/g, "");

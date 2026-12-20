@@ -443,14 +443,23 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     query: opened.query,
     queueCompletion: undefined,
     patchVisit: async (visitId, properties) => {
-      const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
-        method: "PATCH",
-        headers: headers(secret),
-        body: JSON.stringify({ properties }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedVisitPatch } = await import("@/lib/platform/cutover/owned-visit");
+      return writeOwnedVisitPatch({
+        jobId,
+        visitId,
+        properties,
+        query: opened.query,
+        notionPatch: async () => {
+          const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
+            method: "PATCH",
+            headers: headers(secret),
+            body: JSON.stringify({ properties }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
     patchJob: async (properties) => {
       const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
@@ -471,14 +480,22 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       });
     },
     comment: async (body) => {
-      const response = await call("https://api.notion.com/v1/comments", {
-        method: "POST",
-        headers: headers(secret),
-        body: JSON.stringify({ parent: { page_id: notionId(jobId) }, rich_text: [{ type: "text", text: { content: body.slice(0, 1900) } }] }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedJobComment } = await import("@/lib/platform/cutover/owned-visit");
+      return writeOwnedJobComment({
+        jobId,
+        text: body,
+        query: opened.query,
+        notionComment: async () => {
+          const response = await call("https://api.notion.com/v1/comments", {
+            method: "POST",
+            headers: headers(secret),
+            body: JSON.stringify({ parent: { page_id: notionId(jobId) }, rich_text: [{ type: "text", text: { content: body.slice(0, 1900) } }] }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
   });
 }

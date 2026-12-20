@@ -402,14 +402,23 @@ export async function nativeDepartResult(business: Business, jobId: string, kind
       });
     },
     patchVisit: async (visitId, properties) => {
-      const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
-        method: "PATCH",
-        headers: headers(secret),
-        body: JSON.stringify({ properties }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedVisitPatch } = await import("@/lib/platform/cutover/owned-visit");
+      return writeOwnedVisitPatch({
+        jobId,
+        visitId,
+        properties,
+        query: opened.query,
+        notionPatch: async () => {
+          const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
+            method: "PATCH",
+            headers: headers(secret),
+            body: JSON.stringify({ properties }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
     ensurePhotoFolder: async () => {
       const token = await driveFullAccessToken(call).catch(() => null);

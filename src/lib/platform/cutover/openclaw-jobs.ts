@@ -209,6 +209,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         role: link.role,
       }));
       const customerId = row.customer_id ?? "";
+      // platform.contacts has no office-address column. Notion is only the fallback when the own database has no value.
       if (customerId && !office.has(customerId)) office.set(customerId, await customerOfficeAddress(customerId, token));
       const first = jobTenants[0];
       owned.set(sameId(row.notion_id), {
