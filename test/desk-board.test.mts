@@ -157,6 +157,13 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(schedule, /<ScheduleLink/);
   assert.match(board, /target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline"/);
   assert.match(phone, /copyJobLabel/);
+  const desktopPanel = board.slice(board.indexOf("export function DeskBoard"), board.indexOf("function DeskTableRow"));
+  assert.equal(desktopPanel.includes("copyJobLabel"), false);
+  assert.equal(desktopPanel.includes(">Actions<"), true);
+  const more = desk.slice(desk.indexOf("More actions"), desk.indexOf("Import quote from email"));
+  assert.match(more, /copyJobLabel/);
+  assert.match(more, /\/jobs\/new\?from=/);
+  assert.match(more, /target="_blank" rel="noopener noreferrer"/);
   assert.equal(phone.includes("sms:"), false);
   assert.equal(/Mark as paid|Write quote|Save status|Flourish|Aftercare|Reminder|DocActions|Mark accepted/.test(phone), false);
   const card = board.slice(board.indexOf("function PhoneCard"));

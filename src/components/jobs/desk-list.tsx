@@ -6,7 +6,7 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
-import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, fenceRegenLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
+import { actionHint, copyJobLabel, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, fenceRegenLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { amountsReady } from "@/lib/platform/billing/quote-flow";
@@ -546,6 +546,10 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
       <details>
         <summary className="cursor-pointer font-semibold">More actions</summary>
         <div className="mt-2 flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
+        <a href={`/jobs/new?from=${encodeURIComponent(row.jobId)}&business=${row.business}`} target="_blank" rel="noopener noreferrer" className="w-fit font-semibold underline">{copyJobLabel}</a>
+        <ActionHint id="deskCopyJob" />
+      </div>
       {flourish ? (
         <div className="flex flex-col gap-2">
           <button type="button" className="w-fit underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>

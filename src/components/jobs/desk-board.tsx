@@ -124,10 +124,6 @@ export function DeskBoard({
               <DeskSummary row={open} today={today} customerTitles={customerTitles} />
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
-                <div className="flex flex-col">
-                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
-                  <ActionHint id="deskCopyJob" />
-                </div>
                 {panel(open)}
               </section>
             </div>

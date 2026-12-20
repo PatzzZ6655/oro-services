@@ -101,8 +101,11 @@ test("copying a job fills people and address, and leaves the work blank", () => 
   assert.equal(kept[0]?.email, "zhuyubskl@gmail.com");
   assert.equal(tenantsAfterCapture([{ name: "", phone: "", email: "" }], "Ada", "0400").length, 1);
   const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   assert.match(board, /\/jobs\/new\?from=/);
+  assert.match(desk, /\/jobs\/new\?from=/);
   assert.equal(board.includes("用这单建新工单"), false);
+  assert.equal(desk.includes("用这单建新工单"), false);
   const form = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
   const route = readFileSync(new URL("../src/app/jobs/api/job/route.ts", import.meta.url), "utf8");
   assert.equal(form.includes("copyPrefill"), true);
