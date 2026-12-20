@@ -131,35 +131,43 @@ export function PriceHistoryPanel() {
               );
             })}
           </ul>
-          <div className="hidden min-[1100px]:block min-[1100px]:overflow-auto">
-            <table className="min-w-max border-separate border-spacing-0 text-left text-sm">
+          <div className="hidden min-[1100px]:block">
+            <table className="w-full table-fixed border-separate border-spacing-0 text-left text-sm">
+              <colgroup>
+                <col className="w-[6rem]" />
+                <col className="w-[8.5rem]" />
+                <col className="w-[6.5rem]" />
+                <col className="w-[14%]" />
+                <col className="w-[12%]" />
+                <col />
+                <col className="w-[7.75rem]" />
+                <col className="w-[3.75rem]" />
+              </colgroup>
               <thead>
-                <tr className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  <th className="border-b border-slate-200 px-3 py-2">Date</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Number</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Business</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Source</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Trade / work type</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Address</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Summary</th>
-                  <th className="border-b border-slate-200 px-3 py-2 text-right">Amount inc GST</th>
-                  <th className="border-b border-slate-200 px-3 py-2">Link</th>
+                <tr className="align-bottom text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <th className="border-b border-slate-200 px-2 py-2">Date</th>
+                  <th className="border-b border-slate-200 px-2 py-2">Number</th>
+                  <th className="border-b border-slate-200 px-2 py-2">Business / source</th>
+                  <th className="border-b border-slate-200 px-2 py-2">Trade / work type</th>
+                  <th className="border-b border-slate-200 px-2 py-2">Address</th>
+                  <th className="border-b border-slate-200 px-2 py-2">Summary</th>
+                  <th className="border-b border-slate-200 px-2 py-2 text-right whitespace-nowrap">Amount inc GST</th>
+                  <th className="border-b border-slate-200 px-2 py-2">Link</th>
                 </tr>
               </thead>
               <tbody>
                 {result.rows.map((row) => {
                   const href = docHref(row);
                   return (
-                    <tr key={row.entryKey}>
-                      <td className="border-b border-slate-200 px-3 py-2 whitespace-nowrap">{shortDate(row.docDate)}</td>
-                      <td className="border-b border-slate-200 px-3 py-2 font-semibold">{row.docNumber || "—"}</td>
-                      <td className="border-b border-slate-200 px-3 py-2">{businessLabel(row.business)}</td>
-                      <td className="border-b border-slate-200 px-3 py-2">{sourceLabel(row.sourceKind)}</td>
-                      <td className="border-b border-slate-200 px-3 py-2">{[row.trade, row.workType].filter(Boolean).join(" · ") || "—"}</td>
-                      <td className="border-b border-slate-200 px-3 py-2">{row.address || "—"}</td>
-                      <td className="border-b border-slate-200 px-3 py-2 max-w-sm">{row.summary || "—"}{row.needsCheck ? <span className="mt-1 block text-xs font-semibold text-amber-800">Needs check</span> : null}</td>
-                      <td className="border-b border-slate-200 px-3 py-2 text-right tabular-nums">{money(row.amountIncGst)}</td>
-                      <td className="border-b border-slate-200 px-3 py-2">{href ? <a href={href} target="_blank" rel="noreferrer" className="font-semibold underline">Open</a> : "—"}</td>
+                    <tr key={row.entryKey} className="align-top">
+                      <td className="border-b border-slate-200 px-2 py-2 whitespace-nowrap">{shortDate(row.docDate)}</td>
+                      <td className="border-b border-slate-200 px-2 py-2 font-semibold break-words">{row.docNumber || "—"}</td>
+                      <td className="border-b border-slate-200 px-2 py-2 break-words">{businessLabel(row.business)}<span className="block text-slate-600">{sourceLabel(row.sourceKind)}</span></td>
+                      <td className="border-b border-slate-200 px-2 py-2 break-words">{[row.trade, row.workType].filter(Boolean).join(" · ") || "—"}</td>
+                      <td className="border-b border-slate-200 px-2 py-2 break-words">{row.address || "—"}</td>
+                      <td className="border-b border-slate-200 px-2 py-2 break-words">{row.summary || "—"}{row.needsCheck ? <span className="mt-1 block text-xs font-semibold text-amber-800">Needs check</span> : null}</td>
+                      <td className="border-b border-slate-200 px-2 py-2 text-right tabular-nums whitespace-nowrap">{money(row.amountIncGst)}</td>
+                      <td className="border-b border-slate-200 px-2 py-2">{href ? <a href={href} target="_blank" rel="noreferrer" className="font-semibold underline">Open</a> : "—"}</td>
                     </tr>
                   );
                 })}
