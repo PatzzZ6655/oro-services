@@ -479,7 +479,7 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
   const label = mapped?.label ?? input.status;
   const main = mapped?.main ?? "";
   const updated = await input.query<{ notion_id: string }>(
-    `UPDATE platform.jobs SET status = $2, status_raw = $2, status_main = $3 WHERE replace(notion_id, '-', '') = replace($1, '-', '') RETURNING notion_id`,
+    `UPDATE platform.jobs SET status = $2, status_raw = $2, status_main = $3, edited_at = now() WHERE replace(notion_id, '-', '') = replace($1, '-', '') RETURNING notion_id`,
     [input.jobId, label, main || label],
   );
   if (updated.length > 0 || !mapped) return before;

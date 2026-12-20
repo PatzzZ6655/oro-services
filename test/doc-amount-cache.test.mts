@@ -8,6 +8,7 @@ import {
   useDocumentAmountCacheQueryForTests,
 } from "@/lib/jobs-app/doc-amount-cache";
 import { amountFillHint, shouldContinueAmountFill } from "@/lib/jobs-app/doc-amount-fill";
+import { documentAmountCacheSource } from "@/lib/jobs-app/doc-amount";
 import {
   applyStoredDocumentAmounts,
   clearDocumentAmountCache,
@@ -124,7 +125,7 @@ test("DB cache batch-loads and upserts amounts in one ANY query", async () => {
     amountInc: "110.00",
     amountEx: "100.00",
     amountNote: "",
-    source: "doc",
+    source: documentAmountCacheSource("doc"),
   });
   await upsertDocumentAmountCache({
     fileId: "pdf-b",
@@ -132,7 +133,7 @@ test("DB cache batch-loads and upserts amounts in one ANY query", async () => {
     amountInc: "220.00",
     amountEx: "",
     amountNote: "",
-    source: "pdf",
+    source: documentAmountCacheSource("pdf"),
   });
   store.calls.length = 0;
   const loaded = await loadDocumentAmountCache(["doc-a", "pdf-b", "missing"]);
@@ -140,7 +141,7 @@ test("DB cache batch-loads and upserts amounts in one ANY query", async () => {
   assert.match(store.calls.find((call) => call.text.includes("SELECT"))?.text ?? "", /file_id = ANY\(\$1\)/);
   assert.deepEqual(store.calls.find((call) => call.text.includes("SELECT"))?.params[0], ["doc-a", "pdf-b", "missing"]);
   assert.equal(loaded.get("doc-a")?.amountInc, "110.00");
-  assert.equal(loaded.get("pdf-b")?.source, "pdf");
+  assert.equal(loaded.get("pdf-b")?.source, documentAmountCacheSource("pdf"));
   assert.equal(loaded.has("missing"), false);
 
   const rows = [
@@ -177,7 +178,7 @@ test("readable empty files cache none, failed reads do not", async () => {
     onCall: (url) => emptyCalls.push(url),
   }));
   assert.equal(emptyRow[0]?.amountInc, "");
-  assert.equal(store.rows.get("empty-doc")?.source, "none");
+  assert.equal(store.rows.get("empty-doc")?.source, documentAmountCacheSource("none"));
   assert.equal(remainingDocumentAmountReads(emptyRow), 0);
 
   clearDocumentAmountCache();
@@ -238,7 +239,7 @@ test("remaining counts blank linked rows and skips a fresh none cache", async ()
     amount_inc: "",
     amount_ex: "",
     amount_note: "",
-    source: "none",
+    source: documentAmountCacheSource("none"),
     checked_at: new Date().toISOString(),
   });
   const rows = [

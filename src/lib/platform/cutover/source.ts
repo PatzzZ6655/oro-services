@@ -257,6 +257,11 @@ export function dueOnFromOwnDatabase(input: {
   return invoiceRecordDueDate(invoiceDueType(input.invoiceType ?? ""), issued);
 }
 
+function billingDocNumber(kind: "quote" | "invoice", row: { number: string | null; note: string | null; sections: unknown }): string {
+  const sections = typeof row.sections === "string" ? (() => { try { return JSON.parse(row.sections) as unknown; } catch { return {}; } })() : row.sections;
+  return (row.number ?? "").trim() || sectionText(sections, kind === "quote" ? "quoteNumber" : "invoiceNumber") || (row.note ?? "").trim();
+}
+
 /** Copied quote and invoice tables do not store a due date. The own platform keeps it on billing_docs. */
 async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promise<Map<string, string>> {
   const rows = await db<{
@@ -276,7 +281,7 @@ async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promis
   const due = new Map<string, string>();
   for (const row of rows) {
     const sections = typeof row.sections === "string" ? (() => { try { return JSON.parse(row.sections) as unknown; } catch { return {}; } })() : row.sections;
-    const number = (row.number ?? "").trim() || sectionText(sections, kind === "quote" ? "quoteNumber" : "invoiceNumber") || (row.note ?? "").trim();
+    const number = billingDocNumber(kind, row);
     if (!number) continue;
     const key = `${row.business}:${number.toLowerCase()}`;
     if (due.has(key)) continue;
@@ -284,6 +289,42 @@ async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promis
     if (dueOn) due.set(key, dueOn);
   }
   return due;
+}
+
+/** Newest billing document time for each quote or invoice number. */
+async function loadBillingCreatedAt(db: Query, kind: "quote" | "invoice"): Promise<Map<string, string>> {
+  const rows = await db<{
+    business: string;
+    number: string | null;
+    note: string | null;
+    sections: unknown;
+    created_at: string | Date | null;
+  }>(
+    `SELECT business, number, note, sections, created_at
+     FROM platform.billing_docs
+     WHERE kind = $1
+     ORDER BY created_at DESC`,
+    [kind],
+  ).catch(() => []);
+  const created = new Map<string, string>();
+  for (const row of rows) {
+    const number = billingDocNumber(kind, row);
+    if (!number) continue;
+    const key = `${row.business}:${number.toLowerCase()}`;
+    if (created.has(key)) continue;
+    const createdAt = stamp(row.created_at).trim();
+    if (createdAt) created.set(key, createdAt);
+  }
+  return created;
+}
+
+/** Notion creation time, then the billing document time, then the own-database copy time. */
+function docListCreatedAt(
+  notionCreatedAt: string | Date | null | undefined,
+  copiedAt: string | Date | null | undefined,
+  billingCreatedAt: string,
+): string {
+  return stamp(notionCreatedAt).trim() || billingCreatedAt.trim() || stamp(copiedAt).trim();
 }
 
 function fileFields(docs: readonly StoredDoc[], kind: "quote" | "invoice"): { docId: string; pdfUrl: string } {
@@ -368,6 +409,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
   if (!db) return [];
   const files = await loadStoredDocs(db, kind);
   const dueDates = await loadBillingDueDates(db, kind);
+  const billingCreated = await loadBillingCreatedAt(db, kind);
   if (kind === "quote") {
     const rows = await db<{
       notion_id: string;
@@ -378,13 +420,14 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
       quoted_amount_ex_gst: string | number | null;
       issue_date: string | Date | null;
       notion_created_at: string | Date | null;
+      copied_at: string | Date | null;
       address: string | null;
     }>(
-      `SELECT q.notion_id, q.business, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.issue_date, q.notion_created_at, j.address
+      `SELECT q.notion_id, q.business, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.issue_date, q.notion_created_at, q.copied_at, j.address
        FROM platform.quotes q
        LEFT JOIN platform.jobs j ON j.notion_id = q.job_id
        WHERE coalesce(q.inactive, false) = false AND ($1 = 'all' OR q.business = $1)
-       ORDER BY q.notion_created_at DESC NULLS LAST`,
+       ORDER BY COALESCE(q.notion_created_at, q.copied_at) DESC NULLS LAST`,
       [business],
     ).catch(() => []);
     return rows.flatMap((row) => {
@@ -407,7 +450,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
           kind: "quote",
           issueDate: row.issue_date,
         }),
-        createdAt: stamp(row.notion_created_at),
+        createdAt: docListCreatedAt(row.notion_created_at, row.copied_at, billingCreated.get(`${row.business}:${row.quote_number.trim().toLowerCase()}`) ?? ""),
         docId: stored.docId,
         pdfUrl: stored.pdfUrl,
         notionUrl: notionPageUrl(row.notion_id),
@@ -427,14 +470,15 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
     amount_ex_gst: string | number | null;
     issue_date: string | Date | null;
     notion_created_at: string | Date | null;
+    copied_at: string | Date | null;
     paid_date: string | null;
     address: string | null;
   }>(
-    `SELECT i.notion_id, i.business, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.issue_date, i.notion_created_at, i.paid_date, j.address
+    `SELECT i.notion_id, i.business, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.issue_date, i.notion_created_at, i.copied_at, i.paid_date, j.address
      FROM platform.invoices i
      LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
      WHERE coalesce(i.inactive, false) = false AND ($1 = 'all' OR i.business = $1)
-     ORDER BY i.notion_created_at DESC NULLS LAST`,
+     ORDER BY COALESCE(i.notion_created_at, i.copied_at) DESC NULLS LAST`,
     [business],
   ).catch(() => []);
   return rows.flatMap((row) => {
@@ -460,7 +504,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
         issueDate: row.issue_date,
         invoiceType: row.invoice_type,
       }),
-      createdAt: stamp(row.notion_created_at),
+      createdAt: docListCreatedAt(row.notion_created_at, row.copied_at, billingCreated.get(`${row.business}:${row.invoice_number.trim().toLowerCase()}`) ?? ""),
       docId: stored.docId,
       pdfUrl: stored.pdfUrl,
       notionUrl: notionPageUrl(row.notion_id),

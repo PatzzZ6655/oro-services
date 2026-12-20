@@ -137,6 +137,7 @@ export type DeskDoc = {
   jobId: string;
   amountInc?: string;
   amountNote?: string;
+  fenceQuote?: boolean;
   dueOn?: string;
   paidOn?: string;
   docStatus?: string;

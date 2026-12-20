@@ -527,11 +527,13 @@ export async function POST(request: Request) {
               fetchImpl: fetch,
             }) : null;
             const docId = side?.docId ?? page.docId;
+            const fenceDocId = side?.fenceDocId ?? page.fenceDocId ?? "";
             return {
               pageId: page.pageId,
               quoteId: page.quoteId,
               docId,
               docUrl: docId ? `https://docs.google.com/document/d/${docId}` : "",
+              fenceQuote: Boolean(fenceDocId) && !docId,
               doc1: side?.doc1 ?? page.doc1 ?? "",
               doc2: side?.doc2 ?? page.doc2 ?? "",
               doc1Url: docLink(side?.doc1 ?? page.doc1 ?? ""),
@@ -543,8 +545,8 @@ export async function POST(request: Request) {
               aftercareDocId: side?.aftercareDocId ?? page.aftercareDocId ?? "",
               aftercareDocUrl: docLink(side?.aftercareDocId ?? page.aftercareDocId ?? ""),
               aftercarePdfUrl: side?.aftercarePdfUrl ?? page.aftercarePdfUrl ?? "",
-              fenceDocId: side?.fenceDocId ?? page.fenceDocId ?? "",
-              fenceDocUrl: docLink(side?.fenceDocId ?? page.fenceDocId ?? ""),
+              fenceDocId,
+              fenceDocUrl: docLink(fenceDocId),
               fencePdfUrl: side?.fencePdfUrl ?? page.fencePdfUrl ?? "",
               fenceFiled: side?.fenceFiled ?? "",
               pdfUrl: link?.pdfUrl || page.pdfUrl || "",

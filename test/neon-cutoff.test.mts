@@ -7,7 +7,8 @@ import { melbourneCreatedDay, ownDatabaseForCreatedAt } from "@/lib/platform/cut
 import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, keepNeonOwnedDeskDocs, keepNeonOwnedDocList, mergeTodayRowsByCutoff, neonDocList, loadNeonDeskDocs, loadJobCreatedAtMap, fillMissingJobCreatedAt, dueOnFromOwnDatabase } from "@/lib/platform/cutover/source";
 import { quoteValidUntil } from "@/lib/jobs-app/quote-doc";
 import { invoiceRecordDueDate } from "@/lib/platform/billing/invoice-copy";
-import { mergeDocListRows, type BillingDocListRow } from "@/lib/jobs-app/doc-list";
+import { mergeDocListRows, docRowsNewestFirst, type BillingDocListRow } from "@/lib/jobs-app/doc-list";
+import { deskRowsSorted } from "@/lib/jobs-app/desk-list";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { enqueueNotionBackup, listPendingBackups } from "@/lib/platform/cutover/outbox";
 import { runNotionBackup } from "@/lib/platform/cutover/backup";
@@ -78,6 +79,7 @@ function memoryQuery(): Query {
     notion_created_at timestamptz,
     inactive boolean DEFAULT false,
     edited_at timestamptz,
+    native_source text,
     google_calendar_event_id text,
     priority text,
     contact_state text,
@@ -571,6 +573,72 @@ test("missing billing due dates are calculated from the own-database issue date"
     flagsOn,
   );
   assert.equal(kept[0]?.dueOn, "2026-12-24");
+});
+
+test("own-database jobs keep edited_at so latest-update sort can put a just-invoiced job first", async () => {
+  const loader = readFileSync(new URL("../src/lib/platform/cutover/neon-jobs.ts", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  assert.match(loader, /j\.edited_at/);
+  assert.match(loader, /editedAt: stamp\(row\.edited_at\)/);
+  assert.match(desk, /editedAt: job\.editedAt \?\? ""/);
+
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, status, notion_created_at, edited_at)
+     VALUES
+       ('job-old', 'emoro', 'Older job', '1 Test St', 'New Work Order', $1, NULL),
+       ('job-rocklea', 'emoro', 'Naomi_ 63 Rocklea Rd, Bulleen', '63 Rocklea Rd, Bulleen', 'Invoicing (final)', $1, $2)`,
+    [after, "2026-12-20T14:13:31.000Z"],
+  );
+  const jobs = await query<{ notion_id: string; status: string | null; edited_at: string | Date | null }>(
+    `SELECT notion_id, status, edited_at FROM platform.jobs WHERE business = 'emoro'`,
+  );
+  const stamp = (value: string | Date | null) => (value instanceof Date ? value.toISOString() : (value ?? ""));
+  const rocklea = jobs.find((job) => job.notion_id === "job-rocklea");
+  assert.equal(stamp(rocklea?.edited_at ?? null), "2026-12-20T14:13:31.000Z");
+  const sorted = deskRowsSorted(
+    jobs.map((job) => ({
+      id: job.notion_id,
+      main: (job.status ?? "").startsWith("Invoicing") ? "invoicing" : "new",
+      editedAt: stamp(job.edited_at),
+    })),
+    "edited",
+    "2026-12-21",
+  );
+  assert.equal(sorted[0]?.id, "job-rocklea");
+});
+
+test("quotes and invoices with no Notion creation time sort by billing or copy time", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.jobs (notion_id, business, title, address, notion_created_at)
+     VALUES ('job-rocklea', 'emoro', 'Rocklea', '63 Rocklea Rd, Bulleen', $1)`,
+    [after],
+  );
+  await query(
+    `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, notion_created_at, copied_at)
+     VALUES
+       ('inv-old', 'emoro', 'EMB_INV_0200', 'job-rocklea', 'Draft', 'Final', '2026-12-18T01:00:00.000Z', '2026-12-18T01:00:00.000Z'),
+       ('inv-205', 'emoro', 'EMB_INV_0205', 'job-rocklea', 'Draft', 'general', NULL, '2026-12-20T14:13:00.000Z')`,
+  );
+  await query(
+    `INSERT INTO platform.quotes (notion_id, business, quote_number, job_id, status, notion_created_at, copied_at)
+     VALUES
+       ('quote-old', 'emoro', 'EMB_Q_0090', 'job-rocklea', 'Draft', '2026-12-18T01:00:00.000Z', '2026-12-18T01:00:00.000Z'),
+       ('quote-new', 'emoro', 'EMB_Q_0091', 'job-rocklea', 'Draft', NULL, '2026-12-20T14:00:00.000Z')`,
+  );
+  await query(
+    `INSERT INTO platform.billing_docs (id, kind, business, job_id, number, sections, created_at)
+     VALUES ('bill-205', 'invoice', 'emoro', 'job-rocklea', 'EMB_INV_0205', '{}'::jsonb, '2026-12-20T14:13:31.000Z')`,
+  );
+
+  const invoices = docRowsNewestFirst(await neonDocList("invoice", "emoro", query));
+  const quotes = docRowsNewestFirst(await neonDocList("quote", "emoro", query));
+  assert.equal(invoices[0]?.number, "EMB_INV_0205");
+  assert.equal(invoices[0]?.createdAt, "2026-12-20T14:13:31.000Z");
+  assert.equal(invoices[0]?.address, "63 Rocklea Rd, Bulleen");
+  assert.equal(quotes[0]?.number, "EMB_Q_0091");
+  assert.equal(quotes[0]?.createdAt, "2026-12-20T14:00:00.000Z");
 });
 
 test("backup still skips locked records, and recent real jobs can queue while the test-only guard stays on", () => {
