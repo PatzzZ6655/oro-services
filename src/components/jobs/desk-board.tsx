@@ -31,9 +31,9 @@ import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-dis
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 
-const addressWidth = 248;
-const workWidth = 220;
-const stepsWidth = 196;
+const addressWidth = 200;
+const workWidth = 168;
+const stepsWidth = 148;
 
 function deskFacts(row: DeskRow) {
   return {
@@ -97,18 +97,18 @@ export function DeskBoard({
     <>
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         <div className="h-full overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-max border-separate border-spacing-0 text-left">
+          <table className="w-full border-separate border-spacing-0 text-left">
             <caption className="sr-only">Jobs. Address stays visible. Open a row for quotes, invoices, and the rest of the job.</caption>
             <thead>
               <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th style={{ width: addressWidth, minWidth: addressWidth, maxWidth: addressWidth }} className="sticky left-0 top-0 z-30 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.45)]">Address</th>
                 <th style={{ width: workWidth, minWidth: workWidth, maxWidth: workWidth }} className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2 normal-case tracking-normal">{deskWorkLabel}</th>
-                <th className="sticky top-0 z-20 min-w-44 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
-                <th className="sticky top-0 z-20 min-w-28 border-b border-slate-200 bg-slate-50 px-3 py-2">Scheduled</th>
+                <th className="sticky top-0 z-20 min-w-32 border-b border-slate-200 bg-slate-50 px-3 py-2">Status</th>
+                <th className="sticky top-0 z-20 min-w-24 border-b border-slate-200 bg-slate-50 px-3 py-2">Scheduled</th>
                 <th style={{ width: stepsWidth, minWidth: stepsWidth }} className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">Steps</th>
-                <th className="sticky top-0 z-20 min-w-24 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
-                <th className="sticky top-0 z-20 min-w-40 border-b border-slate-200 bg-slate-50 px-3 py-2">Flags</th>
-                <th className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 px-3 py-2">More</th>
+                <th className="sticky top-0 z-20 min-w-20 border-b border-slate-200 bg-slate-50 px-3 py-2 text-right">Amount<span className="mt-0.5 block font-medium normal-case tracking-normal text-slate-400">inc GST</span></th>
+                <th className="sticky top-0 z-20 min-w-28 border-b border-slate-200 bg-slate-50 px-3 py-2">Flags</th>
+                <th className="sticky right-0 top-0 z-30 min-w-20 border-b border-slate-200 bg-slate-50 px-3 py-2 shadow-[-4px_0_8px_-6px_rgba(15,23,42,0.45)]">More</th>
               </tr>
             </thead>
             <tbody>
@@ -165,7 +165,7 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
       </td>
       <td className={`${cell} text-right text-sm font-semibold tabular-nums text-slate-900`}>{deskMoney(deskAmountInc(row)) || row.quote?.amountNote || "—"}</td>
       <td className={cell}><Flags row={row} today={today} /></td>
-      <td className={cell}>
+      <td className={`sticky right-0 z-10 ${cell}`}>
         <button type="button" className="font-semibold underline" onClick={(event) => { event.stopPropagation(); onOpen(); }}>Details</button>
       </td>
     </tr>

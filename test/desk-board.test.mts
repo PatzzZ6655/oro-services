@@ -137,6 +137,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(board, /role="dialog"/);
   assert.match(board, /Escape/);
   assert.match(board, />Details</);
+  assert.match(board, /w-full border-separate/);
+  assert.equal(board.includes("min-w-max"), false);
+  assert.match(board, /sticky right-0/);
   assert.match(board, /aria-label="Close details"/);
   assert.match(desk, /<DeskBoard/);
   assert.match(desk, /<DeskDetail/);
