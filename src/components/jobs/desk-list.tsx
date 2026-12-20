@@ -6,7 +6,7 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
-import { actionHint, copyJobLabel, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, fenceRegenLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel } from "@/lib/job-action-hints";
+import { actionHint, copyJobLabel, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, fenceRegenLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel, quoteImportEmptyLabel } from "@/lib/job-action-hints";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { amountsReady } from "@/lib/platform/billing/quote-flow";
@@ -263,6 +263,8 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
   const [forceKey, setForceKey] = useState(false);
   const [emails, setEmails] = useState<StoredEmail[]>([]);
   const [imported, setImported] = useState("");
+  const [quoteImportBusy, setQuoteImportBusy] = useState(false);
+  const [quoteImportNote, setQuoteImportNote] = useState("");
   const [previewFor, setPreviewFor] = useState("");
   const [paidLine, setPaidLine] = useState<{ id: string; text: string } | null>(null);
   const [invoiceLive, setInvoiceLive] = useState(false);
@@ -621,6 +623,41 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
           {confirm === `ex:${warranty.pageId}` ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/aftercare", { action: "expire", confirm: true, business: row.business, jobId: row.jobId, pageId: warranty.pageId, address: row.address, title: row.title }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The aftercare ticket was not expired."))}>Confirm expired</button> : null}
         </div>
       )) : null}
+      {flourish ? (
+        <div className="flex flex-col gap-2">
+          <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
+          <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} />
+          {confirm === "flourish" ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-2">
+        <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={quoteImportBusy} onClick={() => {
+          setQuoteImportBusy(true);
+          setQuoteImportNote("");
+          setEmails([]);
+          setImported("");
+          void postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: job?.description ?? "" }).then((listed) => {
+            setEmails(listed.emails);
+            setQuoteImportNote(listed.emails.length === 0 ? quoteImportEmptyLabel : "");
+          }).catch(() => setQuoteImportNote("The email could not be read.")).finally(() => setQuoteImportBusy(false));
+        }}>Import quote from email</button>
+        <ActionHint id="quoteImport" />
+        {quoteImportBusy ? <p className="text-sm text-slate-500">{deskBusyLabel}</p> : null}
+        {quoteImportNote ? <p className="text-sm text-slate-900">{quoteImportNote}</p> : null}
+        {emails.map((email) => (
+          <button key={email.id} type="button" className="w-fit text-left text-sm font-semibold text-slate-900 underline" onClick={() => {
+            setQuoteImportNote("");
+            void postJobs<{ quote: { text: string } }>("/jobs/api/quote", { mode: "quoteImport", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: email.body }).then((split) => setImported(split.quote.text)).catch(() => setQuoteImportNote("The email could not be read."));
+          }}>{email.subject || email.id}</button>
+        ))}
+        {imported ? (
+          <div className="flex flex-col gap-2">
+            <p className="whitespace-pre-wrap text-sm text-slate-900">{imported}</p>
+            <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteImportSave", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: imported }).then(() => { setImported(""); setQuoteImportNote("Quote saved from the email. Nothing was sent."); }).catch(() => setQuoteImportNote("The quote was not saved."))}>Confirm and save</button>
+            <ActionHint id="quoteImport" />
+          </div>
+        ) : null}
+      </div>
       <details open={/quot/i.test(row.status) || quotes.length === 0}>
         <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-500">Create quote</summary>
         <div className="mt-2 flex flex-col gap-2">
@@ -792,27 +829,6 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
       <div className="flex flex-col gap-2">
         <a href={`/jobs/new?from=${encodeURIComponent(row.jobId)}&business=${row.business}`} target="_blank" rel="noopener noreferrer" className="w-fit text-sm font-semibold text-slate-900 underline">{copyJobLabel}</a>
         <ActionHint id="deskCopyJob" />
-      </div>
-      {flourish ? (
-        <div className="flex flex-col gap-2">
-          <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
-          <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} />
-          {confirm === "flourish" ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
-        </div>
-      ) : null}
-      <div className="flex flex-col gap-2">
-        <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ emails: StoredEmail[] }>("/jobs/api/quote", { mode: "quoteEmails", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: job?.description ?? "" }).then((listed) => { setEmails(listed.emails); if (listed.emails.length === 0) say("No stored email on this job."); }).catch(() => onError("The email could not be read."))}>Import quote from email</button>
-        <ActionHint id="quoteImport" />
-        {emails.map((email) => (
-          <button key={email.id} type="button" className="w-fit text-left text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ quote: { text: string } }>("/jobs/api/quote", { mode: "quoteImport", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: email.body }).then((split) => setImported(split.quote.text)).catch(() => onError("The email could not be read."))}>{email.subject || email.id}</button>
-        ))}
-        {imported ? (
-          <div className="flex flex-col gap-2">
-            <p className="whitespace-pre-wrap">{imported}</p>
-            <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs("/jobs/api/quote", { mode: "quoteImportSave", business: row.business, jobId: row.jobId, title: row.title, address: row.address, email: imported }).then(() => { setImported(""); say("Quote saved from the email. Nothing was sent."); }).catch(() => onError("The quote was not saved."))}>Confirm and save</button>
-            <ActionHint id="quoteImport" />
-          </div>
-        ) : null}
       </div>
         </div>
       </details>

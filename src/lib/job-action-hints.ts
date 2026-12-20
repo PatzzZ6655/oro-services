@@ -270,5 +270,6 @@ export function deskConfirmAsk(label: string): string {
 export const deskBookLabel = "约时间";
 export const deskChangeTimeLabel = "改时间";
 export const copyJobLabel = "用这单建新工单";
+export const quoteImportEmptyLabel = "无可引用的相关email";
 export const copyOwnLabel = "独立一单";
 export const copyChildLabel = "挂在原单下面";
