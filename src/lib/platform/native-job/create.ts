@@ -20,7 +20,6 @@ import {
   nativeNewJobAllowed,
   platformCopyFailure,
   readNativeNewJob,
-  shouldCreateCustomer,
   shouldLookUpCustomer,
   tenantSelectName,
   type CustomerRecord,
@@ -91,6 +90,36 @@ export async function createNativeJob(
     }
   }
 
+  const customerCreated = false;
+  let customer: NotionPage | null = null;
+  if (shouldLookUpCustomer(input)) {
+    const title = customerTitle(input.pmAgency, input.pmName);
+    const loaded = await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null; company: string | null }>(
+      `SELECT notion_id, name, phone, email, company FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      [business],
+    ).catch(() => null);
+    const rows = loaded ?? await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null }>(
+      `SELECT notion_id, name, phone, email FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      [business],
+    ).catch(() => []);
+    const customers: CustomerRecord[] = rows.map((row) => ({
+      id: row.notion_id,
+      name: row.name ?? "",
+      phone: row.phone ?? "",
+      email: row.email ?? "",
+      company: "company" in row && typeof row.company === "string" ? row.company : "",
+    }));
+    const match = matchScannedCustomer(customers, input);
+    if (match.status === "missing-id") return fail(400, "Choose the customer before creating the job.");
+    if (match.status === "matched") {
+      customer = { id: match.customer.id, url: "", email: match.customer.email, title: match.customer.name || title, createdAt: "" };
+    } else {
+      return fail(400, match.status === "ambiguous"
+        ? "More than one existing customer matches. Choose the customer."
+        : "Choose the customer before creating the job.");
+    }
+  }
+
   let propertyCreated = false;
   const existingProperty = await opened.query<{ notion_id: string; address: string | null }>(
     `SELECT notion_id, address FROM platform.properties WHERE business = $1 AND lower(coalesce(address, '')) = lower($2) LIMIT 1`,
@@ -111,51 +140,6 @@ export async function createNativeJob(
       subject: { title: input.address, address: input.address, phone: input.tenants[0]?.phone ?? "", createdAt: new Date().toISOString() },
       query: opened.query,
     });
-  }
-
-  let customerCreated = false;
-  let customer: NotionPage | null = null;
-  let customerLinkNote = "";
-  if (shouldLookUpCustomer(input)) {
-    const title = customerTitle(input.pmAgency, input.pmName);
-    const loaded = await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null; company: string | null }>(
-      `SELECT notion_id, name, phone, email, company FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
-      [business],
-    ).catch(() => null);
-    const rows = loaded ?? await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null }>(
-      `SELECT notion_id, name, phone, email FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
-      [business],
-    ).catch(() => []);
-    const customers: CustomerRecord[] = rows.map((row) => ({
-      id: row.notion_id,
-      name: row.name ?? "",
-      phone: row.phone ?? "",
-      email: row.email ?? "",
-      company: "company" in row && typeof row.company === "string" ? row.company : "",
-    }));
-    const match = matchScannedCustomer(customers, input);
-    if (match.status === "missing-id") return fail(502, "The customer could not be saved. The job was not created.");
-    if (match.status === "matched") {
-      customer = { id: match.customer.id, url: "", email: match.customer.email, title: match.customer.name || title, createdAt: "" };
-    } else if (match.status === "ambiguous") {
-      customerLinkNote = "More than one existing customer matched these details. The job was saved without a customer.";
-    } else if (shouldCreateCustomer(input) && !input.customerId) {
-      const customerId = crypto.randomUUID();
-      const properties: Record<string, unknown> = { Customer: textProp(title) };
-      if (input.pmAgency) properties.Company = richProp(input.pmAgency);
-      if (input.pmEmail.includes("@")) properties.Email = { email: input.pmEmail };
-      if (input.pmPhone) properties.Phone = { phone_number: input.pmPhone };
-      customer = { id: customerId, url: "", email: input.pmEmail, title, createdAt: new Date().toISOString() };
-      customerCreated = true;
-      await enqueueNotionBackup({
-        kind: "contact",
-        business,
-        notionId: customerId,
-        payload: { create: { dataSourceId: platformSources[business].customers, localId: customerId, properties } },
-        subject: { title, address: input.address, phone: input.tenants[0]?.phone ?? "", createdAt: new Date().toISOString() },
-        query: opened.query,
-      });
-    }
   }
 
   const contacts: { page: NotionPage; tenant: NativeTenant; created: boolean }[] = [];
@@ -239,20 +223,6 @@ export async function createNativeJob(
 
   try {
     await upsertProperty(opened.query, { notionId: property.id, business, address: input.address, createdAt: "" });
-    if (customer && customerCreated) {
-      await upsertContact(opened.query, {
-        notionId: customer.id,
-        business,
-        name: customer.title || customerTitle(input.pmAgency, input.pmName),
-        phone: input.pmPhone,
-        email: input.pmEmail,
-        role: "customer",
-        createdAt: "",
-        jobIds: [],
-        placeholder: null,
-      });
-      if (input.pmAgency) await opened.query(`UPDATE platform.contacts SET company = $2 WHERE notion_id = $1`, [customer.id, input.pmAgency]);
-    }
     for (const row of contacts) {
       await upsertContact(opened.query, {
         notionId: row.page.id,
@@ -351,7 +321,6 @@ export async function createNativeJob(
       customerCreated,
       contact1Created: contacts[0]?.created ?? false,
       keptTypedName,
-      ...(customerLinkNote ? { customerLinkNote } : {}),
       voucherStatus,
       voucherCode: input.voucherCode,
       voucherValue: "",

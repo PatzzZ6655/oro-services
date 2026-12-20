@@ -1,4 +1,4 @@
-import { matchAgencyClients, type AgencyClient } from "@/lib/jobs-app/client-match";
+import { lookupScannedClients, matchAgencyClients, type AgencyClient, type ClientLookup, type ClientScan } from "@/lib/jobs-app/client-match";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 
 const notionVersion = "2025-09-03";
@@ -25,6 +25,12 @@ function emailOf(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const email = (value as { email?: unknown }).email;
   return typeof email === "string" ? email.trim() : "";
+}
+
+function phoneOf(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const phone = (value as { phone_number?: unknown }).phone_number;
+  return typeof phone === "string" ? phone.trim() : "";
 }
 
 /** Lowercase Customer Email to the Customer title. The first title wins. */
@@ -58,9 +64,21 @@ function clientsFromNotion(payload: unknown): AgencyClient[] {
       name,
       company: plainText(properties.Company),
       address: plainText(properties.Address),
+      email: emailOf(properties.Email),
+      phone: phoneOf(properties.Phone),
     });
   }
   return clients;
+}
+
+function scanFrom(agency: string, hint: string, scan?: Partial<ClientScan>): ClientScan {
+  return {
+    name: scan?.name ?? "",
+    agency: scan?.agency ?? agency,
+    email: scan?.email ?? "",
+    phone: scan?.phone ?? "",
+    hint: scan?.hint ?? hint,
+  };
 }
 
 export async function findAgencyClients(
@@ -68,36 +86,41 @@ export async function findAgencyClients(
   agency: string,
   hint: string,
   fetchImpl?: FetchLike,
-): Promise<{ pick: AgencyClient | null; suggestions: AgencyClient[] }> {
-  const empty = { pick: null, suggestions: [] };
-  if (!isBusiness(business) || !agency.trim()) return empty;
+  scan?: Partial<ClientScan>,
+): Promise<ClientLookup> {
+  const empty: ClientLookup = { status: "none", pick: null, suggestions: [] };
+  const details = scanFrom(agency, hint, scan);
+  const hasDetail = Boolean(details.name.trim() || details.agency.trim() || details.phone.trim() || details.email.includes("@"));
+  if (!isBusiness(business) || !hasDetail) return empty;
   const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
   if (neonPrimaryOn()) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);
     const rows = opened
-      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; office_address: string | null }>(
-        `SELECT notion_id, name, company, email, office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; phone: string | null; office_address: string | null }>(
+        `SELECT notion_id, name, company, email, phone, office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
         [business],
       ).catch(() => null)
       : [];
     const customerRows = rows ?? (opened
-      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; office_address: string | null }>(
-        `SELECT notion_id, name, company, email, '' AS office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; phone: string | null; office_address: string | null }>(
+        `SELECT notion_id, name, company, email, phone, '' AS office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
         [business],
       ).catch(() => [])
       : []);
-    return matchAgencyClients(agency, hint, customerRows.map((row) => ({
+    return lookupScannedClients(details, customerRows.map((row) => ({
       id: row.notion_id.replace(/-/g, ""),
       name: row.name ?? "",
       company: row.company ?? "",
       address: row.office_address ?? "",
+      email: row.email ?? "",
+      phone: row.phone ?? "",
     })));
   }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return empty;
   const call = fetchImpl ?? globalThis.fetch;
-  const needle = agency.trim().slice(0, 40);
+  const needle = (details.agency || details.name).trim().slice(0, 40);
   try {
     const response = await call(`https://api.notion.com/v1/data_sources/${clientSources[business]}/query`, {
       method: "POST",
@@ -108,14 +131,19 @@ export async function findAgencyClients(
       },
       body: JSON.stringify({
         page_size: 100,
-        filter: { property: "Customer", title: { contains: needle } },
+        ...(needle ? { filter: { property: "Customer", title: { contains: needle } } } : {}),
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) return empty;
     const payload = (await response.json().catch(() => null)) as unknown;
-    return matchAgencyClients(agency, hint, clientsFromNotion(payload));
+    const clients = clientsFromNotion(payload);
+    if (details.name || details.email || details.phone || !details.agency.trim()) return lookupScannedClients(details, clients);
+    const agencyMatch = matchAgencyClients(details.agency, details.hint, clients);
+    if (agencyMatch.pick) return { status: "one", pick: agencyMatch.pick, suggestions: agencyMatch.suggestions };
+    if (agencyMatch.suggestions.length > 0) return { status: "several", pick: null, suggestions: agencyMatch.suggestions };
+    return { status: "none", pick: null, suggestions: clients };
   } catch {
     return empty;
   }

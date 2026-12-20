@@ -55,7 +55,7 @@ import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-
 import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
 import { voucherNote } from "@/lib/jobs-app/voucher";
 import { keptCount, NEW_JOB_MAX_EDGE, NEW_JOB_MAX_IMAGES, NEW_JOB_QUALITIES } from "@/lib/jobs-app/photos";
-import type { AgencyClient } from "@/lib/jobs-app/client-match";
+import { customerChoiceLabel, type AgencyClient, type ClientLookup } from "@/lib/jobs-app/client-match";
 import type { JobCopyPrefill } from "@/lib/jobs-app/job-copy";
 import { businessLabel, isBusiness, type Business, type Contact, type NewJobResult } from "@/lib/jobs-app/types";
 
@@ -256,6 +256,7 @@ export function NewJobScreen() {
   const [hydrated, setHydrated] = useState(false);
   const [busy, setBusy] = useState<"read" | "create" | null>(null);
   const pending = useRef(false);
+  const clientChosen = useRef(false);
   const [error, setError] = useState("");
   const [marks, setMarks] = useState<Record<string, string>>({});
   const [summary, setSummary] = useState("");
@@ -362,6 +363,7 @@ export function NewJobScreen() {
     setPmAgency("");
     setPmEmail("");
     setPmPhone("");
+    clientChosen.current = false;
     setClientChoices([]);
     setClientPick("");
     setClientStatus("idle");
@@ -444,33 +446,31 @@ export function NewJobScreen() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [hydrated, result, currentDraft, files.length]);
 
-  async function matchClients(agency: string, hint: string) {
-    if (!isBusiness(business) || !agency.trim()) {
+  async function matchClients(scan: { agency: string; hint: string; name: string; email: string; phone: string }) {
+    if (clientChosen.current) return;
+    const hasDetail = Boolean(scan.agency.trim() || scan.name.trim() || scan.phone.trim() || scan.email.includes("@"));
+    if (!isBusiness(business) || !hasDetail) {
       setClientChoices([]);
       setClientPick("");
       setClientStatus("idle");
       return;
     }
     try {
-      const found = await postJobs<{ pick: AgencyClient | null; suggestions: AgencyClient[] }>("/jobs/api/new/clients", {
+      const found = await postJobs<ClientLookup>("/jobs/api/new/clients", {
         business,
-        agency,
-        hint,
+        agency: scan.agency,
+        hint: scan.hint,
+        name: scan.name,
+        email: scan.email,
+        phone: scan.phone,
       });
       setClientChoices(found.suggestions);
       setClientPick(found.pick?.id ?? "");
-      setClientStatus(found.pick ? "one" : found.suggestions.length > 0 ? "several" : "none");
-      if (found.pick) {
-        setPmAgency((current) => {
-          const typed = current.trim().toLowerCase();
-          if (!typed || typed === agency.trim().toLowerCase()) return found.pick?.name ?? current;
-          return current;
-        });
-      }
+      setClientStatus(found.status);
     } catch {
       setClientChoices([]);
       setClientPick("");
-      setClientStatus("idle");
+      setClientStatus("none");
     }
   }
 
@@ -492,9 +492,14 @@ export function NewJobScreen() {
   }
 
   function chooseClient(client: AgencyClient) {
-    setPmAgency(client.name);
+    clientChosen.current = true;
+    setClientChoices((current) => current.some((row) => row.id === client.id) ? current : [...current, client]);
     setClientPick(client.id);
     setClientStatus("one");
+  }
+
+  function customerScan(agency = pmAgency) {
+    return { agency, hint: "", name: pmName, email: pmEmail, phone: pmPhone };
   }
 
   async function continueToCheck() {
@@ -509,7 +514,7 @@ export function NewJobScreen() {
       setError("");
       setMarks({});
       setSummary("");
-      void matchClients(pmAgency, "");
+      void matchClients(customerScan());
       setStep("check");
       return;
     }
@@ -563,8 +568,15 @@ export function NewJobScreen() {
         address: place,
         description: problem,
       }));
+      clientChosen.current = false;
       setPmAgency(nextAgency);
-      void matchClients(nextAgency, read.officeHint ?? "");
+      void matchClients({
+        agency: nextAgency,
+        hint: read.officeHint ?? "",
+        name: read.pmName,
+        email: read.pmEmail,
+        phone: read.pmPhone,
+      });
       setDescription(problem);
       setWorkOrderNumber(preferTyped(workOrderNumber, read.workOrderNumber));
       setVoucher(preferTyped(voucher, read.voucher.toUpperCase()));
@@ -632,6 +644,14 @@ export function NewJobScreen() {
       if (pmAgency.trim()) form.set("pmAgency", pmAgency.trim());
       if (pmEmail.trim()) form.set("pmEmail", pmEmail.trim());
       if (pmPhone.trim()) form.set("pmPhone", pmPhone.trim());
+      if ((pmName.trim() || pmAgency.trim() || pmEmail.trim() || pmPhone.trim()) && !clientPick.trim()) {
+        setError(clientStatus === "several"
+          ? "More than one existing customer matches. Choose the customer."
+          : "Choose the customer before creating the job.");
+        pending.current = false;
+        setBusy(null);
+        return;
+      }
       if (clientPick.trim()) form.set("customerId", clientPick.trim());
       if (!jobType) {
         setError("Choose Quote first or Direct.");
@@ -1140,12 +1160,17 @@ export function NewJobScreen() {
               }));
             }}
             pmAgency={pmAgency}
-            setPmAgency={setPmAgency}
+            setPmAgency={(value) => {
+              clientChosen.current = false;
+              setPmAgency(value);
+              setClientPick("");
+              setClientStatus("idle");
+            }}
             clientChoices={clientChoices}
             clientPick={clientPick}
             clientStatus={clientStatus}
             onChooseClient={chooseClient}
-            onAgencyBlur={() => void matchClients(pmAgency, "")}
+            onAgencyBlur={() => void matchClients(customerScan())}
             description={description}
             setDescription={(value) => {
               setDescription(value);
@@ -1245,12 +1270,17 @@ export function NewJobScreen() {
               }));
             }}
             pmAgency={pmAgency}
-            setPmAgency={setPmAgency}
+            setPmAgency={(value) => {
+              clientChosen.current = false;
+              setPmAgency(value);
+              setClientPick("");
+              setClientStatus("idle");
+            }}
             clientChoices={clientChoices}
             clientPick={clientPick}
             clientStatus={clientStatus}
             onChooseClient={chooseClient}
-            onAgencyBlur={() => void matchClients(pmAgency, "")}
+            onAgencyBlur={() => void matchClients(customerScan())}
             description={description}
             setDescription={setDescription}
             workOrderNumber={workOrderNumber}
@@ -1364,20 +1394,28 @@ function DetailFields({
         <input value={pmAgency} onChange={(event) => setPmAgency(event.target.value)} onBlur={onAgencyBlur} maxLength={80} className={fieldClass} />
       </label>
       {clientStatus === "one" && clientPick ? (
-        <p className="text-sm text-neutral-700">Existing client: {clientChoices.find((client) => client.id === clientPick)?.name ?? pmAgency}</p>
+        <p className="text-sm text-neutral-700">Existing client: {customerChoiceLabel(clientChoices.find((client) => client.id === clientPick) ?? { id: clientPick, name: pmAgency, company: "", address: "" })}</p>
       ) : null}
-      {clientStatus === "several" ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-sm text-neutral-700">Choose an existing client</p>
-          {clientChoices.map((client) => (
-            <button key={client.id} type="button" onClick={() => onChooseClient?.(client)} className="min-h-11 rounded-2xl border border-black px-3 text-left text-base">
-              {client.name}
-              {client.company ? ` · ${client.company}` : ""}
-            </button>
-          ))}
-        </div>
+      {clientStatus === "several" || clientStatus === "none" ? (
+        <label className="flex flex-col gap-2 text-base">
+          {clientStatus === "several"
+            ? "More than one existing customer matches. Choose the customer."
+            : "No existing customer matches. Choose the customer, or enter the customer details."}
+          <select
+            value={clientPick}
+            onChange={(event) => {
+              const chosen = clientChoices.find((client) => client.id === event.target.value);
+              if (chosen) onChooseClient?.(chosen);
+            }}
+            className={fieldClass}
+          >
+            <option value="">Choose a customer</option>
+            {clientChoices.map((client) => (
+              <option key={client.id} value={client.id}>{customerChoiceLabel(client)}</option>
+            ))}
+          </select>
+        </label>
       ) : null}
-      {clientStatus === "none" ? <p className="text-sm text-neutral-700">No existing client. A new client will not be created.</p> : null}
       <label className="flex flex-col gap-2 text-base">
         Job description
         <Marked active={firstId === "description"}>

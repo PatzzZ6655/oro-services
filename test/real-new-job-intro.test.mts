@@ -222,7 +222,12 @@ test("a native job does not create a Drive folder or link a tenant to the proper
   form.set("pmName", "Pat Test");
   form.set("pmAgency", "Native Test Agency");
   form.set("pmEmail", "zhuyubskl@gmail.com");
-  const query: Query = async () => [];
+  const query: Query = async (text) => {
+    if (text.includes("role = 'customer'")) {
+      return [{ notion_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Native Test Agency - Pat Test", phone: "", email: "zhuyubskl@gmail.com", company: "Native Test Agency" }] as never[];
+    }
+    return [];
+  };
   process.env.NOTION_TOKEN = "test-notion-token";
   const result = await createNativeJob(form, {
     env: { PLATFORM_NATIVE_NEW_JOB: "1" },

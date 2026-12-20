@@ -85,6 +85,9 @@ test("a TEST job is written to the copy database and queued for Notion, and Make
   };
   const query: Query = async (text, params = []) => {
     sql.push({ text, params });
+    if (text.includes("role = 'customer'")) {
+      return [{ notion_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "Native Test Agency - Pat Test", phone: "", email: "zhuyubskl@gmail.com", company: "Native Test Agency" }] as never[];
+    }
     return [];
   };
   process.env.NOTION_TOKEN = "test-notion-token";
@@ -102,7 +105,8 @@ test("a TEST job is written to the copy database and queued for Notion, and Make
   assert.equal(calls.some((call) => /make\.com/i.test(call.url)), false);
   assert.equal(calls.some((call) => call.url.includes("api.notion.com")), false);
   const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
-  assert.ok(queued.length >= 4);
+  assert.ok(queued.length >= 3);
+  assert.equal(result.body.customerCreated, false);
   const contactPayload = queued.map((row) => String(row.params[4] ?? "")).find((payload) => payload.includes("\"Name\""));
   assert.ok(contactPayload);
   assert.equal(contactPayload?.includes("\"Property\""), false);
@@ -243,13 +247,39 @@ test("a shared email does not create a duplicate customer or pick one at random"
       { id: "krystle", name: "Optima - Krystle", phone: "", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
     ],
   );
-  assert.equal(result.status, 200);
-  assert.equal(result.body.ok && result.body.customerCreated, false);
-  assert.match(result.body.ok ? result.body.customerLinkNote ?? "" : "", /More than one existing customer/);
-  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
-  assert.equal(jobInsert?.params[8], null);
+  assert.equal(result.status, 400);
+  assert.equal(result.body.ok, false);
+  assert.match(result.body.ok ? "" : result.body.message, /Choose the customer/);
+  assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.jobs")), false);
   const queued = sql.filter((row) => row.text.includes("INSERT INTO platform.notion_backup_outbox"));
   assert.equal(queued.some((row) => String(row.params[4] ?? "").includes("\"Customer\"")), false);
+});
+
+test("a chosen customer id is saved and is not replaced by another match", async () => {
+  const { result, sql } = await createWithCustomers(
+    { customerId: "krystle", pmEmail: "rent.optimarea@email.propertyme.com", pmName: "Faney", pmAgency: "Optima" },
+    [
+      { id: "faney", name: "Optima - Faney", phone: "", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
+      { id: "krystle", name: "Optima - Krystle", phone: "", email: "rent.optimarea@email.propertyme.com", company: "Optima" },
+    ],
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok && result.body.customerCreated, false);
+  const jobInsert = sql.find((row) => row.text.includes("INSERT INTO platform.jobs"));
+  assert.equal(jobInsert?.params[8], "krystle");
+  assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.contacts") && row.params[0] !== "cccccccccccccccccccccccccccccccc" && String(row.params[5] ?? "") === "customer"), false);
+});
+
+test("an unmatched scan does not create a new customer or a job", async () => {
+  const { result, sql } = await createWithCustomers(
+    { pmName: "Unknown Manager", pmEmail: "unknown.manager@example.com" },
+    [jane],
+  );
+  assert.equal(result.status, 400);
+  assert.equal(result.body.ok, false);
+  assert.match(result.body.ok ? "" : result.body.message, /Choose the customer/);
+  assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.jobs")), false);
+  assert.equal(sql.some((row) => row.text.includes("INSERT INTO platform.contacts")), false);
 });
 
 test("the production database is refused before Notion is called", async () => {
