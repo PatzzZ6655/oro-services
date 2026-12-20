@@ -64,8 +64,15 @@ test("the list panel opens Schedule, and Complete or Closed with no time stays o
   assert.equal(scheduleHref("43591037f9ca81cb8ef7db90105f3ff4", "emoro"), "/jobs/schedule?job=43591037f9ca81cb8ef7db90105f3ff4&business=emoro");
   const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
   assert.equal(board.includes("scheduleHref"), true);
-  assert.equal(board.includes("deskSchedule"), true);
+  assert.equal(board.includes("deskBookLabel"), true);
   assert.equal(board.includes("约时间"), false);
+  const schedule = board.slice(board.indexOf(">Schedule</h3>"), board.indexOf('title="Keys"'));
+  assert.equal(schedule.includes("<ScheduleLink"), true);
+  const link = board.slice(board.indexOf("function ScheduleLink"), board.indexOf("function Schedule("));
+  assert.equal(link.includes("target=\"_blank\""), true);
+  assert.equal(link.includes("rel=\"noopener noreferrer\""), true);
+  assert.equal(board.includes("deskSchedule"), false);
+  assert.equal(link.includes("ActionHint"), false);
 });
 
 test("copying a job fills people and address, and leaves the work blank", () => {

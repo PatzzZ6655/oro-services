@@ -8,6 +8,7 @@ import { resizeToJpeg } from "@/components/jobs/resize-image";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { openWebPage } from "@/lib/jobs-app/web-page-link";
 import { smsBackDepartLabel, smsSkipLeaveLabel } from "@/lib/job-action-hints";
 import { departStepLine, leaveStageMessages, pickLinkedSmsJob, smsJobDepartPrompt, smsJobInProgress, statusSmsDefault, type DayStep } from "@/lib/jobs-app/sms-reply-link";
 import { smsHref } from "@/lib/jobs-app/sms";
@@ -442,7 +443,7 @@ export function SmsReplyForm({
         setJobs((current) => current?.map((row) => row.jobId === job.jobId && row.business === job.business ? { ...row, status: body.status ?? row.status } : row) ?? current);
       }
       setJobsNote(body.message || "Saved.");
-      if (action === "agreed") window.location.assign(body.href || scheduleHref(job.jobId, job.business));
+      if (action === "agreed") openWebPage(body.href || scheduleHref(job.jobId, job.business));
     } catch {
       setJobsNote("The chase was not changed.");
     }

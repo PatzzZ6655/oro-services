@@ -45,7 +45,7 @@ export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { v
           return (
             <li key={item.id} className="flex flex-wrap items-center gap-2">
               {departLink ? (
-                <a href={item.href} className={chipClass}>{chipText}</a>
+                <a href={item.href} target="_blank" rel="noopener noreferrer" className={chipClass}>{chipText}</a>
               ) : (
                 <span className={chipClass}>{chipText}</span>
               )}

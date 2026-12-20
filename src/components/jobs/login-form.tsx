@@ -27,7 +27,7 @@ export function LoginScreen({ error, configured }: { error?: string; configured:
         <Alert>{message}</Alert>
       ) : null}
       {configured ? (
-        <JobsLink href="/jobs/auth/google">Sign in with Google</JobsLink>
+        <JobsLink href="/jobs/auth/google" sameTab>Sign in with Google</JobsLink>
       ) : (
         <p>Sign-in is not set up yet.</p>
       )}

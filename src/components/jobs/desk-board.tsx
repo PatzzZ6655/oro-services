@@ -125,7 +125,7 @@ export function DeskBoard({
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
                 <div className="flex flex-col">
-                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
+                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
                   <ActionHint id="deskCopyJob" />
                 </div>
                 {panel(open)}
@@ -245,7 +245,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
             {steps.map((step) => (
               <li key={step.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-900">
                 <span>{step.text}</span>
-                {step.skipped && step.href ? <a href={step.href} className="font-semibold underline">{catchUpDoLabel}</a> : null}
+                {step.skipped && step.href ? <a href={step.href} target="_blank" rel="noopener noreferrer" className="font-semibold underline">{catchUpDoLabel}</a> : null}
               </li>
             ))}
           </ul>
@@ -287,8 +287,8 @@ function DeskSummary({ row, today, showInvoiceStatus = false, customerTitles = {
           <Field label="Scheduled" value={deskOnDay(row.scheduled, today) ? `Today, ${deskShortDate(row.scheduled ?? "")}` : (deskShortDate(row.scheduled ?? "") || "—")} />
           <Field label="Departed" value={deskShortDate(row.departedOn ?? "") || "—"} />
           <Field label="Completed" value={deskShortDate(row.completedOn ?? "") || "—"} />
+          <ScheduleLink status={row.status} scheduled={row.scheduled ?? ""} jobId={row.jobId} business={row.business} />
         </div>
-        <ScheduleLink status={row.status} scheduled={row.scheduled ?? ""} jobId={row.jobId} business={row.business} />
       </section>
       <Section title="Keys">
         <Field label="Key pickup" value={deskKeyPickup(row) ? (deskShortDate(row.keyPickupOn ?? "") || "Yes") : "—"} />
@@ -366,7 +366,7 @@ function StepsBlock({ steps }: { steps: readonly DeskStepItem[] }) {
         <li key={step.id} className="flex flex-wrap items-baseline gap-x-1 text-xs leading-4 text-slate-800">
           <span>{step.text}</span>
           {step.skipped && step.href ? (
-            <a href={step.href} onClick={(event) => event.stopPropagation()} className="font-semibold underline">{catchUpDoLabel}</a>
+            <a href={step.href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="font-semibold underline">{catchUpDoLabel}</a>
           ) : null}
         </li>
       ))}
@@ -377,10 +377,11 @@ function StepsBlock({ steps }: { steps: readonly DeskStepItem[] }) {
 function ScheduleLink({ status, scheduled, jobId, business }: { status: string; scheduled: string; jobId: string; business: DeskRow["business"] }) {
   const offer = schedulePanelOffer(status, scheduled);
   if (!offer) return null;
+  const label = offer === "change" ? deskChangeTimeLabel : deskBookLabel;
   return (
-    <div className="mt-3 flex flex-col">
-      <a href={scheduleHref(jobId, business)} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{offer === "change" ? deskChangeTimeLabel : deskBookLabel}</a>
-      <ActionHint id="deskSchedule" />
+    <div>
+      <p className="text-xs font-medium text-slate-500">Booking</p>
+      <a href={scheduleHref(jobId, business)} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline">{label}</a>
     </div>
   );
 }
@@ -432,11 +433,11 @@ export function PhoneBoard({ rows, today, customerTitles = {} }: { rows: readonl
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
                 <div className="flex flex-col">
-                  <a href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">Open job</a>
+                  <a href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">Open job</a>
                   <ActionHint id="phoneOpenJob" />
                 </div>
                 <div className="flex flex-col">
-                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
+                  <a href={`/jobs/new?from=${encodeURIComponent(open.jobId)}&business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-base font-semibold underline">{copyJobLabel}</a>
                   <ActionHint id="deskCopyJob" />
                 </div>
                 <ActionHint id="phoneDeskWork" />

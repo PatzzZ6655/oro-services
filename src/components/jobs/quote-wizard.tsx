@@ -441,7 +441,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   }
 
   return (
-    <Screen title="Quote" back={<a href={`/jobs/job/${jobId}?business=${business}`} className="min-h-11 text-base font-semibold underline">Job</a>}>
+    <Screen title="Quote" back={<a href={`/jobs/job/${jobId}?business=${business}`} target="_blank" rel="noopener noreferrer" className="min-h-11 text-base font-semibold underline">Job</a>}>
       {busy ? <Spinner label={busy} /> : null}
       {error ? (
         <Alert>

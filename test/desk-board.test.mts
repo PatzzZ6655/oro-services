@@ -153,6 +153,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(phone, /showInvoiceStatus/);
   assert.match(phone, /<DeskSummary/);
   assert.match(board, /function ScheduleLink/);
+  const schedule = board.slice(board.indexOf(">Schedule</h3>"), board.indexOf('title="Keys"'));
+  assert.match(schedule, /<ScheduleLink/);
+  assert.match(board, /target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex text-sm font-semibold text-slate-900 underline"/);
   assert.match(phone, /copyJobLabel/);
   assert.equal(phone.includes("sms:"), false);
   assert.equal(/Mark as paid|Write quote|Save status|Flourish|Aftercare|Reminder|DocActions|Mark accepted/.test(phone), false);

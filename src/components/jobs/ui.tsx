@@ -1,4 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { webPageLinkProps } from "@/lib/jobs-app/web-page-link";
+
+export { openWebPage, webPageLinkProps } from "@/lib/jobs-app/web-page-link";
 
 const solid =
   "flex min-h-14 w-full items-center justify-center rounded-2xl bg-black px-4 text-center text-lg font-semibold text-white active:opacity-80 disabled:opacity-40";
@@ -22,20 +25,21 @@ export function JobsLink({
   href,
   variant = "solid",
   className = "",
+  sameTab = false,
   children,
 }: {
   href: string;
   variant?: "solid" | "outline" | "text";
   className?: string;
+  sameTab?: boolean;
   children: ReactNode;
 }) {
   const look = variant === "text" ? "min-h-11 text-base font-semibold underline" : variant === "outline" ? outline : solid;
-  const external = href.startsWith("http");
   return (
     <a
       href={href}
       className={`${look} ${focus} ${className}`}
-      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      {...(sameTab ? {} : webPageLinkProps(href))}
     >
       {children}
     </a>

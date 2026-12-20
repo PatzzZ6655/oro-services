@@ -5,6 +5,7 @@ import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { catchUpDoLabel } from "@/lib/job-action-hints";
 import { JobsButton } from "@/components/jobs/ui";
+import { openWebPage } from "@/lib/jobs-app/web-page-link";
 import { statusPickerLists } from "@/lib/job-status/common-status";
 import type { BusinessId } from "@/lib/job-status/map";
 import type { CatchStepId } from "@/lib/jobs-app/status-catch-up";
@@ -60,7 +61,7 @@ export function StatusCatchUp({
   async function apply(to: string, rows: { id: CatchStepId; choice: Choice }[]) {
     const saved = await postJobs<{ href?: string; status?: string }>("/jobs/api/job", { action: "statusApply", business, jobId, status: to, quoteState, choices: rows });
     if (saved.href) {
-      window.location.assign(saved.href);
+      openWebPage(saved.href);
       return;
     }
     setSteps(null);

@@ -267,7 +267,7 @@ export function StatusSmsChooser({
         <MessageSentButton language={tone === "jobs" ? "en" : "zh"} business={job.business} jobId={job.jobId} phone={phone} name={job.name} />
       ) : null}
       {job.jobId ? (
-        <a href={scheduleHref(job.jobId)} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+        <a href={scheduleHref(job.jobId)} target="_blank" rel="noopener noreferrer" className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
           Schedule
         </a>
       ) : null}

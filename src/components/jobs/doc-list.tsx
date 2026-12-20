@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
@@ -94,7 +93,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
     <div className="min-h-dvh bg-white text-black">
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="border-b border-black px-4 py-3">
-          <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
+          <a href="/jobs" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold underline">Jobs</a>
           <h1 className="text-xl font-semibold">{title}</h1>
         </header>
         <div className="flex gap-2 overflow-x-auto border-b border-black px-4 py-3" role="group" aria-label="Filters">
@@ -119,14 +118,14 @@ export function DocList({ kind }: { kind: DocListKind }) {
         <ul className="flex flex-col gap-3 px-4 py-4">
           {shown.map((row) => (
             <li key={`${row.business}:${row.id}`} className="rounded-2xl border border-slate-200 px-4 py-3">
-              <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="text-base font-semibold underline">{row.number || "—"}</Link>
+              <a href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} target="_blank" rel="noopener noreferrer" className="text-base font-semibold underline">{row.number || "—"}</a>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
               <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>
               <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</p>
               {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
               {(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1 ? <p className="mt-1 text-xs font-semibold text-amber-800">Same number on another row</p> : null}
               <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
-                <Link href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} className="underline">Job</Link>
+                <a href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} target="_blank" rel="noopener noreferrer" className="underline">Job</a>
                 {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="underline">PDF</a> : <span className="font-medium text-slate-500">No PDF</span>}
               </div>
             </li>
@@ -228,19 +227,19 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
   return (
     <tr className="align-top">
       <td className="border-b border-slate-200 px-3 py-3 text-sm font-semibold">
-        <Link href={jobHref} className="underline">{row.number || "—"}</Link>
+        <a href={jobHref} target="_blank" rel="noopener noreferrer" className="underline">{row.number || "—"}</a>
         {row.business === "emporo" ? <span className="mt-1 block text-xs font-medium text-slate-500">Emporo</span> : <span className="mt-1 block text-xs font-medium text-slate-500">Emoro</span>}
         {duplicate ? <span className="mt-1 block text-xs font-semibold text-amber-800">Same number on another row</span> : null}
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
-        <Link href={jobHref} className="underline">{row.address || "—"}</Link>
+        <a href={jobHref} target="_blank" rel="noopener noreferrer" className="underline">{row.address || "—"}</a>
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <div className="flex flex-col gap-1">
-          <Link href={jobHref} className="font-semibold underline">Job</Link>
+          <a href={jobHref} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Job</a>
           {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : <span className="text-slate-500">No PDF</span>}
           {row.docId || row.notionUrl ? (
             <details>

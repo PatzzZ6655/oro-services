@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
@@ -113,20 +112,20 @@ export function HomeScreen() {
             const tenant = hiddenName(item.tenant ?? "") ? "" : item.tenant;
             return (
             <li key={`${item.business}-${item.jobId}`} className="rounded-2xl border border-black px-4 py-3">
-              <Link href={item.href} className="block">
+              <a href={item.href} target="_blank" rel="noopener noreferrer" className="block">
                 <span className="block text-base font-semibold">{item.address}</span>
                 <span className="block text-sm">{tenant || "No tenant"}</span>
                 <span className="mt-1 block text-sm">{item.stage}</span>
                 <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
-              </Link>
+              </a>
               <details className="mt-3">
                 <summary className="min-h-11 cursor-pointer text-sm font-semibold">More actions</summary>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {phone ? <a href={`tel:${phone}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
                   <a href={mapsHref(item.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a>
-                  <Link href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</Link>
-                  <Link href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</Link>
-                  <Link href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</Link>
+                  <a href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</a>
+                  <a href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</a>
+                  <a href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</a>
                 </div>
               </details>
             </li>
@@ -154,36 +153,36 @@ export function HomeScreen() {
           {matches.length === 0 ? <li className="text-base">No matching job.</li> : null}
           {matches.slice(0, 12).map((item) => (
             <li key={`${item.business}-${item.jobId}`}>
-              <Link href={`/jobs/job/${item.jobId}?business=${item.business}`} className="block rounded-2xl border border-black px-4 py-3">
+              <a href={`/jobs/job/${item.jobId}?business=${item.business}`} target="_blank" rel="noopener noreferrer" className="block rounded-2xl border border-black px-4 py-3">
                 <span className="block text-base font-semibold">{item.address || item.title}</span>
                 <span className="block text-sm">{hiddenName(item.tenant ?? "") ? (item.customer || item.title) : (item.tenant || item.customer || item.title)}</span>
-              </Link>
+              </a>
             </li>
           ))}
         </ul>
       ) : null}
       <div className="mt-2 flex flex-col gap-3">
-        <Link href="/jobs/new" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        <a href="/jobs/new" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           New job
-        </Link>
-        <Link href="/jobs/schedule" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        </a>
+        <a href="/jobs/schedule" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Schedule
-        </Link>
-        <Link href="/jobs/calendar" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        </a>
+        <a href="/jobs/calendar" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Calendar
-        </Link>
-        <Link href="/internal/sms-reply" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        </a>
+        <a href="/internal/sms-reply" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           SMS reply
-        </Link>
-        <Link href="/jobs/leave" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        </a>
+        <a href="/jobs/leave" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Leave
-        </Link>
-        <Link href="/jobs/photos" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        </a>
+        <a href="/jobs/photos" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Photos
-        </Link>
-        <Link href="/jobs/voucher" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
+        </a>
+        <a href="/jobs/voucher" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
           Apply voucher
-        </Link>
+        </a>
       </div>
     </Screen>
   );

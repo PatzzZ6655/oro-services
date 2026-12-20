@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
@@ -166,7 +165,7 @@ export function DeskList() {
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="flex items-center justify-between gap-3 border-b border-black px-4 py-3">
           <div>
-            <Link href="/jobs" className="text-sm font-semibold underline">Jobs</Link>
+            <a href="/jobs" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold underline">Jobs</a>
             <h1 className="text-xl font-semibold">Jobs</h1>
           </div>
         </header>
