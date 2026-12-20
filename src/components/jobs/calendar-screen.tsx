@@ -9,6 +9,7 @@ import { DeskNav } from "@/components/jobs/desk-nav";
 import { CalendarJobMenu, JobPressButton } from "@/components/jobs/calendar-job-menu";
 import { Screen, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
+import { calendarDropDay, calendarDropStart } from "@/lib/jobs-app/calendar-drag";
 import { calendarMenuJob, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 import { overlapLayout } from "@/lib/jobs-app/calendar-overlap";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
@@ -320,10 +321,26 @@ export function CalendarScreen() {
   }
 
   function hourFromDrop(event: DragEvent<HTMLElement>, timedDrop: boolean): string {
-    if (!timedDrop) return "09:00";
     const rect = event.currentTarget.getBoundingClientRect();
-    const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24)));
-    return `${String(hour).padStart(2, "0")}:00`;
+    return calendarDropStart(event.clientY, rect.top, rect.height, timedDrop);
+  }
+
+  function dropPayload(day: string, start: string, payload: DragPayload) {
+    if (payload.kind === "reminder") {
+      void moveReminder(payload, day, start);
+      return;
+    }
+    const job = payload.kind === "visit" && payload.business ? { id: payload.id, business: payload.business, address: payload.address || "", tenant: "", status: "", phone: "", email: "", pmEmail: "" } : jobFromTray(payload.id);
+    openSlot(day, start, job);
+  }
+
+  function dropTrayAt(jobId: string, clientX: number, clientY: number) {
+    const hit = document.elementFromPoint(clientX, clientY)?.closest("[data-drop-day]");
+    if (!(hit instanceof HTMLElement)) return;
+    const target = calendarDropDay(hit.dataset.dropDay, hit.dataset.dropTimed);
+    if (!target) return;
+    const rect = hit.getBoundingClientRect();
+    dropPayload(target.day, calendarDropStart(clientY, rect.top, rect.height, target.timed), { kind: "job", id: jobId });
   }
 
   async function moveReminder(payload: DragPayload, day: string, start: string) {
@@ -353,13 +370,7 @@ export function CalendarScreen() {
     event.preventDefault();
     const payload = readDrag(event);
     if (!payload) return;
-    const start = hourFromDrop(event, timedDrop);
-    if (payload.kind === "reminder") {
-      void moveReminder(payload, day, start);
-      return;
-    }
-    const job = payload.kind === "visit" && payload.business ? { id: payload.id, business: payload.business, address: payload.address || "", tenant: "", status: "", phone: "", email: "", pmEmail: "" } : jobFromTray(payload.id);
-    openSlot(day, start, job);
+    dropPayload(day, hourFromDrop(event, timedDrop), payload);
   }
 
   function showMenu(job: CalendarMenuJob) {
@@ -532,17 +543,19 @@ export function CalendarScreen() {
       </details>
       {note ? <p className="text-sm text-slate-600">{note}</p> : null}
       {off || tray.length === 0 ? null : (
-        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Unscheduled jobs">
+        <div className="flex touch-pan-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Unscheduled jobs">
           {tray.map((job) => (
             <JobPressButton
               key={job.id}
               job={calendarMenuJob({ jobId: job.id, business: job.business, address: job.address, title: job.title })}
               draggable
+              touchDrag
               onDragStart={(event) => {
                 const raw = JSON.stringify({ kind: "job", id: job.id });
                 event.dataTransfer.setData("application/x-oro-drag", raw);
                 event.dataTransfer.setData("text/plain", raw);
               }}
+              onTouchDrop={(clientX, clientY) => dropTrayAt(job.id, clientX, clientY)}
               onOpen={() => setPicked((current) => current === job.id ? "" : job.id)}
               onMenu={showMenu}
               className={`min-h-11 shrink-0 rounded-full border px-3 text-left text-sm font-semibold ${picked === job.id ? "border-brand-orange bg-orange-50" : "border-slate-300 bg-white"}`}
@@ -601,7 +614,7 @@ function Agenda({ days, cards, weather, holidays, picked, onOpen, onMenu, menuFr
       {groups.map((group) => {
         const gaps = travelGaps(group.items);
         return (
-          <section key={group.day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(group.day, event, false)}>
+          <section key={group.day} data-drop-day={group.day} data-drop-timed="0" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(group.day, event, false)}>
             <h2 className="text-sm font-semibold text-slate-500">{dayLabel(group.day)}{weatherLine(weather, group.day) ? ` · ${weatherLine(weather, group.day)}` : ""}</h2>
             {holidayLine(holidays, group.day) ? <p className="text-[11px] text-slate-400">{holidayLine(holidays, group.day)}</p> : null}
             <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-brand-orange" onClick={() => onDay(group.day)}>Add a reminder</button>
@@ -636,7 +649,7 @@ function Month({ days, cards, weather, holidays, today, anchor, onOpen, onMenu, 
       </div>
       <div className="grid grid-cols-7 gap-1">
         {days.map((day) => (
-          <div key={day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, false)} className={`min-h-16 rounded-lg border p-1 ${day === today ? "border-brand-orange" : "border-slate-200"} ${day.slice(0, 7) === anchor.slice(0, 7) ? "bg-white" : "bg-slate-50"}`}>
+          <div key={day} data-drop-day={day} data-drop-timed="0" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, false)} className={`min-h-16 rounded-lg border p-1 ${day === today ? "border-brand-orange" : "border-slate-200"} ${day.slice(0, 7) === anchor.slice(0, 7) ? "bg-white" : "bg-slate-50"}`}>
             <button type="button" className="text-xs" onClick={() => onDay(day)}>{day.slice(8)}{weatherLine(weather, day) ? ` ${weather.find((item) => item.day === day)?.label.slice(0, 1) ?? ""}` : ""}</button>
             {holidayLine(holidays, day) ? <p className="truncate text-[9px] text-slate-400">{holidayLine(holidays, day)}</p> : null}
             {cards.filter((card) => melbourneDay(card.startMs) === day).slice(0, 3).map((card) => (
@@ -695,7 +708,7 @@ function TimeGrid({ days, cards, weather, holidays, today, zoom, nowDay, nowTop,
           ))}
         </div>
         {days.map((day) => (
-          <div key={day} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, true)} onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; const rect = event.currentTarget.getBoundingClientRect(); const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24))); onEmpty(day, `${String(hour).padStart(2, "0")}:00`); }} className="relative border-l border-slate-100" style={{ height: zoom * 24 }}>
+          <div key={day} data-drop-day={day} data-drop-timed="1" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(day, event, true)} onClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; const rect = event.currentTarget.getBoundingClientRect(); const hour = Math.min(23, Math.max(0, Math.floor(((event.clientY - rect.top) / rect.height) * 24))); onEmpty(day, `${String(hour).padStart(2, "0")}:00`); }} className="relative border-l border-slate-100" style={{ height: zoom * 24 }}>
             {marks.map((minute) => <div key={minute} className={`absolute right-0 left-0 border-t ${minute % 60 === 0 ? "border-slate-200" : "border-slate-100"}`} style={{ top: (minute / 60) * zoom }} />)}
             {(() => {
               const dayCards = cards.filter((card) => melbourneDay(card.startMs) === day && !card.allDay);
