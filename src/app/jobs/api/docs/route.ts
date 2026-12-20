@@ -14,7 +14,7 @@ import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
 import { applyStoredDocumentAmounts, fillMissingDocumentAmounts, remainingDocumentAmountReads } from "@/lib/jobs-app/doc-amount-read";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
-import { applyCutoffDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
+import { applyCutoffDocList, keepNeonOwnedDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
 
 export const maxDuration = 60;
 
@@ -127,12 +127,15 @@ export async function POST(request: Request) {
   const business = input.business === "all" ? "all" : isBusiness(input.business) ? input.business : "emoro";
   const companies: Business[] = business === "all" ? ["emoro", "emporo"] : [business];
   const notionRows = (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
-  const notion = neonPrimaryOn()
-    ? applyCutoffDocList(notionRows, await neonDocList(kind, business), await loadJobCreatedAtMap())
-    : notionRows;
+  const neonRows = neonPrimaryOn() ? await neonDocList(kind, business) : [];
+  const createdByJob = neonPrimaryOn() ? await loadJobCreatedAtMap() : new Map<string, string>();
+  const notion = neonPrimaryOn() ? applyCutoffDocList(notionRows, neonRows, createdByJob) : notionRows;
   const billing = await billingDocs(kind, business);
-  const merged = mergeDocListRows(notion, billing);
+  const merged = neonPrimaryOn()
+    ? keepNeonOwnedDocList(mergeDocListRows(notion, billing), neonRows, createdByJob)
+    : mergeDocListRows(notion, billing);
   const cached = await applyStoredDocumentAmounts(merged);
-  const rows = input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
+  const filled = input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
+  const rows = neonPrimaryOn() ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
   return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });
 }

@@ -3,7 +3,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
-import { applyCutoffDeskDocs, chooseDeskJobs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
+import { applyCutoffDeskDocs, chooseDeskJobs, keepNeonOwnedDeskDocs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
@@ -113,16 +113,16 @@ export async function POST(request: Request) {
   }
   const [quotes, invoices, customerTitles] = await Promise.all([
     recentDocs(business, "quote").then(async (rows) => {
-      const sourced = neonPrimaryOn()
-        ? applyCutoffDeskDocs(rows, await loadNeonDeskDocs(business, "quote").catch(() => []), createdByJob)
-        : rows;
-      return applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "quote").catch(() => []) : [];
+      const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
+      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      return neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
     }),
     recentDocs(business, "invoice").then(async (rows) => {
-      const sourced = neonPrimaryOn()
-        ? applyCutoffDeskDocs(rows, await loadNeonDeskDocs(business, "invoice").catch(() => []), createdByJob)
-        : rows;
-      return applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "invoice").catch(() => []) : [];
+      const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
+      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      return neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
     }),
     loadCustomerEmailTitles(business),
   ]);

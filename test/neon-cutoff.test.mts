@@ -4,7 +4,8 @@ import test from "node:test";
 import { newDb } from "pg-mem";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { melbourneCreatedDay, ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
-import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, mergeTodayRowsByCutoff } from "@/lib/platform/cutover/source";
+import { neonOwnsJob, chooseDeskJobs, applyCutoffDeskDocs, applyCutoffDocList, keepNeonOwnedDeskDocs, keepNeonOwnedDocList, mergeTodayRowsByCutoff } from "@/lib/platform/cutover/source";
+import { mergeDocListRows, type BillingDocListRow } from "@/lib/jobs-app/doc-list";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { enqueueNotionBackup, listPendingBackups } from "@/lib/platform/cutover/outbox";
 import { runNotionBackup } from "@/lib/platform/cutover/backup";
@@ -207,6 +208,112 @@ test("desk jobs, today's jobs, and list amounts follow the job creation day only
   assert.deepEqual(applyCutoffDocList(notionList, neonList, createdByJob, flagsOn).map((row) => row.amountInc), ["110.00", "220.00", "480.00"]);
 });
 
+test("post-cutoff quotes and invoices are shown from the own-database row as a whole, including an empty amount", () => {
+  const createdByJob = new Map([["old", before], ["sameday", onDay], ["new", after]]);
+  const notionQuote: DeskDoc = {
+    pageId: "notion-quote",
+    jobId: "new",
+    number: "EMB_Q_0090",
+    docId: "notion-doc",
+    pdfUrl: "https://drive.google.com/file/d/notion-pdf/view",
+    amountInc: "330.00",
+    docStatus: "Quote Sent_Webhook",
+    customer: "Notion customer",
+  };
+  const neonQuote: DeskDoc = {
+    pageId: "neon-quote",
+    jobId: "new",
+    number: "EMB_Q_0090",
+    docId: "neon-doc",
+    pdfUrl: "https://drive.google.com/file/d/neon-pdf/view",
+    amountInc: "",
+    docStatus: "Quote Pending Approve",
+    customer: "Neon customer",
+  };
+  const oldNotion: DeskDoc = { pageId: "old-quote", jobId: "old", number: "EMB_Q_0001", docId: "old-doc", pdfUrl: "", amountInc: "110.00", docStatus: "Sent" };
+  const oldNeon: DeskDoc = { pageId: "old-neon", jobId: "old", number: "EMB_Q_0001", docId: "neon-old", pdfUrl: "", amountInc: "999.00", docStatus: "Draft" };
+  assert.deepEqual(applyCutoffDeskDocs([oldNotion, notionQuote], [oldNeon, neonQuote], createdByJob, flagsOff), [oldNotion, notionQuote]);
+  const desk = applyCutoffDeskDocs([oldNotion, notionQuote], [oldNeon, neonQuote], createdByJob, flagsOn);
+  assert.deepEqual(desk[0], oldNotion);
+  assert.deepEqual(desk[1], neonQuote);
+  assert.equal(desk[1]?.amountInc, "");
+
+  const filledDesk = keepNeonOwnedDeskDocs(
+    desk.map((row) => ({ ...row, amountInc: row.amountInc || "480.00", amountNote: "from PDF" })),
+    [oldNeon, neonQuote],
+    createdByJob,
+    flagsOn,
+  );
+  assert.equal(filledDesk[1]?.amountInc, "");
+  assert.equal(filledDesk[1]?.amountNote, undefined);
+  assert.equal(filledDesk[1]?.docId, "neon-doc");
+  assert.equal(filledDesk[0]?.amountInc, "110.00");
+
+  const notionInvoice: DocListRow = {
+    id: "notion-inv",
+    kind: "invoice",
+    business: "emoro",
+    jobId: "new",
+    number: "EMB_INV_0201",
+    address: "Notion address",
+    title: "EMB_INV_0201",
+    status: "Sent (Final Tax Invoice)",
+    chip: "Sent",
+    amountInc: "550.00",
+    dueOn: "2026-12-30",
+    createdAt: after,
+    docId: "notion-inv-doc",
+    pdfUrl: "https://example.com/notion.pdf",
+    notionUrl: "https://www.notion.so/notion-inv",
+    invoiceType: "final",
+    sent: true,
+    paidAt: "",
+  };
+  const neonInvoice: DocListRow = {
+    ...notionInvoice,
+    id: "neon-inv",
+    address: "Neon address",
+    status: "Draft",
+    chip: "Draft",
+    amountInc: "",
+    dueOn: "",
+    docId: "neon-inv-doc",
+    pdfUrl: "",
+    sent: false,
+  };
+  const listed = applyCutoffDocList([notionInvoice], [neonInvoice], createdByJob, flagsOn);
+  assert.deepEqual(listed, [neonInvoice]);
+  const billing: BillingDocListRow[] = [{
+    id: "bill-1",
+    kind: "invoice",
+    business: "emoro",
+    jobId: "new",
+    number: "EMB_INV_0201",
+    address: "Billing address",
+    amountInc: "480.00",
+    dueOn: "2026-12-31",
+    createdAt: after,
+    docId: "bill-doc",
+    pdfUrl: "https://example.com/bill.pdf",
+    invoiceType: "final",
+    sent: true,
+    paidAt: "",
+    status: "issued",
+  }];
+  const merged = mergeDocListRows(listed, billing);
+  assert.equal(merged[0]?.amountInc, "480.00");
+  const kept = keepNeonOwnedDocList(merged.map((row) => ({ ...row, amountInc: row.amountInc || "480.00", amountNote: "from PDF" })), [neonInvoice], createdByJob, flagsOn);
+  assert.equal(kept[0]?.amountInc, "");
+  assert.equal(kept[0]?.address, "Neon address");
+  assert.equal(kept[0]?.docId, "neon-inv-doc");
+  assert.equal(kept[0]?.status, "Draft");
+  assert.equal(kept[0]?.amountNote, undefined);
+
+  const missingNeon = applyCutoffDocList([notionInvoice], [], createdByJob, flagsOn);
+  assert.deepEqual(missingNeon, [notionInvoice]);
+  assert.deepEqual(applyCutoffDocList([notionInvoice], [neonInvoice], createdByJob, flagsOff), [notionInvoice]);
+});
+
 test("backup still skips locked records, and recent real jobs can queue while the test-only guard stays on", () => {
   const guard = { PLATFORM_TEST_ONLY_JOBS: "1" };
   assert.equal(backupSkipReason({ title: "Real job", phone: "0411111111", createdAt: before }, guard), "not-test-job");
@@ -333,6 +440,8 @@ test("job reads and writes stay on the flag, and the cutoff helper is what choos
   assert.match(jobRecord, /neonOwnsJob/);
   assert.match(desk, /chooseDeskJobs/);
   assert.match(docs, /applyCutoffDocList/);
+  assert.match(docs, /keepNeonOwnedDocList/);
+  assert.match(desk, /keepNeonOwnedDeskDocs/);
   assert.match(today, /mergeTodayRowsByCutoff/);
   assert.match(copy, /skipNeonOwnedCopy/);
   assert.equal(copy.includes("if (neonPrimary) input = { ...input, dryRun: true }"), false);

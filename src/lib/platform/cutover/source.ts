@@ -1,7 +1,9 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import type { DeskDoc } from "@/lib/jobs-app/desk-list";
-import type { DocListKind, DocListRow } from "@/lib/jobs-app/doc-list";
+import { drivePdfUrl, invoiceStatusChip, notionPageUrl, quoteStatusChip, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
+import { invoiceTypeFromNotion } from "@/lib/platform/invoices/notion-draft";
+import { notionInvoiceDeskState } from "@/lib/platform/invoices/sent-status";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
@@ -90,11 +92,7 @@ export function applyCutoffDeskDocs(
     const copied = neonByNumber.get(key);
     if (!copied || !neonOwnsJob(createdAtForJob(doc.jobId, createdByJob), env)) return doc;
     used.add(key);
-    return {
-      ...doc,
-      amountInc: (copied.amountInc ?? "").trim() || doc.amountInc,
-      docStatus: copied.docStatus || doc.docStatus,
-    };
+    return copied;
   });
   for (const doc of neonDocs) {
     const key = `${sameId(doc.jobId)}:${doc.number.trim().toLowerCase()}`;
@@ -121,12 +119,7 @@ export function applyCutoffDocList(
     const createdAt = createdAtForJob(row.jobId, createdByJob) || createdAtForJob(copied?.jobId ?? "", createdByJob);
     if (!copied || !neonOwnsJob(createdAt, env)) return row;
     used.add(key);
-    return {
-      ...row,
-      amountInc: copied.amountInc.trim() || row.amountInc,
-      status: copied.status || row.status,
-      chip: copied.chip || row.chip,
-    };
+    return copied;
   });
   for (const row of neonRows) {
     const key = `${row.business}:${row.number.trim().toLowerCase()}`;
@@ -135,6 +128,40 @@ export function applyCutoffDocList(
     rows.push(row);
   }
   return rows;
+}
+
+/** Later billing or PDF fills must not replace a post-cutoff row that the own database already has. */
+export function keepNeonOwnedDeskDocs(
+  rows: readonly DeskDoc[],
+  neonDocs: readonly DeskDoc[],
+  createdByJob: ReadonlyMap<string, string>,
+  env: object = process.env,
+): DeskDoc[] {
+  if (!neonPrimaryOn(env)) return [...rows];
+  const neonById = new Map(neonDocs.map((doc) => [sameId(doc.pageId), doc]));
+  const neonByNumber = new Map(neonDocs.map((doc) => [`${sameId(doc.jobId)}:${doc.number.trim().toLowerCase()}`, doc]));
+  return rows.map((doc) => {
+    const copied = neonById.get(sameId(doc.pageId)) ?? neonByNumber.get(`${sameId(doc.jobId)}:${doc.number.trim().toLowerCase()}`);
+    if (!copied || !neonOwnsJob(createdAtForJob(doc.jobId || copied.jobId, createdByJob), env)) return doc;
+    return copied;
+  });
+}
+
+export function keepNeonOwnedDocList(
+  rows: readonly DocListRow[],
+  neonRows: readonly DocListRow[],
+  createdByJob: ReadonlyMap<string, string>,
+  env: object = process.env,
+): DocListRow[] {
+  if (!neonPrimaryOn(env)) return [...rows];
+  const neonById = new Map(neonRows.map((row) => [sameId(row.id), row]));
+  const neonByNumber = new Map(neonRows.map((row) => [`${row.business}:${row.number.trim().toLowerCase()}`, row]));
+  return rows.map((row) => {
+    const copied = neonById.get(sameId(row.id)) ?? neonByNumber.get(`${row.business}:${row.number.trim().toLowerCase()}`);
+    const createdAt = createdAtForJob(row.jobId, createdByJob) || createdAtForJob(copied?.jobId ?? "", createdByJob);
+    if (!copied || !neonOwnsJob(createdAt, env)) return row;
+    return copied;
+  });
 }
 
 export async function loadJobCreatedAtMap(query?: Query | null): Promise<Map<string, string>> {
@@ -148,48 +175,88 @@ export async function loadJobCreatedAtMap(query?: Query | null): Promise<Map<str
   return created;
 }
 
+function amountIncFromEx(value: string | number | null | undefined): string {
+  if (value == null || value === "") return "";
+  const amount = (Number(value) * 1.1).toFixed(2);
+  return amount === "NaN" ? "" : amount;
+}
+
+type StoredDoc = { parent_id: string; label: string; external_id: string | null; url: string | null };
+
+async function loadStoredDocs(db: Query, kind: "quote" | "invoice"): Promise<Map<string, StoredDoc[]>> {
+  const rows = await db<StoredDoc>(
+    `SELECT parent_id, label, external_id, url FROM platform.documents WHERE parent_kind = $1`,
+    [kind],
+  ).catch(() => []);
+  const grouped = new Map<string, StoredDoc[]>();
+  for (const row of rows) {
+    const key = sameId(row.parent_id);
+    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+  }
+  return grouped;
+}
+
+function fileFields(docs: readonly StoredDoc[], kind: "quote" | "invoice"): { docId: string; pdfUrl: string } {
+  const pick = (labels: readonly string[]) => docs.find((doc) => labels.includes(doc.label));
+  const doc = kind === "quote"
+    ? pick(["quote_doc"])
+    : pick(["deposit_doc", "stage_1_doc", "stage_2_doc", "final_doc", "general_doc"]);
+  const pdf = kind === "quote"
+    ? pick(["quote_pdf", "quote_url"])
+    : pick(["deposit_pdf", "stage_1_pdf", "stage_2_pdf", "final_pdf", "deposit_url", "stage_1_url", "stage_2_url", "final_url"]);
+  return {
+    docId: (doc?.external_id ?? "").trim(),
+    pdfUrl: drivePdfUrl((pdf?.external_id ?? "").trim(), (pdf?.url ?? "").trim()),
+  };
+}
+
 export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invoice", query?: Query | null): Promise<DeskDoc[]> {
   const db = query === undefined ? await openCopy() : query;
   if (!db) return [];
+  const files = await loadStoredDocs(db, kind);
   if (kind === "quote") {
-    const rows = await db<{ notion_id: string; quote_number: string; job_id: string | null; status: string | null; quoted_amount_ex_gst: string | number | null }>(
-      `SELECT notion_id, quote_number, job_id, status, quoted_amount_ex_gst
-       FROM platform.quotes
-       WHERE business = $1 AND coalesce(inactive, false) = false`,
+    const rows = await db<{ notion_id: string; quote_number: string; job_id: string | null; status: string | null; quoted_amount_ex_gst: string | number | null; customer_name: string | null }>(
+      `SELECT q.notion_id, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, c.name AS customer_name
+       FROM platform.quotes q
+       LEFT JOIN platform.contacts c ON c.notion_id = q.customer_id
+       WHERE q.business = $1 AND coalesce(q.inactive, false) = false`,
       [business],
     ).catch(() => []);
     return rows.flatMap((row) => {
       if (!row.job_id || !row.quote_number) return [];
-      const amount = row.quoted_amount_ex_gst == null || row.quoted_amount_ex_gst === "" ? "" : (Number(row.quoted_amount_ex_gst) * 1.1).toFixed(2);
+      const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "quote");
       return [{
         pageId: row.notion_id,
         jobId: row.job_id,
         number: row.quote_number,
-        docId: "",
-        pdfUrl: "",
-        amountInc: amount === "NaN" ? "" : amount,
+        docId: stored.docId,
+        pdfUrl: stored.pdfUrl,
+        amountInc: amountIncFromEx(row.quoted_amount_ex_gst),
         docStatus: row.status ?? "",
+        customer: row.customer_name ?? "",
       }];
     });
   }
-  const rows = await db<{ notion_id: string; invoice_number: string; job_id: string | null; status: string | null; amount_ex_gst: string | number | null; paid_date: string | null }>(
-    `SELECT notion_id, invoice_number, job_id, status, amount_ex_gst, paid_date
-     FROM platform.invoices
-     WHERE business = $1 AND coalesce(inactive, false) = false`,
+  const rows = await db<{ notion_id: string; invoice_number: string; job_id: string | null; status: string | null; amount_ex_gst: string | number | null; paid_date: string | null; customer_name: string | null }>(
+    `SELECT i.notion_id, i.invoice_number, i.job_id, i.status, i.amount_ex_gst, i.paid_date, c.name AS customer_name
+     FROM platform.invoices i
+     LEFT JOIN platform.contacts c ON c.notion_id = i.customer_id
+     WHERE i.business = $1 AND coalesce(i.inactive, false) = false`,
     [business],
   ).catch(() => []);
   return rows.flatMap((row) => {
     if (!row.job_id || !row.invoice_number) return [];
-    const amount = row.amount_ex_gst == null || row.amount_ex_gst === "" ? "" : (Number(row.amount_ex_gst) * 1.1).toFixed(2);
+    const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "invoice");
     return [{
       pageId: row.notion_id,
       jobId: row.job_id,
       number: row.invoice_number,
-      docId: "",
-      pdfUrl: "",
-      amountInc: amount === "NaN" ? "" : amount,
+      docId: stored.docId,
+      pdfUrl: stored.pdfUrl,
+      amountInc: amountIncFromEx(row.amount_ex_gst),
       paidOn: row.paid_date ?? "",
       docStatus: row.status ?? "",
+      customer: row.customer_name ?? "",
     }];
   });
 }
@@ -197,6 +264,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
 export async function neonDocList(kind: DocListKind, business: Business | "all", query?: Query | null): Promise<DocListRow[]> {
   const db = query === undefined ? await openCopy() : query;
   if (!db) return [];
+  const files = await loadStoredDocs(db, kind);
   if (kind === "quote") {
     const rows = await db<{
       notion_id: string;
@@ -206,34 +274,37 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
       status: string | null;
       quoted_amount_ex_gst: string | number | null;
       notion_created_at: string | Date | null;
+      address: string | null;
     }>(
-      `SELECT notion_id, business, quote_number, job_id, status, quoted_amount_ex_gst, notion_created_at
-       FROM platform.quotes
-       WHERE coalesce(inactive, false) = false AND ($1 = 'all' OR business = $1)
-       ORDER BY notion_created_at DESC NULLS LAST`,
+      `SELECT q.notion_id, q.business, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.notion_created_at, j.address
+       FROM platform.quotes q
+       LEFT JOIN platform.jobs j ON j.notion_id = q.job_id
+       WHERE coalesce(q.inactive, false) = false AND ($1 = 'all' OR q.business = $1)
+       ORDER BY q.notion_created_at DESC NULLS LAST`,
       [business],
     ).catch(() => []);
     return rows.flatMap((row) => {
       if (row.business !== "emoro" && row.business !== "emporo") return [];
-      const amount = row.quoted_amount_ex_gst == null || row.quoted_amount_ex_gst === "" ? "" : (Number(row.quoted_amount_ex_gst) * 1.1).toFixed(2);
+      const status = row.status ?? "";
+      const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "quote");
       return [{
         id: row.notion_id,
         kind: "quote" as const,
         business: row.business,
         jobId: row.job_id ?? "",
         number: row.quote_number,
-        address: "",
+        address: row.address ?? "",
         title: row.quote_number,
-        status: row.status ?? "",
-        chip: row.status ?? "",
-        amountInc: amount === "NaN" ? "" : amount,
+        status,
+        chip: quoteStatusChip(status),
+        amountInc: amountIncFromEx(row.quoted_amount_ex_gst),
         dueOn: "",
         createdAt: stamp(row.notion_created_at),
-        docId: "",
-        pdfUrl: "",
-        notionUrl: "",
+        docId: stored.docId,
+        pdfUrl: stored.pdfUrl,
+        notionUrl: notionPageUrl(row.notion_id),
         invoiceType: "",
-        sent: false,
+        sent: quoteStatusChip(status) !== "Draft",
         paidAt: "",
       }];
     });
@@ -248,35 +319,40 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
     amount_ex_gst: string | number | null;
     notion_created_at: string | Date | null;
     paid_date: string | null;
+    address: string | null;
   }>(
-    `SELECT notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, notion_created_at, paid_date
-     FROM platform.invoices
-     WHERE coalesce(inactive, false) = false AND ($1 = 'all' OR business = $1)
-     ORDER BY notion_created_at DESC NULLS LAST`,
+    `SELECT i.notion_id, i.business, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.notion_created_at, i.paid_date, j.address
+     FROM platform.invoices i
+     LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
+     WHERE coalesce(i.inactive, false) = false AND ($1 = 'all' OR i.business = $1)
+     ORDER BY i.notion_created_at DESC NULLS LAST`,
     [business],
   ).catch(() => []);
   return rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];
-    const amount = row.amount_ex_gst == null || row.amount_ex_gst === "" ? "" : (Number(row.amount_ex_gst) * 1.1).toFixed(2);
+    const status = row.status ?? "";
+    const paidOn = row.paid_date ?? "";
+    const desk = notionInvoiceDeskState(status, paidOn);
+    const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "invoice");
     return [{
       id: row.notion_id,
       kind: "invoice" as const,
       business: row.business,
       jobId: row.job_id ?? "",
       number: row.invoice_number,
-      address: "",
+      address: row.address ?? "",
       title: row.invoice_number,
-      status: row.status ?? "",
-      chip: row.status ?? "",
-      amountInc: amount === "NaN" ? "" : amount,
+      status,
+      chip: invoiceStatusChip(status, desk.paidAt, desk.sent),
+      amountInc: amountIncFromEx(row.amount_ex_gst),
       dueOn: "",
       createdAt: stamp(row.notion_created_at),
-      docId: "",
-      pdfUrl: "",
-      notionUrl: "",
-      invoiceType: row.invoice_type ?? "",
-      sent: /sent/i.test(row.status ?? ""),
-      paidAt: row.paid_date ?? "",
+      docId: stored.docId,
+      pdfUrl: stored.pdfUrl,
+      notionUrl: notionPageUrl(row.notion_id),
+      invoiceType: invoiceTypeFromNotion(row.invoice_type ?? ""),
+      sent: desk.sent,
+      paidAt: desk.paidAt,
     }];
   });
 }
