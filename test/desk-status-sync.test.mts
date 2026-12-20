@@ -77,18 +77,20 @@ test("every stored status keeps the same label, colour bar, filter group, and so
   }
 });
 
-test("Variation 1 with a fence quote is Quoting on the label, bar, filter, and sort", () => {
+test("Variation 1 stays In Progress even when the quote is a fence quote", () => {
   const fence = joined("Variation 1", quote({ fenceQuote: true, docStatus: "Pending Approved (variation 1)" }));
-  assertSynced(fence, "quoting");
-  assert.equal(deskMainLabels[fence.main || "quoting"], "Quoting");
-  assert.equal(deskMainBar[fence.main || "quoting"], "bg-sky-600");
-  assert.notEqual(deskMainBar[fence.main || "quoting"], deskMainBar.in_progress);
+  assertSynced(fence, "in_progress");
+  assert.equal(fence.status, "Variation 1");
+  assert.equal(deskMainLabels[fence.main || "in_progress"], "In Progress");
+  assert.equal(deskMainBar[fence.main || "in_progress"], "bg-violet-600");
+  assert.notEqual(deskMainBar[fence.main || "in_progress"], deskMainBar.quoting);
 
   const ordinary = joined("Variation 1", quote({ fenceQuote: false, docStatus: "Pending Approved (variation 1)" }));
   assertSynced(ordinary, "in_progress");
 
   const variationTwo = joined("Variation 2", quote({ fenceQuote: true }));
-  assertSynced(variationTwo, "quoting");
+  assertSynced(variationTwo, "in_progress");
+  assert.equal(variationTwo.status, "Variation 2");
 });
 
 test("Contacting Tenant 0 stays Contacting Tenant with or without an open quote", () => {
@@ -102,7 +104,7 @@ test("Contacting Tenant 0 stays Contacting Tenant with or without an open quote"
   assert.notEqual(quoted.main, "quoting");
 });
 
-test("status sort keeps fence-quote Variation 1 with Quoting, not In Progress", () => {
+test("status sort keeps fence-quote Variation 1 with In Progress, not Quoting", () => {
   const quoting = joined("Quoting");
   const fence = { ...joined("Variation 1", quote({ fenceQuote: true })), jobId: "fence" };
   const contact = { ...joined("Contacting Tenant 0", quote({ docStatus: "Quote Pending Approve" })), jobId: "calvin" };
@@ -117,8 +119,8 @@ test("status sort keeps fence-quote Variation 1 with Quoting, not In Progress", 
     "status",
     today,
   );
-  assert.deepEqual(sorted.map((row) => row.jobId), ["job-1", "fence", "calvin", "work"]);
-  assert.deepEqual(sorted.map((row) => row.main), ["quoting", "quoting", "contacting", "in_progress"]);
+  assert.deepEqual(sorted.map((row) => row.jobId), ["job-1", "calvin", "work", "fence"]);
+  assert.deepEqual(sorted.map((row) => row.main), ["quoting", "contacting", "in_progress", "in_progress"]);
 });
 
 test("changing a job status immediately updates main, colour bar, pill, filter, and sort", () => {
@@ -134,10 +136,10 @@ test("changing a job status immediately updates main, colour bar, pill, filter, 
   assertSynced(contacting, "contacting");
 
   const fenceStart = joined("Variation 1", quote({ fenceQuote: true }));
-  assertSynced(fenceStart, "quoting");
-  const stillQuoting = deskRowsWithStatus([fenceStart], "job-1", "Variation 1")[0];
-  assert.ok(stillQuoting);
-  assertSynced(stillQuoting, "quoting");
+  assertSynced(fenceStart, "in_progress");
+  const stillVariation = deskRowsWithStatus([fenceStart], "job-1", "Variation 1")[0];
+  assert.ok(stillVariation);
+  assertSynced(stillVariation, "in_progress");
   const movedOn = deskRowsWithStatus([fenceStart], "job-1", "In Progress")[0];
   assert.ok(movedOn);
   assertSynced(movedOn, "in_progress");
@@ -146,17 +148,19 @@ test("changing a job status immediately updates main, colour bar, pill, filter, 
   assertSynced(backToQuote, "quoting");
 });
 
-test("marking a quote as a fence quote recomputes the displayed main status", () => {
+test("marking a quote as a fence quote leaves Variation 1 in In Progress", () => {
   const before = joined("Variation 1", quote({ fenceQuote: false }));
   assertSynced(before, "in_progress");
   const after = deskRowShown({ ...before, quote: before.quote ? { ...before.quote, fenceQuote: true } : before.quote });
-  assertSynced(after, "quoting");
+  assertSynced(after, "in_progress");
+  assert.equal(after.status, "Variation 1");
 });
 
 test("the list, board, and drawer read the same stored main status", () => {
   const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   assert.equal(board.includes("fenceQuoteMainShown"), false);
+  assert.equal(board.includes("fenceQuoteJobStatusShown"), false);
   assert.match(board, /deskMainBar\[row\.main\]/);
   assert.match(board, /deskMainLabels\[row\.main\]/);
   assert.match(board, /deskMainTone\[main\]/);

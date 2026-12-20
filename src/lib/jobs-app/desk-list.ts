@@ -3,7 +3,6 @@ import { listSearchMatches } from "@/lib/jobs-app/list-search";
 import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
-import { fenceQuoteMainShown } from "@/lib/jobs-app/status-display";
 import { withoutScreenshotNote, workListLines } from "@/lib/jobs-app/tenant-text";
 
 export const deskMainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
@@ -50,21 +49,18 @@ export function deskMainOf(status: string): MainStatus | "" {
 
 export type DeskMainSource = {
   status: string;
-  quote?: { fenceQuote?: boolean } | null;
 };
 
 /**
  * Displayed main status for the desktop list. The pill, left colour bar,
- * filter chip, and status sort all read this same bucket.
- * A leftover Variation status on a fence quote is shown as Quoting.
+ * filter chip, and status sort all read this same bucket from the stored status.
  * Contacting Tenant stays Contacting Tenant even when a quote is already open.
  */
 export function deskMainShown(row: DeskMainSource): MainStatus | "" {
-  const mapped = deskMainOf(row.status);
-  return (fenceQuoteMainShown(mapped, row.status, row.quote?.fenceQuote === true) || "") as MainStatus | "";
+  return deskMainOf(row.status);
 }
 
-/** Recompute the displayed main status after the stored status or the quote flag changes. */
+/** Recompute the displayed main status after the stored status changes. */
 export function deskRowShown<T extends DeskMainSource & { main: MainStatus | "" }>(row: T): T {
   return { ...row, main: deskMainShown(row) };
 }
@@ -258,7 +254,7 @@ export function joinDeskRows(
     return {
       ...job,
       test: isDeskTestJob(job.title, job.address),
-      main: deskMainShown({ status: job.status, quote }),
+      main: deskMainShown({ status: job.status }),
       quote,
       invoices: invoices.filter((invoice) => sameId(invoice.jobId, job.jobId)),
     };

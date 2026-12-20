@@ -38,22 +38,8 @@ export function ordinaryQuoteStatusWording(status: string): string {
   return statusDisplayLabel(chip) || chip || status.trim();
 }
 
-/** Fence quotes keep the stored Variation job status. The desk shows the ordinary quote wording. */
-export function fenceQuoteJobStatusShown(status: string, fenceQuote: boolean, quoteStatus = ""): string {
-  if (!fenceQuote) return status;
-  if (quoteStatus.trim()) return ordinaryQuoteStatusWording(quoteStatus);
-  return /^variation [12]$/i.test(status.trim()) ? ordinaryQuoteStatusWording("Quote Pending Approve") : status;
-}
-
 /** Fence quotes keep the stored variation quote status. The desk shows the ordinary quote wording. */
 export function fenceQuoteStatusShown(status: string, fenceQuote: boolean): string {
   if (!fenceQuote) return status;
   return ordinaryQuoteStatusWording(status);
-}
-
-/** A leftover Variation job status on a fence quote is shown in the quoting group. */
-export function fenceQuoteMainShown(main: string, status: string, fenceQuote: boolean): string {
-  if (!fenceQuote) return main;
-  if (/^variation [12]$/i.test(status.trim())) return "quoting";
-  return main;
 }
