@@ -9,7 +9,7 @@ import { deskShortDate } from "@/lib/jobs-app/desk-list";
 import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { amountFillHint, amountFillMaxRounds, shouldContinueAmountFill } from "@/lib/jobs-app/doc-amount-fill";
-import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
+import { docListChips, docListMatchesSearch, docListRefreshJob, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { invoiceStatusChoices, invoiceStatusIsPaid, invoiceStatusJobStatus } from "@/lib/jobs-app/invoice-status";
@@ -315,13 +315,28 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
         <div className="flex flex-col gap-1">
           <a href={jobHref} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Job</a>
           {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : <span className="text-slate-500">No PDF</span>}
-          {row.docId || row.notionUrl ? (
+          {row.docId ? (
             <details>
               <summary className="cursor-pointer font-semibold">More</summary>
-              {row.docId ? <a href={`https://docs.google.com/document/d/${row.docId}`} target="_blank" rel="noopener noreferrer" className="mt-1 block font-semibold underline">Edit doc</a> : null}
-              {row.notionUrl ? <a href={row.notionUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block font-semibold underline">Notion</a> : null}
+              <a href={`https://docs.google.com/document/d/${row.docId}`} target="_blank" rel="noopener noreferrer" className="mt-1 block font-semibold underline">Edit</a>
+              <button type="button" className="mt-1 w-fit font-semibold underline" onClick={() => setConfirm(confirm === "update" ? "" : "update")}>Update</button>
+              {confirm === "update" ? (
+                <div className="mt-1 flex flex-col gap-1">
+                  <p>{deskConfirmAsk("Update")}</p>
+                  <p className="text-xs text-neutral-500">{actionHint("deskUpdate")}</p>
+                  <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("update", () => {
+                    const job = docListRefreshJob(row);
+                    if (row.kind === "invoice") {
+                      return postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoiceRefresh", business: row.business, jobId: row.jobId, title: job.title, address: job.address, docId: row.docId, number: row.number }).then((result) => result.message);
+                    }
+                    return postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteRefresh", business: row.business, jobId: row.jobId, title: job.title, address: job.address, docId: row.docId, pageId: row.id, number: row.number }).then((result) => result.message);
+                  })}>{busy === "update" ? deskBusyLabel : deskConfirmYes}</button>
+                  <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
+                </div>
+              ) : null}
             </details>
           ) : null}
+          {feedback ? <p className="mt-1">{feedback}</p> : null}
         </div>
       </td>
       {row.kind === "invoice" ? (

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   docListMatchesSearch,
+  docListRefreshJob,
   docNumberSearchKey,
   invoiceOutsideSendDetail,
   invoiceOutsideSendPlan,
@@ -94,4 +95,34 @@ test("mark as sent outside the system sends no email and uses the type sent stat
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   assert.match(desk, /DeskNav/);
   assert.match(desk, /search.get\("job"\)/);
+});
+
+test("desktop quote and invoice lists use Edit and Update, and Update refreshes the PDF without sending", () => {
+  const page = readFileSync(new URL("../src/components/jobs/doc-list.tsx", import.meta.url), "utf8");
+  assert.equal(page.includes(">Edit doc<"), false);
+  assert.equal(page.includes(">Notion<"), false);
+  assert.equal(page.includes("row.notionUrl"), false);
+  assert.match(page, />Edit<\/a>/);
+  assert.match(page, />Update<\/button>/);
+  assert.match(page, /deskConfirmAsk\("Update"\)/);
+  assert.match(page, /actionHint\("deskUpdate"\)/);
+  assert.match(page, /mode: "invoiceRefresh"/);
+  assert.match(page, /mode: "quoteRefresh"/);
+  assert.match(page, /docs\.google\.com\/document\/d\/\$\{row\.docId\}`\} target="_blank"/);
+  assert.equal(page.includes("invoiceSend"), false);
+  assert.equal(page.includes("quoteSend"), false);
+  assert.equal(page.includes("invoiceReminderSend"), false);
+  const invoiceRoute = readFileSync(new URL("../src/app/jobs/api/invoice/route.ts", import.meta.url), "utf8");
+  const invoiceRefresh = invoiceRoute.slice(invoiceRoute.indexOf('if (allowed !== "ok")'), invoiceRoute.indexOf('mode === "invoiceContext"'));
+  assert.equal(invoiceRefresh.includes("No email was sent."), true);
+  assert.equal(invoiceRefresh.includes("sendGmail"), false);
+  assert.equal(invoiceRefresh.includes("mode: \"invoiceRefresh\""), true);
+  const quoteRoute = readFileSync(new URL("../src/app/jobs/api/quote/route.ts", import.meta.url), "utf8");
+  const quoteRefresh = quoteRoute.slice(quoteRoute.indexOf('input.mode === "quoteRefresh"'), quoteRoute.indexOf('input.mode === "quoteSimple"'));
+  assert.equal(quoteRefresh.includes("sent: false"), true);
+  assert.equal(quoteRefresh.includes("sendGmail"), false);
+  assert.deepEqual(docListRefreshJob({ kind: "invoice", title: "TEST_INV_S007", address: "1 Test St", number: "TEST_INV_S007" }), { title: "TEST_INV_S007", address: "1 Test St" });
+  assert.deepEqual(docListRefreshJob({ kind: "quote", title: "TEST_Q_S019", address: "1 Test St", number: "TEST_Q_S019" }), { title: "TEST TEST_Q_S019", address: "1 Test St" });
+  assert.deepEqual(docListRefreshJob({ kind: "quote", title: "EMB_Q_0091", address: "TEST 97 Invoice Test St", number: "EMB_Q_0091" }), { title: "EMB_Q_0091", address: "TEST 97 Invoice Test St" });
+  assert.deepEqual(docListRefreshJob({ kind: "invoice", title: "EMB_INV_0200", address: "1 Hopetoun St", number: "EMB_INV_0200" }), { title: "EMB_INV_0200", address: "1 Hopetoun St" });
 });
