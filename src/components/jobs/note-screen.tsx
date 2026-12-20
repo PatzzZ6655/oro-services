@@ -303,7 +303,8 @@ export function NoteScreen() {
               setGroup(item);
               setJobId("");
             }}
-            className={`min-h-12 rounded-2xl border border-black px-2 text-sm font-semibold ${group === item ? "bg-black text-white" : "bg-white"}`}
+            aria-pressed={group === item}
+            className={`choice-btn min-h-12 rounded-2xl border border-black px-2 text-sm font-semibold ${group === item ? "choice-on bg-black text-white" : "bg-white"}`}
           >
             {noteGroupLabel(item)}
           </button>
@@ -324,7 +325,8 @@ export function NoteScreen() {
                     key={`${job.business}:${job.jobId}`}
                     type="button"
                     onClick={() => setJobId(job.jobId)}
-                    className={`flex min-h-14 w-full items-center px-4 text-left text-base ${selected ? "bg-black text-white" : "bg-white"}`}
+                    aria-pressed={selected}
+                    className={`choice-btn flex min-h-14 w-full items-center px-4 text-left text-base ${selected ? "choice-on bg-black text-white" : "bg-white"}`}
                   >
                     {noteJobLabel(job)}
                   </button>
@@ -353,7 +355,8 @@ export function NoteScreen() {
                   setMonths(item);
                   setRemindDate("");
                 }}
-                className={`min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${!remindDate && months === item ? "bg-black text-white" : "bg-white"}`}
+                aria-pressed={!remindDate && months === item}
+                className={`choice-btn min-h-11 rounded-full border border-black px-3 text-sm font-semibold ${!remindDate && months === item ? "choice-on bg-black text-white" : "bg-white"}`}
               >
                 {item} months
               </button>

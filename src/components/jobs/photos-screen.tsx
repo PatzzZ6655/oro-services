@@ -555,8 +555,8 @@ export function PhotosScreen() {
       {job ? <p className="text-sm">{businessLabel(job.business)} · {job.address || job.title}</p> : null}
       {job && step !== "camera" && step !== "mode" && step !== "job" ? (
         <div className="flex gap-2">
-          <button type="button" aria-pressed={mode === "before"} className={`min-h-11 flex-1 rounded-full px-3 text-sm font-semibold ${mode === "before" ? "bg-black text-white" : "border border-slate-300 bg-white"}`} onClick={() => switchPhotoMode("before")}>Before</button>
-          <button type="button" aria-pressed={mode === "after"} className={`min-h-11 flex-1 rounded-full px-3 text-sm font-semibold ${mode === "after" ? "bg-black text-white" : "border border-slate-300 bg-white"}`} onClick={() => switchPhotoMode("after")}>After</button>
+          <button type="button" aria-pressed={mode === "before"} className={`choice-btn min-h-11 flex-1 rounded-full px-3 text-sm font-semibold ${mode === "before" ? "choice-on bg-black text-white" : "border border-slate-300 bg-white"}`} onClick={() => switchPhotoMode("before")}>Before</button>
+          <button type="button" aria-pressed={mode === "after"} className={`choice-btn min-h-11 flex-1 rounded-full px-3 text-sm font-semibold ${mode === "after" ? "choice-on bg-black text-white" : "border border-slate-300 bg-white"}`} onClick={() => switchPhotoMode("after")}>After</button>
         </div>
       ) : null}
       {pending.length > 0 ? <p className="text-sm font-semibold">{pending.length === 1 ? "1 waiting to upload" : `${pending.length} waiting to upload`}</p> : null}
@@ -591,7 +591,7 @@ export function PhotosScreen() {
           <h2 className="text-lg font-semibold">Level</h2>
           {mode === "after" ? <JobsButton type="button" variant="outline" onClick={() => chooseLevel("All levels")}>All levels</JobsButton> : null}
           {photoLevels.map((item) => (
-            <JobsButton key={item} type="button" variant={lastLevel === item ? "solid" : "outline"} onClick={() => chooseLevel(item)}>
+            <JobsButton key={item} type="button" aria-pressed={lastLevel === item} variant={lastLevel === item ? "solid" : "outline"} onClick={() => chooseLevel(item)}>
               {lastLevel === item ? `${item} · last used` : item}
             </JobsButton>
           ))}
@@ -605,7 +605,7 @@ export function PhotosScreen() {
           {areaGroups(level).map((group) => (
             <AreaFold key={group.title} title={group.title} open={openSection === group.title} onToggle={() => setOpenSection(openSection === group.title ? "" : group.title)}>
               {group.areas.map((item) => (
-                <JobsButton key={item} type="button" variant={recent.includes(item) ? "solid" : "outline"} onClick={() => chooseArea(item)}>
+                <JobsButton key={item} type="button" aria-pressed={recent.includes(item)} variant={recent.includes(item) ? "solid" : "outline"} onClick={() => chooseArea(item)}>
                   {recent.includes(item) ? `${item} · recent` : item}
                 </JobsButton>
               ))}

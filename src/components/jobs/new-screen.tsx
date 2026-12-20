@@ -1240,8 +1240,9 @@ export function NewJobScreen() {
                     setBusiness(id);
                     clearMark("company");
                   }}
+                  aria-pressed={business === id}
                   className={redBorder(
-                    `min-h-14 rounded-2xl border border-black text-lg font-semibold ${business === id ? "bg-black text-white" : "bg-white text-black"}`,
+                    `choice-btn min-h-14 rounded-2xl border border-black text-lg font-semibold ${business === id ? "choice-on bg-black text-white" : "bg-white text-black"}`,
                     Boolean(marks.company),
                   )}
                 >
@@ -1516,7 +1517,7 @@ function DetailFields({
 }
 
 function CopyLinkChoice({ child, onChange }: { child: boolean; onChange: (child: boolean) => void }) {
-  const chip = (on: boolean) => `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+  const chip = (on: boolean) => `choice-btn min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
   return (
     <div className="flex flex-col gap-3">
       <span className="flex flex-col gap-1">

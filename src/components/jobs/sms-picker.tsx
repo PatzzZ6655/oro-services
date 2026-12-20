@@ -15,7 +15,7 @@ import type { Contact } from "@/lib/jobs-app/types";
 import { buildVCard, buildVCardFile } from "@/lib/jobs-app/vcf";
 
 function modeChip(on: boolean): string {
-  return `min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white"}`;
+  return `choice-btn min-h-11 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white"}`;
 }
 
 export function SmsPicker({

@@ -22,7 +22,7 @@ export function SituationPicker({
   onEmergency: (value: boolean) => void;
 }) {
   const chip = (on: boolean) =>
-    `min-h-12 rounded-2xl border px-4 text-left text-base font-semibold ${on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
+    `choice-btn min-h-12 rounded-2xl border px-4 text-left text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="text-base font-semibold">Who are we contacting?</legend>

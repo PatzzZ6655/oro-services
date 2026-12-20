@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { choiceButtonClass } from "@/components/jobs/choice-style";
 import { JobsButton, Screen, fieldClass } from "@/components/jobs/ui";
 import {
   buildInvoiceEmail,
@@ -220,8 +221,8 @@ export function InvoiceEmailReview({
         <p className={textClass}>To: {testJob ? invoiceTestRecipient : pmEmail || "No property manager email"}</p>
         <p className={textClass}>Subject: {preview.subject}</p>
         {showToggle ? <div className="flex gap-2">
-          {desk ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => choose("complete")}>Complete</button> : <JobsButton type="button" variant={variant === "complete" ? "solid" : "outline"} onClick={() => choose("complete")}>Complete</JobsButton>}
-          {desk ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => choose("non-complete")}>Non-complete</button> : <JobsButton type="button" variant={variant === "non-complete" ? "solid" : "outline"} onClick={() => choose("non-complete")}>Non-complete</JobsButton>}
+          {desk ? <button type="button" aria-pressed={variant === "complete"} className={choiceButtonClass(variant === "complete", "desk")} onClick={() => choose("complete")}>Complete</button> : <JobsButton type="button" aria-pressed={variant === "complete"} variant={variant === "complete" ? "solid" : "outline"} onClick={() => choose("complete")}>Complete</JobsButton>}
+          {desk ? <button type="button" aria-pressed={variant === "non-complete"} className={choiceButtonClass(variant === "non-complete", "desk")} onClick={() => choose("non-complete")}>Non-complete</button> : <JobsButton type="button" aria-pressed={variant === "non-complete"} variant={variant === "non-complete" ? "solid" : "outline"} onClick={() => choose("non-complete")}>Non-complete</JobsButton>}
         </div> : null}
         {modules.map((item) => (
           <div key={item.key} className="flex flex-col gap-2">
