@@ -2,6 +2,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { notionBackupOn } from "@/lib/platform/cutover/flags";
 import { backupCovers, laterBackupCanReplace, listExhaustedBackups, listLaterBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
+import { ownDatabaseLocalId } from "@/lib/jobs-app/next-step";
 
 const notionVersion = "2025-09-03";
 
@@ -78,7 +79,8 @@ async function resolveRelationIds(query: Query, properties: Record<string, unkno
     for (const item of relation) {
       const id = typeof item?.id === "string" ? item.id : "";
       const notionId = id ? await mappedNotionId(query, id) : "";
-      mapped.push({ id: notionId || id });
+      if (notionId) mapped.push({ id: notionId });
+      else if (id && !ownDatabaseLocalId(id)) mapped.push({ id });
     }
     next[key] = { relation: mapped };
   }

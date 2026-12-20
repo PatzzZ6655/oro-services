@@ -477,11 +477,17 @@ export function notionJobHref(jobId: string): string {
   return id ? `https://www.notion.so/${id}` : "";
 }
 
-/** Own-database jobs open the backed-up Notion page, or the platform job page when Notion has no page yet. */
+/** A job created only in the own database gets a UUID v4. Earlier native jobs keep their Notion page id. */
+export function ownDatabaseLocalId(jobId: string): boolean {
+  const compact = jobId.replace(/-/g, "").toLowerCase();
+  return /^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/.test(compact);
+}
+
+/** Notion links use the mapped page, or the job's own Notion id. Only a local id with no Notion page falls back. */
 export function jobNotionHref(input: { jobId: string; business: string; native?: boolean; notionPageId?: string }): string {
   const mapped = (input.notionPageId ?? "").trim();
   if (mapped) return notionJobHref(mapped);
-  if (input.native) {
+  if (input.native && ownDatabaseLocalId(input.jobId)) {
     const jobId = encodeURIComponent(input.jobId);
     const business = encodeURIComponent(input.business);
     return jobId ? `/jobs/job/${jobId}?business=${business}` : "";

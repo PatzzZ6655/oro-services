@@ -305,6 +305,75 @@ test("a backup patch replaces a local relation id with the mapped Notion id", as
   assert.equal((bodies[0] ?? "").includes("local-customer"), false);
 });
 
+test("a voucher relation uses the mapped Notion job and does not send an unmapped local id", async () => {
+  const query = memoryQuery();
+  await query(`CREATE TABLE IF NOT EXISTS platform.job_edits (id text PRIMARY KEY, job_id text, business text, actor text, action text, reason text, before_text text, after_text text, at timestamptz DEFAULT now())`);
+  await query(
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
+     VALUES ('notion-page-id:1cabe1cd-39e0-475a-880c-22de0128d77f', '1cabe1cd-39e0-475a-880c-22de0128d77f', '', 'platform', 'notion-page-id', '', '43c91037-f9ca-816b-a7f1-d64dd546d191', '43c91037-f9ca-816b-a7f1-d64dd546d191')`,
+  );
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "EMB-TEST",
+    payload: {
+      create: {
+        databaseId: "voucher-db",
+        localId: "EMB-TEST",
+        properties: { "Job (Emoro)": { relation: [{ id: "1cabe1cd-39e0-475a-880c-22de0128d77f" }] } },
+      },
+      title: "TEST tap",
+      phone: "0430016655",
+    },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const bodies: string[] = [];
+  const mapped = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ id: "voucher-page" }), { status: 200 });
+    },
+  });
+  assert.equal(mapped.done, 1);
+  assert.match(bodies[0] ?? "", /43c91037-f9ca-816b-a7f1-d64dd546d191/);
+  assert.equal((bodies[0] ?? "").includes("1cabe1cd-39e0-475a-880c-22de0128d77f"), false);
+
+  const bare = memoryQuery();
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "EMB-BARE",
+    payload: {
+      create: {
+        databaseId: "voucher-db",
+        localId: "EMB-BARE",
+        properties: { "Job (Emoro)": { relation: [{ id: "1cabe1cd-39e0-475a-880c-22de0128d77f" }] } },
+      },
+      title: "TEST tap",
+      phone: "0430016655",
+    },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query: bare,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const bareBodies: string[] = [];
+  await runNotionBackup({
+    query: bare,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bareBodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ id: "voucher-page" }), { status: 200 });
+    },
+  });
+  assert.equal((bareBodies[0] ?? "").includes("1cabe1cd-39e0-475a-880c-22de0128d77f"), false);
+});
+
 test("a newer pending backup is not overwritten by an older failed retry", async () => {
   const query = memoryQuery();
   const subject = { title: "TEST tap", phone: "0430016655" };

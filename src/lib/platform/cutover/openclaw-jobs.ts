@@ -4,6 +4,7 @@ import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { platformSources } from "@/lib/platform/catalog";
 import { listAllNotionJobs } from "@/lib/sms-reply-jobs";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
+import { jobNotionHref } from "@/lib/jobs-app/next-step";
 
 export type OpenClawContact = { id: string; name: string; phone: string; email: string; role: string };
 
@@ -45,6 +46,12 @@ export type OpenClawJob = {
 
 function notionUrl(id: string): string {
   return `https://www.notion.so/${id.replace(/-/g, "")}`;
+}
+
+function openClawJobUrl(job: { jobId: string; business: string; native?: boolean; notionPageId?: string }): string {
+  const href = jobNotionHref(job);
+  if (href.startsWith("/")) return `https://www.orosvc.com${href}`;
+  return href || notionUrl(job.jobId);
 }
 
 async function ownedOpenClawUrl(query: { (text: string, params?: unknown[]): Promise<unknown[]> }, jobId: string, business: string, native: boolean): Promise<string> {
@@ -103,7 +110,7 @@ function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, cust
   return {
     brand: job.business,
     id: job.jobId,
-    url: job.native ? (job.notionPageId ? notionUrl(job.notionPageId) : `https://www.orosvc.com/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`) : notionUrl(job.jobId),
+    url: openClawJobUrl(job),
     title: job.title,
     status: job.status,
     customer: customer?.name || job.customer || "",

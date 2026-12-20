@@ -229,3 +229,30 @@ test("an own-database job opens the mapped Notion page, or the platform page bef
     "https://www.notion.so/43c91037f9ca816ba7f1d64dd546d191",
   );
 });
+
+test("an earlier native job keeps its own Notion link", () => {
+  const earlier = [
+    "43291037f9ca812aa160c198413b3d74",
+    "43291037f9ca8146aa68ef37a84bf4ee",
+    "43a91037f9ca81928429fbca32317ce3",
+  ];
+  for (const jobId of earlier) {
+    assert.equal(
+      jobNotionHref({ jobId, business: "emoro", native: true }),
+      `https://www.notion.so/${jobId}`,
+    );
+    assert.equal(
+      jobStepLinks({ jobId, business: "emoro", bookingAllowed: false, native: true }).notion,
+      `https://www.notion.so/${jobId}`,
+    );
+  }
+  assert.equal(
+    jobNotionHref({
+      jobId: "1cabe1cd-39e0-475a-880c-22de0128d77f",
+      business: "emoro",
+      native: true,
+      notionPageId: "43c91037-f9ca-816b-a7f1-d64dd546d191",
+    }),
+    "https://www.notion.so/43c91037f9ca816ba7f1d64dd546d191",
+  );
+});
