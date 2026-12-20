@@ -125,6 +125,21 @@ export function drivePdfUrl(fileId: string, fallback = ""): string {
   return fallback.trim();
 }
 
+/** List rows store the document number as title. PDF refresh still needs a TEST title or address when the job is a TEST job. */
+export function docListRefreshJob(row: Pick<DocListRow, "kind" | "title" | "address" | "number">): { title: string; address: string } {
+  const title = row.title.trim();
+  const address = row.address.trim();
+  const number = row.number.trim();
+  if (row.kind === "invoice") {
+    if (/^test/i.test(title) || /^test/i.test(address)) return { title: title || address, address };
+    if (/^TEST/i.test(number)) return { title: `TEST ${number}`, address };
+    return { title: title || address, address };
+  }
+  if (/^TEST\b/i.test(title) || /^TEST\b/i.test(address)) return { title: title || address, address };
+  if (/^TEST/i.test(title) || /^TEST/i.test(address) || /^TEST/i.test(number)) return { title: `TEST ${number || title || address}`, address };
+  return { title: title || address, address };
+}
+
 function textOf(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const row = value as { title?: { plain_text?: string }[]; rich_text?: { plain_text?: string }[]; url?: unknown };
