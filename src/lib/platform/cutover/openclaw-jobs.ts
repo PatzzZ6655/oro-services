@@ -85,18 +85,6 @@ async function notionPages(source: string, token: string): Promise<{ id?: string
   return pages;
 }
 
-async function customerOfficeAddress(customerId: string, token: string): Promise<string> {
-  if (!customerId || !token) return "";
-  const response = await fetch(`https://api.notion.com/v1/pages/${customerId}`, {
-    headers: { authorization: `Bearer ${token}`, "notion-version": "2025-09-03" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => null);
-  if (!response?.ok) return "";
-  const json = (await response.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
-  return plain(json?.properties?.Address);
-}
-
 function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, customers: Map<string, { name: string; phone: string; company: string; address: string; email: string }>): OpenClawJob {
   const ids = job.contactIds ?? [];
   const people = ids.map((id) => contacts.get(sameId(id))).filter((row): row is OpenClawContact => Boolean(row));
@@ -171,12 +159,14 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
       customer_name: string | null;
       customer_phone: string | null;
       customer_company: string | null;
+      customer_office_address: string | null;
       pm_email: string | null;
     }>(
       `SELECT j.notion_id, j.business, j.title, j.status, j.status_raw, j.address, j.description,
               j.scheduled_at, j.scheduled_end, j.address_url, j.google_calendar_event_id, j.contact_party, j.contact_state,
               j.completed_at, j.keys_returned, j.notion_created_at, j.native_source, j.customer_id,
-              c.name AS customer_name, c.phone AS customer_phone, c.company AS customer_company, c.email AS pm_email
+              c.name AS customer_name, c.phone AS customer_phone, c.company AS customer_company, c.email AS pm_email,
+              c.office_address AS customer_office_address
        FROM platform.jobs j
        LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
        WHERE coalesce(j.inactive, false) = false`,
@@ -189,7 +179,6 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
     ).catch(() => []);
-    const office = new Map<string, string>();
     for (const row of rows) {
       const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
       const native = row.native_source === "native";
@@ -208,9 +197,6 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         email: link.email ?? "",
         role: link.role,
       }));
-      const customerId = row.customer_id ?? "";
-      // platform.contacts stores name, phone, email, role, and company only. There is no office-address column, so the Notion Customer page is the fallback.
-      if (customerId && !office.has(customerId)) office.set(customerId, await customerOfficeAddress(customerId, token));
       const first = jobTenants[0];
       owned.set(sameId(row.notion_id), {
         brand: row.business,
@@ -236,7 +222,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         pm_phone: row.customer_phone ?? "",
         pmEmail: row.pm_email ?? "",
         agency: row.customer_company || row.customer_name || "",
-        agencyAddress: office.get(customerId) ?? "",
+        agencyAddress: row.customer_office_address ?? "",
         completedAt: row.completed_at ?? "",
         keysReturned: row.keys_returned === true,
         createdAt,

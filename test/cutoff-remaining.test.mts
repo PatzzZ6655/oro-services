@@ -65,7 +65,7 @@ test("remaining Notion paths and the OpenClaw job list apply the cutoff", () => 
   const openClaw = readFileSync(new URL("../src/app/api/platform/cutoff-jobs/route.ts", import.meta.url), "utf8");
   assert.match(openClaw, /loadOpenClawJobs/);
   const loader = readFileSync(new URL("../src/lib/platform/cutover/openclaw-jobs.ts", import.meta.url), "utf8");
-  for (const field of ["vacantCollectKeys", "google_calendar_event_id", "address_url", "job_tenants", "scheduled_end", "keys_returned", "agencyAddress", "time_zone", "customerOfficeAddress"]) {
+  for (const field of ["vacantCollectKeys", "google_calendar_event_id", "address_url", "job_tenants", "scheduled_end", "keys_returned", "agencyAddress", "time_zone", "office_address"]) {
     assert.match(loader, new RegExp(field));
   }
   const contacts = readFileSync(new URL("../src/lib/sms-reply-jobs.ts", import.meta.url), "utf8");
@@ -84,4 +84,10 @@ test("remaining Notion paths and the OpenClaw job list apply the cutoff", () => 
   assert.match(visit, /Left At/);
   const leave = readFileSync(new URL("../src/lib/platform/leave/run.ts", import.meta.url), "utf8");
   assert.match(leave, /readOwnedLeave/);
+  const depart = readFileSync(new URL("../src/lib/platform/depart/run.ts", import.meta.url), "utf8");
+  assert.match(depart, /writeOwnedVisitCreate/);
+  const quotes = readFileSync(new URL("../src/lib/jobs-app/quote-doc.ts", import.meta.url), "utf8");
+  assert.match(quotes, /crypto\.randomUUID/);
+  const jobContacts = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
+  assert.match(jobContacts, /dataSourceId: parent\.data_source_id/);
 });

@@ -76,19 +76,17 @@ export async function findAgencyClients(
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);
     const rows = opened
-      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null }>(
-        `SELECT notion_id, name, company, email FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null; office_address: string | null }>(
+        `SELECT notion_id, name, company, email, office_address FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
         [business],
       ).catch(() => [])
       : [];
-    if (rows.length > 0) {
-      return matchAgencyClients(agency, hint, rows.map((row) => ({
-        id: row.notion_id.replace(/-/g, ""),
-        name: row.name ?? "",
-        company: row.company ?? "",
-        address: "",
-      })));
-    }
+    return matchAgencyClients(agency, hint, rows.map((row) => ({
+      id: row.notion_id.replace(/-/g, ""),
+      name: row.name ?? "",
+      company: row.company ?? "",
+      address: row.office_address ?? "",
+    })));
   }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return empty;
@@ -120,6 +118,23 @@ export async function findAgencyClients(
 /** Customer titles keyed by lowercase email. A failed read returns an empty map. */
 export async function loadCustomerEmailTitles(business: string, fetchImpl?: FetchLike): Promise<Record<string, string>> {
   if (!isBusiness(business)) return {};
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (neonPrimaryOn()) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    const rows = opened
+      ? await opened.query<{ email: string | null; name: string | null }>(
+        `SELECT email, name FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+        [business],
+      ).catch(() => [])
+      : [];
+    const titles: Record<string, string> = {};
+    for (const row of rows) {
+      const email = (row.email ?? "").trim().toLowerCase();
+      if (email && row.name && !titles[email]) titles[email] = row.name;
+    }
+    return titles;
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return {};
   const call = fetchImpl ?? globalThis.fetch;

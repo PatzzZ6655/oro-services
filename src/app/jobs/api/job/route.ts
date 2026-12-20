@@ -291,15 +291,7 @@ async function archiveContact(pageId: string, jobId = ""): Promise<boolean> {
     if (!opened) return false;
     await opened.query(`DELETE FROM platform.job_tenants WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`, [pageId]);
     await opened.query(`DELETE FROM platform.job_contacts WHERE contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', '')`, [pageId]).catch(() => undefined);
-    await enqueueNotionBackup({ kind: "contact", notionId: pageId, payload: { properties: { Name: { title: [] } } }, query: opened.query });
-    const token = process.env.NOTION_TOKEN?.trim() ?? "";
-    if (token) {
-      await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
-        method: "PATCH",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
-        body: JSON.stringify({ archived: true }),
-      }).catch(() => null);
-    }
+    await enqueueNotionBackup({ kind: "contact", notionId: pageId, payload: { archive: true }, query: opened.query });
     return true;
   }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";

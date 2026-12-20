@@ -119,7 +119,10 @@ export async function listNoteJobs(fetchImpl?: FetchLike): Promise<{ status: num
   if (!listed.body.ok) return { status: listed.status, jobs: [], message: listed.body.message };
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   const names = new Map<string, string>();
-  if (token) {
+  const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  const needsNotionTenants = listed.body.jobs.some((job) => !(neonPrimaryOn() && (job.native === true || neonOwnsJob(job.createdAt || ""))));
+  if (token && needsNotionTenants) {
     const call = fetchImpl ?? globalThis.fetch;
     await Promise.all(
       (["emoro", "emporo"] as const).map(async (business) => {
@@ -147,8 +150,6 @@ export async function listNoteJobs(fetchImpl?: FetchLike): Promise<{ status: num
       }),
     );
   }
-  const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
-  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
   const jobs = listed.body.jobs
     .map((job) => {
       const owned = neonPrimaryOn() && (job.native === true || neonOwnsJob(job.createdAt || ""));

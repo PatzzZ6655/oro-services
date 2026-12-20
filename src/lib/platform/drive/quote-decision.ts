@@ -159,15 +159,44 @@ export async function runQuoteDecision(input: {
   driveToken: string | null;
   notionToken: string;
 }): Promise<QuoteDecisionResult> {
-  const quoteProps = await readNotionPage(input.pageId, input.notionToken, input.fetchImpl);
-  if (!quoteProps) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
-  const facts = quotePageFacts(quoteProps);
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  const owned = await neonOwnsJobId(input.jobId);
+  let facts: QuotePageFacts;
+  let job: { title: string; address: string; phones: string[] };
+  if (owned) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
+    const quotes = await opened.query<{ job_id: string | null; status: string | null }>(
+      `SELECT job_id, status FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [input.pageId],
+    ).catch(() => []);
+    const quote = quotes[0];
+    if (!quote) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
+    const docs = await opened.query<{ external_id: string | null }>(
+      `SELECT external_id FROM platform.documents WHERE parent_kind = 'quote' AND (parent_id = $1 OR replace(parent_id, '-', '') = replace($1, '-', '')) LIMIT 1`,
+      [input.pageId],
+    ).catch(() => []);
+    facts = {
+      pdfId: docs[0]?.external_id ?? "",
+      fileMoved: (quote.status ?? "") === quoteApprovedWebhook,
+      jobPageId: quote.job_id ?? "",
+    };
+    const ownedJob = await loadNeonJob(input.business, input.jobId);
+    if (!ownedJob) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
+    job = { title: ownedJob.title, address: ownedJob.address, phones: ownedJob.contacts.map((contact) => contact.phone).filter(Boolean) };
+  } else {
+    const quoteProps = await readNotionPage(input.pageId, input.notionToken, input.fetchImpl);
+    if (!quoteProps) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
+    facts = quotePageFacts(quoteProps);
+    const jobProps = await readNotionPage(facts.jobPageId, input.notionToken, input.fetchImpl);
+    if (!jobProps) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
+    job = jobPageFacts(input.business, jobProps);
+  }
   if (!sameNotionPage(facts.jobPageId, input.jobId)) {
     return { ok: false, changed: false, status: "", message: "That quote is not on this job. Nothing was changed.", http: 400 };
   }
-  const jobProps = await readNotionPage(facts.jobPageId, input.notionToken, input.fetchImpl);
-  if (!jobProps) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
-  const job = jobPageFacts(input.business, jobProps);
   if (!quoteDecisionTestJob(job) && !realSwitchOn(process.env, "quoteDecision")) {
     return { ok: false, changed: false, status: "", message: "Only a TEST job can approve or reject a quote here. Nothing was moved.", http: 403 };
   }
@@ -186,8 +215,7 @@ export async function runQuoteDecision(input: {
   const moved = await moveQuotePdf({ token: input.driveToken, fileId: file.id, parents: file.parents, to, fetchImpl: input.fetchImpl });
   if (!moved.ok) return { ok: false, changed: false, status: "", message: moved.message, http: 502 };
   const writes = quoteDecisionProperties(input.decision);
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
-  const quoteSaved = await neonOwnsJobId(input.jobId)
+  const quoteSaved = await owned
     ? await (async () => {
       const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
       const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
@@ -206,7 +234,20 @@ export async function runQuoteDecision(input: {
     return { ok: false, changed: true, status: "", message: `The PDF is in ${folder}. The quote page was not updated.`, http: 502 };
   }
   if (writes.job) {
-    const jobSaved = await patchNotion(facts.jobPageId, writes.job, input.notionToken, input.fetchImpl);
+    const jobSaved = owned
+      ? await (async () => {
+        const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+        const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+        const opened = await openBillingQuery().catch(() => null);
+        if (!opened) return false;
+        return writeOwnedJobPatch({
+          jobId: input.jobId,
+          properties: writes.job ?? {},
+          query: opened.query,
+          notionPatch: async () => false,
+        });
+      })()
+      : await patchNotion(facts.jobPageId, writes.job, input.notionToken, input.fetchImpl);
     if (!jobSaved) {
       return { ok: false, changed: true, status: writes.status, message: `The PDF is in ${folder}. The quote was updated. The job status was not.`, http: 502 };
     }

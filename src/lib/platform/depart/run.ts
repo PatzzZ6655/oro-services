@@ -389,44 +389,25 @@ export async function nativeDepartResult(business: Business, jobId: string, kind
     kind,
     query: opened.query,
     writeVisit: async (properties) => {
-      const response = await call("https://api.notion.com/v1/pages", {
-        method: "POST",
-        headers: headers(secret),
-        body: JSON.stringify({ parent: { type: "data_source_id", data_source_id: visits[business] }, properties }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!response.ok) return null;
-      const json = (await response.json().catch(() => null)) as { id?: unknown } | null;
-      const visitId = typeof json?.id === "string" ? notionId(json.id) : null;
-      if (visitId) {
-        const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
-        if (await neonOwnsJobId(jobId, opened.query)) {
-          const number = properties["Visit #"] && typeof properties["Visit #"] === "object" ? (properties["Visit #"] as { number?: unknown }).number : 0;
-          const departedAt = properties["Departed At"] && typeof properties["Departed At"] === "object"
-            ? String((properties["Departed At"] as { date?: { start?: unknown } }).date?.start ?? "")
-            : "";
-          await opened.query(
-            `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id)
-             VALUES ($1, $2, $3, $4, '', '', '')
-             ON CONFLICT (id) DO NOTHING`,
-            [visitId, jobId, typeof number === "number" ? number : 0, departedAt.slice(0, 10)],
-          ).catch(() => undefined);
-          await opened.query(
-            `UPDATE platform.departures SET notion_visit_id = $2 WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
-            [jobId, visitId],
-          ).catch(() => undefined);
-          const { writeOwnedVisitPatch } = await import("@/lib/platform/cutover/owned-visit");
-          await writeOwnedVisitPatch({
-            jobId,
-            visitId,
-            properties,
-            query: opened.query,
-            notionPatch: async () => true,
+      const { writeOwnedVisitCreate } = await import("@/lib/platform/cutover/owned-visit");
+      return writeOwnedVisitCreate({
+        business,
+        jobId,
+        properties,
+        query: opened.query,
+        notionCreate: async () => {
+          const response = await call("https://api.notion.com/v1/pages", {
+            method: "POST",
+            headers: headers(secret),
+            body: JSON.stringify({ parent: { type: "data_source_id", data_source_id: visits[business] }, properties }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
           });
-        }
-      }
-      return visitId;
+          if (!response.ok) return null;
+          const json = (await response.json().catch(() => null)) as { id?: unknown } | null;
+          return typeof json?.id === "string" ? notionId(json.id) : null;
+        },
+      });
     },
     patchJob: async (properties) => {
       const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
@@ -507,7 +488,32 @@ export async function ensureVisitPhotoFolder(input: {
   const job = notionId(input.jobId);
   let visitId = input.visitId?.trim() ?? "";
   let folderUrl = input.existingFolderUrl?.trim() ?? "";
-  if (secret && job && !visitId) {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  const owned = await neonOwnsJobId(input.jobId);
+  if (owned && !visitId) {
+    const opened = await openBillingQuery().catch(() => null);
+    if (opened) {
+      const { readOwnedOpenVisit, writeOwnedVisitCreate } = await import("@/lib/platform/cutover/owned-visit");
+      const openVisit = await readOwnedOpenVisit(input.jobId, opened.query);
+      if (openVisit) {
+        visitId = openVisit.id;
+        if (!folderUrl) folderUrl = openVisit.photos;
+      } else {
+        visitId = await writeOwnedVisitCreate({
+          business: input.business,
+          jobId: input.jobId,
+          properties: {
+            Visit: { title: [{ type: "text", text: { content: `${input.title} – Visit 1`.slice(0, 200) } }] },
+            Job: { relation: [{ id: job }] },
+            "Visit #": { number: 1 },
+          },
+          query: opened.query,
+          notionCreate: async () => null,
+        }) ?? "";
+      }
+    }
+  }
+  if (!owned && secret && job && !visitId) {
     const rows = await notionQuery(visits[input.business], {
       page_size: 1,
       sorts: [{ property: "Visit #", direction: "descending" }],
@@ -520,7 +526,7 @@ export async function ensureVisitPhotoFolder(input: {
       if (!folderUrl && typeof url === "string") folderUrl = url;
     }
   }
-  if (secret && job && !visitId) {
+  if (!owned && secret && job && !visitId) {
     const response = await call("https://api.notion.com/v1/pages", {
       method: "POST",
       headers: headers(secret),

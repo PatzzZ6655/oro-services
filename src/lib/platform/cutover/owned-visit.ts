@@ -42,6 +42,7 @@ export async function writeOwnedVisitPatch(input: {
   properties: Record<string, unknown>;
   query: Query;
   notionPatch: () => Promise<boolean>;
+  queueBackup?: boolean;
 }): Promise<boolean> {
   if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionPatch();
   const departed = notionDate(input.properties["Departed At"]);
@@ -87,13 +88,82 @@ export async function writeOwnedVisitPatch(input: {
       [input.visitId, input.jobId, outcome, leftAt || "1970-01-01T00:00:00.000Z", resultText, photos],
     ).catch(() => undefined);
   }
+  if (input.queueBackup !== false) {
+    await enqueueNotionBackup({
+      kind: "visit",
+      notionId: input.visitId,
+      payload: { properties: input.properties },
+      query: input.query,
+    });
+  }
+  return true;
+}
+
+const visitSources: Record<string, string> = {
+  emoro: "41e91037-f9ca-8149-a2af-000bdea154a6",
+  emporo: "41e91037-f9ca-8122-bd4c-000bef5afe1a",
+};
+
+/** Create a visit row for a post-cutoff job and queue the Notion backup. */
+export async function writeOwnedVisitCreate(input: {
+  business: string;
+  jobId: string;
+  properties: Record<string, unknown>;
+  query: Query;
+  notionCreate: () => Promise<string | null>;
+}): Promise<string | null> {
+  if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionCreate();
+  const visitId = crypto.randomUUID();
+  const number = input.properties["Visit #"] && typeof input.properties["Visit #"] === "object"
+    ? (input.properties["Visit #"] as { number?: unknown }).number
+    : 0;
+  const departed = notionDate(input.properties["Departed At"]);
+  await input.query(
+    `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id)
+     VALUES ($1, $2, $3, $4, '', '', '')`,
+    [visitId, input.jobId, typeof number === "number" ? number : 0, departed.slice(0, 10)],
+  ).catch(() => undefined);
+  if (departed) {
+    await input.query(
+      `UPDATE platform.departures SET notion_visit_id = $2, departed_at = $3 WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
+      [input.jobId, visitId, departed],
+    ).catch(() => undefined);
+  }
+  await writeOwnedVisitPatch({
+    jobId: input.jobId,
+    visitId,
+    properties: input.properties,
+    query: input.query,
+    notionPatch: async () => true,
+    queueBackup: false,
+  });
   await enqueueNotionBackup({
     kind: "visit",
-    notionId: input.visitId,
-    payload: { properties: input.properties },
+    business: input.business,
+    notionId: visitId,
+    payload: {
+      create: {
+        dataSourceId: visitSources[input.business] ?? "",
+        localId: visitId,
+        properties: input.properties,
+      },
+    },
     query: input.query,
   });
-  return true;
+  return visitId;
+}
+
+/** Latest open visit for a post-cutoff job, from the own database. */
+export async function readOwnedOpenVisit(jobId: string, query: Query): Promise<{ id: string; photos: string } | null> {
+  const visits = await query<{ id: string }>(
+    `SELECT id FROM platform.job_visits WHERE replace(job_id, '-', '') = replace($1, '-', '') ORDER BY position DESC LIMIT 1`,
+    [jobId],
+  ).catch(() => []);
+  const visit = visits[0];
+  if (!visit) return null;
+  const leave = await readOwnedLeave(jobId, query);
+  if (leave && leave.visitId.replace(/-/g, "") === visit.id.replace(/-/g, "") && leave.leftAt) return null;
+  return { id: visit.id, photos: leave?.photos ?? "" };
 }
 
 /** Read the latest leave row for a post-cutoff job. */

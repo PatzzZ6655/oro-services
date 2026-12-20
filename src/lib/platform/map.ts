@@ -35,6 +35,7 @@ export type MappedContact = {
   createdAt: string;
   jobIds: string[];
   placeholder: "vacant" | "unknown" | null;
+  officeAddress?: string;
 };
 
 export type MappedProperty = { notionId: string; business: Business; address: string; createdAt: string };
@@ -172,6 +173,7 @@ export function mapCustomer(business: Business, page: NotionPage): MappedContact
     createdAt: createdAt(page),
     jobIds: [],
     placeholder: null,
+    officeAddress: plain(properties.Address),
   };
 }
 

@@ -109,6 +109,17 @@ export function voucherIsoDay(date: Date): string {
 
 /** True when this job already has a voucher row. A failed read counts as existing so a second row is not created. */
 export async function jobHasVoucher(business: Business, jobId: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const opened = await openVoucherQuery();
+    if ("refused" in opened) return true;
+    const rows = await opened.query<{ code: string }>(
+      `SELECT code FROM platform.vouchers WHERE replace(job_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [jobId],
+    ).catch(() => null);
+    if (!rows) return true;
+    return rows.length > 0;
+  }
   const headers = notionHeaders();
   if (!headers) return true;
   const filter = business === "emoro"
@@ -180,16 +191,44 @@ export async function recordIssuedVoucher(input: {
     if (saved) await noteJob(input.jobId, voucherNoteText({ code, amount: 60, expiresAt: expires, status: "issued" }), input.fetchImpl);
   }
   if (realLeave) {
-    await createNotionVoucher({
-      code,
-      business: input.business,
-      jobId: input.jobId,
-      address: input.address,
-      names: input.names ?? "",
-      phones: input.phones.filter((phone) => phone.trim()).join(", "),
-      now,
-      fetchImpl: input.fetchImpl,
-    });
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+    if (await neonOwnsJobId(input.jobId)) {
+      const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+      const body = notionVoucherBody({
+        code,
+        business: input.business,
+        jobId: input.jobId,
+        address: input.address,
+        names: input.names ?? "",
+        phones: input.phones.filter((phone) => phone.trim()).join(", "),
+        issued: voucherIsoDay(now),
+        expiry: voucherIsoDay(expires),
+      });
+      await enqueueNotionBackup({
+        kind: "job",
+        business: input.business,
+        notionId: code,
+        payload: {
+          create: {
+            databaseId: voucherDatabaseId,
+            localId: code,
+            properties: body.properties ?? {},
+          },
+        },
+        query: "refused" in opened ? null : opened.query,
+      });
+    } else {
+      await createNotionVoucher({
+        code,
+        business: input.business,
+        jobId: input.jobId,
+        address: input.address,
+        names: input.names ?? "",
+        phones: input.phones.filter((phone) => phone.trim()).join(", "),
+        now,
+        fetchImpl: input.fetchImpl,
+      });
+    }
   }
   return { saved };
 }

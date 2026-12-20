@@ -102,19 +102,35 @@ export async function writeNotionInvoiceSent(input: {
     let pageId = "page" in found ? found.page.pageId : "";
     let created = false;
     if (!pageId) {
-      pageId = await ensureNotionInvoiceDraft({
-        business: input.business,
-        jobId: input.jobId,
-        type: input.type,
-        number: input.number,
-        docId: input.files?.docId ?? "",
-        amountEx: "",
-        pageId: "",
-        token: input.token,
-        fetchImpl: input.fetchImpl,
-      });
+      pageId = crypto.randomUUID();
       created = true;
-      if (!pageId) return failed("The invoice page could not be created. Nothing else was written.");
+      const links = await opened.query<{ customer_id: string | null; property_id: string | null }>(
+        `SELECT customer_id, property_id FROM platform.jobs WHERE replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+        [input.jobId],
+      ).catch(() => []);
+      await enqueueNotionBackup({
+        kind: "invoice",
+        business: input.business,
+        notionId: pageId,
+        payload: {
+          create: {
+            dataSourceId: invoiceSources[input.business],
+            localId: pageId,
+            properties: notionDraftProperties({
+              number: input.number,
+              jobId: input.jobId,
+              type: input.type,
+              docId: input.files?.docId ?? "",
+              amountEx: "",
+              customerId: links[0]?.customer_id ?? "",
+              propertyId: links[0]?.property_id ?? "",
+            }),
+          },
+          number: input.number,
+        },
+        subject: { number: input.number },
+        query: opened.query,
+      });
     }
     const status = input.markSent === false ? "Draft" : "Sent";
     await opened.query(

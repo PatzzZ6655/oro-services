@@ -406,9 +406,8 @@ export async function createJobContact(
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return { ok: false, message: "The contact could not be saved." };
-    const created = await notion("pages", { method: "POST", body: JSON.stringify(contactCreateBody(business, jobId, { ...input, phone: phone ?? "" })) }, fetchImpl);
-    const createdBody = created?.ok ? (await created.json().catch(() => null)) as { id?: unknown } | null : null;
-    const pageId = cleanJobId(typeof createdBody?.id === "string" ? createdBody.id : "") || crypto.randomUUID();
+    const pageId = crypto.randomUUID();
+    const createdBody = contactCreateBody(business, jobId, { ...input, phone: phone ?? "" });
     if (input.role === "tenant") {
       await opened.query(
         `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email) VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -424,11 +423,18 @@ export async function createJobContact(
       `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
       [jobId, pageId, input.role],
     ).catch(() => undefined);
+    const parent = createdBody.parent && typeof createdBody.parent === "object" ? createdBody.parent as { data_source_id?: string } : {};
     await enqueueNotionBackup({
       kind: "contact",
       business,
       notionId: pageId,
-      payload: { properties: contactCreateBody(business, jobId, { ...input, phone: phone ?? "" }).properties ?? {} },
+      payload: {
+        create: {
+          dataSourceId: parent.data_source_id ?? "",
+          localId: pageId,
+          properties: createdBody.properties ?? {},
+        },
+      },
       query: opened.query,
     });
     return { ok: true, pageId, sync: "skipped" };
