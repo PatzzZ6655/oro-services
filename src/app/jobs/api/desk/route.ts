@@ -101,6 +101,8 @@ export async function POST(request: Request) {
     departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
     photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
     completionEmailed: job.completionEmailed === true,
+    native: job.native === true,
+    notionPageId: job.notionPageId ?? "",
     };
   });
   const createdByJob = neonPrimaryOn()

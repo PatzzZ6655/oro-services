@@ -85,18 +85,48 @@ async function resolveRelationIds(query: Query, properties: Record<string, unkno
   return next;
 }
 
-async function mappedNotionId(query: Query, localId: string): Promise<string> {
+function localIdForms(value: string): [string, string, string] {
+  const trimmed = value.trim();
+  const compact = trimmed.replace(/-/g, "").toLowerCase();
+  const hyphenated = /^[0-9a-f]{32}$/.test(compact)
+    ? `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`
+    : compact;
+  return [trimmed, compact || trimmed, hyphenated || trimmed];
+}
+
+export async function mappedNotionId(query: Query, localId: string): Promise<string> {
   if (!localId.trim()) return "";
+  const forms = localIdForms(localId);
   const note = await query<{ before_text: string }>(
-    `SELECT before_text FROM platform.job_edits WHERE id = $1 AND action = 'job-note'`,
-    [localId],
+    `SELECT before_text FROM platform.job_edits
+     WHERE action = 'job-note' AND (id = $1 OR id = $2 OR id = $3)`,
+    forms,
   ).catch(() => []);
   if (note[0]?.before_text?.trim()) return note[0].before_text.trim();
   const mapped = await query<{ before_text: string }>(
-    `SELECT before_text FROM platform.job_edits WHERE action = 'notion-page-id' AND job_id = $1 ORDER BY at DESC LIMIT 1`,
-    [localId],
+    `SELECT before_text FROM platform.job_edits
+     WHERE action = 'notion-page-id'
+       AND (job_id = $1 OR job_id = $2 OR job_id = $3 OR id = $4 OR id = $5 OR id = $6)
+     ORDER BY at DESC LIMIT 1`,
+    [...forms, `notion-page-id:${forms[0]}`, `notion-page-id:${forms[1]}`, `notion-page-id:${forms[2]}`],
   ).catch(() => []);
   return mapped[0]?.before_text?.trim() ?? "";
+}
+
+/** Notion page ids for own-database jobs, keyed by the local id without hyphens. */
+export async function loadNotionPageMap(query: Query, localIds: readonly string[]): Promise<Map<string, string>> {
+  const pages = new Map<string, string>();
+  const wanted = new Set(localIds.map((id) => id.replace(/-/g, "").toLowerCase()).filter(Boolean));
+  if (wanted.size === 0) return pages;
+  const rows = await query<{ job_id: string; before_text: string }>(
+    `SELECT job_id, before_text FROM platform.job_edits WHERE action = 'notion-page-id'`,
+  ).catch(() => []);
+  for (const row of rows) {
+    const key = (row.job_id ?? "").replace(/-/g, "").toLowerCase();
+    const page = (row.before_text ?? "").trim();
+    if (key && page && wanted.has(key)) pages.set(key, page);
+  }
+  return pages;
 }
 
 async function rememberNotionId(query: Query, localId: string, notionId: string): Promise<void> {

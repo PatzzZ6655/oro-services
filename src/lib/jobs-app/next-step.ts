@@ -331,6 +331,8 @@ export type TodoJob = JobStepFacts & {
   tenant: string;
   tenantPhone?: string;
   title?: string;
+  native?: boolean;
+  notionPageId?: string;
 };
 
 export type TodoRow = {
@@ -475,11 +477,25 @@ export function notionJobHref(jobId: string): string {
   return id ? `https://www.notion.so/${id}` : "";
 }
 
+/** Own-database jobs open the backed-up Notion page, or the platform job page when Notion has no page yet. */
+export function jobNotionHref(input: { jobId: string; business: string; native?: boolean; notionPageId?: string }): string {
+  const mapped = (input.notionPageId ?? "").trim();
+  if (mapped) return notionJobHref(mapped);
+  if (input.native) {
+    const jobId = encodeURIComponent(input.jobId);
+    const business = encodeURIComponent(input.business);
+    return jobId ? `/jobs/job/${jobId}?business=${business}` : "";
+  }
+  return notionJobHref(input.jobId);
+}
+
 export function jobStepLinks(input: {
   jobId: string;
   business: string;
   smsHref?: string;
   bookingAllowed?: boolean;
+  native?: boolean;
+  notionPageId?: string;
 }): JobStepLinks {
   const jobId = encodeURIComponent(input.jobId);
   const business = encodeURIComponent(input.business);
@@ -487,7 +503,7 @@ export function jobStepLinks(input: {
     intro: `/jobs/job/${jobId}/intro?business=${business}`,
     sms: input.smsHref ?? "",
     book: input.bookingAllowed === false ? "" : `/jobs/schedule?job=${jobId}&business=${business}`,
-    notion: notionJobHref(input.jobId),
+    notion: jobNotionHref(input),
     depart: `/jobs/depart?job=${jobId}&business=${business}`,
     leave: `/jobs/leave?job=${jobId}`,
     quote: `/jobs/job/${jobId}/quote?business=${business}`,

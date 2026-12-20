@@ -54,7 +54,7 @@ function deskFacts(row: DeskRow) {
 }
 
 function deskRowSteps(row: DeskRow): DeskStepItem[] {
-  return deskStepItems(deskFacts(row), jobStepLinks({ jobId: row.jobId, business: row.business }));
+  return deskStepItems(deskFacts(row), jobStepLinks({ jobId: row.jobId, business: row.business, native: row.native === true, notionPageId: row.notionPageId }));
 }
 
 export function DeskBoard({

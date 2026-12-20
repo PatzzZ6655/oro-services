@@ -25,6 +25,8 @@ type LoadedJob = ScheduleJob & {
   smsHref?: string;
   readOnly: boolean;
   createdAt?: string;
+  native?: boolean;
+  notionPageId?: string;
   introEmailStatus?: string;
   introEmailAt?: string;
   emailThreadId?: string;
@@ -153,6 +155,8 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             business: picked.business,
             smsHref: picked.smsHref,
             bookingAllowed: !picked.readOnly,
+            native: picked.native === true,
+            notionPageId: picked.notionPageId,
           }))}
         />
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>

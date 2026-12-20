@@ -111,6 +111,8 @@ function toNoteJob(job: SmsOpenJob, tenant: string): NoteJob {
     departedAt: job.departedAt,
     completedAt: job.completedAt,
     completionEmailed: job.completionEmailed,
+    native: job.native === true,
+    notionPageId: job.notionPageId ?? "",
   };
 }
 

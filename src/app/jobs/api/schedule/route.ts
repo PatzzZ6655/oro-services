@@ -210,6 +210,8 @@ async function oneJob(jobId: string, businessRaw: string) {
       smsHref,
       readOnly: !bookingConfirmAllowed(phone).allowed,
       createdAt: loaded.job.createdAt ?? "",
+      native: loaded.job.native === true,
+      notionPageId: loaded.job.notionPageId ?? "",
       introEmailStatus: loaded.job.introEmailStatus ?? "",
       introEmailAt: loaded.job.introEmailAt ?? "",
       emailThreadId: loaded.job.emailThreadId ?? "",

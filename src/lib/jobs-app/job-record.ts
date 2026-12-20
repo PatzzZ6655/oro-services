@@ -79,6 +79,8 @@ export type JobRecord = {
   completedAt?: string;
   completionEmailed?: boolean;
   firstBookingAt?: string;
+  native?: boolean;
+  notionPageId?: string;
 };
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;

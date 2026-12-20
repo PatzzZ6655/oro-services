@@ -173,6 +173,8 @@ export type DeskJob = {
   departSkippedAt?: string;
   photoSkippedAt?: string;
   completionEmailed?: boolean;
+  native?: boolean;
+  notionPageId?: string;
 };
 
 export type DeskQuickChip = "today" | "week" | "to_invoice" | "overdue" | "key_pickup";

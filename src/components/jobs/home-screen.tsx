@@ -35,6 +35,8 @@ export function HomeScreen() {
     business: job.business,
     smsHref: job.hasTenantPhone === false ? "" : "group",
     bookingAllowed: job.bookingAllowed,
+    native: job.native === true,
+    notionPageId: job.notionPageId,
   }));
 
   useEffect(() => {
