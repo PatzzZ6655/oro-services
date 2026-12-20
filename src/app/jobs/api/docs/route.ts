@@ -12,7 +12,7 @@ import {
 } from "@/lib/jobs-app/doc-list";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
-import { fillMissingDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
+import { applyStoredDocumentAmounts, fillMissingDocumentAmounts } from "@/lib/jobs-app/doc-amount-read";
 
 export const maxDuration = 60;
 
@@ -207,7 +207,7 @@ export async function POST(request: Request) {
   } catch {
     body = {};
   }
-  const input = body && typeof body === "object" ? body as { kind?: unknown; business?: unknown } : {};
+  const input = body && typeof body === "object" ? body as { kind?: unknown; business?: unknown; fill?: unknown } : {};
   const kind: DocListKind = input.kind === "invoice" ? "invoice" : "quote";
   const business = input.business === "all" ? "all" : isBusiness(input.business) ? input.business : "emoro";
   const companies: Business[] = business === "all" ? ["emoro", "emporo"] : [business];
@@ -215,6 +215,7 @@ export async function POST(request: Request) {
   const notion = neonPrimary ? await neonDocs(kind, business) : (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
   const billing = await billingDocs(kind, business);
   const merged = mergeDocListRows(notion, billing);
-  const rows = await fillMissingDocumentAmounts(merged);
+  const cached = await applyStoredDocumentAmounts(merged);
+  const rows = input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
   return jobsJson({ ok: true, kind, business, rows });
 }

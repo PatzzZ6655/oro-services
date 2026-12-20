@@ -23,6 +23,7 @@ import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskSortChoice, deskSortStorageKey, type DeskDoc, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
 function docHref(docId: string): string {
   return docId ? `https://docs.google.com/document/d/${docId}` : "";
@@ -94,7 +95,23 @@ export function DeskList() {
     setRows(null);
     setError("");
     postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business })
-      .then((result) => { if (!cancel) { setRows(result.rows); setCustomerTitles(result.customerTitles ?? {}); } })
+      .then((result) => {
+        if (cancel) return;
+        setRows(result.rows);
+        setCustomerTitles(result.customerTitles ?? {});
+        return Promise.all([
+          postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "quote", business, fill: true }),
+          postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business, fill: true }),
+        ]).then(([quotes, invoices]) => {
+          if (cancel) return;
+          const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
+          setRows((current) => (current ?? result.rows).map((row) => ({
+            ...row,
+            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote } : row.quote,
+            invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
+          })));
+        }).catch(() => undefined);
+      })
       .catch(() => { if (!cancel) { setRows([]); setCustomerTitles({}); setError("The list could not be loaded."); } });
     return () => { cancel = true; };
   }, [business]);

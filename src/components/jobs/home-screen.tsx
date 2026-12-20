@@ -27,6 +27,7 @@ export function HomeScreen() {
   const [query, setQuery] = useState("");
   const [jobs, setJobs] = useState<TodoJob[] | null>(null);
   const [money, setMoney] = useState<ReturnType<typeof invoiceMoneySummary> | null>(null);
+  const [moneyFailed, setMoneyFailed] = useState(false);
   const visit = ready && !gone ? loadVisit() : null;
   const matches = filterJobSearch((jobs ?? []).map((job) => ({ ...job, title: job.title ?? "" })), query);
   const waiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
@@ -42,8 +43,12 @@ export function HomeScreen() {
       .then((data) => { if (!cancel) setJobs(data.jobs.map(asTodo)); })
       .catch(() => { if (!cancel) setJobs([]); });
     postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all" })
-      .then((data) => { if (!cancel) setMoney(invoiceMoneySummary(data.rows)); })
-      .catch(() => { if (!cancel) setMoney(null); });
+      .then((data) => {
+        if (cancel) return;
+        setMoney(invoiceMoneySummary(data.rows));
+        return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all", fill: true }).then((filled) => { if (!cancel) setMoney(invoiceMoneySummary(filled.rows)); });
+      })
+      .catch(() => { if (!cancel) setMoneyFailed(true); });
     return () => { cancel = true; };
   }, []);
 
@@ -86,6 +91,7 @@ export function HomeScreen() {
           </div>
         </section>
       ) : null}
+      {money === null && !moneyFailed ? <p className="text-sm text-slate-600">Loading money owed</p> : null}
       {money ? (
         <section className="rounded-2xl border border-black px-4 py-3 text-sm">
           <p className="font-semibold">Money owed</p>

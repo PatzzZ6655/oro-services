@@ -1,7 +1,9 @@
+import { neon } from "@neondatabase/serverless";
 import { bytesToBase64Url } from "@/lib/auth/session";
-import { assertShadowBranch } from "@/lib/platform/automations/types";
+import { databaseConnectionString } from "@/lib/jobs/connection";
+import type { Query } from "@/lib/jobs/queries";
+import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { driveFullClient, driveTokenSecret } from "@/lib/platform/drive/consent";
-import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -60,11 +62,27 @@ function envRefresh(env: object = process.env): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Opens the test branch that stores the Drive grant. Production is refused. */
+async function openDriveGrantQuery(): Promise<{ query: Query } | null> {
+  const platform = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
+  const jobs = process.env.DATABASE_URL?.trim() ?? "";
+  const url = platform || jobs;
+  if (!url || url.includes(productionBranchId)) return null;
+  try {
+    const sql = neon(databaseConnectionString(url));
+    const query: Query = async (text, params = []) => (await sql.query(text, params)) as never[];
+    const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
+    if ((found[0]?.branch ?? "") !== testBranchId) return null;
+    return { query };
+  } catch {
+    return null;
+  }
+}
+
 /** Saves the refresh token encrypted on the platform test branch. The raw token is not returned. */
 export async function saveDriveGrant(email: string, refreshToken: string): Promise<void> {
-  const opened = await openBillingQuery();
+  const opened = await openDriveGrantQuery();
   if (!opened) throw new Error("The test database is not connected.");
-  assertShadowBranch(opened.branch);
   await opened.query(grantSql);
   const stored = await encryptDriveToken(refreshToken);
   await opened.query(
@@ -75,10 +93,9 @@ export async function saveDriveGrant(email: string, refreshToken: string): Promi
 }
 
 async function storedRefresh(): Promise<string> {
-  const opened = await openBillingQuery();
+  const opened = await openDriveGrantQuery();
   if (!opened) return "";
   try {
-    assertShadowBranch(opened.branch);
     const rows = await opened.query<{ refresh_token: string }>(`SELECT refresh_token FROM platform.drive_grant WHERE id = $1`, [grantId]);
     const stored = rows[0]?.refresh_token ?? "";
     return stored ? await decryptDriveToken(stored) : "";

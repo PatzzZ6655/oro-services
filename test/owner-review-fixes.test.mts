@@ -47,6 +47,18 @@ test("office pages share navigation and keep secondary actions available", () =>
   assert.match(home, /More actions/);
   assert.match(home, />Call</);
   assert.match(home, /Money owed/);
+  assert.match(home, /fill: true/);
+  const docsRoute = readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8");
+  const reader = readFileSync(new URL("../src/lib/jobs-app/doc-amount-read.ts", import.meta.url), "utf8");
+  assert.match(docsRoute, /applyStoredDocumentAmounts/);
+  assert.match(docsRoute, /input.fill === true/);
+  assert.match(reader, /driveFullAccessToken/);
+  assert.equal(reader.includes("GOOGLE_DRIVE_READONLY_REFRESH_TOKEN"), false);
+  assert.equal(reader.includes("driveAuthUrl"), false);
+  const grant = readFileSync(new URL("../src/lib/platform/drive/token.ts", import.meta.url), "utf8");
+  assert.match(grant, /DATABASE_URL/);
+  assert.match(grant, /testBranchId/);
+  assert.match(grant, /productionBranchId/);
   assert.match(calendar, /current="calendar"/);
   assert.match(calendar, /Hours −/);
   assert.match(contacts, /DeskNav current="contacts"/);
