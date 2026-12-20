@@ -43,7 +43,8 @@ import { runVariation, variationEnabled, type VariationAction } from "@/lib/plat
 import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/token";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
-import { copyFlourishQuote, flourishDocProperties, flourishOpen, flourishReplacements, writeFlourishTokens } from "@/lib/platform/drive/flourish-quote";
+import { copyFlourishQuote, flourishOpen, flourishReplacements, writeFlourishTokens } from "@/lib/platform/drive/flourish-quote";
+import { claimFlourishQuoteNumber, flourishNotionCreate, listFlourishQuotes, saveFlourishQuote } from "@/lib/platform/drive/flourish-store";
 import { aftercareRunOpen, realVariationFileEnabled, variationFileOpen } from "@/lib/platform/drive/aftercare-actions";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
@@ -486,11 +487,26 @@ export async function POST(request: Request) {
       const opened = await openBillingQuery();
       const simple = opened ? await listSimpleQuotes(opened.query, jobId).catch(() => []) : [];
       const links = opened ? await listQuoteShadowLinks(opened.query, jobId).catch(() => []) : [];
+      const flourishQuotes = opened ? await listFlourishQuotes(opened.query, jobId) : [];
       const linkFor = (quoteId: string) => links.find((link) => link.number === quoteId.trim());
       return jobsJson({
         ok: true,
         mode: "quoteList",
         quotes: [
+          ...flourishQuotes.map((quote) => ({
+            pageId: quote.id,
+            quoteId: quote.quoteNumber,
+            docId: quote.docId,
+            docUrl: quote.docUrl,
+            pdfUrl: "",
+            status: quote.status || "Quote Created",
+            source: "flourish",
+            description: "",
+            amountEx: "",
+            amountInc: "",
+            emailText: "",
+            notionUrl: "",
+          })),
           ...simple.map((quote) => ({
             pageId: quote.id,
             quoteId: quote.number,
@@ -1002,41 +1018,21 @@ export async function POST(request: Request) {
     if (!flourishOpen({ testJob: flourishTest, business })) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Flourish quotes are off for this job. Nothing was copied." }, 403);
     if (input.confirm !== true) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Confirm the Flourish quote. Nothing was copied." }, 400);
     const opened = await openBillingQuery();
-    let quoteId: string | null = null;
-    if (flourishTest) {
-      quoteId = opened ? await allocateShadowNumber(opened.query, "quote") : null;
-      if (!quoteId || !quoteId.startsWith("TEST_Q_S")) return jobsJson({ ok: false, mode: "quoteFlourish", message: "A TEST quote number was not available. Nothing was copied." }, 503);
-    } else {
+    if (!opened) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The quote number could not be reserved. Nothing was copied." }, 503);
+    if (!flourishTest) {
       let branchOk = false;
-      if (opened) {
-        try {
-          assertShadowBranch(opened.branch);
-          branchOk = !opened.branch.includes(productionBranchId);
-        } catch {
-          branchOk = false;
-        }
-      }
-      if (!opened || !branchOk) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The quote number could not be reserved. Nothing was copied." }, 503);
-      const driveTokenForNumber = await driveFullAccessToken(fetch).catch(() => null);
-      let notionIds: string[];
-      let driveNames: string[];
       try {
-        [notionIds, driveNames] = await Promise.all([
-          listQuoteIds(business, fetch),
-          existingQuoteDriveNames({ business, driveToken: driveTokenForNumber, fetchImpl: fetch }),
-        ]);
+        assertShadowBranch(opened.branch);
+        branchOk = !opened.branch.includes(productionBranchId);
       } catch {
-        return jobsJson({ ok: false, mode: "quoteFlourish", message: quoteScanFailure }, 503);
+        branchOk = false;
       }
-      quoteId = await claimRealQuoteNumber({
-        query: opened.query,
-        business,
-        jobId,
-        externalHighest: highestQuoteSequence(business, [...notionIds, ...driveNames]),
-      });
-      if (!quoteId || !quoteId.startsWith("EMB_Q_")) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The quote number could not be reserved. Nothing was copied." }, 503);
+      if (!branchOk) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The quote number could not be reserved. Nothing was copied." }, 503);
     }
-    if (quoteWordBlocked(quoteId)) return jobsJson({ ok: false, mode: "quoteFlourish", message: "That quote document is left unchanged." }, 403);
+    const quoteId = await claimFlourishQuoteNumber(opened.query, flourishTest);
+    if (!quoteId || (flourishTest ? !quoteId.startsWith("TEST_FQ_S") : !/^\d{5}$/.test(quoteId) || quoteId < "01134")) {
+      return jobsJson({ ok: false, mode: "quoteFlourish", message: flourishTest ? "A TEST quote number was not available. Nothing was copied." : "The quote number could not be reserved. Nothing was copied." }, 503);
+    }
     const token = await driveFullAccessToken(fetch).catch(() => null);
     if (!token) return jobsJson({ ok: false, mode: "quoteFlourish", message: "Drive is not connected. Nothing was copied." }, 503);
     try {
@@ -1062,44 +1058,25 @@ export async function POST(request: Request) {
         }),
         fetchImpl: fetch,
       });
-      const pageId = await createQuotePage({
+      const savedId = await saveFlourishQuote(opened.query, {
+        quoteNumber: quoteId,
+        jobId,
         business,
-        jobPageId: jobId,
-        quoteId,
-        pricing: "one",
+        testJob: flourishTest,
         issueDate,
-        customerId: job.customerId,
-        propertyId: job.propertyId,
-        quotedAmount: amount.trim() ? Number(amount.replace(/[$,]/g, "")) : null,
-      }, fetch);
-      const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
-      if (await neonOwnsJobId(jobId)) {
-        const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
-        const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
-        const opened = await openBillingQuery().catch(() => null);
-        if (!opened) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The Flourish copy was made. The quote page was not updated." }, 502);
-        await opened.query(
-          `UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
-          [pageId, "Quote Created"],
-        ).catch(() => undefined);
-        await enqueueNotionBackup({
-          kind: "quote",
-          business,
-          notionId: pageId,
-          payload: { properties: flourishDocProperties(copied.id), number: quoteId },
-          subject: { number: quoteId },
-          query: opened.query,
-        });
-      } else {
-        const notion = process.env.NOTION_TOKEN?.trim() ?? "";
-        const patched = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
-          method: "PATCH",
-          headers: { authorization: `Bearer ${notion}`, "content-type": "application/json", "notion-version": "2025-09-03" },
-          body: JSON.stringify({ properties: flourishDocProperties(copied.id) }),
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (!patched.ok) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The Flourish copy was made. The quote page was not updated." }, 502);
-      }
+        amountEx: amount,
+        docId: copied.id,
+      });
+      if (!savedId) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The Flourish copy was made. The Flourish quote was not stored." }, 502);
+      const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+      await enqueueNotionBackup({
+        kind: "flourish",
+        business: "flourish",
+        notionId: savedId,
+        payload: { create: flourishNotionCreate({ localId: savedId, quoteNumber: quoteId, docId: copied.id, issueDate }), number: quoteId },
+        subject: { number: quoteId, title, address },
+        query: opened.query,
+      });
       return jobsJson({ ok: true, mode: "quoteFlourish", quoteId, docId: copied.id, docUrl: `https://docs.google.com/document/d/${copied.id}`, message: "Flourish quote is ready. Nothing was sent." });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The Flourish quote was not copied.";

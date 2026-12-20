@@ -265,6 +265,7 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
   const [imported, setImported] = useState("");
   const [quoteImportBusy, setQuoteImportBusy] = useState(false);
   const [quoteImportNote, setQuoteImportNote] = useState("");
+  const [flourishNote, setFlourishNote] = useState("");
   const [previewFor, setPreviewFor] = useState("");
   const [paidLine, setPaidLine] = useState<{ id: string; text: string } | null>(null);
   const [invoiceLive, setInvoiceLive] = useState(false);
@@ -408,12 +409,12 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
       {listsLoaded && quotes.length === 0 && !row.quote ? <p className="text-sm text-slate-500">No quote on this job.</p> : null}
       {quotes.map((quote) => (
         <div key={quote.pageId} className="flex flex-col gap-2">
-          <p className="text-xs font-medium text-slate-500">{quote.quoteId || "Quote"}</p>
+          <p className="text-xs font-medium text-slate-500">{quote.source === "flourish" ? `Flourish · ${quote.quoteId || "Quote"}` : (quote.quoteId || "Quote")}</p>
           <p className="text-sm text-slate-900">{quote.status || "draft"}</p>
           {row.quote && row.quote.number === quote.quoteId && row.quote.amountInc ? <p className="text-sm text-slate-900">{deskMoney(row.quote.amountInc)} inc GST · {deskMoney((Number(row.quote.amountInc) / 1.1).toFixed(2))} ex GST</p> : row.quote?.amountNote ? <p className="text-sm text-slate-900">{row.quote.amountNote}</p> : null}
           {quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
           {quote.pdfUrl ? <a href={quote.pdfUrl} className="w-fit text-sm font-semibold text-slate-900 underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-          {quote.docId ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
+          {quote.source !== "flourish" && quote.docId ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
           {confirm === `qu:${quote.pageId}` ? (
             <div className="flex flex-col gap-1">
               <p>{deskConfirmAsk("Update")}</p>
@@ -627,7 +628,8 @@ function DeskDetail({ row, onNote, onError, onStatus, onRefresh }: { row: DeskRo
         <div className="flex flex-col gap-2">
           <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => setConfirm(confirm === "flourish" ? "" : "flourish")}>Flourish quote</button>
           <ActionHint id={row.test ? "flourishQuote" : "flourishQuoteReal"} />
-          {confirm === "flourish" ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { say(result.message); setConfirm(""); }).catch(() => onError("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
+          {confirm === "flourish" ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteFlourish", confirm: true, business: row.business, jobId: row.jobId, title: row.title, address: row.address }).then((result) => { setFlourishNote(result.message); setConfirm(""); reloadLists(); }).catch(() => setFlourishNote("The Flourish quote was not copied."))}>Confirm Flourish quote</button> : null}
+          {flourishNote ? <p className="text-sm text-slate-900">{flourishNote}</p> : null}
         </div>
       ) : null}
       <div className="flex flex-col gap-2">

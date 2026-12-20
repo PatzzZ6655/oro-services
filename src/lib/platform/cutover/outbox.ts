@@ -6,7 +6,7 @@ import { productionBranchId, testBranchId } from "@/lib/platform/automations/typ
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { backupSkipReason, type BackupSubject } from "@/lib/platform/cutover/skip";
 
-export type OutboxKind = "job" | "contact" | "quote" | "invoice" | "visit" | "warranty";
+export type OutboxKind = "job" | "contact" | "quote" | "invoice" | "visit" | "warranty" | "flourish";
 
 export type OutboxRow = {
   id: string;
@@ -97,7 +97,12 @@ async function backupCreatedAt(db: Query, kind: OutboxKind, notionId: string): P
             `SELECT j.notion_created_at FROM platform.job_visits v JOIN platform.jobs j ON j.notion_id = v.job_id WHERE v.id = $1 LIMIT 1`,
             [id],
           ).catch(() => [])
-          : [];
+          : kind === "flourish"
+            ? await db<{ notion_created_at: string | Date | null }>(
+              `SELECT j.notion_created_at FROM platform.flourish_quotes q JOIN platform.jobs j ON j.notion_id = q.job_id OR replace(j.notion_id, '-', '') = replace(q.job_id, '-', '') WHERE q.id::text = $1 LIMIT 1`,
+              [id],
+            ).catch(() => [])
+            : [];
   return stamp(linked[0]?.notion_created_at);
 }
 
