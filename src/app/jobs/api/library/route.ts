@@ -1,11 +1,39 @@
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { filterSnippets, isLibraryBusiness, isLibraryKind, snippetCategories } from "@/lib/jobs-app/notes-library";
-import { matchPriceIndex } from "@/lib/jobs-app/price-index";
+import { isPriceHistoryBusiness, isPriceHistorySourceKind, priceHistoryHint, searchPriceHistory } from "@/lib/jobs-app/price-history";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { archiveLibrarySnippet, listLibrarySnippets, listPriceIndex, saveLibrarySnippet } from "@/lib/platform/library/store";
 
 export const maxDuration = 30;
+
+function historySearch(input: Record<string, unknown>) {
+  return {
+    q: typeof input.q === "string" ? input.q : typeof input.query === "string" ? input.query : "",
+    trade: typeof input.trade === "string" ? input.trade : "",
+    workType: typeof input.workType === "string" ? input.workType : "",
+    business: input.business === "all" || isPriceHistoryBusiness(input.business) ? input.business : "all",
+    sourceKind: input.sourceKind === "all" || isPriceHistorySourceKind(input.sourceKind) ? input.sourceKind : "all",
+  } as const;
+}
+
+export async function GET(request: Request) {
+  await connection();
+  const denied = await requireJobsUser(request);
+  if (denied) return denied;
+  const url = new URL(request.url);
+  if (url.searchParams.get("mode") !== "price-history") {
+    return jobsJson({ ok: false, error: "bad_request", message: "That action is not available." }, 400);
+  }
+  const result = await searchPriceHistory(historySearch({
+    q: url.searchParams.get("q") ?? "",
+    trade: url.searchParams.get("trade") ?? "",
+    workType: url.searchParams.get("workType") ?? "",
+    business: url.searchParams.get("business") ?? "all",
+    sourceKind: url.searchParams.get("sourceKind") ?? "all",
+  }));
+  return jobsJson({ ok: true, ...result });
+}
 
 export async function POST(request: Request) {
   await connection();
@@ -41,8 +69,13 @@ export async function POST(request: Request) {
   if (mode === "price") {
     const text = typeof input.text === "string" ? input.text : "";
     const business = isBusiness(input.business) ? input.business : "";
-    const hint = matchPriceIndex(text, await listPriceIndex(), business);
+    const hint = await priceHistoryHint(text, business);
     return jobsJson({ ok: true, hint });
+  }
+
+  if (mode === "price-history") {
+    const result = await searchPriceHistory(historySearch(input));
+    return jobsJson({ ok: true, ...result });
   }
 
   if (mode === "save") {
