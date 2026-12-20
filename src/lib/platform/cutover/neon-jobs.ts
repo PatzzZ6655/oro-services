@@ -143,10 +143,10 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
 export async function listNeonDeskJobs(business: Business, query?: Query | null): Promise<SmsOpenJob[]> {
   const db = query === undefined ? await openCopy() : query;
   if (!db) return [];
-  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null }>(
+  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; native_source: string | null }>(
     `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at,
             j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.key_email_status, j.contact_party,
-            j.intro_email_status, j.notion_created_at, c.email AS pm_email,
+            j.intro_email_status, j.notion_created_at, j.native_source, c.email AS pm_email,
             t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email
      FROM platform.jobs j
      LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
@@ -176,6 +176,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null)
       keysReturned: row.keys_returned === true,
       description: row.description ?? "",
       createdAt: stamp(row.notion_created_at),
+      native: row.native_source === "native",
       introEmailStatus: row.intro_email_status ?? "",
       departedAt: row.departed_at ?? "",
       completedAt: row.completed_at ?? "",
@@ -205,6 +206,10 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
   const scheduled = notionText(properties["Scheduled Date"]);
   const departed = notionText(properties["Departed At"]);
   const completed = notionText(properties["Completed At"]);
+  const intro = notionText(properties["Intro Email status"]);
+  const thread = notionText(properties["Email Thread ID"]);
+  const message = notionText(properties["Email Msg ID"]);
+  const calendar = notionText(properties["Google Calendar Event ID"]);
   const rows = await db<{ notion_id: string }>(
     `UPDATE platform.jobs SET
        status_raw = CASE WHEN $2 <> '' THEN $2 ELSE status_raw END,
@@ -213,10 +218,14 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
        scheduled_at = CASE WHEN $4 <> '' THEN $4 ELSE scheduled_at END,
        departed_at = CASE WHEN $5 <> '' THEN $5 ELSE departed_at END,
        completed_at = CASE WHEN $6 <> '' THEN $6 ELSE completed_at END,
+       intro_email_status = CASE WHEN $8 <> '' THEN $8 ELSE intro_email_status END,
+       email_thread_id = CASE WHEN $9 <> '' THEN $9 ELSE email_thread_id END,
+       email_msg_id = CASE WHEN $10 <> '' THEN $10 ELSE email_msg_id END,
+       google_calendar_event_id = CASE WHEN $11 <> '' THEN $11 ELSE google_calendar_event_id END,
        edited_at = now()
      WHERE notion_id = $1 OR notion_id = $7
      RETURNING notion_id`,
-    [forms[0], status, description, scheduled, departed, completed, forms[1]],
+    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar],
   ).catch(() => []);
   return rows.length > 0;
 }

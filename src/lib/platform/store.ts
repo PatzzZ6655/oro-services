@@ -46,14 +46,26 @@ export async function upsertProperty(query: Query, row: MappedProperty): Promise
 }
 
 export async function upsertContact(query: Query, row: MappedContact): Promise<void> {
-  await query(
-    `INSERT INTO platform.contacts (notion_id, business, name, phone, email, role, notion_created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (notion_id) DO UPDATE SET
-       business = EXCLUDED.business, name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email,
-       role = EXCLUDED.role, notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
-    [row.notionId, row.business, row.name, empty(row.phone), empty(row.email), row.role, empty(row.createdAt)],
-  );
+  try {
+    await query(
+      `INSERT INTO platform.contacts (notion_id, business, name, phone, email, role, notion_created_at, office_address)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (notion_id) DO UPDATE SET
+         business = EXCLUDED.business, name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email,
+         role = EXCLUDED.role, notion_created_at = EXCLUDED.notion_created_at, copied_at = now(),
+         office_address = CASE WHEN EXCLUDED.office_address IS NOT NULL AND EXCLUDED.office_address <> '' THEN EXCLUDED.office_address ELSE platform.contacts.office_address END`,
+      [row.notionId, row.business, row.name, empty(row.phone), empty(row.email), row.role, empty(row.createdAt), empty(row.officeAddress ?? "")],
+    );
+  } catch {
+    await query(
+      `INSERT INTO platform.contacts (notion_id, business, name, phone, email, role, notion_created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (notion_id) DO UPDATE SET
+         business = EXCLUDED.business, name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email,
+         role = EXCLUDED.role, notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
+      [row.notionId, row.business, row.name, empty(row.phone), empty(row.email), row.role, empty(row.createdAt)],
+    );
+  }
 }
 
 export async function upsertJob(query: Query, row: MappedJob): Promise<void> {

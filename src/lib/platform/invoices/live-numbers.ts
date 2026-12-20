@@ -74,6 +74,15 @@ export async function invoiceNumberTexts(input: { business: InvoiceBusiness; dri
   const notion = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!notion) throw new Error(invoiceScanFailure);
   const names = await notionNames(notion, invoices[input.business], fetchImpl);
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (neonPrimaryOn()) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    const rows = opened
+      ? await opened.query<{ invoice_number: string | null }>(`SELECT invoice_number FROM platform.invoices WHERE business = $1`, [input.business]).catch(() => [])
+      : [];
+    for (const row of rows) if (row.invoice_number) names.push(row.invoice_number);
+  }
   if (!input.driveToken) return names.filter(Boolean);
   const listed = await Promise.all(folders(input.business).map((folder) => driveNames(input.driveToken as string, folder, fetchImpl)));
   return [...names, ...listed.flat()].filter(Boolean);

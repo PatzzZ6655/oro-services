@@ -49,6 +49,18 @@ export async function POST(request: Request) {
     const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
     const phones = listed?.body.ok ? listed.body.contacts.map((contact) => contact.phone) : [];
     if (!aftercareRunOpen(process.env, isDepartStyleTestJob({ title, address, phones }))) return jobsJson({ ok: true, warranties: [] });
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+    if (await neonOwnsJobId(jobId)) {
+      const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+      const opened = await openBillingQuery().catch(() => null);
+      const rows = opened
+        ? await opened.query<{ notion_id: string; warranty_number: string | null }>(
+          `SELECT notion_id, warranty_number FROM platform.warranties WHERE replace(coalesce(job_id, ''), '-', '') = replace($1, '-', '')`,
+          [jobId],
+        ).catch(() => [])
+        : [];
+      return jobsJson({ ok: true, warranties: rows.map((row) => ({ pageId: row.notion_id, warrantyId: row.warranty_number ?? "" })) });
+    }
     const token = process.env.NOTION_TOKEN?.trim() ?? "";
     if (!token) return jobsJson({ ok: true, warranties: [] });
     const response = await fetch("https://api.notion.com/v1/data_sources/6130c6ed-38d9-4331-9f73-cd2851495e04/query", {

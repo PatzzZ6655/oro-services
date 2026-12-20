@@ -572,6 +572,9 @@ export async function createJob(form: FormData, fetchImpl?: FetchLike): Promise<
       })),
       propertyCreated: flag(result.json.propertyCreated),
       customerCreated: flag(result.json.customerCreated),
+      ...(typeof result.json.customerLinkNote === "string" && result.json.customerLinkNote.trim()
+        ? { customerLinkNote: text(result.json.customerLinkNote, 200, secret) }
+        : {}),
       contact1Created: flag(result.json.contact1Created),
       voucherStatus: voucherStatus(result.json.voucherStatus),
       voucherCode: text(result.json.voucherCode, 40, secret),

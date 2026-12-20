@@ -1,13 +1,10 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { loadJob } from "@/lib/jobs-app/job-record";
 import { startingStatus } from "@/lib/jobs-app/new-job-setup";
 import type { JobsResult } from "@/lib/jobs-app/types";
 import type { NewJobResult } from "@/lib/jobs-app/types";
 import type { Business } from "@/lib/jobs-app/types";
-import { sqlStatements, type Query } from "@/lib/jobs/queries";
-import { jobContactState, notionId } from "@/lib/platform/fields";
+import type { Query } from "@/lib/jobs/queries";
+import { jobContactState } from "@/lib/platform/fields";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { platformSources } from "@/lib/platform/catalog";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
@@ -19,17 +16,15 @@ import {
   customerTitle,
   jobDescriptionText,
   makeJobTitle,
+  matchScannedCustomer,
   nativeNewJobAllowed,
-  phoneLookupValues,
   platformCopyFailure,
   readNativeNewJob,
-  shouldCreateCustomer,
+  shouldLookUpCustomer,
   tenantSelectName,
-  type NativeNewJobInput,
+  type CustomerRecord,
   type NativeTenant,
 } from "@/lib/platform/native-job/plan";
-
-const notionVersion = "2025-09-03";
 
 type FetchLike = typeof fetch;
 
@@ -48,71 +43,6 @@ const propertyRelation: Record<Business, string> = {
   emporo: "Properties (Plumbing)",
 };
 
-function token(): string {
-  return process.env.NOTION_TOKEN?.trim() ?? "";
-}
-
-function headers(secret: string): Record<string, string> {
-  return { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion };
-}
-
-function titleValue(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const title = (value as { title?: { plain_text?: string }[] }).title;
-  if (!Array.isArray(title)) return "";
-  return title.map((part) => part.plain_text ?? "").join("").replace(/\s+/g, " ").trim();
-}
-
-function emailValue(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const email = (value as { email?: unknown }).email;
-  return typeof email === "string" ? email.trim() : "";
-}
-
-function pageOf(payload: unknown): NotionPage | null {
-  if (!payload || typeof payload !== "object") return null;
-  const row = payload as { id?: unknown; url?: unknown; created_time?: unknown; properties?: Record<string, unknown> };
-  const id = notionId(row.id);
-  if (!id) return null;
-  const properties = row.properties ?? {};
-  return {
-    id,
-    url: typeof row.url === "string" ? row.url : "",
-    email: emailValue(properties.Email),
-    title: titleValue(properties.Address) || titleValue(properties.Customer) || titleValue(properties.Name) || titleValue(properties.Job),
-    createdAt: typeof row.created_time === "string" ? row.created_time : "",
-  };
-}
-
-function resultsOf(payload: unknown): NotionPage[] {
-  if (!payload || typeof payload !== "object") return [];
-  const results = (payload as { results?: unknown[] }).results;
-  if (!Array.isArray(results)) return [];
-  return results.flatMap((item) => {
-    const page = pageOf(item);
-    return page ? [page] : [];
-  });
-}
-
-async function notion(
-  path: string,
-  body: unknown,
-  method: "GET" | "POST" | "PATCH",
-  fetchImpl: FetchLike,
-  secret: string,
-): Promise<{ ok: true; json: unknown } | { ok: false; status: number }> {
-  const response = await fetchImpl(`https://api.notion.com/v1/${path}`, {
-    method,
-    headers: headers(secret),
-    body: method === "GET" ? undefined : JSON.stringify(body),
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-  const json = await response.json().catch(() => null);
-  if (!response.ok) return { ok: false, status: response.status };
-  return { ok: true, json };
-}
-
 function textProp(content: string): { title: { type: "text"; text: { content: string } }[] } {
   return { title: [{ type: "text", text: { content: content.slice(0, 200) || "Untitled" } }] };
 }
@@ -120,62 +50,6 @@ function textProp(content: string): { title: { type: "text"; text: { content: st
 function richProp(content: string): { rich_text: { type: "text"; text: { content: string } }[] } {
   const text = content.slice(0, 1900);
   return { rich_text: text ? [{ type: "text", text: { content: text } }] : [] };
-}
-
-async function querySource(sourceId: string, filter: unknown, fetchImpl: FetchLike, secret: string): Promise<NotionPage[] | null> {
-  const posted = await notion(`data_sources/${sourceId}/query`, { page_size: 10, filter }, "POST", fetchImpl, secret);
-  if (!posted.ok) return null;
-  return resultsOf(posted.json);
-}
-
-async function createPage(sourceId: string, properties: Record<string, unknown>, fetchImpl: FetchLike, secret: string): Promise<NotionPage | null> {
-  const posted = await notion("pages", { parent: { type: "data_source_id", data_source_id: sourceId }, properties }, "POST", fetchImpl, secret);
-  if (!posted.ok) return null;
-  return pageOf(posted.json);
-}
-
-async function findProperty(business: Business, address: string, fetchImpl: FetchLike, secret: string): Promise<NotionPage | null | "error"> {
-  const pages = await querySource(platformSources[business].properties, {
-    property: "Address",
-    title: { equals: address },
-  }, fetchImpl, secret);
-  if (!pages) return "error";
-  return pages.find((page) => page.title.toLowerCase() === address.toLowerCase()) ?? null;
-}
-
-async function findCustomer(business: Business, input: NativeNewJobInput, fetchImpl: FetchLike, secret: string): Promise<NotionPage | null | "error"> {
-  if (input.customerId) {
-    const loaded = await notion(`pages/${input.customerId}`, undefined, "GET", fetchImpl, secret);
-    if (!loaded.ok) return "error";
-    return pageOf(loaded.json);
-  }
-  const email = input.pmEmail.includes("@") ? input.pmEmail : "";
-  const filter = email
-    ? { property: "Email", email: { equals: email } }
-    : { property: "Customer", title: { equals: customerTitle(input.pmAgency, input.pmName) } };
-  const pages = await querySource(platformSources[business].customers, filter, fetchImpl, secret);
-  if (!pages) return "error";
-  return pages[0] ?? null;
-}
-
-function tenantFilter(tenant: NativeTenant): Record<string, unknown> | null {
-  const phones = phoneLookupValues(tenant.phone).map((phone) => ({ property: "Phone", phone_number: { equals: phone } }));
-  const email = tenant.email.includes("@") ? [{ property: "Email", email: { equals: tenant.email } }] : [];
-  const match = [...phones, ...email];
-  if (match.length === 0) return null;
-  return {
-    and: [
-      { or: match },
-      { or: [{ property: "Select", select: { equals: tenantSelectName() } }, { property: "Select", select: { is_empty: true } }] },
-    ],
-  };
-}
-
-async function ensureColumns(query: Query): Promise<void> {
-  const source = readFileSync(join(process.cwd(), "db/migrations/027_native_job.sql"), "utf8");
-  for (const statement of sqlStatements(source)) {
-    if (statement.trim()) await query(statement);
-  }
 }
 
 function fail(status: number, message: string): JobsResult<NewJobResult> {
@@ -193,8 +67,6 @@ export async function createNativeJob(
   const parsed = readNativeNewJob(form);
   if (!parsed.ok) return fail(400, parsed.message);
   const input = parsed.input;
-  const secret = token();
-  if (!secret) return fail(503, "The job record is not set up yet.");
   const open = deps.open ?? openBillingQuery;
   const opened = await open();
   if (!opened) return fail(503, "The platform database is not connected. Nothing was created.");
@@ -203,6 +75,7 @@ export async function createNativeJob(
   }
   const fetchImpl = deps.fetchImpl ?? fetch;
   const business = input.business;
+  const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
   if (input.setup.parentJobId && input.setup.inheritParent !== false) {
     const parent = await loadJob(business, input.setup.parentJobId, fetchImpl).catch(() => null);
     if (parent?.ok) {
@@ -217,59 +90,121 @@ export async function createNativeJob(
     }
   }
 
-  let propertyCreated = false;
-  const existingProperty = await findProperty(business, input.address, fetchImpl, secret);
-  if (existingProperty === "error") return fail(502, "The property could not be checked. Nothing was created.");
-  let property = existingProperty;
-  if (!property) {
-    property = await createPage(platformSources[business].properties, { Address: textProp(input.address) }, fetchImpl, secret);
-    propertyCreated = true;
-  }
-  if (!property) return fail(502, "The property could not be saved. Nothing else was created.");
-
   let customerCreated = false;
   let customer: NotionPage | null = null;
-  if (shouldCreateCustomer(input)) {
-    const existingCustomer = await findCustomer(business, input, fetchImpl, secret);
-    if (existingCustomer === "error") return fail(502, "The customer could not be checked. Nothing else was created.");
-    customer = existingCustomer;
-    if (!customer && !input.customerId) {
-      const title = customerTitle(input.pmAgency, input.pmName);
+  if (shouldLookUpCustomer(input)) {
+    const title = customerTitle(input.pmAgency, input.pmName);
+    const loaded = await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null; company: string | null }>(
+      `SELECT notion_id, name, phone, email, company FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      [business],
+    ).catch(() => null);
+    const rows = loaded ?? await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null }>(
+      `SELECT notion_id, name, phone, email FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+      [business],
+    ).catch(() => []);
+    const customers: CustomerRecord[] = rows.map((row) => ({
+      id: row.notion_id,
+      name: row.name ?? "",
+      phone: row.phone ?? "",
+      email: row.email ?? "",
+      company: "company" in row && typeof row.company === "string" ? row.company : "",
+    }));
+    const match = matchScannedCustomer(customers, input.addNewCustomer ? { ...input, customerId: "" } : input);
+    if (match.status === "missing-id") return fail(400, "Choose the customer before creating the job.");
+    if (match.status === "matched") {
+      customer = { id: match.customer.id, url: "", email: match.customer.email, title: match.customer.name || title, createdAt: "" };
+    } else if (input.addNewCustomer && (match.status === "none" || match.status === "ambiguous")) {
+      if (!input.pmName && !input.pmAgency && !input.pmPhone && !input.pmEmail.includes("@")) {
+        return fail(400, "Enter the customer details before creating the job.");
+      }
+      const customerId = crypto.randomUUID();
       const properties: Record<string, unknown> = { Customer: textProp(title) };
       if (input.pmAgency) properties.Company = richProp(input.pmAgency);
       if (input.pmEmail.includes("@")) properties.Email = { email: input.pmEmail };
       if (input.pmPhone) properties.Phone = { phone_number: input.pmPhone };
-      customer = await createPage(platformSources[business].customers, properties, fetchImpl, secret);
-      customerCreated = Boolean(customer);
+      customer = { id: customerId, url: "", email: input.pmEmail, title, createdAt: new Date().toISOString() };
+      customerCreated = true;
+      await enqueueNotionBackup({
+        kind: "contact",
+        business,
+        notionId: customerId,
+        payload: { create: { dataSourceId: platformSources[business].customers, localId: customerId, properties } },
+        subject: { title, address: input.address, phone: input.tenants[0]?.phone ?? "", createdAt: new Date().toISOString() },
+        query: opened.query,
+      });
+    } else {
+      return fail(400, match.status === "ambiguous"
+        ? "More than one existing customer matches. Choose the customer."
+        : "Choose the customer before creating the job.");
     }
-    if (!customer) return fail(502, "The customer could not be saved. The job was not created.");
+  }
+
+  let propertyCreated = false;
+  const existingProperty = await opened.query<{ notion_id: string; address: string | null }>(
+    `SELECT notion_id, address FROM platform.properties WHERE business = $1 AND lower(coalesce(address, '')) = lower($2) LIMIT 1`,
+    [business, input.address],
+  ).catch(() => []);
+  let property: NotionPage | null = existingProperty[0]
+    ? { id: existingProperty[0].notion_id, url: "", email: "", title: existingProperty[0].address ?? input.address, createdAt: "" }
+    : null;
+  if (!property) {
+    const propertyId = crypto.randomUUID();
+    property = { id: propertyId, url: "", email: "", title: input.address, createdAt: new Date().toISOString() };
+    propertyCreated = true;
+    await enqueueNotionBackup({
+      kind: "job",
+      business,
+      notionId: propertyId,
+      payload: { create: { dataSourceId: platformSources[business].properties, localId: propertyId, properties: { Address: textProp(input.address) } } },
+      subject: { title: input.address, address: input.address, phone: input.tenants[0]?.phone ?? "", createdAt: new Date().toISOString() },
+      query: opened.query,
+    });
   }
 
   const contacts: { page: NotionPage; tenant: NativeTenant; created: boolean }[] = [];
   let keptTypedName = false;
   for (const tenant of input.tenants) {
-    const filter = tenantFilter(tenant);
-    const found = filter ? await querySource(platformSources[business].contacts, filter, fetchImpl, secret) : [];
-    if (found === null) return fail(502, "The tenant could not be checked. The job was not created.");
-    let page: NotionPage | null = chooseTenantMatch(found, tenant.name);
-    if (!page && found.length > 0 && tenant.name.trim()) keptTypedName = true;
+    const found = await opened.query<{ notion_id: string; name: string | null; phone: string | null; email: string | null }>(
+      `SELECT notion_id, name, phone, email FROM platform.contacts
+       WHERE business = $1 AND role = 'tenant' AND (
+         ($2 <> '' AND phone = $2) OR ($3 <> '' AND lower(coalesce(email, '')) = lower($3))
+       )`,
+      [business, tenant.phone, tenant.email.includes("@") ? tenant.email : ""],
+    ).catch(() => []);
+    const pages = found.map((row) => ({ id: row.notion_id, url: "", email: row.email ?? "", title: row.name ?? "", createdAt: "" }));
+    let page: NotionPage | null = chooseTenantMatch(pages, tenant.name);
+    if (!page && pages.length > 0 && tenant.name.trim()) keptTypedName = true;
     let created = false;
     if (!page) {
+      const contactId = crypto.randomUUID();
       const properties: Record<string, unknown> = {
         Name: textProp(tenant.name || tenantSelectName()),
         Select: { select: { name: tenantSelectName() } },
       };
       if (tenant.phone) properties.Phone = { phone_number: tenant.phone };
       if (tenant.email.includes("@")) properties.Email = { email: tenant.email };
-      const made = await createPage(platformSources[business].contacts, properties, fetchImpl, secret);
-      page = made;
-      created = Boolean(made);
+      page = { id: contactId, url: "", email: tenant.email, title: tenant.name, createdAt: new Date().toISOString() };
+      created = true;
+      await enqueueNotionBackup({
+        kind: "contact",
+        business,
+        notionId: contactId,
+        payload: { create: { dataSourceId: platformSources[business].contacts, localId: contactId, properties } },
+        subject: { title: tenant.name, address: input.address, phone: tenant.phone, createdAt: new Date().toISOString() },
+        query: opened.query,
+      });
     } else if (tenant.email.includes("@") && !page.email) {
-      const patched = await notion(`pages/${page.id}`, { properties: { Email: { email: tenant.email } } }, "PATCH", fetchImpl, secret);
-      if (!patched.ok) return fail(502, "The tenant email could not be saved. The job was not created.");
+      await opened.query(`UPDATE platform.contacts SET email = $2 WHERE notion_id = $1`, [page.id, tenant.email]).catch(() => undefined);
+      await enqueueNotionBackup({
+        kind: "contact",
+        business,
+        notionId: page.id,
+        payload: { properties: { Email: { email: tenant.email } } },
+        subject: { title: tenant.name, address: input.address, phone: tenant.phone, createdAt: new Date().toISOString() },
+        query: opened.query,
+      });
       page = { ...page, email: tenant.email };
     }
-    if (!page) return fail(502, "The tenant could not be saved. The job was not created.");
     if (contacts.some((row) => row.page.id === page.id)) continue;
     contacts.push({ page, tenant, created });
   }
@@ -293,13 +228,21 @@ export async function createNativeJob(
   };
   if (description) properties["Job Description"] = richProp(description);
   if (customer) properties.Customer = { relation: [{ id: customer.id }] };
-  const job = await createPage(platformSources[business].jobs, properties, fetchImpl, secret);
-  if (!job) return fail(502, "The job could not be saved.");
+  const jobId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const job: NotionPage = { id: jobId, url: `https://www.notion.so/${jobId}`, email: "", title, createdAt };
+  await enqueueNotionBackup({
+    kind: "job",
+    business,
+    notionId: jobId,
+    payload: { create: { dataSourceId: platformSources[business].jobs, localId: jobId, properties }, title, address: input.address },
+    subject: { title, address: input.address, phone: input.tenants[0]?.phone ?? "", createdAt },
+    query: opened.query,
+  });
 
   try {
-    await ensureColumns(opened.query);
     await upsertProperty(opened.query, { notionId: property.id, business, address: input.address, createdAt: "" });
-    if (customer) {
+    if (customer && customerCreated) {
       await upsertContact(opened.query, {
         notionId: customer.id,
         business,
@@ -307,11 +250,11 @@ export async function createNativeJob(
         phone: input.pmPhone,
         email: input.pmEmail,
         role: "customer",
-        createdAt: "",
+        createdAt: customer.createdAt,
         jobIds: [],
         placeholder: null,
       });
-      await opened.query(`UPDATE platform.contacts SET company = $2 WHERE notion_id = $1`, [customer.id, input.pmAgency || null]);
+      if (input.pmAgency) await opened.query(`UPDATE platform.contacts SET company = $2 WHERE notion_id = $1`, [customer.id, input.pmAgency]);
     }
     for (const row of contacts) {
       await upsertContact(opened.query, {

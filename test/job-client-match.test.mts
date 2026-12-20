@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchAgencyClients, type AgencyClient } from "@/lib/jobs-app/client-match";
+import { readFileSync } from "node:fs";
+import { customerChoiceLabel, lookupScannedClients, matchAgencyClients, type AgencyClient } from "@/lib/jobs-app/client-match";
 import { isAgencyOfficeAddress, jobPropertyAddress } from "@/lib/jobs-app/property-address";
 import { JOBS_COOKIE, signJobsSession } from "@/lib/jobs-app/session";
 
@@ -35,6 +36,62 @@ test("Barry Plant matches existing clients and only preselects one confident bra
   const none = matchAgencyClients("Harcourts", "", barry);
   assert.equal(none.pick, null);
   assert.deepEqual(none.suggestions, []);
+});
+
+const janeClient: AgencyClient = {
+  id: "36491037f9ca80228ac5ca4ec03811cd",
+  name: "Barry Plant - Jane Gao",
+  company: "Barry Plant",
+  address: "",
+  email: "jane.gao@barryplant.example",
+  phone: "03 9876 5432",
+};
+
+test("the check screen looks up a customer from email, phone, name, or agency alone", () => {
+  const clients = [janeClient, { id: "other", name: "Other Agency - Sam", company: "Other Agency", address: "", email: "sam@example.com", phone: "0400111222" }];
+  for (const scan of [
+    { name: "", agency: "", email: "jane.gao@barryplant.example", phone: "", hint: "" },
+    { name: "", agency: "", email: "", phone: "0398765432", hint: "" },
+    { name: "Jane Gao", agency: "", email: "", phone: "", hint: "" },
+    { name: "", agency: "Barry Plant", email: "", phone: "", hint: "" },
+  ]) {
+    const found = lookupScannedClients(scan, clients);
+    assert.equal(found.status, "one");
+    assert.equal(found.pick?.id, janeClient.id);
+  }
+});
+
+test("several customer matches stay unselected and a missing match offers the existing customers", () => {
+  const optima: AgencyClient[] = [
+    { id: "faney", name: "Optima - Faney", company: "Optima", address: "", email: "rent.optimarea@email.propertyme.com", phone: "0400000001" },
+    { id: "krystle", name: "Optima - Krystle", company: "Optima", address: "", email: "rent.optimarea@email.propertyme.com", phone: "0400000002" },
+  ];
+  const several = lookupScannedClients({ name: "", agency: "Optima", email: "rent.optimarea@email.propertyme.com", phone: "", hint: "" }, optima);
+  assert.equal(several.status, "several");
+  assert.equal(several.pick, null);
+  assert.equal(several.suggestions.length, 2);
+  assert.match(customerChoiceLabel(several.suggestions[0]!), /Optima - Faney/);
+  assert.match(customerChoiceLabel(several.suggestions[0]!), /rent.optimarea@email.propertyme.com/);
+
+  const missing = lookupScannedClients({ name: "Nobody", agency: "", email: "nobody@example.com", phone: "", hint: "" }, [janeClient, ...optima]);
+  assert.equal(missing.status, "none");
+  assert.equal(missing.pick, null);
+  assert.equal(missing.suggestions.length, 3);
+});
+
+test("the new job check screen asks for a customer before the job is created", () => {
+  const screen = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
+  assert.match(screen, /name: scan\.name/);
+  assert.match(screen, /email: scan\.email/);
+  assert.match(screen, /phone: scan\.phone/);
+  assert.match(screen, /More than one existing customer matches\. Choose the customer\./);
+  assert.match(screen, /No existing customer matches\. Choose the customer, or enter the customer details\./);
+  assert.match(screen, /Choose the customer before creating the job\./);
+  assert.match(screen, /<select/);
+  assert.match(screen, />Add new</);
+  assert.match(screen, /addNewCustomer/);
+  assert.equal(screen.includes("setPmAgency(client.name)"), false);
+  assert.equal(screen.includes("found.pick?.name"), false);
 });
 
 test("reading a Barry Plant work order drops the office address and does not change the webhook", async () => {

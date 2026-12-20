@@ -35,15 +35,110 @@ export function planBackup(row: OutboxRow, env: object = process.env): BackupPla
   }, env);
   if (reason) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason };
   if (!row.notionId.trim()) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "missing-id" };
+  if (typeof payload.comment === "string" && payload.comment.trim()) {
+    return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+  }
+  const create = payload.create;
+  if (create && typeof create === "object") {
+    const rowCreate = create as { dataSourceId?: unknown; databaseId?: unknown };
+    if (typeof rowCreate.dataSourceId === "string" || typeof rowCreate.databaseId === "string") {
+      return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
+    }
+  }
+  if (payload.archive === true) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
   if (Object.keys(propertiesOf(payload)).length === 0) return { id: row.id, kind: row.kind, notionId: row.notionId, action: "skip", reason: "empty-patch" };
   return { id: row.id, kind: row.kind, notionId: row.notionId, action: "patch", reason: "" };
 }
 
-async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function commentNotion(notionId: string, comment: string, fetchImpl: typeof fetch, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const response = await fetchImpl("https://api.notion.com/v1/comments", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ parent: { page_id: notionId }, rich_text: [{ type: "text", text: { content: comment.slice(0, 1900) } }] }),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) return { ok: false, error: `Notion comment failed (${response?.status ?? 0}).` };
+  return { ok: true };
+}
+
+async function resolveRelationIds(query: Query, properties: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(properties)) {
+    if (!value || typeof value !== "object" || !Array.isArray((value as { relation?: unknown }).relation)) {
+      next[key] = value;
+      continue;
+    }
+    const relation = (value as { relation: { id?: string }[] }).relation;
+    const mapped = [];
+    for (const item of relation) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      const notionId = id ? await mappedNotionId(query, id) : "";
+      mapped.push({ id: notionId || id });
+    }
+    next[key] = { relation: mapped };
+  }
+  return next;
+}
+
+async function mappedNotionId(query: Query, localId: string): Promise<string> {
+  if (!localId.trim()) return "";
+  const note = await query<{ before_text: string }>(
+    `SELECT before_text FROM platform.job_edits WHERE id = $1 AND action = 'job-note'`,
+    [localId],
+  ).catch(() => []);
+  if (note[0]?.before_text?.trim()) return note[0].before_text.trim();
+  const mapped = await query<{ before_text: string }>(
+    `SELECT before_text FROM platform.job_edits WHERE action = 'notion-page-id' AND job_id = $1 ORDER BY at DESC LIMIT 1`,
+    [localId],
+  ).catch(() => []);
+  return mapped[0]?.before_text?.trim() ?? "";
+}
+
+async function rememberNotionId(query: Query, localId: string, notionId: string): Promise<void> {
+  if (!localId.trim() || !notionId.trim()) return;
+  await query(`UPDATE platform.job_edits SET before_text = $2 WHERE id = $1 AND action = 'job-note'`, [localId, notionId]).catch(() => undefined);
+  await query(
+    `INSERT INTO platform.job_edits (id, job_id, business, actor, action, reason, before_text, after_text)
+     VALUES ($1, $2, '', 'platform', 'notion-page-id', '', $3, $3)
+     ON CONFLICT (id) DO UPDATE SET before_text = EXCLUDED.before_text, after_text = EXCLUDED.after_text`,
+    [`notion-page-id:${localId}`, localId, notionId],
+  ).catch(() => undefined);
+}
+
+async function createNotionPage(
+  parent: { dataSourceId?: string; databaseId?: string },
+  properties: Record<string, unknown>,
+  fetchImpl: typeof fetch,
+  token: string,
+  query: Query,
+  localId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (localId) {
+    const existing = await mappedNotionId(query, localId);
+    if (existing) return patchNotion(existing, properties, fetchImpl, token);
+  }
+  const bodyParent = parent.databaseId
+    ? { database_id: parent.databaseId }
+    : { type: "data_source_id", data_source_id: parent.dataSourceId ?? "" };
+  const resolved = await resolveRelationIds(query, properties);
+  const response = await fetchImpl("https://api.notion.com/v1/pages", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+    body: JSON.stringify({ parent: bodyParent, properties: resolved }),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!response?.ok) return { ok: false, error: `Notion create failed (${response?.status ?? 0}).` };
+  const json = (await response.json().catch(() => null)) as { id?: unknown } | null;
+  const notionId = typeof json?.id === "string" ? json.id : "";
+  if (localId && notionId) await rememberNotionId(query, localId, notionId);
+  return { ok: true };
+}
+
+async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string, archive = false): Promise<{ ok: true } | { ok: false; error: string }> {
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${notionId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ properties }),
+    body: JSON.stringify(archive ? { archived: true } : { properties }),
     signal: AbortSignal.timeout(20_000),
   }).catch(() => null);
   if (!response?.ok) return { ok: false, error: `Notion patch failed (${response?.status ?? 0}).` };
@@ -81,7 +176,15 @@ export async function runNotionBackup(input: {
       failed += 1;
       continue;
     }
-    const patched = await patchNotion(row.notionId, propertiesOf(row.payload), fetchImpl, token);
+    const comment = typeof row.payload.comment === "string" ? row.payload.comment.trim() : "";
+    const create = row.payload.create && typeof row.payload.create === "object" ? row.payload.create as { dataSourceId?: string; databaseId?: string; properties?: Record<string, unknown>; localId?: string } : null;
+    const mapped = await mappedNotionId(input.query, row.notionId);
+    const targetId = mapped || row.notionId;
+    const patched = comment
+      ? await commentNotion(targetId, comment, fetchImpl, token)
+      : create && (create.dataSourceId || create.databaseId)
+        ? await createNotionPage({ dataSourceId: create.dataSourceId, databaseId: create.databaseId }, create.properties ?? propertiesOf(row.payload), fetchImpl, token, input.query, create.localId ?? row.notionId)
+        : await patchNotion(targetId, propertiesOf(row.payload), fetchImpl, token, row.payload.archive === true);
     if (!patched.ok) {
       await markBackup(input.query, row.id, "failed", patched.error);
       failed += 1;

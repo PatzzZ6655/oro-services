@@ -103,6 +103,8 @@ export async function loadContactPreview(fetchImpl: FetchLike = fetch): Promise<
   try {
     const status = { property: "Status", select: { equals: "New Work Order" } };
     const collected: ContactJobInput[] = [];
+    const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+    const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
     for (const business of ["emoro", "emporo"] as const) {
       const sources = platformSources[business];
       const jobPages = await queryPages(sources.jobs, token, status, fetchImpl, jobCap);
@@ -117,7 +119,47 @@ export async function loadContactPreview(fetchImpl: FetchLike = fetch): Promise<
       collected.push(...contactJobsFromPages(business, jobPages, contactPages));
       if (collected.length >= jobCap) break;
     }
-    return { source: "notion", note: "Read from Notion. Nothing was written.", jobs: withExamples(collected.slice(0, jobCap)) };
+    let jobs = collected;
+    if (neonPrimaryOn()) {
+      const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+      const opened = await openBillingQuery().catch(() => null);
+      const ownedIds = new Set<string>();
+      const ownedJobs: ContactJobInput[] = [];
+      if (opened) {
+        const rows = await opened.query<{ notion_id: string; business: string; title: string | null; address: string | null; description: string | null; notion_created_at: string | Date | null; native_source: string | null }>(
+          `SELECT notion_id, business, title, address, description, notion_created_at, native_source
+           FROM platform.jobs
+           WHERE coalesce(status_raw, status, '') = 'New Work Order' AND coalesce(inactive, false) = false`,
+        ).catch(() => []);
+        const tenants = await opened.query<{ id: string; job_id: string; name: string | null; phone: string | null; email: string | null }>(
+          `SELECT id, job_id, name, phone, email FROM platform.job_tenants`,
+        ).catch(() => []);
+        for (const row of rows) {
+          const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
+          if (row.native_source !== "native" && !neonOwnsJob(createdAt)) continue;
+          if (row.business !== "emoro" && row.business !== "emporo") continue;
+          ownedIds.add(row.notion_id.replace(/-/g, "").toLowerCase());
+          ownedJobs.push({
+            id: row.notion_id,
+            business: row.business,
+            title: row.title ?? "",
+            address: row.address ?? "",
+            description: row.description ?? "",
+            status: "New Work Order",
+            tenants: tenants.filter((tenant) => tenant.job_id.replace(/-/g, "").toLowerCase() === row.notion_id.replace(/-/g, "").toLowerCase()).map((tenant) => ({
+              notionId: tenant.id,
+              name: tenant.name ?? "",
+              phone: tenant.phone ?? "",
+              email: tenant.email ?? "",
+              role: "tenant" as const,
+              googleContactId: "",
+            })),
+          });
+        }
+      }
+      jobs = [...ownedJobs, ...collected.filter((job) => !ownedIds.has(job.id.replace(/-/g, "").toLowerCase()))];
+    }
+    return { source: "notion", note: "Read from Notion. Nothing was written.", jobs: withExamples(jobs.slice(0, jobCap)) };
   } catch {
     return { source: "fixture", note: "The Notion job list could not be read. The worked examples are shown.", jobs: exampleContactJobs };
   }

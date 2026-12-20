@@ -61,6 +61,40 @@ export async function loadContactDryRun(fetchImpl: FetchLike = fetch, now = new 
     const contacts = await queryRecent(sources.contacts, token, fetchImpl, 40, now);
     collected.push(...dryContactsFromPages(business, jobs, contacts));
   }
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
+  if (neonPrimaryOn()) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    const tenants = opened
+      ? await opened.query<{ id: string; job_id: string; name: string | null; phone: string | null; email: string | null; business: string | null; notion_created_at: string | Date | null; native_source: string | null }>(
+        `SELECT t.id, t.job_id, t.name, t.phone, t.email, j.business, j.notion_created_at, j.native_source
+         FROM platform.job_tenants t
+         JOIN platform.jobs j ON replace(j.notion_id, '-', '') = replace(t.job_id, '-', '')`,
+      ).catch(() => [])
+      : [];
+    const ownedJobs = new Set<string>();
+    for (const row of tenants) {
+      const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
+      if (row.native_source !== "native" && !neonOwnsJob(createdAt)) continue;
+      ownedJobs.add(row.job_id.replace(/-/g, "").toLowerCase());
+      collected.push({
+        notionId: row.id,
+        business: row.business === "emporo" ? "emporo" : "emoro",
+        name: row.name ?? "",
+        phone: row.phone ?? "",
+        email: row.email ?? "",
+        jobId: row.job_id,
+        googleContactId: "",
+        role: "tenant",
+        address: "",
+      });
+    }
+    for (let index = collected.length - 1; index >= 0; index -= 1) {
+      const row = collected[index];
+      if (row && ownedJobs.has((row.jobId ?? "").replace(/-/g, "").toLowerCase()) && !tenants.some((tenant) => tenant.id === row.notionId)) collected.splice(index, 1);
+    }
+  }
   const unique = [...new Map(collected.map((row) => [row.notionId, row])).values()].slice(0, 40);
   const google = await googleKnown(fetchImpl);
   const notionKnown: KnownPerson[] = unique.map((row) => ({ notionId: row.notionId, phone: row.phone, email: row.email, where: "notion" }));

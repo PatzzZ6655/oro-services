@@ -2,6 +2,7 @@ import { firstName, notionSelectName } from "@/lib/jobs-app/contact-groups";
 import { setupFromForm, setupReady, type NewJobSetup } from "@/lib/jobs-app/new-job-setup";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { readNewJobText, readTenantsField, tenantHasDetail, type JobTenant } from "@/lib/jobs-app/new-job-text";
+import { normalizePhone } from "@/lib/jobs-app/phones";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { cleanVoucherCode, type VoucherStatus } from "@/lib/jobs-app/voucher";
 import { nativePathOpen, realSwitchOn } from "@/lib/platform/real-switch";
@@ -40,6 +41,7 @@ export type NativeNewJobInput = {
   pmEmail: string;
   pmPhone: string;
   customerId: string;
+  addNewCustomer: boolean;
   setup: NewJobSetup;
 };
 
@@ -144,6 +146,7 @@ export function readNativeNewJob(form: FormData): { ok: true; input: NativeNewJo
       pmEmail: oneLine(typeof form.get("pmEmail") === "string" ? form.get("pmEmail") as string : "", 120),
       pmPhone: oneLine(typeof form.get("pmPhone") === "string" ? form.get("pmPhone") as string : "", 40),
       customerId: oneLine(typeof form.get("customerId") === "string" ? form.get("customerId") as string : "", 40).replace(/-/g, ""),
+      addNewCustomer: form.get("addNewCustomer") === "1",
       setup: { ...setup, jobType: setup.jobType || "direct" },
     },
   };
@@ -182,7 +185,109 @@ export function chooseTenantMatch<T extends { title: string }>(found: readonly T
 
 export const platformCopyFailure = "The job was written to Notion, but the platform copy did not save. Nothing was sent.";
 
-/** A typed agency with no PM name, email, or chosen client does not create a customer. The form already says that. */
+/** A typed agency or phone with no PM name, email, or chosen client does not create a customer. */
 export function shouldCreateCustomer(input: Pick<NativeNewJobInput, "pmName" | "pmEmail" | "customerId">): boolean {
   return Boolean(input.customerId || input.pmName || input.pmEmail.includes("@"));
+}
+
+/** Agency or phone alone can still identify an existing customer. */
+export function shouldLookUpCustomer(input: Pick<NativeNewJobInput, "pmName" | "pmAgency" | "pmEmail" | "pmPhone" | "customerId" | "addNewCustomer">): boolean {
+  return Boolean(input.customerId || input.addNewCustomer || input.pmName || input.pmAgency || input.pmPhone || input.pmEmail.includes("@"));
+}
+
+export type CustomerRecord = {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  company: string;
+};
+
+export type CustomerScan = Pick<NativeNewJobInput, "customerId" | "pmName" | "pmAgency" | "pmEmail" | "pmPhone">;
+
+export type CustomerMatch =
+  | { status: "matched"; customer: CustomerRecord }
+  | { status: "ambiguous"; customers: CustomerRecord[] }
+  | { status: "none" }
+  | { status: "missing-id" };
+
+export function customerTextKey(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/[^a-z0-9@.+]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export function customerPhoneKey(value: string): string {
+  const normalized = normalizePhone(value);
+  if (normalized) return normalized;
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 8 ? digits : "";
+}
+
+function customerIdKey(value: string): string {
+  return value.replace(/-/g, "").toLowerCase();
+}
+
+function titleParts(name: string): { agency: string; person: string } {
+  const split = name.split(/\s+[-–—]\s+/);
+  if (split.length < 2) return { agency: "", person: name };
+  return { agency: split[0] ?? "", person: split.slice(1).join(" - ") };
+}
+
+function nameMatches(row: CustomerRecord, scan: CustomerScan): boolean {
+  const wanted = customerTextKey(scan.pmName);
+  if (!wanted) return false;
+  const stored = customerTextKey(row.name);
+  const person = customerTextKey(titleParts(row.name).person);
+  const title = customerTextKey(customerTitle(scan.pmAgency, scan.pmName));
+  return stored === wanted || person === wanted || stored === title || stored.endsWith(` ${wanted}`);
+}
+
+function agencyMatches(row: CustomerRecord, agency: string): boolean {
+  const wanted = customerTextKey(agency);
+  if (!wanted) return false;
+  const company = customerTextKey(row.company);
+  const stored = customerTextKey(row.name);
+  const titleAgency = customerTextKey(titleParts(row.name).agency);
+  return company === wanted || stored === wanted || titleAgency === wanted || stored.startsWith(`${wanted} `);
+}
+
+function sameCustomer(left: CustomerRecord, right: CustomerRecord): boolean {
+  return customerIdKey(left.id) === customerIdKey(right.id);
+}
+
+/**
+ * Link a scanned customer only when the available details identify exactly one existing customer.
+ * A shared email or a shared agency stays ambiguous unless another detail narrows it to one.
+ */
+export function matchScannedCustomer(rows: readonly CustomerRecord[], scan: CustomerScan): CustomerMatch {
+  if (scan.customerId) {
+    const wanted = customerIdKey(scan.customerId);
+    const chosen = rows.find((row) => customerIdKey(row.id) === wanted);
+    return chosen ? { status: "matched", customer: chosen } : { status: "missing-id" };
+  }
+
+  const signals: CustomerRecord[][] = [];
+  const email = scan.pmEmail.includes("@") ? scan.pmEmail.trim().toLowerCase() : "";
+  if (email) signals.push(rows.filter((row) => row.email.trim().toLowerCase() === email));
+  const phone = customerPhoneKey(scan.pmPhone);
+  if (phone) signals.push(rows.filter((row) => customerPhoneKey(row.phone) === phone));
+  if (scan.pmName.trim()) signals.push(rows.filter((row) => nameMatches(row, scan)));
+  if (scan.pmAgency.trim()) signals.push(rows.filter((row) => agencyMatches(row, scan.pmAgency)));
+
+  const hits = signals.filter((group) => group.length > 0);
+  if (hits.length === 0) return { status: "none" };
+
+  let narrowed = hits[0] ?? [];
+  for (const group of hits.slice(1)) {
+    narrowed = narrowed.filter((row) => group.some((other) => sameCustomer(row, other)));
+  }
+  if (narrowed.length === 1 && narrowed[0]) return { status: "matched", customer: narrowed[0] };
+
+  const union: CustomerRecord[] = [];
+  for (const group of hits) {
+    for (const row of group) {
+      if (!union.some((seen) => sameCustomer(seen, row))) union.push(row);
+    }
+  }
+  if (narrowed.length === 0 && union.length === 1 && union[0]) return { status: "matched", customer: union[0] };
+  return { status: "ambiguous", customers: narrowed.length > 1 ? narrowed : union };
 }

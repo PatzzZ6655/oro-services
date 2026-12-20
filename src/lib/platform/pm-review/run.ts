@@ -270,6 +270,22 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
   scheduleReply: string;
   work: string;
 } | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
+    const job = await loadNeonJob(business, jobId);
+    if (!job) return null;
+    return {
+      phones: job.contacts.map((contact) => contact.phone).filter(Boolean),
+      vacant: job.vacant,
+      pmEmail: job.pmEmail,
+      tenantName: job.contacts[0]?.name ?? "",
+      tenantEmail: job.contacts[0]?.email ?? "",
+      tenantReply: job.emailMsgId ?? "",
+      scheduleReply: "",
+      work: job.description,
+    };
+  }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const id = notionId(jobId);
   if (!secret || !id) return null;

@@ -135,6 +135,32 @@ async function notionQuery(source: string, body: unknown, fetchImpl: FetchLike, 
 }
 
 export async function loadLeaveFacts(business: Business, jobId: string, fetchImpl: FetchLike = fetch): Promise<LeaveFacts | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
+    const job = await loadNeonJob(business, jobId);
+    if (!job) return null;
+    const opened = await openBillingQuery().catch(() => null);
+    const visits = opened
+      ? await opened.query<{ id: string; position: number | null }>(
+        `SELECT id, position FROM platform.job_visits WHERE replace(job_id, '-', '') = replace($1, '-', '') ORDER BY position DESC LIMIT 1`,
+        [jobId],
+      ).catch(() => [])
+      : [];
+    const visit = visits[0];
+    const { readOwnedLeave } = await import("@/lib/platform/cutover/owned-visit");
+    const leave = opened ? await readOwnedLeave(jobId, opened.query) : null;
+    const open = visit && !(leave && leave.visitId.replace(/-/g, "") === visit.id.replace(/-/g, "") && leave.leftAt);
+    return {
+      title: job.title,
+      address: job.address,
+      vacant: job.vacant,
+      replyTo: job.emailMsgId ?? "",
+      status: job.status,
+      people: job.contacts.map((contact) => ({ name: contact.name, phone: contact.phone, email: contact.email, role: "Tenant" })),
+      openVisit: open && visit ? { id: visit.id, number: visit.position ?? 0, photos: leave?.photos ?? "" } : null,
+    };
+  }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const id = notionId(jobId);
   if (!secret || !id) return null;
@@ -420,34 +446,59 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
     query: opened.query,
     queueCompletion: undefined,
     patchVisit: async (visitId, properties) => {
-      const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
-        method: "PATCH",
-        headers: headers(secret),
-        body: JSON.stringify({ properties }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedVisitPatch } = await import("@/lib/platform/cutover/owned-visit");
+      return writeOwnedVisitPatch({
+        jobId,
+        visitId,
+        properties,
+        query: opened.query,
+        notionPatch: async () => {
+          const response = await call(`https://api.notion.com/v1/pages/${visitId}`, {
+            method: "PATCH",
+            headers: headers(secret),
+            body: JSON.stringify({ properties }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
     patchJob: async (properties) => {
-      const response = await call(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
-        method: "PATCH",
-        headers: headers(secret),
-        body: JSON.stringify({ properties }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+      return writeOwnedJobPatch({
+        jobId,
+        properties,
+        query: opened.query,
+        notionPatch: async () => {
+          const response = await call(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
+            method: "PATCH",
+            headers: headers(secret),
+            body: JSON.stringify({ properties }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
     comment: async (body) => {
-      const response = await call("https://api.notion.com/v1/comments", {
-        method: "POST",
-        headers: headers(secret),
-        body: JSON.stringify({ parent: { page_id: notionId(jobId) }, rich_text: [{ type: "text", text: { content: body.slice(0, 1900) } }] }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedJobComment } = await import("@/lib/platform/cutover/owned-visit");
+      return writeOwnedJobComment({
+        jobId,
+        text: body,
+        query: opened.query,
+        notionComment: async () => {
+          const response = await call("https://api.notion.com/v1/comments", {
+            method: "POST",
+            headers: headers(secret),
+            body: JSON.stringify({ parent: { page_id: notionId(jobId) }, rich_text: [{ type: "text", text: { content: body.slice(0, 1900) } }] }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
   });
 }

@@ -42,7 +42,28 @@ export async function writeNotionInvoiceDoc(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<boolean> {
-  if (!input.token || !input.pageId || !input.docId.trim()) return false;
+  if (!input.pageId || !input.docId.trim()) return false;
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (opened) {
+    const jobs = await opened.query<{ job_id: string | null }>(
+      `SELECT job_id FROM platform.invoices WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [input.pageId],
+    ).catch(() => []);
+    const jobId = jobs[0]?.job_id ?? "";
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+    if (jobId && await neonOwnsJobId(jobId)) {
+      const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+      await enqueueNotionBackup({
+        kind: "invoice",
+        notionId: input.pageId,
+        payload: { properties: { [invoiceDocProperty(input.type)]: { rich_text: [{ text: { content: input.docId.trim() } }] } } },
+        query: opened.query,
+      });
+      return true;
+    }
+  }
+  if (!input.token) return false;
   const response = await input.fetchImpl(`https://api.notion.com/v1/pages/${input.pageId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", "notion-version": notionVersion },
@@ -69,6 +90,70 @@ export async function writeNotionInvoiceSent(input: {
   markSent?: boolean;
 }): Promise<{ ok: boolean; pageId: string; created: boolean; message: string }> {
   const failed = (message: string) => ({ ok: false, pageId: "", created: false, message });
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(input.jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return failed("The own database is not connected. The invoice was not updated.");
+    const rows = await listNotionInvoicesForJob(input);
+    const found = invoicePageForNumber(rows, input.number);
+    if ("error" in found) return failed(found.error);
+    let pageId = "page" in found ? found.page.pageId : "";
+    let created = false;
+    if (!pageId) {
+      pageId = crypto.randomUUID();
+      created = true;
+      const links = await opened.query<{ customer_id: string | null; property_id: string | null }>(
+        `SELECT customer_id, property_id FROM platform.jobs WHERE replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+        [input.jobId],
+      ).catch(() => []);
+      await enqueueNotionBackup({
+        kind: "invoice",
+        business: input.business,
+        notionId: pageId,
+        payload: {
+          create: {
+            dataSourceId: invoiceSources[input.business],
+            localId: pageId,
+            properties: notionDraftProperties({
+              number: input.number,
+              jobId: input.jobId,
+              type: input.type,
+              docId: input.files?.docId ?? "",
+              amountEx: "",
+              customerId: links[0]?.customer_id ?? "",
+              propertyId: links[0]?.property_id ?? "",
+            }),
+          },
+          number: input.number,
+        },
+        subject: { number: input.number },
+        query: opened.query,
+      });
+    }
+    const status = input.markSent === false ? "Draft" : "Sent";
+    await opened.query(
+      `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, issue_date = EXCLUDED.issue_date, invoice_type = EXCLUDED.invoice_type`,
+      [pageId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
+    ).catch(() => undefined);
+    await enqueueNotionBackup({
+      kind: "invoice",
+      business: input.business,
+      notionId: pageId,
+      payload: {
+        properties: input.markSent === false
+          ? notionInvoiceFileProperties(input.type, input.issueDate, input.files)
+          : notionSentInvoiceProperties(input.type, input.issueDate, input.files),
+        number: input.number,
+      },
+      subject: { number: input.number },
+      query: opened.query,
+    });
+    return { ok: true, pageId, created, message: "" };
+  }
   if (!input.token) return failed("Notion is not connected. The invoice page was not updated.");
   const rows = await queryNotionInvoicePages(input);
   if (!rows) return failed("The invoice page could not be read. Nothing else was written.");
@@ -247,7 +332,40 @@ async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionI
   return recentInvoicesForJob(input);
 }
 
-/** Invoice pages already linked to this job. */
+async function listOwnedInvoicesForJob(input: { business: InvoiceBusiness; jobId: string; type: string }): Promise<NotionInvoiceRow[] | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (!(await neonOwnsJobId(input.jobId))) return null;
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (!opened) return [];
+  const rows = await opened.query<{
+    notion_id: string;
+    invoice_number: string;
+    status: string | null;
+    invoice_type: string | null;
+    paid_date: string | null;
+  }>(
+    `SELECT notion_id, invoice_number, status, invoice_type, paid_date
+     FROM platform.invoices
+     WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
+    [input.business, input.jobId],
+  ).catch(() => []);
+  const wanted = input.type.trim().toLowerCase();
+  return rows.flatMap((row) => {
+    const invoiceType = (row.invoice_type ?? "").trim();
+    if (wanted && invoiceType.toLowerCase() !== wanted && invoiceTypeFromNotion(invoiceType) !== wanted) return [];
+    return [{
+      pageId: row.notion_id,
+      number: row.invoice_number,
+      status: row.status ?? "",
+      invoiceType,
+      docId: "",
+      paidDate: row.paid_date ?? "",
+    }];
+  });
+}
+
+/** Invoice pages already linked to this job. Post-cutoff jobs are read from the own database. */
 export async function listNotionInvoicesForJob(input: {
   business: InvoiceBusiness;
   jobId: string;
@@ -255,6 +373,8 @@ export async function listNotionInvoicesForJob(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<NotionInvoiceRow[]> {
+  const owned = await listOwnedInvoicesForJob(input);
+  if (owned) return owned;
   return (await queryNotionInvoicePages(input)) ?? [];
 }
 

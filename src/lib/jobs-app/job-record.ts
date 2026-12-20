@@ -400,6 +400,45 @@ export async function createJobContact(
 ): Promise<{ ok: true; pageId: string; sync: "skipped" | "sent" } | { ok: false; message: string }> {
   const phone = input.phone ? normalizePhone(input.phone) : "";
   if (input.phone && !phone) return { ok: false, message: "Enter an Australian mobile." };
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return { ok: false, message: "The contact could not be saved." };
+    const pageId = crypto.randomUUID();
+    const createdBody = contactCreateBody(business, jobId, { ...input, phone: phone ?? "" });
+    if (input.role === "tenant") {
+      await opened.query(
+        `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [pageId, jobId, business, input.name, phone ?? "", input.email],
+      );
+    }
+    await opened.query(
+      `INSERT INTO platform.contacts (notion_id, business, name, phone, email, role) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (notion_id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email, role = EXCLUDED.role`,
+      [pageId, business, input.name, phone ?? "", input.email, input.role],
+    ).catch(() => undefined);
+    await opened.query(
+      `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+      [jobId, pageId, input.role],
+    ).catch(() => undefined);
+    const parent = createdBody.parent && typeof createdBody.parent === "object" ? createdBody.parent as { data_source_id?: string } : {};
+    await enqueueNotionBackup({
+      kind: "contact",
+      business,
+      notionId: pageId,
+      payload: {
+        create: {
+          dataSourceId: parent.data_source_id ?? "",
+          localId: pageId,
+          properties: createdBody.properties ?? {},
+        },
+      },
+      query: opened.query,
+    });
+    return { ok: true, pageId, sync: "skipped" };
+  }
   const created = await notion("pages", { method: "POST", body: JSON.stringify(contactCreateBody(business, jobId, { ...input, phone: phone ?? "" })) }, fetchImpl);
   if (!created || !created.ok) return { ok: false, message: "The contact could not be saved." };
   const body = (await created.json().catch(() => null)) as { id?: unknown } | null;
@@ -430,6 +469,29 @@ export async function updateJobContact(
   if (input.phone && !phone) return { ok: false, message: "Enter an Australian mobile." };
   const pageId = cleanJobId(input.pageId);
   if (!pageId) return { ok: false, message: "That contact could not be saved." };
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return { ok: false, message: "The contact could not be saved." };
+    await opened.query(
+      `UPDATE platform.job_tenants SET name = $2, phone = $3, email = $4 WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`,
+      [pageId, input.name, phone ?? "", input.email],
+    );
+    await opened.query(
+      `UPDATE platform.contacts SET name = $2, phone = $3, email = $4, role = $5 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+      [pageId, input.name, phone ?? "", input.email, input.role],
+    ).catch(() => undefined);
+    await enqueueNotionBackup({
+      kind: "contact",
+      business,
+      notionId: pageId,
+      payload: { properties: contactUpdateProperties({ ...input, phone: phone ?? "" }) },
+      query: opened.query,
+    });
+    return { ok: true, sync: "skipped" };
+  }
   const patched = await notion(`pages/${pageId}`, {
     method: "PATCH",
     body: JSON.stringify({ properties: contactUpdateProperties({ ...input, phone: phone ?? "" }) }),

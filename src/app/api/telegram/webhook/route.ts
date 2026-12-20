@@ -145,13 +145,23 @@ export async function POST(request: Request): Promise<Response> {
         if (!saved.ok || !saved.status) return;
         const planned = planStatusEdit({ business: company, jobId: chase.jobId, from: "", to: saved.status, phone: chase.phone });
         const token = process.env.NOTION_TOKEN?.trim() ?? "";
-        if (!planned.ok || !token) return;
-        await fetch(`https://api.notion.com/v1/pages/${planned.pageId}`, {
-          method: "PATCH",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
-          body: JSON.stringify(notionStatusBody(planned.label)),
-          cache: "no-store",
-        }).catch(() => null);
+        if (!planned.ok) return;
+        const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+        const body = notionStatusBody(planned.label);
+        await writeOwnedJobPatch({
+          jobId: planned.pageId,
+          properties: body.properties,
+          notionPatch: async () => {
+            if (!token) return false;
+            const response = await fetch(`https://api.notion.com/v1/pages/${planned.pageId}`, {
+              method: "PATCH",
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+              body: JSON.stringify(body),
+              cache: "no-store",
+            }).catch(() => null);
+            return Boolean(response?.ok);
+          },
+        }).catch(() => false);
       },
       onBook: async (chase) => {
         await query(`UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [chase.jobId]);

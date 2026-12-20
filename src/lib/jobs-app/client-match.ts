@@ -1,8 +1,26 @@
+import { matchScannedCustomer, type CustomerRecord } from "@/lib/platform/native-job/plan";
+
 export type AgencyClient = {
   id: string;
   name: string;
   company: string;
   address: string;
+  email?: string;
+  phone?: string;
+};
+
+export type ClientLookup = {
+  status: "none" | "one" | "several";
+  pick: AgencyClient | null;
+  suggestions: AgencyClient[];
+};
+
+export type ClientScan = {
+  name: string;
+  agency: string;
+  email: string;
+  phone: string;
+  hint: string;
 };
 
 const ignored = new Set(["pty", "ltd", "limited", "group", "the", "and", "real", "estate", "agency"]);
@@ -99,3 +117,60 @@ export function matchAgencyClients(
   if (only && only.score >= 80) return { pick: only.client, suggestions };
   return { pick: null, suggestions };
 }
+
+function asCustomer(client: AgencyClient): CustomerRecord {
+  return {
+    id: client.id,
+    name: client.name,
+    phone: client.phone ?? "",
+    email: client.email ?? "",
+    company: client.company,
+  };
+}
+
+function byName(clients: AgencyClient[]): AgencyClient[] {
+  return [...clients].sort((left, right) => left.name.localeCompare(right.name, "en-AU"));
+}
+
+function narrowByHint(clients: AgencyClient[], hint: string): AgencyClient[] {
+  const places = placeWords(hint);
+  if (places.length === 0 || clients.length < 2) return clients;
+  const narrowed = clients.filter((client) => {
+    const hay = plain(`${client.name} ${client.company} ${client.address}`);
+    return places.some((place) => hay.includes(place));
+  });
+  return narrowed.length > 0 ? narrowed : clients;
+}
+
+/** Match recognised customer details. One customer is selected. Several or none stay unselected. */
+export function lookupScannedClients(scan: ClientScan, clients: AgencyClient[]): ClientLookup {
+  const listed = byName(clients);
+  const hasDetail = Boolean(scan.name.trim() || scan.agency.trim() || scan.phone.trim() || scan.email.includes("@"));
+  if (!hasDetail) return { status: "none", pick: null, suggestions: listed };
+  const match = matchScannedCustomer(listed.map(asCustomer), {
+    customerId: "",
+    pmName: scan.name,
+    pmAgency: scan.agency,
+    pmEmail: scan.email,
+    pmPhone: scan.phone,
+  });
+  if (match.status === "matched") {
+    const pick = listed.find((client) => client.id.replace(/-/g, "") === match.customer.id.replace(/-/g, "")) ?? null;
+    return pick ? { status: "one", pick, suggestions: [pick] } : { status: "none", pick: null, suggestions: listed };
+  }
+  if (match.status === "ambiguous") {
+    const candidates = match.customers
+      .map((row) => listed.find((client) => client.id.replace(/-/g, "") === row.id.replace(/-/g, "")))
+      .filter((client): client is AgencyClient => Boolean(client));
+    const narrowed = narrowByHint(candidates, scan.hint);
+    if (narrowed.length === 1 && narrowed[0]) return { status: "one", pick: narrowed[0], suggestions: narrowed };
+    return { status: "several", pick: null, suggestions: byName(narrowed.length > 0 ? narrowed : candidates) };
+  }
+  return { status: "none", pick: null, suggestions: listed };
+}
+
+export function customerChoiceLabel(client: AgencyClient): string {
+  return [client.name, client.email, client.phone].map((part) => part?.trim() ?? "").filter(Boolean).join(" · ");
+}
+
+export const addNewCustomerChoice = "add-new";

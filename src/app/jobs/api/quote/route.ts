@@ -1072,14 +1072,34 @@ export async function POST(request: Request) {
         propertyId: job.propertyId,
         quotedAmount: amount.trim() ? Number(amount.replace(/[$,]/g, "")) : null,
       }, fetch);
-      const notion = process.env.NOTION_TOKEN?.trim() ?? "";
-      const patched = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
-        method: "PATCH",
-        headers: { authorization: `Bearer ${notion}`, "content-type": "application/json", "notion-version": "2025-09-03" },
-        body: JSON.stringify({ properties: flourishDocProperties(copied.id) }),
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!patched.ok) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The Flourish copy was made. The quote page was not updated." }, 502);
+      const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+      if (await neonOwnsJobId(jobId)) {
+        const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+        const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+        const opened = await openBillingQuery().catch(() => null);
+        if (!opened) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The Flourish copy was made. The quote page was not updated." }, 502);
+        await opened.query(
+          `UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+          [pageId, "Quote Created"],
+        ).catch(() => undefined);
+        await enqueueNotionBackup({
+          kind: "quote",
+          business,
+          notionId: pageId,
+          payload: { properties: flourishDocProperties(copied.id), number: quoteId },
+          subject: { number: quoteId },
+          query: opened.query,
+        });
+      } else {
+        const notion = process.env.NOTION_TOKEN?.trim() ?? "";
+        const patched = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
+          method: "PATCH",
+          headers: { authorization: `Bearer ${notion}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+          body: JSON.stringify({ properties: flourishDocProperties(copied.id) }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!patched.ok) return jobsJson({ ok: false, mode: "quoteFlourish", message: "The Flourish copy was made. The quote page was not updated." }, 502);
+      }
       return jobsJson({ ok: true, mode: "quoteFlourish", quoteId, docId: copied.id, docUrl: `https://docs.google.com/document/d/${copied.id}`, message: "Flourish quote is ready. Nothing was sent." });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The Flourish quote was not copied.";

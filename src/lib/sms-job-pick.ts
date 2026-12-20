@@ -200,6 +200,28 @@ async function readNotionPage(id: string, token: string, fetchImpl: FetchLike): 
  * This does not use the cached job list or the copy database.
  */
 export async function readSmsPickById(id: string, token: string, fetchImpl: FetchLike = fetch): Promise<SmsPick | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(id)) {
+    const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
+    const business = businessForJobPage({ id, properties: {} }) ?? "emoro";
+    const job = await loadNeonJob(business, id) ?? await loadNeonJob(business === "emoro" ? "emporo" : "emoro", id);
+    if (!job) return null;
+    return {
+      id: job.jobId,
+      business: job.business,
+      title: job.title,
+      address: job.address,
+      status: job.status,
+      vacant: job.vacant,
+      tenantName: job.contacts[0]?.name ?? "",
+      tenantPhone: job.contacts[0]?.phone ?? "",
+      tenants: job.contacts.map((contact) => ({ name: contact.name, phone: contact.phone })),
+      pmName: job.customer,
+      pmPhone: job.pmPhone,
+      brand: job.business === "emporo" ? "Emporo" : "Emoro",
+      description: job.description,
+    };
+  }
   const pageId = notionId(id);
   const secret = token.trim();
   if (!pageId || pageId.length !== 32 || !secret) return null;

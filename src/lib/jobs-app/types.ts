@@ -104,6 +104,8 @@ export type NewJobResult = {
   contact1Created: boolean | null;
   /** An older contact had this phone or email and a different name. That contact was not renamed. */
   keptTypedName?: boolean;
+  /** More than one existing customer matched the scan, so the job was left without a customer. */
+  customerLinkNote?: string;
   voucherStatus: VoucherStatus;
   voucherCode: string;
   voucherValue: string;

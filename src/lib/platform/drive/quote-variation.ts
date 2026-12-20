@@ -151,7 +151,23 @@ async function readNotionPage(pageId: string, token: string, fetchImpl: typeof f
   return json.properties ?? {};
 }
 
-async function patchNotion(pageId: string, properties: Record<string, unknown>, token: string, fetchImpl: typeof fetch): Promise<boolean> {
+async function patchNotion(pageId: string, properties: Record<string, unknown>, token: string, fetchImpl: typeof fetch, jobId = ""): Promise<boolean> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (jobId && await neonOwnsJobId(jobId)) {
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return false;
+    const status = typeof (properties.Status as { select?: { name?: string } } | undefined)?.select?.name === "string"
+      ? (properties.Status as { select: { name: string } }).select.name
+      : "";
+    if (status) {
+      await opened.query(`UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [pageId, status]).catch(() => undefined);
+      const { writeNeonJobPatch } = await import("@/lib/platform/cutover/neon-jobs");
+      await writeNeonJobPatch(jobId, properties, opened.query).catch(() => false);
+    }
+    await enqueueNotionBackup({ kind: "quote", notionId: pageId, payload: { properties }, query: opened.query });
+    return true;
+  }
   if (!token) return false;
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
@@ -398,10 +414,10 @@ export async function runVariation(input: {
     const written = await writeTokens({ token: input.driveToken, docId: copied, replacements: tokens, fetchImpl: input.fetchImpl });
     if (!written) return { ok: false, changed: true, status: "", message: "The copy was made. The wording was not written. The quote was not updated.", http: 502 };
     const saves = variationCopyProperties(kind, copied);
-    const quoteSaved = await patchNotion(input.pageId, saves.quote, input.notionToken, input.fetchImpl);
+    const quoteSaved = await patchNotion(input.pageId, saves.quote, input.notionToken, input.fetchImpl, input.jobId);
     if (!quoteSaved) return { ok: false, changed: true, status: "", message: "The copy was made. The quote was not updated.", http: 502 };
     if (saves.job) {
-      const jobSaved = await patchNotion(facts.jobPageId, saves.job, input.notionToken, input.fetchImpl);
+      const jobSaved = await patchNotion(facts.jobPageId, saves.job, input.notionToken, input.fetchImpl, input.jobId);
       if (!jobSaved) return { ok: false, changed: true, status: saves.status, message: "The copy was saved. The job status was not.", http: 502 };
     }
     const label = kind === "fence" ? "Fence" : kind === "variation1" ? "Variation 1" : "Variation 2";
@@ -423,7 +439,7 @@ export async function runVariation(input: {
     const uploaded = await uploadPdf({ token: input.driveToken, name: variationPdfName(docName), folderId: recentQuoteFolder[input.business], bytes, fetchImpl: input.fetchImpl });
     if (!uploaded) return { ok: false, changed: false, status: "", message: "The variation PDF was not saved. Nothing was changed.", http: 502 };
     const properties = variationExportProperties(which, uploaded.id, uploaded.url);
-    const saved = await patchNotion(input.pageId, properties, input.notionToken, input.fetchImpl);
+    const saved = await patchNotion(input.pageId, properties, input.notionToken, input.fetchImpl, input.jobId);
     if (!saved) return { ok: false, changed: true, status: "", message: "The PDF is in Recently. The quote was not updated.", http: 502 };
     return { ok: true, changed: true, status: which === "variation1" ? "Pending Approved (variation 1)" : "Pending Approved (variation 2)", message: "The variation PDF is in Recently.", http: 200 };
   }
@@ -447,9 +463,9 @@ export async function runVariation(input: {
     if (!response.ok) return { ok: false, changed: false, status: "", message: "The variation PDF was not moved. Nothing was changed.", http: 502 };
   }
   const writes = variationMoveProperties(which);
-  const quoteSaved = await patchNotion(input.pageId, writes.quote, input.notionToken, input.fetchImpl);
+  const quoteSaved = await patchNotion(input.pageId, writes.quote, input.notionToken, input.fetchImpl, input.jobId);
   if (!quoteSaved) return { ok: false, changed: true, status: "", message: "The PDF is in Approved. The quote was not updated.", http: 502 };
-  const jobSaved = await patchNotion(facts.jobPageId, writes.job, input.notionToken, input.fetchImpl);
+  const jobSaved = await patchNotion(facts.jobPageId, writes.job, input.notionToken, input.fetchImpl, input.jobId);
   if (!jobSaved) return { ok: false, changed: true, status: writes.status, message: "The PDF is in Approved. The job status was not.", http: 502 };
   return { ok: true, changed: true, status: writes.status, message: `The variation PDF is in ${input.business === "emoro" ? "Emoro" : "Emporo"} Approved.`, http: 200 };
 }

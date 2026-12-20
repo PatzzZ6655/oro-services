@@ -11,7 +11,8 @@ const quoteSources: Record<Business, string> = {
 };
 
 /** Notion's Due Date formula is Issue Date plus 14 days. The quote doc calls that valid until. */
-export const quoteValidDays = 14;
+export { quoteValidDays, addCalendarDays, quoteValidUntil } from "@/lib/jobs-app/quote-valid";
+import { quoteValidDays, addCalendarDays, quoteValidUntil } from "@/lib/jobs-app/quote-valid";
 
 /** Reads after the first one. The waits add up to about 60 seconds. */
 export const quoteDocPollDelaysMs = [1_000, 2_000, 4_000, 7_000, 11_000, 15_000, 20_000];
@@ -43,23 +44,11 @@ export function jobPropertyKey(business: Business): string {
   return business === "emoro" ? "Property" : "Properties (Plumbing)";
 }
 
-export function jobAddressKey(business: Business): string {
-  return business === "emoro" ? "Property Address (rollup)" : "Address Rollup";
-}
+export { jobAddressKey } from "@/lib/jobs-app/job-address-key";
+import { jobAddressKey } from "@/lib/jobs-app/job-address-key";
 
 export function melbourneDate(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-}
-
-export function addCalendarDays(isoDate: string, days: number): string {
-  const [year, month, day] = isoDate.slice(0, 10).split("-").map(Number);
-  const date = new Date(Date.UTC(year, (month || 1) - 1, day || 1));
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-export function quoteValidUntil(issueDate: string): string {
-  return addCalendarDays(issueDate, quoteValidDays);
 }
 
 export function quoteIssueDate(existing: string, now: Date): string {
@@ -540,6 +529,29 @@ export type JobQuoteContext = {
 };
 
 export async function readJobQuoteContext(business: Business, jobId: string, fetchImpl: typeof fetch): Promise<JobQuoteContext | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return null;
+    const rows = await opened.query<{ customer_id: string | null; property_id: string | null; address: string | null; description: string | null; customer_name: string | null }>(
+      `SELECT j.customer_id, j.property_id, j.address, j.description, c.name AS customer_name
+       FROM platform.jobs j
+       LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
+       WHERE replace(j.notion_id, '-', '') = replace($1, '-', '')
+       LIMIT 1`,
+      [jobId],
+    ).catch(() => []);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      customerId: row.customer_id ?? "",
+      propertyId: row.property_id ?? "",
+      customerName: row.customer_name ?? "",
+      address: row.address ?? "",
+      description: row.description ?? "",
+    };
+  }
   const token = notionToken();
   if (!token) return null;
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
@@ -757,6 +769,26 @@ async function recentQuotesForJob(business: Business, jobPageId: string, fetchIm
 }
 
 export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobPageId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return [];
+    const rows = await opened.query<{ notion_id: string; quote_number: string; status: string | null; issue_date: string | null; quoted_amount_ex_gst: string | number | null }>(
+      `SELECT notion_id, quote_number, status, issue_date, quoted_amount_ex_gst
+       FROM platform.quotes
+       WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
+      [business, jobPageId],
+    ).catch(() => []);
+    return rows.map((row) => ({
+      pageId: row.notion_id,
+      quoteId: row.quote_number,
+      docId: "",
+      issueDate: (row.issue_date ?? "").slice(0, 10),
+      status: row.status ?? "",
+      quotedEx: row.quoted_amount_ex_gst == null ? "" : String(row.quoted_amount_ex_gst),
+    }));
+  }
   for (const id of relationNeedles(jobPageId)) {
     try {
       const found = await quotesForRelation(business, id, fetchImpl);
@@ -790,6 +822,31 @@ export async function createQuotePage(
   input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<string> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(input.jobPageId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) throw new Error("The quote page could not be created.");
+    const pageId = crypto.randomUUID();
+    await opened.query(
+      `INSERT INTO platform.quotes (notion_id, business, quote_number, job_id, customer_id, property_id, status, issue_date, quoted_amount_ex_gst)
+       VALUES ($1, $2, $3, $4, $5, $6, 'Draft', $7, $8)`,
+      [pageId, input.business, input.quoteId, input.jobPageId, input.customerId || null, input.propertyId || null, input.issueDate, input.quotedAmount ?? null],
+    );
+    await enqueueNotionBackup({
+      kind: "quote",
+      business: input.business,
+      notionId: pageId,
+      payload: {
+        create: { dataSourceId: quoteSources[input.business], localId: pageId, properties: quotePageProperties(input) },
+        number: input.quoteId,
+      },
+      subject: { number: input.quoteId },
+      query: opened.query,
+    });
+    return pageId;
+  }
   const token = notionToken();
   if (!token) throw new Error("Quotes aren't set up yet.");
   const response = await fetchImpl("https://api.notion.com/v1/pages", {
@@ -812,6 +869,26 @@ export async function updateQuotePage(
   input: { business: Business; pageId: string; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<void> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(input.jobPageId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) throw new Error("The quote page could not be updated.");
+    await opened.query(
+      `UPDATE platform.quotes SET quote_number = $2, issue_date = $3, quoted_amount_ex_gst = $4 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+      [input.pageId, input.quoteId, input.issueDate, input.quotedAmount ?? null],
+    );
+    await enqueueNotionBackup({
+      kind: "quote",
+      business: input.business,
+      notionId: input.pageId,
+      payload: { properties: quotePageProperties(input), number: input.quoteId },
+      subject: { number: input.quoteId },
+      query: opened.query,
+    });
+    return;
+  }
   const token = notionToken();
   if (!token) throw new Error("Quotes aren't set up yet.");
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${input.pageId}`, {
@@ -826,15 +903,8 @@ export async function updateQuotePage(
 
 export async function writeQuoteDocId(pageId: string, docId: string, fetchImpl: typeof fetch): Promise<void> {
   const token = notionToken();
-  if (!token) throw new Error("Quotes aren't set up yet.");
-  const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
-    method: "PATCH",
-    headers: notionHeaders(token),
-    body: JSON.stringify({ properties: { "Google Doc ID": { rich_text: [{ text: { content: docId } }] } } }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) throw new Error("The quote document id could not be saved.");
+  const wrote = await patchQuote(pageId, { "Google Doc ID": { rich_text: [{ text: { content: docId } }] } }, fetchImpl, token);
+  if (!wrote) throw new Error("The quote document id could not be saved.");
 }
 
 /** Writes the PDF id, URL, and filing status. A refused status still keeps the file fields. */
@@ -848,6 +918,37 @@ export async function saveQuotePdfLink(pageId: string, fileId: string, url: stri
 }
 
 async function patchQuote(pageId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<boolean> {
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (opened) {
+    const rows = await opened.query<{ job_id: string | null; business: string | null; quote_number: string | null }>(
+      `SELECT job_id, business, quote_number FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [pageId],
+    ).catch(() => []);
+    const jobId = rows[0]?.job_id ?? "";
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+    if (jobId && await neonOwnsJobId(jobId)) {
+      const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+      const status = typeof (properties.Status as { select?: { name?: string } } | undefined)?.select?.name === "string"
+        ? (properties.Status as { select: { name: string } }).select.name
+        : "";
+      if (status) {
+        await opened.query(
+          `UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+          [pageId, status],
+        ).catch(() => undefined);
+      }
+      await enqueueNotionBackup({
+        kind: "quote",
+        business: rows[0]?.business ?? "",
+        notionId: pageId,
+        payload: { properties, number: rows[0]?.quote_number ?? "" },
+        subject: { number: rows[0]?.quote_number ?? "" },
+        query: opened.query,
+      });
+      return true;
+    }
+  }
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
     headers: notionHeaders(token),
@@ -859,6 +960,23 @@ async function patchQuote(pageId: string, properties: Record<string, unknown>, f
 }
 
 export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): Promise<string> {
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (opened) {
+    const quotes = await opened.query<{ job_id: string | null }>(
+      `SELECT job_id FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [pageId],
+    ).catch(() => []);
+    const jobId = quotes[0]?.job_id ?? "";
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+    if (jobId && await neonOwnsJobId(jobId)) {
+      const docs = await opened.query<{ external_id: string | null }>(
+        `SELECT external_id FROM platform.documents WHERE parent_kind = 'quote' AND (parent_id = $1 OR replace(parent_id, '-', '') = replace($1, '-', '')) LIMIT 1`,
+        [pageId],
+      ).catch(() => []);
+      return docs[0]?.external_id ?? "";
+    }
+  }
   const token = notionToken();
   if (!token) return "";
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {

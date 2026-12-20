@@ -5,7 +5,7 @@ import { drivePdfUrl, invoiceStatusChip, notionPageUrl, quoteStatusChip, type Do
 import { invoiceTypeFromNotion } from "@/lib/platform/invoices/notion-draft";
 import { notionInvoiceDeskState } from "@/lib/platform/invoices/sent-status";
 import { invoiceRecordDueDate } from "@/lib/platform/billing/invoice-copy";
-import { quoteValidUntil } from "@/lib/jobs-app/quote-doc";
+import { quoteValidUntil } from "@/lib/jobs-app/quote-valid";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
@@ -44,12 +44,12 @@ export function chooseDeskJobs(notionJobs: readonly SmsOpenJob[], neonJobs: read
     seen.add(key);
     const copied = neonById.get(key);
     const createdAt = job.createdAt || copied?.createdAt || "";
-    chosen.push(copied && neonOwnsJob(createdAt, env) ? copied : job);
+    chosen.push(copied && (copied.native === true || neonOwnsJob(createdAt, env)) ? copied : job);
   }
   for (const job of neonJobs) {
     const key = sameId(job.jobId);
     if (seen.has(key)) continue;
-    if (neonOwnsJob(job.createdAt, env)) chosen.push(job);
+    if (job.native === true || neonOwnsJob(job.createdAt, env)) chosen.push(job);
   }
   return chosen;
 }

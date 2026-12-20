@@ -18,6 +18,9 @@ export async function POST(request: Request) {
   if (!isBusiness(business)) return jobsJson({ ok: false, error: "bad_request", message: "Choose Emoro or Emporo." }, 400);
   const agency = typeof row.agency === "string" ? row.agency : "";
   const hint = typeof row.hint === "string" ? row.hint : "";
-  const found = await findAgencyClients(business, agency, hint);
-  return jobsJson({ ok: true, pick: found.pick, suggestions: found.suggestions });
+  const name = typeof row.name === "string" ? row.name : "";
+  const email = typeof row.email === "string" ? row.email : "";
+  const phone = typeof row.phone === "string" ? row.phone : "";
+  const found = await findAgencyClients(business, agency, hint, undefined, { name, agency, email, phone, hint });
+  return jobsJson({ ok: true, status: found.status, pick: found.pick, suggestions: found.suggestions });
 }

@@ -31,6 +31,18 @@ export function latestVisitPhoto(rows: readonly { url: string; at: string }[]): 
 
 /** Reads the gallery link Make already stored. Nothing is written to Notion. */
 export async function loadJobPhotoGallery(business: Business, jobId: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return "";
+    const rows = await opened.query<{ photo_links: string | null }>(
+      `SELECT photo_links FROM platform.leaves WHERE replace(job_id, '-', '') = replace($1, '-', '') ORDER BY left_at DESC LIMIT 1`,
+      [jobId],
+    ).catch(() => []);
+    const link = (rows[0]?.photo_links ?? "").split(/\s+/).find((part) => part.startsWith("https://")) ?? "";
+    return link;
+  }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const source = visits[business];
   if (!secret || !source || !jobId.trim()) return "";

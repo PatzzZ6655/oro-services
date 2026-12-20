@@ -5,6 +5,10 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { isBusiness, type Business, type JobsError } from "@/lib/jobs-app/types";
 import { checked, dateStart, rollupEmail, rollupText, selectName } from "@/lib/platform/fields";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-job-view";
+
+export type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-job-view";
+
 /**
  * Active jobs are read from the Emoro and Emporo Notion Jobs databases,
  * filtered by the status names in sms-job-statuses.ts. Tenant names and
@@ -12,11 +16,6 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
  * The only Notion write is saveTenantPhone, and only after Pat confirms.
  * Nothing here calls the Depart, Leave, or new-job webhooks.
  */
-
-export type SmsJobContact = {
-  name: string;
-  phone: string;
-};
 
 export type SmsTenantPage = {
   pageId: string;
@@ -29,36 +28,6 @@ export type SmsPhoneLink = {
   jobId: string;
   name: string;
   phone: string;
-};
-
-export type SmsOpenJob = {
-  business: Business;
-  jobId: string;
-  title: string;
-  address: string;
-  status: string;
-  scheduled: string;
-  tenant?: string;
-  tenantPhone?: string;
-  tenantEmail?: string;
-  pmEmail?: string;
-  vacant?: boolean;
-  keyPickupOn?: string;
-  keyEmailStatus?: string;
-  keysReturned?: boolean;
-  customer?: string;
-  emergency?: boolean;
-  contactParty?: string;
-  description?: string;
-  createdAt?: string;
-  editedAt?: string;
-  introEmailStatus?: string;
-  introEmailAt?: string;
-  emailThreadId?: string;
-  emailMsgId?: string;
-  departedAt?: string;
-  completedAt?: string;
-  completionEmailed?: boolean;
 };
 
 const notionVersion = "2025-09-03";
@@ -379,6 +348,13 @@ export function departJobStatuses(business: Business): string[] {
 
 /** One job page, used when a Depart link points at a status the list query missed. */
 export async function readSmsJobPage(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<SmsOpenJob | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
+    const jobs = await listNeonDeskJobs(business).catch(() => []);
+    const wanted = jobId.replace(/-/g, "").toLowerCase();
+    return jobs.find((job) => job.jobId.replace(/-/g, "").toLowerCase() === wanted) ?? null;
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   const id = cleanJobId(jobId);
   if (!token || !id) return null;
@@ -463,18 +439,20 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       departedAt: dateText(row["Departed At"]),
       completedAt: dateText(row["Completed At"]),
       completionEmailed: checkboxText(row["Completion Emailed"]),
+      contactIds: relationIds(row.Contacts),
+      addressLink: plainText(row["Address Link"]) || (row["Address Link"] && typeof row["Address Link"] === "object" && typeof (row["Address Link"] as { url?: unknown }).url === "string" ? (row["Address Link"] as { url: string }).url : ""),
+      calId: richBlock(row["Google Calendar Event ID"]),
+      scheduledEnd: (() => {
+        const date = row["Scheduled Date"] && typeof row["Scheduled Date"] === "object" ? (row["Scheduled Date"] as { date?: { end?: unknown } }).date : null;
+        return date && typeof date.end === "string" ? date.end : "";
+      })(),
+      customerId: relationIds(row.Customer)[0] ?? "",
     });
   }
   return jobs;
 }
 
-/** Business and the last six characters of the page id, so same-address TEST jobs can be told apart. */
-export function smsJobPickerLabel(job: { business: string; jobId: string; address: string; title: string }): string {
-  const place = (job.address || job.title).trim();
-  const brand = job.business === "emporo" ? "Emporo" : "Emoro";
-  const id = job.jobId.replace(/-/g, "").slice(-6);
-  return `${place} · ${brand} · ${id}`;
-}
+export { smsJobPickerLabel } from "@/lib/sms-reply-job-view";
 
 /** Keep the configured active statuses. A depart list also keeps invoicing and return visits. Drop a title or address that starts with TEST. */
 export function keepActiveSmsJobs(jobs: SmsOpenJob[], includeTest = smsIncludeTestJobs(), depart = false): SmsOpenJob[] {
@@ -603,15 +581,44 @@ export async function listTestNotionJobs(business: Business, fetchImpl?: FetchLi
 }
 
 /** Every job row, including closed ones. Callers apply their own filters. */
+async function copiedDeskJobs(): Promise<SmsOpenJob[]> {
+  const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
+  return (await Promise.all((["emoro", "emporo"] as const).map((business) => listNeonDeskJobs(business).catch(() => [])))).flat();
+}
+
+async function withCutoffJobs(notionJobs: SmsOpenJob[]): Promise<SmsOpenJob[]> {
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (!neonPrimaryOn()) return notionJobs;
+  const { chooseDeskJobs } = await import("@/lib/platform/cutover/source");
+  return chooseDeskJobs(notionJobs, await copiedDeskJobs());
+}
+
+/** When Notion cannot be read, keep the post-cutoff jobs that the own database already holds. */
+async function ownedJobsWhenNotionFails(): Promise<SmsOpenJob[] | null> {
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (!neonPrimaryOn()) return null;
+  const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
+  const copied = await copiedDeskJobs();
+  return copied.filter((job) => job.native === true || neonOwnsJob(job.createdAt || ""));
+}
+
 export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
   const call = fetchImpl ?? globalThis.fetch;
   try {
-    const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call), queryBrandJobs("emporo", token, call)]);
-    if (!emoro || !emporo) return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
-    return { status: 200, body: { ok: true, jobs: [...emoro, ...emporo] } };
+    const notionJobs = token
+      ? await Promise.all([queryBrandJobs("emoro", token, call), queryBrandJobs("emporo", token, call)])
+      : null;
+    if (notionJobs?.[0] && notionJobs[1]) {
+      return { status: 200, body: { ok: true, jobs: await withCutoffJobs([...notionJobs[0], ...notionJobs[1]]) } };
+    }
+    const owned = await ownedJobsWhenNotionFails();
+    if (owned) return { status: 200, body: { ok: true, jobs: owned } };
+    if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
+    return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
   } catch (error) {
+    const owned = await ownedJobsWhenNotionFails().catch(() => null);
+    if (owned) return { status: 200, body: { ok: true, jobs: owned } };
     const name = error instanceof Error ? error.name : "Error";
     console.error(`sms-reply notion list ${name}`);
     return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
@@ -620,14 +627,22 @@ export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status
 
 export async function listSmsJobs(fetchImpl?: FetchLike, includeTest = false, depart = false): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
   const call = fetchImpl ?? globalThis.fetch;
   try {
-    const [emoro, emporo] = await Promise.all([queryBrandJobs("emoro", token, call, depart), queryBrandJobs("emporo", token, call, depart)]);
-    if (!emoro || !emporo) return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
-    const jobs = keepActiveSmsJobs([...emoro, ...emporo], includeTest, depart).sort(compareSmsJobs);
-    return { status: 200, body: { ok: true, jobs } };
+    const notionJobs = token
+      ? await Promise.all([queryBrandJobs("emoro", token, call, depart), queryBrandJobs("emporo", token, call, depart)])
+      : null;
+    if (notionJobs?.[0] && notionJobs[1]) {
+      const jobs = keepActiveSmsJobs(await withCutoffJobs([...notionJobs[0], ...notionJobs[1]]), includeTest, depart).sort(compareSmsJobs);
+      return { status: 200, body: { ok: true, jobs } };
+    }
+    const owned = await ownedJobsWhenNotionFails();
+    if (owned) return { status: 200, body: { ok: true, jobs: keepActiveSmsJobs(owned, includeTest, depart).sort(compareSmsJobs) } };
+    if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
+    return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
   } catch (error) {
+    const owned = await ownedJobsWhenNotionFails().catch(() => null);
+    if (owned) return { status: 200, body: { ok: true, jobs: keepActiveSmsJobs(owned, includeTest, depart).sort(compareSmsJobs) } };
     const name = error instanceof Error ? error.name : "Error";
     console.error(`sms-reply notion list ${name}`);
     return { status: 502, body: { ok: false, error: "upstream", message: "The job list could not be loaded." } };
@@ -650,6 +665,25 @@ export async function smsJobContacts(
   const job = listed.body.jobs.find((item) => item.business === business && sameJob(item.jobId, id))
     ?? (depart ? await readSmsJobPage(business, id, fetchImpl) : null);
   if (!job) return { status: 404, body: { ok: false, error: "not_found", message: "That job is not an active job." } };
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(id)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return { status: 200, body: { ok: true, business, jobId: id, contacts: [] } };
+    const rows = await opened.query<{ name: string | null; phone: string | null }>(
+      `SELECT name, phone FROM platform.job_tenants WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
+      [id],
+    ).catch(() => []);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        business,
+        jobId: id,
+        contacts: rows.map((row) => ({ name: row.name ?? "", phone: row.phone ?? "" })),
+      },
+    };
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return { status: 200, body: { ok: true, business, jobId: id, contacts: [] } };
   const query = tenantQuery(business, id);
@@ -677,8 +711,30 @@ export async function smsJobContacts(
 export async function findSmsPhones(phone: string, fetchImpl?: FetchLike): Promise<SmsPhoneLink[]> {
   const target = normalizePhone(phone);
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!target || !token) return [];
+  if (!target) return [];
   const call = fetchImpl ?? globalThis.fetch;
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  const ownedLinks: SmsPhoneLink[] = [];
+  if (neonPrimaryOn()) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
+    const opened = await openBillingQuery().catch(() => null);
+    const rows = opened
+      ? await opened.query<{ business: string; job_id: string; name: string | null; phone: string | null; notion_created_at: string | Date | null; native_source: string | null }>(
+        `SELECT j.business, t.job_id, t.name, t.phone, j.notion_created_at, j.native_source
+         FROM platform.job_tenants t
+         JOIN platform.jobs j ON replace(j.notion_id, '-', '') = replace(t.job_id, '-', '')`,
+      ).catch(() => [])
+      : [];
+    for (const row of rows) {
+      const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
+      if (row.native_source !== "native" && !neonOwnsJob(createdAt)) continue;
+      if (normalizePhone(row.phone ?? "") !== target) continue;
+      if (row.business !== "emoro" && row.business !== "emporo") continue;
+      ownedLinks.push({ business: row.business, jobId: row.job_id, name: row.name ?? "", phone: target });
+    }
+  }
+  if (!token) return ownedLinks;
   const found = await Promise.all(
     (["emoro", "emporo"] as const).map(async (business) => {
       const query = phoneQuery(business, target);
@@ -697,7 +753,10 @@ export async function findSmsPhones(phone: string, fetchImpl?: FetchLike): Promi
       }
     }),
   );
-  return found.flat();
+  const notionLinks = found.flat();
+  if (ownedLinks.length === 0) return notionLinks;
+  const ownedJobs = new Set(ownedLinks.map((link) => link.jobId.replace(/-/g, "").toLowerCase()));
+  return [...notionLinks.filter((link) => !ownedJobs.has(link.jobId.replace(/-/g, "").toLowerCase())), ...ownedLinks];
 }
 
 export async function saveTenantPhone(
@@ -716,6 +775,32 @@ export async function saveTenantPhone(
   if (!listed.body.ok) return { status: listed.status, body: listed.body };
   const job = listed.body.jobs.find((item) => item.business === business && sameJob(item.jobId, id));
   if (!job) return { status: 404, body: { ok: false, error: "not_found", message: "That job is not an active job." } };
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(id)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return { status: 503, body: { ok: false, error: "unconfigured", message: "The own database is not connected." } };
+    const rows = await opened.query<{ id: string; phone: string | null }>(
+      `SELECT id, phone FROM platform.job_tenants WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
+      [id],
+    ).catch(() => []);
+    const existing = rows.find((row) => normalizePhone(row.phone ?? "") === target);
+    if (existing) return { status: 200, body: { ok: true, action: "already", phone: target } };
+    const blank = rows.find((row) => !(row.phone ?? "").trim());
+    if (blank) {
+      await opened.query(`UPDATE platform.job_tenants SET phone = $2 WHERE id = $1`, [blank.id, target]);
+      await enqueueNotionBackup({ kind: "contact", business, notionId: blank.id, payload: { properties: { Phone: { phone_number: target } } }, query: opened.query });
+      return { status: 200, body: { ok: true, action: "updated", phone: target } };
+    }
+    const tenantId = crypto.randomUUID();
+    await opened.query(
+      `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email) VALUES ($1, $2, $3, $4, $5, '')`,
+      [tenantId, id, business, name.trim() || "Tenant", target],
+    );
+    await enqueueNotionBackup({ kind: "contact", business, notionId: tenantId, payload: { properties: { Phone: { phone_number: target } }, phone: target }, subject: { phone: target }, query: opened.query });
+    return { status: 200, body: { ok: true, action: "created", phone: target } };
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return { status: 503, body: { ok: false, error: "unconfigured", message: "Jobs database not connected." } };
   const query = tenantQuery(business, job.jobId);

@@ -32,6 +32,11 @@ export async function POST(request: Request) {
 }
 
 async function writeNotionStatus(pageId: string, body: { properties: { Status: { select: { name: string } } } }): Promise<{ ok: boolean; message: string }> {
+  const { neonOwnsJobId, writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(pageId)) {
+    const wrote = await writeOwnedJobPatch({ jobId: pageId, properties: body.properties, notionPatch: async () => false });
+    return wrote ? { ok: true, message: "The own database saved the status." } : { ok: false, message: "The own database did not save the status." };
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return { ok: false, message: "Notion is not connected. Nothing was changed." };
   const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
