@@ -233,6 +233,17 @@ export function stepActionHint(stepId: string): string {
 }
 
 export const catchUpDoLabel = "补做";
+export const backwardAsk = "相应的 steps 要重新做，还是只改状态？";
+export const backwardRedoLabel = "steps 也重做";
+export const backwardKeepLabel = "只改状态";
+export const keptStepLabel = "保留";
+export const redoSkipLabel = "跳过";
+export const redoEditLabel = "编辑";
+export const redoSendLabel = "发送";
+export const redoSkippedNote = "已跳过，没有发送。";
+export const redoSmsNote = "打开短信页后由你自己发送。这里没有发出。";
+export const redoCompletionNote = "这封邮件要在原来的完成步骤里发送。这里没有发出。";
+export const redoSentNote = "已按你的选择发送。";
 export const deskWorkLabel = "Work";
 export const catchLeaveTitle = "出发还没记";
 export const catchDepartDoLabel = "补做出发";

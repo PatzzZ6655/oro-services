@@ -702,5 +702,6 @@ function stepFacts(job: JobRecord, extra: {
     departSkippedAt: job.departSkippedAt,
     photoSkippedAt: job.photoSkippedAt,
     chaseStep: job.chaseStep,
+    statusStepMode: job.statusStepMode,
   };
 }

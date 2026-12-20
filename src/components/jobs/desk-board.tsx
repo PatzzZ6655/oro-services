@@ -52,6 +52,7 @@ function deskFacts(row: DeskRow) {
     completionEmailed: row.completionEmailed,
     visitDepartedAt: row.departSkippedAt ? "" : row.departedOn,
     vacant: row.vacant,
+    statusStepMode: row.statusStepMode,
   };
 }
 
@@ -249,7 +250,7 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
             {steps.map((step) => (
               <li key={step.id} className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-900">
                 <span>{step.text}</span>
-                {step.skipped && step.href ? <a href={step.href} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-slate-900 underline">{catchUpDoLabel}</a> : null}
+                {(step.skipped || step.redo) && step.href ? <a href={step.href} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-slate-900 underline">{catchUpDoLabel}</a> : null}
               </li>
             ))}
           </ul>
@@ -387,7 +388,7 @@ function StepsBlock({ steps }: { steps: readonly DeskStepItem[] }) {
       {steps.map((step) => (
         <li key={step.id} className="flex flex-wrap items-baseline gap-x-1 text-xs leading-4 text-slate-800">
           <span>{step.text}</span>
-          {step.skipped && step.href ? (
+          {(step.skipped || step.redo) && step.href ? (
             <a href={step.href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="font-semibold underline">{catchUpDoLabel}</a>
           ) : null}
         </li>

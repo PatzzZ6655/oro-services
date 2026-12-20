@@ -2,6 +2,8 @@ import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 
 const mainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
 
+export { backwardAsk, backwardKeepLabel, backwardRedoLabel, keptStepLabel } from "@/lib/job-action-hints";
+
 export type CatchStepId = "intro" | "sms" | "book" | "quote";
 
 export type CatchUpFacts = {
@@ -36,6 +38,26 @@ export function statusMove(from: string, to: string): "forward" | "back" | "side
 function rank(status: string): number {
   const main = mapStatus(status)?.main;
   return main ? mainOrder.indexOf(main) : -1;
+}
+
+/** Stage a checklist step belongs to. A step after the returned-to status is reopened. */
+export function stepStageRank(id: string): number {
+  if (id === "intro" || id === "sms") return mainOrder.indexOf("contacting");
+  if (id === "quote" || id === "keys" || id === "neighbour") return mainOrder.indexOf("quoting");
+  if (id === "book" || id === "depart" || id === "photos" || id === "leave") return mainOrder.indexOf("in_progress");
+  if (id === "completion") return mainOrder.indexOf("finished");
+  if (id === "invoice") return mainOrder.indexOf("invoicing");
+  return -1;
+}
+
+export function stepIsAfterStatus(id: string, status: string): boolean {
+  const place = rank(status);
+  const stage = stepStageRank(id);
+  return place >= 0 && stage > place;
+}
+
+export function stepSendsMessage(id: string): boolean {
+  return id === "intro" || id === "sms" || id === "completion";
 }
 
 /** Steps a forward status jumps past. Quoting itself is not past the quote. */

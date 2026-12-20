@@ -33,8 +33,8 @@ test("a status save writes Notion, then the list applies the status that was wri
   const route = readFileSync(new URL("../src/app/jobs/api/job/route.ts", import.meta.url), "utf8");
   const apply = route.slice(route.indexOf('action === "statusCatchUp"'), route.indexOf('if (action === "status")'));
   const skip = apply.indexOf("recordStepSkip");
-  const patch = apply.indexOf("patchJob(jobId, { Status:");
-  const saved = apply.indexOf("status: next");
+  const patch = apply.lastIndexOf("patchJob(jobId, { Status:");
+  const saved = apply.lastIndexOf("status: next");
   assert.equal(skip > 0 && patch > skip && saved > patch, true);
   const screen = readFileSync(new URL("../src/components/jobs/status-catch-up.tsx", import.meta.url), "utf8");
   assert.equal(screen.includes("onSaved(saved.status?.trim() || to)"), true);

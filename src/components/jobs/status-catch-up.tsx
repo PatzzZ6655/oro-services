@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { ActionHint } from "@/components/jobs/action-hint";
-import { catchUpDoLabel } from "@/lib/job-action-hints";
+import { backwardAsk, backwardKeepLabel, backwardRedoLabel, catchUpDoLabel, redoCompletionNote, redoEditLabel, redoSendLabel, redoSentNote, redoSkipLabel, redoSkippedNote, redoSmsNote } from "@/lib/job-action-hints";
 import { JobsButton } from "@/components/jobs/ui";
 import { openWebPage } from "@/lib/jobs-app/web-page-link";
 import { statusPickerLists } from "@/lib/job-status/common-status";
@@ -13,6 +13,7 @@ import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 
 type Step = { id: CatchStepId; label: string; href: string };
 type Choice = "skip" | "do";
+type RedoMessage = { id: string; label: string; channel: "email" | "sms"; subject: string; body: string };
 
 export function StatusCatchUp({
   business,
@@ -43,13 +44,23 @@ export function StatusCatchUp({
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [backwardTo, setBackwardTo] = useState("");
+  const [messages, setMessages] = useState<RedoMessage[]>([]);
+  const [editing, setEditing] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [messageNote, setMessageNote] = useState<Record<string, string>>({});
 
   async function review(to: string) {
     if (!to || to === from) return;
     setBusy(true);
     setError("");
     try {
-      const preview = await postJobs<{ direct?: boolean; steps?: Step[] }>("/jobs/api/job", { action: "statusCatchUp", business, jobId, status: to, quoteState });
+      const preview = await postJobs<{ direct?: boolean; backward?: boolean; steps?: Step[] }>("/jobs/api/job", { action: "statusCatchUp", business, jobId, status: to, quoteState });
+      if (preview.backward) {
+        setBackwardTo(to);
+        setSteps(null);
+        return;
+      }
       if (preview.direct || !preview.steps?.length) {
         await apply(to, []);
         return;
@@ -64,15 +75,41 @@ export function StatusCatchUp({
     }
   }
 
-  async function apply(to: string, rows: { id: CatchStepId; choice: Choice }[]) {
-    const saved = await postJobs<{ href?: string; status?: string }>("/jobs/api/job", { action: "statusApply", business, jobId, status: to, quoteState, choices: rows });
+  async function apply(to: string, rows: { id: CatchStepId; choice: Choice }[], backward?: "redo" | "keep") {
+    const saved = await postJobs<{ href?: string; status?: string; messages?: RedoMessage[] }>("/jobs/api/job", { action: "statusApply", business, jobId, status: to, quoteState, choices: rows, backward });
     if (saved.href) {
       openWebPage(saved.href);
       return;
     }
     setSteps(null);
     setTarget("");
+    setBackwardTo("");
+    setMessages(saved.messages ?? []);
+    setDrafts(Object.fromEntries((saved.messages ?? []).map((message) => [message.id, message.body])));
     onSaved(saved.status?.trim() || to);
+  }
+
+  async function sendRedo(message: RedoMessage) {
+    const body = (drafts[message.id] ?? message.body).trim();
+    if (!body) return;
+    if (message.channel === "sms") {
+      openWebPage(`/jobs/job/${encodeURIComponent(jobId)}/sms?business=${business}`);
+      setMessageNote((current) => ({ ...current, [message.id]: redoSmsNote }));
+      return;
+    }
+    if (message.id !== "intro") {
+      setMessageNote((current) => ({ ...current, [message.id]: redoCompletionNote }));
+      return;
+    }
+    const sent = await postJobs<{ message?: string }>("/jobs/api/new/intro", {
+      action: "send",
+      business,
+      jobId,
+      subject: message.subject,
+      body,
+      desc: body,
+    });
+    setMessageNote((current) => ({ ...current, [message.id]: sent.message || redoSentNote }));
   }
 
   async function confirm() {
@@ -113,6 +150,33 @@ export function StatusCatchUp({
           </div>
         </div>
       )}
+      {backwardTo ? (
+        <div className="flex flex-col gap-2">
+          <p className={desk ? "text-sm text-slate-900" : "text-base"}>{backwardAsk}</p>
+          {desk ? <button type="button" className={actionClass} disabled={busy} onClick={() => void apply(backwardTo, [], "redo")}>{backwardRedoLabel}</button> : <JobsButton type="button" disabled={busy} onClick={() => void apply(backwardTo, [], "redo")}>{backwardRedoLabel}</JobsButton>}
+          {desk ? <button type="button" className={actionClass} disabled={busy} onClick={() => void apply(backwardTo, [], "keep")}>{backwardKeepLabel}</button> : <JobsButton type="button" variant="outline" disabled={busy} onClick={() => void apply(backwardTo, [], "keep")}>{backwardKeepLabel}</JobsButton>}
+          <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} disabled={busy} onClick={() => setBackwardTo("")}>Cancel</button>
+        </div>
+      ) : null}
+      {messages.length > 0 ? (
+        <div className="flex flex-col gap-3">
+          {messages.map((message) => (
+            <div key={message.id} className="flex flex-col gap-2">
+              <p className={desk ? "text-xs font-medium text-slate-500" : "text-base font-semibold"}>{message.label}</p>
+              {message.subject ? <p className={desk ? "text-sm text-slate-900" : "text-base"}>{message.subject}</p> : null}
+              {editing === message.id ? (
+                <textarea value={drafts[message.id] ?? message.body} onChange={(event) => setDrafts((current) => ({ ...current, [message.id]: event.target.value }))} rows={6} className={desk ? "rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900" : "rounded-xl border border-black px-3 py-2 text-base"} />
+              ) : (
+                <p className={`whitespace-pre-wrap ${desk ? "text-sm text-slate-900" : "text-base"}`}>{drafts[message.id] ?? message.body}</p>
+              )}
+              <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => setMessageNote((current) => ({ ...current, [message.id]: redoSkippedNote }))}>{redoSkipLabel}</button>
+              <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => setEditing(message.id)}>{redoEditLabel}</button>
+              <button type="button" className={desk ? actionClass : "min-h-11 text-base font-semibold underline"} onClick={() => void sendRedo(message)}>{redoSendLabel}</button>
+              {messageNote[message.id] ? <p className={desk ? "text-sm text-slate-900" : "text-base"}>{messageNote[message.id]}</p> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       {steps && steps.length > 0 ? (
         <div className={desk ? "flex flex-col gap-3" : "flex flex-col gap-3 rounded-2xl border border-black p-3"}>
           <p className={desk ? "text-sm text-slate-900" : "text-base"}>These steps have no record. Skip is the default.</p>

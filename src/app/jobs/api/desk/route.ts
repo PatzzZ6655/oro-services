@@ -100,6 +100,7 @@ export async function POST(request: Request) {
     bookSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.bookSkippedAt ?? "",
     departSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.departSkippedAt ?? "",
     photoSkippedAt: marks.get(job.jobId.replace(/-/g, ""))?.photoSkippedAt ?? "",
+    statusStepMode: marks.get(job.jobId.replace(/-/g, ""))?.statusStepMode ?? "",
     completionEmailed: job.completionEmailed === true,
     native: job.native === true,
     notionPageId: job.notionPageId ?? "",

@@ -1,6 +1,8 @@
 import { bouncedStepLabel, skippedStepLabel } from "@/lib/intro-chip";
 import { todoDepartLabel, todoLeaveLabel } from "@/lib/job-action-hints";
 import { mapStatus } from "@/lib/job-status/map";
+import { keptStepLabel } from "@/lib/job-action-hints";
+import { stepIsAfterStatus } from "@/lib/jobs-app/status-catch-up";
 import { stageLine } from "@/lib/job-status/stage";
 import { visitDepartedToday } from "@/lib/jobs-app/visit";
 
@@ -53,6 +55,8 @@ export type JobStepFacts = {
   openDeparture?: boolean;
   departSkippedAt?: string;
   photoSkippedAt?: string;
+  /** kept marks retained checks. redo hides checks on steps after the current status. */
+  statusStepMode?: string;
 };
 
 export type JobStepLinks = {
@@ -76,6 +80,8 @@ export type JobChecklistItem = {
   href: string;
   skippable: boolean;
   skipped: boolean;
+  kept?: boolean;
+  redo?: boolean;
 };
 
 export type JobNextAction = {
@@ -305,22 +311,30 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
 
 /** One primary button, then the checklist. A step with no working link is not the button. */
 export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextView {
-  const steps = stepsFor(facts, links);
+  const steps = stepsFor(facts, links).map((step) => {
+    const reopen = facts.statusStepMode === "redo" && step.done && stepIsAfterStatus(step.id, facts.status ?? "");
+    return reopen ? { ...step, done: false, skipped: false, when: "" } : step;
+  });
   const open = steps.filter((step) => !step.done && !step.optional);
   const pending = open.find((step) => step.href && step.button) ?? open[0];
   const action = pending && pending.href && pending.button ? { id: pending.id, label: pending.button, href: pending.href } : null;
   return {
     action,
     stage: stageLine(facts.status ?? "", { language: facts.language, chaseStep: facts.chaseStep }),
-    items: steps.map((step) => ({
-      id: step.id,
-      label: step.label,
-      state: step.skipped ? "skipped" : step.id === "intro" && introBounced(facts) ? "bounced" : step.done ? "done" : step.id === pending?.id ? "next" : "later",
-      when: step.done && !step.skipped ? step.when : "",
-      href: step.href,
-      skippable: !step.done && (step.id === "intro" || step.id === "sms" || step.id === "book"),
-      skipped: step.skipped === true,
-    })),
+    items: steps.map((step) => {
+      const redo = facts.statusStepMode === "redo" && !step.done && stepIsAfterStatus(step.id, facts.status ?? "");
+      return {
+        id: step.id,
+        label: step.label,
+        state: step.skipped ? "skipped" as const : step.id === "intro" && introBounced(facts) ? "bounced" as const : step.done ? "done" as const : step.id === pending?.id ? "next" as const : "later" as const,
+        when: step.done && !step.skipped ? step.when : "",
+        href: step.href,
+        skippable: !step.done && (step.id === "intro" || step.id === "sms" || step.id === "book"),
+        skipped: step.skipped === true,
+        kept: facts.statusStepMode === "kept" && step.done,
+        redo,
+      };
+    }),
   };
 }
 
@@ -436,6 +450,7 @@ export type DeskStepItem = {
   text: string;
   skipped: boolean;
   href: string;
+  redo?: boolean;
 };
 
 function deskPatStep(id: string): id is DeskPatStepId {
@@ -461,7 +476,10 @@ export function deskStepItems(facts: JobStepFacts, links: JobStepLinks = jobStep
       return [{ id: item.id, label: item.label, text: bouncedStepLabel(item.label), skipped: false, href: item.href || deskCatchUpHref(item.id, links) }];
     }
     if (item.state === "done") {
-      return [{ id: item.id, label: item.label, text: `✓ ${item.label}`, skipped: false, href: "" }];
+      return [{ id: item.id, label: item.label, text: item.kept ? `✓ ${item.label}  ${keptStepLabel}` : `✓ ${item.label}`, skipped: false, href: "" }];
+    }
+    if (item.redo) {
+      return [{ id: item.id, label: item.label, text: item.label, skipped: false, href: item.href || deskCatchUpHref(item.id, links), redo: true }];
     }
     return [{ id: item.id, label: item.label, text: item.label, skipped: false, href: "" }];
   });

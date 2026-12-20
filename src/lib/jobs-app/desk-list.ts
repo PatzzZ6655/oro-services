@@ -176,6 +176,7 @@ export type DeskJob = {
   completionEmailed?: boolean;
   native?: boolean;
   notionPageId?: string;
+  statusStepMode?: string;
 };
 
 export type DeskQuickChip = "today" | "week" | "to_invoice" | "overdue" | "key_pickup";
