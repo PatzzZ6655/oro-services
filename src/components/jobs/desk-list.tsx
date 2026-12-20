@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
@@ -22,6 +22,7 @@ import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { deskKeyPickup, deskMainChoices, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowsForMain, deskRowsForQuick, deskRowsSorted, deskRowsWithStatus, deskShortDate, deskSortChoice, deskSortStorageKey, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
+import { fenceQuoteStatusShown } from "@/lib/jobs-app/status-display";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
 
 function SortPicker({ sort, choices, onChange }: { sort: DeskSort; choices: { id: DeskSort; label: string }[]; onChange: (next: DeskSort) => void }) {
@@ -42,6 +43,9 @@ export function DeskList() {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
+  const markFenceQuote = useCallback((jobId: string) => {
+    setRows((current) => (current ?? []).map((item) => item.jobId === jobId && item.quote ? { ...item, quote: { ...item.quote, fenceQuote: true } } : item));
+  }, []);
   const [main, setMain] = useState("all");
   const [quick, setQuick] = useState<DeskQuickChip[]>([]);
   const [sort, setSort] = useState<DeskSort>("status");
@@ -100,7 +104,7 @@ export function DeskList() {
           const amounts = new Map([...quotes.rows, ...invoices.rows].map((row) => [row.id, row]));
           setRows((current) => (current ?? result.rows).map((row) => ({
             ...row,
-            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote } : row.quote,
+            quote: row.quote && amounts.get(row.quote.pageId) ? { ...row.quote, amountInc: amounts.get(row.quote.pageId)?.amountInc, amountNote: amounts.get(row.quote.pageId)?.amountNote, fenceQuote: amounts.get(row.quote.pageId)?.fenceQuote === true || row.quote.fenceQuote === true } : row.quote,
             invoices: row.invoices.map((invoice) => amounts.get(invoice.pageId) ? { ...invoice, amountInc: amounts.get(invoice.pageId)?.amountInc, amountNote: amounts.get(invoice.pageId)?.amountNote } : invoice),
           })));
         }).catch(() => undefined);
@@ -218,6 +222,7 @@ export function DeskList() {
                   row={row}
                   onNote={setNote}
                   onError={setError}
+                  onFenceQuote={markFenceQuote}
                   onRefresh={() => {
                     const y = window.scrollY;
                     void postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business }).then((result) => {
@@ -309,12 +314,12 @@ function SideDocEntry(props: {
   );
 }
 
-type ListedQuote = { pageId: string; quoteId: string; status: string; decisionStatus?: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; moved1?: boolean; moved2?: boolean; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string; fenceFiled?: "" | "approve" | "reject" };
+type ListedQuote = { pageId: string; quoteId: string; status: string; decisionStatus?: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; moved1?: boolean; moved2?: boolean; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string; fenceFiled?: "" | "approve" | "reject"; fenceQuote?: boolean };
 type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; docId?: string; docUrl?: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
 
-function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onRefresh: () => void }) {
+function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onRefresh: () => void; onFenceQuote?: (jobId: string) => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
@@ -371,6 +376,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
     ]).then(([quoteList, invoiceList, loaded, approval]) => {
       if (cancel) return;
       setQuotes(quoteList.quotes ?? []);
+      if ((quoteList.quotes ?? []).some((quote) => quote.fenceQuote === true || (Boolean(quote.fenceDocId) && !quote.docId))) onFenceQuote?.(row.jobId);
       setDecision(quoteList.decision === true);
       setVariation(quoteList.variation === true);
       setFlourish(quoteList.flourish === true);
@@ -389,7 +395,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
       setListsLoaded(true);
     }).catch(() => { if (!cancel) onError("The job detail could not be loaded."); });
     return () => { cancel = true; };
-  }, [onError, row.address, row.business, row.jobId, row.title]);
+  }, [onError, onFenceQuote, row.address, row.business, row.jobId, row.title]);
 
   function say(message: string) {
     onError("");
@@ -402,6 +408,7 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
       postJobs<{ invoices?: ListedInvoice[]; live?: boolean }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
     ]).then(([quoteList, invoiceList]) => {
       setQuotes(quoteList.quotes ?? []);
+      if ((quoteList.quotes ?? []).some((quote) => quote.fenceQuote === true || (Boolean(quote.fenceDocId) && !quote.docId))) onFenceQuote?.(row.jobId);
       setInvoices(invoiceList.invoices ?? []);
       setInvoiceLive(invoiceList.live === true);
       setCreateEnabled(quoteList.createEnabled === true);
@@ -482,10 +489,13 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
         </div>
       ) : null}
       {listsLoaded && quotes.length === 0 && !row.quote ? <p className="text-sm text-slate-500">No quote on this job.</p> : null}
-      {quotes.filter((quote) => quote.source !== "flourish").map((quote) => (
+      {quotes.filter((quote) => quote.source !== "flourish").map((quote) => {
+        const fenceQuote = quote.fenceQuote === true || (Boolean(quote.fenceDocId) && !quote.docId) || row.quote?.fenceQuote === true;
+        const quoteStatus = fenceQuoteStatusShown(quote.status || "draft", fenceQuote);
+        return (
         <div key={quote.pageId} className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="desk-value">{quote.status || "draft"}</p>
+            <p className="desk-value">{quoteStatus}</p>
             {decision && quote.source === "formal" ? (
               <select aria-label="Accepted / Rejected" value={quoteDecisionMark(quote.status)} disabled={Boolean(busy)} onChange={(event) => {
                 const value = event.target.value;
@@ -514,13 +524,13 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="desk-label">Quote</p>
-              <p className="desk-value">{quote.quoteId || "Quote"} · {quote.status || "draft"}</p>
+              <p className="desk-value">{quote.quoteId || "Quote"} · {quoteStatus}</p>
               {row.quote && row.quote.number === quote.quoteId && row.quote.amountInc ? <p className="desk-amount text-sm text-slate-900">{deskMoney(row.quote.amountInc)} inc GST</p> : row.quote?.amountNote ? <p className="desk-amount text-sm text-slate-900">{row.quote.amountNote}</p> : null}
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {quote.pdfUrl ? <a href={quote.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : <p className="text-sm text-slate-900">Not created</p>}
-              {quote.docId ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
+              {fenceQuote ? null : quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : <p className="text-sm text-slate-900">Not created</p>}
+              {!fenceQuote && quote.docId ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}
             </div>
           </div>
           {confirm === `qu:${quote.pageId}` ? (
@@ -577,7 +587,8 @@ function DeskDetail({ row, onNote, onError, onRefresh }: { row: DeskRow; onNote:
             </div>
           ) : null}
         </div>
-      ))}
+        );
+      })}
       {bricks ? (
         <div>
           <p>Accepted automatically from B+A email</p>

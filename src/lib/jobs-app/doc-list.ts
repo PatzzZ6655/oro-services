@@ -20,6 +20,7 @@ export type DocListRow = {
   amountInc: string;
   amountEx?: string;
   amountNote?: string;
+  fenceQuote?: boolean;
   dueOn: string;
   createdAt: string;
   docId: string;

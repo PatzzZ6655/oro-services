@@ -119,19 +119,19 @@ export async function POST(request: Request) {
     recentDocs(business, "quote").then(async (rows) => {
       const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "quote").catch(() => []) : [];
       const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
-      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "", kind: "quote" as const })));
       const owned = neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
       const readable = owned.map((row) => {
-        if (row.docId && row.pdfUrl) return { ...row, amountInc: row.amountInc ?? "" };
+        if (row.docId && row.pdfUrl) return { ...row, amountInc: row.amountInc ?? "", kind: "quote" as const };
         const notion = rows.find((item) => item.jobId.replace(/-/g, "") === row.jobId.replace(/-/g, "") && item.number.trim().toLowerCase() === row.number.trim().toLowerCase());
-        return { ...row, amountInc: row.amountInc ?? "", docId: row.docId || notion?.docId || "", pdfUrl: row.pdfUrl || notion?.pdfUrl || "" };
+        return { ...row, amountInc: row.amountInc ?? "", kind: "quote" as const, docId: row.docId || notion?.docId || "", pdfUrl: row.pdfUrl || notion?.pdfUrl || "" };
       });
       return applyLatestDocumentAmounts(readable);
     }),
     recentDocs(business, "invoice").then(async (rows) => {
       const neonDocs = neonPrimaryOn() ? await loadNeonDeskDocs(business, "invoice").catch(() => []) : [];
       const sourced = neonPrimaryOn() ? applyCutoffDeskDocs(rows, neonDocs, createdByJob) : rows;
-      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "" })));
+      const cached = await applyStoredDocumentAmounts(sourced.map((row) => ({ ...row, amountInc: row.amountInc ?? "", kind: "invoice" as const })));
       return neonPrimaryOn() ? keepNeonOwnedDeskDocs(cached, neonDocs, createdByJob) : cached;
     }),
     loadCustomerEmailTitles(business),

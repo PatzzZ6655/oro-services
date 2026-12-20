@@ -3,7 +3,21 @@ export type DocumentAmount = {
   amountEx: string;
   note: string;
   source: string;
+  fenceQuote?: boolean;
 };
+
+export type DocumentAmountKind = "quote" | "invoice";
+
+/** Bump when quote or invoice amount parsing changes so a stale cache row is read again. */
+export const documentAmountParser = "fence-total-1";
+
+export function documentAmountCacheSource(kind: "doc" | "pdf" | "none"): string {
+  return `${kind}|${documentAmountParser}`;
+}
+
+export function documentAmountCacheCurrent(source: string): boolean {
+  return source.trim().endsWith(`|${documentAmountParser}`);
+}
 
 const money = /\$\s*([\d,]+(?:\.\d+)?)/g;
 
@@ -37,10 +51,16 @@ function moneyLabel(value: string): string {
   return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(value));
 }
 
+/** A fence quotation, not a tax invoice. File names match an ordinary Emoro quote. */
+export function isFenceQuoteText(text: string): boolean {
+  return /quotation/i.test(text) && /boundary fence/i.test(text);
+}
+
 /** Reads the amount this document itself asks to be paid. Project totals and other stages stay unused. */
-export function amountFromDocumentText(text: string): DocumentAmount {
+export function amountFromDocumentText(text: string, kind: DocumentAmountKind = "quote"): DocumentAmount {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const empty = { amountInc: "", amountEx: "", note: "", source: "" };
+  const fenceQuote = kind === "quote" && isFenceQuoteText(text);
+  const empty = { amountInc: "", amountEx: "", note: "", source: "", fenceQuote };
   if (lines.length === 0 || (placeholder(text) && !/\$\s*\d/.test(text))) return empty;
 
   const optionAmounts = lines.flatMap((line) => {
@@ -50,7 +70,7 @@ export function amountFromDocumentText(text: string): DocumentAmount {
   if (optionAmounts.length >= 2) {
     const low = optionAmounts.reduce((best, item) => (Number(item) < Number(best) ? item : best));
     const high = optionAmounts.reduce((best, item) => (Number(item) > Number(best) ? item : best));
-    if (low !== high) return { amountInc: "", amountEx: "", note: `${moneyLabel(low)}–${moneyLabel(high)} inc GST`, source: "Estimated Total option lines" };
+    if (low !== high) return { amountInc: "", amountEx: "", note: `${moneyLabel(low)}–${moneyLabel(high)} inc GST`, source: "Estimated Total option lines", fenceQuote };
   }
 
   const payable = [
@@ -62,16 +82,17 @@ export function amountFromDocumentText(text: string): DocumentAmount {
     lineAmount(lines, /total fence cost \(incl/i),
   ].find((item) => item.amount);
   const share = lineAmount(lines, /property a share/i);
-  const chosen = share.amount && /fence/i.test(text) && /property a share/i.test(text) ? share : payable;
+  const chosen = !fenceQuote && share.amount && /fence/i.test(text) && /property a share/i.test(text) ? share : payable;
   const amountEx = lineAmount(lines, /deposit amount requested \(excl/i).amount
     || lineAmount(lines, /balance due \(excl/i).amount
+    || lineAmount(lines, /total fence cost \(excl/i).amount
     || lineAmount(lines, /subtotal \(excl|estimated total \(excl/i).amount;
-  if (chosen?.amount) return { amountInc: chosen.amount, amountEx, note: "", source: chosen.source };
-  if (optionAmounts[0]) return { amountInc: optionAmounts[0], amountEx, note: "", source: "Estimated Total" };
+  if (chosen?.amount) return { amountInc: chosen.amount, amountEx, note: "", source: chosen.source, fenceQuote };
+  if (optionAmounts[0]) return { amountInc: optionAmounts[0], amountEx, note: "", source: "Estimated Total", fenceQuote };
   const incGstLines = lines.filter((line) => /inc\.?\s*gst/i.test(line));
   const incGstAmounts = [...new Set(incGstLines.flatMap((line) => figures(line)))];
-  if (incGstAmounts.length === 1) return { amountInc: incGstAmounts[0]!, amountEx, note: "", source: incGstLines.find((line) => figures(line).includes(incGstAmounts[0]!)) ?? "Inc GST line" };
-  if (amountEx) return { amountInc: "", amountEx, note: "", source: "ex GST line" };
+  if (incGstAmounts.length === 1) return { amountInc: incGstAmounts[0]!, amountEx, note: "", source: incGstLines.find((line) => figures(line).includes(incGstAmounts[0]!)) ?? "Inc GST line", fenceQuote };
+  if (amountEx) return { amountInc: "", amountEx, note: "", source: "ex GST line", fenceQuote };
   return empty;
 }
 

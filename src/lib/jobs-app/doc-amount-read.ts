@@ -1,9 +1,9 @@
-import { amountFromDocumentText, driveFileId, type DocumentAmount } from "@/lib/jobs-app/doc-amount";
+import { amountFromDocumentText, documentAmountCacheCurrent, documentAmountCacheSource, driveFileId, type DocumentAmount, type DocumentAmountKind } from "@/lib/jobs-app/doc-amount";
 import { loadDocumentAmountCache, upsertDocumentAmountCache } from "@/lib/jobs-app/doc-amount-cache";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 
 type CacheEntry = { modified: string; amount: DocumentAmount; cacheSource: string; checkedAt: number };
-type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string };
+type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string; fenceQuote?: boolean; kind?: DocumentAmountKind };
 type DriveRead = { ok: boolean; text: string };
 
 const amountCache = new Map<string, CacheEntry>();
@@ -18,6 +18,14 @@ export function clearDocumentAmountCache(): void {
   amountCache.clear();
 }
 
+function rowKind(row: AmountRow): DocumentAmountKind {
+  return row.kind === "invoice" ? "invoice" : "quote";
+}
+
+function cacheKey(fileId: string, kind: DocumentAmountKind): string {
+  return `${kind}:${fileId}`;
+}
+
 function fileIds(row: AmountRow): string[] {
   return [row.docId.trim(), driveFileId(row.pdfUrl)].filter(Boolean);
 }
@@ -30,21 +38,31 @@ function applyAmount(row: AmountRow, amount: DocumentAmount): void {
   if (amount.amountInc) row.amountInc = amount.amountInc;
   if (amount.amountEx) row.amountEx = amount.amountEx;
   if (amount.note) row.amountNote = amount.note;
+  if (amount.fenceQuote) row.fenceQuote = true;
 }
 
-function remember(fileId: string, modified: string, amount: DocumentAmount, cacheSource: string): void {
-  amountCache.set(fileId, { modified, amount, cacheSource, checkedAt: Date.now() });
+function remember(fileId: string, kind: DocumentAmountKind, modified: string, amount: DocumentAmount, cacheSource: string): void {
+  amountCache.set(cacheKey(fileId, kind), { modified, amount, cacheSource, checkedAt: Date.now() });
+}
+
+function cachedEntry(fileId: string, kind: DocumentAmountKind): CacheEntry | undefined {
+  return amountCache.get(cacheKey(fileId, kind));
+}
+
+function currentCache(entry: CacheEntry | undefined): entry is CacheEntry {
+  return Boolean(entry && documentAmountCacheCurrent(entry.cacheSource));
 }
 
 function freshNone(entry: CacheEntry | undefined): boolean {
-  return Boolean(entry && entry.cacheSource === "none" && Date.now() - entry.checkedAt < noneMs);
+  return Boolean(entry && currentCache(entry) && entry.cacheSource.startsWith("none|") && Date.now() - entry.checkedAt < noneMs);
 }
 
 function rowNeedsDriveRead(row: AmountRow): boolean {
   if (row.amountInc.trim() || row.amountNote?.trim()) return false;
   const ids = fileIds(row);
   if (ids.length === 0) return false;
-  return !ids.every((id) => freshNone(amountCache.get(id)));
+  const kind = rowKind(row);
+  return !ids.every((id) => freshNone(cachedEntry(id, kind)));
 }
 
 /** Counts rows that still need a Drive read after cache and none-skips. */
@@ -117,8 +135,8 @@ async function pdfText(fileId: string, token: string, fetchImpl: typeof fetch): 
   }
 }
 
-async function persist(fileId: string, modified: string, amount: DocumentAmount, cacheSource: string): Promise<void> {
-  remember(fileId, modified, amount, cacheSource);
+async function persist(fileId: string, kind: DocumentAmountKind, modified: string, amount: DocumentAmount, cacheSource: string): Promise<void> {
+  remember(fileId, kind, modified, amount, cacheSource);
   await upsertDocumentAmountCache({
     fileId,
     modifiedTime: modified,
@@ -131,13 +149,14 @@ async function persist(fileId: string, modified: string, amount: DocumentAmount,
 
 async function readDriveFile(
   fileId: string,
+  kind: DocumentAmountKind,
   token: string,
   fetchImpl: typeof fetch,
   cacheSource: "doc" | "pdf",
   read: () => Promise<DriveRead>,
 ): Promise<{ ok: boolean; amount: DocumentAmount; modified: string }> {
-  const cached = amountCache.get(fileId);
-  if (cached && Date.now() - cached.checkedAt < freshMs && hasAmount(cached.amount)) {
+  const cached = cachedEntry(fileId, kind);
+  if (cached && currentCache(cached) && Date.now() - cached.checkedAt < freshMs && hasAmount(cached.amount)) {
     return { ok: true, amount: cached.amount, modified: cached.modified };
   }
   if (freshNone(cached) && cached && Date.now() - cached.checkedAt < freshMs) {
@@ -147,7 +166,7 @@ async function readDriveFile(
     modifiedTime(fileId, token, fetchImpl),
     read(),
   ]);
-  if (cached && modified && cached.modified === modified && hasAmount(cached.amount)) {
+  if (cached && currentCache(cached) && modified && cached.modified === modified && hasAmount(cached.amount)) {
     cached.checkedAt = Date.now();
     return { ok: true, amount: cached.amount, modified };
   }
@@ -156,16 +175,16 @@ async function readDriveFile(
     return { ok: true, amount: emptyAmount, modified };
   }
   if (!body.ok) return { ok: false, amount: emptyAmount, modified };
-  const amount = amountFromDocumentText(body.text);
-  if (hasAmount(amount)) await persist(fileId, modified, amount, cacheSource);
+  const amount = amountFromDocumentText(body.text, kind);
+  if (hasAmount(amount)) await persist(fileId, kind, modified, amount, documentAmountCacheSource(cacheSource));
   return { ok: true, amount, modified };
 }
 
-async function readAmount(docId: string, pdfUrl: string, token: string, fetchImpl: typeof fetch): Promise<DocumentAmount> {
+async function readAmount(docId: string, pdfUrl: string, kind: DocumentAmountKind, token: string, fetchImpl: typeof fetch): Promise<DocumentAmount> {
   let docOk = !docId;
   let docModified = "";
   if (docId) {
-    const found = await readDriveFile(docId, token, fetchImpl, "doc", () => docText(docId, token, fetchImpl));
+    const found = await readDriveFile(docId, kind, token, fetchImpl, "doc", () => docText(docId, token, fetchImpl));
     docOk = found.ok;
     docModified = found.modified;
     if (hasAmount(found.amount)) return found.amount;
@@ -174,14 +193,14 @@ async function readAmount(docId: string, pdfUrl: string, token: string, fetchImp
   let pdfOk = !pdfId || pdfId === docId;
   let pdfModified = "";
   if (pdfId && pdfId !== docId) {
-    const found = await readDriveFile(pdfId, token, fetchImpl, "pdf", () => pdfText(pdfId, token, fetchImpl));
+    const found = await readDriveFile(pdfId, kind, token, fetchImpl, "pdf", () => pdfText(pdfId, token, fetchImpl));
     pdfOk = found.ok;
     pdfModified = found.modified;
     if (hasAmount(found.amount)) return found.amount;
   }
   if (docOk && pdfOk) {
-    if (docId) await persist(docId, docModified, emptyAmount, "none");
-    if (pdfId && pdfId !== docId) await persist(pdfId, pdfModified, emptyAmount, "none");
+    if (docId) await persist(docId, kind, docModified, emptyAmount, documentAmountCacheSource("none"));
+    if (pdfId && pdfId !== docId) await persist(pdfId, kind, pdfModified, emptyAmount, documentAmountCacheSource("none"));
   }
   return emptyAmount;
 }
@@ -199,8 +218,8 @@ async function mapPool<T>(items: T[], limit: number, deadline: number, work: (it
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
 }
 
-function applyCacheRow(fileId: string, row: { modifiedTime: string; amountInc: string; amountEx: string; amountNote: string; source: string; checkedAt: number }): void {
-  amountCache.set(fileId, {
+function applyCacheRow(fileId: string, kind: DocumentAmountKind, row: { modifiedTime: string; amountInc: string; amountEx: string; amountNote: string; source: string; checkedAt: number }): void {
+  amountCache.set(cacheKey(fileId, kind), {
     modified: row.modifiedTime,
     amount: { amountInc: row.amountInc, amountEx: row.amountEx, note: row.amountNote, source: row.source },
     cacheSource: row.source,
@@ -208,21 +227,27 @@ function applyCacheRow(fileId: string, row: { modifiedTime: string; amountInc: s
   });
 }
 
+function applyCurrentCache(row: AmountRow): void {
+  const kind = rowKind(row);
+  for (const id of fileIds(row)) {
+    const memory = cachedEntry(id, kind);
+    if (memory && currentCache(memory) && !memory.cacheSource.startsWith("none|") && hasAmount(memory.amount)) {
+      applyAmount(row, memory.amount);
+      break;
+    }
+  }
+}
+
 /** Applies amounts already cached for these files. Does not download documents. */
 export async function applyStoredDocumentAmounts<T extends AmountRow>(rows: T[]): Promise<T[]> {
   const missing = rows.filter((row) => !row.amountInc.trim());
   const ids = missing.flatMap(fileIds);
   const stored = await loadDocumentAmountCache(ids);
-  for (const [fileId, cached] of stored) applyCacheRow(fileId, cached);
   for (const row of missing) {
-    for (const id of fileIds(row)) {
-      const memory = amountCache.get(id);
-      if (memory && memory.cacheSource !== "none" && hasAmount(memory.amount)) {
-        applyAmount(row, memory.amount);
-        break;
-      }
-    }
+    const kind = rowKind(row);
+    for (const [fileId, cached] of stored) applyCacheRow(fileId, kind, cached);
   }
+  for (const row of missing) applyCurrentCache(row);
   return rows;
 }
 
@@ -233,26 +258,22 @@ export async function applyLatestDocumentAmounts<T extends AmountRow>(
 ): Promise<T[]> {
   const ids = rows.flatMap(fileIds);
   const stored = await loadDocumentAmountCache(ids);
-  for (const [fileId, cached] of stored) applyCacheRow(fileId, cached);
+  for (const row of rows) {
+    const kind = rowKind(row);
+    for (const [fileId, cached] of stored) applyCacheRow(fileId, kind, cached);
+  }
   const token = await googleToken(fetchImpl);
   if (!token) {
-    for (const row of rows) {
-      for (const id of fileIds(row)) {
-        const memory = amountCache.get(id);
-        if (memory && memory.cacheSource !== "none" && memory.amount.amountInc) {
-          row.amountInc = memory.amount.amountInc;
-          break;
-        }
-      }
-    }
+    for (const row of rows) applyCurrentCache(row);
     return rows;
   }
   const deadline = Date.now() + fillBudgetMs;
   await mapPool(rows.filter((row) => fileIds(row).length > 0), fillConcurrency, deadline, async (row) => {
     if (Date.now() >= deadline) return;
-    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), token, fetchImpl).catch(() => emptyAmount);
+    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), rowKind(row), token, fetchImpl).catch(() => emptyAmount);
     if (found.amountInc) row.amountInc = found.amountInc;
     else if (found.note) row.amountNote = found.note;
+    if (found.fenceQuote) row.fenceQuote = true;
   });
   return rows;
 }
@@ -270,7 +291,7 @@ export async function fillMissingDocumentAmounts<T extends AmountRow>(
   const deadline = Date.now() + fillBudgetMs;
   await mapPool(missing, fillConcurrency, deadline, async (row) => {
     if (Date.now() >= deadline) return;
-    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), token, fetchImpl).catch(() => emptyAmount);
+    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), rowKind(row), token, fetchImpl).catch(() => emptyAmount);
     applyAmount(row, found);
   });
   return rows;
