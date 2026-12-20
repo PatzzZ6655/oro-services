@@ -49,6 +49,11 @@ const streetTypes: Record<string, string> = {
 const unitWords = new Set(["unit", "apt", "apartment", "flat", "suite", "shop", "lot", "lvl", "level", "u"]);
 const stopWords = new Set(["vic", "nsw", "qld", "sa", "wa", "tas", "nt", "act", "victoria", "australia"]);
 
+/** Spell a street-type word in full. Unknown words stay unchanged. */
+export function expandStreetTypeWords(value: string): string {
+  return value.replace(/[A-Za-z]+/g, (word) => streetTypes[word.toLowerCase()] ?? word);
+}
+
 function tokens(raw: string): string[] {
   return raw
     .toLowerCase()

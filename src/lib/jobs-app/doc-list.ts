@@ -1,4 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { listSearchMatches } from "@/lib/jobs-app/list-search";
 import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { notionInvoiceDeskState, notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import { invoiceTypeFromNotion, notionInvoicingJobStatus } from "@/lib/platform/invoices/notion-draft";
@@ -76,7 +77,7 @@ export function docListMatchesSearch(row: Pick<DocListRow, "number" | "address" 
   const numberKey = docNumberSearchKey(row.number);
   const queryKey = docNumberSearchKey(needle);
   if (queryKey && numberKey.includes(queryKey)) return true;
-  if (row.address.toLowerCase().includes(needle.toLowerCase())) return true;
+  if (listSearchMatches(row.address, needle)) return true;
   const amountKey = docAmountSearchKey(row.amountInc);
   const queryAmount = docAmountSearchKey(needle);
   return Boolean(queryAmount) && amountKey.includes(queryAmount);

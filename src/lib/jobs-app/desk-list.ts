@@ -1,4 +1,5 @@
 import type { Business } from "@/lib/jobs-app/types";
+import { listSearchMatches } from "@/lib/jobs-app/list-search";
 import { invoiceAmountInc, quoteAmountInc } from "@/lib/jobs-app/notion-money";
 import { mapStatus, type MainStatus } from "@/lib/job-status/map";
 import { placeholderKind } from "@/lib/platform/fields";
@@ -182,6 +183,17 @@ export type DeskRow = DeskJob & {
   quote: DeskDoc | null;
   invoices: DeskDoc[];
 };
+
+/** Address, work title, tenant, and quote or invoice number/customer. Empty query matches every row. */
+export function deskRowMatchesSearch(
+  row: Pick<DeskRow, "address" | "title" | "tenantName" | "quote" | "invoices">,
+  query: string,
+): boolean {
+  const needle = query.trim();
+  if (!needle) return true;
+  return [row.address, row.title, row.tenantName, row.quote?.number, row.quote?.customer, ...row.invoices.map((invoice) => invoice.number), ...row.invoices.map((invoice) => invoice.customer)]
+    .some((value) => listSearchMatches(value ?? "", needle));
+}
 
 /** A desktop row is marked TEST when the title or the address starts with TEST. */
 export function isDeskTestJob(title: string, address: string): boolean {
