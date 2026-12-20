@@ -52,13 +52,17 @@ test("desk scopes keep Aftercare and Combined open, and Closed covers Cancelled,
 test("Complete and Closed stay on the filter bar, All hides history, and docs stay with the returned jobs", () => {
   assert.deepEqual(deskListMainChoices([{ main: "quoting" }]).map((choice) => choice.id), ["all", "quoting", "complete", "closed"]);
   const open = row({ jobId: "open", status: "Quoting", main: "quoting" });
-  const aftercare = row({ jobId: "care", status: "Aftercare", main: "complete" });
+  const aftercare = row({ jobId: "care", status: "Aftercare (Scheduled)", main: "complete" });
   const done = row({ jobId: "done", status: "Complete", main: "complete" });
   const cancelled = row({ jobId: "gone", status: "Cancelled", main: "closed" });
   const combined = row({ jobId: "pair", status: "Combined", main: "closed" });
+  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.id), ["all", "quoting", "aftercare", "complete", "combined", "closed"]);
+  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.label), ["All", "Quoting", "Aftercare", "Complete", "Combined", "Closed"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "all").map((item) => item.jobId), ["open", "care", "pair"]);
-  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "complete").map((item) => item.jobId), ["care", "done"]);
-  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "closed").map((item) => item.jobId), ["gone", "pair"]);
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "aftercare").map((item) => item.jobId), ["care"]);
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "combined").map((item) => item.jobId), ["pair"]);
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "complete").map((item) => item.jobId), ["done"]);
+  assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "closed").map((item) => item.jobId), ["gone"]);
   assert.deepEqual(deskDocsForJobs([{ jobId: "open-1" }, { jobId: "done" }], [{ jobId: "open1" }]).map((doc) => doc.jobId), ["open-1"]);
   assert.equal(mergeDeskRows([open], [done, open]).length, 2);
 });
