@@ -16,7 +16,7 @@ import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type Contac
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { quotingStatus, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
-import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
+import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision-mark";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { ErrorBanner, redBorder } from "@/components/jobs/field-error";

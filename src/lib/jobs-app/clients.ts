@@ -71,6 +71,25 @@ export async function findAgencyClients(
 ): Promise<{ pick: AgencyClient | null; suggestions: AgencyClient[] }> {
   const empty = { pick: null, suggestions: [] };
   if (!isBusiness(business) || !agency.trim()) return empty;
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (neonPrimaryOn()) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    const rows = opened
+      ? await opened.query<{ notion_id: string; name: string | null; company: string | null; email: string | null }>(
+        `SELECT notion_id, name, company, email FROM platform.contacts WHERE business = $1 AND role = 'customer'`,
+        [business],
+      ).catch(() => [])
+      : [];
+    if (rows.length > 0) {
+      return matchAgencyClients(agency, hint, rows.map((row) => ({
+        id: row.notion_id.replace(/-/g, ""),
+        name: row.name ?? "",
+        company: row.company ?? "",
+        address: "",
+      })));
+    }
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return empty;
   const call = fetchImpl ?? globalThis.fetch;

@@ -1,9 +1,13 @@
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
+import { platformSources } from "@/lib/platform/catalog";
 import { listAllNotionJobs } from "@/lib/sms-reply-jobs";
+import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 
 export type OpenClawContact = { id: string; name: string; phone: string; email: string; role: string };
+
+export type OpenClawSchedule = { start: string; end: string | null; time_zone: string | null };
 
 export type OpenClawJob = {
   brand: string;
@@ -20,7 +24,7 @@ export type OpenClawJob = {
   contact_ids: string[];
   address_link: string;
   cal_id: string;
-  scheduled: string;
+  scheduled: OpenClawSchedule | null;
   scheduledEnd: string;
   vacant: boolean;
   vacantCollectKeys: boolean;
@@ -47,12 +51,103 @@ function sameId(value: string): string {
   return value.replace(/-/g, "").toLowerCase();
 }
 
+function scheduleOf(start: string, end: string): OpenClawSchedule | null {
+  if (!start.trim()) return null;
+  return { start, end: end.trim() || null, time_zone: start.includes("T") ? "Australia/Melbourne" : null };
+}
+
+function plain(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const row = value as { title?: { plain_text?: string }[]; rich_text?: { plain_text?: string }[]; phone_number?: unknown; url?: unknown };
+  if (typeof row.phone_number === "string") return row.phone_number;
+  if (typeof row.url === "string") return row.url;
+  const parts = Array.isArray(row.title) ? row.title : Array.isArray(row.rich_text) ? row.rich_text : [];
+  return parts.map((part) => part.plain_text ?? "").join("").trim();
+}
+
+async function notionPages(source: string, token: string): Promise<{ id?: string; properties?: Record<string, unknown> }[]> {
+  const pages: { id?: string; properties?: Record<string, unknown> }[] = [];
+  let cursor = "";
+  for (let page = 0; page < 8; page += 1) {
+    const response = await fetch(`https://api.notion.com/v1/data_sources/${source}/query`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+      body: JSON.stringify({ page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    if (!response?.ok) break;
+    const json = (await response.json().catch(() => null)) as { results?: { id?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null } | null;
+    pages.push(...(json?.results ?? []));
+    if (!json?.has_more || !json.next_cursor) break;
+    cursor = json.next_cursor;
+  }
+  return pages;
+}
+
+async function customerOfficeAddress(customerId: string, token: string): Promise<string> {
+  if (!customerId || !token) return "";
+  const response = await fetch(`https://api.notion.com/v1/pages/${customerId}`, {
+    headers: { authorization: `Bearer ${token}`, "notion-version": "2025-09-03" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  const json = (await response.json().catch(() => null)) as { properties?: Record<string, unknown> } | null;
+  return plain(json?.properties?.Address);
+}
+
+function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, customers: Map<string, { name: string; phone: string; company: string; address: string; email: string }>): OpenClawJob {
+  const ids = job.contactIds ?? [];
+  const people = ids.map((id) => contacts.get(sameId(id))).filter((row): row is OpenClawContact => Boolean(row));
+  const tenants = people.filter((person) => person.role === "tenant" || person.role === "");
+  const customer = job.customerId ? customers.get(sameId(job.customerId)) : undefined;
+  const first = tenants[0];
+  return {
+    brand: job.business,
+    id: job.jobId,
+    url: notionUrl(job.jobId),
+    title: job.title,
+    status: job.status,
+    customer: customer?.name || job.customer || "",
+    address: job.address,
+    work: job.description ?? "",
+    description: job.description ?? "",
+    phone: first?.phone || job.tenantPhone || "",
+    tenant: first?.name || job.tenant || "",
+    contact_ids: ids,
+    address_link: job.addressLink ?? "",
+    cal_id: job.calId ?? "",
+    scheduled: scheduleOf(job.scheduled, job.scheduledEnd ?? ""),
+    scheduledEnd: job.scheduledEnd ?? "",
+    vacant: job.vacant === true,
+    vacantCollectKeys: job.vacant === true,
+    contactParty: job.contactParty ?? "",
+    pm_name: customer?.name ?? "",
+    pm_phone: customer?.phone ?? "",
+    pmEmail: customer?.email || job.pmEmail || "",
+    agency: customer?.company || customer?.name || job.customer || "",
+    agencyAddress: customer?.address ?? "",
+    completedAt: job.completedAt ?? "",
+    keysReturned: job.keysReturned === true,
+    createdAt: job.createdAt ?? "",
+    native: job.native === true,
+    source: "notion",
+    tenants: tenants.length > 0 ? tenants : (job.tenant ? [{ id: "", name: job.tenant, phone: job.tenantPhone ?? "", email: job.tenantEmail ?? "", role: "tenant" }] : []),
+    contacts: people,
+  };
+}
+
 /** Read-only OpenClaw job list. Post-cutoff and native jobs come from the own database. */
 export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[] } | { ok: false; status: number; message: string }> {
   const listed = await listAllNotionJobs();
-  if (!listed.body.ok) return { ok: false, status: listed.status, message: listed.body.message };
+  const notionJobs = listed.body.ok ? listed.body.jobs : [];
+  if (!listed.body.ok && !neonPrimaryOn()) {
+    return { ok: false, status: listed.status, message: listed.body.ok ? "" : listed.body.message };
+  }
   const opened = await openBillingQuery().catch(() => null);
   const owned = new Map<string, OpenClawJob>();
+  const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (opened && neonPrimaryOn()) {
     const rows = await opened.query<{
       notion_id: string;
@@ -72,20 +167,18 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
       keys_returned: boolean | null;
       notion_created_at: string | Date | null;
       native_source: string | null;
+      customer_id: string | null;
       customer_name: string | null;
       customer_phone: string | null;
       customer_company: string | null;
       pm_email: string | null;
-      property_address: string | null;
     }>(
       `SELECT j.notion_id, j.business, j.title, j.status, j.status_raw, j.address, j.description,
               j.scheduled_at, j.scheduled_end, j.address_url, j.google_calendar_event_id, j.contact_party, j.contact_state,
-              j.completed_at, j.keys_returned, j.notion_created_at, j.native_source,
-              c.name AS customer_name, c.phone AS customer_phone, c.company AS customer_company, c.email AS pm_email,
-              p.address AS property_address
+              j.completed_at, j.keys_returned, j.notion_created_at, j.native_source, j.customer_id,
+              c.name AS customer_name, c.phone AS customer_phone, c.company AS customer_company, c.email AS pm_email
        FROM platform.jobs j
        LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
-       LEFT JOIN platform.properties p ON p.notion_id = j.property_id
        WHERE coalesce(j.inactive, false) = false`,
     ).catch(() => []);
     const tenants = await opened.query<{ id: string; job_id: string; name: string | null; phone: string | null; email: string | null }>(
@@ -96,6 +189,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
     ).catch(() => []);
+    const office = new Map<string, string>();
     for (const row of rows) {
       const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
       const native = row.native_source === "native";
@@ -114,6 +208,8 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         email: link.email ?? "",
         role: link.role,
       }));
+      const customerId = row.customer_id ?? "";
+      if (customerId && !office.has(customerId)) office.set(customerId, await customerOfficeAddress(customerId, token));
       const first = jobTenants[0];
       owned.set(sameId(row.notion_id), {
         brand: row.business,
@@ -130,7 +226,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         contact_ids: [...jobTenants, ...jobContacts].map((contact) => contact.id),
         address_link: row.address_url ?? "",
         cal_id: row.google_calendar_event_id ?? "",
-        scheduled: row.scheduled_at ?? "",
+        scheduled: scheduleOf(row.scheduled_at ?? "", row.scheduled_end ?? ""),
         scheduledEnd: row.scheduled_end ?? "",
         vacant: (row.contact_party ?? "") === "vacant" || row.contact_state === "vacant_key_pickup",
         vacantCollectKeys: row.contact_state === "vacant_key_pickup" || (row.contact_party ?? "") === "vacant",
@@ -139,7 +235,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
         pm_phone: row.customer_phone ?? "",
         pmEmail: row.pm_email ?? "",
         agency: row.customer_company || row.customer_name || "",
-        agencyAddress: row.property_address ?? "",
+        agencyAddress: office.get(customerId) ?? "",
         completedAt: row.completed_at ?? "",
         keysReturned: row.keys_returned === true,
         createdAt,
@@ -150,9 +246,44 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
       });
     }
   }
+  const contacts = new Map<string, OpenClawContact>();
+  const customers = new Map<string, { name: string; phone: string; company: string; address: string; email: string }>();
+  if (token && listed.body.ok) {
+    for (const business of ["emoro", "emporo"] as const) {
+      const contactPages = await notionPages(platformSources[business].contacts, token);
+      for (const page of contactPages) {
+        const id = page.id ?? "";
+        if (!id) continue;
+        const properties = page.properties ?? {};
+        const role = typeof (properties.Select as { select?: { name?: string } } | undefined)?.select?.name === "string"
+          ? (properties.Select as { select: { name: string } }).select.name.toLowerCase()
+          : "";
+        contacts.set(sameId(id), {
+          id,
+          name: plain(properties.Name),
+          phone: plain(properties.Phone),
+          email: typeof (properties.Email as { email?: unknown } | undefined)?.email === "string" ? (properties.Email as { email: string }).email : "",
+          role,
+        });
+      }
+      const customerPages = await notionPages(platformSources[business].customers, token);
+      for (const page of customerPages) {
+        const id = page.id ?? "";
+        if (!id) continue;
+        const properties = page.properties ?? {};
+        customers.set(sameId(id), {
+          name: plain(properties.Customer) || plain(properties.Name),
+          phone: plain(properties.Phone),
+          company: plain(properties.Company),
+          address: plain(properties.Address),
+          email: typeof (properties.Email as { email?: unknown } | undefined)?.email === "string" ? (properties.Email as { email: string }).email : "",
+        });
+      }
+    }
+  }
   const jobs: OpenClawJob[] = [];
   const seen = new Set<string>();
-  for (const job of listed.body.jobs) {
+  for (const job of notionJobs) {
     const key = sameId(job.jobId);
     seen.add(key);
     const own = owned.get(key);
@@ -160,39 +291,8 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
       jobs.push(own);
       continue;
     }
-    jobs.push({
-      brand: job.business,
-      id: job.jobId,
-      url: notionUrl(job.jobId),
-      title: job.title,
-      status: job.status,
-      customer: job.customer ?? "",
-      address: job.address,
-      work: job.description ?? "",
-      description: job.description ?? "",
-      phone: job.tenantPhone ?? "",
-      tenant: job.tenant ?? "",
-      contact_ids: [],
-      address_link: "",
-      cal_id: "",
-      scheduled: job.scheduled,
-      scheduledEnd: "",
-      vacant: job.vacant === true,
-      vacantCollectKeys: job.vacant === true,
-      contactParty: job.contactParty ?? "",
-      pm_name: "",
-      pm_phone: "",
-      pmEmail: job.pmEmail ?? "",
-      agency: job.customer ?? "",
-      agencyAddress: "",
-      completedAt: job.completedAt ?? "",
-      keysReturned: job.keysReturned === true,
-      createdAt: job.createdAt ?? "",
-      native: job.native === true,
-      source: "notion",
-      tenants: job.tenant ? [{ id: "", name: job.tenant, phone: job.tenantPhone ?? "", email: job.tenantEmail ?? "", role: "tenant" }] : [],
-      contacts: [],
-    });
+    if (!listed.body.ok) continue;
+    jobs.push(notionJob(job, contacts, customers));
   }
   for (const job of owned.values()) {
     if (!seen.has(sameId(job.id))) jobs.push(job);

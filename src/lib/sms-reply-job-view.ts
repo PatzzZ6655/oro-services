@@ -32,6 +32,11 @@ export type SmsOpenJob = {
   completedAt?: string;
   completionEmailed?: boolean;
   native?: boolean;
+  contactIds?: string[];
+  addressLink?: string;
+  calId?: string;
+  scheduledEnd?: string;
+  customerId?: string;
 };
 
 /** Business and the last six characters of the page id, so same-address TEST jobs can be told apart. */

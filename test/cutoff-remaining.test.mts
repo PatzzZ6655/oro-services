@@ -65,7 +65,7 @@ test("remaining Notion paths and the OpenClaw job list apply the cutoff", () => 
   const openClaw = readFileSync(new URL("../src/app/api/platform/cutoff-jobs/route.ts", import.meta.url), "utf8");
   assert.match(openClaw, /loadOpenClawJobs/);
   const loader = readFileSync(new URL("../src/lib/platform/cutover/openclaw-jobs.ts", import.meta.url), "utf8");
-  for (const field of ["vacantCollectKeys", "google_calendar_event_id", "address_url", "job_tenants", "scheduled_end", "keys_returned", "agencyAddress"]) {
+  for (const field of ["vacantCollectKeys", "google_calendar_event_id", "address_url", "job_tenants", "scheduled_end", "keys_returned", "agencyAddress", "time_zone", "customerOfficeAddress"]) {
     assert.match(loader, new RegExp(field));
   }
   const contacts = readFileSync(new URL("../src/lib/sms-reply-jobs.ts", import.meta.url), "utf8");

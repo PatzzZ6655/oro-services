@@ -439,6 +439,14 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       departedAt: dateText(row["Departed At"]),
       completedAt: dateText(row["Completed At"]),
       completionEmailed: checkboxText(row["Completion Emailed"]),
+      contactIds: relationIds(row.Contacts),
+      addressLink: plainText(row["Address Link"]) || (row["Address Link"] && typeof row["Address Link"] === "object" && typeof (row["Address Link"] as { url?: unknown }).url === "string" ? (row["Address Link"] as { url: string }).url : ""),
+      calId: richBlock(row["Google Calendar Event ID"]),
+      scheduledEnd: (() => {
+        const date = row["Scheduled Date"] && typeof row["Scheduled Date"] === "object" ? (row["Scheduled Date"] as { date?: { end?: unknown } }).date : null;
+        return date && typeof date.end === "string" ? date.end : "";
+      })(),
+      customerId: relationIds(row.Customer)[0] ?? "",
     });
   }
   return jobs;

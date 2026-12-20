@@ -14,7 +14,7 @@ import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-dra
 import { invoiceDeskDraftKey, jobHasInstalment } from "@/lib/jobs-app/invoice";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteFileLink, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
-import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
+import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision-mark";
 import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";

@@ -22,16 +22,8 @@ export const quoteDecisionFolders = {
   },
 } as const;
 
-export const quoteApprovedWebhook = "Quote Approved_Webhook";
-export const quoteRejectedWebhook = "Quote Rejected_Webhook";
-
-/** Blank until Pat marks the quote. The mark is optional. */
-export function quoteDecisionMark(status: string): "" | "approve" | "reject" {
-  const text = status.trim();
-  if (text === quoteApprovedWebhook) return "approve";
-  if (text === quoteRejectedWebhook) return "reject";
-  return "";
-}
+export { quoteApprovedWebhook, quoteRejectedWebhook, quoteDecisionMark } from "@/lib/platform/drive/quote-decision-mark";
+import { quoteApprovedWebhook, quoteRejectedWebhook } from "@/lib/platform/drive/quote-decision-mark";
 export const jobQuoteApproved = "Quote (Approved)";
 
 export type QuoteDecision = "approve" | "reject";
@@ -194,7 +186,21 @@ export async function runQuoteDecision(input: {
   const moved = await moveQuotePdf({ token: input.driveToken, fileId: file.id, parents: file.parents, to, fetchImpl: input.fetchImpl });
   if (!moved.ok) return { ok: false, changed: false, status: "", message: moved.message, http: 502 };
   const writes = quoteDecisionProperties(input.decision);
-  const quoteSaved = await patchNotion(input.pageId, writes.quote, input.notionToken, input.fetchImpl);
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  const quoteSaved = await neonOwnsJobId(input.jobId)
+    ? await (async () => {
+      const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+      const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+      const opened = await openBillingQuery().catch(() => null);
+      if (!opened) return false;
+      const status = typeof (writes.quote.Status as { select?: { name?: string } } | undefined)?.select?.name === "string"
+        ? (writes.quote.Status as { select: { name: string } }).select.name
+        : "";
+      if (status) await opened.query(`UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [input.pageId, status]).catch(() => undefined);
+      await enqueueNotionBackup({ kind: "quote", business: input.business, notionId: input.pageId, payload: { properties: writes.quote }, query: opened.query });
+      return true;
+    })()
+    : await patchNotion(input.pageId, writes.quote, input.notionToken, input.fetchImpl);
   const folder = quoteDecisionFolderName(input.business, input.decision);
   if (!quoteSaved) {
     return { ok: false, changed: true, status: "", message: `The PDF is in ${folder}. The quote page was not updated.`, http: 502 };

@@ -147,6 +147,18 @@ async function writeStatus(query: Query, job: ApprovedJob): Promise<void> {
   );
 }
 
+async function writeApprovedStatus(token: string, fetchImpl: FetchLike, job: ApprovedJob): Promise<boolean> {
+  const { neonOwnsJobId, writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+  if (await neonOwnsJobId(job.id)) {
+    return writeOwnedJobPatch({
+      jobId: job.id,
+      properties: notionStatusBody(quoteApprovedNext).properties,
+      notionPatch: async () => false,
+    });
+  }
+  return writeNotion(token, fetchImpl, job);
+}
+
 async function writeNotion(token: string, fetchImpl: FetchLike, job: ApprovedJob): Promise<boolean> {
   const pageId = notionPageId(job.id);
   if (!pageId || !token) return false;
@@ -192,7 +204,14 @@ export async function advanceApprovedQuotes(input: {
   const token = input.token?.trim() ?? "";
   const fetchImpl = input.fetchImpl ?? fetch;
   const fromNotion = token ? await readNotionApproved(token, fetchImpl) : null;
-  const jobs = fromNotion ?? await platformApproved(input.query);
+  const copied = await platformApproved(input.query);
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  const owned: ApprovedJob[] = [];
+  for (const job of copied) {
+    if (await neonOwnsJobId(job.id)) owned.push(job);
+  }
+  const older = (fromNotion ?? []).filter((job) => !owned.some((item) => item.id.replace(/-/g, "") === job.id.replace(/-/g, "")));
+  const jobs = fromNotion ? [...owned, ...older] : copied;
   for (const job of jobs) {
     if (quoteApprovedTransition(job.status) === null) continue;
     const phone = await phonesFor(input.query, job.id, job.phone);
@@ -205,7 +224,7 @@ export async function advanceApprovedQuotes(input: {
     if (logged) {
       await writeStatus(input.query, job);
       await startChase(input.query, job, phone);
-      if (await writeNotion(token, fetchImpl, job)) result.notion += 1;
+      if (await writeApprovedStatus(token, fetchImpl, job)) result.notion += 1;
       result.repeated += 1;
       continue;
     }
@@ -216,7 +235,7 @@ export async function advanceApprovedQuotes(input: {
       [newChaseId(), job.id, job.business, quoteApprovedStatus, quoteApprovedNext],
     );
     await startChase(input.query, job, phone);
-    if (await writeNotion(token, fetchImpl, job)) result.notion += 1;
+    if (await writeApprovedStatus(token, fetchImpl, job)) result.notion += 1;
     console.info(`quote-approved ${job.business} ${job.id} -> ${quoteApprovedNext}`);
     result.advanced.push(job.id);
   }
