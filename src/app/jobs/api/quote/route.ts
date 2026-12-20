@@ -1051,19 +1051,6 @@ export async function POST(request: Request) {
     const docId = typeof input.docId === "string" ? input.docId.trim() : "";
     const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
     if (!kind || !docId || !pageId) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Open that document first. The PDF was not changed." }, 400);
-    const testJob = isBillingTestJob(shadowJob) || isDepartStyleTestJob({ title, address, phones });
-    if (!testJob && !nativeQuotePdfEnabled()) {
-      return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Updating this PDF is only for a TEST job. The PDF was not changed." }, 403);
-    }
-    const opened = await openBillingQuery();
-    if (opened) {
-      try {
-        assertShadowBranch(opened.branch);
-      } catch {
-        return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "The PDF was not changed." }, 503);
-      }
-      if (opened.branch.includes(productionBranchId)) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "The PDF was not changed." }, 503);
-    }
     try {
       const full = await driveFullAccessToken(fetch);
       if (!full) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Drive is not connected. The PDF was not changed." }, 503);

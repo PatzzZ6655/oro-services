@@ -85,7 +85,7 @@ test("Flourish quotes use their own table, template, and Notion database", () =>
   assert.equal(flourishFolderId, "1Ed-c9LeZ-opZmWMovETC6rupt66QGSjx");
   const created = flourishNotionCreate({ localId: "local-1", quoteNumber: "01134", docId: "doc-1", issueDate: "2026-12-20" });
   assert.equal(created.dataSourceId, "42691037-f9ca-8175-8845-000b0bfb7522");
-  assert.match(desk, /Flourish ·/);
+  assert.match(desk, /quoteGroup\}>Flourish/);
   assert.match(desk, /flourishNote/);
   assert.equal(desk.includes("say(result.message); setConfirm(\"\"); }).catch(() => onError(\"The Flourish quote was not copied.\")"), false);
 });

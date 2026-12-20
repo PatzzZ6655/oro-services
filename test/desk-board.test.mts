@@ -195,6 +195,14 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.indexOf("Import quote from email") < desk.indexOf('quoteGroup}>Variation'), true);
   assert.equal(desk.indexOf('quoteGroup}>Variation') < desk.indexOf('quoteGroup}>Aftercare'), true);
   assert.equal(desk.includes('label="Variation 1"'), true);
+  assert.equal(desk.includes("Create Variation 1"), true);
+  assert.equal(desk.includes("Create Variation 2"), true);
+  assert.equal(desk.includes(">Variation</button>"), false);
+  assert.match(desk, /cursor-pointer/);
+  assert.match(desk, /rounded-xl border border-slate-200 bg-white/);
+  assert.equal(desk.includes('quote.source !== "flourish"'), true);
+  assert.match(readFileSync(new URL("../src/app/jobs/api/quote/route.ts", import.meta.url), "utf8"), /quoteDocRefresh/);
+  assert.equal(readFileSync(new URL("../src/app/jobs/api/quote/route.ts", import.meta.url), "utf8").includes("Updating this PDF is only for a TEST job"), false);
   assert.equal(desk.includes('label="Variation 2"'), true);
   assert.equal(desk.includes('label="Fence"'), true);
   assert.equal(desk.includes('label="Aftercare"'), true);
@@ -231,7 +239,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(desk, />Quote</);
   assert.match(desk, />Tax Invoice</);
   assert.equal(desk.indexOf(">Quote<") < desk.indexOf("Create quote"), true);
-  assert.equal(desk.indexOf("{quotes.map") < desk.indexOf("Create quote"), true);
+  assert.equal(desk.indexOf('quotes.filter((quote) => quote.source !== "flourish")') < desk.indexOf("Create quote"), true);
   assert.equal(desk.indexOf("{invoices.map") < desk.indexOf(">Create Tax Invoice</summary>"), true);
   assert.equal(desk.includes("rounded-2xl border border-black p-3"), false);
   const more = desk.slice(desk.indexOf("More actions"));
