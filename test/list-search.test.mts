@@ -80,6 +80,22 @@ test("unit rewrite keeps the unit number and street number together", () => {
   assert.equal(normalizeAddressSearch(calvin), "2/17 calvin crescent doncaster east");
 });
 
+test("a street number stuck to the street name still matches the spaced address", () => {
+  const address = "63 Rocklea Rd, Bulleen";
+  const title = "Naomi_ 63 Rocklea Rd, Bulleen _Plumbing issue with toilets and kitchen";
+  assert.equal(normalizeAddressSearch("63Rocklea rd, Bulleen"), "63 rocklea road bulleen");
+  assert.equal(normalizeAddressSearch(address), "63 rocklea road bulleen");
+  assert.equal(listSearchMatches(address, "63Rocklea rd, Bulleen"), true);
+  assert.equal(listSearchMatches(address, "63Rocklea"), true);
+  assert.equal(listSearchMatches(title, "63Rocklea rd, Bulleen"), true);
+  assert.equal(listSearchMatches(title, "63Rocklea"), true);
+  assert.equal(deskRowMatchesSearch({ ...job(address), title }, "63Rocklea rd, Bulleen"), true);
+  assert.equal(deskRowMatchesSearch({ ...job(address), title }, "63Rocklea"), true);
+  assert.equal(listSearchMatches(address, "63 Rocklea Rd, Bulleen"), true);
+  assert.equal(listSearchMatches("12A Smith St", "12a smith street"), true);
+  assert.equal(listSearchMatches(address, "63 Rocklea Street"), false);
+});
+
 test("quotes and tax invoices pages use the same address matching", () => {
   const quotesPage = readFileSync(new URL("../src/app/jobs/quotes/page.tsx", import.meta.url), "utf8");
   const invoicesPage = readFileSync(new URL("../src/app/jobs/invoices/page.tsx", import.meta.url), "utf8");
@@ -112,4 +128,11 @@ test("quotes and tax invoices pages use the same address matching", () => {
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "200"), true);
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "test street"), true);
   assert.equal(docListMatchesSearch({ number: "EMB_INV_0200", address: "1 Test St", amountInc: "110.00" }, "110"), true);
+  const rockleaQuote = { number: "EMB_Q_0091", address: "63 Rocklea Rd, Bulleen", amountInc: "" };
+  const rockleaInvoice = { number: "EMB_INV_0205", address: "63 Rocklea Rd, Bulleen", amountInc: "" };
+  for (const row of [rockleaQuote, rockleaInvoice]) {
+    assert.equal(docListMatchesSearch(row, "63Rocklea rd, Bulleen"), true, row.number);
+    assert.equal(docListMatchesSearch(row, "63Rocklea"), true, row.number);
+    assert.equal(docListMatchesSearch(row, "63 Rocklea Rd"), true, row.number);
+  }
 });

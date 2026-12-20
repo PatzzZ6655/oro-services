@@ -29,6 +29,7 @@ type JobRow = {
   intro_email_status: string | null;
   email_msg_id: string | null;
   notion_created_at: string | Date | null;
+  edited_at: string | Date | null;
   customer_name: string | null;
   pm_email: string | null;
 };
@@ -188,7 +189,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null)
   const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; native_source: string | null }>(
     `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at,
             j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.key_email_status, j.contact_party,
-            j.intro_email_status, j.notion_created_at, j.native_source, c.email AS pm_email,
+            j.intro_email_status, j.notion_created_at, j.edited_at, j.native_source, c.email AS pm_email,
             t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email
      FROM platform.jobs j
      LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
@@ -218,6 +219,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null)
       keysReturned: row.keys_returned === true,
       description: row.description ?? "",
       createdAt: stamp(row.notion_created_at),
+      editedAt: stamp(row.edited_at),
       native: row.native_source === "native",
       introEmailStatus: row.intro_email_status ?? "",
       departedAt: row.departed_at ?? "",
