@@ -868,15 +868,8 @@ export async function updateQuotePage(
 
 export async function writeQuoteDocId(pageId: string, docId: string, fetchImpl: typeof fetch): Promise<void> {
   const token = notionToken();
-  if (!token) throw new Error("Quotes aren't set up yet.");
-  const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
-    method: "PATCH",
-    headers: notionHeaders(token),
-    body: JSON.stringify({ properties: { "Google Doc ID": { rich_text: [{ text: { content: docId } }] } } }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) throw new Error("The quote document id could not be saved.");
+  const wrote = await patchQuote(pageId, { "Google Doc ID": { rich_text: [{ text: { content: docId } }] } }, fetchImpl, token);
+  if (!wrote) throw new Error("The quote document id could not be saved.");
 }
 
 /** Writes the PDF id, URL, and filing status. A refused status still keeps the file fields. */
@@ -890,6 +883,37 @@ export async function saveQuotePdfLink(pageId: string, fileId: string, url: stri
 }
 
 async function patchQuote(pageId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<boolean> {
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery().catch(() => null);
+  if (opened) {
+    const rows = await opened.query<{ job_id: string | null; business: string | null; quote_number: string | null }>(
+      `SELECT job_id, business, quote_number FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
+      [pageId],
+    ).catch(() => []);
+    const jobId = rows[0]?.job_id ?? "";
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+    if (jobId && await neonOwnsJobId(jobId)) {
+      const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+      const status = typeof (properties.Status as { select?: { name?: string } } | undefined)?.select?.name === "string"
+        ? (properties.Status as { select: { name: string } }).select.name
+        : "";
+      if (status) {
+        await opened.query(
+          `UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+          [pageId, status],
+        ).catch(() => undefined);
+      }
+      await enqueueNotionBackup({
+        kind: "quote",
+        business: rows[0]?.business ?? "",
+        notionId: pageId,
+        payload: { properties, number: rows[0]?.quote_number ?? "" },
+        subject: { number: rows[0]?.quote_number ?? "" },
+        query: opened.query,
+      });
+      return true;
+    }
+  }
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${pageId}`, {
     method: "PATCH",
     headers: notionHeaders(token),

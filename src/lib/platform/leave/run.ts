@@ -453,14 +453,22 @@ export async function nativeLeaveResult(form: FormData, fetchImpl?: FetchLike): 
       return response.ok;
     },
     patchJob: async (properties) => {
-      const response = await call(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
-        method: "PATCH",
-        headers: headers(secret),
-        body: JSON.stringify({ properties }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+      const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+      return writeOwnedJobPatch({
+        jobId,
+        properties,
+        query: opened.query,
+        notionPatch: async () => {
+          const response = await call(`https://api.notion.com/v1/pages/${notionId(jobId)}`, {
+            method: "PATCH",
+            headers: headers(secret),
+            body: JSON.stringify({ properties }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          });
+          return response.ok;
+        },
       });
-      return response.ok;
     },
     comment: async (body) => {
       const response = await call("https://api.notion.com/v1/comments", {
