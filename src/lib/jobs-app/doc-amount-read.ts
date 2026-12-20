@@ -1,9 +1,10 @@
 import { amountFromDocumentText, driveFileId, type DocumentAmount } from "@/lib/jobs-app/doc-amount";
 import { loadDocumentAmountCache, upsertDocumentAmountCache } from "@/lib/jobs-app/doc-amount-cache";
+import { persistQuoteDocumentAmounts } from "@/lib/jobs-app/quote-amount-store";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 
 type CacheEntry = { modified: string; amount: DocumentAmount; cacheSource: string; checkedAt: number };
-type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string };
+type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string; id?: string; pageId?: string; jobId?: string };
 type DriveRead = { ok: boolean; text: string };
 
 const amountCache = new Map<string, CacheEntry>();
@@ -226,7 +227,7 @@ export async function applyStoredDocumentAmounts<T extends AmountRow>(rows: T[])
   return rows;
 }
 
-/** Uses the quote document amount for display, even when a stored amount is already present. Does not write the quote. */
+/** Uses the quote document amount for display, even when a stored amount is already present. Owned quotes also save that amount. */
 export async function applyLatestDocumentAmounts<T extends AmountRow>(
   rows: T[],
   fetchImpl: typeof fetch = fetch,
@@ -241,10 +242,12 @@ export async function applyLatestDocumentAmounts<T extends AmountRow>(
         const memory = amountCache.get(id);
         if (memory && memory.cacheSource !== "none" && memory.amount.amountInc) {
           row.amountInc = memory.amount.amountInc;
+          if (memory.amount.amountEx) row.amountEx = memory.amount.amountEx;
           break;
         }
       }
     }
+    await persistQuoteDocumentAmounts(rows);
     return rows;
   }
   const deadline = Date.now() + fillBudgetMs;
@@ -253,7 +256,9 @@ export async function applyLatestDocumentAmounts<T extends AmountRow>(
     const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), token, fetchImpl).catch(() => emptyAmount);
     if (found.amountInc) row.amountInc = found.amountInc;
     else if (found.note) row.amountNote = found.note;
+    if (found.amountEx) row.amountEx = found.amountEx;
   });
+  await persistQuoteDocumentAmounts(rows);
   return rows;
 }
 

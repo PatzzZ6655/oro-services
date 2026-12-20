@@ -11,6 +11,7 @@ import type {
   MappedWarranty,
 } from "@/lib/platform/map";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
+import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
 
 function empty(value: string): string | null {
   const trimmed = value.trim();
@@ -121,6 +122,7 @@ export async function replaceJobContacts(query: Query, jobId: string, links: { c
 }
 
 export async function upsertQuote(query: Query, row: MappedQuote): Promise<void> {
+  const keepAmount = await quoteKeepsDocumentAmount(query, row.notionId);
   await query(
     `INSERT INTO platform.quotes (
        notion_id, business, quote_number, job_id, property_id, customer_id, status, pricing_type, selected_option,
@@ -130,13 +132,14 @@ export async function upsertQuote(query: Query, row: MappedQuote): Promise<void>
        business = EXCLUDED.business, quote_number = EXCLUDED.quote_number, job_id = EXCLUDED.job_id,
        property_id = EXCLUDED.property_id, customer_id = EXCLUDED.customer_id, status = EXCLUDED.status,
        pricing_type = EXCLUDED.pricing_type, selected_option = EXCLUDED.selected_option, issue_date = EXCLUDED.issue_date,
-       quoted_amount_ex_gst = EXCLUDED.quoted_amount_ex_gst, option_a_min = EXCLUDED.option_a_min,
+       quoted_amount_ex_gst = CASE WHEN $18 THEN platform.quotes.quoted_amount_ex_gst ELSE EXCLUDED.quoted_amount_ex_gst END, option_a_min = EXCLUDED.option_a_min,
        option_a_max = EXCLUDED.option_a_max, option_b_min = EXCLUDED.option_b_min, option_b_max = EXCLUDED.option_b_max,
        note = EXCLUDED.note, notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
     [
       row.notionId, row.business, row.quoteNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
       empty(row.status), empty(row.pricingType), empty(row.selectedOption), day(row.issueDate), empty(row.quotedAmountExGst),
       empty(row.optionAMin), empty(row.optionAMax), empty(row.optionBMin), empty(row.optionBMax), empty(row.note), empty(row.createdAt),
+      keepAmount,
     ],
   );
 }

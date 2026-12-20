@@ -1008,6 +1008,7 @@ test("job reads and writes stay on the flag, and the cutoff helper is what choos
   assert.match(desk, /fillMissingJobCreatedAt/);
   assert.match(today, /mergeTodayRowsByCutoff/);
   assert.match(copy, /skipNeonOwnedCopy/);
+  assert.match(copy, /quoteKeepsDocumentAmount/);
   assert.match(copy, /notion_created_at/);
   assert.match(copy, /fillMissingJobCreatedAt/);
   const store = readFileSync(new URL("../src/lib/platform/store.ts", import.meta.url), "utf8");
