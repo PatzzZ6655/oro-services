@@ -7,6 +7,7 @@ import { visitLabel } from "@/lib/platform/jobs/visits";
 import { mapStatus } from "@/lib/job-status/map";
 import { patAlertSeedId, postTelegram } from "@/lib/job-status/chase";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
+import { addressLine, alertTidyEnabled, escapeHtml, mapsButton, smsButton, tidyText } from "@/lib/job-status/alert-format";
 import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
 
 /** Not added to vercel.json. OpenClaw curls this every 15 minutes. */
@@ -120,6 +121,30 @@ export function preVisitText(input: {
   return lines.join("\n");
 }
 
+/** LUM-82 tidy layout (only when TELEGRAM_ALERT_TIDY=1). */
+export function preVisitTidyText(input: {
+  time: string;
+  address: string;
+  tenants: readonly VisitTenant[];
+  status: string;
+  business: Business;
+}): string {
+  const people = visibleVisitTenants(input.tenants)
+    .map((person) => [person.name, person.phone].filter(Boolean).join(" — "))
+    .filter(Boolean)
+    .join("，");
+  const status = input.status.trim();
+  const stage = mapStatus(status)?.mainLabel ?? "";
+  const statusLabel = stage && status && stage !== status ? `${stage} · ${status}` : status;
+  const second = [people ? `👤 ${people}` : "", statusLabel, businessLabel(input.business)].filter(Boolean).join(" · ");
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(input.time.trim());
+  return tidyText({
+    emoji: "⏰",
+    title: clock ? `约 1 小时后上门 · ${clock[1].padStart(2, "0")}:${clock[2]}` : "约 1 小时后上门",
+    details: [addressLine(input.address), escapeHtml(second)],
+  });
+}
+
 /** Opens SMS reply with Depart ready. The page does not send a message until Pat confirms it on his phone. */
 export function preVisitKeyboard(input: { jobId: string; business?: string; origin?: string }): { inline_keyboard: { text: string; url: string }[][] } {
   const origin = (input.origin ?? siteUrl).replace(/\/$/, "");
@@ -206,12 +231,17 @@ export async function runPreVisitAlerts(input: {
       logSkippedNotTest();
       continue;
     }
+    const tidy = alertTidyEnabled(input.env);
+    const visit = { date: start.date, time: start.time, address: row.address ?? "", tenants, status: row.status ?? "", business };
+    const depart = preVisitKeyboard({ jobId: row.job_id, business, origin: input.origin });
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
-      text: preVisitText({ date: start.date, time: start.time, address: row.address ?? "", tenants, status: row.status ?? "", business }),
+      text: tidy ? preVisitTidyText(visit) : preVisitText(visit),
       parse_mode: "HTML",
-      disable_web_page_preview: true,
-      reply_markup: preVisitKeyboard({ jobId: row.job_id, business, origin: input.origin }),
+      reply_markup: tidy
+        ? { inline_keyboard: [[...depart.inline_keyboard[0], ...[mapsButton(visit.address), smsButton({ jobId: row.job_id, business, origin: input.origin })].filter((b) => b !== null)]] }
+        : depart,
+      ...(tidy ? { link_preview_options: { is_disabled: true } } : { disable_web_page_preview: true }),
     });
     if (!delivered) continue;
     await input.query(

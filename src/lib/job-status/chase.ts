@@ -5,6 +5,7 @@ import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
 import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
 import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
 import { editOriginalReminder, pageUrlKeyboard } from "@/lib/job-status/telegram-handled";
+import { addressLine, alertTidyEnabled, mapsButton, smsButton, tidyFields, tidyText, withUrlRow, type Keyboard } from "@/lib/job-status/alert-format";
 
 /** How long a chase waits with no status change before the reminder. */
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
@@ -273,6 +274,20 @@ export function chaseReminderText(input: { step: number; address: string; tenant
   ].join("\n");
 }
 
+/** LUM-82 tidy layout (only when TELEGRAM_ALERT_TIDY=1): 📞 title, address as a Maps link, tenant · phone. */
+export function chaseReminderTidyText(input: { step: number; address: string; tenantName: string; phone: string }): string {
+  const who = [input.tenantName.trim() || "（没有名字）", input.phone.trim() || "（没有电话）"].join(" · ");
+  return tidyText({
+    emoji: "📞",
+    title: `联系租客 · 第 ${input.step} 次还没回`,
+    details: [addressLine(input.address), `👤 ${escapeForChase(who)}`],
+  });
+}
+
+function escapeForChase(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 /** The reminder asks Pat, because the app cannot read his iPhone messages. */
 export function chaseKeyboard(id: string, secret: string): { inline_keyboard: { text: string; callback_data: string }[][] } {
   return {
@@ -494,8 +509,13 @@ export async function runChaseNag(input: {
       logSkippedNotTest();
       continue;
     }
-    const text = chaseReminderText({ step: row.step, address: row.address ?? "", tenantName: row.tenant_name ?? "", phone: row.phone ?? "" });
-    const delivered = await input.send("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, reply_markup: chaseKeyboard(row.id, secret) });
+    const tidy = alertTidyEnabled(env);
+    const fields = { step: row.step, address: row.address ?? "", tenantName: row.tenant_name ?? "", phone: row.phone ?? "" };
+    const text = tidy ? chaseReminderTidyText(fields) : chaseReminderText(fields);
+    const keyboard: Keyboard = tidy
+      ? withUrlRow(chaseKeyboard(row.id, secret), [mapsButton(fields.address), smsButton({ jobId: row.job_id })])
+      : chaseKeyboard(row.id, secret);
+    const delivered = await input.send("sendMessage", { chat_id: chatId, text, reply_markup: keyboard, ...(tidy ? tidyFields(false) : { disable_web_page_preview: true }) });
     if (!delivered) continue;
     await input.query(`UPDATE platform.tenant_chases SET reminded_at = now() WHERE id = $1`, [row.id]);
     sent += 1;

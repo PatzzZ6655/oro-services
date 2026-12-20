@@ -4,6 +4,7 @@ import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldR
 import { sendOpportunityReminders } from "@/lib/job-status/opportunity-remind";
 import { advanceApprovedQuotes } from "@/lib/job-status/quote-approved";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
+import { addressLine, alertTidyEnabled, escapeHtml, mapsButton, smsButton, tidyFields, tidyText, withUrlRow, type Keyboard } from "@/lib/job-status/alert-format";
 
 function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
   if (passesTestJobGate(phone, env)) return true;
@@ -38,6 +39,7 @@ export async function runReminderCheck(input: {
   if (nag.reason !== "done") return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length };
   if (!chaseEnabled(input.env) || !chaseWindow(now)) return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length };
   const env = input.env as { TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
+  const tidy = alertTidyEnabled(input.env);
   const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
   const secret = env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
   let keys = 0;
@@ -67,8 +69,17 @@ export async function runReminderCheck(input: {
     if (!keyReminderDue({ id: row.id, flow: row.flow, whenDate: row.when_date ?? "", whenTime: row.when_time ?? "", askedAt, stoppedAt, paused: Boolean(row.reminder_paused_at) }, now)) continue;
     if (!reminderAllowed([row.phone ?? "", ...(await jobPhones(input.query, row.job_id ?? ""))], input.env)) continue;
     const flow: KeyFlow = row.flow === "return" ? "return" : "collect";
-    const text = keyCheckText({ flow, address: row.address ?? "", whenLabel: visitWhenLabel(row.when_date ?? "", row.when_time ?? "") });
-    const delivered = await input.send("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, reply_markup: keyCheckKeyboard(row.id, secret, signedCallback, flow === "return") });
+    const whenLabel = visitWhenLabel(row.when_date ?? "", row.when_time ?? "");
+    const text = tidy
+      ? tidyText({ emoji: "🔑", title: flow === "return" ? "钥匙还了吗？" : "钥匙拿到了吗？", details: [addressLine(row.address ?? ""), escapeHtml(whenLabel)] })
+      : keyCheckText({ flow, address: row.address ?? "", whenLabel });
+    const keyBoard = keyCheckKeyboard(row.id, secret, signedCallback, flow === "return");
+    const delivered = await input.send("sendMessage", {
+      chat_id: chatId,
+      text,
+      reply_markup: tidy ? withUrlRow(keyBoard, [mapsButton(row.address ?? ""), smsButton({ jobId: row.job_id })]) : keyBoard,
+      ...(tidy ? tidyFields(false) : { disable_web_page_preview: true }),
+    });
     if (!delivered) continue;
     await input.query(`UPDATE platform.tenant_chases SET asked_at = now() WHERE id = $1`, [row.id]);
     keys += 1;
@@ -90,9 +101,11 @@ export async function runReminderCheck(input: {
     );
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
-      text: `空置工单\n${job.address || "（没有地址）"}\n收钥匙，还是联系房东？`,
-      disable_web_page_preview: true,
-      reply_markup: vacantKeyboard(id, secret, signedCallback),
+      text: tidy
+        ? tidyText({ emoji: "🔑", title: "空置工单", details: [addressLine(job.address ?? ""), "收钥匙，还是联系房东？"] })
+        : `空置工单\n${job.address || "（没有地址）"}\n收钥匙，还是联系房东？`,
+      reply_markup: tidy ? withUrlRow(vacantKeyboard(id, secret, signedCallback), [mapsButton(job.address ?? "")]) : vacantKeyboard(id, secret, signedCallback),
+      ...(tidy ? tidyFields(false) : { disable_web_page_preview: true }),
     });
     if (delivered) keys += 1;
   }
@@ -113,9 +126,14 @@ export async function runReminderCheck(input: {
     );
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
-      text: `钥匙要还了\n${job.address || "（没有地址）"}\n先选日期。这时不给物业发邮件。`,
-      disable_web_page_preview: true,
-      reply_markup: { inline_keyboard: [[{ text: "选还钥匙时间", callback_data: signedCallback("kt", id, secret) }], [{ text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) }]] },
+      text: tidy
+        ? tidyText({ emoji: "🔑", title: "钥匙要还了", details: [addressLine(job.address ?? ""), "先选日期。这时不给物业发邮件。"] })
+        : `钥匙要还了\n${job.address || "（没有地址）"}\n先选日期。这时不给物业发邮件。`,
+      reply_markup: (() => {
+        const board: Keyboard = { inline_keyboard: [[{ text: "选还钥匙时间", callback_data: signedCallback("kt", id, secret) }], [{ text: "PM 让等 / Waiting", callback_data: signedCallback("kw", id, secret) }]] };
+        return tidy ? withUrlRow(board, [mapsButton(job.address ?? "")]) : board;
+      })(),
+      ...(tidy ? tidyFields(false) : { disable_web_page_preview: true }),
     });
     if (delivered) keys += 1;
   }
@@ -156,9 +174,14 @@ export async function runReminderCheck(input: {
     const chaseId = /^[0-9a-f]{16}$/.test(job.chase_id ?? "") ? job.chase_id ?? "" : "";
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
-      text: `还在等\n${job.address || "（没有地址）"}\n可以开工，或再选一个日期。`,
-      disable_web_page_preview: true,
-      reply_markup: chaseId ? resumeKeyboard(chaseId, secret, signedCallback) : { inline_keyboard: [] },
+      text: tidy
+        ? tidyText({ emoji: "⏸️", title: "还在等", details: [addressLine(job.address ?? ""), "可以开工，或再选一个日期。"] })
+        : `还在等\n${job.address || "（没有地址）"}\n可以开工，或再选一个日期。`,
+      reply_markup: (() => {
+        const board: Keyboard = chaseId ? resumeKeyboard(chaseId, secret, signedCallback) : { inline_keyboard: [] };
+        return tidy ? withUrlRow(board, [mapsButton(job.address ?? "")]) : board;
+      })(),
+      ...(tidy ? tidyFields(false) : { disable_web_page_preview: true }),
     });
     if (!delivered) continue;
     await input.query(`UPDATE platform.jobs SET waiting_reminded_at = now() WHERE notion_id = $1`, [job.id]);

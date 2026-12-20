@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chaseEnabled, chaseWindow, readSignedCallback, signedCallback } from "@/lib/job-status/chase";
 import { handledEditBody } from "@/lib/job-status/telegram-dispatch";
+import { addressLine, alertTidyEnabled, escapeHtml, tidyFields, tidyText, withUrlRow, type InlineButton } from "@/lib/job-status/alert-format";
 import { melbourneYmd } from "@/lib/jobs-app/note-groups";
 import { listJobNotes, patchJobNoteItems, type ReadNote } from "@/lib/jobs-app/job-notes-store";
 import {
@@ -37,6 +38,21 @@ export function opportunityReminderText(input: {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** LUM-82 tidy layout (only when TELEGRAM_ALERT_TIDY=1): links move into buttons, silent. */
+export function opportunityReminderTidyText(input: { address: string; suggested: string; observed: string }): string {
+  const notes = [input.suggested.trim() ? `建议：${input.suggested.trim()}` : "", input.observed.trim() ? `看到：${input.observed.trim()}` : ""].filter(Boolean).join(" · ");
+  return tidyText({ emoji: "💡", title: "以后的机会", details: [addressLine(input.address), escapeHtml(notes)] });
+}
+
+export function opportunityTidyLinks(input: { jobHref: string; quoteHref: string; noteHref: string; photosHref: string }): InlineButton[] {
+  return [
+    input.jobHref ? { text: "工单", url: input.jobHref } : null,
+    input.quoteHref ? { text: "报价草稿", url: input.quoteHref } : null,
+    input.photosHref ? { text: "照片", url: input.photosHref } : null,
+    input.noteHref ? { text: "笔记", url: input.noteHref } : null,
+  ].flatMap((b) => (b ? [b] : []));
 }
 
 function newOpportunityToken(): string {
@@ -97,11 +113,15 @@ export async function sendOpportunityReminders(input: {
       noteHref: absoluteStaffUrl(opportunityNoteHref(note.id), input.origin),
       photosHref: absoluteStaffUrl(opportunityPhotosHref(note.jobId), input.origin),
     });
+    const tidy = alertTidyEnabled(input.env);
+    const links = { jobHref: absoluteStaffUrl(opportunityJobHref({ jobId: note.jobId, business }), input.origin), quoteHref: absoluteStaffUrl(opportunityQuoteHref({ jobId: note.jobId, business, address, title: note.title }), input.origin), noteHref: absoluteStaffUrl(opportunityNoteHref(note.id), input.origin), photosHref: absoluteStaffUrl(opportunityPhotosHref(note.jobId), input.origin) };
     const delivered = await input.send("sendMessage", {
       chat_id: chatId,
-      text,
-      disable_web_page_preview: true,
-      reply_markup: opportunityKeyboard(token, secret),
+      text: tidy ? opportunityReminderTidyText({ address, suggested: note.items.suggested ?? "", observed: note.items.observed ?? "" }) : text,
+      reply_markup: tidy
+        ? (() => { const board = withUrlRow(opportunityKeyboard(token, secret), opportunityTidyLinks(links)); return board; })()
+        : opportunityKeyboard(token, secret),
+      ...(tidy ? tidyFields(true) : { disable_web_page_preview: true }),
     });
     if (!delivered) continue;
     const marked = await patchJobNoteItems(note.id, { remindedOn: fields.remindOn, remindToken: token });
