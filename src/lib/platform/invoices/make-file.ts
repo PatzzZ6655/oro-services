@@ -76,7 +76,7 @@ export async function tickNotionReminder(input: {
   const page = rows.find((row) => row.number === input.number.trim());
   if (!page) return false;
   const properties = notionReminderSentProperties(input.overdue);
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(input.jobId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
@@ -138,7 +138,7 @@ async function patchInvoicePage(input: {
   }).catch(() => []);
   const page = rows.find((row) => row.number === input.number.trim());
   if (!page) return false;
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(input.jobId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");

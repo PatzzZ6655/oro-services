@@ -757,7 +757,7 @@ async function recentQuotesForJob(business: Business, jobPageId: string, fetchIm
 }
 
 export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobPageId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);

@@ -14,7 +14,7 @@ import { contactDisplay, contactSaveLine } from "@/lib/jobs-app/contact-save";
 import type { JobContact, JobRecord } from "@/lib/jobs-app/job-record";
 import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
-import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { quotingStatus, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision";
 import { mapsHref } from "@/lib/jobs-app/address";

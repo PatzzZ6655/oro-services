@@ -11,7 +11,7 @@ import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { amountFillHint, amountFillMaxRounds, shouldContinueAmountFill } from "@/lib/jobs-app/doc-amount-fill";
 import { docListChips, docListMatchesSearch, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
-import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 
 export function DocList({ kind }: { kind: DocListKind }) {

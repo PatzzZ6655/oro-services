@@ -200,7 +200,7 @@ export async function openCompletionQuery(): Promise<{ query: Query; branch: str
 function completionBox(jobId: string, ticked: boolean, fetchImpl: FetchLike): () => Promise<boolean> {
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   return async () => {
-    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+    const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
     if (await neonOwnsJobId(jobId)) {
       const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
       const opened = await openBillingQuery().catch(() => null);
@@ -235,7 +235,7 @@ export function completionUntick(jobId: string, fetchImpl: FetchLike = fetch): (
 
 /** yes when Make or this app already ticked the job. unknown when Notion could not be read. */
 export async function completionWasEmailed(jobId: string, fetchImpl: FetchLike = fetch): Promise<"yes" | "no" | "unknown"> {
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobId)) {
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return "unknown";

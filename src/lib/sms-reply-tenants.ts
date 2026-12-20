@@ -1,7 +1,7 @@
 import { groupGreeting } from "@/lib/jobs-app/sms";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
-import type { SmsJobContact } from "@/lib/sms-reply-jobs";
+import type { SmsJobContact } from "@/lib/sms-reply-job-view";
 
 /** Placeholder tenants stay out of the picker. A real tenant is unchanged. */
 export function visibleSmsTenants(contacts: readonly SmsJobContact[]): SmsJobContact[] {

@@ -248,7 +248,7 @@ async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionI
 }
 
 async function listOwnedInvoicesForJob(input: { business: InvoiceBusiness; jobId: string; type: string }): Promise<NotionInvoiceRow[] | null> {
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (!(await neonOwnsJobId(input.jobId))) return null;
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);

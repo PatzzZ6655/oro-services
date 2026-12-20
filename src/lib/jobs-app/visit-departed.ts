@@ -48,7 +48,7 @@ function rowFrom(properties: Record<string, unknown> | undefined): VisitDepartRo
 
 /** Reads visit Departed At. Nothing is written. */
 export async function loadVisitDepartedAt(business: Business, jobId: string, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<string> {
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);

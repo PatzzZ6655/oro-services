@@ -14,7 +14,7 @@ import { saveVisit } from "@/lib/jobs-app/visit";
 import { onTheWayChoices, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
 import { nextSmsTone, smsToneAt } from "@/lib/sms-reply";
 import { clearSmsReplyStorage, smsBodyHref, smsReplyBrands, smsTestComposeHref, type SmsReplyBrand } from "@/lib/sms-reply-client";
-import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-jobs";
+import { smsJobPickerLabel, type SmsJobContact, type SmsOpenJob } from "@/lib/sms-reply-job-view";
 import { firstBookingSms } from "@/lib/sms-first-booking";
 import {
   defaultSmsTenants,

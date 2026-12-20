@@ -81,7 +81,7 @@ function selectName(value: unknown): string {
 }
 
 async function readOwnedIntro(jobId: string): Promise<{ status: string; payload: string; threadId: string; messageId: string } | null> {
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (!(await neonOwnsJobId(jobId))) return null;
   const opened = await openBillingQuery().catch(() => null);
   if (!opened) return { status: "", payload: "", threadId: "", messageId: "" };

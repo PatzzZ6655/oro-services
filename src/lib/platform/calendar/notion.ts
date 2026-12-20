@@ -86,7 +86,8 @@ export async function writeCalendarNotion(input: {
   const jobId = input.jobId.replace(/-/g, "").trim();
   if (!jobId) return false;
   if (!input.clear && !(input.eventId ?? "").trim()) return false;
-  const { neonOwnsJobId, writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
   if (await neonOwnsJobId(jobId)) {
     return writeOwnedJobPatch({
       jobId,

@@ -2,7 +2,6 @@ import { isSmsTestJob } from "@/lib/sms-job-statuses";
 import { listAllNotionJobs, smsJobContacts } from "@/lib/sms-reply-jobs";
 import { businessLabel, isBusiness, type Business, type LeaveResult } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
-import { isTestJob } from "@/lib/platform/test-job";
 
 export function leaveShowsSmsPicker(result: { testLeave?: boolean; hidePersonalSms?: boolean }): boolean {
   return result.testLeave !== true && result.hidePersonalSms !== true;
@@ -11,11 +10,8 @@ export function leaveShowsSmsPicker(result: { testLeave?: boolean; hidePersonalS
 export const testLeaveNote = "TEST job: nothing sent to Make";
 export const testWordDraftNote = "TEST job: Word draft not generated, Make not called";
 
-/** The same positive TEST check the SMS-reply Depart guard uses. The guard-off "everyone passes" case is not included. */
-export function isDepartStyleTestJob(input: { title?: string; address?: string; phones?: readonly string[] }): boolean {
-  if (isSmsTestJob(input.title ?? "") || isSmsTestJob(input.address ?? "")) return true;
-  return (input.phones ?? []).some((phone) => isTestJob(phone));
-}
+export { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
+import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 
 function sameJob(left: string, right: string): boolean {
   return left.replace(/-/g, "").toLowerCase() === right.replace(/-/g, "").toLowerCase();

@@ -5,6 +5,10 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { isBusiness, type Business, type JobsError } from "@/lib/jobs-app/types";
 import { checked, dateStart, rollupEmail, rollupText, selectName } from "@/lib/platform/fields";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-job-view";
+
+export type { SmsJobContact, SmsOpenJob } from "@/lib/sms-reply-job-view";
+
 /**
  * Active jobs are read from the Emoro and Emporo Notion Jobs databases,
  * filtered by the status names in sms-job-statuses.ts. Tenant names and
@@ -12,11 +16,6 @@ import { cleanJobId } from "@/lib/jobs-app/webhooks";
  * The only Notion write is saveTenantPhone, and only after Pat confirms.
  * Nothing here calls the Depart, Leave, or new-job webhooks.
  */
-
-export type SmsJobContact = {
-  name: string;
-  phone: string;
-};
 
 export type SmsTenantPage = {
   pageId: string;
@@ -29,36 +28,6 @@ export type SmsPhoneLink = {
   jobId: string;
   name: string;
   phone: string;
-};
-
-export type SmsOpenJob = {
-  business: Business;
-  jobId: string;
-  title: string;
-  address: string;
-  status: string;
-  scheduled: string;
-  tenant?: string;
-  tenantPhone?: string;
-  tenantEmail?: string;
-  pmEmail?: string;
-  vacant?: boolean;
-  keyPickupOn?: string;
-  keyEmailStatus?: string;
-  keysReturned?: boolean;
-  customer?: string;
-  emergency?: boolean;
-  contactParty?: string;
-  description?: string;
-  createdAt?: string;
-  editedAt?: string;
-  introEmailStatus?: string;
-  introEmailAt?: string;
-  emailThreadId?: string;
-  emailMsgId?: string;
-  departedAt?: string;
-  completedAt?: string;
-  completionEmailed?: boolean;
 };
 
 const notionVersion = "2025-09-03";
@@ -379,7 +348,7 @@ export function departJobStatuses(business: Business): string[] {
 
 /** One job page, used when a Depart link points at a status the list query missed. */
 export async function readSmsJobPage(business: Business, jobId: string, fetchImpl?: FetchLike): Promise<SmsOpenJob | null> {
-  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobId)) {
     const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
     const jobs = await listNeonDeskJobs(business).catch(() => []);
@@ -475,13 +444,7 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
   return jobs;
 }
 
-/** Business and the last six characters of the page id, so same-address TEST jobs can be told apart. */
-export function smsJobPickerLabel(job: { business: string; jobId: string; address: string; title: string }): string {
-  const place = (job.address || job.title).trim();
-  const brand = job.business === "emporo" ? "Emporo" : "Emoro";
-  const id = job.jobId.replace(/-/g, "").slice(-6);
-  return `${place} · ${brand} · ${id}`;
-}
+export { smsJobPickerLabel } from "@/lib/sms-reply-job-view";
 
 /** Keep the configured active statuses. A depart list also keeps invoicing and return visits. Drop a title or address that starts with TEST. */
 export function keepActiveSmsJobs(jobs: SmsOpenJob[], includeTest = smsIncludeTestJobs(), depart = false): SmsOpenJob[] {

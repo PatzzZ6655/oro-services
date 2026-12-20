@@ -9,7 +9,7 @@ import { findMissedSteps, missedStepThresholds, type MissedAlert, type MissedJob
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 import { platformSources } from "@/lib/platform/catalog";
 import type { Business } from "@/lib/jobs-app/types";
-import { neonOwnsJobId } from "@/lib/platform/cutover/owned";
+import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
 
 export const missedStepCron = {
   path: "/api/platform/missed-steps",
