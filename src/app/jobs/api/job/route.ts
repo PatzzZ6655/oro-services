@@ -136,7 +136,7 @@ export async function POST(request: Request) {
 
   if (action === "remove") {
     const pageId = typeof body?.pageId === "string" ? body.pageId : "";
-    if (!(await archiveContact(pageId))) return jobsJson({ ok: false, message: "That contact could not be removed." }, 502);
+    if (!(await archiveContact(pageId, typeof body?.jobId === "string" ? body.jobId : ""))) return jobsJson({ ok: false, message: "That contact could not be removed." }, 502);
     return jobsJson({ ok: true });
   }
 
@@ -281,8 +281,27 @@ async function rememberStatus(business: Business, jobId: string, from: string, t
   }, "jobs").catch(() => undefined);
 }
 
-async function archiveContact(pageId: string): Promise<boolean> {
+async function archiveContact(pageId: string, jobId = ""): Promise<boolean> {
   if (!pageId) return false;
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (jobId && await neonOwnsJobId(jobId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) return false;
+    await opened.query(`DELETE FROM platform.job_tenants WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`, [pageId]);
+    await opened.query(`DELETE FROM platform.job_contacts WHERE contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', '')`, [pageId]).catch(() => undefined);
+    await enqueueNotionBackup({ kind: "contact", notionId: pageId, payload: { properties: { Name: { title: [] } } }, query: opened.query });
+    const token = process.env.NOTION_TOKEN?.trim() ?? "";
+    if (token) {
+      await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
+        body: JSON.stringify({ archived: true }),
+      }).catch(() => null);
+    }
+    return true;
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return false;
   const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {

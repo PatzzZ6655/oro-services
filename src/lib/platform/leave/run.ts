@@ -135,6 +135,29 @@ async function notionQuery(source: string, body: unknown, fetchImpl: FetchLike, 
 }
 
 export async function loadLeaveFacts(business: Business, jobId: string, fetchImpl: FetchLike = fetch): Promise<LeaveFacts | null> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(jobId)) {
+    const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
+    const job = await loadNeonJob(business, jobId);
+    if (!job) return null;
+    const opened = await openBillingQuery().catch(() => null);
+    const visits = opened
+      ? await opened.query<{ id: string; position: number | null }>(
+        `SELECT id, position FROM platform.job_visits WHERE replace(job_id, '-', '') = replace($1, '-', '') ORDER BY position DESC LIMIT 1`,
+        [jobId],
+      ).catch(() => [])
+      : [];
+    const visit = visits[0];
+    return {
+      title: job.title,
+      address: job.address,
+      vacant: job.vacant,
+      replyTo: job.emailMsgId ?? "",
+      status: job.status,
+      people: job.contacts.map((contact) => ({ name: contact.name, phone: contact.phone, email: contact.email, role: "Tenant" })),
+      openVisit: visit ? { id: visit.id, number: visit.position ?? 0, photos: "" } : null,
+    };
+  }
   const secret = process.env.NOTION_TOKEN?.trim() ?? "";
   const id = notionId(jobId);
   if (!secret || !id) return null;

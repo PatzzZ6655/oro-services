@@ -11,7 +11,8 @@ const quoteSources: Record<Business, string> = {
 };
 
 /** Notion's Due Date formula is Issue Date plus 14 days. The quote doc calls that valid until. */
-export const quoteValidDays = 14;
+export { quoteValidDays, addCalendarDays, quoteValidUntil } from "@/lib/jobs-app/quote-valid";
+import { quoteValidDays, addCalendarDays, quoteValidUntil } from "@/lib/jobs-app/quote-valid";
 
 /** Reads after the first one. The waits add up to about 60 seconds. */
 export const quoteDocPollDelaysMs = [1_000, 2_000, 4_000, 7_000, 11_000, 15_000, 20_000];
@@ -43,23 +44,11 @@ export function jobPropertyKey(business: Business): string {
   return business === "emoro" ? "Property" : "Properties (Plumbing)";
 }
 
-export function jobAddressKey(business: Business): string {
-  return business === "emoro" ? "Property Address (rollup)" : "Address Rollup";
-}
+export { jobAddressKey } from "@/lib/jobs-app/job-address-key";
+import { jobAddressKey } from "@/lib/jobs-app/job-address-key";
 
 export function melbourneDate(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-}
-
-export function addCalendarDays(isoDate: string, days: number): string {
-  const [year, month, day] = isoDate.slice(0, 10).split("-").map(Number);
-  const date = new Date(Date.UTC(year, (month || 1) - 1, day || 1));
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-export function quoteValidUntil(issueDate: string): string {
-  return addCalendarDays(issueDate, quoteValidDays);
 }
 
 export function quoteIssueDate(existing: string, now: Date): string {
@@ -825,6 +814,19 @@ export async function createQuotePage(
   if (!response.ok) throw new Error("The quote page could not be created.");
   const json = (await response.json()) as { id?: string };
   if (!json.id) throw new Error("The quote page could not be created.");
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(input.jobPageId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (opened) {
+      await opened.query(
+        `INSERT INTO platform.quotes (notion_id, business, quote_number, job_id, status, issue_date, quoted_amount_ex_gst)
+         VALUES ($1, $2, $3, $4, 'Draft', $5, $6)
+         ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, issue_date = EXCLUDED.issue_date, quoted_amount_ex_gst = EXCLUDED.quoted_amount_ex_gst`,
+        [json.id, input.business, input.quoteId, input.jobPageId, input.issueDate, input.quotedAmount ?? null],
+      ).catch(() => undefined);
+    }
+  }
   return json.id;
 }
 
@@ -832,6 +834,26 @@ export async function updateQuotePage(
   input: { business: Business; pageId: string; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<void> {
+  const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+  if (await neonOwnsJobId(input.jobPageId)) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened) throw new Error("The quote page could not be updated.");
+    await opened.query(
+      `UPDATE platform.quotes SET quote_number = $2, issue_date = $3, quoted_amount_ex_gst = $4 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
+      [input.pageId, input.quoteId, input.issueDate, input.quotedAmount ?? null],
+    );
+    await enqueueNotionBackup({
+      kind: "quote",
+      business: input.business,
+      notionId: input.pageId,
+      payload: { properties: quotePageProperties(input), number: input.quoteId },
+      subject: { number: input.quoteId },
+      query: opened.query,
+    });
+    return;
+  }
   const token = notionToken();
   if (!token) throw new Error("Quotes aren't set up yet.");
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${input.pageId}`, {

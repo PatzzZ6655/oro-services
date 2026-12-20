@@ -1,6 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
-import { jobAddressKey } from "@/lib/jobs-app/quote-doc";
+import { jobAddressKey } from "@/lib/jobs-app/job-address-key";
 import { readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { notionId, rollupText } from "@/lib/platform/fields";
 import { realSwitchOn } from "@/lib/platform/real-switch";

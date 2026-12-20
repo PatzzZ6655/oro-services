@@ -63,7 +63,14 @@ test("remaining Notion paths and the OpenClaw job list apply the cutoff", () => 
     assert.match(source, /neonOwnsJobId|chooseDeskJobs|neonPrimaryOn|writeOwnedJobPatch/, file);
   }
   const openClaw = readFileSync(new URL("../src/app/api/platform/cutoff-jobs/route.ts", import.meta.url), "utf8");
-  assert.match(openClaw, /listAllNotionJobs/);
+  assert.match(openClaw, /loadOpenClawJobs/);
+  const loader = readFileSync(new URL("../src/lib/platform/cutover/openclaw-jobs.ts", import.meta.url), "utf8");
+  for (const field of ["vacantCollectKeys", "google_calendar_event_id", "address_url", "job_tenants", "scheduled_end", "keys_returned", "agencyAddress"]) {
+    assert.match(loader, new RegExp(field));
+  }
+  const contacts = readFileSync(new URL("../src/lib/sms-reply-jobs.ts", import.meta.url), "utf8");
+  assert.match(contacts, /platform\.job_tenants/);
+  assert.match(contacts, /ownedJobsWhenNotionFails/);
   const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
   assert.equal(vercel.includes("notion-backup"), false);
   assert.equal(vercel.includes("cutoff-jobs"), false);

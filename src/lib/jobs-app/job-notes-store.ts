@@ -147,8 +147,14 @@ export async function listNoteJobs(fetchImpl?: FetchLike): Promise<{ status: num
       }),
     );
   }
+  const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
+  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
   const jobs = listed.body.jobs
-    .map((job) => toNoteJob(job, job.tenant || names.get(`${job.business}:${job.jobId}`) || ""));
+    .map((job) => {
+      const owned = neonPrimaryOn() && (job.native === true || neonOwnsJob(job.createdAt || ""));
+      const tenant = owned ? (job.tenant || "") : (job.tenant || names.get(`${job.business}:${job.jobId}`) || "");
+      return toNoteJob(job, tenant);
+    });
   return { status: 200, jobs, message: "" };
 }
 
