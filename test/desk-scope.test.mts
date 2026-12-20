@@ -50,21 +50,50 @@ test("desk scopes keep Aftercare and Combined open, and Closed covers Cancelled,
 });
 
 test("Complete and Closed stay on the filter bar, All hides history, and docs stay with the returned jobs", () => {
-  assert.deepEqual(deskListMainChoices([{ main: "quoting" }]).map((choice) => choice.id), ["all", "quoting", "complete", "closed"]);
+  assert.deepEqual(deskListMainChoices([{ main: "quoting" }]).map((choice) => choice.id), ["all", "quoting", "combined", "complete", "aftercare", "closed"]);
   const open = row({ jobId: "open", status: "Quoting", main: "quoting" });
   const aftercare = row({ jobId: "care", status: "Aftercare (Scheduled)", main: "complete" });
   const done = row({ jobId: "done", status: "Complete", main: "complete" });
   const cancelled = row({ jobId: "gone", status: "Cancelled", main: "closed" });
   const combined = row({ jobId: "pair", status: "Combined", main: "closed" });
-  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.id), ["all", "quoting", "aftercare", "complete", "combined", "closed"]);
-  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.label), ["All", "Quoting", "Aftercare", "Complete", "Combined", "Closed"]);
+  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.id), ["all", "quoting", "combined", "complete", "aftercare", "closed"]);
+  assert.deepEqual(deskListMainChoices([open, aftercare, combined]).map((choice) => choice.label), ["All", "Quoting", "Combined", "Complete", "Aftercare", "Closed"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "all").map((item) => item.jobId), ["open", "care", "pair"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "aftercare").map((item) => item.jobId), ["care"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "combined").map((item) => item.jobId), ["pair"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "complete").map((item) => item.jobId), ["done"]);
   assert.deepEqual(deskRowsForListMain([open, aftercare, done, cancelled, combined], "closed").map((item) => item.jobId), ["gone"]);
+  assert.deepEqual(deskRowsForListMain([open], "aftercare").map((item) => item.jobId), []);
+  assert.deepEqual(deskRowsForListMain([open], "combined").map((item) => item.jobId), []);
   assert.deepEqual(deskDocsForJobs([{ jobId: "open-1" }, { jobId: "done" }], [{ jobId: "open1" }]).map((doc) => doc.jobId), ["open-1"]);
   assert.equal(mergeDeskRows([open], [done, open]).length, 2);
+});
+
+test("Combined and Aftercare chips stay visible with 0 matching jobs, Combined after Quoting, Aftercare after Complete", () => {
+  const empty = deskListMainChoices([]);
+  assert.deepEqual(empty.map((choice) => choice.id), ["all", "combined", "complete", "aftercare", "closed"]);
+  assert.deepEqual(empty.map((choice) => choice.label), ["All", "Combined", "Complete", "Aftercare", "Closed"]);
+
+  const quotingOnly = deskListMainChoices([{ main: "quoting", status: "Quoting" }]);
+  const quotingIds = quotingOnly.map((choice) => choice.id);
+  assert.equal(quotingIds.includes("combined"), true);
+  assert.equal(quotingIds.includes("aftercare"), true);
+  assert.equal(quotingIds.indexOf("combined"), quotingIds.indexOf("quoting") + 1);
+  assert.equal(quotingIds.indexOf("aftercare"), quotingIds.indexOf("complete") + 1);
+  assert.equal(quotingIds.indexOf("closed"), quotingIds.indexOf("aftercare") + 1);
+
+  const full = deskListMainChoices([
+    { main: "new", status: "New Work Order" },
+    { main: "contacting", status: "Contacting Tenant 1" },
+    { main: "quoting", status: "Quoting" },
+    { main: "in_progress", status: "In Progress" },
+    { main: "finished", status: "Mark as Job Finish" },
+    { main: "invoicing", status: "Invoicing (final)" },
+    { main: "complete", status: "Complete" },
+    { main: "closed", status: "Cancelled" },
+  ]);
+  assert.deepEqual(full.map((choice) => choice.id), ["all", "new", "contacting", "quoting", "combined", "in_progress", "finished", "invoicing", "complete", "aftercare", "closed"]);
+  assert.deepEqual(full.map((choice) => choice.label), ["All", "New", "Contacting Tenant", "Quoting", "Combined", "In Progress", "Finished, to invoice", "Invoicing", "Complete", "Aftercare", "Closed"]);
 });
 
 test("Notion and Neon desk queries skip Complete and Cancelled unless that scope is requested", async () => {

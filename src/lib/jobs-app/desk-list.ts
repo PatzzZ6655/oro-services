@@ -88,7 +88,7 @@ export const deskClosedStatuses = ["Cancelled", "Bad Debt", "Refund"] as const;
 
 export type DeskListFilter = "all" | MainStatus | "aftercare" | "combined";
 
-export const deskListFilterOrder: readonly Exclude<DeskListFilter, "all">[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "aftercare", "complete", "combined", "closed"];
+export const deskListFilterOrder: readonly Exclude<DeskListFilter, "all">[] = ["new", "contacting", "quoting", "combined", "in_progress", "finished", "invoicing", "complete", "aftercare", "closed"];
 
 export const deskListFilterLabels: Record<Exclude<DeskListFilter, "all">, string> = {
   ...deskMainLabels,
@@ -186,11 +186,11 @@ export function deskMainChoices(rows: readonly { main: string; status?: string }
   ];
 }
 
-/** Complete and Closed stay on the filter bar even before those jobs are loaded. Aftercare and Combined show when those open jobs are present. */
+/** Complete, Closed, Aftercare, and Combined stay on the filter bar even when that business has none of those jobs. */
 export function deskListMainChoices(rows: readonly { main: string; status?: string }[]): { id: DeskListFilter; label: string }[] {
   return [
     { id: "all", label: "All" },
-    ...deskListFilterOrder.filter((id) => id === "complete" || id === "closed" || deskFilterPresent(rows, id)).map((id) => ({ id, label: deskListFilterLabels[id] })),
+    ...deskListFilterOrder.filter((id) => id === "complete" || id === "closed" || id === "aftercare" || id === "combined" || deskFilterPresent(rows, id)).map((id) => ({ id, label: deskListFilterLabels[id] })),
   ];
 }
 
