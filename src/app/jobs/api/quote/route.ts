@@ -68,7 +68,7 @@ import { draftEmailQuote, splitQuoteEmail } from "@/lib/jobs-app/draft-ai";
 export const maxDuration = 120;
 
 function variationAction(value: unknown): VariationAction | "" {
-  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "reject1" || value === "reject2" || value === "next") return value;
+  if (value === "copy1" || value === "copy2" || value === "fence" || value === "export1" || value === "export2" || value === "move1" || value === "move2" || value === "reject1" || value === "reject2" || value === "moveFence" || value === "rejectFence" || value === "next") return value;
   return "";
 }
 
@@ -248,7 +248,7 @@ export async function POST(request: Request) {
     const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
     if (!action || !pageId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a variation.", changed: false, sent: false }, 400);
     const variationTest = isDepartStyleTestJob({ title, address, phones });
-    if (action === "export1" || action === "export2" || action === "move1" || action === "move2" || action === "reject1" || action === "reject2") {
+    if (action === "export1" || action === "export2" || action === "move1" || action === "move2" || action === "reject1" || action === "reject2" || action === "moveFence" || action === "rejectFence") {
       if (!variationFileOpen(process.env, variationTest)) {
         return jobsJson({ ok: false, message: "Export or move of an existing variation is off for this job. Nothing was changed.", changed: false, sent: false }, 403);
       }
@@ -546,6 +546,7 @@ export async function POST(request: Request) {
               fenceDocId: side?.fenceDocId ?? page.fenceDocId ?? "",
               fenceDocUrl: docLink(side?.fenceDocId ?? page.fenceDocId ?? ""),
               fencePdfUrl: side?.fencePdfUrl ?? page.fencePdfUrl ?? "",
+              fenceFiled: side?.fenceFiled ?? "",
               pdfUrl: link?.pdfUrl || page.pdfUrl || "",
               status: link?.status || page.status || "Draft",
               decisionStatus: page.status || "",

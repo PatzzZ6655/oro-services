@@ -12,3 +12,14 @@ export function variationDecisionMark(kind: "variation1" | "variation2", status:
   if (status.trim() === variationRejectedStatus(kind)) return "reject";
   return "";
 }
+
+export const fenceApprovedStatus = "Approved (fence)_Webhook";
+export const fenceRejectedStatus = "Rejected (fence)_Webhook";
+
+/** Blank until Fence is approved or rejected. A filed PDF folder wins over a later quote status. */
+export function fenceDecisionMark(status: string, filed: "" | "approve" | "reject"): "" | "approve" | "reject" {
+  if (filed === "approve" || filed === "reject") return filed;
+  if (status.trim() === fenceApprovedStatus) return "approve";
+  if (status.trim() === fenceRejectedStatus) return "reject";
+  return "";
+}

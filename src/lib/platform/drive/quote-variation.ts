@@ -8,9 +8,9 @@ import { readDriveFile } from "@/lib/platform/drive/invoice-move";
 import { recentQuoteFolder } from "@/lib/platform/drive/quote-pdf";
 import { quoteWordFolder } from "@/lib/platform/drive/quote-word";
 import { rollupText } from "@/lib/platform/fields";
-import { variationRejectedStatus } from "@/lib/platform/drive/quote-variation-mark";
+import { fenceApprovedStatus, fenceRejectedStatus, variationRejectedStatus } from "@/lib/platform/drive/quote-variation-mark";
 
-export { variationApprovedStatus, variationRejectedStatus, variationDecisionMark } from "@/lib/platform/drive/quote-variation-mark";
+export { variationApprovedStatus, variationRejectedStatus, variationDecisionMark, fenceApprovedStatus, fenceRejectedStatus, fenceDecisionMark } from "@/lib/platform/drive/quote-variation-mark";
 
 /** Off unless the env is exactly 1. Notion buttons keep calling Make. */
 export function variationEnabled(env: object = process.env): boolean {
@@ -39,7 +39,7 @@ const templateIds = new Set<string>([
 ]);
 
 export type VariationKind = "variation1" | "variation2" | "fence";
-export type VariationAction = "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2" | "reject1" | "reject2" | "next";
+export type VariationAction = "copy1" | "copy2" | "fence" | "export1" | "export2" | "move1" | "move2" | "reject1" | "reject2" | "moveFence" | "rejectFence" | "next";
 
 /** V1 when that doc id is empty, otherwise V2. Both filled means there is no next variation. */
 export function nextVariationStep(doc1: string, doc2: string): "copy1" | "copy2" | "" {
@@ -50,7 +50,7 @@ export function nextVariationStep(doc1: string, doc2: string): "copy1" | "copy2"
 
 export function variationKind(action: VariationAction): VariationKind {
   if (action === "copy2" || action === "export2" || action === "move2" || action === "reject2") return "variation2";
-  if (action === "fence") return "fence";
+  if (action === "fence" || action === "moveFence" || action === "rejectFence") return "fence";
   return "variation1";
 }
 
@@ -400,6 +400,10 @@ export async function runVariation(input: {
   const facts = loaded.facts;
   if (!input.driveToken) return { ok: false, changed: false, status: "", message: "Drive is not connected. Nothing was changed.", http: 503 };
 
+  if (input.action === "moveFence" || input.action === "rejectFence") {
+    return fileFence({ ...input, facts, rejecting: input.action === "rejectFence" });
+  }
+
   if (input.action === "copy1" || input.action === "copy2" || input.action === "fence") {
     const already = docIdToUse("", kind === "fence" ? facts.googleDoc : kind === "variation1" ? facts.doc1 : facts.doc2);
     if (already && !(input.force === true && kind === "fence")) {
@@ -495,4 +499,94 @@ export async function runVariation(input: {
   const jobSaved = await patchNotion(facts.jobPageId, writes.job, input.notionToken, input.fetchImpl, input.jobId);
   if (!jobSaved) return { ok: false, changed: true, status: writes.status, message: "The PDF is in Approved. The job status was not.", http: 502 };
   return { ok: true, changed: true, status: writes.status, message: `The variation PDF is in ${input.business === "emoro" ? "Emoro" : "Emporo"} Approved.`, http: 200 };
+}
+
+async function findNamedFile(token: string, name: string, folderId: string, mime: string, fetchImpl: typeof fetch): Promise<string> {
+  const fileName = name.trim();
+  if (!token || !fileName || !folderId) return "";
+  const safe = fileName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `name = '${safe}' and '${folderId}' in parents and mimeType = '${mime}' and trashed = false`,
+    fields: "files(id)",
+    spaces: "drive",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+    pageSize: "5",
+  });
+  const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files?${params}`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) return "";
+  const json = (await response.json()) as { files?: { id?: unknown }[] };
+  const id = json.files?.find((file) => typeof file.id === "string" && file.id)?.id;
+  return typeof id === "string" ? id : "";
+}
+
+/** Files only the Fence PDF. The quote, variations, Aftercare, and the job status stay as they are. */
+async function fileFence(input: {
+  business: Business;
+  jobId: string;
+  pageId: string;
+  rejecting: boolean;
+  fetchImpl: typeof fetch;
+  driveToken: string | null;
+  notionToken: string;
+  facts: QuoteFacts;
+}): Promise<VariationResult> {
+  if (input.business !== "emoro" || !input.driveToken) {
+    return { ok: false, changed: false, status: "", message: "Fence is Emoro only. Nothing was changed.", http: 400 };
+  }
+  const docName = variationFileName({ business: "emoro", kind: "fence", quoteId: input.facts.quoteId, address: input.facts.address, issueDate: input.facts.issueDate });
+  const pdfName = variationPdfName(docName);
+  const folders = [recentQuoteFolder.emoro, quoteDecisionFolders.emoro.approve, quoteDecisionFolders.emoro.reject];
+  let pdfId = "";
+  for (const folder of folders) {
+    pdfId = await findNamedFile(input.driveToken, pdfName, folder, "application/pdf", input.fetchImpl);
+    if (pdfId) break;
+  }
+  if (!pdfId) {
+    let docId = input.facts.googleDoc;
+    if (docId) {
+      const current = await driveName(input.driveToken, docId, input.fetchImpl);
+      if (current.trim() !== docName.trim()) docId = "";
+    }
+    if (!docId) docId = await findNamedFile(input.driveToken, docName, quoteWordFolder.emoro, "application/vnd.google-apps.document", input.fetchImpl);
+    if (!docId) return { ok: true, changed: false, status: "", message: "Fence has no document. Nothing was changed.", http: 200 };
+    const exported = await input.fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}/export?mimeType=${encodeURIComponent("application/pdf")}`, {
+      headers: { authorization: `Bearer ${input.driveToken}`, accept: "application/pdf" },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!exported.ok) return { ok: false, changed: false, status: "", message: "The Fence PDF was not exported. Nothing was changed.", http: 502 };
+    const uploaded = await uploadPdf({ token: input.driveToken, name: pdfName, folderId: recentQuoteFolder.emoro, bytes: new Uint8Array(await exported.arrayBuffer()), fetchImpl: input.fetchImpl });
+    if (!uploaded) return { ok: false, changed: false, status: "", message: "The Fence PDF was not saved. Nothing was changed.", http: 502 };
+    pdfId = uploaded.id;
+  }
+  const file = await readDriveFile(input.driveToken, pdfId, input.fetchImpl);
+  if (!file) return { ok: false, changed: false, status: "", message: "The Fence PDF could not be read. Nothing was changed.", http: 502 };
+  const to = input.rejecting ? quoteDecisionFolders.emoro.reject : quoteDecisionFolders.emoro.approve;
+  if (!input.rejecting && file.parents.includes(to)) {
+    return { ok: true, changed: false, status: fenceApprovedStatus, message: "This Fence PDF is already filed. Nothing was moved.", http: 200 };
+  }
+  const plan = quoteParentMove(file.parents, to);
+  if ("blocked" in plan) return { ok: false, changed: false, status: "", message: `${plan.blocked} Nothing was changed.`, http: 502 };
+  if (!("already" in plan)) {
+    const params = new URLSearchParams({ addParents: plan.add, removeParents: plan.remove, supportsAllDrives: "true", fields: "id,parents" });
+    const response = await input.fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?${params}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${input.driveToken}` },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) return { ok: false, changed: false, status: "", message: "The Fence PDF was not moved. Nothing was changed.", http: 502 };
+  }
+  const status = input.rejecting ? fenceRejectedStatus : fenceApprovedStatus;
+  const quoteSaved = await patchNotion(input.pageId, { Status: { select: { name: status } } }, input.notionToken, input.fetchImpl, input.jobId);
+  if (!quoteSaved) return { ok: false, changed: true, status: "", message: `The Fence PDF is in ${input.rejecting ? "Cancelled" : "Approved"}. The quote was not updated.`, http: 502 };
+  return {
+    ok: true,
+    changed: true,
+    status,
+    message: input.rejecting ? "The Fence PDF is in Emoro Cancelled. Fence is rejected." : "The Fence PDF is in Emoro Approved.",
+    http: 200,
+  };
 }

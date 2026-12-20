@@ -13,6 +13,7 @@ import {
   variationMoveProperties,
   variationRejectProperties,
   variationDecisionMark,
+  fenceDecisionMark,
   nextVariationStep,
   variationPdfName,
   variationTemplate,
@@ -63,6 +64,10 @@ test("tokens and Notion writes have no date and no email", () => {
   assert.equal(variationDecisionMark("variation2", "Rejected (variation 2)_Webhook", false), "reject");
   assert.equal(variationDecisionMark("variation2", "Approved (variation 1)_Webhook", false), "");
   assert.equal(variationDecisionMark("variation1", "", true), "approve");
+  assert.equal(fenceDecisionMark("Approved (fence)_Webhook", ""), "approve");
+  assert.equal(fenceDecisionMark("Rejected (fence)_Webhook", ""), "reject");
+  assert.equal(fenceDecisionMark("Approved (variation 1)_Webhook", ""), "");
+  assert.equal(fenceDecisionMark("Approved (variation 1)_Webhook", "reject"), "reject");
 });
 
 function page(properties: Record<string, unknown>): Response {
@@ -241,6 +246,58 @@ test("rejecting variation 1 moves only that PDF to Cancelled and does not email"
   });
   assert.equal(rejected.ok, true);
   assert.equal(rejected.status, "Rejected (variation 1)_Webhook");
+  assert.match(rejected.message, /Emoro Cancelled/);
+  assert.equal(calls.some((call) => call.includes("gmail") || call.includes("sms")), false);
+});
+
+test("rejecting Fence moves only the Fence PDF to Cancelled and does not email", async () => {
+  const calls: string[] = [];
+  const fencePdf = "EMB_Q_0061_Unit 4/32 Foote St_2026-11-23_Emoro Building.pdf";
+  const rejected = await runVariation({
+    action: "rejectFence",
+    business: "emoro",
+    jobId,
+    pageId: quoteId,
+    driveToken: "drive-token",
+    notionToken: "notion-token",
+    fetchImpl: (async (url: string, init?: RequestInit) => {
+      const target = String(url);
+      calls.push(`${init?.method ?? "GET"} ${target}`);
+      assert.equal(target.includes("gmail") || target.includes("sms"), false);
+      if ((init?.method ?? "GET") === "GET" && target.includes("api.notion.com") && target.includes(quoteId)) {
+        const properties = quotePage();
+        properties["Google Doc ID"] = { rich_text: [{ plain_text: "doc-fence" }] };
+        return page(properties);
+      }
+      if ((init?.method ?? "GET") === "GET" && target.includes("api.notion.com")) return page(jobPage());
+      if (target.includes("/drive/v3/files?")) {
+        const query = decodeURIComponent(target.replace(/\+/g, " "));
+        if (query.includes(fencePdf) && query.includes(recentQuoteFolder.emoro)) return Response.json({ files: [{ id: "pdf-fence" }] });
+        return Response.json({ files: [] });
+      }
+      if ((init?.method ?? "GET") === "GET" && target.includes("pdf-fence")) {
+        return Response.json({ id: "pdf-fence", name: fencePdf, mimeType: "application/pdf", parents: [recentQuoteFolder.emoro], trashed: false });
+      }
+      if (target.includes("addParents=")) {
+        assert.match(target, /pdf-fence/);
+        assert.match(target, new RegExp(quoteDecisionFolders.emoro.reject));
+        assert.equal(target.includes("pdf-v1"), false);
+        return Response.json({ id: "pdf-fence" });
+      }
+      if (init?.method === "PATCH" && target.includes(quoteId)) {
+        const body = JSON.parse(String(init.body)) as { properties: Record<string, unknown> };
+        assert.equal((body.properties.Status as { select: { name: string } }).select.name, "Rejected (fence)_Webhook");
+        assert.equal(body.properties["PDF ID (Variation 1)"], undefined);
+        assert.equal(body.properties["Doc ID (Variation 1)"], undefined);
+        assert.equal(body.properties["PDF (Aftercare)"], undefined);
+        return Response.json({ ok: true });
+      }
+      if (init?.method === "PATCH") assert.fail("Rejecting Fence must not change the job or another document.");
+      return new Response("missing", { status: 500 });
+    }) as typeof fetch,
+  });
+  assert.equal(rejected.ok, true);
+  assert.equal(rejected.status, "Rejected (fence)_Webhook");
   assert.match(rejected.message, /Emoro Cancelled/);
   assert.equal(calls.some((call) => call.includes("gmail") || call.includes("sms")), false);
 });

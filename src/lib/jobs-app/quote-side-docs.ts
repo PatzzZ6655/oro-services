@@ -2,6 +2,7 @@ import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { aftercareFileName } from "@/lib/platform/drive/aftercare-quote";
 import { aftercareQuoteRecentFolder } from "@/lib/platform/drive/aftercare-actions";
 import { flourishFolderId } from "@/lib/platform/drive/flourish-quote";
+import { quoteDecisionFolders } from "@/lib/platform/drive/quote-decision";
 import { recentQuoteFolder } from "@/lib/platform/drive/quote-pdf";
 import { variationFileName, variationPdfName } from "@/lib/platform/drive/quote-variation";
 import { quoteWordFolder } from "@/lib/platform/drive/quote-word";
@@ -104,6 +105,7 @@ export async function fillQuoteSideDocs(input: {
   aftercarePdfUrl: string;
   fenceDocId: string;
   fencePdfUrl: string;
+  fenceFiled: "" | "approve" | "reject";
 }> {
   const token = input.token;
   const fetchImpl = input.fetchImpl;
@@ -125,6 +127,21 @@ export async function fillQuoteSideDocs(input: {
   const v2 = variationPdfName(variationFileName({ business: input.business, kind: "variation2", quoteId: input.quoteId, address: input.address, issueDate: input.issueDate }));
   const aftercarePdf = variationPdfName(aftercareFileName(input.quoteId, input.address, input.issueDate));
   const fencePdf = variationPdfName(fenceName);
+  let fencePdfUrl = input.fencePdfUrl.trim();
+  let fenceFiled: "" | "approve" | "reject" = "";
+  if (token && input.business === "emoro") {
+    const recent = await findDriveFile(token, fencePdf, recentQuoteFolder.emoro, "application/pdf", fetchImpl);
+    const approved = recent.id ? { id: "", url: "" } : await findDriveFile(token, fencePdf, quoteDecisionFolders.emoro.approve, "application/pdf", fetchImpl);
+    const rejected = recent.id || approved.id ? { id: "", url: "" } : await findDriveFile(token, fencePdf, quoteDecisionFolders.emoro.reject, "application/pdf", fetchImpl);
+    if (recent.url) fencePdfUrl = recent.url;
+    else if (approved.url) {
+      fencePdfUrl = approved.url;
+      fenceFiled = "approve";
+    } else if (rejected.url) {
+      fencePdfUrl = rejected.url;
+      fenceFiled = "reject";
+    } else if (!fencePdfUrl) fencePdfUrl = "";
+  }
   return {
     docId,
     doc1: input.doc1.trim(),
@@ -134,7 +151,8 @@ export async function fillQuoteSideDocs(input: {
     aftercareDocId: input.aftercareDocId.trim(),
     aftercarePdfUrl: token ? await fillMissingPdf(token, input.aftercarePdfUrl, aftercarePdf, aftercareQuoteRecentFolder, fetchImpl) : input.aftercarePdfUrl.trim(),
     fenceDocId,
-    fencePdfUrl: token && input.business === "emoro" ? await fillMissingPdf(token, input.fencePdfUrl, fencePdf, recentQuoteFolder.emoro, fetchImpl) : input.fencePdfUrl.trim(),
+    fencePdfUrl,
+    fenceFiled,
   };
 }
 
