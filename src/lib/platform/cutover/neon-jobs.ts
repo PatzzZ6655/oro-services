@@ -97,7 +97,7 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
   if (!db || !id) return null;
   const forms = idForms(id);
   const rows = await db<JobRow>(
-    `${jobSelect} WHERE j.business = $1 AND (j.notion_id = $2 OR j.notion_id = $3) LIMIT 1`,
+    `${jobSelect} WHERE j.business = $1 AND (j.notion_id = $2 OR j.notion_id = $3) AND coalesce(j.inactive, false) = false LIMIT 1`,
     [business, forms[0], forms[1]],
   ).catch(() => []);
   const row = rows[0];

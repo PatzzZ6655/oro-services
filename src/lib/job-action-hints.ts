@@ -126,6 +126,7 @@ export const actionHints = {
   childIntro: "默认不发。勾上才发介绍邮件",
   childSms: "默认不发。勾上才发预约短信",
   deskConfirm: "确认后才改这一单。本系统不发邮件。",
+  deskDelete: "确认后从列表去掉这一单。不发邮件。",
   deskInvoice: "确认后在这里开税票草稿。手机草稿不会带进来。",
   deskQuote: "确认后另存正式报价文档。本系统不发报价邮件。",
   deskUpdate: "确认后按文档重做 PDF。不发邮件。",
@@ -274,6 +275,7 @@ export const fenceRegenLabel = "重新用 Fence 模板生成";
 export const deskConfirmYes = "确定";
 export const deskConfirmNo = "取消";
 export const deskBusyLabel = "处理中…";
+export const deskDeleteHint = "确认后从列表去掉这一单。不发邮件。";
 export function deskConfirmAsk(label: string): string {
   return `确定要执行「${label}」吗？`;
 }
