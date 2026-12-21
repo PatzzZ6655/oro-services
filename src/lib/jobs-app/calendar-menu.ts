@@ -114,16 +114,30 @@ export function calendarMenuHref(action: Exclude<CalendarMenuActionId, "copy">, 
   return photosHref(job.jobId, tag);
 }
 
+function callableContacts(job: CalendarMenuJob): CalendarMenuContact[] {
+  return job.contacts.filter((contact) => contact.phone && calendarCallHref(contact.phone));
+}
+
+/** Names shown under the address when that contact has no Call row. */
+export function calendarMenuHeaderContacts(job: CalendarMenuJob): CalendarMenuContact[] {
+  return job.contacts.filter((contact) => contact.name && !(contact.phone && calendarCallHref(contact.phone)));
+}
+
 export function calendarMenuActions(job: CalendarMenuJob): CalendarMenuAction[] {
-  return [
+  const actions: CalendarMenuAction[] = [
     { id: "maps", label: "Navigate (Maps)", hint: "calendarNavigate", href: calendarMenuHref("maps", job) },
     { id: "copy", label: "Copy address", hint: "calendarCopy", href: "" },
-    { id: "sms", label: "SMS", hint: "openSms", href: calendarMenuHref("sms", job) },
+  ];
+  if (callableContacts(job).length === 0) {
+    actions.push({ id: "sms", label: "SMS", hint: "openSms", href: calendarMenuHref("sms", job) });
+  }
+  actions.push(
     { id: "depart", label: "Depart", hint: "openDepart", href: calendarMenuHref("depart", job) },
     { id: "leave", label: "Leave", hint: "openLeave", href: calendarMenuHref("leave", job) },
     { id: "before", label: "Take photo Before", hint: "calendarPhotoBefore", href: calendarMenuHref("before", job) },
     { id: "after", label: "Take photo After", hint: "calendarPhotoAfter", href: calendarMenuHref("after", job) },
-  ];
+  );
+  return actions;
 }
 
 function contactLabel(contact: CalendarMenuContact): string {
@@ -133,7 +147,7 @@ function contactLabel(contact: CalendarMenuContact): string {
 }
 
 export function calendarMenuContactActions(job: CalendarMenuJob): CalendarMenuContactAction[] {
-  const callable = job.contacts.filter((contact) => contact.phone && calendarCallHref(contact.phone));
+  const callable = callableContacts(job);
   const actions: CalendarMenuContactAction[] = [];
   for (const contact of callable) {
     actions.push({
@@ -144,16 +158,12 @@ export function calendarMenuContactActions(job: CalendarMenuJob): CalendarMenuCo
     });
   }
   if (callable.length === 0) return actions;
-  const chooser = job.smsHref || `/sms?${jobQuery(job)}`;
-  if (job.smsHref || (job.jobId && job.business)) {
-    const only = callable.length === 1 ? callable[0] : null;
-    actions.push({
-      id: "sms",
-      label: only ? `SMS ${contactLabel(only)}` : "SMS",
-      hint: "calendarSms",
-      href: chooser,
-    });
-    return actions;
-  }
+  const only = callable.length === 1 ? callable[0] : null;
+  actions.push({
+    id: "sms",
+    label: only ? `SMS ${contactLabel(only)}` : "SMS",
+    hint: "calendarSms",
+    href: calendarMenuHref("sms", job),
+  });
   return actions;
 }
