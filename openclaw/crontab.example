@@ -15,3 +15,4 @@ CRON_TZ=Australia/Melbourne
 5 8 * * * /home/ubuntu/.openclaw/jobs/pm_review_flush.sh # PM review flush daily 08:05 Melbourne
 15 3 * * * /home/ubuntu/.openclaw/jobs/neon_backup.sh # Neon working-branch pg_dump backup daily 03:15 Melbourne, keep 30 days
 */30 7-18 * * * /home/ubuntu/.openclaw/jobs/intro_bounce.sh # Intro email bounce check every 30m 07:00-18:30 Melbourne
+0 9 * * * /home/ubuntu/.openclaw/jobs/transcript_drive_sync.sh # Sync new .txt transcripts to Google Drive daily 09:00 Melbourne
