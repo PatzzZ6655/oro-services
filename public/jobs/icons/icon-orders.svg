@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ORO Orders">
+  <rect width="512" height="512" fill="#FFFFFF"/>
+  <text x="256" y="244" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-size="128" font-weight="700" fill="#142B53">ORO</text>
+  <rect x="51" y="282" width="410" height="9" fill="#142B53"/>
+  <text x="256" y="361" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-size="54" font-weight="600" letter-spacing="11" fill="#142B53">ORDERS</text>
+</svg>
