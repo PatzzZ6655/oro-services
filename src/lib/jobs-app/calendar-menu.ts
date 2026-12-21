@@ -1,7 +1,7 @@
 import { mapsHref } from "@/lib/jobs-app/address";
 import { photosHref, type PhotoTag } from "@/lib/jobs-app/photo-tag";
 import { normalizePhone } from "@/lib/jobs-app/phones";
-import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
+import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { smsComposeHref } from "@/lib/sms-link";
 
 export const calendarHoldMs = 480;
@@ -71,8 +71,8 @@ function cleanContacts(contacts: readonly CalendarMenuContact[] | undefined): Ca
   for (const contact of contacts ?? []) {
     const name = (contact.name ?? "").trim();
     const phone = (contact.phone ?? "").trim();
-    if (name && placeholderContactName(name)) continue;
-    if (phone && placeholderContactPhone(phone)) continue;
+    if (name && hiddenName(name)) continue;
+    if (phone && hiddenPhone(phone)) continue;
     if (!name && !phone) continue;
     const key = normalizePhone(phone) || name.toLocaleLowerCase();
     if (!key || seen.has(key)) continue;

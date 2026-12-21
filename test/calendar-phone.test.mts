@@ -31,10 +31,11 @@ test("calendar visit rows load tenant, owner, and customer phones", () => {
   assert.match(source, /customer_phone/);
   assert.match(source, /platform\.job_contacts/);
   assert.match(source, /contact_party/);
-  assert.match(source, /loadContactMutesForJobs/);
   const route = readFileSync(new URL("../src/app/jobs/api/calendar/route.ts", import.meta.url), "utf8");
   assert.match(route, /loadVisitRows/);
+  assert.match(route, /loadContactMutesForJobs/);
   assert.match(route, /cardsFromRows/);
+  assert.equal(source.includes("mute-store"), false);
 });
 
 test("calendar cards keep a tenant name and phone for the long-press menu", () => {

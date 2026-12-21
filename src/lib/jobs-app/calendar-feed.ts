@@ -364,19 +364,5 @@ export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<
 }
 
 export async function loadVisitRows(query: Query, fromDay: string, toDay: string): Promise<CalendarVisitRow[]> {
-  const rows = await query<CalendarVisitRow>(visitSql, [fromDay, toDay]);
-  try {
-    const { loadContactMutesForJobs } = await import("@/lib/platform/contacts/mute-store");
-    const { muteJobKey } = await import("@/lib/platform/contacts/mute");
-    const mutes = await loadContactMutesForJobs(rows.map((row) => row.job_id), query);
-    return rows.map((row) => ({
-      ...row,
-      muted_phones: (mutes.get(muteJobKey(row.job_id)) ?? [])
-        .filter((item) => item.kind === "phone")
-        .map((item) => item.value)
-        .join(","),
-    }));
-  } catch {
-    return rows;
-  }
+  return query<CalendarVisitRow>(visitSql, [fromDay, toDay]);
 }
