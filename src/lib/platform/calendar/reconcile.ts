@@ -6,6 +6,7 @@ import { applyCalendarPlan, calendarOAuthClient, realCalendarEventId } from "@/l
 import { addHours, scheduleCalendars, scheduleColors } from "@/lib/platform/automations/flows";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 
 export type CalendarPlanItem = {
   jobId: string;
@@ -182,6 +183,7 @@ export async function reconcileRealCalendars(input: {
       report.notionFailures.push({ jobId: row.notion_id, address: row.address ?? "", eventId: written.eventId, reason: "The copy did not store the calendar event." });
       continue;
     }
+    if (neonOnlyOn(env)) continue;
     const saved = await saveCalendarNotion({
       jobId: row.notion_id,
       address: row.address ?? "",

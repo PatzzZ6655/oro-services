@@ -152,8 +152,8 @@ export async function findAgencyClients(
 /** Customer titles keyed by lowercase email. A failed read returns an empty map. */
 export async function loadCustomerEmailTitles(business: string, fetchImpl?: FetchLike): Promise<Record<string, string>> {
   if (!isBusiness(business)) return {};
-  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
-  if (neonPrimaryOn()) {
+  const { neonOnlyOn, neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
+  if (neonPrimaryOn() || neonOnlyOn()) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);
     const rows = opened

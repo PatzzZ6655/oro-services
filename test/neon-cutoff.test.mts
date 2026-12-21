@@ -577,7 +577,7 @@ test("missing billing due dates are calculated from the own-database issue date"
 
 test("own-database jobs keep edited_at so latest-update sort can put a just-invoiced job first", async () => {
   const loader = readFileSync(new URL("../src/lib/platform/cutover/neon-jobs.ts", import.meta.url), "utf8");
-  const desk = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8");
   assert.match(loader, /j\.edited_at/);
   assert.match(loader, /editedAt: stamp\(row\.edited_at\)/);
   assert.match(desk, /editedAt: job\.editedAt \?\? ""/);
@@ -1061,7 +1061,7 @@ test("own-database replacement keeps the quote document amount", () => {
 
 test("job reads and writes stay on the flag, and the cutoff helper is what chooses Neon", () => {
   const jobRecord = readFileSync(new URL("../src/lib/jobs-app/job-record.ts", import.meta.url), "utf8");
-  const desk = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8");
   const docs = readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8");
   const today = readFileSync(new URL("../src/lib/jobs-app/jobs-today.ts", import.meta.url), "utf8");
   const copy = readFileSync(new URL("../src/lib/platform/sync/copy.ts", import.meta.url), "utf8");
