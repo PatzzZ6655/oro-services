@@ -98,13 +98,18 @@ jobs:
               | while IFS= read -r logfile; do
                   echo "--- ${logfile} ---"
                   tail -n 5 "$logfile" || true
-                done
+                done || true
           else
             echo "state directory not present"
           fi
+          # Read-only diagnostics must not fail the step after SSH connected.
+          exit 0
           REMOTE
-          ssh_status=${PIPESTATUS[0]}
-          redact_status=${PIPESTATUS[1]}
+          # Copy PIPESTATUS in one assignment. Expanding PIPESTATUS[0] first
+          # clobbers the array, so PIPESTATUS[1] is unbound under set -u.
+          pipe_status=("${PIPESTATUS[@]}")
+          ssh_status="${pipe_status[0]}"
+          redact_status="${pipe_status[1]}"
           set -e
           if [ "${redact_status}" -ne 0 ]; then
             echo "Redaction filter failed"
