@@ -613,6 +613,10 @@ async function ownedJobsWhenNotionFails(): Promise<SmsOpenJob[] | null> {
 }
 
 export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
+  const { neonOnlyOn } = await import("@/lib/platform/cutover/flags");
+  if (neonOnlyOn()) {
+    return { status: 200, body: { ok: true, jobs: await copiedDeskJobs() } };
+  }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   const call = fetchImpl ?? globalThis.fetch;
   try {

@@ -4,6 +4,7 @@ import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { backupSkipReason, type BackupSubject } from "@/lib/platform/cutover/skip";
 
 export type OutboxKind = "job" | "contact" | "quote" | "invoice" | "visit" | "warranty" | "flourish";
@@ -117,6 +118,7 @@ export async function enqueueNotionBackup(input: {
   env?: object;
 }): Promise<{ queued: boolean; skipped: string }> {
   try {
+    if (neonOnlyOn(input.env ?? process.env)) return { queued: false, skipped: "neon-only" };
     const db = input.query === undefined ? await openBackupQuery() : input.query;
     if (!db || !input.notionId.trim()) return { queued: false, skipped: "no-database" };
     const subject = { ...(input.subject ?? {}) };

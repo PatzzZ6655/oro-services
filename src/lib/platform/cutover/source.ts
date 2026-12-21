@@ -7,7 +7,7 @@ import { notionInvoiceDeskState } from "@/lib/platform/invoices/sent-status";
 import { invoiceRecordDueDate } from "@/lib/platform/billing/invoice-copy";
 import { quoteValidUntil } from "@/lib/jobs-app/quote-valid";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
-import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -29,8 +29,9 @@ async function openCopy(): Promise<Query | null> {
   return opened.query;
 }
 
-/** Neon is the source only when the flag is on and the job was created after the cutoff. */
+/** Neon is the source only when the flag is on and the job was created after the cutoff. Neon-only owns every job. */
 export function neonOwnsJob(createdAt: string | Date | null | undefined, env: object = process.env): boolean {
+  if (neonOnlyOn(env)) return true;
   return neonPrimaryOn(env) && ownDatabaseForCreatedAt(createdAt);
 }
 
@@ -42,6 +43,7 @@ function deskJobKeys(job: SmsOpenJob): string[] {
 }
 
 export function chooseDeskJobs(notionJobs: readonly SmsOpenJob[], neonJobs: readonly SmsOpenJob[], env: object = process.env): SmsOpenJob[] {
+  if (neonOnlyOn(env)) return [...neonJobs];
   if (!neonPrimaryOn(env)) return [...notionJobs];
   const neonById = new Map<string, SmsOpenJob>();
   for (const job of neonJobs) {
@@ -72,6 +74,7 @@ type CutoffTodayRow = {
 };
 
 export function mergeTodayRowsByCutoff<T extends CutoffTodayRow>(copyRows: readonly T[], notionRows: readonly T[], env: object = process.env): T[] {
+  if (neonOnlyOn(env)) return [...copyRows];
   if (!neonPrimaryOn(env)) return [...copyRows];
   const copyById = new Map(copyRows.map((row) => [sameId(row.id), row]));
   const notionById = new Map(notionRows.map((row) => [sameId(row.id), row]));
@@ -98,6 +101,7 @@ export function applyCutoffDeskDocs(
   createdByJob: ReadonlyMap<string, string>,
   env: object = process.env,
 ): DeskDoc[] {
+  if (neonOnlyOn(env)) return [...neonDocs];
   if (!neonPrimaryOn(env)) return [...notionDocs];
   const neonByNumber = new Map(neonDocs.map((doc) => [`${sameId(doc.jobId)}:${doc.number.trim().toLowerCase()}`, doc]));
   const used = new Set<string>();
@@ -124,6 +128,7 @@ export function applyCutoffDocList(
   createdByJob: ReadonlyMap<string, string>,
   env: object = process.env,
 ): DocListRow[] {
+  if (neonOnlyOn(env)) return [...neonRows];
   if (!neonPrimaryOn(env)) return [...notionRows];
   const neonByNumber = new Map(neonRows.map((row) => [`${row.business}:${row.number.trim().toLowerCase()}`, row]));
   const used = new Set<string>();
@@ -151,6 +156,7 @@ export function keepNeonOwnedDeskDocs(
   createdByJob: ReadonlyMap<string, string>,
   env: object = process.env,
 ): DeskDoc[] {
+  if (neonOnlyOn(env)) return [...neonDocs];
   if (!neonPrimaryOn(env)) return [...rows];
   const neonById = new Map(neonDocs.map((doc) => [sameId(doc.pageId), doc]));
   const neonByNumber = new Map(neonDocs.map((doc) => [`${sameId(doc.jobId)}:${doc.number.trim().toLowerCase()}`, doc]));
@@ -167,6 +173,7 @@ export function keepNeonOwnedDocList(
   createdByJob: ReadonlyMap<string, string>,
   env: object = process.env,
 ): DocListRow[] {
+  if (neonOnlyOn(env)) return [...neonRows];
   if (!neonPrimaryOn(env)) return [...rows];
   const neonById = new Map(neonRows.map((row) => [sameId(row.id), row]));
   const neonByNumber = new Map(neonRows.map((row) => [`${row.business}:${row.number.trim().toLowerCase()}`, row]));

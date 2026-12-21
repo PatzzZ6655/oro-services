@@ -1,5 +1,6 @@
+import type { Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
-import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { platformSources } from "@/lib/platform/catalog";
 import { listAllNotionJobs } from "@/lib/sms-reply-jobs";
@@ -143,17 +144,22 @@ function notionJob(job: SmsOpenJob, contacts: Map<string, OpenClawContact>, cust
   };
 }
 
+function neonOpenClawOn(): boolean {
+  return neonPrimaryOn() || neonOnlyOn();
+}
+
 /** Read-only OpenClaw job list. Post-cutoff and native jobs come from the own database. */
-export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[] } | { ok: false; status: number; message: string }> {
-  const listed = await listAllNotionJobs();
+export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true; jobs: OpenClawJob[] } | { ok: false; status: number; message: string }> {
+  const onlyNeon = neonOnlyOn();
+  const listed = onlyNeon ? { status: 200, body: { ok: true as const, jobs: [] as SmsOpenJob[] } } : await listAllNotionJobs();
   const notionJobs = listed.body.ok ? listed.body.jobs : [];
-  if (!listed.body.ok && !neonPrimaryOn()) {
+  if (!listed.body.ok && !neonOpenClawOn()) {
     return { ok: false, status: listed.status, message: listed.body.ok ? "" : listed.body.message };
   }
-  const opened = await openBillingQuery().catch(() => null);
+  const opened = query === undefined ? await openBillingQuery().catch(() => null) : query ? { query, branch: "" } : null;
   const owned = new Map<string, OpenClawJob>();
-  const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (opened && neonPrimaryOn()) {
+  const token = onlyNeon ? "" : (process.env.NOTION_TOKEN?.trim() ?? "");
+  if (opened && neonOpenClawOn()) {
     const rows = await opened.query<{
       notion_id: string;
       business: string;
@@ -233,7 +239,7 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
     for (const row of jobRows) {
       const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
       const native = row.native_source === "native";
-      if (!native && !neonOwnsJob(createdAt)) continue;
+      if (!native && !neonOwnsJob(createdAt) && !onlyNeon) continue;
       const jobTenants = tenants.filter((tenant) => sameId(tenant.job_id) === sameId(row.notion_id)).map((tenant) => ({
         id: tenant.id,
         name: tenant.name ?? "",
@@ -321,16 +327,18 @@ export async function loadOpenClawJobs(): Promise<{ ok: true; jobs: OpenClawJob[
   }
   const jobs: OpenClawJob[] = [];
   const seen = new Set<string>();
-  for (const job of notionJobs) {
-    const key = sameId(job.jobId);
-    seen.add(key);
-    const own = owned.get(key);
-    if (own) {
-      jobs.push(own);
-      continue;
+  if (!onlyNeon) {
+    for (const job of notionJobs) {
+      const key = sameId(job.jobId);
+      seen.add(key);
+      const own = owned.get(key);
+      if (own) {
+        jobs.push(own);
+        continue;
+      }
+      if (!listed.body.ok) continue;
+      jobs.push(notionJob(job, contacts, customers));
     }
-    if (!listed.body.ok) continue;
-    jobs.push(notionJob(job, contacts, customers));
   }
   for (const job of owned.values()) {
     if (!seen.has(sameId(job.id))) jobs.push(job);

@@ -5,6 +5,7 @@ import type { Business } from "@/lib/jobs-app/types";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { mappedNotionId } from "@/lib/platform/cutover/backup";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { loadNeonJobMeta } from "@/lib/platform/cutover/neon-jobs";
 import { readNotionCreatedAt } from "@/lib/platform/jobs/created-at";
@@ -131,10 +132,12 @@ export async function deleteDeskJob(input: {
   const row = query ? await neonJobRow(query, jobId) : null;
   if (row && row.business !== input.business) return { ok: false, status: 404, message: "That job was not found." };
 
-  const createdAt = (row?.createdAt || (await loadNeonJobMeta(jobId, query).catch(() => null))?.createdAt || await readNotionCreatedAt(jobId, fetchImpl)).trim();
+  const onlyNeon = neonOnlyOn(env);
+  const copiedAt = (row?.createdAt || (await loadNeonJobMeta(jobId, query).catch(() => null))?.createdAt || "").trim();
+  const createdAt = onlyNeon ? copiedAt : (copiedAt || await readNotionCreatedAt(jobId, fetchImpl)).trim();
   const native = row ? row.native : ownDatabaseLocalId(jobId);
-  const owned = native || neonOwnsJob(createdAt, env);
-  const pageId = await notionPageIdForJob(jobId, query, native);
+  const owned = onlyNeon || native || neonOwnsJob(createdAt, env);
+  const pageId = onlyNeon ? "" : await notionPageIdForJob(jobId, query, native);
 
   if (owned && !query) return { ok: false, status: 503, message: "The job could not be deleted." };
 
@@ -143,6 +146,11 @@ export async function deleteDeskJob(input: {
     const marked = row?.inactive === true ? true : await markNeonJobInactive(query, input.business, jobId);
     if (owned && !marked) return { ok: false, status: 502, message: "The job could not be deleted." };
     neon = marked;
+  }
+
+  if (onlyNeon) {
+    if (!neon) return { ok: false, status: 502, message: "The job could not be deleted." };
+    return { ok: true, jobId, neon, notion: false, message: "Job deleted." };
   }
 
   let notion = false;

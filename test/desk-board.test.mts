@@ -219,9 +219,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(readFileSync(new URL("../src/lib/jobs-app/quote-doc.ts", import.meta.url), "utf8"), /Doc ID \(Aftercare\)/);
   assert.equal(desk.includes("<ActionHint id=\"quoteVariation\" />\n              {confirm"), false);
   assert.match(desk, /aria-label="Accepted \/ Rejected"/);
-  assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts/);
+  assert.match(readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts/);
   assert.match(readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8"), /applyLatestDocumentAmounts\(owned\)/);
-  assert.match(readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8"), /notion\?\.docId/);
+  assert.match(readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8"), /notion\?\.docId/);
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
   const jobsLayout = readFileSync(new URL("../src/app/jobs/layout.tsx", import.meta.url), "utf8");
   assert.match(jobsLayout, /jobs-ui/);
@@ -280,7 +280,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
 test("the desktop list uses work, steps, and English status chips", () => {
   const board = readFileSync(new URL("../src/components/jobs/desk-board.tsx", import.meta.url), "utf8");
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
-  const route = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8");
   const home = readFileSync(new URL("../src/components/internal/portal-home.tsx", import.meta.url), "utf8");
   assert.match(board, /deskWorkLabel/);
   assert.match(board, />Steps</);

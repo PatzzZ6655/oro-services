@@ -99,10 +99,11 @@ test("the phone job screen no longer edits quote or invoice PDFs", () => {
   assert.equal(merged.length, 2);
   assert.equal(merged[1]?.status, "Invoicing (Stage 2)");
   const route = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
-  assert.equal(route.includes("listDeskNotionJobs"), true);
+  const load = readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8");
+  assert.equal(load.includes("listDeskNotionJobs"), true);
   assert.equal(route.includes("deskListScope"), true);
-  assert.equal(route.includes("listNoteJobs"), false);
-  assert.equal(route.includes("page < 20"), true);
+  assert.equal(load.includes("listNoteJobs"), false);
+  assert.equal(load.includes("page < 20"), true);
   const choices = deskMainChoices([{ main: "invoicing" }, { main: "quoting" }]).map((choice) => choice.id);
   assert.deepEqual(choices, ["all", "quoting", "invoicing"]);
   assert.equal(deskRowsForMain([{ main: "invoicing" }, { main: "quoting" }], "all").length, 2);

@@ -153,6 +153,7 @@ test("Notion and Neon desk queries skip Complete and Cancelled unless that scope
 test("the desk page loads Complete and Closed on demand, and the API scopes quotes to those jobs", () => {
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
   const route = readFileSync(new URL("../src/app/jobs/api/desk/route.ts", import.meta.url), "utf8");
+  const load = readFileSync(new URL("../src/lib/jobs-app/desk-load.ts", import.meta.url), "utf8");
   assert.match(desk, /scope: "active"|scope \}/);
   assert.match(desk, /\{ business: businessId, scope \}/);
   assert.match(desk, /Loading Complete jobs/);
@@ -161,13 +162,13 @@ test("the desk page loads Complete and Closed on demand, and the API scopes quot
   assert.match(desk, /deskListMainChoices/);
   assert.match(desk, /cacheRef/);
   assert.match(route, /deskListScope/);
-  assert.match(route, /listDeskNotionJobs\(business, undefined, scope\)/);
-  assert.match(route, /listNeonDeskJobs\(business, undefined, scope\)/);
-  assert.match(route, /deskDocsForJobs/);
-  assert.match(route, /deskJobsInScope/);
-  assert.match(route, /Promise\.all/);
-  assert.equal(route.includes("applyLatestDocumentAmounts"), true);
-  const quotes = route.slice(route.indexOf("async function deskQuotes"), route.indexOf("async function deskInvoices"));
+  assert.match(load, /listDeskNotionJobs\(business, undefined, scope\)/);
+  assert.match(load, /listNeonDeskJobs\(business, query, scope\)/);
+  assert.match(load, /deskDocsForJobs/);
+  assert.match(load, /deskJobsInScope/);
+  assert.match(load, /Promise\.all/);
+  assert.equal(load.includes("applyLatestDocumentAmounts"), true);
+  const quotes = load.slice(load.indexOf("async function deskQuotes"), load.indexOf("async function deskInvoices"));
   assert.equal(quotes.indexOf("deskDocsForJobs") < quotes.indexOf("applyLatestDocumentAmounts"), true);
 });
 

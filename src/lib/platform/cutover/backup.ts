@@ -1,6 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
-import { notionBackupOn } from "@/lib/platform/cutover/flags";
+import { neonOnlyOn, notionBackupOn } from "@/lib/platform/cutover/flags";
 import { backupCovers, laterBackupCanReplace, listExhaustedBackups, listLaterBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
 import { ownDatabaseLocalId } from "@/lib/jobs-app/next-step";
 
@@ -201,7 +201,7 @@ export async function runNotionBackup(input: {
   }));
   if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
   const planned = rows.map((row) => planBackup(row, env));
-  if (input.dryRun || !notionBackupOn(env)) {
+  if (input.dryRun || !notionBackupOn(env) || neonOnlyOn(env)) {
     return { ok: true, dryRun: true, wrote: false, planned, done: 0, skipped: planned.filter((item) => item.action === "skip").length, failed: 0, exhausted };
   }
   const token = (input.token ?? process.env.NOTION_TOKEN ?? "").trim();
