@@ -1,4 +1,5 @@
 import { postTelegram } from "@/lib/job-status/chase";
+import { notionDateProperty, sanitizeNotionDateProperties } from "@/lib/platform/notion-date";
 
 const notionVersion = "2025-09-03";
 
@@ -60,9 +61,11 @@ export function calendarNotionProperties(input: { eventId?: string; start?: stri
   const key = input.scheduleKey?.trim().slice(0, 1900) ?? "";
   if (key) properties["Last Schedule Emailed"] = { rich_text: [{ type: "text", text: { content: key } }] };
   if (input.start) {
-    properties["Scheduled Date"] = {
-      date: { start: input.start, ...(input.end ? { end: input.end } : {}), time_zone: "Australia/Melbourne" },
-    };
+    properties["Scheduled Date"] = notionDateProperty({
+      start: input.start,
+      end: input.end,
+      timeZone: "Australia/Melbourne",
+    });
   }
   return properties;
 }
@@ -100,7 +103,7 @@ export async function writeCalendarNotion(input: {
   const response = await (input.fetchImpl ?? fetch)(`https://api.notion.com/v1/pages/${jobId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ properties: calendarNotionProperties(input) }),
+    body: JSON.stringify({ properties: sanitizeNotionDateProperties(calendarNotionProperties(input)) }),
     cache: "no-store",
     signal: AbortSignal.timeout(20_000),
   });
