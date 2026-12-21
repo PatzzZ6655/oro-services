@@ -117,7 +117,7 @@ test("calendar and photos screens keep tap-to-open and wire the job menu", () =>
   assert.match(calendar, /smsHref: card.smsHref/);
   assert.match(menu, /Navigate \(Maps\)|calendarMenuActions/);
   assert.match(menu, /calendarMenuContactActions/);
-  assert.match(menu, /calendarDisplayPhone/);
+  assert.match(menu, /PhoneValue/);
   assert.match(menu, /tel:/);
   assert.match(menu, /calendarHoldMs/);
   assert.match(menu, /onContextMenu/);

@@ -1,6 +1,6 @@
 import { mapsHref } from "@/lib/jobs-app/address";
 import { photosHref, type PhotoTag } from "@/lib/jobs-app/photo-tag";
-import { normalizePhone } from "@/lib/jobs-app/phones";
+import { normalizePhone, phoneTelHref } from "@/lib/jobs-app/phones";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { smsComposeHref } from "@/lib/sms-link";
 
@@ -61,8 +61,7 @@ export function calendarDisplayPhone(phone: string): string {
 }
 
 export function calendarCallHref(phone: string): string {
-  const dial = normalizePhone(phone);
-  return dial ? `tel:${dial}` : "";
+  return phoneTelHref(phone) ?? "";
 }
 
 function cleanContacts(contacts: readonly CalendarMenuContact[] | undefined): CalendarMenuContact[] {

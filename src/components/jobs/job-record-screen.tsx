@@ -27,6 +27,7 @@ import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
+import { PhoneValue } from "@/components/jobs/phone-value";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
@@ -585,7 +586,7 @@ function ContactRow({
     <div className="rounded-2xl border border-black p-3">
       <p className="text-base font-semibold">{contact.name || roleLabel(contact.role)}</p>
       <p className="flex flex-wrap items-center gap-2 text-sm">
-        <MutedValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} />
+        <PhoneValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} />
         {contact.phone && contact.email ? <span>·</span> : null}
         <MutedValue value={contact.email} muted={contact.emailMuted} badge={wrongEmailLabel} />
       </p>

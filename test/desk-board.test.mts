@@ -264,7 +264,8 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(phone.includes("sms:"), false);
   assert.equal(/Mark as paid|Write quote|Save status|Flourish|Aftercare|Reminder|DocActions|Mark accepted/.test(phone), false);
   const card = board.slice(board.indexOf("function PhoneCard"));
-  assert.match(card, /tel:/);
+  assert.match(card, /phoneTelHref/);
+  assert.match(card, /href=\{dial\}/);
   assert.match(card, /mapsHref/);
   assert.equal(card.includes("sms:"), false);
   for (const label of ["Create formal quote", "Create Tax Invoice", "Import quote from email", "Mark accepted", "Mark as paid", "Undo paid", "Reminder preview", "Variation", "Flourish quote", "Aftercare quote", "Approved", "Rejected"]) {

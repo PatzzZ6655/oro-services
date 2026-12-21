@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   applicationName: "ORO Jobs",
   description: "ORO Services field jobs",
   robots: { index: false, follow: false, nocache: true },
+  formatDetection: { telephone: false },
   manifest: "/jobs/manifest.webmanifest",
   appleWebApp: {
     capable: true,

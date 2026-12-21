@@ -5,7 +5,8 @@ import { useClientReady } from "@/components/jobs/client-ready";
 import { downloadText } from "@/components/jobs/download";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { JobsButton, dateTimeFieldClass } from "@/components/jobs/ui";
-import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
+import { PhoneValue } from "@/components/jobs/phone-value";
+import { normalizePhone } from "@/lib/jobs-app/phones";
 import { formatArrivalTime, nextVisitBody } from "@/lib/jobs-app/next-visit";
 import { bookedTenantSms, defaultTenantSmsMode, messageBody, sharedSms, smsHref, smsPeople, tenantSms, type SmsContact } from "@/lib/jobs-app/sms";
 import { onTheWayChoices, onTheWayGreetingName, onTheWayMinuteChips, onTheWayVariants, resolveOnTheWay, type OnTheWayVariant } from "@/lib/sms-on-the-way";
@@ -194,9 +195,9 @@ export function SmsPicker({
                     checked={on}
                     onChange={() => toggle(recipient.phone)}
                   />
-                  <span className="text-lg font-semibold">{recipient.name || formatPhone(recipient.phone)}</span>
+                  <span className="text-lg font-semibold">{recipient.name || <PhoneValue value={recipient.phone} className="underline" />}</span>
                 </label>
-                {recipient.name ? <p className="pl-9 text-base">{formatPhone(recipient.phone)}</p> : null}
+                {recipient.name ? <p className="pl-9 text-base"><PhoneValue value={recipient.phone} /></p> : null}
                 <button type="button" className="mt-1 min-h-11 pl-9 text-base font-semibold underline" onClick={() => saveOne(recipient)}>
                   Save to contacts
                 </button>
