@@ -1,0 +1,118 @@
+name: OpenClaw health check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Write SSH key
+        env:
+          OPENCLAW_SSH_KEY: ${{ secrets.OPENCLAW_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENCLAW_SSH_KEY}" ]; then
+            echo "Missing required secret OPENCLAW_SSH_KEY"
+            exit 1
+          fi
+          KEY_FILE="${RUNNER_TEMP}/openclaw_ssh_key"
+          umask 077
+          printf '%s\n' "${OPENCLAW_SSH_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+          echo "OPENCLAW_KEY_FILE=${KEY_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Run read-only health checks
+        env:
+          OPENCLAW_HOST: ${{ secrets.OPENCLAW_HOST }}
+          OPENCLAW_USER: ${{ secrets.OPENCLAW_USER }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENCLAW_HOST}" ] || [ -z "${OPENCLAW_USER}" ]; then
+            echo "Missing required secrets OPENCLAW_HOST and/or OPENCLAW_USER"
+            exit 1
+          fi
+          if [ -z "${OPENCLAW_KEY_FILE:-}" ] || [ ! -f "${OPENCLAW_KEY_FILE}" ]; then
+            echo "SSH key file is missing"
+            exit 1
+          fi
+
+          redact() {
+            # Strict public-log redaction for every byte of remote output.
+            sed -E \
+              -e '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,/-----END [A-Z0-9 ]*PRIVATE KEY-----/s/.*/[REDACTED PRIVATE KEY]/' \
+              -e 's#postgres(ql)?://[^[:space:]'"'"'"]+#postgres\1://[REDACTED]#g' \
+              -e 's#[Bb]earer[[:space:]]+[A-Za-z0-9._~+/=-]+#Bearer [REDACTED]#g' \
+              -e 's#([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Kk][Ee][Yy])[[:space:]]*[=:][[:space:]]*[^[:space:]'"'"'"]+#\1=[REDACTED]#g' \
+              -e 's#ghp_[A-Za-z0-9]+#[REDACTED]#g' \
+              -e 's#gho_[A-Za-z0-9]+#[REDACTED]#g' \
+              -e 's#sk-[A-Za-z0-9_-]+#[REDACTED]#g' \
+              -e 's#xoxb-[A-Za-z0-9-]+#[REDACTED]#g' \
+              -e 's#AIza[0-9A-Za-z_-]+#[REDACTED]#g' \
+              -e 's#bot[0-9]+:[A-Za-z0-9_-]+#bot[REDACTED]#g'
+          }
+
+          set +e
+          ssh \
+            -i "${OPENCLAW_KEY_FILE}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=15 \
+            "${OPENCLAW_USER}@${OPENCLAW_HOST}" \
+            'bash -s' <<'REMOTE' 2>&1 | redact
+          set +e
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+
+          echo "=== systemctl --user status openclaw-gateway ==="
+          systemctl --user status openclaw-gateway --no-pager || true
+
+          echo
+          echo "=== crontab -l ==="
+          crontab -l || true
+
+          echo
+          echo "=== openclaw cron list --all ==="
+          export PATH="$HOME/.openclaw/tools/node-v24.22.1/bin:$PATH"
+          openclaw cron list --all || true
+
+          echo
+          echo "=== ~/.openclaw/state/job-errors.log (last 40) ==="
+          if [ -f "$HOME/.openclaw/state/job-errors.log" ]; then
+            tail -n 40 "$HOME/.openclaw/state/job-errors.log"
+          else
+            echo "job-errors.log not present"
+          fi
+
+          echo
+          echo "=== recent ~/.openclaw/state/*.log (last 5 lines each) ==="
+          if [ -d "$HOME/.openclaw/state" ]; then
+            # Newest log files first; print a short tail of each.
+            find "$HOME/.openclaw/state" -maxdepth 1 -type f -name '*.log' -printf '%T@ %p\n' 2>/dev/null \
+              | sort -nr \
+              | head -n 20 \
+              | cut -d' ' -f2- \
+              | while IFS= read -r logfile; do
+                  echo "--- ${logfile} ---"
+                  tail -n 5 "$logfile" || true
+                done
+          else
+            echo "state directory not present"
+          fi
+          REMOTE
+          ssh_status=${PIPESTATUS[0]}
+          redact_status=${PIPESTATUS[1]}
+          set -e
+          if [ "${redact_status}" -ne 0 ]; then
+            echo "Redaction filter failed"
+            exit 1
+          fi
+          exit "${ssh_status}"
+
+      - name: Remove SSH key
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/openclaw_ssh_key" "${OPENCLAW_KEY_FILE:-}"

@@ -1,0 +1,140 @@
+name: OpenClaw deploy jobs
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'openclaw/jobs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclaw-deploy-jobs
+  cancel-in-progress: false
+
+jobs:
+  deploy-jobs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure rsync and SSH client
+        run: |
+          set -euo pipefail
+          if ! command -v rsync >/dev/null || ! command -v ssh >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y rsync openssh-client
+          fi
+
+      - name: Preflight syntax check
+        run: |
+          set -euo pipefail
+          fail=0
+          while IFS= read -r -d '' script; do
+            if ! bash -n "$script"; then
+              echo "bash -n failed: $script"
+              fail=1
+            fi
+          done < <(find openclaw/jobs -type f -name '*.sh' -print0)
+          while IFS= read -r -d '' script; do
+            if ! python3 -m py_compile "$script"; then
+              echo "py_compile failed: $script"
+              fail=1
+            fi
+          done < <(find openclaw/jobs -type f -name '*.py' -print0)
+          find openclaw/jobs -type d -name '__pycache__' -prune -exec rm -rf {} +
+          exit "$fail"
+
+      - name: Write SSH key
+        env:
+          OPENCLAW_SSH_KEY: ${{ secrets.OPENCLAW_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENCLAW_SSH_KEY}" ]; then
+            echo "Missing required secret OPENCLAW_SSH_KEY"
+            exit 1
+          fi
+          KEY_FILE="${RUNNER_TEMP}/openclaw_ssh_key"
+          umask 077
+          printf '%s\n' "${OPENCLAW_SSH_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+          echo "OPENCLAW_KEY_FILE=${KEY_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Backup, sync, and verify jobs on VM
+        env:
+          OPENCLAW_HOST: ${{ secrets.OPENCLAW_HOST }}
+          OPENCLAW_USER: ${{ secrets.OPENCLAW_USER }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENCLAW_HOST}" ] || [ -z "${OPENCLAW_USER}" ]; then
+            echo "Missing required secrets OPENCLAW_HOST and/or OPENCLAW_USER"
+            exit 1
+          fi
+          if [ -z "${OPENCLAW_KEY_FILE:-}" ] || [ ! -f "${OPENCLAW_KEY_FILE}" ]; then
+            echo "SSH key file is missing"
+            exit 1
+          fi
+
+          SSH_OPTS=(
+            -i "${OPENCLAW_KEY_FILE}"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=accept-new
+            -o ConnectTimeout=15
+          )
+          TARGET="${OPENCLAW_USER}@${OPENCLAW_HOST}"
+
+          echo "Backing up existing ~/.openclaw/jobs/ on the VM"
+          ssh "${SSH_OPTS[@]}" "${TARGET}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          mkdir -p "$HOME/.openclaw/backups" "$HOME/.openclaw/jobs"
+          if [ -d "$HOME/.openclaw/jobs" ] && [ "$(ls -A "$HOME/.openclaw/jobs" 2>/dev/null || true)" ]; then
+            stamp="$(TZ=Australia/Melbourne date +%Y%m%d-%H%M%S)"
+            dest="$HOME/.openclaw/backups/jobs-before-gha-deploy-${stamp}"
+            cp -a "$HOME/.openclaw/jobs" "$dest"
+            echo "Backup written"
+          else
+            echo "No existing jobs to back up"
+          fi
+          REMOTE
+
+          echo "Syncing openclaw/jobs/ to ~/.openclaw/jobs/ without --delete"
+          # rsync -avp preserves git executable bits. Do not use --chmod=D755,F644:
+          # crontab invokes several .sh files directly and they must stay executable.
+          # Do not use --delete: VM-only files (life.yaml, data/, backups/) stay on the VM.
+          rsync -avp \
+            -e "ssh -i ${OPENCLAW_KEY_FILE} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15" \
+            openclaw/jobs/ \
+            "${TARGET}:.openclaw/jobs/"
+
+          echo "Verifying syntax of synced scripts on the VM"
+          ssh "${SSH_OPTS[@]}" "${TARGET}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          fail=0
+          while IFS= read -r -d '' script; do
+            if ! bash -n "$script"; then
+              echo "bash -n failed: $script"
+              fail=1
+            fi
+          done < <(find "$HOME/.openclaw/jobs" -type f -name '*.sh' -print0)
+          while IFS= read -r -d '' script; do
+            if ! python3 -m py_compile "$script"; then
+              echo "py_compile failed: $script"
+              fail=1
+            fi
+          done < <(find "$HOME/.openclaw/jobs" -type f -name '*.py' -print0)
+          if [ "$fail" -ne 0 ]; then
+            echo "Syntax verification failed"
+            exit 1
+          fi
+          echo "Syntax verification passed"
+          echo "crontab and openclaw-gateway were left unchanged"
+          REMOTE
+
+      - name: Remove SSH key
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/openclaw_ssh_key" "${OPENCLAW_KEY_FILE:-}"

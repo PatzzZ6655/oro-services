@@ -1,0 +1,17 @@
+# openclaw VM (ubuntu) crontab — READ-ONLY REFERENCE TEMPLATE.
+# Snapshot taken 2026-12-21. This file is NOT installed automatically by any workflow.
+# Time zone for all entries below: Australia/Melbourne.
+# Contains no secrets: scripts read credentials from ~/.openclaw/secrets/* at runtime.
+CRON_TZ=Australia/Melbourne
+0 * * * * /home/ubuntu/.openclaw/jobs/chase_check.sh # LUM-54 chase reminders hourly
+*/15 * * * * /home/ubuntu/.openclaw/jobs/visit_alert.sh # visit-alert every 15 min
+0 9 * * * /home/ubuntu/.openclaw/jobs/invoice_reminders.sh # LUM-86 Final invoice reminders daily 09:00 Melbourne
+30 7 * * * /home/ubuntu/.openclaw/jobs/intro_flush.sh # intro flush daily 07:30 Melbourne
+35 7 * * * /home/ubuntu/.openclaw/jobs/completion_flush.sh # completion flush daily 07:35 Melbourne
+0 8 * * * /home/ubuntu/.openclaw/jobs/missed_steps.sh # missed-step monitor daily 08:00 Melbourne
+*/15 7-18 * * * /home/ubuntu/.openclaw/jobs/platform_sync.sh # platform copy sync every 15 min 07:00-18:45 Melbourne
+0 19 * * * /home/ubuntu/.openclaw/jobs/platform_sync.sh # platform copy sync 19:00 Melbourne
+*/15 * * * * /home/ubuntu/.openclaw/jobs/notion_backup.sh # Notion backup of own-database changes every 15 min
+5 8 * * * /home/ubuntu/.openclaw/jobs/pm_review_flush.sh # PM review flush daily 08:05 Melbourne
+15 3 * * * /home/ubuntu/.openclaw/jobs/neon_backup.sh # Neon working-branch pg_dump backup daily 03:15 Melbourne, keep 30 days
+*/30 7-18 * * * /home/ubuntu/.openclaw/jobs/intro_bounce.sh # Intro email bounce check every 30m 07:00-18:30 Melbourne

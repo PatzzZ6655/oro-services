@@ -1,0 +1,47 @@
+# LUM-21 Victorian fuel-price digest.
+# Official source: Service Victoria Fair Fuel / Servo Saver Open Data API
+#   https://api.fuel.service.vic.gov.au/open-data/v1/fuel/prices
+# Prices are delayed about 24 hours. Access needs a free API Consumer ID
+# from Service Victoria (application required; do not share the key).
+# Consumer ID is in place (2026-12-07). Cron is 07:00 Melbourne.
+
+enabled: true
+push_time: "07:00"            # Melbourne, daily once enabled
+fuel_types:
+  - U91                       # Unleaded 91
+  - DSL                       # Diesel
+  - PDSL                      # Premium Diesel
+fuel_type_labels:
+  U91: "Unleaded 91"
+  DSL: "Diesel"
+  PDSL: "Premium Diesel"
+region_label: "东部和东南墨尔本"
+suburbs:
+  - Templestowe
+  - Doncaster
+  - Box Hill
+  - Bentleigh
+  - Moorabbin
+  - Carnegie
+  - Oakleigh
+  - Oakleigh South
+# Always include Costco fuel in the east / south-east, even if the suburb
+# is not in the list above. Official Costco Australia fuel list (2026-11):
+# Moorabbin has fuel; Ringwood warehouse currently has no fuel station
+# (VIC fuel sites are Moorabbin, Epping, Ardeer — only Moorabbin is east/SE).
+# Ringwood is kept here so a future Costco fuel site would be included.
+always_include:
+  - brand: Costco
+    suburbs:
+      - Moorabbin
+      - Moorabbin Airport
+      - Ringwood
+      - Ringwood East
+trend_days: 14
+cheapest: 5
+tidy: true
+tidy_count: 3
+# Put the Consumer ID in this file (one line, no quotes) after Service Victoria
+# approves the free application. Never paste the key into Slack or chat.
+consumer_id_file: "/home/ubuntu/.openclaw/secrets/servo-saver-consumer-id"
+upload_chart: false
