@@ -69,6 +69,27 @@ test("the test guard blocks every job except the TEST mobile", async () => {
   assert.equal(guardOff.ok, true);
   const off = planStatusEdit({ business: "emoro", jobId, from: "Draft", to: "New Work Order", phone: testJobPhone, env: { PLATFORM_TEST_ONLY_JOBS: "0" } });
   assert.equal(off.ok, false);
+  const bookingBlocked = planStatusEdit({ business: "emoro", jobId, from: "Contacting Tenant 1", to: "Scheduled", phone: "0400111222", env: on, booking: true });
+  assert.equal(bookingBlocked.ok, false);
+  const bookingOpen = planStatusEdit({
+    business: "emoro",
+    jobId,
+    from: "Contacting Tenant 1",
+    to: "Scheduled",
+    phone: "0400111222",
+    env: { ...on, PLATFORM_REAL_CALENDAR: "1" },
+    booking: true,
+  });
+  assert.equal(bookingOpen.ok, true);
+  const deskStillBlocked = planStatusEdit({
+    business: "emoro",
+    jobId,
+    from: "Draft",
+    to: "New Work Order",
+    phone: "0400111222",
+    env: { ...on, PLATFORM_REAL_CALENDAR: "1" },
+  });
+  assert.equal(deskStillBlocked.ok, false);
   let notion = false;
   const skipped = await commitStatusEdit({
     business: "emoro",

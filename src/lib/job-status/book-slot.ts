@@ -1,3 +1,4 @@
+import { realSwitchOn } from "@/lib/platform/real-switch";
 import { passesTestJobGate } from "@/lib/platform/test-job";
 
 export type BookSlot = { date: string; time: string };
@@ -209,8 +210,8 @@ export function contactingTenantStatus(status: string): boolean {
 
 export const realBookingTapMessage = "Booking real jobs isn't switched on yet";
 
-/** Real jobs stay read-only while PLATFORM_TEST_ONLY_JOBS is on. */
+/** Test jobs can book while the guard is on. Real jobs can book when PLATFORM_REAL_CALENDAR is 1. */
 export function bookingConfirmAllowed(phone: string, env: object = process.env): { allowed: boolean; note: string } {
-  if (passesTestJobGate(phone, env)) return { allowed: true, note: "" };
+  if (passesTestJobGate(phone, env) || realSwitchOn(env, "calendar")) return { allowed: true, note: "" };
   return { allowed: false, note: "Read only. Only the test job can be booked. Nothing was saved." };
 }

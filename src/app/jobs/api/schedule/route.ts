@@ -130,7 +130,7 @@ export async function POST(request: Request): Promise<Response> {
   });
   let message = saved.message;
   if (saved.ok && saved.status) {
-    const planned = planStatusEdit({ business, jobId, from: "", to: saved.status, phone: text(body?.phone) });
+    const planned = planStatusEdit({ business, jobId, from: "", to: saved.status, phone: text(body?.phone), booking: true });
     if (planned.ok) {
       const notion = await writeNotionStatus(planned.pageId, notionStatusBody(planned.label));
       message = notion.ok ? `${message} Notion status: ${planned.label}.` : `${message} Notion was not changed.`;

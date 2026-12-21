@@ -40,6 +40,7 @@ async function Schedule({ searchParams }: { searchParams: Promise<{ job?: string
       calendarSync={calendarSyncEnabled()}
       calendarReal={calendarSyncRealJobs() || realSwitchOn(process.env, "calendar")}
       scheduleMail={nativeScheduleEmail()}
+      realBooking={realSwitchOn(process.env, "calendar")}
     />
   );
 }

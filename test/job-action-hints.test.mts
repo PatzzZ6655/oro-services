@@ -31,4 +31,7 @@ test("the booking hint matches the calendar and the email for a test job and a r
   }
   assert.equal(actionHint("bookConfirm").includes("不写日历，不自动发邮件"), false);
   assert.equal(actionHint("bookCancel").includes("不写日历，不自动发邮件"), false);
+  assert.equal(actionHint("visitForLive").includes("等开关"), false);
+  assert.equal(actionHint("visitNotifyLive").includes("等开关"), false);
+  assert.match(actionHint("visitNotifyLive"), /勾上才发/);
 });
