@@ -19,7 +19,7 @@ const job = calendarMenuJob({
   title: "TEST tap leak",
 });
 
-test("calendar job menu reads the job link and builds the six actions", () => {
+test("calendar job menu reads the job link and builds the job actions", () => {
   assert.ok(job);
   assert.equal(job?.jobId, "42691037f9ca81088198eee20eec5c6a");
   assert.equal(job?.business, "emoro");
@@ -32,12 +32,14 @@ test("calendar job menu reads the job link and builds the six actions", () => {
   assert.deepEqual(actions.map((item) => item.label), [
     "Navigate (Maps)",
     "Copy address",
+    "SMS",
     "Depart",
     "Leave",
     "Take photo Before",
     "Take photo After",
   ]);
   assert.equal(calendarMenuHref("maps", job!), mapsHref(job!.address));
+  assert.equal(calendarMenuHref("sms", job!), "/sms?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   assert.equal(calendarMenuHref("depart", job!), "/jobs/depart?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   assert.equal(calendarMenuHref("leave", job!), "/jobs/leave?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   assert.equal(calendarMenuHref("before", job!), "/jobs/photos?job=42691037f9ca81088198eee20eec5c6a&tag=before");

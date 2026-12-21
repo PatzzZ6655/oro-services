@@ -543,11 +543,16 @@ def sms_to_param(phone: str) -> str | None:
 def sms_chooser_url(*, status: str = "", name: str = "", addr: str = "",
                     brand: str = "", to: str = "", pm: str = "",
                     pmto: str = "", agency: str = "",
-                    vacant: bool | None = None) -> str | None:
+                    vacant: bool | None = None, job: str = "",
+                    business: str = "") -> str | None:
     """https://www.orosvc.com/sms?... — omit empty params. Does not send."""
     if not to:
         return None
     params: list[tuple[str, str]] = []
+    if job:
+        params.append(("job", job))
+    if business in ("emoro", "emporo"):
+        params.append(("business", business))
     if status:
         params.append(("status", status))
     if name:
@@ -572,6 +577,7 @@ def sms_chooser_url(*, status: str = "", name: str = "", addr: str = "",
 def slack_sms_link(phone: str, *, status: str = "", name: str = "",
                    addr: str = "", brand: str = "", pm: str = "",
                    pmto: str = "", agency: str = "", vacant: bool = False,
+                   job: str = "", business: str = "",
                    label: str = "💬短信") -> str | None:
     """Slack chooser <https://www.orosvc.com/sms?status=...&amp;to=...|label>."""
     to = sms_to_param(phone)
@@ -580,6 +586,7 @@ def slack_sms_link(phone: str, *, status: str = "", name: str = "",
     url = sms_chooser_url(
         status=status, name=name, addr=addr, brand=brand, to=to,
         pm=pm, pmto=sms_to_param(pmto) or "", agency=agency, vacant=vacant,
+        job=job, business=business,
     )
     if not url:
         return None
@@ -747,6 +754,8 @@ def _job_sms_context(item: dict) -> dict:
         "pm_name": sms_first_name(item.get("pm_name") or ""),
         "pm_phone": (item.get("pm_phone") or "").strip(),
         "agency": (item.get("agency") or "").strip(),
+        "job": str(item.get("id") or "").strip(),
+        "business": "emporo" if "emporo" in str(item.get("brand") or "").strip().lower() else "emoro" if str(item.get("brand") or "").strip() else "",
     }
 
 
@@ -770,6 +779,8 @@ def _tenant_contact_bits(t: dict, ctx: dict, *, include_sms: bool) -> list[str]:
             pmto=ctx["pm_phone"],
             agency=ctx["agency"],
             vacant=ctx["vacant"],
+            job=ctx["job"],
+            business=ctx["business"],
         )
         if sms_bit:
             bits.append(sms_bit)
@@ -788,6 +799,8 @@ def _agency_sms_bit(ctx: dict) -> str | None:
         pmto=ctx["pm_phone"],
         agency=ctx["agency"],
         vacant=ctx["vacant"],
+        job=ctx["job"],
+        business=ctx["business"],
         label="💬中介",
     )
 

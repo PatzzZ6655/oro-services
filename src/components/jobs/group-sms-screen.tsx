@@ -12,6 +12,7 @@ import { smsMessageBody } from "@/lib/sms-link";
 import { messageBody, smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
+import { SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 
@@ -34,6 +35,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
   const [time, setTime] = useState("");
   const [otherText, setOtherText] = useState("");
   const [override, setOverride] = useState(false);
+  const purpose = useSmsPurposeFlow(id, business);
 
   useEffect(() => {
     postJobs<{ job: JobRecord }>("/jobs/api/job", { action: "load", business, jobId: id })
@@ -69,11 +71,17 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
     const link = smsHref(people.map((person) => person.phone), body);
     if (!link) return;
     setError("");
+    purpose.markOpened();
     window.location.href = link.href;
   }
 
   return (
     <Screen title="Texts" back={<BackLink href={`/jobs/job/${id}?business=${business}`} />}>
+      {purpose.linked ? <SmsPurposeFields purpose={purpose.purpose} onChange={purpose.setPurpose} /> : null}
+      {purpose.linked && purpose.confirming && purpose.pending ? (
+        <SmsPurposeConfirm purpose={purpose.pending} busy={purpose.busy} error={purpose.error} onConfirm={() => void purpose.confirm()} onCancel={purpose.cancel} />
+      ) : null}
+      <SmsPurposeNote note={purpose.note} />
       <p className="text-lg font-semibold">{job.address || job.title}</p>
       {job.vacant ? <p className="text-base">Vacant. Tenant and owner texts stay hidden.</p> : null}
       <label className="flex min-h-14 items-center gap-3 text-base">

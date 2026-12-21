@@ -24,7 +24,7 @@ export async function openChaseQuery(): Promise<{ query: Query; branch: string }
 
 export async function saveChase(query: Query, input: {
   jobId: string;
-  step: 1 | 2;
+  step: 1 | 2 | 3;
   status: string;
   phone: string;
   tenantName: string;

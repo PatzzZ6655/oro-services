@@ -28,6 +28,7 @@ import { jobStepLinks } from "@/lib/jobs-app/next-step";
 import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-store";
 import { setContactMute, withJobMutes } from "@/lib/platform/contacts/mute-store";
 import { loadIntroBounce } from "@/lib/platform/intro/bounce-store";
+import { applySmsPurposeLive } from "@/lib/sms-purpose-live";
 
 export const maxDuration = 30;
 
@@ -246,6 +247,20 @@ export async function POST(request: Request) {
       body: text,
     });
     return jobsJson({ ...sent.body, sends: sent.body.ok }, sent.status);
+  }
+
+  if (action === "smsPurpose") {
+    const purpose = typeof body?.purpose === "string" ? body.purpose : "";
+    const saved = await applySmsPurposeLive({ business, jobId, purpose });
+    return jobsJson({
+      ok: saved.ok,
+      message: saved.message,
+      status: saved.jobStatus,
+      purpose: saved.purpose,
+      statusStepMode: saved.statusStepMode ?? "",
+      statusOnly: true,
+      sends: false,
+    }, saved.ok ? 200 : saved.status);
   }
 
   if (action === "status") {

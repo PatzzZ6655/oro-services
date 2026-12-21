@@ -179,6 +179,7 @@ test("a job search uses the test number and the slack link only opens Messages",
   assert.equal(picker.includes("StatusSmsChooser"), false);
   const depart = readFileSync(new URL("../src/components/jobs/depart-screen.tsx", import.meta.url), "utf8");
   assert.match(depart, /\/sms\?job=/);
+  assert.match(depart, /business=/);
 });
 
 test("a vacant checkbox on a Notion job becomes a key-collect SMS", () => {

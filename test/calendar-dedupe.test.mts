@@ -182,6 +182,8 @@ test("a Schedule Updated copy of a visit is hidden, and two different jobs stay 
   })], false);
   assert.equal(rows.cards.length, 1);
   assert.match(rows.cards[0]?.jobHref ?? "", /\/jobs\/job\/job-1\?business=emoro/);
+  assert.match(rows.cards[0]?.smsHref ?? "", /job=job-1/);
+  assert.match(rows.cards[0]?.smsHref ?? "", /business=emoro/);
   assert.equal(googleCards(rows.visits, [copy]).length, 0);
 });
 

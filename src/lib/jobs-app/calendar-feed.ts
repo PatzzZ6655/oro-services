@@ -141,6 +141,8 @@ export function cardsFromRows(rows: readonly CalendarVisitRow[], testOnly: boole
         pmPhone: "",
         brand: business === "emporo" ? "Emporo Plumbing" : "Emoro Building",
         address,
+        jobId: row.job_id,
+        business,
       }),
       jobHref: `/jobs/job/${row.job_id}?business=${business}`,
       mapsHref: address ? mapsHref(address) : "",

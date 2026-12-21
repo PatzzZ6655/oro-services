@@ -12,6 +12,8 @@ import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booki
 import { smsComposeHref } from "@/lib/sms-link";
 import { smsAgencyName, smsGroupOpenHref } from "@/lib/sms-reply-tenants";
 import type { SmsChooserFields } from "@/lib/sms-chooser";
+import { SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
+import { smsPurposeFromBrand } from "@/lib/sms-purpose";
 import {
   dateFromChip,
   fillSmsTemplate,
@@ -55,6 +57,8 @@ export function StatusSmsChooser({
   onDraft?: (draft: string) => void;
 }) {
   const quoteFirst = quoteFirstChosen(job);
+  const purposeBusiness = smsPurposeFromBrand(job.business ?? "", job.brand);
+  const purpose = useSmsPurposeFlow(job.jobId ?? "", purposeBusiness);
   const suggestions = useMemo(() => suggestTemplates(job.status, { vacant: job.vacant, quoteFirst }), [job.status, job.vacant, quoteFirst]);
   const jobKey = `${job.status}\n${job.vacant ? "1" : "0"}`;
   const [seenJob, setSeenJob] = useState(jobKey);
@@ -122,11 +126,31 @@ export function StatusSmsChooser({
   }
 
   if (suggestions.length === 0 || !picked) {
-    return <p className="text-base text-slate-700">No SMS for this status.</p>;
+    const fallbackHref = phone ? smsComposeHref(phone, "") : "";
+    return (
+      <div className="flex flex-col gap-4">
+        {purpose.linked ? <SmsPurposeFields purpose={purpose.purpose} onChange={purpose.setPurpose} /> : null}
+        {purpose.linked && purpose.confirming && purpose.pending ? (
+          <SmsPurposeConfirm purpose={purpose.pending} busy={purpose.busy} error={purpose.error} onConfirm={() => void purpose.confirm()} onCancel={purpose.cancel} />
+        ) : null}
+        <SmsPurposeNote note={purpose.note} />
+        <p className="text-base text-slate-700">No SMS for this status.</p>
+        {fallbackHref && !onDraft ? (
+          <a href={fallbackHref} onClick={() => purpose.markOpened()} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+            Open Messages
+          </a>
+        ) : null}
+      </div>
+    );
   }
 
   return (
     <div className="flex flex-col gap-4">
+      {purpose.linked ? <SmsPurposeFields purpose={purpose.purpose} onChange={purpose.setPurpose} /> : null}
+      {purpose.linked && purpose.confirming && purpose.pending ? (
+        <SmsPurposeConfirm purpose={purpose.pending} busy={purpose.busy} error={purpose.error} onConfirm={() => void purpose.confirm()} onCancel={purpose.cancel} />
+      ) : null}
+      <SmsPurposeNote note={purpose.note} />
       <div>
         <p className="text-sm text-slate-600">{index === 0 ? "Suggested" : "Other wording"}</p>
         <div className="mt-2 flex flex-col gap-2">
@@ -242,7 +266,7 @@ export function StatusSmsChooser({
       {draft && !onDraft ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
       {missingTime ? <p className="text-sm text-slate-700">Choose a time before opening Messages.</p> : null}
       {href && !onDraft && picked?.id === "first-visit" ? (
-        <a href={href} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
+        <a href={href} onClick={() => purpose.markOpened()} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
           Open Messages
         </a>
       ) : null}
@@ -250,6 +274,7 @@ export function StatusSmsChooser({
         <a
           href={href}
           onClick={() => {
+            purpose.markOpened();
             const step = picked ? chaseSmsKind(picked.id) : null;
             if (step !== 2 || !job.jobId) return;
             void fetch("/api/platform/chase", {
