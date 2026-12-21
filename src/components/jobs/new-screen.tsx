@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs, postJobsForm } from "@/components/jobs/api";
 import { KeepPage } from "@/components/jobs/keep-page";
@@ -41,6 +41,7 @@ import {
   tenantsFromTyped,
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
+import { PhoneValue } from "@/components/jobs/phone-value";
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
 import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introLandingNotice, introLandingNoticeKey, introTemplateText, noEmailIntroNotice, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
@@ -85,13 +86,26 @@ function VoucherLine({
   return <p className="text-base">{note.text}</p>;
 }
 
-function Line({ label, value }: { label: string; value: string }) {
+function Line({ label, value }: { label: string; value: ReactNode }) {
   if (!value) return null;
   return (
     <p>
       <span className="text-sm text-neutral-600">{label}</span>
       <span className="mt-1 block text-lg">{value}</span>
     </p>
+  );
+}
+
+function contactLine(name: string, phone: string, email = "") {
+  if (!name && !phone && !email) return "";
+  return (
+    <>
+      {name}
+      {name && (phone || email) ? " " : null}
+      {phone ? <PhoneValue value={phone} /> : null}
+      {phone && email ? " " : null}
+      {email}
+    </>
   );
 }
 
@@ -932,9 +946,15 @@ export function NewJobScreen() {
   }
 
   if (result) {
-    const tenant = [result.tenant1, result.phone1, result.email1].filter(Boolean).join(" ");
-    const tenant2 = [result.tenant2, result.phone2].filter(Boolean).join(" ");
-    const pm = [result.pmName, result.pmAgency, result.pmEmail, result.pmPhone].filter(Boolean).join(" / ");
+    const tenant = contactLine(result.tenant1, result.phone1, result.email1);
+    const tenant2 = contactLine(result.tenant2, result.phone2);
+    const pmBits = [result.pmName, result.pmAgency, result.pmEmail].filter(Boolean);
+    const pm = pmBits.length === 0 && !result.pmPhone ? "" : (
+      <>
+        {pmBits.join(" / ")}
+        {result.pmPhone ? <>{pmBits.length > 0 ? " / " : null}<PhoneValue value={result.pmPhone} /></> : null}
+      </>
+    );
     return (
       <KeepPage>
       <Screen title="New job" back={<BackLink href="/jobs" />}>
@@ -1292,7 +1312,7 @@ function DetailFields({
         <input value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} maxLength={300} className={fieldClass} />
       </label>
       <label className="flex flex-col gap-2 text-base">
-        PM agency
+        Customer / agency
         <input value={pmAgency} onChange={(event) => setPmAgency(event.target.value)} onBlur={onAgencyBlur} maxLength={80} className={fieldClass} />
       </label>
       {clientStatus === "one" && clientPick && clientPick !== addNewCustomerChoice ? (
@@ -1330,15 +1350,15 @@ function DetailFields({
       {clientPick === addNewCustomerChoice ? (
         <>
           <label className="flex flex-col gap-2 text-base">
-            PM name
+            Customer name
             <input value={pmName} onChange={(event) => setPmName?.(event.target.value)} maxLength={80} className={fieldClass} />
           </label>
           <label className="flex flex-col gap-2 text-base">
-            PM email
+            Customer email
             <input value={pmEmail} onChange={(event) => setPmEmail?.(event.target.value)} inputMode="email" autoComplete="email" maxLength={120} className={fieldClass} />
           </label>
           <label className="flex flex-col gap-2 text-base">
-            PM phone
+            Customer phone
             <input value={pmPhone} onChange={(event) => setPmPhone?.(event.target.value)} inputMode="tel" autoComplete="tel" maxLength={40} className={fieldClass} />
           </label>
         </>

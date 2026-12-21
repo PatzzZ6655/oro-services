@@ -59,6 +59,8 @@ export const actionHints = {
   calendarHold: "长按或右键工单打开快捷菜单",
   calendarNavigate: "打开地图导航这一单地址",
   calendarCopy: "复制这一单的地址",
+  calendarCall: "打开电话拨打这一单联系人",
+  calendarSms: "打开短信稿，不代发",
   calendarPhotoBefore: "打开这一单的施工前拍照",
   calendarPhotoAfter: "打开这一单的施工后拍照",
   reminderSave: "保存到日历，不会通知任何人。",

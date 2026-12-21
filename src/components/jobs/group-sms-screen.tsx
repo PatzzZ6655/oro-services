@@ -11,10 +11,12 @@ import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 import { smsMessageBody } from "@/lib/sms-link";
 import { messageBody, smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
+import { PhoneValue } from "@/components/jobs/phone-value";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
+import { wrongPhoneLabel } from "@/lib/intro-chip";
 
 const sections: { role: ContactRole; title: string }[] = [
   { role: "tenant", title: "Tenants" },
@@ -107,7 +109,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
         return (
           <section key={section.role} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
             <h2 className="text-lg font-semibold">{section.title}</h2>
-            {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone || "no mobile"}{contactSaveLine(person.googleStatus) ? ` · ${contactSaveLine(person.googleStatus)}` : ""}</p>)}
+            {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone ? <PhoneValue value={person.phone} muted={person.phoneMuted} badge={wrongPhoneLabel} /> : "no mobile"}{contactSaveLine(person.googleStatus) ? ` · ${contactSaveLine(person.googleStatus)}` : ""}</p>)}
             {section.role === "other" ? <textarea value={otherText} onChange={(event) => setOtherText(event.target.value)} rows={3} className={`${fieldClass} py-3`} /> : null}
             {choices.map((choice) => (
               <div key={choice.id} className="flex flex-wrap items-center gap-2">

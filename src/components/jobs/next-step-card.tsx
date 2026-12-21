@@ -78,7 +78,7 @@ export function NextStepCard({
                 )}
                 {schedule && smsAction && (item.state === "next" || item.state === "done" || item.state === "skipped") ? (
                   <a href={item.href} className={item.state === "next" ? flowPillNext : flowPillAction}>
-                    {item.state === "next" ? (item.label === "Text PM for keys" ? "Text PM for keys" : "Text tenants to book") : "Text again"}
+                    {item.state === "next" ? (item.button || item.label) : "Text again"}
                   </a>
                 ) : null}
                 {item.skippable && onSkip && (item.id === "intro" || item.id === "sms" || item.id === "book") ? (

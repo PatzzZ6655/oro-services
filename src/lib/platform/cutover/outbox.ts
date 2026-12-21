@@ -304,3 +304,37 @@ export async function markBackup(query: Query, id: string, status: "done" | "ski
     [id, status, error.slice(0, 500)],
   );
 }
+
+/** Put a stuck row back on the queue after the payload or Notion page mapping is repaired. */
+export async function requeueBackup(query: Query, id: string): Promise<void> {
+  await query(
+    `UPDATE platform.notion_backup_outbox
+     SET status = 'pending',
+         attempts = 0,
+         last_error = '',
+         updated_at = now()
+     WHERE id = $1::uuid`,
+    [id],
+  );
+}
+
+export async function listFailedBackups(query: Query): Promise<OutboxRow[]> {
+  const rows = await query<{
+    id: string;
+    kind: OutboxKind;
+    business: string;
+    notion_id: string;
+    idempotency_key: string;
+    payload: unknown;
+    status: string;
+    attempts: number | string;
+    last_error: string;
+    created_at: string | Date;
+  }>(
+    `SELECT id::text AS id, kind, business, notion_id, idempotency_key, payload, status, attempts, last_error, created_at
+     FROM platform.notion_backup_outbox
+     WHERE status = 'failed'
+     ORDER BY created_at`,
+  );
+  return rows.map(asOutboxRow);
+}

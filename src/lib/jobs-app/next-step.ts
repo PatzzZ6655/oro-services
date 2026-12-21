@@ -42,6 +42,12 @@ export type JobStepFacts = {
   hasTenantPhone?: boolean;
   hasTenantEmail?: boolean;
   vacant?: boolean;
+  /** tenant, landlord, owner, or pm. Direct jobs use the customer or owner. */
+  contactParty?: string;
+  customer?: string;
+  tenant?: string;
+  /** How many tenants or owners will get the booking text. Group SMS is only for more than one. */
+  tenantCount?: number;
   neighbourInvolved?: boolean;
   /** The Tax Invoice wizard can open. A missing flag hides that button. */
   invoiceReady?: boolean;
@@ -75,6 +81,8 @@ export type JobStepId = "intro" | "sms" | "book" | "keys" | "neighbour" | "quote
 export type JobChecklistItem = {
   id: JobStepId;
   label: string;
+  /** The action button for this step. SMS uses the contact party and count. */
+  button?: string;
   state: "done" | "next" | "later" | "skipped" | "bounced";
   when: string;
   href: string;
@@ -159,7 +167,50 @@ function smsSent(facts: JobStepFacts): boolean {
 function smsDone(facts: JobStepFacts): boolean {
   if (smsSent(facts)) return true;
   if (text(facts.smsSkippedAt)) return true;
+  /** A booked job is past the booking text. The next field step is Depart. */
+  if (booked(facts)) return true;
   return false;
+}
+
+function ownerParty(party: string | undefined): boolean {
+  const value = text(party).toLowerCase();
+  return value === "landlord" || value === "owner";
+}
+
+function namedCount(value: string | undefined): number {
+  return text(value).split(",").map((part) => part.trim()).filter(Boolean).length;
+}
+
+function contactCount(facts: JobStepFacts): number {
+  if (typeof facts.tenantCount === "number" && Number.isFinite(facts.tenantCount)) return Math.max(0, Math.floor(facts.tenantCount));
+  const named = namedCount(facts.tenant);
+  if (named > 0) return named;
+  return text(facts.customer) ? 1 : 0;
+}
+
+/** Contact line for To do and Schedule. Direct jobs show the customer or owner, not "No tenant". */
+export function jobContactLine(input: {
+  tenant?: string;
+  customer?: string;
+  contactParty?: string;
+  vacant?: boolean;
+}): string {
+  if (input.vacant) return "Vacant";
+  const tenant = text(input.tenant);
+  if (tenant && !/^vacant$/i.test(tenant)) return tenant;
+  const customer = text(input.customer);
+  if (customer) return ownerParty(input.contactParty) ? `Owner direct · ${customer}` : customer;
+  return "No tenant";
+}
+
+/** Booking SMS button. Group SMS is only when more than one tenant will be texted. */
+export function bookingSmsButton(facts: JobStepFacts): string {
+  if (facts.vacant) return "Text PM for keys";
+  const count = contactCount(facts);
+  if (ownerParty(facts.contactParty)) return count > 1 ? "Text owners to book" : "Text owner to book";
+  if (count > 1) return "Text tenants to book (group SMS)";
+  if (count === 1 || text(facts.tenant)) return "Text tenant to book";
+  return "Text customer to book";
 }
 
 function quoting(facts: JobStepFacts): boolean {
@@ -260,7 +311,7 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
       done: smsDone(facts),
       when: text(facts.smsOpenedAt) || text(facts.smsSkippedAt),
       href: links.sms,
-      button: "Text tenants to book (group SMS)",
+      button: bookingSmsButton(facts),
       skipped: smsWasSkipped,
     });
   }
@@ -354,6 +405,7 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
       return {
         id: step.id,
         label: step.label,
+        button: step.button,
         state: step.skipped ? "skipped" as const : step.id === "intro" && introBounced(facts) ? "bounced" as const : step.done ? "done" as const : step.id === pending?.id ? "next" as const : "later" as const,
         when: step.done && !step.skipped ? step.when : "",
         href: step.href,
@@ -372,6 +424,7 @@ export type TodoJob = JobStepFacts & {
   address: string;
   tenant: string;
   tenantPhone?: string;
+  customer?: string;
   title?: string;
   native?: boolean;
   notionPageId?: string;
@@ -437,7 +490,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
         jobId: job.jobId,
         business: job.business,
         address: job.address || job.title || "Job",
-        tenant: job.tenant,
+        tenant: jobContactLine(job),
         label: todoLeaveLabel,
         href: `/jobs/leave?job=${encodeURIComponent(job.jobId)}&business=${encodeURIComponent(job.business)}`,
         createdAt: text(job.createdAt),
@@ -450,7 +503,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
         jobId: job.jobId,
         business: job.business,
         address: job.address || job.title || "Job",
-        tenant: job.tenant,
+        tenant: jobContactLine(job),
         label: todoDepartLabel,
         href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
         createdAt: text(job.createdAt),
@@ -468,7 +521,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       jobId: job.jobId,
       business: job.business,
       address: job.address || job.title || "Job",
-      tenant: job.tenant,
+      tenant: jobContactLine(job),
       label: view.action?.label || text(job.status) || "Open job",
       href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
       createdAt: text(job.createdAt),

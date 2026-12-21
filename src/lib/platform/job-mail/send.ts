@@ -3,6 +3,7 @@ import { loadJob, patchJob } from "@/lib/jobs-app/job-record";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import type { Business } from "@/lib/jobs-app/types";
 import { melbourneIntroStamp } from "@/lib/platform/intro/plan";
+import { notionDateProperty } from "@/lib/platform/notion-date";
 import { jobIsTest, keptThreadId, planKeyPickupLetter, planNeighbourLetter } from "@/lib/platform/job-mail/letters";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
@@ -117,7 +118,7 @@ export async function runNativeNeighbourEmail(input: {
   const saved = await patchJob(job.jobId, {
     "Neighbour Email Thread ID": rich(keptThreadId(job.neighbourThreadId ?? "", mailed.messageId)),
     "Neighbour Contacted": { select: { name: letter.contacted } },
-    "Neighbour Contacted At": { date: { start: melbourneIntroStamp(), time_zone: "Australia/Melbourne" } },
+    "Neighbour Contacted At": notionDateProperty({ start: melbourneIntroStamp(), timeZone: "Australia/Melbourne" }),
   }, input.fetchImpl);
   if (!saved) return { ok: false, sent: true, message: "The email was sent, but the job was not updated." };
   return { ok: true, sent: true, message: "Neighbour email sent." };

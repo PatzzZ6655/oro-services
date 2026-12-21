@@ -16,6 +16,7 @@ import {
   type GeminiWorkOrder,
 } from "@/lib/jobs-app/screenshot-read";
 import { screenshotReadFallback } from "@/lib/jobs-app/new-job-text";
+import { jobPropertyAddress } from "@/lib/jobs-app/property-address";
 
 const env = { PLATFORM_NATIVE_NEW_JOB: "1", PLATFORM_REAL_NEW_JOB: "1", GEMINI_SMS_API_KEY: "test-gemini-key" };
 
@@ -188,6 +189,72 @@ test("a failed screenshot read retries once, then one other listed Flash model",
     assert.equal(logs.some((line) => line.includes("test-gemini-key") || line.includes("order.png")), false);
   } finally {
     console.error = original;
+    console.info = info;
+  }
+});
+
+const summit = "Unit 1/57 Summit Dr, Bulleen, VIC, 3105";
+const barryAgency = "The Barry Plant Eastern Group";
+
+function emptyForm(): FormData {
+  const form = new FormData();
+  form.set("business", "emoro");
+  return form;
+}
+
+function workOrder(partial: Partial<GeminiWorkOrder>): GeminiWorkOrder {
+  return {
+    tenants: [],
+    property_address: "",
+    pm_name: "",
+    pm_agency: barryAgency,
+    pm_email: "",
+    pm_phone: "",
+    work_order_number: "",
+    job_description: "Install a striker plate",
+    business_guess: "emoro",
+    ...partial,
+  };
+}
+
+test("a Bricks+Agent street address is kept and the agency office is still dropped", () => {
+  assert.match(screenshotPrompt, /property_address = ONLY the job-site street address line/);
+  assert.match(screenshotPrompt, /Never include the payer or agency name/);
+  const clean = applyScreenshotRead({
+    form: emptyForm(),
+    read: workOrder({ property_address: summit }),
+  });
+  assert.equal(clean.address, "Unit 1/57 Summit Dr, Bulleen");
+  const mixed = applyScreenshotRead({
+    form: emptyForm(),
+    read: workOrder({ property_address: `${summit} Payer: ${barryAgency}` }),
+  });
+  assert.equal(mixed.address, "Unit 1/57 Summit Dr, Bulleen");
+  assert.equal(jobPropertyAddress(`${summit} Payer: ${barryAgency}`, { agency: barryAgency }).includes("Summit"), true);
+  const office = applyScreenshotRead({
+    form: emptyForm(),
+    read: workOrder({ property_address: "518 Whitehorse Road, Mitcham VIC, Aus…", pm_agency: "Barry Plant" }),
+  });
+  assert.equal(office.address, "");
+  assert.equal(office.officeHint, "518 Whitehorse Road, Mitcham VIC, Aus…");
+});
+
+test("an empty property_address falls back to a street address in the raw model text", () => {
+  const logs: string[] = [];
+  const info = console.info;
+  console.info = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  try {
+    const body = applyScreenshotRead({
+      form: emptyForm(),
+      read: workOrder({ property_address: "" }),
+      rawText: JSON.stringify({ property_address: "", note: summit, pm_agency: barryAgency }),
+    });
+    assert.equal(body.address, "Unit 1/57 Summit Dr, Bulleen");
+    assert.equal(logs.some((line) => line === "screenshot read address raw=0 rawLen=0 address=1 addressLen=28 fallback=1"), true);
+    assert.equal(logs.some((line) => /Summit|Bulleen|Barry|Payer/i.test(line)), false);
+  } finally {
     console.info = info;
   }
 });

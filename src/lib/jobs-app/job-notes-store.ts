@@ -1,7 +1,6 @@
 import { SMS_GEMINI_MODEL, geminiSmsUrl } from "@/lib/sms-reply";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
-import { primarySelectFilter } from "@/lib/jobs-app/contact-groups";
 import { listAllNotionJobs, type SmsOpenJob } from "@/lib/sms-reply-jobs";
 import {
   deletedNoteItems,
@@ -67,12 +66,13 @@ function relationIds(value: unknown): string[] {
     .filter((id): id is string => Boolean(id));
 }
 
-/** First tenant name on each job. Only Tenant, or a contact with no role. */
+/** First tenant name on each job. Owners fill in only when the job has no tenant. */
 export function tenantNamesFromNotion(payload: unknown, business: Business): Map<string, string> {
-  const names = new Map<string, string>();
-  if (!payload || typeof payload !== "object") return names;
+  const tenants = new Map<string, string>();
+  const owners = new Map<string, string>();
+  if (!payload || typeof payload !== "object") return tenants;
   const results = (payload as { results?: unknown }).results;
-  if (!Array.isArray(results)) return names;
+  if (!Array.isArray(results)) return tenants;
   const relation = tenantSources[business].relation;
   for (const item of results) {
     if (!item || typeof item !== "object") continue;
@@ -80,14 +80,19 @@ export function tenantNamesFromNotion(payload: unknown, business: Business): Map
     if (!properties || typeof properties !== "object") continue;
     const row = properties as Record<string, unknown>;
     const select = row.Select && typeof row.Select === "object" ? (row.Select as { select?: { name?: unknown } }).select?.name : "";
-    if (typeof select === "string" && select.toLowerCase() === "owner") continue;
+    const role = typeof select === "string" ? select.toLowerCase() : "";
+    if (role === "neighbour" || role === "other") continue;
     const name = plainTitle(row.Name);
     if (!name) continue;
+    const target = role === "owner" ? owners : tenants;
     for (const jobId of relationIds(row[relation])) {
-      if (!names.has(jobId)) names.set(jobId, name.slice(0, 80));
+      if (!target.has(jobId)) target.set(jobId, name.slice(0, 80));
     }
   }
-  return names;
+  for (const [jobId, name] of owners) {
+    if (!tenants.has(jobId)) tenants.set(jobId, name);
+  }
+  return tenants;
 }
 
 function toNoteJob(job: SmsOpenJob, tenant: string): NoteJob {
@@ -100,9 +105,12 @@ function toNoteJob(job: SmsOpenJob, tenant: string): NoteJob {
     scheduled: job.scheduled,
     tenant,
     tenantPhone: job.tenantPhone ?? "",
+    tenantEmail: job.tenantEmail ?? "",
+    tenantCount: job.tenantCount,
     customer: job.customer ?? "",
     emergency: job.emergency === true,
     contactParty: job.contactParty || "tenant",
+    vacant: job.vacant === true,
     createdAt: job.createdAt,
     introEmailStatus: job.introEmailStatus,
     introEmailAt: job.introEmailAt,
@@ -138,7 +146,13 @@ export async function listNoteJobs(fetchImpl?: FetchLike): Promise<{ status: num
             },
             body: JSON.stringify({
               page_size: 100,
-              filter: primarySelectFilter(),
+              filter: {
+                or: [
+                  { property: "Select", select: { is_empty: true } },
+                  { property: "Select", select: { equals: "Tenant" } },
+                  { property: "Select", select: { equals: "Owner" } },
+                ],
+              },
             }),
             cache: "no-store",
             signal: AbortSignal.timeout(20_000),

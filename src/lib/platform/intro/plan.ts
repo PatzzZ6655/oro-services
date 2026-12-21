@@ -1,6 +1,7 @@
 import { introBodyToHtml, introEmailAddress, introStatusText } from "@/lib/jobs-app/intro-email";
 import type { Business } from "@/lib/jobs-app/types";
 import { emailSendWindow } from "@/lib/platform/email-window";
+import { notionDateProperty } from "@/lib/platform/notion-date";
 import { nativePathOpen, realMailTo, realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 
@@ -122,7 +123,7 @@ export function introNotionProperties(input: {
 }): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     "Intro Email status": { select: { name: input.status } },
-    "Intro Email at": { date: { start: input.stamp, time_zone: "Australia/Melbourne" } },
+    "Intro Email at": notionDateProperty({ start: input.stamp, timeZone: "Australia/Melbourne" }),
     "Intro Email payload": rich(input.payload),
   };
   if (input.clearFlag) properties["Email Flag"] = { rich_text: [] };

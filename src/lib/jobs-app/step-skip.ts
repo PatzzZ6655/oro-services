@@ -1,3 +1,5 @@
+import { notionDateProperty } from "@/lib/platform/notion-date";
+
 export type SkippableStep = "intro" | "sms" | "book" | "quote";
 
 export type SkipPlan = {
@@ -21,7 +23,7 @@ export function planStepSkip(input: { step: SkippableStep; status: string; quote
       sends: false,
       notion: {
         "Intro Email status": { select: { name: "skipped" } },
-        "Intro Email at": { date: { start: at, time_zone: "Australia/Melbourne" } },
+        "Intro Email at": notionDateProperty({ start: at, timeZone: "Australia/Melbourne" }),
       },
     };
   }

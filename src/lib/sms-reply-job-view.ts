@@ -13,6 +13,7 @@ export type SmsOpenJob = {
   tenant?: string;
   tenantPhone?: string;
   tenantEmail?: string;
+  tenantCount?: number;
   pmEmail?: string;
   vacant?: boolean;
   keyPickupOn?: string;

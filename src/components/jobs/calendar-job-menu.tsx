@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { calendarDragArmMs } from "@/lib/jobs-app/calendar-drag";
-import { calendarHoldMs, calendarMenuActions, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
+import { PhoneValue } from "@/components/jobs/phone-value";
+import { calendarHoldMs, calendarMenuActions, calendarMenuContactActions, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 
 const jobTouchClass = "select-none [-webkit-touch-callout:none] [-webkit-user-select:none]";
 
@@ -267,6 +268,8 @@ export function CalendarJobMenu({
   const [copied, setCopied] = useState("");
   const openedAt = useRef(Date.now());
   const actions = calendarMenuActions(job);
+  const contactActions = calendarMenuContactActions(job);
+  const namedContacts = job.contacts.filter((contact) => contact.name || contact.phone);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
@@ -304,7 +307,32 @@ export function CalendarJobMenu({
       >
         <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Job</p>
         <p className="mt-1 text-lg font-semibold">{job.address || job.title}</p>
+        {namedContacts.length > 0 ? (
+          <div className="mt-2 flex flex-col gap-1">
+            {namedContacts.map((contact) => (
+              <p key={`${contact.name}-${contact.phone}`} className="text-sm text-slate-700">
+                {contact.name}
+                {contact.name && contact.phone ? " · " : null}
+                {contact.phone ? <PhoneValue value={contact.phone} /> : null}
+              </p>
+            ))}
+          </div>
+        ) : null}
         <div className="mt-3 flex flex-col gap-1">
+          {contactActions.map((action) => {
+            const native = action.href.startsWith("tel:") || action.href.startsWith("sms:");
+            const className = "flex min-h-11 items-center text-base font-semibold";
+            return (
+              <div key={action.id} className="flex flex-col">
+                {native ? (
+                  <a className={className} href={action.href} onClick={onClose}>{action.label}</a>
+                ) : (
+                  <Link className={className} href={action.href} onClick={onClose}>{action.label}</Link>
+                )}
+                <ActionHint id={action.hint} />
+              </div>
+            );
+          })}
           {actions.map((action) => {
             const disabled = (action.id === "maps" || action.id === "copy") && !job.address;
             if (action.id === "copy") {
@@ -325,12 +353,12 @@ export function CalendarJobMenu({
                 </div>
               );
             }
-            const external = action.href.startsWith("http");
+            const external = action.href.startsWith("http") || action.href.startsWith("tel:") || action.href.startsWith("sms:");
             const className = "flex min-h-11 items-center text-base font-semibold";
             return (
               <div key={action.id} className="flex flex-col">
                 {external ? (
-                  <a className={className} href={action.href} target="_blank" rel="noopener noreferrer" onClick={onClose}>{action.label}</a>
+                  <a className={className} href={action.href} {...(action.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})} onClick={onClose}>{action.label}</a>
                 ) : (
                   <Link className={className} href={action.href} onClick={onClose}>{action.label}</Link>
                 )}

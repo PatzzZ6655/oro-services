@@ -1086,7 +1086,14 @@ test("the new job screen checks the details before it creates the job", () => {
   assert.equal(leave.includes('form.append("photos"'), true);
   assert.match(page, /writeStoredNewJobDraft/);
   assert.match(page, /clearStoredNewJobIntro/);
-  assert.match(page, /PM agency/);
+  assert.match(page, /Customer \/ agency/);
+  assert.match(page, /Customer name/);
+  assert.match(page, /Customer email/);
+  assert.match(page, /Customer phone/);
+  assert.equal(page.includes("PM agency"), false);
+  assert.equal(page.includes("PM name"), false);
+  assert.equal(page.includes("PM email"), false);
+  assert.equal(page.includes("PM phone"), false);
   assert.equal(page.includes('form.set("mode"'), false);
   assert.match(page, /form\.set\("pmAgency"/);
   assert.match(page, /form\.set\("pmName"/);

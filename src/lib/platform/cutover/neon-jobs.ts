@@ -204,11 +204,12 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
       ? ` AND NOT (${statusSql} = ANY($2::text[]))`
       : "";
   const params = chosen?.include || chosen?.exclude ? [business, chosen.include ?? chosen.exclude] : [business];
-  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; native_source: string | null }>(
+  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; tenant_count: number | string | null; native_source: string | null }>(
     `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at,
             j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.key_email_status, j.contact_party,
-            j.intro_email_status, j.notion_created_at, j.edited_at, j.native_source, c.email AS pm_email,
-            t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email
+            j.intro_email_status, j.notion_created_at, j.edited_at, j.native_source, c.name AS customer_name, c.email AS pm_email,
+            t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email,
+            (SELECT count(*) FROM platform.job_tenants WHERE job_id = j.notion_id) AS tenant_count
      FROM platform.jobs j
      LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
      LEFT JOIN LATERAL (
@@ -220,6 +221,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
   ).catch(() => []);
   const listed: SmsOpenJob[] = rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];
+    const tenantCount = Number(row.tenant_count);
     return [{
       business: row.business,
       jobId: cleanJobId(row.notion_id) || row.notion_id,
@@ -230,8 +232,11 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
       tenant: row.tenant_name ?? "",
       tenantPhone: row.tenant_phone ?? "",
       tenantEmail: row.tenant_email ?? "",
+      tenantCount: Number.isFinite(tenantCount) ? tenantCount : undefined,
       pmEmail: row.pm_email ?? "",
       vacant: (row.contact_party ?? "") === "vacant",
+      contactParty: row.contact_party ?? "",
+      customer: row.customer_name ?? "",
       keyPickupOn: row.key_pickup_on ?? "",
       keyEmailStatus: row.key_email_status ?? "",
       keysReturned: row.keys_returned === true,
