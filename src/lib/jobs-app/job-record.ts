@@ -539,10 +539,12 @@ export async function patchJob(jobId: string, properties: Record<string, unknown
     if (neonOnlyOn() || neonOwnsJob(createdAt)) {
       const wrote = await writeNeonJobPatch(jobId, properties, query).catch(() => false);
       if (wrote) {
+        const { sanitizeNotionDateProperties } = await import("@/lib/platform/notion-date");
+        const backupProperties = sanitizeNotionDateProperties(properties);
         await enqueueNotionBackup({
           kind: "job",
           notionId: jobId,
-          payload: { properties, title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
+          payload: { properties: backupProperties, title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
           subject: { title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
           query,
         });
@@ -552,6 +554,7 @@ export async function patchJob(jobId: string, properties: Record<string, unknown
     }
   }
   if (neonOnlyOn()) return false;
-  const response = await notion(`pages/${jobId}`, { method: "PATCH", body: JSON.stringify({ properties }) }, fetchImpl);
+  const { sanitizeNotionDateProperties } = await import("@/lib/platform/notion-date");
+  const response = await notion(`pages/${jobId}`, { method: "PATCH", body: JSON.stringify({ properties: sanitizeNotionDateProperties(properties) }) }, fetchImpl);
   return Boolean(response?.ok);
 }

@@ -124,6 +124,8 @@ test("a real booking saves the visit and Notion date only when the new flag is o
     assert.match(sql.join("\n"), /INSERT INTO platform.job_visits/);
     assert.match(notion.at(-1) ?? "", /Scheduled Date/);
     assert.match(notion.at(-1) ?? "", /Scheduled Email Send/);
+    assert.equal((notion.at(-1) ?? "").includes("time_zone"), false);
+    assert.match(notion.at(-1) ?? "", /\+11:00|\+10:00/);
     assert.equal(booked.mailed, false);
   } finally {
     globalThis.fetch = original;

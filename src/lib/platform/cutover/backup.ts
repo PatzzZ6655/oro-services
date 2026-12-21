@@ -1,8 +1,9 @@
 import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { neonOnlyOn, notionBackupOn } from "@/lib/platform/cutover/flags";
-import { backupCovers, laterBackupCanReplace, listExhaustedBackups, listLaterBackups, listPendingBackups, markBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
+import { backupAttemptLimit, backupCovers, laterBackupCanReplace, listExhaustedBackups, listFailedBackups, listLaterBackups, listPendingBackups, markBackup, requeueBackup, type OutboxRow } from "@/lib/platform/cutover/outbox";
 import { ownDatabaseLocalId } from "@/lib/jobs-app/next-step";
+import { notionPayloadHasIllegalDate, sanitizeNotionDateProperties } from "@/lib/platform/notion-date";
 
 const notionVersion = "2025-09-03";
 
@@ -157,7 +158,7 @@ async function createNotionPage(
   const bodyParent = parent.databaseId
     ? { database_id: parent.databaseId }
     : { type: "data_source_id", data_source_id: parent.dataSourceId ?? "" };
-  const resolved = await resolveRelationIds(query, properties);
+  const resolved = sanitizeNotionDateProperties(await resolveRelationIds(query, properties));
   const response = await fetchImpl("https://api.notion.com/v1/pages", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
@@ -172,7 +173,7 @@ async function createNotionPage(
 }
 
 async function patchNotion(notionId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string, archive = false, query?: Query): Promise<{ ok: true } | { ok: false; error: string }> {
-  const resolved = query && !archive ? await resolveRelationIds(query, properties) : properties;
+  const resolved = sanitizeNotionDateProperties(query && !archive ? await resolveRelationIds(query, properties) : properties);
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${notionId}`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
@@ -181,6 +182,74 @@ async function patchNotion(notionId: string, properties: Record<string, unknown>
   }).catch(() => null);
   if (!response?.ok) return { ok: false, error: `Notion patch failed (${response?.status ?? 0}).` };
   return { ok: true };
+}
+
+function exhaustedView(rows: OutboxRow[]): { id: string; notionId: string; attempts: number; lastError: string }[] {
+  return rows.map((row) => ({
+    id: row.id,
+    notionId: row.notionId,
+    attempts: row.attempts,
+    lastError: row.lastError,
+  }));
+}
+
+function isCreatePayload(payload: Record<string, unknown>): boolean {
+  const create = payload.create;
+  if (!create || typeof create !== "object") return false;
+  const row = create as { dataSourceId?: unknown; databaseId?: unknown };
+  return typeof row.dataSourceId === "string" || typeof row.databaseId === "string";
+}
+
+function missingNotionPage(error: string): boolean {
+  return /\(404\)/.test(error);
+}
+
+async function retryableCreatePending(query: Query, notionId: string): Promise<boolean> {
+  const rows = await query<{ payload: unknown; status: string; attempts: number | string }>(
+    `SELECT payload, status, attempts FROM platform.notion_backup_outbox
+     WHERE notion_id = $1 AND (status = 'pending' OR (status = 'failed' AND attempts < $2))`,
+    [notionId, backupAttemptLimit],
+  ).catch(() => []);
+  return rows.some((row) => {
+    const payload = row.payload && typeof row.payload === "object" ? row.payload as Record<string, unknown> : {};
+    if (typeof row.payload === "string") {
+      try {
+        return isCreatePayload(JSON.parse(row.payload) as Record<string, unknown>);
+      } catch {
+        return false;
+      }
+    }
+    return isCreatePayload(payload);
+  });
+}
+
+/** Native own-database ids have no Notion page until a create backup maps one. */
+async function nativeRecordHasNoNotionPage(query: Query, row: OutboxRow): Promise<boolean> {
+  if (isCreatePayload(row.payload)) return false;
+  if (!ownDatabaseLocalId(row.notionId)) return false;
+  if (await mappedNotionId(query, row.notionId)) return false;
+  if (await retryableCreatePending(query, row.notionId)) return false;
+  return true;
+}
+
+/** Repair exhausted rows the worker can now write, and skip native 404s that will never land. */
+async function recoverStuckBackups(query: Query): Promise<void> {
+  const failed = await listFailedBackups(query);
+  for (const row of failed) {
+    if (row.lastError.includes("(400)") && notionPayloadHasIllegalDate(row.payload)) {
+      await requeueBackup(query, row.id);
+      continue;
+    }
+    if (!missingNotionPage(row.lastError)) continue;
+    const mapped = await mappedNotionId(query, row.notionId);
+    if (mapped) {
+      await requeueBackup(query, row.id);
+      continue;
+    }
+    if (await nativeRecordHasNoNotionPage(query, row)) {
+      await markBackup(query, row.id, "skipped", "no-notion-page");
+    }
+  }
 }
 
 export async function runNotionBackup(input: {
@@ -192,16 +261,13 @@ export async function runNotionBackup(input: {
   limit?: number;
 }): Promise<{ ok: true; dryRun: boolean; wrote: boolean; planned: BackupPlan[]; done: number; skipped: number; failed: number; exhausted: { id: string; notionId: string; attempts: number; lastError: string }[] }> {
   const env = input.env ?? process.env;
+  const live = !(input.dryRun || !notionBackupOn(env) || neonOnlyOn(env));
+  if (live) await recoverStuckBackups(input.query);
   const rows = await listPendingBackups(input.query, input.limit ?? 20);
-  const exhausted = (await listExhaustedBackups(input.query)).map((row) => ({
-    id: row.id,
-    notionId: row.notionId,
-    attempts: row.attempts,
-    lastError: row.lastError,
-  }));
-  if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
   const planned = rows.map((row) => planBackup(row, env));
-  if (input.dryRun || !notionBackupOn(env) || neonOnlyOn(env)) {
+  if (!live) {
+    const exhausted = exhaustedView(await listExhaustedBackups(input.query));
+    if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
     return { ok: true, dryRun: true, wrote: false, planned, done: 0, skipped: planned.filter((item) => item.action === "skip").length, failed: 0, exhausted };
   }
   const token = (input.token ?? process.env.NOTION_TOKEN ?? "").trim();
@@ -228,6 +294,11 @@ export async function runNotionBackup(input: {
     }
     const comment = typeof row.payload.comment === "string" ? row.payload.comment.trim() : "";
     const create = row.payload.create && typeof row.payload.create === "object" ? row.payload.create as { dataSourceId?: string; databaseId?: string; properties?: Record<string, unknown>; localId?: string } : null;
+    if (!create && await nativeRecordHasNoNotionPage(input.query, row)) {
+      await markBackup(input.query, row.id, "skipped", "no-notion-page");
+      skipped += 1;
+      continue;
+    }
     const mapped = await mappedNotionId(input.query, row.notionId);
     const targetId = mapped || row.notionId;
     const patched = comment
@@ -236,6 +307,11 @@ export async function runNotionBackup(input: {
         ? await createNotionPage({ dataSourceId: create.dataSourceId, databaseId: create.databaseId }, create.properties ?? propertiesOf(row.payload), fetchImpl, token, input.query, create.localId ?? row.notionId)
         : await patchNotion(targetId, propertiesOf(row.payload), fetchImpl, token, row.payload.archive === true, input.query);
     if (!patched.ok) {
+      if (missingNotionPage(patched.error) && await nativeRecordHasNoNotionPage(input.query, row)) {
+        await markBackup(input.query, row.id, "skipped", "no-notion-page");
+        skipped += 1;
+        continue;
+      }
       await markBackup(input.query, row.id, "failed", patched.error);
       failed += 1;
       continue;
@@ -243,5 +319,7 @@ export async function runNotionBackup(input: {
     await markBackup(input.query, row.id, "done");
     done += 1;
   }
+  const exhausted = exhaustedView(await listExhaustedBackups(input.query));
+  if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
   return { ok: true, dryRun: false, wrote: done > 0, planned, done, skipped, failed, exhausted };
 }

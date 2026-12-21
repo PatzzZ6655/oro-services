@@ -684,3 +684,95 @@ test("an intro backup stored without hyphens patches the mapped Notion page", as
   assert.match(urls[0] ?? "", /43c91037-f9ca-816b-a7f1-d64dd546d191/);
   assert.equal((urls[0] ?? "").includes("1cabe1cd39e0475a880c22de0128d77f"), false);
 });
+
+test("backup replay strips time_zone from a Scheduled Date that already has an offset", async () => {
+  const query = memoryQuery();
+  await enqueueNotionBackup({
+    kind: "job",
+    notionId: "job-date",
+    payload: {
+      properties: {
+        "Scheduled Date": {
+          date: { start: "2026-12-21T17:00:00+11:00", end: "2026-12-21T18:00:00.000+11:00", time_zone: "Australia/Melbourne" },
+        },
+      },
+      title: "TEST tap",
+      phone: "0430016655",
+    },
+    subject: { title: "TEST tap", phone: "0430016655" },
+    query,
+    env: { PLATFORM_TEST_ONLY_JOBS: "1" },
+  });
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0] ?? "", /2026-12-21T17:00:00\+11:00/);
+  assert.equal((bodies[0] ?? "").includes("time_zone"), false);
+});
+
+test("an exhausted Scheduled Date 400 is retried after the illegal time_zone is removed", async () => {
+  const query = memoryQuery();
+  await query(
+    `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, attempts, last_error)
+     VALUES ('job', 'emoro', 'job-mitcham', 'date-400', '{"properties":{"Scheduled Date":{"date":{"start":"2026-12-21T17:00:00+11:00","end":"2026-12-21T18:00:00.000+11:00","time_zone":"Australia/Melbourne"}}},"title":"TEST tap","phone":"0430016655"}'::jsonb, 'failed', 8, 'Notion patch failed (400).')`,
+  );
+  const bodies: string[] = [];
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async (_input, init) => {
+      bodies.push(String(init?.body ?? ""));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  assert.equal(result.done, 1);
+  assert.equal(result.exhausted.length, 0);
+  assert.equal((bodies[0] ?? "").includes("time_zone"), false);
+  const stored = await query<{ status: string }>(
+    `SELECT status FROM platform.notion_backup_outbox WHERE notion_id = 'job-mitcham'`,
+  );
+  assert.equal(stored[0]?.status, "done");
+});
+
+test("a native record with no Notion page is skipped instead of exhausting on 404", async () => {
+  const query = memoryQuery();
+  const localId = "1cabe1cd-39e0-475a-880c-22de0128d77f";
+  await query(
+    `INSERT INTO platform.notion_backup_outbox (kind, business, notion_id, idempotency_key, payload, status, attempts, last_error)
+     VALUES ('job', 'emoro', $1, 'native-404', '{"properties":{"Status":{"select":{"name":"Waiting"}}},"title":"TEST tap","phone":"0430016655"}'::jsonb, 'pending', 0, '')`,
+    [localId],
+  );
+  let calls = 0;
+  const result = await runNotionBackup({
+    query,
+    dryRun: false,
+    env: { PLATFORM_NOTION_BACKUP: "1", PLATFORM_TEST_ONLY_JOBS: "1" },
+    token: "token",
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("missing", { status: 404 });
+    },
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.exhausted.length, 0);
+  const stored = await query<{ status: string; last_error: string }>(
+    `SELECT status, last_error FROM platform.notion_backup_outbox WHERE notion_id = $1`,
+    [localId],
+  );
+  assert.equal(stored[0]?.status, "skipped");
+  assert.equal(stored[0]?.last_error, "no-notion-page");
+});
+

@@ -2,6 +2,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { cutoffCreatedAtForJob, neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
 import { loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
+import { sanitizeNotionDateProperties } from "@/lib/platform/notion-date";
 
 export { cutoffCreatedAtForJob, neonOwnsJobId };
 
@@ -17,14 +18,15 @@ export async function writeOwnedJobPatch(input: {
   query?: Query | null;
 }): Promise<boolean> {
   if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionPatch();
-  const wrote = await writeNeonJobPatch(input.jobId, input.properties, input.query).catch(() => false);
+  const properties = sanitizeNotionDateProperties(input.properties);
+  const wrote = await writeNeonJobPatch(input.jobId, properties, input.query).catch(() => false);
   if (!wrote) return false;
   const meta = await loadNeonJobMeta(input.jobId, input.query).catch(() => null);
   const createdAt = meta?.createdAt || await cutoffCreatedAtForJob(input.jobId, input.query);
   await enqueueNotionBackup({
     kind: "job",
     notionId: input.jobId,
-    payload: { properties: input.properties, title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
+    payload: { properties, title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
     subject: { title: meta?.title ?? "", address: meta?.address ?? "", phone: meta?.phone ?? "", createdAt },
     query: input.query,
   });
