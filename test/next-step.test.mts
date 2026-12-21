@@ -13,6 +13,7 @@ import {
   jobNotionHref,
   jobStepLinks,
   jobsToDo,
+  schedulePageNextView,
   stuckContactWaitMs,
   type JobStepFacts,
   type TodoJob,
@@ -87,8 +88,10 @@ test("an in progress job asks to depart until a visit has Departed At, and a rea
   assert.equal(skippedIntro.items.find((item) => item.id === "intro")?.state, "skipped");
   assert.notEqual(skippedIntro.action?.id, "intro");
   const real = view({ status: "New Work Order", introStatus: "skipped", smsOpened: true, bookingAllowed: false }, false);
-  assert.equal(real.action?.label, "Book the time in Notion");
-  assert.equal(real.action?.href, `https://www.notion.so/${jobId}`);
+  assert.equal(real.action?.label, "Book a time");
+  assert.equal(real.action?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal(real.items.find((item) => item.id === "book")?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal((real.action?.href ?? "").includes("notion.so"), false);
 });
 
 test("a sent quote is marked, and there is no text button without a mobile", () => {
@@ -170,6 +173,32 @@ test("to do keeps older In Progress jobs that still need Depart or Leave", () =>
   assert.equal(rows.find((row) => row.jobId === "return")?.label, "Depart");
   assert.equal(rows.some((row) => row.jobId === "left-done"), false);
   assert.equal(rows.some((row) => row.jobId === "final"), false);
+});
+
+test("Book a time stays on the Jobs schedule page, including when native booking is gated", () => {
+  const gated = jobStepLinks({ jobId, business: "emoro", smsHref: "/sms", bookingAllowed: false });
+  assert.equal(gated.book, `/jobs/schedule?job=${jobId}&business=emoro`);
+  const card = jobNextView({
+    status: "Contacting Tenant 1",
+    introStatus: "sent",
+    smsOpenedAt: "2026-12-10T01:20:00.000Z",
+    hasTenantPhone: true,
+    bookingAllowed: false,
+    chaseStep: 1,
+  }, gated);
+  assert.equal(card.items.find((item) => item.id === "book")?.label, "Book a time");
+  assert.equal(card.items.find((item) => item.id === "book")?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal(card.action?.label, "Book a time");
+  assert.equal((card.items.find((item) => item.id === "book")?.href ?? "").includes("notion.so"), false);
+  const onSchedule = schedulePageNextView(card);
+  assert.equal(onSchedule.items.find((item) => item.id === "book")?.href, "#job-booking");
+  assert.equal(onSchedule.action?.href, "#job-booking");
+  const schedule = readFileSync(new URL("../src/components/jobs/schedule-screen.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../src/components/jobs/booking-panel.tsx", import.meta.url), "utf8");
+  const next = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
+  assert.match(schedule, /schedulePageNextView/);
+  assert.match(panel, /id="job-booking"/);
+  assert.match(next, /item\.href\.startsWith\("#"\)/);
 });
 
 test("a skipped departure uses the depart status, and leave then finishes the job", () => {

@@ -1,6 +1,7 @@
-/** Phone, SMS, and email links stay in the current app. Other pages open in a new tab. */
+/** Phone, SMS, email, and in-page hash links stay in the current app. Other pages open in a new tab. */
 export function webPageLinkProps(href: string): { target?: "_blank"; rel?: string } {
-  if (/^(tel|sms|mailto):/i.test(href.trim())) return {};
+  const value = href.trim();
+  if (/^(tel|sms|mailto):/i.test(value) || value.startsWith("#")) return {};
   return { target: "_blank", rel: "noopener noreferrer" };
 }
 

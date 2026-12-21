@@ -51,7 +51,7 @@ test("Open Messages does not record the first booking text", () => {
   assert.match(texts, /MessageSentButton/);
 });
 
-test("after the text, a real job offers Notion booking and a quote-first job offers Quote", () => {
+test("after the text, a real job offers the Jobs schedule page and a quote-first job offers Quote", () => {
   const booked = jobNextView({
     status: "Contacting Tenant 0",
     introStatus: "sent",
@@ -62,7 +62,9 @@ test("after the text, a real job offers Notion booking and a quote-first job off
   }, links);
   assert.equal(booked.items.find((item) => item.id === "sms")?.state, "done");
   assert.equal(booked.items.find((item) => item.id === "sms")?.when, "2026-12-10T01:20:00.000Z");
-  assert.equal(booked.action?.label, "Book the time in Notion");
+  assert.equal(booked.action?.label, "Book a time");
+  assert.equal(booked.action?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal(booked.items.find((item) => item.id === "book")?.href.includes("notion.so"), false);
   const quote = jobNextView({
     status: "Contacting Tenant 0",
     introStatus: "sent",

@@ -7,7 +7,7 @@ import { stageLine } from "@/lib/job-status/stage";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { Alert, BackLink, JobsButton, Screen } from "@/components/jobs/ui";
 import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
-import { jobNextView, jobStepLinks } from "@/lib/jobs-app/next-step";
+import { jobNextView, jobStepLinks, schedulePageNextView } from "@/lib/jobs-app/next-step";
 import { awaitingTime, scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
 
 function readableWhen(scheduled: string): string {
@@ -127,7 +127,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
           onSkip={(step) => {
             void postJobs("/jobs/api/job", { action: "skipStep", business: picked.business, jobId: picked.id, step }).then(() => openJob(picked.id, picked.business)).catch(() => setNote("That step was not skipped. Nothing was sent."));
           }}
-          view={jobNextView({
+          view={schedulePageNextView(jobNextView({
             status: picked.status,
             createdAt: picked.createdAt,
             introStatus: picked.introEmailStatus,
@@ -157,7 +157,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             bookingAllowed: !picked.readOnly,
             native: picked.native === true,
             notionPageId: picked.notionPageId,
-          }))}
+          })))}
         />
         <p className="text-lg font-semibold">{picked.address || picked.title}</p>
         <p className="text-base">{picked.tenant || "No tenant"} · {stageLine(picked.status, { chaseStep: picked.chaseStep })}</p>

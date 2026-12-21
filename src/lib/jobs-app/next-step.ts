@@ -96,6 +96,21 @@ export type JobNextView = {
   stage: string;
 };
 
+/** On the Schedule page the booking form is already below the next-step card. */
+export const scheduleBookAnchor = "#job-booking";
+
+export function schedulePageNextView(view: JobNextView): JobNextView {
+  const local = (href: string) => href.startsWith("/jobs/schedule") ? scheduleBookAnchor : href;
+  return {
+    ...view,
+    action: view.action ? { ...view.action, href: local(view.action.href) } : null,
+    items: view.items.map((item) => {
+      if (item.id !== "book" && item.id !== "keys") return item;
+      return { ...item, href: item.href ? local(item.href) : scheduleBookAnchor };
+    }),
+  };
+}
+
 const closedStatus = /^(draft|mark as job finish|complete|refund|overdued|cancelled|combined|bad debt)$/i;
 
 function text(value: string | undefined): string {
@@ -237,15 +252,14 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
   }
   const quoteFirst = facts.quoteFirst === true || facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft";
   if ((quoting(facts) || facts.quoteFirst === true) && quoteFirst) steps.push(quoteStep(facts, links));
-  const canBookHere = facts.bookingAllowed !== false && Boolean(links.book);
   const bookWasSkipped = Boolean(text(facts.bookSkippedAt)) && !text(facts.scheduled);
   steps.push({
     id: "book",
     label: "Book a time",
     done: booked(facts) || bookWasSkipped,
     when: text(facts.scheduled),
-    href: canBookHere ? links.book : links.notion,
-    button: canBookHere ? "Book a time" : "Book the time in Notion",
+    href: links.book,
+    button: "Book a time",
     skipped: bookWasSkipped,
   });
   if ((quoting(facts) || facts.quoteFirst === true) && !quoteFirst) steps.push(quoteStep(facts, links));
@@ -537,7 +551,7 @@ export function jobStepLinks(input: {
   return {
     intro: `/jobs/job/${jobId}/intro?business=${business}`,
     sms: input.smsHref ?? "",
-    book: input.bookingAllowed === false ? "" : `/jobs/schedule?job=${jobId}&business=${business}`,
+    book: `/jobs/schedule?job=${jobId}&business=${business}`,
     notion: jobNotionHref(input),
     depart: `/jobs/depart?job=${jobId}&business=${business}`,
     leave: `/jobs/leave?job=${jobId}`,
