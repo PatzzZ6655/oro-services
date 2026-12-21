@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { mapsHref } from "@/lib/jobs-app/address";
 import {
+  calendarCallHref,
+  calendarDisplayPhone,
   calendarHoldMs,
   calendarJobFromHref,
   calendarMenuActions,
+  calendarMenuContactActions,
   calendarMenuHref,
   calendarMenuJob,
   calendarMoved,
@@ -45,6 +48,46 @@ test("calendar job menu reads the job link and builds the six actions", () => {
   assert.equal(calendarHoldMs >= 400 && calendarHoldMs <= 600, true);
   assert.equal(calendarMoved(3, 4), false);
   assert.equal(calendarMoved(12, 0), true);
+  assert.deepEqual(job?.contacts, []);
+  assert.equal(job?.smsHref, "");
+  assert.deepEqual(calendarMenuContactActions(job!), []);
+});
+
+test("long-press menu shows Call and SMS for a real contact phone", () => {
+  const withPhone = calendarMenuJob({
+    jobHref: "/jobs/job/42691037-f9ca-8108-8198-eee20eec5c6a?business=emoro",
+    address: "Unit 304/434-436 Burke Rd, Camberwell",
+    title: "Camberwell",
+    contacts: [{ name: "Ada Chen", phone: "0412345678" }],
+    smsHref: "/sms?status=Scheduled&to=0412345678",
+  });
+  assert.ok(withPhone);
+  assert.equal(calendarDisplayPhone("0412345678"), "0412 345 678");
+  assert.equal(calendarCallHref("0412 345 678"), "tel:+61412345678");
+  const actions = calendarMenuContactActions(withPhone!);
+  assert.deepEqual(actions.map((item) => item.label), [
+    "Call Ada Chen · 0412 345 678",
+    "SMS Ada Chen · 0412 345 678",
+  ]);
+  assert.equal(actions[0]?.href, "tel:+61412345678");
+  assert.equal(actions[1]?.href, "/sms?status=Scheduled&to=0412345678");
+  const direct = calendarMenuJob({
+    jobId: "job-2",
+    business: "emporo",
+    address: "8 Pipe Road",
+    contacts: [{ name: "Sam", phone: "0412 345 678" }, { name: "Lee", phone: "0498765432" }],
+  });
+  const smsLinks = calendarMenuContactActions(direct!);
+  assert.equal(smsLinks[0]?.href, "tel:+61412345678");
+  assert.match(smsLinks.find((item) => item.id.startsWith("sms:"))?.href ?? "", /^sms:\+614/);
+  const hidden = calendarMenuJob({
+    jobId: "job-3",
+    business: "emoro",
+    address: "1 Vacant Street",
+    contacts: [{ name: "Vacant", phone: "0400 000 000" }],
+  });
+  assert.deepEqual(hidden?.contacts, []);
+  assert.deepEqual(calendarMenuContactActions(hidden!), []);
 });
 
 test("photos tag query selects Before or After and Drive names keep that side", () => {
@@ -70,7 +113,12 @@ test("calendar and photos screens keep tap-to-open and wire the job menu", () =>
   assert.match(calendar, /calendarHold/);
   assert.match(calendar, /onOpen=\{showCard\}/);
   assert.match(calendar, /menuFromCard/);
+  assert.match(calendar, /contacts: card.contacts/);
+  assert.match(calendar, /smsHref: card.smsHref/);
   assert.match(menu, /Navigate \(Maps\)|calendarMenuActions/);
+  assert.match(menu, /calendarMenuContactActions/);
+  assert.match(menu, /calendarDisplayPhone/);
+  assert.match(menu, /tel:/);
   assert.match(menu, /calendarHoldMs/);
   assert.match(menu, /onContextMenu/);
   assert.match(menu, /-webkit-touch-callout:none/);

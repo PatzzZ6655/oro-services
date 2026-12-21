@@ -47,6 +47,20 @@ export async function GET(request: Request): Promise<Response> {
   let rows: Awaited<ReturnType<typeof loadVisitRows>> = [];
   try {
     rows = await loadVisitRows(opened.query, fromDay, toDay);
+    try {
+      const { loadContactMutesForJobs } = await import("@/lib/platform/contacts/mute-store");
+      const { muteJobKey } = await import("@/lib/platform/contacts/mute");
+      const mutes = await loadContactMutesForJobs(rows.map((row) => row.job_id), opened.query);
+      rows = rows.map((row) => ({
+        ...row,
+        muted_phones: (mutes.get(muteJobKey(row.job_id)) ?? [])
+          .filter((item) => item.kind === "phone")
+          .map((item) => item.value)
+          .join(","),
+      }));
+    } catch {
+      /* A missing mute table still leaves the visit phones on the card. */
+    }
   } catch {
     return jobsJson({ enabled: true, visits: [], google: [], googleError: "Visits could not be read." });
   }

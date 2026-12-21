@@ -422,7 +422,13 @@ export function CalendarScreen() {
   }
 
   function menuFromCard(card: CalendarCard): CalendarMenuJob | null {
-    return calendarMenuJob({ jobHref: card.jobHref, address: card.address, title: card.title });
+    return calendarMenuJob({
+      jobHref: card.jobHref,
+      address: card.address,
+      title: card.title,
+      contacts: card.contacts?.length ? card.contacts : card.tenantPhone || card.tenantName ? [{ name: card.tenantName, phone: card.tenantPhone }] : [],
+      smsHref: card.smsHref,
+    });
   }
 
   function showCard(card: CalendarCard) {
@@ -564,7 +570,7 @@ export function CalendarScreen() {
       {shownTray.map((job) => (
         <JobPressButton
           key={job.id}
-          job={calendarMenuJob({ jobId: job.id, business: job.business, address: job.address, title: job.title })}
+          job={calendarMenuJob({ jobId: job.id, business: job.business, address: job.address, title: job.title, phone: job.phone })}
           draggable
           touchDrag
           onDragStart={(event) => {
@@ -901,7 +907,9 @@ function Detail({ card, sheet, onClose }: { card: CalendarCard; sheet: boolean; 
       <p className="mt-1 text-sm text-slate-600">{card.allDay ? "All day" : `${clock(card.startMs)} – ${clock(card.endMs)}`}</p>
       {card.mapsHref ? <a className="mt-3 block text-base font-semibold underline" href={card.mapsHref} {...webPageLinkProps(card.mapsHref)}>{card.address || "Directions"}</a> : null}
       {card.tenantName ? <p className="mt-2">{card.tenantName}</p> : null}
-      {card.tenantPhone ? <a className="block underline" href={`tel:${card.tenantPhone}`}>{card.tenantPhone}</a> : null}
+      {(card.contacts?.length ? card.contacts : card.tenantPhone ? [{ name: card.tenantName, phone: card.tenantPhone }] : []).filter((contact) => contact.phone).map((contact) => (
+        <a key={contact.phone} className="block underline" href={`tel:${contact.phone}`}>{contact.phone}</a>
+      ))}
       {card.smsHref ? <a className="mt-2 block font-semibold underline" href={card.smsHref}>Text</a> : null}
       {card.jobHref ? <Link className="mt-2 block font-semibold underline" href={card.jobHref}>Open job</Link> : null}
       <button type="button" className="mt-3 min-h-11 underline" onClick={onClose}>Close</button>
