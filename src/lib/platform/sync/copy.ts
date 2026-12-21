@@ -273,6 +273,20 @@ async function rowExists(query: Query, sql: string, id: string): Promise<boolean
   return rows.length > 0;
 }
 
+function compactPageId(value: string): string {
+  return value.replace(/-/g, "").toLowerCase();
+}
+
+/** Native jobs keep a local UUID in platform.jobs.notion_id. Backup records the Notion page id on job_edits. */
+async function backedUpNativeJob(query: Query, pageId: string): Promise<boolean> {
+  const compact = compactPageId(pageId);
+  if (!compact) return false;
+  const rows = await query<{ before_text: string | null; after_text: string | null }>(
+    `SELECT before_text, after_text FROM platform.job_edits WHERE action = 'notion-page-id'`,
+  ).catch(() => []);
+  return rows.some((row) => compactPageId(row.before_text ?? "") === compact || compactPageId(row.after_text ?? "") === compact);
+}
+
 async function notionJobCreatedAt(jobId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
   if (!jobId.trim() || !token.trim()) return "";
   const response = await fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
@@ -311,6 +325,10 @@ async function skipNeonOwnedCopy(
   fetchImpl: typeof fetch,
   notionCreatedByJob: Map<string, string>,
 ): Promise<boolean> {
+  if (source.kind === "job") {
+    const pageId = String(page.id ?? "");
+    if (await backedUpNativeJob(query, pageId || notionId(page.id))) return true;
+  }
   if (!neonPrimaryOn()) return false;
   if (source.kind === "job") {
     if (!ownDatabaseForCreatedAt(createdAt(page))) return false;
