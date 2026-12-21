@@ -51,7 +51,7 @@ export async function GET(request: Request): Promise<Response> {
   if (listed.jobs.length === 0 && listed.message) return jobsJson({ ok: false, message: listed.message }, listed.status || 503);
   const jobs: ScheduleJob[] = listed.jobs.flatMap((job) => {
     if (job.business !== "emoro" && job.business !== "emporo") return [];
-    return [{ id: job.jobId, business: job.business, address: job.address, tenant: job.tenant, title: job.title, status: job.status, scheduled: job.scheduled, emergency: job.emergency === true, contactParty: job.contactParty || "tenant" }];
+    return [{ id: job.jobId, business: job.business, address: job.address, tenant: job.tenant, customer: job.customer, title: job.title, status: job.status, scheduled: job.scheduled, emergency: job.emergency === true, contactParty: job.contactParty || "tenant", vacant: job.vacant === true }];
   });
   return jobsJson({ ok: true, jobs: orderScheduleJobs(jobs, url.searchParams.get("q") ?? "") });
 }
@@ -202,7 +202,10 @@ async function oneJob(jobId: string, businessRaw: string) {
       id: loaded.job.jobId,
       business,
       address: loaded.job.address,
-      tenant: namedTenant?.name || loaded.job.customer,
+      tenant: namedTenant?.name || "",
+      customer: loaded.job.customer,
+      contactParty: loaded.job.contactParty || "tenant",
+      tenantCount: (tenants.length > 0 ? tenants : contacts.filter((contact) => contact.role === "owner")).length,
       title: loaded.job.title,
       status: loaded.job.status,
       scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : loaded.job.scheduled,

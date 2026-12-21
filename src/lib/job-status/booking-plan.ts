@@ -11,11 +11,13 @@ export type ScheduleJob = {
   business: "emoro" | "emporo";
   address: string;
   tenant: string;
+  customer?: string;
   title: string;
   status: string;
   scheduled: string;
   emergency?: boolean;
   contactParty?: string;
+  vacant?: boolean;
 };
 
 /** Reached, but no time locked. A Scheduled status already has a time. */

@@ -91,6 +91,6 @@ test("the Make payloads are additive and a new contact is not linked to the prop
   assert.equal(updated.includes("Property"), false);
   assert.equal(updated.includes("Jobs"), false);
   const notes = readFileSync(new URL("../src/lib/jobs-app/job-notes-store.ts", import.meta.url), "utf8");
-  assert.match(notes, /primarySelectFilter/);
+  assert.match(notes, /Select.*Owner/);
   assert.equal(notes.includes("does_not_equal"), false);
 });
