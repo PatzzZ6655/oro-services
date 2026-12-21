@@ -38,6 +38,7 @@ export function BookingPanel({
   calendarSync = false,
   calendarReal = false,
   scheduleMail = false,
+  realBooking = false,
 }: {
   jobId: string;
   business: "emoro" | "emporo";
@@ -56,6 +57,7 @@ export function BookingPanel({
   calendarSync?: boolean;
   calendarReal?: boolean;
   scheduleMail?: boolean;
+  realBooking?: boolean;
 }) {
   const testJob = isTestJob(phone);
   const calendar = calendarSync && (testJob || calendarReal);
@@ -177,7 +179,7 @@ export function BookingPanel({
             Skip
           </button>
         </div>
-        <ActionHint id={visitFor === "neighbour" ? "visitForNeighbour" : visitFor === "none" ? "visitForNone" : "visitFor"} />
+        <ActionHint id={visitFor === "neighbour" ? "visitForNeighbour" : visitFor === "none" ? "visitForNone" : realBooking ? "visitForLive" : "visitFor"} />
       </div>
       {visitFor === "tenant" ? (
         <>
@@ -185,7 +187,7 @@ export function BookingPanel({
             <input type="checkbox" checked={notify} onChange={(event) => { if (locked) { explainLocked(); return; } setNotify(event.target.checked); }} className={"size-5" + (locked ? " opacity-40" : "")} />
             Notify tenant
           </label>
-          <ActionHint id="visitNotify" />
+          <ActionHint id={realBooking ? "visitNotifyLive" : "visitNotify"} />
         </>
       ) : null}
       {visitFor === "neighbour" ? (

@@ -7,7 +7,7 @@ import { makeCalendarDescription, saveCalendarNotion } from "@/lib/platform/cale
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
 import { realSwitchOn } from "@/lib/platform/real-switch";
-import { calendarSyncRealJobs, isTestJob, nativeScheduleEmail } from "@/lib/platform/test-job";
+import { calendarSyncRealJobs, isTestJob, nativeScheduleEmail, passesTestJobGate } from "@/lib/platform/test-job";
 import type { Query } from "@/lib/jobs/queries";
 import type { JobVisit } from "@/lib/platform/jobs/visits";
 import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, scopedVisitId, type VisitFor } from "@/lib/job-status/visit-for";
@@ -63,8 +63,7 @@ export async function applyReply(input: { query: Query; jobId: string; business:
   const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
   const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
   const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
-  const gate = bookingConfirmAllowed(phone);
-  if (!gate.allowed) return { ok: false, message: gate.note, status: "" };
+  if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved.", status: "" };
   const existing = await rows<{ status: string | null }>(input.query, `SELECT status FROM platform.jobs WHERE notion_id = $1`, [jobId]);
   const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
   const next = replyTargetStatus(input.business, currentStatus);
@@ -111,8 +110,7 @@ export async function advanceChase(input: { query: Query; jobId: string; busines
   const jobId = input.jobId.trim();
   if (!jobId) return { ok: false, message: "Choose a job.", status: "" };
   const phone = await chasePhone(input.query, jobId, input.phone);
-  const gate = bookingConfirmAllowed(phone);
-  if (!gate.allowed) return { ok: false, message: gate.note, status: "" };
+  if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved.", status: "" };
   const open = await rows<{
     id: string;
     step: number | null;
@@ -325,8 +323,7 @@ export async function stopChase(input: { query: Query; jobId: string; phone: str
   const jobId = input.jobId.trim();
   if (!jobId) return { ok: false, message: "Choose a job." };
   const phone = await chasePhone(input.query, jobId, input.phone);
-  const gate = bookingConfirmAllowed(phone);
-  if (!gate.allowed) return { ok: false, message: gate.note };
+  if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved." };
   await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
   return { ok: true, message: "Chase stopped. Enter the time on Schedule." };
 }
@@ -391,20 +388,24 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const address = existing[0]?.address || input.address;
   const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
   if (changed && input.action !== "cancel") {
+    const eventId = realCalendarEventId(changed.eventId || existing[0]?.google_calendar_event_id || "");
     const plan = shadowVisitPlan({
       id: jobId,
       business: input.business,
       address,
       date: changed.date,
       time: clock(changed.time),
-      eventId: changed.eventId,
+      eventId,
     });
-    const written = await applyCalendarPlan({ ...plan.payload, phone, ...(changed.eventId ? { event: changed.eventId, action: "update" } : { action: "create" }) });
+    const written = await applyCalendarPlan({ ...plan.payload, phone, ...(eventId ? { event: eventId, action: "update" } : { action: "create" }) });
     if (written.eventId) changed.eventId = written.eventId;
   }
-  if (input.action === "cancel" && target?.eventId) {
-    const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: target.date, time: clock(target.time), eventId: target.eventId });
-    await applyCalendarPlan({ ...plan.payload, action: "delete", event: target.eventId, phone });
+  if (input.action === "cancel") {
+    const cancelEvent = realCalendarEventId(target?.eventId || (next.length === 0 ? existing[0]?.google_calendar_event_id ?? "" : ""));
+    if (cancelEvent) {
+      const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: target?.date || input.date || "2026-01-01", time: clock(target?.time || input.time), eventId: cancelEvent });
+      await applyCalendarPlan({ ...plan.payload, action: "delete", event: cancelEvent, phone });
+    }
   }
 
   const first = next[0];
@@ -429,6 +430,16 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '' WHERE notion_id = $1`, [jobId]);
   } else if (first?.eventId) {
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, first.eventId]);
+  }
+  if (!isTestJob(phone)) {
+    if (next.length === 0) {
+      await saveCalendarNotion({ jobId, address, clear: true });
+    } else if (first?.eventId) {
+      const start = melbourneDateTime(first.date, clock(first.time));
+      const end = shadowVisitPlan({ id: jobId, business: input.business, address, date: first.date, time: clock(first.time), eventId: first.eventId }).payload.end;
+      const key = nativeScheduleEmail() ? scheduleKey(start, end) : "";
+      await saveCalendarNotion({ jobId, address, eventId: first.eventId, start, end, scheduleKey: key });
+    }
   }
 
   if (input.action !== "cancel") {
@@ -494,7 +505,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
     mentionTenant: input.action === "cancel" ? target?.mentionTenant === true : chosen.mentionTenant,
   });
   let mailed = false;
-  if (mail?.send && input.sendMail && scheduleMailAllowed(phone, mail.to)) {
+  if (nativeScheduleEmail() && mail?.send && input.sendMail && scheduleMailAllowed(phone, mail.to)) {
     mailed = await input.sendMail({ to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.body, threadId: input.threadId ?? "" });
   }
   if (mailed) await rememberScheduleEmail(input.query, jobId, input.business, input.actor);

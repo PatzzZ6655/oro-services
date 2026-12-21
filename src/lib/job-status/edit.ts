@@ -1,4 +1,5 @@
 import { mainStatusLabels, mapStatus, notionStatusOptions, statusOptions, type BusinessId, type MainStatus } from "@/lib/job-status/map";
+import { realSwitchOn } from "@/lib/platform/real-switch";
 import { passesTestJobGate } from "@/lib/platform/test-job";
 
 const mainOrder: readonly MainStatus[] = ["new", "contacting", "quoting", "in_progress", "finished", "invoicing", "complete", "closed"];
@@ -42,6 +43,8 @@ export type StatusEditInput = {
   to: string;
   phone: string;
   env?: object;
+  /** Booking may write Scheduled / Time Confirming for a real job when PLATFORM_REAL_CALENDAR is 1. */
+  booking?: boolean;
 };
 
 export type PlannedStatus = {
@@ -58,8 +61,9 @@ export type PlannedStatus = {
 
 export function planStatusEdit(input: StatusEditInput): PlannedStatus | { ok: false; message: string } {
   const env = input.env ?? process.env;
-  if (!statusEditEnabled(env)) return { ok: false, message: "Status editing is off." };
-  if (!passesTestJobGate(input.phone, env)) return { ok: false, message: "Only a TEST job can change status while the test guard is on." };
+  if (!input.booking && !statusEditEnabled(env)) return { ok: false, message: "Status editing is off." };
+  const bookingReal = input.booking === true && realSwitchOn(env, "calendar");
+  if (!passesTestJobGate(input.phone, env) && !bookingReal) return { ok: false, message: "Only a TEST job can change status while the test guard is on." };
   const label = exactStatus(input.business, input.to);
   if (!label) return { ok: false, message: "That status is not a Notion option for this company." };
   const mapped = mapStatus(label);

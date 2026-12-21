@@ -30,6 +30,16 @@ test("only the test job can be confirmed while the guard is on", () => {
   assert.equal(bookingConfirmAllowed("0412345678", { PLATFORM_TEST_ONLY_JOBS: "0" }).allowed, true);
 });
 
+test("PLATFORM_REAL_CALENDAR lets a real job book while the test guard stays on", () => {
+  const guard = { PLATFORM_TEST_ONLY_JOBS: "1" };
+  assert.equal(bookingConfirmAllowed("0430016655", guard).allowed, true);
+  assert.equal(bookingConfirmAllowed("0412345678", guard).allowed, false);
+  assert.equal(bookingConfirmAllowed("0412345678", { ...guard, PLATFORM_REAL_CALENDAR: "0" }).allowed, false);
+  assert.equal(bookingConfirmAllowed("0412345678", { ...guard, PLATFORM_REAL_CALENDAR: "1" }).allowed, true);
+  assert.equal(bookingConfirmAllowed("0430016655", { ...guard, PLATFORM_REAL_CALENDAR: "1" }).allowed, true);
+  assert.equal(bookingConfirmAllowed("0412345678", { PLATFORM_TEST_ONLY_JOBS: "1", PLATFORM_REAL_CALENDAR: "yes" }).allowed, false);
+});
+
 test("schedule lists jobs that need a time before booked visits", () => {
   const jobs = orderScheduleJobs([
     { id: "b", business: "emoro", address: "2 Booked St", tenant: "Sam", title: "", status: "Scheduled", scheduled: "2026-12-10T09:00" },
