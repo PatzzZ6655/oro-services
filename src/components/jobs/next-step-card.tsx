@@ -1,12 +1,13 @@
 "use client";
 
 import { ActionHint, StepHint } from "@/components/jobs/action-hint";
+import { flowCard, flowLabel, flowPillAction, flowPillDone, flowPillLater, flowPillNext, flowPillSkip } from "@/components/jobs/flow-style";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { JobsLink } from "@/components/jobs/ui";
 import type { Business } from "@/lib/jobs-app/types";
 import { bouncedStepLabel, skippedStepLabel } from "@/lib/intro-chip";
 import { catchUpDoLabel, keptStepLabel } from "@/lib/job-action-hints";
-import type { JobNextView } from "@/lib/jobs-app/next-step";
+import type { JobChecklistItem, JobNextView } from "@/lib/jobs-app/next-step";
 
 function whenLabel(value: string): string {
   const date = new Date(value);
@@ -20,47 +21,79 @@ function whenLabel(value: string): string {
   }).format(date);
 }
 
-export function NextStepCard({ view, jobId = "", business, onSent, onSkip }: { view: JobNextView; jobId?: string; business?: Business; onSent?: () => void; onSkip?: (step: "intro" | "sms" | "book") => void }) {
+function chipClass(item: JobChecklistItem): string {
+  if (item.state === "skipped") return flowPillSkip;
+  if (item.state === "done" || item.state === "bounced") return flowPillDone;
+  if (item.state === "next") return flowPillNext;
+  return flowPillLater;
+}
+
+export function NextStepCard({
+  view,
+  jobId = "",
+  business,
+  onSent,
+  onSkip,
+  schedule = false,
+}: {
+  view: JobNextView;
+  jobId?: string;
+  business?: Business;
+  onSent?: () => void;
+  onSkip?: (step: "intro" | "sms" | "book") => void;
+  schedule?: boolean;
+}) {
   if (view.items.length === 0 && !view.action) return null;
-  const sms = view.items.find((item) => item.id === "sms" && item.state === "next");
+  const sms = view.items.find((item) => item.id === "sms");
+  const smsNext = sms?.state === "next";
+  const showAction = Boolean(view.action) && !(schedule && (view.action?.id === "sms" || view.action?.id === "book"));
+  const waiting = view.items.some((item) => item.state === "next" || item.state === "later");
 
   return (
-    <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
-      <p className="text-sm">Next step</p>
-      {view.stage ? <p className="text-base font-semibold">{view.stage}</p> : null}
-      {view.action ? (
+    <section className={flowCard}>
+      <p className={flowLabel}>{schedule ? "Steps" : "Next step"}</p>
+      {!schedule && view.stage ? <p className="text-base font-semibold">{view.stage}</p> : null}
+      {showAction && view.action ? (
         <div className="flex flex-col gap-1">
           <JobsLink href={view.action.href}>{view.action.label}</JobsLink>
           <StepHint stepId={view.action.id} />
         </div>
-      ) : <p className="text-base">Nothing further to do here.</p>}
-      <ul className="flex flex-col gap-2">
+      ) : !waiting ? <p className="text-base">Nothing further to do here.</p> : null}
+      <ul className="flex flex-col gap-3">
         {view.items.map((item) => {
           const skipped = item.state === "skipped";
           const bounced = item.state === "bounced";
           const when = item.state === "done" ? whenLabel(item.when) : "";
-          const on = item.state === "done" || item.state === "next" || bounced;
-          const chipClass = `inline-flex min-h-11 items-center rounded-full border px-3 text-sm ${skipped ? "border-neutral-300 bg-neutral-100 text-neutral-500" : on ? "border-black bg-black text-white" : "border-black bg-white text-black"}`;
           const chipText = skipped ? skippedStepLabel(item.id) : bounced ? bouncedStepLabel(item.label) : `${item.state === "done" ? "✓ " : ""}${item.label}${when ? ` · ${when}` : ""}${item.kept ? `  ${keptStepLabel}` : ""}`;
-          const departLink = (item.id === "book" || item.id === "depart" || item.id === "keys" || item.id === "neighbour") && item.href;
+          const bookOnSchedule = schedule && (item.id === "book" || item.id === "keys" || item.id === "neighbour");
+          const departLink = !bookOnSchedule && (item.id === "book" || item.id === "depart" || item.id === "keys" || item.id === "neighbour") && item.href;
+          const smsAction = item.id === "sms" && item.href;
           return (
-            <li key={item.id} className="flex flex-wrap items-center gap-2">
-              {departLink ? (
-                <a href={item.href} className={chipClass} {...(item.href.startsWith("#") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>{chipText}</a>
-              ) : (
-                <span className={chipClass}>{chipText}</span>
-              )}
-              {item.skippable && onSkip && (item.id === "intro" || item.id === "sms" || item.id === "book") ? (
-                <span className="flex flex-col">
-                  <button type="button" className="min-h-11 px-2 text-sm font-semibold underline" onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
-                  <ActionHint id={item.id === "intro" ? "skipIntro" : item.id === "sms" ? "skipSms" : "skipBook"} />
-                </span>
-              ) : null}
-              {item.redo && item.href ? <a href={item.href} target="_blank" rel="noopener noreferrer" className="min-h-11 px-2 text-sm font-semibold underline">{catchUpDoLabel}</a> : null}
+            <li key={item.id} className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {departLink ? (
+                  <a href={item.href} className={chipClass(item)} {...(item.href.startsWith("#") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>{chipText}</a>
+                ) : (
+                  <span className={chipClass(item)}>{chipText}</span>
+                )}
+                {schedule && smsAction && (item.state === "next" || item.state === "done" || item.state === "skipped") ? (
+                  <a href={item.href} className={item.state === "next" ? flowPillNext : flowPillAction}>
+                    {item.state === "next" ? (item.label === "Text PM for keys" ? "Text PM for keys" : "Text tenants to book") : "Text again"}
+                  </a>
+                ) : null}
+                {item.skippable && onSkip && (item.id === "intro" || item.id === "sms" || item.id === "book") ? (
+                  <button type="button" className={flowPillAction} onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
+                ) : null}
+                {item.redo && item.href ? <a href={item.href} target="_blank" rel="noopener noreferrer" className={flowPillAction}>{catchUpDoLabel}</a> : null}
+                {item.id === "sms" && smsNext && jobId && business ? (
+                  <MessageSentButton language="en" business={business} jobId={jobId} onSent={onSent} />
+                ) : null}
+              </div>
+              {item.skippable && onSkip && item.id === "sms" ? <ActionHint id="skipSms" /> : null}
+              {item.skippable && onSkip && item.id === "intro" ? <ActionHint id="skipIntro" /> : null}
+              {item.skippable && onSkip && item.id === "book" ? <ActionHint id="skipBook" /> : null}
+              {schedule && item.id === "sms" && smsAction && item.state === "next" ? <ActionHint id="openSms" /> : null}
               {item.id === "keys" || item.id === "neighbour" ? <StepHint stepId={item.id} /> : null}
-              {item.id === "sms" && sms && jobId && business ? (
-                <MessageSentButton language="en" business={business} jobId={jobId} onSent={onSent} />
-              ) : null}
             </li>
           );
         })}

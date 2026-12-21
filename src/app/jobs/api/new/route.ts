@@ -7,6 +7,7 @@ import { createJob } from "@/lib/jobs-app/webhooks";
 import { createNativeJob } from "@/lib/platform/native-job/create";
 import { nativeNewJobAllowed } from "@/lib/platform/native-job/plan";
 import { scheduleNewJobContacts } from "@/lib/platform/contacts/upsert-run";
+import { recordStepSkip } from "@/lib/platform/jobs/step-marks";
 
 export const maxDuration = 60;
 
@@ -65,6 +66,9 @@ export async function POST(request: Request) {
     });
     if (form.has("jobType") && body.jobId && plan.status) {
       await patchJob(body.jobId, { Status: { select: { name: plan.status } } }).catch(() => false);
+    }
+    if (plan.skipIntro && body.jobId) {
+      await recordStepSkip({ business, jobId: body.jobId, step: "intro" }).catch(() => undefined);
     }
   }
   return jobsJson(result.body, result.status);

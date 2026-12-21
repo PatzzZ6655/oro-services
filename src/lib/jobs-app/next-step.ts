@@ -101,12 +101,13 @@ export const scheduleBookAnchor = "#job-booking";
 
 export function schedulePageNextView(view: JobNextView): JobNextView {
   const local = (href: string) => href.startsWith("/jobs/schedule") ? scheduleBookAnchor : href;
+  const hideAction = view.action?.id === "sms" || view.action?.id === "book";
   return {
     ...view,
-    action: view.action ? { ...view.action, href: local(view.action.href) } : null,
+    action: hideAction ? null : view.action ? { ...view.action, href: local(view.action.href) } : null,
     items: view.items.map((item) => {
-      if (item.id !== "book" && item.id !== "keys") return item;
-      return { ...item, href: item.href ? local(item.href) : scheduleBookAnchor };
+      if (item.id !== "book" && item.id !== "keys" && item.id !== "neighbour") return item;
+      return { ...item, href: scheduleBookAnchor };
     }),
   };
 }
@@ -227,7 +228,7 @@ type StepDraft = {
 
 function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
   const steps: StepDraft[] = [];
-  if (!facts.vacant) {
+  if (!facts.vacant && facts.hasTenantEmail !== false) {
     steps.push({
       id: "intro",
       label: "Intro email",
@@ -237,18 +238,31 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
       button: "Send intro email",
       skipped: introSkippedOnly(facts),
     });
-    if (facts.hasTenantPhone !== false && links.sms) {
+  }
+  if (facts.vacant) {
+    if (links.sms) {
       const smsWasSkipped = Boolean(text(facts.smsSkippedAt)) && !smsSent(facts);
       steps.push({
         id: "sms",
-        label: "First booking text",
+        label: "Text PM for keys",
         done: smsDone(facts),
         when: text(facts.smsOpenedAt) || text(facts.smsSkippedAt),
         href: links.sms,
-        button: "Text tenants to book (group SMS)",
+        button: "Text PM for keys",
         skipped: smsWasSkipped,
       });
     }
+  } else if (facts.hasTenantPhone !== false && links.sms) {
+    const smsWasSkipped = Boolean(text(facts.smsSkippedAt)) && !smsSent(facts);
+    steps.push({
+      id: "sms",
+      label: "First booking text",
+      done: smsDone(facts),
+      when: text(facts.smsOpenedAt) || text(facts.smsSkippedAt),
+      href: links.sms,
+      button: "Text tenants to book (group SMS)",
+      skipped: smsWasSkipped,
+    });
   }
   const quoteFirst = facts.quoteFirst === true || facts.quoteState === "sent" || facts.quoteState === "variation" || facts.quoteState === "draft";
   if ((quoting(facts) || facts.quoteFirst === true) && quoteFirst) steps.push(quoteStep(facts, links));

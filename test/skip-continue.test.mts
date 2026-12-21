@@ -28,16 +28,15 @@ test("skip continues to the job and the first-contact chooser, and hides tenant 
   assert.equal(jobRecordHref("emoro", ""), "");
 
   const screen = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
-  const panel = readFileSync(new URL("../src/components/jobs/skip-continue-screen.tsx", import.meta.url), "utf8");
   const webhook = readFileSync(new URL("../src/lib/jobs-app/webhooks.ts", import.meta.url), "utf8");
   assert.match(screen, /action,/);
   assert.match(screen, /finishIntro\("skip"\)/);
   assert.match(screen, /action: "load"/);
+  assert.match(screen, /landOnSchedule/);
   assert.equal(screen.includes('action: "status"'), false);
   assert.equal(screen.includes("Intro Email"), false);
-  assert.match(panel, /Send first-contact SMS/);
-  assert.match(panel, /Open this job/);
-  assert.match(panel, />\s*Done\s*</);
+  assert.equal(screen.includes("Send first-contact SMS"), false);
+  assert.equal(screen.includes("<SmsPicker"), false);
   assert.match(webhook, /mode: "sendIntroEmail"/);
   assert.equal(webhook.includes("skipIntro"), false);
 });

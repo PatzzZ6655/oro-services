@@ -5,8 +5,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs, postJobsForm } from "@/components/jobs/api";
 import { KeepPage } from "@/components/jobs/keep-page";
 import { PhotoBurst } from "@/components/jobs/photo-burst";
-import { SmsPicker } from "@/components/jobs/sms-picker";
-import { SkipContinueScreen } from "@/components/jobs/skip-continue-screen";
 import { compressFiles } from "@/components/jobs/resize-image";
 import { ErrorBanner, FieldReason, Marked, redBorder } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
@@ -44,48 +42,19 @@ import {
   type JobTenant,
 } from "@/lib/jobs-app/new-job-text";
 import { IntroEmailForm } from "@/components/jobs/intro-email-form";
-import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introLandingNotice, introLandingNoticeKey, introStatusText, introTemplateText, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { introCcPayload, introDraftIssue, introEmailAddress, introEmailWasSent, introLandingNotice, introLandingNoticeKey, introTemplateText, noEmailIntroNotice, type IntroDraftIssue, type IntroTemplate, type IntroTenant } from "@/lib/jobs-app/intro-email";
+import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { emptyJobDetails, type JobDetails } from "@/lib/jobs-app/job-details";
 import { NewJobSetupFields, type ParentPick } from "@/components/jobs/new-job-setup-fields";
 import { SituationPicker } from "@/components/jobs/situation-picker";
 import type { AccessChoice, JobTypeChoice, LinkChoice } from "@/lib/jobs-app/new-job-setup";
-import { firstContactChooserHref, jobRecordHref, skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { situationPlan, type Situation } from "@/lib/jobs-app/situation";
 import { confidentJobTitle, normalisePropertyAddress } from "@/lib/jobs-app/job-place";
-import { fillSmsTemplate, smsTemplates } from "@/lib/sms-templates";
 import { voucherNote } from "@/lib/jobs-app/voucher";
 import { keptCount, NEW_JOB_MAX_EDGE, NEW_JOB_MAX_IMAGES, NEW_JOB_QUALITIES } from "@/lib/jobs-app/photos";
 import { addNewCustomerChoice, customerChoiceLabel, type AgencyClient, type ClientLookup } from "@/lib/jobs-app/client-match";
 import type { JobCopyPrefill } from "@/lib/jobs-app/job-copy";
-import { businessLabel, isBusiness, type Business, type Contact, type NewJobResult } from "@/lib/jobs-app/types";
-
-function firstSmsHref(result: NewJobResult, status: string, details: JobDetails, business: Business): string {
-  const people = (result.tenants.length > 0
-    ? result.tenants
-    : [
-        { name: result.tenant1, phone: result.phone1, email: result.email1 },
-        { name: result.tenant2, phone: result.phone2, email: "" },
-      ]
-  ).filter((row) => row.name.trim() || row.phone.trim());
-  const first = people.find((row) => row.phone.trim()) ?? people[0];
-  return firstContactChooserHref({
-    status,
-    jobId: result.jobId,
-    business,
-    name: first?.name || result.tenant1,
-    address: result.address,
-    brand: result.brand,
-    phone: first?.phone || result.phone1,
-    pmName: result.pmName,
-    pmPhone: result.pmPhone,
-    agency: result.pmAgency,
-    tenants: people,
-    description: result.desc || result.description,
-    area: details.area,
-    time: details.time,
-    visits: details.visits,
-  });
-}
+import { businessLabel, isBusiness, type Business, type NewJobResult } from "@/lib/jobs-app/types";
 
 function created(value: boolean | null): string {
   if (value === true) return "New";
@@ -166,28 +135,6 @@ function typedDraft(values: {
   return readNewJobText(draft);
 }
 
-function contactingSms(result: NewJobResult, business: Business): string {
-  const template = smsTemplates.find((item) => item.id === "first-visit");
-  return fillSmsTemplate(template?.english ?? "", {
-    name: "",
-    pmName: result.pmName,
-    brand: businessLabel(business),
-    agency: result.pmAgency,
-    address: result.address,
-    day: "",
-    time: "",
-    mins: "",
-    reason: "",
-    issue: "",
-  });
-}
-
-function jobText(result: NewJobResult, notes: string, typedTitle: string, typedDescription: string): string {
-  return [result.jobTitle, typedTitle, result.description, result.desc, typedDescription, notes].join("\n");
-}
-
-type SkipFacts = { hide: boolean; status: string; vacant: boolean };
-
 function rememberSchedule(nextBusiness: Business, jobId: string, setWhen: (value: string) => void, goLogin: () => void) {
   if (!jobId) return;
   void postJobs<{ job: { scheduled?: string } }>("/jobs/api/job", { action: "load", business: nextBusiness, jobId })
@@ -197,36 +144,9 @@ function rememberSchedule(nextBusiness: Business, jobId: string, setWhen: (value
     });
 }
 
-/** Read the checkbox and status only. Skip does not write them. */
-async function tenantTextFacts(result: NewJobResult, business: Business, notes: string, typedTitle: string, typedDescription: string): Promise<SkipFacts> {
-  const text = jobText(result, notes, typedTitle, typedDescription);
-  if (!result.jobId) return { hide: skipHidesTenantSms({ text }), status: "", vacant: false };
-  try {
-    const loaded = await postJobs<{ job: { vacant: boolean; status: string } }>("/jobs/api/job", {
-      action: "load",
-      business,
-      jobId: result.jobId,
-    });
-    return {
-      hide: skipHidesTenantSms({ vacant: loaded.job.vacant, status: loaded.job.status, text }),
-      status: loaded.job.status,
-      vacant: loaded.job.vacant,
-    };
-  } catch (reason) {
-    if (reason instanceof JobsClientError && reason.status === 401) throw reason;
-    return { hide: skipHidesTenantSms({ text }), status: "", vacant: false };
-  }
-}
-
-function contactingContacts(result: NewJobResult): Contact[] {
-  const listed = result.tenants
-    .filter((row) => row.phone.trim())
-    .map((row) => ({ name: row.name, phone: row.phone, sms: "" }));
-  if (listed.length > 0) return listed;
-  return [
-    { name: result.tenant1, phone: result.phone1, sms: "" },
-    { name: result.tenant2, phone: result.phone2, sms: "" },
-  ].filter((row) => row.phone.trim());
+function landOnSchedule(jobId: string, business: string, notice = "") {
+  if (notice) sessionStorage.setItem(introLandingNoticeKey, JSON.stringify({ jobId, notice }));
+  return scheduleHref(jobId, business);
 }
 
 export function NewJobScreen() {
@@ -279,7 +199,6 @@ export function NewJobScreen() {
   const [introSwitch, setIntroSwitch] = useState<IntroTemplate | null>(null);
   const [rewindAsk, setRewindAsk] = useState(false);
   const [introIssue, setIntroIssue] = useState<IntroDraftIssue | null>(null);
-  const [skipFacts, setSkipFacts] = useState<SkipFacts>({ hide: false, status: "", vacant: false });
   const [ccPm, setCcPm] = useState(false);
   const [jobDetails, setJobDetails] = useState<JobDetails>(emptyJobDetails);
   const router = useRouter();
@@ -390,7 +309,6 @@ export function NewJobScreen() {
     setJobDetails(emptyJobDetails);
     setIntroTemplate("default");
     setCcPm(false);
-    setSkipFacts({ hide: false, status: "", vacant: false });
     setIntroPhase("preview");
     setIntroStatus(null);
     setIntroEdit(null);
@@ -709,11 +627,9 @@ export function NewJobScreen() {
       else clearStoredNewJobIntro();
       setError("");
       setResult(created);
-      if (linkChoice === "combine" && !sendIntro) setIntroPhase(sendFirstSms ? "sms" : "done");
-      if (plan.next === "schedule" && created.jobId) {
-        router.push(`/jobs/schedule?job=${encodeURIComponent(created.jobId)}`);
-      } else if (plan.next === "sms" && created.jobId && isBusiness(business)) {
-        router.push(firstSmsHref({ ...created, brand: created.brand || businessLabel(business) }, plan.status || "New Work Order", jobDetails, business));
+      if (created.jobId && isBusiness(business) && (plan.next === "schedule" || (linkChoice === "combine" && !sendIntro))) {
+        const notice = !plan.vacant && plan.skipIntro && !tenants.some((row) => row.email.includes("@")) ? noEmailIntroNotice : "";
+        router.push(landOnSchedule(created.jobId, business, notice));
       }
       if (isBusiness(business) && created.jobId) rememberSchedule(business, created.jobId, setIntroScheduled, () => router.push("/jobs/login"));
     } catch (reason) {
@@ -782,8 +698,7 @@ export function NewJobScreen() {
       clearStoredNewJobIntro();
       setIntroStatus({ status: outcome.status, message: outcome.message, error: "" });
       const notice = introLandingNotice(outcome.status, outcome.message);
-      if (notice) sessionStorage.setItem(introLandingNoticeKey, JSON.stringify({ jobId: result.jobId, notice }));
-      router.push(`/jobs/schedule?job=${encodeURIComponent(result.jobId)}`);
+      router.push(landOnSchedule(result.jobId, business, notice));
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
         router.push("/jobs/login");
@@ -849,50 +764,6 @@ export function NewJobScreen() {
       <KeepPage>
         <Screen title="New job">
           <Spinner label="Opening" />
-        </Screen>
-      </KeepPage>
-    );
-  }
-
-  if (result && isBusiness(business) && introPhase === "sms") {
-    return (
-      <KeepPage>
-        <Screen
-          title="Contacting tenant"
-          back={
-            <button type="button" onClick={requestRewind} className="min-h-11 text-base font-semibold underline">
-              Back
-            </button>
-          }
-        >
-          {rewindAsk ? (
-            <div className="rounded-2xl border border-black p-4">
-              <p className="text-base">This email was already sent or queued. Going back will not unsend it.</p>
-              <div className="mt-3 flex flex-col gap-2">
-                <JobsButton type="button" onClick={commitRewind}>
-                  Back to previous step
-                </JobsButton>
-                <JobsButton type="button" variant="outline" onClick={() => setRewindAsk(false)}>
-                  Stay here
-                </JobsButton>
-              </div>
-            </div>
-          ) : null}
-          {introStatus ? <p className="text-lg font-semibold">{introStatusText(introStatus.status, introStatus.message)}</p> : null}
-          <SmsPicker
-            jobId={result.jobId}
-            contacts={contactingContacts(result)}
-            topSms={contactingSms(result, business)}
-            address={result.address}
-            jobTitle={result.jobTitle}
-            allowManual
-            booking={{ brand: businessLabel(business), scheduled: introScheduled }}
-          />
-          {result.jobUrl ? (
-            <a href={result.jobUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-sm underline">
-              {result.jobUrl.includes("notion.so") ? "Open in Notion" : "Open job"}
-            </a>
-          ) : null}
         </Screen>
       </KeepPage>
     );
@@ -970,19 +841,6 @@ export function NewJobScreen() {
       extra: "",
     };
     const editing = introEdit?.key === introKey ? introEdit : defaults;
-    if (introPhase === "status" && introStatus) {
-      return (
-        <KeepPage>
-          <SkipContinueScreen
-            message={introStatusText(introStatus.status, introStatus.message)}
-            hideTenantSms={skipFacts.hide}
-            smsHref={firstSmsHref({ ...result, brand: result.brand || businessLabel(business) }, skipFacts.status, jobDetails, business)}
-            jobHref={jobRecordHref(business, result.jobId)}
-            onDone={() => setIntroPhase("done")}
-          />
-        </KeepPage>
-      );
-    }
     return (
       <KeepPage>
       <Screen

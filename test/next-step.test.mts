@@ -192,11 +192,13 @@ test("Book a time stays on the Jobs schedule page, including when native booking
   assert.equal((card.items.find((item) => item.id === "book")?.href ?? "").includes("notion.so"), false);
   const onSchedule = schedulePageNextView(card);
   assert.equal(onSchedule.items.find((item) => item.id === "book")?.href, "#job-booking");
-  assert.equal(onSchedule.action?.href, "#job-booking");
+  assert.equal(onSchedule.action, null);
   const schedule = readFileSync(new URL("../src/components/jobs/schedule-screen.tsx", import.meta.url), "utf8");
   const panel = readFileSync(new URL("../src/components/jobs/booking-panel.tsx", import.meta.url), "utf8");
   const next = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
   assert.match(schedule, /schedulePageNextView/);
+  assert.match(schedule, /<NextStepCard\n          schedule/);
+  assert.equal(schedule.includes("💬 短信"), false);
   assert.match(panel, /id="job-booking"/);
   assert.match(next, /item\.href\.startsWith\("#"\)/);
 });

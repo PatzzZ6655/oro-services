@@ -5,6 +5,7 @@ import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, rea
 import { cleanVisitFor, type VisitFor } from "@/lib/job-status/visit-for-choice";
 import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { flowCard, flowHint, flowLabel, flowPillLater, flowPillNext, flowTitle } from "@/components/jobs/flow-style";
 import { bookingSaveHint } from "@/lib/job-action-hints";
 import { isTestJob } from "@/lib/platform/test-job";
 import { dateTimeFieldClass, JobsButton } from "@/components/jobs/ui";
@@ -18,7 +19,7 @@ const visitForChoices: { id: VisitFor; label: string }[] = [
 ];
 
 const chip = (on: boolean) =>
-  `choice-btn min-h-12 rounded-full border px-4 text-base font-semibold ${on ? "choice-on border-black bg-black text-white" : "border-black bg-white text-black"}`;
+  `choice-btn ${on ? `${flowPillNext} choice-on` : flowPillLater}`;
 
 export function BookingPanel({
   jobId,
@@ -39,6 +40,8 @@ export function BookingPanel({
   calendarReal = false,
   scheduleMail = false,
   realBooking = false,
+  vacant = false,
+  neighbourInvolved = false,
 }: {
   jobId: string;
   business: "emoro" | "emporo";
@@ -58,6 +61,8 @@ export function BookingPanel({
   calendarReal?: boolean;
   scheduleMail?: boolean;
   realBooking?: boolean;
+  vacant?: boolean;
+  neighbourInvolved?: boolean;
 }) {
   const testJob = isTestJob(phone);
   const calendar = calendarSync && (testJob || calendarReal);
@@ -65,12 +70,13 @@ export function BookingPanel({
   const booked = visits.some((visit) => /^\d{4}-\d{2}-\d{2}$/.test(visit.date));
   const actions = bookingActions(booked);
   const locked = readOnly ?? !bookingConfirmAllowed(phone).allowed;
+  const defaultVisitFor: VisitFor = vacant ? "none" : neighbourInvolved ? "neighbour" : "tenant";
   const [action, setAction] = useState<BookingAction | "">(initialAction);
   const [visitId, setVisitId] = useState(visits[0]?.id ?? "");
   const suggested = suggestBookSlot({ scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : "" });
   const [slot, setSlot] = useState<BookSlot>(action === "add" ? suggestBookSlot({}) : suggested);
   const [notify, setNotify] = useState(false);
-  const [visitFor, setVisitFor] = useState<VisitFor>("tenant");
+  const [visitFor, setVisitFor] = useState<VisitFor>(defaultVisitFor);
   const [neighbourEmail, setNeighbourEmail] = useState("");
   const [mentionTenant, setMentionTenant] = useState(false);
   const [pending, setPending] = useState(false);
@@ -87,7 +93,7 @@ export function BookingPanel({
     const current = visits.find((visit) => visit.id === visitId) ?? visits[0];
     if (next === "add" || !current) {
       setSlot(suggestBookSlot({}));
-      setVisitFor("tenant");
+      setVisitFor(defaultVisitFor);
       setNeighbourEmail("");
       setMentionTenant(false);
     } else {
@@ -148,10 +154,10 @@ export function BookingPanel({
   }
 
   return (
-    <section id="job-booking" className="min-w-0 overflow-hidden rounded-2xl border border-black p-4">
-      <h2 className="text-xl font-semibold">Booking</h2>
-      <div className="mt-3">
-        <p className="text-sm font-semibold">Current schedule</p>
+    <section id="job-booking" className={flowCard}>
+      <h2 className={flowTitle}>Booking</h2>
+      <div>
+        <p className={flowLabel}>Current schedule</p>
         {visits.length === 0 ? <p className="mt-1 text-base">No time booked yet.</p> : (
           <ul className="mt-2 flex flex-col gap-2">
             {visits.map((visit, index) => (
@@ -160,26 +166,28 @@ export function BookingPanel({
           </ul>
         )}
       </div>
-      <div className="mt-4 flex flex-col gap-2">
+      <div className="flex flex-col gap-2">
         {actions.map((item) => (
           <button key={item} type="button" aria-pressed={action === item} aria-disabled={locked} onClick={() => { if (locked) explainLocked(); else open(item); }} className={chip(action === item) + " w-full" + (locked ? " opacity-40" : "")}>
             {actionLabel(item)}
           </button>
         ))}
       </div>
-      <div className="mt-4">
-        <p className="text-sm font-semibold">Visit for</p>
+      <div>
+        <p className={flowLabel}>Visit for</p>
         <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Visit for">
           {visitForChoices.map((choice) => (
             <button key={choice.id} type="button" aria-pressed={visitFor === choice.id} onClick={() => { if (locked) { explainLocked(); return; } setVisitFor(choice.id); }} className={chip(visitFor === choice.id) + (locked ? " opacity-40" : "")}>
               {choice.label}
             </button>
           ))}
-          <button type="button" className={"min-h-11 px-2 text-sm font-semibold underline" + (locked ? " opacity-40" : "")} onClick={() => { if (locked) { explainLocked(); return; } setVisitFor("none"); }}>
+          <button type="button" className={chip(visitFor === "none") + (locked ? " opacity-40" : "")} onClick={() => { if (locked) { explainLocked(); return; } setVisitFor("none"); }}>
             Skip
           </button>
         </div>
-        <ActionHint id={visitFor === "neighbour" ? "visitForNeighbour" : visitFor === "none" ? "visitForNone" : realBooking ? "visitForLive" : "visitFor"} />
+        <div className="mt-1">
+          <ActionHint id={visitFor === "neighbour" ? "visitForNeighbour" : visitFor === "none" ? "visitForNone" : realBooking ? "visitForLive" : "visitFor"} />
+        </div>
       </div>
       {visitFor === "tenant" ? (
         <>
@@ -230,7 +238,7 @@ export function BookingPanel({
           </div>
           <p className="text-lg font-semibold">{bookingSummary(slot)}</p>
           <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
-          <p className="text-xs leading-snug text-neutral-500">{bookingSaveHint({ kind: "confirm", testJob, calendar, mail })}</p>
+          <p className={flowHint}>{bookingSaveHint({ kind: "confirm", testJob, calendar, mail })}</p>
         </div>
       ) : null}
       {action === "cancel" ? (
@@ -246,7 +254,7 @@ export function BookingPanel({
           ) : null}
           <p className="text-lg font-semibold">Cancel: {scheduleLine(visits.find((visit) => visit.id === visitId) ?? visits[0] ?? { date: "", time: "" }) || "this booking"}</p>
           <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
-          <p className="text-xs leading-snug text-neutral-500">{bookingSaveHint({ kind: "cancel", testJob, calendar, mail })}</p>
+          <p className={flowHint}>{bookingSaveHint({ kind: "cancel", testJob, calendar, mail })}</p>
         </div>
       ) : null}
       {message ? <p className="mt-3 text-base">{message}</p> : null}
