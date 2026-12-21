@@ -13,6 +13,7 @@ import {
   jobNotionHref,
   jobStepLinks,
   jobsToDo,
+  schedulePageNextView,
   stuckContactWaitMs,
   type JobStepFacts,
   type TodoJob,
@@ -87,8 +88,10 @@ test("an in progress job asks to depart until a visit has Departed At, and a rea
   assert.equal(skippedIntro.items.find((item) => item.id === "intro")?.state, "skipped");
   assert.notEqual(skippedIntro.action?.id, "intro");
   const real = view({ status: "New Work Order", introStatus: "skipped", smsOpened: true, bookingAllowed: false }, false);
-  assert.equal(real.action?.label, "Book the time in Notion");
-  assert.equal(real.action?.href, `https://www.notion.so/${jobId}`);
+  assert.equal(real.action?.label, "Book a time");
+  assert.equal(real.action?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal(real.items.find((item) => item.id === "book")?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal((real.action?.href ?? "").includes("notion.so"), false);
 });
 
 test("a sent quote is marked, and there is no text button without a mobile", () => {
@@ -127,6 +130,75 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
   assert.equal(rows.find((row) => row.jobId === "working")?.label, "Depart");
   assert.equal(rows.find((row) => row.jobId === "fresh")?.href, "/jobs/job/fresh?business=emoro");
   assert.equal(rows.some((row) => row.jobId === "done"), false);
+});
+
+test("to do leaves out invoicing, including Invoicing final, and keeps new and contacting jobs", () => {
+  const now = new Date("2026-12-10T02:00:00.000Z");
+  const jobs: TodoJob[] = [
+    { jobId: "fresh", business: "emoro", address: "120 Backup Test St, Testville", tenant: "", status: "New Work Order", createdAt: "2026-12-10T01:30:00.000Z", hasTenantPhone: true },
+    { jobId: "chase", business: "emoro", address: "4 Chase St", tenant: "Alex", status: "Contacting Tenant 0", createdAt: "2026-12-08T00:00:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
+    { jobId: "final-old", business: "emoro", address: "63 Rocklea Rd, Bulleen", tenant: "Naomi Jaensch", status: "Invoicing (final)", createdAt: "2026-12-01T00:00:00.000Z", hasTenantPhone: true },
+    { jobId: "final-recent", business: "emporo", address: "60 Leeds St, Doncaster East", tenant: "Har Tan To Gunarto", status: "Invoicing (final)", createdAt: "2026-12-10T01:00:00.000Z", hasTenantPhone: true },
+    { jobId: "deposit", business: "emoro", address: "1 Deposit St", tenant: "Sam", status: "Invoicing (deposit)", createdAt: "2026-12-01T00:00:00.000Z", hasTenantPhone: true },
+    { jobId: "stage", business: "emoro", address: "2 Stage St", tenant: "Lee", status: "Invoicing (Stage 1)", createdAt: "2026-12-10T01:10:00.000Z", introStatus: "sent", hasTenantPhone: true },
+    { jobId: "received", business: "emoro", address: "3 Paid St", tenant: "Jo", status: "Invoicing (final)_received", createdAt: "2026-12-01T00:00:00.000Z", hasTenantPhone: true },
+    { jobId: "finished", business: "emoro", address: "4 Finish St", tenant: "Pat", status: "Mark as Job Finish", createdAt: "2026-12-10T01:20:00.000Z", hasTenantPhone: true },
+    { jobId: "complete-recent", business: "emoro", address: "5 Done St", tenant: "Kim", status: "Complete", createdAt: "2026-12-10T01:25:00.000Z", completionEmailed: true, invoiceState: "paid" },
+    { jobId: "aftercare", business: "emoro", address: "6 After St", tenant: "Mia", status: "Aftercare (Contacting Tenant)", createdAt: "2026-12-08T00:00:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
+  ];
+  const rows = jobsToDo(jobs, (job) => jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: "group", bookingAllowed: true }), now);
+  assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "chase", "aftercare"]);
+  assert.equal(rows.find((row) => row.jobId === "fresh")?.label, "Send intro email");
+  assert.equal(rows.find((row) => row.jobId === "fresh")?.stage, "New");
+  assert.equal(rows.some((row) => row.stage === "Invoicing · final"), false);
+  assert.equal(rows.some((row) => /invoic/i.test(row.stage)), false);
+  assert.equal(jobs.find((job) => job.jobId === "final-old")?.status, "Invoicing (final)");
+});
+
+test("to do keeps older In Progress jobs that still need Depart or Leave", () => {
+  const now = new Date("2026-12-10T02:00:00.000Z");
+  const jobs: TodoJob[] = [
+    { jobId: "fresh", business: "emoro", address: "120 Backup Test St, Testville", tenant: "", status: "New Work Order", createdAt: "2026-12-10T01:30:00.000Z", hasTenantPhone: true },
+    { jobId: "working-old", business: "emoro", address: "3 Work St", tenant: "Lee", status: "In Progress", createdAt: "2026-12-01T00:00:00.000Z", scheduled: "2026-12-12", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
+    { jobId: "working-today", business: "emoro", address: "7 Site St", tenant: "Ana", status: "In Progress (Scheduled)", createdAt: "2026-12-02T00:00:00.000Z", scheduled: "2026-12-10", introStatus: "sent", smsOpened: true, departedAt: "2026-12-10T00:30:00.000Z", hasTenantPhone: true },
+    { jobId: "return", business: "emporo", address: "8 Return St", tenant: "Bo", status: "Return Visit", createdAt: "2026-12-03T00:00:00.000Z", scheduled: "2026-12-11", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
+    { jobId: "left-done", business: "emoro", address: "9 Left St", tenant: "Pat", status: "In Progress", createdAt: "2026-12-01T00:00:00.000Z", scheduled: "2026-12-09", introStatus: "sent", smsOpened: true, completedAt: "2026-12-09T04:00:00.000Z", hasTenantPhone: true },
+    { jobId: "final", business: "emoro", address: "63 Rocklea Rd, Bulleen", tenant: "Naomi Jaensch", status: "Invoicing (final)", createdAt: "2026-12-01T00:00:00.000Z", hasTenantPhone: true },
+  ];
+  const rows = jobsToDo(jobs, (job) => jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: "group", bookingAllowed: true }), now);
+  assert.deepEqual(rows.map((row) => row.jobId), ["fresh", "return", "working-today", "working-old"]);
+  assert.equal(rows.find((row) => row.jobId === "working-old")?.label, "Depart");
+  assert.equal(rows.find((row) => row.jobId === "working-old")?.stage, "Work");
+  assert.equal(rows.find((row) => row.jobId === "working-today")?.label, "Leave");
+  assert.equal(rows.find((row) => row.jobId === "return")?.label, "Depart");
+  assert.equal(rows.some((row) => row.jobId === "left-done"), false);
+  assert.equal(rows.some((row) => row.jobId === "final"), false);
+});
+
+test("Book a time stays on the Jobs schedule page, including when native booking is gated", () => {
+  const gated = jobStepLinks({ jobId, business: "emoro", smsHref: "/sms", bookingAllowed: false });
+  assert.equal(gated.book, `/jobs/schedule?job=${jobId}&business=emoro`);
+  const card = jobNextView({
+    status: "Contacting Tenant 1",
+    introStatus: "sent",
+    smsOpenedAt: "2026-12-10T01:20:00.000Z",
+    hasTenantPhone: true,
+    bookingAllowed: false,
+    chaseStep: 1,
+  }, gated);
+  assert.equal(card.items.find((item) => item.id === "book")?.label, "Book a time");
+  assert.equal(card.items.find((item) => item.id === "book")?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
+  assert.equal(card.action?.label, "Book a time");
+  assert.equal((card.items.find((item) => item.id === "book")?.href ?? "").includes("notion.so"), false);
+  const onSchedule = schedulePageNextView(card);
+  assert.equal(onSchedule.items.find((item) => item.id === "book")?.href, "#job-booking");
+  assert.equal(onSchedule.action?.href, "#job-booking");
+  const schedule = readFileSync(new URL("../src/components/jobs/schedule-screen.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../src/components/jobs/booking-panel.tsx", import.meta.url), "utf8");
+  const next = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
+  assert.match(schedule, /schedulePageNextView/);
+  assert.match(panel, /id="job-booking"/);
+  assert.match(next, /item\.href\.startsWith\("#"\)/);
 });
 
 test("a skipped departure uses the depart status, and leave then finishes the job", () => {

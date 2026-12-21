@@ -9,6 +9,7 @@ test("page links open in a new tab, and phone, SMS, and email links do not", () 
   assert.deepEqual(webPageLinkProps("tel:0400000000"), {});
   assert.deepEqual(webPageLinkProps("sms:+61400000000&body=Hi"), {});
   assert.deepEqual(webPageLinkProps("mailto:jobs@example.com"), {});
+  assert.deepEqual(webPageLinkProps("#job-booking"), {});
 });
 
 test("job, list, quote, invoice, and SMS page buttons that open a page use a new tab", () => {

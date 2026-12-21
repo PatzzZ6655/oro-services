@@ -146,7 +146,7 @@ export function BookingPanel({
   }
 
   return (
-    <section className="min-w-0 overflow-hidden rounded-2xl border border-black p-4">
+    <section id="job-booking" className="min-w-0 overflow-hidden rounded-2xl border border-black p-4">
       <h2 className="text-xl font-semibold">Booking</h2>
       <div className="mt-3">
         <p className="text-sm font-semibold">Current schedule</p>
