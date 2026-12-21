@@ -128,8 +128,17 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
     emailMsgId: row.email_msg_id ?? "",
     departedAt: row.departed_at ?? "",
     completedAt: row.completed_at ?? "",
+    firstBookingAt: await loadFirstBookingAt(db, forms),
     ...(await ownJobNotionLink(db, row.notion_id || id)),
   };
+}
+
+async function loadFirstBookingAt(db: Query, forms: [string, string]): Promise<string> {
+  const rows = await db<{ first_booking_sms_at: string | Date | null }>(
+    `SELECT first_booking_sms_at FROM platform.jobs WHERE notion_id = $1 OR notion_id = $2 LIMIT 1`,
+    [forms[0], forms[1]],
+  ).catch(() => []);
+  return stamp(rows[0]?.first_booking_sms_at);
 }
 
 /** Own-database contacts keep the role saved on the job. Tenants already stored only in job_tenants stay tenants. */
@@ -267,6 +276,7 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
   const thread = notionText(properties["Email Thread ID"]);
   const message = notionText(properties["Email Msg ID"]);
   const calendar = notionText(properties["Google Calendar Event ID"]);
+  const firstBookingAt = notionText(properties["Last Contact Attempt At"]);
   const rows = await db<{ notion_id: string }>(
     `UPDATE platform.jobs SET
        status_raw = CASE WHEN $2 <> '' THEN $2 ELSE status_raw END,
@@ -284,6 +294,14 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
      RETURNING notion_id`,
     [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar],
   ).catch(() => []);
+  if (rows.length > 0 && firstBookingAt) {
+    await db(
+      `UPDATE platform.jobs
+       SET first_booking_sms_at = COALESCE(first_booking_sms_at, $3::timestamptz), edited_at = now()
+       WHERE notion_id = $1 OR notion_id = $2`,
+      [forms[0], forms[1], firstBookingAt],
+    ).catch(() => []);
+  }
   return rows.length > 0;
 }
 

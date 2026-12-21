@@ -14,6 +14,8 @@ import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { businessLabel, isBusiness } from "@/lib/jobs-app/types";
 import { placeholderKind } from "@/lib/platform/fields";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
+import { loadJobFamily } from "@/lib/platform/jobs/job-link";
+import { skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { advanceChase, applyBooking, applyReply, stopChase } from "@/lib/job-status/booking-apply";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { cleanVisitFor, loadStoredVisits } from "@/lib/job-status/visit-for";
@@ -172,9 +174,11 @@ async function oneJob(jobId: string, businessRaw: string) {
   const namedTenant = bookable[0] ?? tenants.find((contact) => !contact.phoneMuted && !contact.emailMuted) ?? tenants[0] ?? contacts[0];
   const phone = namedTenant?.phoneMuted ? "" : (namedTenant?.phone ?? "");
   const details = await loadIntroDetails(loaded.job.jobId);
+  const family = await loadJobFamily(loaded.job.jobId);
+  const vacant = loaded.job.vacant || family.access === "vacant" || skipHidesTenantSms({ vacant: loaded.job.vacant, status: loaded.job.status });
   const smsHref = scheduleSmsHref({
     status: loaded.job.status,
-    vacant: loaded.job.vacant,
+    vacant,
     tenantName: namedTenant?.name ?? "",
     tenantEmail: namedTenant?.emailMuted ? "" : (namedTenant?.email ?? ""),
     tenantPhone: phone,
@@ -203,9 +207,9 @@ async function oneJob(jobId: string, businessRaw: string) {
       status: loaded.job.status,
       scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : loaded.job.scheduled,
       phone,
-      email: namedTenant?.email ?? "",
-      pmEmail: "",
-      threadId: "",
+      email: namedTenant?.emailMuted ? "" : (namedTenant?.email ?? ""),
+      pmEmail: loaded.job.pmEmail ?? "",
+      threadId: loaded.job.emailThreadId ?? "",
       visits,
       smsHref,
       readOnly: !bookingConfirmAllowed(phone).allowed,
@@ -222,8 +226,11 @@ async function oneJob(jobId: string, businessRaw: string) {
       completedAt: loaded.job.completedAt ?? "",
       completionEmailed: loaded.job.completionEmailed === true,
       firstBookingAt: loaded.job.firstBookingAt ?? "",
-      quoteFirst: details.time === "quote",
+      quoteFirst: details.time === "quote" || family.jobType === "quote",
       description: loaded.job.description,
+      vacant,
+      neighbour: family.neighbour === true || loaded.job.contacts.some((contact) => contact.role === "neighbour"),
+      hasTenantEmail: tenants.some((contact) => contact.email.includes("@") && !contact.emailMuted),
     },
   };
 }

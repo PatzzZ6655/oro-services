@@ -26,7 +26,7 @@ export function situationPlan(situation: Situation, emergency: boolean, hasEmail
   const contactParty = situation === "landlord" ? "landlord" : "tenant";
   const skipIntro = vacant || emergency || !hasEmail;
   const chase = vacant ? "none" : emergency ? "emergency" : "tenant";
-  const next = skipIntro ? (vacant ? "schedule" : "sms") : "intro";
+  const next = skipIntro ? "schedule" : "intro";
   return {
     situation,
     contactParty,

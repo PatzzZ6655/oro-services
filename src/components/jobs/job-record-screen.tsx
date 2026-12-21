@@ -26,6 +26,7 @@ import { NextStepCard } from "@/components/jobs/next-step-card";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
+import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
@@ -627,6 +628,22 @@ function ContactRow({
 }
 
 function tenantSmsHref(job: JobRecord, business: Business): string {
+  if (job.vacant) {
+    return scheduleSmsHref({
+      status: job.status,
+      vacant: true,
+      tenantName: "",
+      tenantEmail: "",
+      tenantPhone: "",
+      pmName: job.customer,
+      pmPhone: job.pmPhone,
+      brand: businessLabel(business),
+      address: job.address,
+      jobId: job.jobId,
+      business,
+      description: job.description,
+    });
+  }
   const people = job.contacts.filter((contact) => contact.role === "tenant" && contact.phone.trim() && !contact.phoneMuted);
   const first = people[0];
   if (!first) return "";

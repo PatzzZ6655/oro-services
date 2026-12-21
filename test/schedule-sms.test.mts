@@ -82,7 +82,10 @@ test("a vacant job texts the property manager and a real booking tap says it is 
   assert.match(panel, /aria-disabled=\{locked\}/);
   assert.equal(panel.includes(" disabled={locked}"), false);
   const screen = readFileSync(new URL("../src/components/jobs/schedule-screen.tsx", import.meta.url), "utf8");
-  assert.match(screen, /💬 短信/);
+  const steps = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
+  assert.equal(screen.includes("💬 短信"), false);
+  assert.match(steps, /Text tenants to book/);
+  assert.match(steps, /Text again/);
   const jobs = screen.slice(screen.indexOf(">Jobs<") - 180, screen.indexOf(">Jobs<"));
   assert.equal(/\bdisabled\b/.test(jobs), false);
 });

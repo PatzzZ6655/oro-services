@@ -4,6 +4,7 @@ import { useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import type { Business } from "@/lib/jobs-app/types";
 import { ActionHint } from "@/components/jobs/action-hint";
+import { flowHint, flowPillAction } from "@/components/jobs/flow-style";
 import { messageSentLabel } from "@/lib/sms-message-sent";
 
 export { messageSentLabel };
@@ -46,17 +47,17 @@ export function MessageSentButton({
   }
 
   return (
-    <span className="flex flex-col gap-1">
+    <span className="inline-flex flex-col gap-1">
       <button
         type="button"
         onClick={() => void mark()}
         disabled={busy || done}
-        className={`min-h-11 rounded-full border border-black px-4 text-sm font-semibold disabled:opacity-40 ${className}`}
+        className={`${flowPillAction} disabled:opacity-40 ${className}`}
       >
         {messageSentLabel(language)}
       </button>
       <ActionHint id="markSmsSent" />
-      {note ? <span className="text-sm">{note}</span> : null}
+      {note ? <span className={flowHint}>{note}</span> : null}
     </span>
   );
 }

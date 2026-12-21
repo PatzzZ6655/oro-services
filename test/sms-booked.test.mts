@@ -59,8 +59,10 @@ test("the booked tenant text confirms the slot and leaves the contact wording al
     true,
   );
   const screen = readFileSync(new URL("../src/components/jobs/new-screen.tsx", import.meta.url), "utf8");
+  const schedule = readFileSync(new URL("../src/components/jobs/schedule-screen.tsx", import.meta.url), "utf8");
   const picker = readFileSync(new URL("../src/components/jobs/sms-picker.tsx", import.meta.url), "utf8");
-  assert.match(screen, /booking=\{\{ brand: businessLabel\(business\), scheduled: introScheduled \}\}/);
+  assert.match(screen, /landOnSchedule/);
+  assert.match(schedule, /smsHref/);
   assert.match(picker, /Already booked/);
   assert.match(picker, /Contact/);
   assert.equal(picker.includes("sms:"), true);

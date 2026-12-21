@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
 import { BookingPanel, type PanelVisit } from "@/components/jobs/booking-panel";
+import { flowMeta, flowNotice, flowTitle } from "@/components/jobs/flow-style";
 import { stageLine } from "@/lib/job-status/stage";
 import { NextStepCard } from "@/components/jobs/next-step-card";
-import { Alert, BackLink, JobsButton, Screen } from "@/components/jobs/ui";
+import { BackLink, JobsButton, Screen } from "@/components/jobs/ui";
 import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
 import { jobNextView, jobStepLinks, schedulePageNextView } from "@/lib/jobs-app/next-step";
 import { awaitingTime, scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
@@ -44,6 +45,9 @@ type LoadedJob = ScheduleJob & {
   firstBookingAt?: string;
   quoteFirst?: boolean;
   description?: string;
+  vacant?: boolean;
+  neighbour?: boolean;
+  hasTenantEmail?: boolean;
 };
 
 export function ScheduleScreen({ jobId = "", business = "", token = "", initialJobs, calendarSync = false, calendarReal = false, scheduleMail = false, realBooking = false }: { jobId?: string; business?: string; token?: string; initialJobs?: ScheduleJob[]; calendarSync?: boolean; calendarReal?: boolean; scheduleMail?: boolean; realBooking?: boolean }) {
@@ -118,9 +122,17 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
   }
 
   if (picked) {
+    const vacant = picked.vacant === true;
     return (
       <Screen title="Schedule" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setDismissed(true); setPicked(null); void loadList(query); }}>Jobs</button>}>
+        <header className="flex flex-col gap-1">
+          <h2 className={flowTitle}>{picked.address || picked.title}</h2>
+          <p className={flowMeta}>{picked.tenant || (vacant ? "Vacant" : "No tenant")} · {stageLine(picked.status, { chaseStep: picked.chaseStep })}</p>
+        </header>
+        {introNotice ? <p role="status" className={flowNotice}>{introNotice}</p> : null}
+        {note ? <p className="text-base">{note}</p> : null}
         <NextStepCard
+          schedule
           jobId={picked.id}
           business={picked.business}
           onSent={() => void openJob(picked.id, picked.business)}
@@ -141,7 +153,10 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             completedAt: picked.completedAt,
             completionEmailed: picked.completionEmailed,
             bookingAllowed: !picked.readOnly,
-            hasTenantPhone: Boolean(picked.smsHref || picked.phone),
+            hasTenantPhone: vacant ? Boolean(picked.smsHref) : Boolean(picked.smsHref || picked.phone),
+            hasTenantEmail: picked.hasTenantEmail,
+            vacant,
+            neighbourInvolved: picked.neighbour === true,
             quoteFirst: picked.quoteFirst,
             introSkippedAt: picked.introSkippedAt,
             smsSkippedAt: picked.smsSkippedAt,
@@ -159,10 +174,6 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             notionPageId: picked.notionPageId,
           })))}
         />
-        <p className="text-lg font-semibold">{picked.address || picked.title}</p>
-        <p className="text-base">{picked.tenant || "No tenant"} · {stageLine(picked.status, { chaseStep: picked.chaseStep })}</p>
-        {picked.smsHref ? <a href={picked.smsHref} className="inline-flex min-h-11 items-center text-base font-semibold underline">💬 短信</a> : null}
-        {introNotice ? <Alert>{introNotice}</Alert> : null}
         <BookingPanel
           jobId={picked.id}
           business={picked.business}
@@ -180,6 +191,8 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
           calendarReal={calendarReal}
           scheduleMail={scheduleMail}
           realBooking={realBooking}
+          vacant={vacant}
+          neighbourInvolved={picked.neighbour === true}
           onConfirmed={() => void openJob(picked.id, picked.business)}
         />
       </Screen>
@@ -194,7 +207,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
         <JobsButton type="submit" disabled={pending}>{pending ? "Searching" : "Search"}</JobsButton>
       </form>
       {jobs.length === 0 && !note ? <JobsButton type="button" variant="outline" onClick={() => void loadList("")}>Show jobs</JobsButton> : null}
-      {introNotice ? <Alert>{introNotice}</Alert> : null}
+      {introNotice ? <p role="status" className={flowNotice}>{introNotice}</p> : null}
       {note ? <p className="text-base">{note}</p> : null}
       {(["waiting", "booked"] as const).map((group) => {
         const rows = jobs.filter((job) => (group === "waiting" ? awaitingTime(job) : !awaitingTime(job)));
@@ -205,7 +218,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             <ul className="flex flex-col gap-2">
               {rows.map((job) => (
                 <li key={`${job.business}:${job.id}`}>
-                  <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-rose-700 bg-rose-50 text-rose-950" : "border-black"}`}>
+                  <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-black bg-neutral-100 text-black" : "border-black"}`}>
                     <span className="block text-lg font-semibold">{job.emergency ? "Emergency · " : ""}{job.address || job.title}</span>
                     <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Owner direct"}` : ""} · {job.status}{awaitingTime(job) ? " · No time booked yet" : job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
                   </button>

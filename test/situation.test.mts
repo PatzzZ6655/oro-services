@@ -16,7 +16,7 @@ test("each new-job situation maps onto an existing status or leaves the status a
   assert.equal(tenant.next, "intro");
   assert.equal(tenant.skipIntro, false);
   const noEmail = situationPlan("tenant", false, false);
-  assert.equal(noEmail.next, "sms");
+  assert.equal(noEmail.next, "schedule");
   assert.equal(noEmail.skipIntro, true);
   const vacant = situationPlan("vacant", false, true);
   assert.equal(vacant.status, "Job Key Appointing");
@@ -33,7 +33,7 @@ test("each new-job situation maps onto an existing status or leaves the status a
   assert.equal(emergency.emergency, true);
   assert.equal(emergency.skipIntro, true);
   assert.equal(emergency.chase, "emergency");
-  assert.equal(emergency.next, "sms");
+  assert.equal(emergency.next, "schedule");
   assert.equal(situationPlan("vacant", true, false).chase, "none");
   const notion = situationNotionProperties(vacant);
   assert.equal((notion.Status as { select: { name: string } }).select.name, "Job Key Appointing");
