@@ -1,0 +1,20 @@
+/** Jobs home fetches must skip the browser HTTP cache so Refresh sees the database. */
+export const jobsHomeFetchCache = "no-store" as const;
+
+export function jobsHomeRefreshLabel(refreshing: boolean): string {
+  return refreshing ? "Refreshing…" : "Refresh";
+}
+
+/**
+ * Reload the To do list when the standalone iOS web view shows this page again.
+ * The first pageshow is the initial open, so only a persisted restore reloads.
+ */
+export function jobsHomeShouldReload(input: {
+  type: "visibilitychange" | "pageshow" | "focus";
+  visibilityState?: string;
+  persisted?: boolean;
+}): boolean {
+  if (input.type === "pageshow") return input.persisted === true;
+  if (input.visibilityState === "hidden") return false;
+  return input.type === "visibilitychange" || input.type === "focus";
+}

@@ -371,9 +371,19 @@ function contactingWithoutBooking(facts: JobStepFacts, now: number): boolean {
   return now - createdMs(facts.createdAt, now) >= stuckContactWaitMs;
 }
 
+/** Field work that still needs Depart or Leave. Date-only bookings do not count as a late visit. */
+function workStillOpen(facts: JobStepFacts): boolean {
+  const status = text(facts.status);
+  if (left(facts)) return false;
+  return /^in progress\b/i.test(status) || status === "Return Visit";
+}
+
+/** Invoicing, finished, and closed jobs stay off To do. Aftercare can still need a visit. */
 function todoClosed(status: string | undefined): boolean {
   const value = text(status);
+  if (!value) return false;
   if (closedStatus.test(value)) return true;
+  if (/^invoicing\b/i.test(value)) return true;
   return /invoic/i.test(value) && /complete|finish|paid/i.test(value);
 }
 
@@ -393,6 +403,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
   for (const job of jobs) {
     const recent = at - createdMs(job.createdAt, at) <= stuckContactWaitMs;
     if (/^cancelled$/i.test(text(job.status)) && !recent) continue;
+    if (todoClosed(job.status) && !/^cancelled$/i.test(text(job.status))) continue;
     if (job.openDeparture && !todoClosed(job.status)) {
       rows.push({
         jobId: job.jobId,
@@ -423,7 +434,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
     const stuckIntro = !introDone(job) && !job.vacant;
     const stuckSms = introDone(job) && !smsDone(job) && !booked(job) && job.hasTenantPhone !== false;
     const stuckChase = contactingWithoutBooking(job, at);
-    if (!recent && !stuckIntro && !stuckSms && !stuckChase) continue;
+    if (!recent && !stuckIntro && !stuckSms && !stuckChase && !workStillOpen(job)) continue;
     if (!recent && closedStatus.test(text(job.status))) continue;
     rows.push({
       jobId: job.jobId,

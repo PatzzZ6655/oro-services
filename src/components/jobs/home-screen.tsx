@@ -1,12 +1,13 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { Screen, fieldClass } from "@/components/jobs/ui";
 import { filterJobSearch } from "@/lib/jobs-app/job-search";
+import { jobsHomeRefreshLabel, jobsHomeShouldReload } from "@/lib/jobs-app/home-refresh";
 import { jobsToDo, jobStepLinks, type TodoJob } from "@/lib/jobs-app/next-step";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
 import { isSmsTestJob } from "@/lib/sms-job-statuses";
@@ -27,6 +28,10 @@ export function HomeScreen() {
   const [jobs, setJobs] = useState<TodoJob[] | null>(null);
   const [money, setMoney] = useState<ReturnType<typeof invoiceMoneySummary> | null>(null);
   const [moneyFailed, setMoneyFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const loadSeq = useRef(0);
+  const refreshSeq = useRef(0);
+  const loadedOnce = useRef(false);
   const visit = ready && !gone ? loadVisit() : null;
   const matches = filterJobSearch((jobs ?? []).map((job) => ({ ...job, title: job.title ?? "" })), query);
   const waiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
@@ -38,20 +43,65 @@ export function HomeScreen() {
     notionPageId: job.notionPageId,
   }));
 
-  useEffect(() => {
-    let cancel = false;
-    postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {})
-      .then((data) => { if (!cancel) setJobs(data.jobs.map(asTodo)); })
-      .catch(() => { if (!cancel) setJobs([]); });
-    postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all" })
-      .then((data) => {
-        if (cancel) return;
-        setMoney(invoiceMoneySummary(data.rows));
-        return postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all", fill: true }).then((filled) => { if (!cancel) setMoney(invoiceMoneySummary(filled.rows)); });
-      })
-      .catch(() => { if (!cancel) setMoneyFailed(true); });
-    return () => { cancel = true; };
+  const loadJobs = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    try {
+      const data = await postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {});
+      if (seq !== loadSeq.current) return;
+      setJobs(data.jobs.map(asTodo));
+    } catch {
+      if (seq !== loadSeq.current) return;
+      setJobs((current) => current ?? []);
+    } finally {
+      if (seq === loadSeq.current) loadedOnce.current = true;
+    }
   }, []);
+
+  const loadMoney = useCallback(async () => {
+    try {
+      const data = await postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all" });
+      setMoney(invoiceMoneySummary(data.rows));
+      setMoneyFailed(false);
+      const filled = await postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all", fill: true });
+      setMoney(invoiceMoneySummary(filled.rows));
+    } catch {
+      setMoneyFailed(true);
+    }
+  }, []);
+
+  const refreshHome = useCallback(async (withMoney: boolean) => {
+    const seq = ++refreshSeq.current;
+    setRefreshing(true);
+    try {
+      await Promise.all([loadJobs(), withMoney ? loadMoney() : Promise.resolve()]);
+    } finally {
+      if (seq === refreshSeq.current) setRefreshing(false);
+    }
+  }, [loadJobs, loadMoney]);
+
+  useEffect(() => {
+    void loadJobs();
+    void loadMoney();
+  }, [loadJobs, loadMoney]);
+
+  useEffect(() => {
+    const reload = (type: "visibilitychange" | "pageshow" | "focus", persisted = false) => {
+      if (!loadedOnce.current) return;
+      if (!jobsHomeShouldReload({ type, visibilityState: document.visibilityState, persisted })) return;
+      void refreshHome(false);
+    };
+    const onVisible = () => reload("visibilitychange");
+    const onFocus = () => reload("focus");
+    const onPageShow = (event: PageTransitionEvent) => reload("pageshow", event.persisted);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [refreshHome]);
 
   function clearDeparture() {
     clearVisit();
@@ -102,8 +152,20 @@ export function HomeScreen() {
         </section>
       ) : null}
       <section className="flex flex-col gap-2">
-        <h2 className="text-lg font-semibold">To do</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">To do</h2>
+          <button
+            type="button"
+            className="min-h-11 text-base font-semibold underline disabled:opacity-40"
+            aria-busy={refreshing}
+            disabled={refreshing}
+            onClick={() => void refreshHome(true)}
+          >
+            {jobsHomeRefreshLabel(refreshing)}
+          </button>
+        </div>
         {jobs === null ? <p className="text-base">Loading</p> : null}
+        {refreshing && jobs !== null ? <p className="text-sm" role="status">Refreshing</p> : null}
         {jobs && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
         <ul className="flex flex-col gap-2">
           {waiting.slice(0, 12).map((item) => {
@@ -140,9 +202,7 @@ export function HomeScreen() {
           onChange={(event) => setQuery(event.target.value)}
           onFocus={() => {
             if (jobs) return;
-            postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {})
-              .then((data) => setJobs(data.jobs.map(asTodo)))
-              .catch(() => setJobs([]));
+            void loadJobs();
           }}
           placeholder="Address, tenant, or title"
           className={fieldClass}
@@ -192,6 +252,8 @@ function asTodo(job: NoteJob): TodoJob {
   const test = isSmsTestJob(job.title) || isSmsTestJob(job.address) || isSmsTestJob(job.tenant);
   return {
     ...job,
+    introStatus: job.introEmailStatus,
+    introAt: job.introEmailAt,
     hasTenantPhone: true,
     bookingAllowed: test,
   };
