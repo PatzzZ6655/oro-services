@@ -5,8 +5,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { calendarDragArmMs } from "@/lib/jobs-app/calendar-drag";
-import { PhoneValue } from "@/components/jobs/phone-value";
-import { calendarHoldMs, calendarMenuActions, calendarMenuContactActions, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
+import { calendarHoldMs, calendarMenuActions, calendarMenuContactActions, calendarMenuHeaderContacts, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 
 const jobTouchClass = "select-none [-webkit-touch-callout:none] [-webkit-user-select:none]";
 
@@ -269,7 +268,7 @@ export function CalendarJobMenu({
   const openedAt = useRef(Date.now());
   const actions = calendarMenuActions(job);
   const contactActions = calendarMenuContactActions(job);
-  const namedContacts = job.contacts.filter((contact) => contact.name || contact.phone);
+  const headerContacts = calendarMenuHeaderContacts(job);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
@@ -307,14 +306,10 @@ export function CalendarJobMenu({
       >
         <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Job</p>
         <p className="mt-1 text-lg font-semibold">{job.address || job.title}</p>
-        {namedContacts.length > 0 ? (
+        {headerContacts.length > 0 ? (
           <div className="mt-2 flex flex-col gap-1">
-            {namedContacts.map((contact) => (
-              <p key={`${contact.name}-${contact.phone}`} className="text-sm text-slate-700">
-                {contact.name}
-                {contact.name && contact.phone ? " · " : null}
-                {contact.phone ? <PhoneValue value={contact.phone} /> : null}
-              </p>
+            {headerContacts.map((contact) => (
+              <p key={contact.name} className="text-sm text-slate-700">{contact.name}</p>
             ))}
           </div>
         ) : null}

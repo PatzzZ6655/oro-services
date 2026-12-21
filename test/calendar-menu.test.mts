@@ -9,6 +9,7 @@ import {
   calendarJobFromHref,
   calendarMenuActions,
   calendarMenuContactActions,
+  calendarMenuHeaderContacts,
   calendarMenuHref,
   calendarMenuJob,
   calendarMoved,
@@ -72,7 +73,7 @@ test("long-press menu shows Call and SMS for a real contact phone", () => {
     "SMS Ada Chen · 0412 345 678",
   ]);
   assert.equal(actions[0]?.href, "tel:+61412345678");
-  assert.equal(actions[1]?.href, "/sms?status=Scheduled&to=0412345678");
+  assert.equal(actions[1]?.href, "/sms?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   const direct = calendarMenuJob({
     jobId: "job-2",
     business: "emporo",
@@ -90,6 +91,59 @@ test("long-press menu shows Call and SMS for a real contact phone", () => {
   });
   assert.deepEqual(hidden?.contacts, []);
   assert.deepEqual(calendarMenuContactActions(hidden!), []);
+});
+
+test("a job with a tenant phone keeps one Call row and one SMS chooser link", () => {
+  const withPhone = calendarMenuJob({
+    jobHref: "/jobs/job/42691037-f9ca-8108-8198-eee20eec5c6a?business=emoro",
+    address: "Unit 304/434-436 Burke Rd, Camberwell",
+    title: "Camberwell",
+    contacts: [{ name: "Nicolene Labuschagne", phone: "0490 459 270" }],
+    smsHref: "/sms?status=Scheduled&to=0490459270",
+  });
+  assert.ok(withPhone);
+  const contactActions = calendarMenuContactActions(withPhone!);
+  const jobActions = calendarMenuActions(withPhone!);
+  const rows = [...contactActions, ...jobActions];
+  const callActions = rows.filter((item) => item.href.startsWith("tel:"));
+  const smsActions = rows.filter((item) => item.label === "SMS" || item.label.startsWith("SMS ") || item.href.startsWith("/sms?"));
+  assert.equal(callActions.length, 1);
+  assert.equal(callActions[0]?.label, "Call Nicolene Labuschagne · 0490 459 270");
+  assert.equal(smsActions.length, 1);
+  assert.equal(smsActions[0]?.label, "SMS Nicolene Labuschagne · 0490 459 270");
+  assert.equal(smsActions[0]?.href, "/sms?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
+  assert.equal(jobActions.some((item) => item.id === "sms"), false);
+  assert.deepEqual(calendarMenuHeaderContacts(withPhone!), []);
+  const menu = readFileSync(new URL("../src/components/jobs/calendar-job-menu.tsx", import.meta.url), "utf8");
+  assert.match(menu, /calendarMenuHeaderContacts\(job\)/);
+  assert.match(menu, /headerContacts\.map/);
+  assert.equal(menu.includes("PhoneValue"), false);
+  assert.equal(menu.includes("contact.phone ? <"), false);
+});
+
+test("a job with no callable phone keeps one SMS chooser row", () => {
+  const vacant = calendarMenuJob({
+    jobHref: "/jobs/job/42691037-f9ca-8108-8198-eee20eec5c6a?business=emoro",
+    address: "1 Vacant Street",
+    contacts: [{ name: "Keys at office", phone: "" }],
+  });
+  assert.ok(vacant);
+  assert.deepEqual(calendarMenuContactActions(vacant!), []);
+  const jobActions = calendarMenuActions(vacant!);
+  const smsActions = jobActions.filter((item) => item.id === "sms" || item.href.startsWith("/sms?"));
+  assert.equal(smsActions.length, 1);
+  assert.equal(smsActions[0]?.href, "/sms?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
+  assert.deepEqual(calendarMenuHeaderContacts(vacant!).map((contact) => contact.name), ["Keys at office"]);
+});
+
+test("calendar Detail sheet keeps one Call link per phone and one Text link", () => {
+  const calendar = readFileSync(new URL("../src/components/jobs/calendar-screen.tsx", import.meta.url), "utf8");
+  const detail = calendar.slice(calendar.indexOf("function Detail("), calendar.indexOf("function SlotForm("));
+  assert.match(detail, /calendarCallHref\(contact\.phone\)/);
+  assert.equal((detail.match(/href=\{card\.smsHref\}/g) ?? []).length, 1);
+  assert.equal((detail.match(/>Text</g) ?? []).length, 1);
+  assert.equal(detail.includes("Call "), false);
+  assert.equal((detail.match(/>SMS</g) ?? []).length, 0);
 });
 
 test("photos tag query selects Before or After and Drive names keep that side", () => {
@@ -119,7 +173,8 @@ test("calendar and photos screens keep tap-to-open and wire the job menu", () =>
   assert.match(calendar, /smsHref: card.smsHref/);
   assert.match(menu, /Navigate \(Maps\)|calendarMenuActions/);
   assert.match(menu, /calendarMenuContactActions/);
-  assert.match(menu, /PhoneValue/);
+  assert.match(menu, /calendarMenuHeaderContacts/);
+  assert.equal(menu.includes("PhoneValue"), false);
   assert.match(menu, /tel:/);
   assert.match(menu, /calendarHoldMs/);
   assert.match(menu, /onContextMenu/);
