@@ -37,7 +37,7 @@ async function Chooser({ searchParams }: { searchParams: Promise<Record<string, 
     if (!resolved.job) note = resolved.message || "That job was not found.";
     else {
       found = true;
-      fields = mergeSmsChooser(fields, { ...smsPickToChooser(resolved.job), jobId: resolved.job.id }, await loadIntroDetails(resolved.job.id));
+      fields = mergeSmsChooser(fields, { ...smsPickToChooser(resolved.job), jobId: resolved.job.id, business: resolved.job.business }, await loadIntroDetails(resolved.job.id));
     }
   }
   return (

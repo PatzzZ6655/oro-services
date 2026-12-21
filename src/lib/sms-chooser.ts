@@ -64,13 +64,17 @@ export function smsChooserFromParams(params: URLSearchParams): SmsChooserFields 
   const vacant = params.get("vacant");
   const tenants = peopleFromParams(params);
   const description = tenantWorkDescription((params.get("desc") ?? "").replace(/\u0000/g, "")).slice(0, 4000);
+  const brand = one(params, "brand", 40);
+  const businessRaw = one(params, "business", 20);
+  const business = businessRaw === "emporo" || businessRaw === "emoro" ? businessRaw : brand.toLowerCase().includes("emporo") ? "emporo" as const : brand.toLowerCase().includes("emoro") ? "emoro" as const : undefined;
   return {
     jobId: one(params, "job", 80),
+    business,
     status: one(params, "status", 80),
     vacant: vacant === "1" || vacant === "true",
     name: tenants[0]?.name || one(params, "name", 80),
     pmName,
-    brand: one(params, "brand", 40),
+    brand,
     agency: one(params, "agency", 80) || pmName,
     address: one(params, "addr", 200) || one(params, "address", 200),
     tenantPhone: tenants[0]?.phone || one(params, "to", 22),
@@ -93,6 +97,7 @@ export function mergeSmsChooser(fromLink: SmsChooserFields, fromJob: SmsChooserF
   return {
     ...fromJob,
     jobId: fromJob.jobId || fromLink.jobId,
+    business: fromJob.business || fromLink.business,
     status: fromJob.status || fromLink.status,
     vacant: fromJob.vacant,
     name: primary?.name || fromJob.name || fromLink.name,

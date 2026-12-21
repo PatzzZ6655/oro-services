@@ -2,7 +2,6 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { photosHref, type PhotoTag } from "@/lib/jobs-app/photo-tag";
 import { normalizePhone, phoneTelHref } from "@/lib/jobs-app/phones";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
-import { smsComposeHref } from "@/lib/sms-link";
 
 export const calendarHoldMs = 480;
 export const calendarMovePx = 10;
@@ -21,12 +20,12 @@ export type CalendarMenuJob = {
   smsHref: string;
 };
 
-export type CalendarMenuActionId = "maps" | "copy" | "depart" | "leave" | "before" | "after";
+export type CalendarMenuActionId = "maps" | "copy" | "sms" | "depart" | "leave" | "before" | "after";
 
 export type CalendarMenuAction = {
   id: CalendarMenuActionId;
   label: string;
-  hint: "calendarNavigate" | "calendarCopy" | "openDepart" | "openLeave" | "calendarPhotoBefore" | "calendarPhotoAfter";
+  hint: "calendarNavigate" | "calendarCopy" | "openSms" | "openDepart" | "openLeave" | "calendarPhotoBefore" | "calendarPhotoAfter";
   href: string;
 };
 
@@ -108,6 +107,7 @@ function jobQuery(job: CalendarMenuJob): string {
 
 export function calendarMenuHref(action: Exclude<CalendarMenuActionId, "copy">, job: CalendarMenuJob): string {
   if (action === "maps") return job.address ? mapsHref(job.address) : "";
+  if (action === "sms") return `/sms?${jobQuery(job)}`;
   if (action === "depart") return `/jobs/depart?${jobQuery(job)}`;
   if (action === "leave") return `/jobs/leave?${jobQuery(job)}`;
   const tag: PhotoTag = action === "after" ? "after" : "before";
@@ -118,6 +118,7 @@ export function calendarMenuActions(job: CalendarMenuJob): CalendarMenuAction[] 
   return [
     { id: "maps", label: "Navigate (Maps)", hint: "calendarNavigate", href: calendarMenuHref("maps", job) },
     { id: "copy", label: "Copy address", hint: "calendarCopy", href: "" },
+    { id: "sms", label: "SMS", hint: "openSms", href: calendarMenuHref("sms", job) },
     { id: "depart", label: "Depart", hint: "openDepart", href: calendarMenuHref("depart", job) },
     { id: "leave", label: "Leave", hint: "openLeave", href: calendarMenuHref("leave", job) },
     { id: "before", label: "Take photo Before", hint: "calendarPhotoBefore", href: calendarMenuHref("before", job) },
@@ -143,25 +144,16 @@ export function calendarMenuContactActions(job: CalendarMenuJob): CalendarMenuCo
     });
   }
   if (callable.length === 0) return actions;
-  if (job.smsHref) {
+  const chooser = job.smsHref || `/sms?${jobQuery(job)}`;
+  if (job.smsHref || (job.jobId && job.business)) {
     const only = callable.length === 1 ? callable[0] : null;
     actions.push({
       id: "sms",
       label: only ? `SMS ${contactLabel(only)}` : "SMS",
       hint: "calendarSms",
-      href: job.smsHref,
+      href: chooser,
     });
     return actions;
-  }
-  for (const contact of callable) {
-    const href = smsComposeHref(contact.phone, "");
-    if (!href || href === "sms:") continue;
-    actions.push({
-      id: `sms:${normalizePhone(contact.phone) ?? contact.phone}`,
-      label: `SMS ${contactLabel(contact)}`,
-      hint: "calendarSms",
-      href,
-    });
   }
   return actions;
 }

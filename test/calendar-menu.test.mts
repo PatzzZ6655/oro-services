@@ -22,7 +22,7 @@ const job = calendarMenuJob({
   title: "TEST tap leak",
 });
 
-test("calendar job menu reads the job link and builds the six actions", () => {
+test("calendar job menu reads the job link and builds the job actions", () => {
   assert.ok(job);
   assert.equal(job?.jobId, "42691037f9ca81088198eee20eec5c6a");
   assert.equal(job?.business, "emoro");
@@ -35,12 +35,14 @@ test("calendar job menu reads the job link and builds the six actions", () => {
   assert.deepEqual(actions.map((item) => item.label), [
     "Navigate (Maps)",
     "Copy address",
+    "SMS",
     "Depart",
     "Leave",
     "Take photo Before",
     "Take photo After",
   ]);
   assert.equal(calendarMenuHref("maps", job!), mapsHref(job!.address));
+  assert.equal(calendarMenuHref("sms", job!), "/sms?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   assert.equal(calendarMenuHref("depart", job!), "/jobs/depart?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   assert.equal(calendarMenuHref("leave", job!), "/jobs/leave?job=42691037f9ca81088198eee20eec5c6a&business=emoro");
   assert.equal(calendarMenuHref("before", job!), "/jobs/photos?job=42691037f9ca81088198eee20eec5c6a&tag=before");
@@ -79,7 +81,7 @@ test("long-press menu shows Call and SMS for a real contact phone", () => {
   });
   const smsLinks = calendarMenuContactActions(direct!);
   assert.equal(smsLinks[0]?.href, "tel:+61412345678");
-  assert.match(smsLinks.find((item) => item.id.startsWith("sms:"))?.href ?? "", /^sms:\+614/);
+  assert.equal(smsLinks.find((item) => item.id === "sms")?.href, "/sms?job=job2&business=emporo");
   const hidden = calendarMenuJob({
     jobId: "job-3",
     business: "emoro",

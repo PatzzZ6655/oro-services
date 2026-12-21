@@ -337,7 +337,7 @@ export function nextStepView(input: ChaseContact):
 export function insertChase(input: {
   id?: string;
   jobId: string;
-  step: 1 | 2;
+  step: ChaseStep;
   status: string;
   phone: string;
   tenantName: string;
