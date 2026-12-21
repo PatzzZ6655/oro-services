@@ -8,7 +8,7 @@ import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { Screen, fieldClass } from "@/components/jobs/ui";
 import { filterJobSearch } from "@/lib/jobs-app/job-search";
 import { jobsHomeRefreshLabel, jobsHomeShouldReload } from "@/lib/jobs-app/home-refresh";
-import { jobsToDo, jobStepLinks, type TodoJob } from "@/lib/jobs-app/next-step";
+import { jobContactLine, jobsToDo, jobStepLinks, type TodoJob } from "@/lib/jobs-app/next-step";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
 import { isSmsTestJob } from "@/lib/sms-job-statuses";
 import { clearStoredLeaveDraft } from "@/lib/jobs-app/leave-draft";
@@ -37,7 +37,7 @@ export function HomeScreen() {
   const waiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
     jobId: job.jobId,
     business: job.business,
-    smsHref: job.hasTenantPhone === false ? "" : "group",
+    smsHref: job.vacant || job.hasTenantPhone !== false ? "group" : "",
     bookingAllowed: job.bookingAllowed,
     native: job.native === true,
     notionPageId: job.notionPageId,
@@ -171,12 +171,18 @@ export function HomeScreen() {
           {waiting.slice(0, 12).map((item) => {
             const job = (jobs ?? []).find((row) => row.jobId === item.jobId && row.business === item.business);
             const phone = job?.tenantPhone && !hiddenPhone(job.tenantPhone) ? normalizePhone(job.tenantPhone) : null;
-            const tenant = hiddenName(item.tenant ?? "") ? "" : item.tenant;
+            const tenant = hiddenName(job?.tenant ?? item.tenant ?? "") ? "" : (job?.tenant || item.tenant);
+            const contact = jobContactLine({
+              tenant,
+              customer: job?.customer,
+              contactParty: job?.contactParty,
+              vacant: job?.vacant,
+            });
             return (
             <li key={`${item.business}-${item.jobId}`} className="rounded-2xl border border-black px-4 py-3">
               <a href={item.href} target="_blank" rel="noopener noreferrer" className="block">
                 <span className="block text-base font-semibold">{item.address}</span>
-                <span className="block text-sm">{tenant || "No tenant"}</span>
+                <span className="block text-sm">{contact}</span>
                 <span className="mt-1 block text-sm">{item.stage}</span>
                 <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
               </a>
@@ -254,7 +260,13 @@ function asTodo(job: NoteJob): TodoJob {
     ...job,
     introStatus: job.introEmailStatus,
     introAt: job.introEmailAt,
-    hasTenantPhone: true,
+    hasTenantPhone: job.vacant === true || Boolean(job.tenantPhone?.trim()),
+    hasTenantEmail: Boolean(job.tenantEmail?.includes("@")),
+    vacant: job.vacant === true,
+    contactParty: job.contactParty,
+    customer: job.customer,
+    tenant: job.tenant,
+    tenantCount: job.tenantCount,
     bookingAllowed: test,
   };
 }

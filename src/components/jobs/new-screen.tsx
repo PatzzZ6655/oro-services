@@ -1292,7 +1292,7 @@ function DetailFields({
         <input value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} maxLength={300} className={fieldClass} />
       </label>
       <label className="flex flex-col gap-2 text-base">
-        PM agency
+        Customer / agency
         <input value={pmAgency} onChange={(event) => setPmAgency(event.target.value)} onBlur={onAgencyBlur} maxLength={80} className={fieldClass} />
       </label>
       {clientStatus === "one" && clientPick && clientPick !== addNewCustomerChoice ? (
@@ -1330,15 +1330,15 @@ function DetailFields({
       {clientPick === addNewCustomerChoice ? (
         <>
           <label className="flex flex-col gap-2 text-base">
-            PM name
+            Customer name
             <input value={pmName} onChange={(event) => setPmName?.(event.target.value)} maxLength={80} className={fieldClass} />
           </label>
           <label className="flex flex-col gap-2 text-base">
-            PM email
+            Customer email
             <input value={pmEmail} onChange={(event) => setPmEmail?.(event.target.value)} inputMode="email" autoComplete="email" maxLength={120} className={fieldClass} />
           </label>
           <label className="flex flex-col gap-2 text-base">
-            PM phone
+            Customer phone
             <input value={pmPhone} onChange={(event) => setPmPhone?.(event.target.value)} inputMode="tel" autoComplete="tel" maxLength={40} className={fieldClass} />
           </label>
         </>

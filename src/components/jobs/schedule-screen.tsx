@@ -8,7 +8,7 @@ import { stageLine } from "@/lib/job-status/stage";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { BackLink, JobsButton, Screen } from "@/components/jobs/ui";
 import { introLandingNoticeKey } from "@/lib/jobs-app/intro-email";
-import { jobNextView, jobStepLinks, schedulePageNextView } from "@/lib/jobs-app/next-step";
+import { jobContactLine, jobNextView, jobStepLinks, schedulePageNextView } from "@/lib/jobs-app/next-step";
 import { awaitingTime, scheduleLine, type ScheduleJob } from "@/lib/job-status/booking-plan";
 
 function readableWhen(scheduled: string): string {
@@ -48,6 +48,7 @@ type LoadedJob = ScheduleJob & {
   vacant?: boolean;
   neighbour?: boolean;
   hasTenantEmail?: boolean;
+  tenantCount?: number;
 };
 
 export function ScheduleScreen({ jobId = "", business = "", token = "", initialJobs, calendarSync = false, calendarReal = false, scheduleMail = false, realBooking = false }: { jobId?: string; business?: string; token?: string; initialJobs?: ScheduleJob[]; calendarSync?: boolean; calendarReal?: boolean; scheduleMail?: boolean; realBooking?: boolean }) {
@@ -127,7 +128,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
       <Screen title="Schedule" back={<button type="button" className="min-h-11 text-base font-semibold underline" onClick={() => { setDismissed(true); setPicked(null); void loadList(query); }}>Jobs</button>}>
         <header className="flex flex-col gap-1">
           <h2 className={flowTitle}>{picked.address || picked.title}</h2>
-          <p className={flowMeta}>{picked.tenant || (vacant ? "Vacant" : "No tenant")} · {stageLine(picked.status, { chaseStep: picked.chaseStep })}</p>
+          <p className={flowMeta}>{jobContactLine({ tenant: picked.tenant, customer: picked.customer, contactParty: picked.contactParty, vacant })} · {stageLine(picked.status, { chaseStep: picked.chaseStep })}</p>
         </header>
         {introNotice ? <p role="status" className={flowNotice}>{introNotice}</p> : null}
         {note ? <p className="text-base">{note}</p> : null}
@@ -156,6 +157,10 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             hasTenantPhone: vacant ? Boolean(picked.smsHref) : Boolean(picked.smsHref || picked.phone),
             hasTenantEmail: picked.hasTenantEmail,
             vacant,
+            contactParty: picked.contactParty,
+            customer: picked.customer,
+            tenant: picked.tenant,
+            tenantCount: picked.tenantCount,
             neighbourInvolved: picked.neighbour === true,
             quoteFirst: picked.quoteFirst,
             introSkippedAt: picked.introSkippedAt,
@@ -220,7 +225,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
                 <li key={`${job.business}:${job.id}`}>
                   <button type="button" onClick={() => void openJob(job.id, job.business)} className={`w-full rounded-2xl border px-4 py-3 text-left ${job.emergency ? "border-black bg-neutral-100 text-black" : "border-black"}`}>
                     <span className="block text-lg font-semibold">{job.emergency ? "Emergency · " : ""}{job.address || job.title}</span>
-                    <span className="mt-1 block text-base">{job.tenant || "No tenant"}{job.contactParty && job.contactParty !== "tenant" ? ` · ${job.contactParty === "pm" ? "PM" : "Owner direct"}` : ""} · {job.status}{awaitingTime(job) ? " · No time booked yet" : job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
+                    <span className="mt-1 block text-base">{jobContactLine({ tenant: job.tenant, customer: job.customer, contactParty: job.contactParty, vacant: job.vacant })} · {job.status}{awaitingTime(job) ? " · No time booked yet" : job.scheduled ? ` · ${readableWhen(job.scheduled)}` : ""}</span>
                   </button>
                 </li>
               ))}

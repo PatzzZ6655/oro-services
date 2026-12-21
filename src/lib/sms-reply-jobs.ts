@@ -118,20 +118,22 @@ function richText(value: unknown): string {
     .join("");
 }
 
-function rollupAddress(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
+function rollupNames(value: unknown): string[] {
+  if (!value || typeof value !== "object") return [];
   const rollup = (value as { rollup?: unknown }).rollup;
-  if (!rollup || typeof rollup !== "object") return "";
+  if (!rollup || typeof rollup !== "object") return [];
   const array = (rollup as { array?: unknown }).array;
-  if (!Array.isArray(array)) return "";
-  const text = array
+  if (!Array.isArray(array)) return [];
+  return array
     .map((item) => {
       if (!item || typeof item !== "object") return "";
       return richText((item as { title?: unknown }).title);
     })
-    .filter(Boolean)
-    .join(", ");
-  return oneLine(text, 200);
+    .filter(Boolean);
+}
+
+function rollupAddress(value: unknown): string {
+  return oneLine(rollupNames(value).join(", "), 200);
 }
 
 function dateText(value: unknown): string {
@@ -422,6 +424,7 @@ export function jobsFromNotion(payload: unknown, business: Business): SmsOpenJob
       tenant: rollupAddress(row["Tenant Name (rollup)"]) || rollupText(row["Contacts Name (Rollup)"]) || rollupText(row["Tenant Name (rollup)"]),
       tenantPhone: rollupText(row["Contact Phone"]),
       tenantEmail: rollupText(row["Contacts Email (Rollup)"]),
+      tenantCount: rollupNames(row["Tenant Name (rollup)"]).length || rollupNames(row["Contacts Name (Rollup)"]).length || undefined,
       pmEmail: rollupEmail(row["PM Email (rollup)"]) || rollupEmail(row["Customer Email"]),
       vacant: checked(row["Vacant Collect Keys"]),
       keyPickupOn: dateStart(row["Key Pickup Date"]).slice(0, 10),

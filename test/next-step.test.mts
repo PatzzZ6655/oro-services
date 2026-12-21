@@ -7,8 +7,10 @@ import { findMissedSteps } from "@/lib/platform/aftercare/monitor";
 import { leaveJobStatus } from "@/lib/platform/leave/plan";
 import { departNextStatus, statusAfterSkippedDepart } from "@/lib/platform/depart/plan";
 import {
+  bookingSmsButton,
   deskStepItems,
   deskStepLines,
+  jobContactLine,
   jobNextView,
   jobNotionHref,
   jobStepLinks,
@@ -45,7 +47,7 @@ test("a new job with no intro asks to send the intro", () => {
   assert.equal(card.items.some((item) => item.id === "depart"), false);
 });
 
-test("after the intro the next step is the group booking text", () => {
+test("after the intro the next step is the booking text for that contact", () => {
   const card = view({
     status: "New Work Order",
     introStatus: "sent",
@@ -53,12 +55,24 @@ test("after the intro the next step is the group booking text", () => {
     hasTenantPhone: true,
     bookingAllowed: true,
     smsOpened: false,
+    tenant: "Siavash",
+    tenantCount: 1,
   });
-  assert.equal(card.action?.label, "Text tenants to book (group SMS)");
+  assert.equal(card.action?.label, "Text tenant to book");
   assert.equal(card.action?.href, "/sms/choose?who=Siavash");
   assert.equal(card.items.find((item) => item.id === "intro")?.state, "done");
   assert.equal(card.items.find((item) => item.id === "intro")?.when, "2026-12-10T01:00:00.000Z");
   assert.equal(card.items.find((item) => item.id === "sms")?.state, "next");
+  assert.equal(card.items.find((item) => item.id === "sms")?.button, "Text tenant to book");
+  const group = view({
+    status: "New Work Order",
+    introStatus: "sent",
+    hasTenantPhone: true,
+    bookingAllowed: true,
+    tenant: "Siavash, Marzia",
+    tenantCount: 2,
+  });
+  assert.equal(group.action?.label, "Text tenants to book (group SMS)");
 });
 
 test("an in progress job asks to depart until a visit has Departed At, and a real job books in Notion", () => {
@@ -109,7 +123,7 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
   const jobs: TodoJob[] = [
     { jobId: "old-new", business: "emoro", address: "1 Old St", tenant: "Sam", status: "New Work Order", createdAt: "2026-12-01T00:00:00.000Z", hasTenantPhone: true },
     { jobId: "fresh", business: "emoro", address: "Unit 2/17 Calvin Cr, Doncaster East", tenant: "Siavash Jafari", status: "New Work Order", createdAt: "2026-12-10T01:30:00.000Z", hasTenantPhone: true },
-    { jobId: "after-intro", business: "emoro", address: "9 Hill Ct", tenant: "Marzia", status: "New Work Order", createdAt: "2026-12-02T00:00:00.000Z", introStatus: "sent", smsOpened: false, hasTenantPhone: true },
+    { jobId: "after-intro", business: "emoro", address: "9 Hill Ct", tenant: "Marzia", tenantCount: 1, status: "New Work Order", createdAt: "2026-12-02T00:00:00.000Z", introStatus: "sent", smsOpened: false, hasTenantPhone: true },
     { jobId: "chase", business: "emoro", address: "4 Chase St", tenant: "Alex", status: "Contacting Tenant 0", createdAt: "2026-12-08T00:00:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "quiet", business: "emoro", address: "8 Quiet St", tenant: "Jo", status: "Contacting Tenant 0", createdAt: "2026-12-10T00:30:00.000Z", introStatus: "sent", smsOpened: true, hasTenantPhone: true },
     { jobId: "done", business: "emoro", address: "2 Done St", tenant: "Pat", status: "Complete", createdAt: "2026-12-01T00:00:00.000Z", completionEmailed: true, invoiceState: "paid", invoiceReady: true },
@@ -126,7 +140,7 @@ test("to do keeps a new job, a job after the intro, and a chase with no booking"
   assert.equal(rows.find((row) => row.jobId === "late")?.href, "/jobs/job/late?business=emoro");
   assert.equal(rows.some((row) => row.jobId === "closed-left"), false);
   assert.equal(rows.find((row) => row.jobId === "fresh")?.label, "Send intro email");
-  assert.equal(rows.find((row) => row.jobId === "after-intro")?.label, "Text tenants to book (group SMS)");
+  assert.equal(rows.find((row) => row.jobId === "after-intro")?.label, "Text tenant to book");
   assert.equal(rows.find((row) => row.jobId === "working")?.label, "Depart");
   assert.equal(rows.find((row) => row.jobId === "fresh")?.href, "/jobs/job/fresh?business=emoro");
   assert.equal(rows.some((row) => row.jobId === "done"), false);
@@ -272,6 +286,50 @@ test("depart ticks today's visit, or the latest visit when none is today", () =>
   assert.match(form, /clearStoredNewJobDraft\(\)/);
   assert.match(form, /setBusiness\("emoro"\)/);
   assert.match(form, /setScreenshotsCleared\(false\)/);
+});
+
+test("direct and owner jobs show the customer, and the booking text matches the contact count", () => {
+  assert.equal(jobContactLine({ tenant: "", customer: "Alex Owner", contactParty: "landlord" }), "Owner direct · Alex Owner");
+  assert.equal(jobContactLine({ tenant: "", customer: "Sam Direct" }), "Sam Direct");
+  assert.equal(jobContactLine({ tenant: "Shona Buttrey" }), "Shona Buttrey");
+  assert.equal(jobContactLine({ tenant: "", vacant: true }), "Vacant");
+  assert.equal(jobContactLine({ tenant: "", customer: "" }), "No tenant");
+  assert.equal(bookingSmsButton({ contactParty: "landlord", tenantCount: 1 }), "Text owner to book");
+  assert.equal(bookingSmsButton({ customer: "Sam Direct", tenantCount: 0 }), "Text customer to book");
+  assert.equal(bookingSmsButton({ tenant: "Marzia", tenantCount: 1 }), "Text tenant to book");
+  assert.equal(bookingSmsButton({ tenant: "Siavash, Marzia", tenantCount: 2 }), "Text tenants to book (group SMS)");
+  assert.equal(bookingSmsButton({ vacant: true }), "Text PM for keys");
+
+  const now = new Date("2026-12-10T02:00:00.000Z");
+  const jobs: TodoJob[] = [
+    { jobId: "springfield", business: "emoro", address: "2/451 Springfield road mitcham", tenant: "", customer: "Alex Owner", contactParty: "landlord", status: "Quoting (Scheduled)", createdAt: "2026-12-10T01:00:00.000Z", introStatus: "skipped", hasTenantPhone: true, hasTenantEmail: false, scheduled: "2026-12-12T01:00:00.000Z" },
+    { jobId: "backup", business: "emoro", address: "120 Backup Test St, Testville", tenant: "", customer: "Sam Direct", status: "New Work Order", createdAt: "2026-12-10T01:30:00.000Z", introStatus: "skipped", hasTenantPhone: true, hasTenantEmail: false, tenantCount: 0 },
+    { jobId: "burke", business: "emoro", address: "Unit 304/434-436 Burke Rd, Camberwell", tenant: "", customer: "Casey Owner", contactParty: "landlord", status: "Contacting Tenant 0", createdAt: "2026-12-10T01:20:00.000Z", introStatus: "skipped", hasTenantPhone: true, hasTenantEmail: false, tenantCount: 1 },
+    { jobId: "pair", business: "emoro", address: "9 Pair St", tenant: "Siavash, Marzia", tenantCount: 2, status: "New Work Order", createdAt: "2026-12-10T01:10:00.000Z", introStatus: "sent", smsOpened: false, hasTenantPhone: true },
+    { jobId: "keys", business: "emoro", address: "2 Key St", tenant: "", vacant: true, status: "Job Key Appointing", createdAt: "2026-12-10T01:05:00.000Z", hasTenantPhone: true },
+  ];
+  const rows = jobsToDo(jobs, (job) => jobStepLinks({ jobId: job.jobId, business: job.business, smsHref: "group", bookingAllowed: true }), now);
+  assert.equal(rows.find((row) => row.jobId === "springfield")?.tenant, "Owner direct · Alex Owner");
+  assert.equal(rows.find((row) => row.jobId === "springfield")?.stage, "Quote · Scheduled");
+  assert.notEqual(rows.find((row) => row.jobId === "springfield")?.label, "Text tenants to book (group SMS)");
+  assert.notEqual(rows.find((row) => row.jobId === "springfield")?.label, "Text owner to book");
+  assert.notEqual(rows.find((row) => row.jobId === "springfield")?.label, "Text customer to book");
+  assert.equal(rows.find((row) => row.jobId === "backup")?.tenant, "Sam Direct");
+  assert.equal(rows.find((row) => row.jobId === "backup")?.label, "Text customer to book");
+  assert.equal(rows.find((row) => row.jobId === "burke")?.tenant, "Owner direct · Casey Owner");
+  assert.equal(rows.find((row) => row.jobId === "burke")?.label, "Text owner to book");
+  assert.equal(rows.find((row) => row.jobId === "pair")?.label, "Text tenants to book (group SMS)");
+  assert.equal(rows.find((row) => row.jobId === "keys")?.tenant, "Vacant");
+  assert.equal(rows.find((row) => row.jobId === "keys")?.label, "Text PM for keys");
+
+  const home = readFileSync(new URL("../src/components/jobs/home-screen.tsx", import.meta.url), "utf8");
+  const schedule = readFileSync(new URL("../src/components/jobs/schedule-screen.tsx", import.meta.url), "utf8");
+  const card = readFileSync(new URL("../src/components/jobs/next-step-card.tsx", import.meta.url), "utf8");
+  assert.match(home, /jobContactLine/);
+  assert.equal(home.includes('tenant || "No tenant"'), false);
+  assert.match(schedule, /jobContactLine/);
+  assert.match(card, /item\.button \|\| item\.label/);
+  assert.equal(card.includes("Text tenants to book"), false);
 });
 
 test("an own-database job opens the mapped Notion page, or the platform page before backup", () => {
