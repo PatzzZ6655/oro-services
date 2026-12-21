@@ -34,21 +34,33 @@ export function neonOwnsJob(createdAt: string | Date | null | undefined, env: ob
   return neonPrimaryOn(env) && ownDatabaseForCreatedAt(createdAt);
 }
 
+function deskJobKeys(job: SmsOpenJob): string[] {
+  const keys = [sameId(job.jobId)];
+  const mapped = sameId(job.notionPageId ?? "");
+  if (mapped && mapped !== keys[0]) keys.push(mapped);
+  return keys.filter(Boolean);
+}
+
 export function chooseDeskJobs(notionJobs: readonly SmsOpenJob[], neonJobs: readonly SmsOpenJob[], env: object = process.env): SmsOpenJob[] {
   if (!neonPrimaryOn(env)) return [...notionJobs];
-  const neonById = new Map(neonJobs.map((job) => [sameId(job.jobId), job]));
+  const neonById = new Map<string, SmsOpenJob>();
+  for (const job of neonJobs) {
+    for (const key of deskJobKeys(job)) neonById.set(key, job);
+  }
   const seen = new Set<string>();
   const chosen: SmsOpenJob[] = [];
   for (const job of notionJobs) {
     const key = sameId(job.jobId);
     seen.add(key);
     const copied = neonById.get(key);
+    if (copied) {
+      for (const copiedKey of deskJobKeys(copied)) seen.add(copiedKey);
+    }
     const createdAt = job.createdAt || copied?.createdAt || "";
     chosen.push(copied && (copied.native === true || neonOwnsJob(createdAt, env)) ? copied : job);
   }
   for (const job of neonJobs) {
-    const key = sameId(job.jobId);
-    if (seen.has(key)) continue;
+    if (deskJobKeys(job).some((key) => seen.has(key))) continue;
     if (job.native === true || neonOwnsJob(job.createdAt, env)) chosen.push(job);
   }
   return chosen;
