@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { contactsPreviewText, contactsRowText, contactsSaveConfirm, contactsSaveLabel, contactsSaveProgress } from "@/lib/job-action-hints";
 import { DeskNav } from "@/components/jobs/desk-nav";
+import { PhoneValue } from "@/components/jobs/phone-value";
 import type { ContactDryRow } from "@/lib/platform/contacts/dry-run";
 
 type Preview = { ok: true; rows: ContactDryRow[]; google: string; note: string; syncLive?: boolean; account?: string };
@@ -106,7 +107,7 @@ export function ContactsPreview() {
                 {preview.rows.map((row) => (
                   <tr key={row.notionId}>
                     <td className="border-b border-black px-3 py-2">{row.displayName}</td>
-                    <td className="border-b border-black px-3 py-2">{row.phone || "No mobile"}</td>
+                    <td className="border-b border-black px-3 py-2">{row.phone ? <PhoneValue value={row.phone} /> : "No mobile"}</td>
                     <td className="border-b border-black px-3 py-2">{row.email}</td>
                     <td className="border-b border-black px-3 py-2">{row.business}</td>
                     <td className="border-b border-black px-3 py-2">{rowResults[row.notionId] ? contactsRowText(rowResults[row.notionId]) : contactsPreviewText(row)}</td>

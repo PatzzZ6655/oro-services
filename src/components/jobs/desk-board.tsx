@@ -24,8 +24,8 @@ import {
   deskShortDate,
   type DeskRow,
 } from "@/lib/jobs-app/desk-list";
-import { formatPhone, normalizePhone } from "@/lib/jobs-app/phones";
-import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+import { formatPhone, phoneTelHref } from "@/lib/jobs-app/phones";
+import { hiddenName } from "@/lib/platform/jobs/edit";
 import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
@@ -480,7 +480,7 @@ export function PhoneBoard({ rows, today, customerTitles = {} }: { rows: readonl
 
 function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen: () => void }) {
   const overdue = deskOverdue(row, today);
-  const dial = row.tenantPhone && !hiddenPhone(row.tenantPhone) ? normalizePhone(row.tenantPhone) : null;
+  const dial = row.tenantPhone ? phoneTelHref(row.tenantPhone, row.tenantPhoneMuted) : null;
   const tenant = hiddenName(row.tenantName ?? "") ? "" : (row.tenantName ?? "");
   const place = row.address || row.title;
   return (
@@ -496,7 +496,7 @@ function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen
         <a href={mapsHref(place)} target="_blank" rel="noopener noreferrer" className="pointer-events-auto mt-2 block break-words text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">{place}</a>
         <p className="mt-1 text-sm text-slate-800">
           <span className="font-semibold">{tenant || "—"}</span>
-          {dial ? <> · <a href={`tel:${dial}`} className="pointer-events-auto inline-flex min-h-11 items-center font-medium underline">{formatPhone(row.tenantPhone ?? "")}</a></> : row.tenantPhone ? <span> · {row.tenantPhone}</span> : null}
+          {dial ? <> · <a href={dial} className="pointer-events-auto inline-flex min-h-11 items-center font-medium underline">{formatPhone(row.tenantPhone ?? "")}</a></> : row.tenantPhone ? <span> · {formatPhone(row.tenantPhone)}</span> : null}
         </p>
         <div className="mt-1"><Schedule scheduled={row.scheduled ?? ""} today={today} /></div>
         <div className="mt-2"><Flags row={row} today={today} /></div>

@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
+import { PhoneValue, TenantPhoneValue } from "@/components/jobs/phone-value";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
-import { formatPhone } from "@/lib/jobs-app/phones";
 import type { JobContact } from "@/lib/jobs-app/job-record";
 import type { Business } from "@/lib/jobs-app/types";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
-import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+import { hiddenName } from "@/lib/platform/jobs/edit";
 import { sameDeskTenant } from "@/lib/jobs-app/desk-tenants";
 
 type DeskTenant = {
@@ -118,7 +118,6 @@ function DeskTenantBlock({ tenant, label, business, jobId, address, pmEmail, bou
   onChanged: () => void;
 }) {
   const name = hiddenName(tenant.name) ? "" : tenant.name;
-  const phone = tenant.phone && !hiddenPhone(tenant.phone) ? formatPhone(tenant.phone) : "";
   return (
     <div className="grid grid-cols-2 gap-x-3 gap-y-3">
       <div>
@@ -127,7 +126,7 @@ function DeskTenantBlock({ tenant, label, business, jobId, address, pmEmail, bou
       </div>
       <div>
         <p className="text-xs font-medium text-slate-500">Tenant phone</p>
-        <p className="mt-0.5 text-sm text-slate-900">{phone ? <MutedValue value={phone} muted={tenant.phoneMuted} badge={wrongPhoneLabel} /> : "—"}</p>
+        <p className="mt-0.5 text-sm text-slate-900"><TenantPhoneValue phone={tenant.phone} muted={tenant.phoneMuted} /></p>
       </div>
       <div className="col-span-2">
         <p className="text-xs font-medium text-slate-500">Tenant email</p>
@@ -208,11 +207,10 @@ function ContactEditor({ contact, role, business, jobId, address, onSaved }: {
       />
     );
   }
-  const phone = contact.phone ? formatPhone(contact.phone) : "";
   return (
     <div className="text-sm text-slate-900">
       <p>{contact.name || "—"}</p>
-      <p>{phone || "No phone"}{contact.email ? ` · ${contact.email}` : ""}</p>
+      <p>{contact.phone ? <PhoneValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} /> : "No phone"}{contact.email ? ` · ${contact.email}` : ""}</p>
       <button type="button" className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900" onClick={() => setEditing(true)}>Edit</button>
     </div>
   );
