@@ -14,7 +14,6 @@ import {
   departContacts,
   departAsksKind,
   departKind,
-  departNextStatus,
   departPhone,
   alreadyDepartedMessage,
   departSms,
@@ -329,7 +328,6 @@ export async function runNativeDepart(input: {
     const stored = await readDeparture(input.query, notionId(input.jobId));
     return fail(409, alreadyDepartedMessage(stored?.departedAt ?? input.facts.latest?.departedAt ?? ""));
   }
-  const nextStatus = departNextStatus(visit, input.facts.status, kind);
   const createdId = await input.writeVisit({
     Visit: { title: [{ type: "text", text: { content: visitTitle(input.facts.title, visit) } }] },
     Job: { relation: [{ id: notionId(input.jobId) }] },
@@ -346,7 +344,6 @@ export async function runNativeDepart(input: {
     if (folderUrl) await input.patchVisit(createdId, { Photos: { url: folderUrl } });
   }
   const jobProperties: Record<string, unknown> = { "Departed At": { date: { start: stamp } } };
-  if (nextStatus) jobProperties.Status = { select: { name: nextStatus } };
   const patched = await input.patchJob(jobProperties);
   if (!patched) {
     await releaseDeparture(input.query, notionId(input.jobId));

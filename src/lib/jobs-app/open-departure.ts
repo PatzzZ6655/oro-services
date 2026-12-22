@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
-import { melbourneDepartStamp, statusAfterSkippedDepart } from "@/lib/platform/depart/plan";
+import { melbourneDepartStamp } from "@/lib/platform/depart/plan";
 import { patchJob } from "@/lib/jobs-app/job-record";
 import { ensureVisitPhotoFolder } from "@/lib/platform/depart/run";
 import type { Business } from "@/lib/jobs-app/types";
@@ -76,9 +76,9 @@ export async function writeSkippedDeparture(
   }
   await query(
     `UPDATE platform.jobs
-     SET departed_at = $2, status = CASE WHEN $3 = '' THEN status ELSE $3 END, depart_skipped_at = COALESCE(depart_skipped_at, $2::timestamptz)
+     SET departed_at = $2, depart_skipped_at = COALESCE(depart_skipped_at, $2::timestamptz)
      WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
-    [input.jobId, input.departedAt, input.status],
+    [input.jobId, input.departedAt],
   ).catch(() => []);
   const day = input.departedAt.slice(0, 10);
   const time = input.departedAt.slice(11, 16);
@@ -111,7 +111,7 @@ export async function attachSkippedPhotoFolder(input: { jobId: string; business:
 export async function recordSkippedDeparture(input: { jobId: string; business?: string; title?: string; address?: string; status?: string; now?: Date; linkNow?: boolean }): Promise<{ ok: true; visit: OpenDeparture; status: string; sends: false } | { ok: false; message: string }> {
   const now = input.now ?? new Date();
   const departedAt = melbourneDepartStamp(now);
-  const status = statusAfterSkippedDepart(input.status ?? "");
+  const status = (input.status ?? "").trim();
   const business: Business = input.business === "emporo" ? "emporo" : "emoro";
   const title = (input.title || input.address || "Job").slice(0, 200);
   const address = (input.address ?? "").slice(0, 300);
@@ -119,9 +119,7 @@ export async function recordSkippedDeparture(input: { jobId: string; business?: 
   if (!query) return skipFail;
   const saved = await writeSkippedDeparture(query, { jobId: input.jobId, business, title, address, status, departedAt }, input.linkNow === false ? undefined : () => attachSkippedPhotoFolder({ jobId: input.jobId, business, title, query }));
   if (!saved.ok) return saved;
-  if (status && status !== (input.status ?? "").trim()) {
-    await patchJob(input.jobId, { Status: { select: { name: status } }, "Departed At": { date: { start: departedAt } } }).catch(() => false);
-  }
+  await patchJob(input.jobId, { "Departed At": { date: { start: departedAt } } }).catch(() => false);
   return saved;
 }
 

@@ -27,7 +27,5 @@ export function planStepSkip(input: { step: SkippableStep; status: string; quote
       },
     };
   }
-  const quoting = /^quoting/i.test(status);
-  const notion = input.quoteFirst && !quoting ? { Status: { select: { name: "Quoting" } } } : null;
-  return { step: "book", at, status: notion ? "Quoting" : status, notion, sends: false };
+  return { step: "book", at, status, notion: null, sends: false };
 }

@@ -50,7 +50,8 @@ test("skip records the step and does not send", () => {
   assert.equal(direct.notion, null);
   assert.equal(direct.status, "Contacting Tenant 1");
   const quote = planStepSkip({ step: "book", status: "New Work Order", quoteFirst: true, now });
-  assert.deepEqual(quote.notion, { Status: { select: { name: "Quoting" } } });
+  assert.equal(quote.notion, null);
+  assert.equal(quote.status, "New Work Order");
   assert.equal(quote.sends, false);
   const card = jobNextView({
     status: "New Work Order",

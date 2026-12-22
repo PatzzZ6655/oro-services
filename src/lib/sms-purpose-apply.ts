@@ -2,7 +2,7 @@ import type { JobRecord } from "@/lib/jobs-app/job-record";
 import type { Business } from "@/lib/jobs-app/types";
 import { exactStatus } from "@/lib/job-status/edit";
 import type { ChaseStep } from "@/lib/job-status/chase";
-import { isSmsPurposeId, planSmsPurpose, smsPurposeLabel, smsPurposeNone, smsPurposeSuccessLabel } from "@/lib/sms-purpose";
+import { isSmsPurposeId, planSmsPurpose, smsPurposeLabel, smsPurposeNone } from "@/lib/sms-purpose";
 
 export type SmsPurposeApplyResult = {
   ok: boolean;
@@ -55,16 +55,12 @@ export async function applySmsPurpose(
 
   const next = exactStatus(input.business, plan.status);
   if (!next) return { ok: false, status: 400, message: "That status is not a Notion option for this company.", sends: false };
-  const wrote = await deps.patchJob(input.jobId, { Status: { select: { name: next } } });
-  if (!wrote) return { ok: false, status: 502, message: "The status could not be saved.", sends: false };
-  await deps.rememberStatus(input.business, input.jobId, loaded.job.status, next);
-  await deps.saveStepMode(input.jobId, smsPurposeStepMode);
   if (plan.chaseStep) await deps.recordChase({ job: loaded.job, business: input.business, step: plan.chaseStep, status: loaded.job.status });
   return {
     ok: true,
     status: 200,
-    message: smsPurposeSuccessLabel(input.purpose, next),
-    jobStatus: next,
+    message: `Logged ${smsPurposeLabel(input.purpose)}. Status stays ${loaded.job.status || "unchanged"} until you confirm it.`,
+    jobStatus: loaded.job.status,
     purpose: smsPurposeLabel(input.purpose),
     statusStepMode: smsPurposeStepMode,
     sends: false,

@@ -2,7 +2,6 @@ import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction } from "@/lib/job-status/booking-plan";
 import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
-import { mapStatus } from "@/lib/job-status/map";
 import { makeCalendarDescription, saveCalendarNotion } from "@/lib/platform/calendar/notion";
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { applyCalendarPlan, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
@@ -13,6 +12,7 @@ import type { JobVisit } from "@/lib/platform/jobs/visits";
 import { cleanVisitFor, loadStoredVisits, replaceStoredVisits, scheduleMailAllowed, scopedVisitId, type VisitFor } from "@/lib/job-status/visit-for";
 import { planNativeScheduleEmail, scheduleKey } from "@/lib/platform/schedule/native-mail";
 import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
+import { syncJobScheduledAt } from "@/lib/platform/jobs/schedule-sync-store";
 
 export type BookingWrite = {
   query: Query;
@@ -67,15 +67,8 @@ export async function applyReply(input: { query: Query; jobId: string; business:
   const existing = await rows<{ status: string | null }>(input.query, `SELECT status FROM platform.jobs WHERE notion_id = $1`, [jobId]);
   const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
   const next = replyTargetStatus(input.business, currentStatus);
-  if (!next || next === currentStatus) return { ok: true, message: `Status: ${currentStatus || "unchanged"}.`, status: next || "" };
-  const mapped = mapStatus(next);
-  await rows(
-    input.query,
-    `UPDATE platform.jobs SET status = $2, status_raw = $2, status_main = $3, status_sub = $2, edited_at = now() WHERE notion_id = $1`,
-    [jobId, next, mapped?.main ?? ""],
-  );
-  await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, next]);
-  return { ok: true, message: `Status: ${next}.`, status: next };
+  await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, next || currentStatus]);
+  return { ok: true, message: `Reply recorded. Status stays ${currentStatus || "unchanged"} until you confirm it.`, status: "" };
 }
 
 /** A booking email already went out. A saved time with no email does not count. */
@@ -217,16 +210,28 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
   if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
     return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
   }
-  if (stored?.id) {
-    await rows(input.query, `UPDATE platform.job_visits SET event_id = $2 WHERE id = $1`, [stored.id, written.eventId]);
+  if (input.action === "cancel") {
+    if (stored?.id) await rows(input.query, `DELETE FROM platform.job_visits WHERE id = $1`, [stored.id]);
+    else await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1 OR replace(job_id, '-', '') = replace($1, '-', '')`, [jobId]);
+  } else if (stored?.id) {
+    await rows(input.query, `UPDATE platform.job_visits SET event_id = $2, visit_date = $3, visit_time = $4 WHERE id = $1`, [stored.id, written.eventId, input.date, clock(input.time)]);
+  } else {
+    await rows(
+      input.query,
+      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id)
+       VALUES ($1, $2, $3, $4, $5, '', $6)
+       ON CONFLICT (id) DO UPDATE SET visit_date = EXCLUDED.visit_date, visit_time = EXCLUDED.visit_time, event_id = EXCLUDED.event_id`,
+      [`${jobId}-visit-${visitRows.length + 1}`, jobId, visitRows.length + 1, input.date, clock(input.time), written.eventId],
+    );
   }
+  const stamp = await syncJobScheduledAt(input.query, jobId);
   const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
   if (first) {
-    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [jobId, written.eventId]);
-    const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId });
-    if (!saved.ok) return { ok: true, ...quiet, message: "Calendar updated. Notion was not updated. Nothing was sent." };
+    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [jobId, written.eventId]);
+    const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start: stamp, clear: input.action === "cancel" });
+    if (!saved.ok) return { ok: true, ...quiet, stamp, message: "Calendar updated. Notion was not updated. Nothing was sent." };
   }
-  return { ok: true, ...quiet, message: "Calendar updated. Nothing was sent." };
+  return { ok: true, ...quiet, stamp, message: "Calendar updated. Nothing was sent." };
 }
 
 /** Saves the visit and the Notion date for a real job. Status and email stay unchanged. */
@@ -292,6 +297,7 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
     neighbourEmail: audience === "neighbour" ? (input.neighbourEmail ?? "").trim() : "",
     mentionTenant: audience === "neighbour" && input.mentionTenant === true,
   }], ready.columns);
+  await syncJobScheduledAt(input.query, jobId);
   const key = nativeScheduleEmail() ? scheduleKey(start, end) : "";
   const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end, scheduleKey: key });
   let mailed = false;
@@ -384,7 +390,7 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const platformStatus = existing[0]?.status?.trim() || "";
   const shownStatus = input.currentStatus?.trim() || "";
   const status = bookingTargetStatus(input.business, input.action, next.length, shownStatus || platformStatus);
-  const stored = status || platformStatus;
+  const stored = platformStatus;
   const address = existing[0]?.address || input.address;
   const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
   if (changed && input.action !== "cancel") {
@@ -421,11 +427,8 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
       address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END,
       edited_at = now(),
       ${keepJobCreatedAtSql}`, [jobId, input.business, title, stored, scheduled, address, visitCreatedAt]);
-  const mapped = status ? mapStatus(status) : null;
-  if (status && mapped) {
-    await rows(input.query, `UPDATE platform.jobs SET status_raw = $2, status_main = $3, status_sub = $4 WHERE notion_id = $1`, [jobId, status, mapped.main, mapped.sub]);
-  }
   await replaceStoredVisits(input.query, jobId, next, loadedVisits.columns);
+  await syncJobScheduledAt(input.query, jobId);
   if (next.length === 0) {
     await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '' WHERE notion_id = $1`, [jobId]);
   } else if (first?.eventId) {

@@ -100,11 +100,11 @@ test("Plan B opening Messages stores a pending confirm and does not mutate the j
   const chooser = readFileSync(new URL("../src/components/sms/status-sms-chooser.tsx", import.meta.url), "utf8");
   const panel = readFileSync(new URL("../src/components/sms/sms-purpose-panel.tsx", import.meta.url), "utf8");
   assert.equal(chooser.includes('action: "smsPurpose"'), false);
-  assert.match(panel, /action: "smsPurpose"/);
+  assert.match(panel, /action: "appendStepLog"/);
   assert.match(panel, /visibilitychange/);
   assert.match(panel, /sessionStorage/);
   assert.match(panel, /smsPurposeConfirmLabel/);
-  assert.match(panel, /smsPurposeCancelLabel/);
+  assert.match(panel, /Skip/);
   const labels = readFileSync(new URL("../src/lib/sms-purpose.ts", import.meta.url), "utf8");
   assert.match(labels, /Sent — update to/);
   assert.match(labels, /Did not send \/ Cancel/);
@@ -136,17 +136,17 @@ test("confirming a purpose writes the existing status and chase step, and cancel
   const contacting = await applySmsPurpose({ business: "emoro", jobId, purpose: "contacting-2" }, deps);
   assert.equal(contacting.ok, true);
   assert.equal(contacting.sends, false);
-  assert.equal(contacting.jobStatus, chaseNextStatus(2, "New Work Order"));
-  assert.deepEqual(writes[0], { Status: { select: { name: "Contacting Tenant 2" } } });
+  assert.equal(contacting.jobStatus, "New Work Order");
+  assert.equal(writes.length, 0);
   assert.deepEqual(chase, [2]);
 
   writes.length = 0;
   const quoting = await applySmsPurpose({ business: "emoro", jobId, purpose: "quoting" }, deps);
-  assert.equal(quoting.jobStatus, "Quoting");
+  assert.equal(quoting.jobStatus, "New Work Order");
   const progress = await applySmsPurpose({ business: "emoro", jobId, purpose: "in-progress" }, deps);
-  assert.equal(progress.jobStatus, "In Progress");
+  assert.equal(progress.jobStatus, "New Work Order");
   const visit = await applySmsPurpose({ business: "emoro", jobId, purpose: "return-visit" }, deps);
-  assert.equal(visit.jobStatus, "Return Visit");
+  assert.equal(visit.jobStatus, "New Work Order");
   assert.equal(planSmsPurpose("contacting-1", "Quoting (Contacting Tenant)")?.kind, "status");
   assert.equal((planSmsPurpose("contacting-1", "Quoting (Contacting Tenant)") as { status: string }).status, "Quoting (Contacting Tenant)");
 });
@@ -240,11 +240,11 @@ test("rolling back from In Progress via /sms changes only the status and keeps c
 
   const quoting = await applySmsPurpose({ business: "emoro", jobId, purpose: "quoting" }, deps);
   assert.equal(quoting.ok, true);
-  assert.equal(quoting.jobStatus, "Quoting");
+  assert.equal(quoting.jobStatus, "In Progress");
   assert.equal(quoting.statusStepMode, smsPurposeStepMode);
   assert.equal(quoting.sends, false);
-  assert.deepEqual(writes, [{ Status: { select: { name: "Quoting" } } }]);
-  assert.deepEqual(modes, ["kept"]);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(modes, []);
   assert.equal(finished.introEmailStatus, "sent");
   assert.equal(finished.firstBookingAt, "2026-12-01T00:00:00.000Z");
   assert.equal(finished.scheduled, "2026-12-14T09:00:00+11:00");
@@ -256,7 +256,7 @@ test("rolling back from In Progress via /sms changes only the status and keeps c
     smsOpenedAt: finished.firstBookingAt,
     scheduled: finished.scheduled,
     departedAt: finished.departedAt,
-    statusStepMode: quoting.statusStepMode,
+    statusStepMode: "kept",
     hasTenantPhone: true,
   }, jobStepLinks({ jobId, business: "emoro", smsHref: "/sms", bookingAllowed: true }));
   assert.equal(keptQuote.items.find((item) => item.id === "intro")?.state, "done");
@@ -267,12 +267,12 @@ test("rolling back from In Progress via /sms changes only the status and keeps c
   writes.length = 0;
   modes.length = 0;
   const contacting = await applySmsPurpose({ business: "emoro", jobId, purpose: "contacting-1" }, deps);
-  assert.equal(contacting.jobStatus, "Contacting Tenant 1");
+  assert.equal(contacting.jobStatus, "In Progress");
   assert.equal(contacting.statusStepMode, "kept");
-  assert.deepEqual(writes, [{ Status: { select: { name: "Contacting Tenant 1" } } }]);
-  assert.deepEqual(modes, ["kept"]);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(modes, []);
   const keptContact = jobNextView({
-    status: "Contacting Tenant 1",
+    status: "In Progress",
     introStatus: finished.introEmailStatus,
     smsOpenedAt: finished.firstBookingAt,
     scheduled: finished.scheduled,

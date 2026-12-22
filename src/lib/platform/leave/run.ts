@@ -18,7 +18,6 @@ import { jobHasVoucher, recordIssuedVoucher } from "@/lib/platform/vouchers/run"
 import { isBusiness } from "@/lib/jobs-app/types";
 import {
   jobCompleteOutcome,
-  leaveJobStatus,
   leaveBrand,
   leaveIssueComment,
   leaveOneLine,
@@ -294,9 +293,7 @@ export async function runNativeLeave(input: {
   });
   if (!patchedVisit) return fail(502, "upstream", "The visit could not be saved. Nothing was sent.");
   if (input.outcome === "complete") {
-    const status = leaveJobStatus(input.facts.status ?? "", "complete");
     const properties: Record<string, unknown> = { "Completed At": { date: { start: stamp } } };
-    if (status) properties.Status = { select: { name: status } };
     const patchedJob = await input.patchJob(properties);
     if (!patchedJob) return fail(502, "upstream", "The job could not be updated. Nothing was sent.");
   }

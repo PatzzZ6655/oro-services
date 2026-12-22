@@ -3,6 +3,7 @@ import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
 import { applyCutoffDeskDocs, chooseDeskJobs, fillMissingJobCreatedAt, keepNeonOwnedDeskDocs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
+import { loadVisitScheduleMap, overlayDeskScheduled } from "@/lib/platform/jobs/schedule-sync-store";
 import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
 import { loadIntroBounces } from "@/lib/platform/intro/bounce-store";
@@ -145,7 +146,7 @@ export async function loadDeskPayload(business: Business, scope: DeskListScope, 
     loadContactMutesForJobs(jobIds),
     loadIntroBounces(jobIds),
   ]);
-  const jobs = deskJobsFromLoaded(loaded, marks, mutes, bounces);
+  const jobs = overlayDeskScheduled(deskJobsFromLoaded(loaded, marks, mutes, bounces), await loadVisitScheduleMap(jobIds, query));
   if (neonOn) {
     fillMissingJobCreatedAt(createdByJob, notionJobs);
     for (const job of loaded) {

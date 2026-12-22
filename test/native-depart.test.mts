@@ -123,7 +123,7 @@ test("a TEST repair depart writes the visit and In Progress, and does not text o
   assert.equal(JSON.stringify(result.body).includes("0400111222"), false);
   const visit = created[0] ?? {};
   assert.match(JSON.stringify(visit.Visit), /– Visit 1/);
-  assert.deepEqual(patched[0]?.Status, { select: { name: "In Progress" } });
+  assert.equal("Status" in (patched[0] ?? {}), false);
   assert.equal("Email" in (patched[0] ?? {}), false);
 });
 
@@ -167,7 +167,7 @@ test("a quoting job asks on a later visit, and repair moves it to In Progress", 
     },
   });
   assert.equal(repaired.body.ok && repaired.body.sms.includes("we'll be back shortly to continue the work"), true);
-  assert.deepEqual(patched[0]?.Status, { select: { name: "In Progress" } });
+  assert.equal("Status" in (patched[0] ?? {}), false);
   const kept: Record<string, unknown>[] = [];
   const quoted = await runNativeDepart({
     business: "emoro",
@@ -326,7 +326,7 @@ test("a first visit waits for repair or inspect and quote", async () => {
     },
   });
   assert.equal(quoted.body.ok && quoted.body.sms.includes("next to inspect and quote the job"), true);
-  assert.deepEqual(patched[0]?.Status, { select: { name: "Quoting" } });
+  assert.equal("Status" in (patched[0] ?? {}), false);
 });
 
 test("a real phone is refused before any write", async () => {

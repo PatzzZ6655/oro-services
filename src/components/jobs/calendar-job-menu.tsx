@@ -7,6 +7,7 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { calendarDragArmMs } from "@/lib/jobs-app/calendar-drag";
 import { calendarHoldMs, calendarMenuActions, calendarMenuContactActions, calendarMenuHeaderContacts, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 import { TemporaryBadge } from "@/components/jobs/temporary-badge";
+import { writeCallPending } from "@/components/jobs/step-trigger";
 
 const jobTouchClass = "select-none [-webkit-touch-callout:none] [-webkit-user-select:none]";
 
@@ -330,7 +331,7 @@ export function CalendarJobMenu({
             return (
               <div key={action.id} className="flex flex-col">
                 {native ? (
-                  <a className={className} href={action.href} onClick={onClose}>{label}</a>
+                  <a className={className} href={action.href} onClick={() => { if (action.href.startsWith("tel:")) writeCallPending(job.jobId, job.business); onClose(); }}>{label}</a>
                 ) : (
                   <Link className={className} href={action.href} onClick={onClose}>{label}</Link>
                 )}

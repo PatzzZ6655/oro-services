@@ -119,7 +119,8 @@ test("a complete TEST leave marks the visit and the job, and does not email", as
   assert.equal(result.body.ok && result.body.reviewLinkConfigured, false);
   assert.equal(result.body.ok && result.body.sms.includes("Google review"), false);
   assert.deepEqual(visits[0]?.Outcome, { select: { name: "Job complete" } });
-  assert.deepEqual(jobs[0]?.Status, { select: { name: jobFinishStatus } });
+  assert.equal(jobs[0]?.Status, undefined);
+  assert.ok(jobs[0]?.["Completed At"]);
   assert.equal(leaveJobStatus("In Progress", "complete"), jobFinishStatus);
   assert.equal(leaveJobStatus("Complete", "complete"), "");
   assert.equal(leaveJobStatus("Invoicing (final)", "complete"), "");

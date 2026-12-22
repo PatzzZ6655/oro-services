@@ -13,6 +13,8 @@ import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed"
 import { calendarDropDay, calendarDropStart } from "@/lib/jobs-app/calendar-drag";
 import { calendarCallHref, calendarDisplayPhone, calendarMenuJob, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
 import { TemporaryBadge } from "@/components/jobs/temporary-badge";
+import { CallReturnPrompt, StepTriggerPrompt, writeCallPending } from "@/components/jobs/step-trigger";
+import { calendarChangeStepKey } from "@/lib/jobs-app/step-library";
 import { overlapLayout } from "@/lib/jobs-app/calendar-overlap";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
 import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
@@ -163,6 +165,33 @@ export function CalendarScreen() {
   const [query, setQuery] = useState("");
   const [hidden, setHidden] = useState<CalendarSource[]>(() => readHiddenCalendars());
   const [badgeNote, setBadgeNote] = useState("");
+  const [calendarPrompt, setCalendarPrompt] = useState<{ jobId: string; business: "emoro" | "emporo"; status: string; stepKey: string } | null>(null);
+  const [callJob, setCallJob] = useState<{ jobId: string; business: "emoro" | "emporo" } | null>(null);
+  useEffect(() => {
+    const reveal = () => {
+      try {
+        for (let index = 0; index < sessionStorage.length; index += 1) {
+          const key = sessionStorage.key(index) ?? "";
+          if (!key.startsWith("oro.callReturn.")) continue;
+          const parsed = JSON.parse(sessionStorage.getItem(key) || "null") as { jobId?: string; business?: string } | null;
+          if (parsed?.jobId && (parsed.business === "emoro" || parsed.business === "emporo")) setCallJob({ jobId: parsed.jobId, business: parsed.business });
+        }
+      } catch {
+        // Calendar still works without the call prompt.
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reveal();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", reveal);
+    window.addEventListener("focus", reveal);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", reveal);
+      window.removeEventListener("focus", reveal);
+    };
+  }, []);
   const wide = useSyncExternalStore(subscribeWide, wideCalendar, () => false);
   const grid = useRef<HTMLDivElement>(null);
   const gesture = useRef({ x: 0, y: 0, pinch: 0, pinched: false });
@@ -535,6 +564,12 @@ export function CalendarScreen() {
           currentStatus: draft.job.status,
         });
         setNote("The time was saved through Schedule.");
+        setCalendarPrompt({
+          jobId: draft.job.id,
+          business: draft.job.business,
+          status: draft.job.status,
+          stepKey: calendarChangeStepKey(action, draft.choice === "change" ? 1 : 0, /quot/i.test(draft.job.status)),
+        });
       }
       setDraft(null);
       setPicked("");
@@ -630,6 +665,19 @@ export function CalendarScreen() {
           </div>
           {searchOpen ? <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search jobs and events" className="mb-2 min-h-11 w-full rounded-2xl border border-black px-3 text-base" /> : null}
           {note ? <p className="pb-2 text-sm text-slate-600">{note}</p> : null}
+          {callJob ? <CallReturnPrompt business={callJob.business} jobId={callJob.jobId} job={{ jobId: callJob.jobId, business: callJob.business, status: "" }} /> : null}
+          {calendarPrompt ? (
+            <StepTriggerPrompt
+              business={calendarPrompt.business}
+              jobId={calendarPrompt.jobId}
+              job={{ jobId: calendarPrompt.jobId, business: calendarPrompt.business, status: calendarPrompt.status }}
+              stepKey={calendarPrompt.stepKey}
+              source="calendar"
+              title="Log this calendar change?"
+              outcomes={[{ id: "done", label: "Log step" }]}
+              onSkip={() => setCalendarPrompt(null)}
+            />
+          ) : null}
           {trayRow}
           {picked ? <p className="pb-2 text-sm text-slate-600">Tap a day to choose what this time is. Nothing is saved yet.</p> : null}
         </header>
