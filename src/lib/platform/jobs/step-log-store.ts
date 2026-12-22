@@ -72,6 +72,10 @@ async function ensure(query: Query): Promise<void> {
   }
 }
 
+function compactId(jobId: string): string {
+  return jobId.replace(/-/g, "").trim().toLowerCase();
+}
+
 export async function listJobStepLogs(jobId: string): Promise<StepLogEntry[]> {
   try {
     const query = await copyQuery();
@@ -87,6 +91,34 @@ export async function listJobStepLogs(jobId: string): Promise<StepLogEntry[]> {
     return rows.map(fromRow);
   } catch {
     return [];
+  }
+}
+
+/** One query for the desktop /jobs/list payload. Keys are compact job ids. */
+export async function listJobStepLogsForJobs(jobIds: readonly string[]): Promise<Map<string, StepLogEntry[]>> {
+  const map = new Map<string, StepLogEntry[]>();
+  const ids = [...new Set(jobIds.map(compactId).filter(Boolean))];
+  if (ids.length === 0) return map;
+  try {
+    const query = await copyQuery();
+    if (!query) return map;
+    await ensure(query);
+    const rows = await query<StepLogRow>(
+      `SELECT id, job_id, business, step_key, outcome, contact_id, contact_label, recorded_at, appointment_at, source, note, checklist_json, deleted_at
+       FROM platform.job_step_log
+       WHERE lower(replace(job_id, '-', '')) = ANY($1::text[]) AND deleted_at IS NULL
+       ORDER BY recorded_at DESC`,
+      [ids],
+    );
+    for (const row of rows) {
+      const key = compactId(row.job_id);
+      const list = map.get(key) ?? [];
+      list.push(fromRow(row));
+      map.set(key, list);
+    }
+    return map;
+  } catch {
+    return map;
   }
 }
 
@@ -197,6 +229,51 @@ export async function loadKeysCollectedAt(jobId: string): Promise<string> {
     return stamp(rows[0]?.keys_collected_at);
   } catch {
     return "";
+  }
+}
+
+export async function loadKeysCollectedMap(jobIds: readonly string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const ids = [...new Set(jobIds.map(compactId).filter(Boolean))];
+  if (ids.length === 0) return map;
+  try {
+    const query = await copyQuery();
+    if (!query) return map;
+    await ensure(query);
+    const rows = await query<{ id: string; keys_collected_at: Date | string | null }>(
+      `SELECT lower(replace(notion_id, '-', '')) AS id, keys_collected_at
+       FROM platform.jobs WHERE lower(replace(notion_id, '-', '')) = ANY($1::text[])`,
+      [ids],
+    );
+    for (const row of rows) {
+      const at = stamp(row.keys_collected_at);
+      if (at) map.set(compactId(row.id), at);
+    }
+    return map;
+  } catch {
+    return map;
+  }
+}
+
+export async function loadFirstBookingAtMap(jobIds: readonly string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const ids = [...new Set(jobIds.map(compactId).filter(Boolean))];
+  if (ids.length === 0) return map;
+  try {
+    const query = await copyQuery();
+    if (!query) return map;
+    const rows = await query<{ id: string; first_booking_sms_at: Date | string | null }>(
+      `SELECT lower(replace(notion_id, '-', '')) AS id, first_booking_sms_at
+       FROM platform.jobs WHERE lower(replace(notion_id, '-', '')) = ANY($1::text[])`,
+      [ids],
+    );
+    for (const row of rows) {
+      const at = stamp(row.first_booking_sms_at);
+      if (at) map.set(compactId(row.id), at);
+    }
+    return map;
+  } catch {
+    return map;
   }
 }
 

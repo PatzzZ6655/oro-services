@@ -6,6 +6,7 @@ import { NextStepChecklist } from "@/components/jobs/next-step-checklist";
 import { flowCard, flowLabel, flowPillAction, flowPillDone, flowPillLater, flowPillSkip } from "@/components/jobs/flow-style";
 import { boardRows, type InferredStepFacts, type StepLogEntry } from "@/lib/jobs-app/step-log";
 import { boardStepKeys, skipLabel, stepLibrary, suggestNextSteps, type StepJobContext } from "@/lib/jobs-app/step-library";
+import type { DeskStepChange } from "@/lib/jobs-app/desk-steps";
 import type { Business } from "@/lib/jobs-app/types";
 
 export function StepsBoard({
@@ -15,13 +16,17 @@ export function StepsBoard({
   logs,
   inferred,
   onChanged,
+  onLogged,
+  hideChecklist = false,
 }: {
   business: Business;
   jobId: string;
   job: StepJobContext;
   logs: StepLogEntry[];
   inferred: InferredStepFacts;
-  onChanged?: () => void;
+  onChanged?: (change?: DeskStepChange) => void;
+  onLogged?: (logged: { logId: string; stepKey: string; outcome: "done" | "skipped" }) => void;
+  hideChecklist?: boolean;
 }) {
   const keys = useMemo(() => boardStepKeys(job), [job]);
   const rows = useMemo(() => boardRows({ jobId, business, stepKeys: keys, logs, inferred }), [business, inferred, jobId, keys, logs]);
@@ -42,8 +47,9 @@ export function StepsBoard({
         outcome,
         source: job.vacant ? "vacant" : "manual",
       });
+      if (saved.log) onLogged?.({ logId: saved.log.id, stepKey, outcome });
       if (outcome === "done" && saved.log) setChecklist({ logId: saved.log.id, stepKey });
-      onChanged?.();
+      onChanged?.(outcome === "skipped" ? "skip" : "log");
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The step was not recorded.");
     }
@@ -54,7 +60,7 @@ export function StepsBoard({
     setError("");
     try {
       await postJobs("/jobs/api/job", { action: "undoStepLog", business, jobId, logId: id });
-      onChanged?.();
+      onChanged?.("undo");
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The step was not undone.");
     }
@@ -110,7 +116,7 @@ export function StepsBoard({
           ))}
         </ul>
       ) : null}
-      {checklist ? (
+      {checklist && !hideChecklist ? (
         <NextStepChecklist
           business={business}
           jobId={jobId}

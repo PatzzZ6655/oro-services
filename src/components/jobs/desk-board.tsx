@@ -28,6 +28,7 @@ import { formatPhone, phoneTelHref } from "@/lib/jobs-app/phones";
 import { hiddenName } from "@/lib/platform/jobs/edit";
 import { statusDetailShown, statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { DeskPeopleContacts } from "@/components/jobs/desk-people-contacts";
+import { DeskStepsPanel } from "@/components/jobs/desk-steps-panel";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 
 const addressWidth = 200;
@@ -67,6 +68,9 @@ export function DeskBoard({
   onOpen,
   onClose,
   onStatus,
+  onNote,
+  onRefresh,
+  onJobPatch,
   panel,
 }: {
   rows: readonly DeskRow[];
@@ -76,6 +80,9 @@ export function DeskBoard({
   onOpen: (jobId: string) => void;
   onClose: () => void;
   onStatus?: (jobId: string, status: string) => void;
+  onNote?: (note: string) => void;
+  onRefresh?: () => void;
+  onJobPatch?: (jobId: string, patch: Partial<DeskRow>) => void;
   panel: (row: DeskRow) => ReactNode;
 }) {
   const open = rows.find((row) => row.jobId === openId) ?? null;
@@ -121,10 +128,10 @@ export function DeskBoard({
       {open ? (
         <div className="fixed inset-0 z-40">
           <button type="button" aria-label="Close details" className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-          <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-white shadow-2xl">
+          <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl min-[1100px]:max-w-6xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="desk-panel min-h-0 flex-1 overflow-y-auto px-4 py-4">
-              <DeskSummary key={open.jobId} row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus onStatusSaved={(status) => onStatus?.(open.jobId, status)} />
+              <DeskSummary key={open.jobId} row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus interactiveSteps onStatusSaved={(status) => onStatus?.(open.jobId, status)} onNote={onNote} onRefresh={onRefresh} onJobPatch={onJobPatch} />
               {panel(open)}
             </div>
           </aside>
@@ -223,7 +230,7 @@ function deskQuoteState(row: DeskRow): string {
   return "draft";
 }
 
-function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, showKeys = true, customerTitles = {}, editStatus = false, onStatusSaved }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; showKeys?: boolean; customerTitles?: Readonly<Record<string, string>>; editStatus?: boolean; onStatusSaved?: (status: string) => void }) {
+function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = true, showKeys = true, customerTitles = {}, editStatus = false, interactiveSteps = false, onStatusSaved, onNote, onRefresh, onJobPatch }: { row: DeskRow; today: string; showInvoiceStatus?: boolean; showDocuments?: boolean; showKeys?: boolean; customerTitles?: Readonly<Record<string, string>>; editStatus?: boolean; interactiveSteps?: boolean; onStatusSaved?: (status: string) => void; onNote?: (note: string) => void; onRefresh?: () => void; onJobPatch?: (jobId: string, patch: Partial<DeskRow>) => void }) {
   const mapped = row.main ? deskMainLabels[row.main] : "";
   const detail = statusDetailShown(mapped, row.status);
   const status = [mapped, detail].filter(Boolean).join(" · ") || statusDisplayLabel(row.status);
@@ -240,7 +247,16 @@ function DeskSummary({ row, today, showInvoiceStatus = false, showDocuments = tr
         </p>
       ) : null}
       {work ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{work}</p> : null}
-      {steps.length > 0 ? (
+      {interactiveSteps ? (
+        <DeskStepsPanel
+          key={row.jobId}
+          row={row}
+          onNote={onNote}
+          onRefresh={onRefresh}
+          onStatus={(jobId, status) => onStatusSaved?.(status)}
+          onJobPatch={onJobPatch}
+        />
+      ) : steps.length > 0 ? (
         <section className="desk-section">
           <h3 className="desk-heading">Steps</h3>
           <ul className="mt-2 flex flex-col gap-1">

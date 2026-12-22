@@ -337,6 +337,9 @@ export function DeskList() {
             onOpen={(jobId) => setOpenId(jobId)}
             onClose={() => setOpenId("")}
             onStatus={(jobId, status) => patchCachedRows(business, (current) => deskRowsWithStatus(current, jobId, status))}
+            onNote={setNote}
+            onRefresh={() => { refreshDesk(); }}
+            onJobPatch={(jobId, patch) => patchCachedRows(business, (current) => current.map((item) => item.jobId.replace(/-/g, "") === jobId.replace(/-/g, "") ? deskRowShown({ ...item, ...patch, status: patch.status || item.status }) : item))}
             panel={(row) => (
               <div className="flex flex-col gap-4">
                 <DeskDetail

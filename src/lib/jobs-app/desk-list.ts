@@ -327,6 +327,11 @@ export type DeskJob = {
   native?: boolean;
   notionPageId?: string;
   statusStepMode?: string;
+  firstBookingAt?: string;
+  keysCollectedAt?: string;
+  keysReturnedAt?: string;
+  contactParty?: string;
+  stepLogs?: import("@/lib/jobs-app/step-log").StepLogEntry[];
 };
 
 export type DeskQuickChip = "today" | "week" | "to_invoice" | "overdue" | "key_pickup";
