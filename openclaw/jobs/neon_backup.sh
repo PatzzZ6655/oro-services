@@ -31,7 +31,6 @@ LOCAL_STATE="$STATE_DIR/neon-backup-local-success.json"
 OFFSITE_STATE="$STATE_DIR/neon-backup-offsite-success.json"
 PG_DUMP="${NEON_BACKUP_PG_DUMP:-/usr/lib/postgresql/18/bin/pg_dump}"
 OFFSITE="${NEON_BACKUP_OFFSITE:-$HOME/.openclaw/jobs/neon_backup_offsite.py}"
-TIMEOUT_SEC="${NEON_BACKUP_TIMEOUT_SEC:-$DEFAULT_TIMEOUT_SEC}"
 
 mkdir -p "$DIR" "$STATE_DIR" && chmod 700 "$DIR"
 log() { echo "$(date -Is) $*" >> "$LOG"; }
@@ -59,24 +58,67 @@ if [ -n "$LABEL" ] && ! [[ "$LABEL" =~ ^(pre|post)-[0-9]+$ ]]; then
   exit 1
 fi
 
-if [ -z "${NEON_BACKUP_UNDER_TIMEOUT:-}" ]; then
-  if ! [[ "$TIMEOUT_SEC" =~ ^[1-9][0-9]*$ ]]; then
-    log "failed: backup timeout is invalid"
-    exit 1
+# Timeout is hardcoded. Inherited env vars cannot skip, disable, or extend it.
+timeout_parent_duration() {
+  local cmdline="/proc/${PPID}/cmdline"
+  [ -r "$cmdline" ] || return 1
+  local -a args=()
+  mapfile -d '' -t args < "$cmdline" || return 1
+  [ "${#args[@]}" -ge 2 ] || return 1
+  local base
+  base="$(basename "${args[0]}")"
+  [ "$base" = "timeout" ] || return 1
+  local i=1
+  while [ "$i" -lt "${#args[@]}" ]; do
+    case "${args[$i]}" in
+      --foreground|--preserve-status|--verbose|-v)
+        i=$((i + 1))
+        ;;
+      --signal=*|--kill-after=*)
+        i=$((i + 1))
+        ;;
+      --signal|--kill-after|-s|-k)
+        i=$((i + 2))
+        ;;
+      --)
+        i=$((i + 1))
+        break
+        ;;
+      -*)
+        i=$((i + 1))
+        ;;
+      *)
+        printf '%s' "${args[$i]}"
+        return 0
+        ;;
+    esac
+  done
+  if [ "$i" -lt "${#args[@]}" ]; then
+    printf '%s' "${args[$i]}"
+    return 0
   fi
+  return 1
+}
+
+PARENT_TIMEOUT="$(timeout_parent_duration || true)"
+UNDER_TIMEOUT=0
+if [[ "$PARENT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] && [ "$PARENT_TIMEOUT" -le "$DEFAULT_TIMEOUT_SEC" ]; then
+  UNDER_TIMEOUT=1
+fi
+
+if [ "$UNDER_TIMEOUT" -ne 1 ]; then
   if ! command -v timeout >/dev/null 2>&1; then
     log "failed: timeout command is missing"
     exit 1
   fi
-  export NEON_BACKUP_UNDER_TIMEOUT=1
   if [ -n "$LABEL" ]; then
-    timeout --signal=TERM --kill-after=15 "$TIMEOUT_SEC" "$0" --label "$LABEL"
+    timeout --signal=TERM --kill-after=15 "$DEFAULT_TIMEOUT_SEC" "$0" --label "$LABEL"
   else
-    timeout --signal=TERM --kill-after=15 "$TIMEOUT_SEC" "$0"
+    timeout --signal=TERM --kill-after=15 "$DEFAULT_TIMEOUT_SEC" "$0"
   fi
   rc=$?
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-    log "failed: backup timed out after ${TIMEOUT_SEC}s"
+    log "failed: backup timed out after ${DEFAULT_TIMEOUT_SEC}s"
     exit 1
   fi
   exit "$rc"
@@ -118,6 +160,16 @@ fi
 [ -r "$URL_FILE" ] || { log "failed: no database url file"; exit 1; }
 [ -x "$PG_DUMP" ] || { log "failed: pg_dump 18 not found"; exit 1; }
 
+# Fail closed if any libpq PG* variable is present before connecting.
+while IFS= read -r env_name; do
+  case "$env_name" in
+    PG*)
+      log "failed: libpq environment variable is set; nothing dumped"
+      exit 1
+      ;;
+  esac
+done < <(compgen -e)
+
 DB_URL="$(tr -d '\r\n' < "$URL_FILE")"
 [ -n "$DB_URL" ] || { log "failed: database url file is empty"; exit 1; }
 
@@ -129,17 +181,59 @@ fi
 HOST="$(
   DB_URL="$DB_URL" python3 - <<'PY'
 import os
-from urllib.parse import urlparse
+import re
+from urllib.parse import parse_qsl, urlsplit
+
 url = os.environ.get("DB_URL", "").strip()
-parsed = urlparse(url)
-if parsed.scheme not in {"postgres", "postgresql"}:
+if not url or any(ch.isspace() for ch in url):
     raise SystemExit(2)
-host = (parsed.hostname or "").strip().lower()
-if not host:
+parts = urlsplit(url)
+if parts.scheme not in {"postgres", "postgresql"}:
+    raise SystemExit(2)
+if parts.fragment:
+    raise SystemExit(2)
+netloc = parts.netloc or ""
+if "@" in netloc:
+    userinfo, hostport = netloc.rsplit("@", 1)
+    if not userinfo:
+        raise SystemExit(3)
+else:
+    hostport = netloc
+if not hostport or hostport.startswith("["):
     raise SystemExit(3)
+if "," in hostport or "%" in hostport or "/" in hostport:
+    raise SystemExit(3)
+if ":" in hostport:
+    host, port = hostport.rsplit(":", 1)
+    if port != "5432":
+        raise SystemExit(3)
+else:
+    host = hostport
+host = host.strip().lower()
+if not host or not re.fullmatch(r"[a-z0-9.-]+", host):
+    raise SystemExit(3)
+if host.startswith(".") or host.endswith(".") or ".." in host:
+    raise SystemExit(3)
+
+allowed = {
+    "sslmode": {"require", "verify-ca", "verify-full"},
+    "channel_binding": {"require", "prefer", "disable"},
+}
+seen = set()
+if parts.query:
+    try:
+        pairs = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise SystemExit(4)
+    for key, value in pairs:
+        if key in seen:
+            raise SystemExit(4)
+        seen.add(key)
+        if key not in allowed or value not in allowed[key]:
+            raise SystemExit(4)
 print(host)
 PY
-)" || { log "failed: database url host could not be parsed; nothing dumped"; exit 1; }
+)" || { log "failed: database url failed strict pre-connect validation; nothing dumped"; exit 1; }
 
 if printf '%s' "$HOST" | grep -Fq -- "-pooler."; then
   log "failed: database host is a pooler endpoint; nothing dumped"
@@ -152,8 +246,27 @@ if [ "$HOST_SHA256" != "$ALLOWED_HOST_SHA256" ]; then
   exit 1
 fi
 
+# Unset every PG* variable, then apply only the read-only settings we control.
+# psql and pg_dump use this same validated URL and the same connection parameters.
+libpq_env=()
+while IFS= read -r env_name; do
+  case "$env_name" in
+    PG*) libpq_env+=(-u "$env_name") ;;
+  esac
+done < <(compgen -e)
+
+run_psql() {
+  env "${libpq_env[@]}" PGCONNECT_TIMEOUT=20 PGOPTIONS='-c default_transaction_read_only=on' \
+    psql "$DB_URL" -X -At -c "select current_setting('neon.branch_id', true)"
+}
+
+run_pg_dump() {
+  env "${libpq_env[@]}" PGCONNECT_TIMEOUT=20 PGOPTIONS='-c default_transaction_read_only=on' \
+    "$PG_DUMP" --dbname="$DB_URL" --no-owner --no-privileges
+}
+
 # Same connection string for the branch check and the dump. Host is already pinned.
-branch=$(PGCONNECT_TIMEOUT=20 PGOPTIONS='-c default_transaction_read_only=on' psql "$DB_URL" -X -At -c "select current_setting('neon.branch_id', true)" 2>/dev/null)
+branch=$(run_psql 2>/dev/null)
 if [ "$branch" = "$REJECTED_BRANCH" ]; then
   log "failed: database branch is the rejected branch; nothing dumped"
   exit 1
@@ -179,7 +292,7 @@ if [ -e "$OUT" ]; then
   exit 1
 fi
 
-if ! "$PG_DUMP" --dbname="$DB_URL" --no-owner --no-privileges 2>"$ERR" | gzip -9 > "$TMP"; then
+if ! run_pg_dump 2>"$ERR" | gzip -9 > "$TMP"; then
   rm -f "$TMP"
   log "failed: pg_dump error: $(tr '\n' ' ' < "$ERR" | sed -E 's#postgres(ql)?://[^ ]+#postgres://[redacted]#g' | cut -c1-200)"
   rm -f "$ERR"; exit 1
@@ -258,25 +371,23 @@ if ! python3 "$OFFSITE" "$OUT"; then
   exit 1
 fi
 
-if ! python3 - "$OFFSITE_STATE" "$(basename "$OUT")" "$sha256" "$size" <<'PY'
+if ! python3 - "$OFFSITE_STATE" <<'PY'
 import json, os, sys
-from datetime import datetime
-path, name, sha, size = sys.argv[1:5]
-payload = {
-    "ok_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-    "file": name,
-    "sha256": sha,
-    "bytes": int(size),
-}
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(payload, f, separators=(",", ":"))
-    f.write("\n")
-os.chmod(tmp, 0o600)
-os.replace(tmp, path)
+path = sys.argv[1]
+if not os.path.isfile(path):
+    raise SystemExit(1)
+with open(path, encoding="utf-8") as f:
+    payload = json.load(f)
+drive_id = str(payload.get("drive_id") or "")
+sha = str(payload.get("sha256") or "")
+size = payload.get("bytes")
+if not drive_id or not isinstance(size, int) or size < 1:
+    raise SystemExit(1)
+if len(sha) != 64 or any(ch not in "0123456789abcdef" for ch in sha):
+    raise SystemExit(1)
 PY
 then
-  log "failed: could not record off-site success state; local dump kept: $(basename "$OUT")"
+  log "failed: off-site success state is missing Drive id or ciphertext checksum; local dump kept: $(basename "$OUT")"
   exit 1
 fi
 exit 0

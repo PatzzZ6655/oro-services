@@ -89,6 +89,24 @@ def alert(msg):
         log("alert failed")
 
 
+def write_offsite_success(dump_name, file_id, sha, size):
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, "neon-backup-offsite-success.json")
+    payload = {
+        "ok_at": now(),
+        "file": dump_name,
+        "drive_id": file_id,
+        "sha256": sha,
+        "bytes": int(size),
+    }
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, separators=(",", ":"))
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
 def fail(reason, dump_path=None):
     kept = ""
     if dump_path and os.path.isfile(dump_path):
@@ -409,6 +427,7 @@ def main(argv):
             raise RuntimeError("remote file with the same name already exists")
         file_id, _uploaded = drive_upload(token, cipher_name, cipher_path, folder_id)
         verify_upload(token, file_id, folder_id, size, sha, md5)
+        write_offsite_success(dump_name, file_id, sha, size)
         log(f"offsite ok: {cipher_name} bytes={size} sha256={sha} drive_id={file_id}")
         return 0
     except Exception as e:

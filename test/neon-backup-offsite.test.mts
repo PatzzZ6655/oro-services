@@ -267,6 +267,14 @@ test("encrypts with the public key and uploads only ciphertext after checksum ve
   assert.match(log, /sha256=[a-f0-9]{64}/);
   assert.doesNotMatch(log, /refresh-token|client-secret|folderTestId01/);
   assert.equal(telegramCalls(home), "");
+  const offsiteState = JSON.parse(readFileSync(join(home, ".openclaw/state/neon-backup-offsite-success.json"), "utf8")) as {
+    drive_id: string;
+    sha256: string;
+    bytes: number;
+  };
+  assert.equal(offsiteState.drive_id, "file1");
+  assert.equal(offsiteState.sha256, createHash("sha256").update(state.uploads[0].body).digest("hex"));
+  assert.equal(offsiteState.bytes, state.uploads[0].body.length);
 });
 
 test("missing folder or public key fails closed and keeps the local dump", async () => {
@@ -362,14 +370,18 @@ sys.exit(1)
   chmodSync(join(bin, "pg_dump"), 0o755);
   chmodSync(join(home, ".openclaw/jobs/neon_backup_offsite.py"), 0o755);
   const scriptPath = patchDumpScript(home);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
+    NEON_EXPECTED_BRANCH_ID: WORKING_BRANCH,
+  };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("PG")) delete env[key];
+  }
   const result = spawnSync("bash", [scriptPath], {
-    env: {
-      ...process.env,
-      HOME: home,
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-      NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
-      NEON_EXPECTED_BRANCH_ID: WORKING_BRANCH,
-    },
+    env,
     encoding: "utf8",
   });
   assert.equal(result.status, 1, result.stderr);
@@ -398,13 +410,17 @@ echo dumped
   chmodSync(join(bin, "psql"), 0o755);
   chmodSync(join(bin, "pg_dump"), 0o755);
   const scriptPath = patchDumpScript(home);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
+  };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("PG")) delete env[key];
+  }
   const result = spawnSync("bash", [scriptPath], {
-    env: {
-      ...process.env,
-      HOME: home,
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-      NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
-    },
+    env,
     encoding: "utf8",
   });
   assert.equal(result.status, 1);

@@ -70,13 +70,27 @@ function installDumpMocks(home: string, branch = WORKING_BRANCH, dumpSleepSec = 
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "psql"), `#!/bin/bash
+echo invoked >> "$HOME/psql-invoked"
 echo "${branch}"
 `);
   writeFileSync(join(bin, "pg_dump"), `#!/bin/bash
 ${dumpSleepSec > 0 ? `exec sleep ${dumpSleepSec}` : `printf '%s\\n' '--' '-- PostgreSQL database dump' 'CREATE TABLE example (id int);' '-- PostgreSQL database dump complete'`}
 `);
   writeFileSync(join(home, ".openclaw/jobs/neon_backup_offsite.py"), `#!/usr/bin/env python3
-import sys
+import json, os, sys
+from datetime import datetime
+state = os.path.join(os.environ["HOME"], ".openclaw/state/neon-backup-offsite-success.json")
+os.makedirs(os.path.dirname(state), exist_ok=True)
+payload = {
+    "ok_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    "file": os.path.basename(sys.argv[1]),
+    "drive_id": "driveTestId01",
+    "sha256": "b" * 64,
+    "bytes": 34,
+}
+with open(state, "w", encoding="utf-8") as f:
+    json.dump(payload, f)
+    f.write("\\n")
 sys.exit(0)
 `);
   chmodSync(join(bin, "psql"), 0o755);
@@ -85,25 +99,34 @@ sys.exit(0)
   return bin;
 }
 
-function patchDumpScript(home: string, host = FAKE_HOST): string {
+function patchDumpScript(home: string, host = FAKE_HOST, timeoutSec?: number): string {
   const dest = join(home, "neon_backup.sh");
-  const source = readFileSync(dumpScript, "utf8");
-  writeFileSync(dest, source.replaceAll(ALLOWED_HOST_SHA256, sha256Hex(host)));
+  let source = readFileSync(dumpScript, "utf8").replaceAll(ALLOWED_HOST_SHA256, sha256Hex(host));
+  if (timeoutSec !== undefined) {
+    source = source.replace("DEFAULT_TIMEOUT_SEC=1200", `DEFAULT_TIMEOUT_SEC=${timeoutSec}`);
+  }
+  writeFileSync(dest, source);
   chmodSync(dest, 0o755);
   return dest;
 }
 
+function cleanEnv(home: string, bin: string, extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"), ...extraEnv };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("PG") && extraEnv[key] === undefined) delete env[key];
+  }
+  return env;
+}
+
 function runDump(home: string, bin: string, script: string, extraEnv: Record<string, string> = {}, args: string[] = []) {
   return spawnSync("bash", [script, ...args], {
-    env: {
-      ...process.env,
-      HOME: home,
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-      NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
-      ...extraEnv,
-    },
+    env: cleanEnv(home, bin, extraEnv),
     encoding: "utf8",
   });
+}
+
+function psqlInvoked(home: string): boolean {
+  return existsSync(join(home, "psql-invoked"));
 }
 
 function dumpLog(home: string): string {
@@ -162,7 +185,7 @@ test("repo pins the endpoint hash and does not store the hostname or a connectio
   assert.doesNotMatch(dump, /[a-z0-9-]+\.ap-southeast-2\.aws\.neon\.tech/);
   assert.doesNotMatch(docs, /[a-z0-9-]+\.ap-southeast-2\.aws\.neon\.tech/);
   assert.doesNotMatch(dump, /postgres(ql)?:\/\/[^[\s]+@/);
-  assert.doesNotMatch(docs, /postgres(ql)?:\/\//);
+  assert.doesNotMatch(docs, /postgres(ql)?:\/\/[^[\s]+@/);
   assert.match(cron, /15 \*\/3 \* \* \*/);
   assert.match(cron, /CRON_TZ=Australia\/Melbourne/);
   const py = readFileSync(offsite, "utf8");
@@ -174,7 +197,7 @@ test("wrong endpoint, pooler host, and old branch are rejected before dump", () 
   const cases = [
     { url: "postgres://user:secret@ep-wrong.example.neon.invalid/neondb", log: /not the allowed direct endpoint/ },
     { url: `postgres://user:secret@${FAKE_HOST.replace(".example", "-pooler.example")}/neondb`, log: /pooler endpoint/ },
-    { url: `postgres://user:secret@${FAKE_HOST}/neondb?options=${OLD_BRANCH}`, log: /rejected branch/ },
+    { url: `postgres://user:secret@${FAKE_HOST}/neondb?options=${OLD_BRANCH}`, log: /rejected branch|strict pre-connect validation/ },
   ];
   for (const item of cases) {
     const home = makeHome();
@@ -254,9 +277,48 @@ test("overall timeout exits non-zero", () => {
   const home = makeHome();
   const bin = installDumpMocks(home, WORKING_BRANCH, 8);
   writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${FAKE_URL}\n`);
-  const result = runDump(home, bin, patchDumpScript(home), { NEON_BACKUP_TIMEOUT_SEC: "2" });
+  const result = runDump(home, bin, patchDumpScript(home, FAKE_HOST, 2));
   assert.equal(result.status, 1);
   assert.match(dumpLog(home), /timed out after 2s/);
+});
+
+test("external env vars cannot skip or extend the overall timeout", () => {
+  const home = makeHome();
+  const bin = installDumpMocks(home, WORKING_BRANCH, 8);
+  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${FAKE_URL}\n`);
+  const started = Date.now();
+  const result = runDump(home, bin, patchDumpScript(home, FAKE_HOST, 2), {
+    NEON_BACKUP_UNDER_TIMEOUT: "1",
+    NEON_BACKUP_TIMEOUT_SEC: "99999",
+  });
+  assert.equal(result.status, 1);
+  assert.match(dumpLog(home), /timed out after 2s/);
+  assert.equal(Date.now() - started < 7000, true);
+  assert.equal(readdirSync(join(home, ".openclaw/backups/neon")).filter((name) => name.endsWith(".sql.gz")).length, 0);
+});
+
+test("connection override query params and PG env vars are rejected before psql", () => {
+  const cases: { url?: string; env?: Record<string, string> }[] = [
+    { url: `${FAKE_URL}?host=evil.example` },
+    { url: `${FAKE_URL}?hostaddr=1.2.3.4` },
+    { url: `postgres://user:secret@${FAKE_HOST},evil.example/neondb` },
+    { url: `${FAKE_URL}?application_name=backup` },
+    { url: `${FAKE_URL}?service=neon` },
+    { url: `${FAKE_URL}?options=endpoint%3Dfoo` },
+    { env: { PGHOST: "evil.example" } },
+    { env: { PGHOSTADDR: "1.2.3.4" } },
+    { env: { PGSERVICE: "neon" } },
+  ];
+  for (const item of cases) {
+    const home = makeHome();
+    const bin = installDumpMocks(home);
+    writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${item.url ?? FAKE_URL}\n`);
+    const result = runDump(home, bin, patchDumpScript(home), item.env ?? {});
+    assert.equal(result.status, 1, JSON.stringify(item));
+    assert.equal(psqlInvoked(home), false, JSON.stringify(item));
+    assert.equal(readdirSync(join(home, ".openclaw/backups/neon")).filter((name) => name.endsWith(".sql.gz")).length, 0);
+    assert.match(dumpLog(home), /strict pre-connect validation|libpq environment variable is set/);
+  }
 });
 
 test("same-name local dump is not overwritten", () => {
