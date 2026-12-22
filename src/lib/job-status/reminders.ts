@@ -4,6 +4,7 @@ import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldR
 import { sendOpportunityReminders } from "@/lib/job-status/opportunity-remind";
 import { advanceApprovedQuotes } from "@/lib/job-status/quote-approved";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
+import { isMappedNativeCopy, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
 
 function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
   if (passesTestJobGate(phone, env)) return true;
@@ -73,6 +74,7 @@ export async function runReminderCheck(input: {
     await input.query(`UPDATE platform.tenant_chases SET asked_at = now() WHERE id = $1`, [row.id]);
     keys += 1;
   }
+  const backupPages = await loadNativeBackupPages(input.query);
   const vacant = await input.query<{ id: string; status: string | null; contact_state: string | null; address: string | null; asked: boolean | null; reminder_paused_at: string | Date | null }>(
     `SELECT j.notion_id AS id, j.status, j.contact_state, j.address, j.reminder_paused_at,
             EXISTS (SELECT 1 FROM platform.tenant_chases c WHERE c.job_id = j.notion_id AND c.flow IN ('vacant', 'collect', 'landlord')) AS asked
@@ -80,6 +82,7 @@ export async function runReminderCheck(input: {
      WHERE j.contact_state = 'vacant_key_pickup'`,
   );
   for (const job of vacant) {
+    if (isMappedNativeCopy(job.id, backupPages)) continue;
     if (!vacantAskDue({ contactState: job.contact_state ?? "", status: job.status ?? "", alreadyAsked: Boolean(job.asked), paused: Boolean(job.reminder_paused_at) })) continue;
     if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
     const id = newChaseId();
@@ -103,6 +106,7 @@ export async function runReminderCheck(input: {
      WHERE j.contact_state = 'vacant_key_pickup'`,
   );
   for (const job of finished) {
+    if (isMappedNativeCopy(job.id, backupPages)) continue;
     if (!returnPromptDue({ status: job.status ?? "", contactState: job.contact_state ?? "", keysReturned: Boolean(job.keys_returned), alreadyAsked: Boolean(job.asked), paused: Boolean(job.reminder_paused_at) })) continue;
     if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
     const id = newChaseId();
@@ -137,6 +141,7 @@ export async function runReminderCheck(input: {
      WHERE j.reminder_paused_at IS NOT NULL`,
   );
   for (const job of paused) {
+    if (isMappedNativeCopy(job.id, backupPages)) continue;
     const statusNow = job.status_raw ?? "";
     const statusAtPause = job.status_at_pause ?? "";
     if (shouldResume(statusNow, statusAtPause)) {

@@ -138,7 +138,7 @@ export async function loadDeskPayload(business: Business, scope: DeskListScope, 
     neonOn ? loadNeonDeskDocs(business, "quote", query).catch(() => []) : Promise.resolve([]),
     neonOn ? loadNeonDeskDocs(business, "invoice", query).catch(() => []) : Promise.resolve([]),
   ]);
-  const loaded = deskJobsInScope(onlyNeon ? copied : chooseDeskJobs(notionJobs, copied), scope);
+  const loaded = deskJobsInScope(chooseDeskJobs(notionJobs, copied), scope);
   const jobIds = loaded.map((job) => job.jobId);
   const [marks, mutes, bounces] = await Promise.all([
     loadJobStepMarks(jobIds),

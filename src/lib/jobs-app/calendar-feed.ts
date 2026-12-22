@@ -8,6 +8,7 @@ import { unscheduledJob, visitIcon, visitIconMark } from "@/lib/jobs-app/calenda
 import { linkedJobFromDescription } from "@/lib/platform/calendar/own-event";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 import { mutedSet, mutePhoneKey, type ContactMute } from "@/lib/platform/contacts/mute";
+import { isMappedNativeCopy, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
 
 export function calendarViewEnabled(env: object = process.env): boolean {
   return (env as { PLATFORM_NATIVE_CALENDAR_VIEW?: string }).PLATFORM_NATIVE_CALENDAR_VIEW === "1";
@@ -378,7 +379,9 @@ const unscheduledSql = `SELECT j.notion_id AS id, j.business, COALESCE(j.address
 
 export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<UnscheduledJob[]> {
   const rows = await query<{ id: string; business: string; address: string; title: string; status: string; scheduled: string; phones: string; visits: string }>(unscheduledSql);
+  const backupPages = await loadNativeBackupPages(query);
   return rows.flatMap((row) => {
+    if (isMappedNativeCopy(row.id, backupPages)) return [];
     const phones = (row.phones ?? "").split(",").map((phone) => phone.trim()).filter(Boolean);
     if (testOnly && !isTestJob(phones)) return [];
     if (!unscheduledJob(row.status ?? "", row.scheduled ?? "", Number(row.visits ?? "0"))) return [];
@@ -395,5 +398,7 @@ export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<
 }
 
 export async function loadVisitRows(query: Query, fromDay: string, toDay: string): Promise<CalendarVisitRow[]> {
-  return query<CalendarVisitRow>(visitSql, [fromDay, toDay]);
+  const rows = await query<CalendarVisitRow>(visitSql, [fromDay, toDay]);
+  const backupPages = await loadNativeBackupPages(query);
+  return rows.filter((row) => !isMappedNativeCopy(row.job_id, backupPages));
 }
