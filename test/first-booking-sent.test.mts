@@ -14,15 +14,16 @@ test("the first booking text uses Contacting Tenant 1 and Last Contact Attempt A
     existingAt: "",
     now: "2026-12-10T01:20:00.000Z",
   });
-  assert.equal(plan.status, firstBookingNotionStatus);
-  assert.equal(plan.status, "Contacting Tenant 1");
-  assert.deepEqual(plan.properties.Status, { select: { name: "Contacting Tenant 1" } });
+  assert.equal(plan.status, "New Work Order");
+  assert.equal(plan.properties.Status, undefined);
   assert.deepEqual(plan.properties[firstBookingAtField], { date: { start: "2026-12-10T01:20:00.000Z" } });
   assert.equal(firstBookingAtField, "Last Contact Attempt At");
   const quoting = firstBookingNotionProperties({ currentStatus: "Quoting", existingAt: "", now: "2026-12-10T01:20:00.000Z" });
-  assert.equal(quoting.status, firstBookingQuoteStatus);
+  assert.equal(quoting.status, "Quoting");
   const quoteFirst = firstBookingNotionProperties({ currentStatus: "New Work Order", existingAt: "", now: "2026-12-10T01:20:00.000Z", quoteFirst: true });
-  assert.equal(quoteFirst.status, "Quoting (Contacting Tenant)");
+  assert.equal(quoteFirst.status, "New Work Order");
+  assert.equal(firstBookingNotionStatus, "Contacting Tenant 1");
+  assert.equal(firstBookingQuoteStatus, "Quoting (Contacting Tenant)");
   const later = firstBookingNotionProperties({ currentStatus: "Contacting Tenant 1", existingAt: "2026-12-10T01:20:00.000Z", now: "2026-12-10T03:00:00.000Z" });
   assert.equal(later.status, "Contacting Tenant 1");
   assert.deepEqual(later.properties, {});
@@ -30,7 +31,7 @@ test("the first booking text uses Contacting Tenant 1 and Last Contact Attempt A
   const again = firstBookingNotionProperties({ currentStatus: "New Work Order", existingAt: "2026-12-10T01:20:00.000Z", now: "2026-12-10T05:00:00.000Z" });
   assert.equal(again.at, "2026-12-10T01:20:00.000Z");
   assert.equal(again.properties[firstBookingAtField], undefined);
-  assert.deepEqual(again.properties.Status, { select: { name: "Contacting Tenant 1" } });
+  assert.equal(again.properties.Status, undefined);
   const held = firstBookingNotionProperties({ currentStatus: "Contacting Tenant 0", existingAt: "2026-12-10T01:20:00.000Z", now: "2026-12-10T05:00:00.000Z" });
   assert.deepEqual(held.properties, {});
   assert.equal(held.at, "2026-12-10T01:20:00.000Z");

@@ -30,6 +30,9 @@ import { setContactMute, withJobMutes } from "@/lib/platform/contacts/mute-store
 import { loadIntroBounce } from "@/lib/platform/intro/bounce-store";
 import { applySmsPurposeLive } from "@/lib/sms-purpose-live";
 import { loadTemporarySuggestions } from "@/lib/jobs-app/temporary-suggestions";
+import { appendJobStepLog, listJobStepLogs, loadKeysCollectedAt, saveKeysCollectedAt, undoJobStepLog, updateJobStepChecklist } from "@/lib/platform/jobs/step-log-store";
+import { loadVisitScheduleMap, overlayDeskScheduled } from "@/lib/platform/jobs/schedule-sync-store";
+import type { StepChecklistJson } from "@/lib/jobs-app/step-log";
 
 export const maxDuration = 30;
 
@@ -70,17 +73,24 @@ export async function POST(request: Request) {
     const saved = await latestHandStatus(jobId).catch(() => null);
     const status = statusShown(loaded.job.status, saved);
     const introEmailStatus = bounce ? "bounced" : loaded.job.introEmailStatus;
+    const visits = await loadVisitScheduleMap([loaded.job.jobId]);
+    const scheduled = overlayDeskScheduled([{ jobId: loaded.job.jobId, scheduled: loaded.job.scheduled }], visits)[0]?.scheduled ?? loaded.job.scheduled;
+    const stepLogs = await listJobStepLogs(loaded.job.jobId);
+    const keysCollectedAt = await loadKeysCollectedAt(loaded.job.jobId);
     return jobsJson({
       ok: true,
       job: {
         ...loaded.job,
         contacts,
         status,
+        scheduled,
         visitDepartedAt,
         ...mark,
         introEmailStatus,
         introBouncedAt: bounce?.bouncedAt ?? "",
         introBounceRecipient: bounce?.recipient ?? "",
+        keysCollectedAt,
+        stepLogs,
       },
       family,
       bookingAllowed: bookingConfirmAllowed(phone).allowed,
@@ -257,6 +267,55 @@ export async function POST(request: Request) {
       body: text,
     });
     return jobsJson({ ...sent.body, sends: sent.body.ok }, sent.status);
+  }
+
+  if (action === "listStepLog") {
+    return jobsJson({ ok: true, logs: await listJobStepLogs(jobId), sends: false });
+  }
+
+  if (action === "appendStepLog") {
+    const stepKey = typeof body?.stepKey === "string" ? body.stepKey.trim() : "";
+    if (!stepKey) return jobsJson({ ok: false, message: "Choose a step." }, 400);
+    const log = await appendJobStepLog({
+      jobId,
+      business,
+      stepKey,
+      outcome: typeof body?.outcome === "string" ? body.outcome : "done",
+      contactId: typeof body?.contactId === "string" ? body.contactId : "",
+      contactLabel: typeof body?.contactLabel === "string" ? body.contactLabel : "",
+      appointmentAt: typeof body?.appointmentAt === "string" ? body.appointmentAt : "",
+      source: typeof body?.source === "string" ? body.source : "manual",
+      note: typeof body?.note === "string" ? body.note : "",
+      checklist: body?.checklist && typeof body.checklist === "object" ? body.checklist as StepChecklistJson : {},
+    });
+    if (!log) return jobsJson({ ok: false, message: "The step was not recorded." }, 502);
+    return jobsJson({ ok: true, log, sends: false });
+  }
+
+  if (action === "updateStepChecklist") {
+    const logId = typeof body?.logId === "string" ? body.logId : "";
+    const checklist = body?.checklist && typeof body.checklist === "object" ? body.checklist as StepChecklistJson : null;
+    if (!logId || !checklist) return jobsJson({ ok: false, message: "Choose a checklist." }, 400);
+    const saved = await updateJobStepChecklist(logId, checklist);
+    if (!saved) return jobsJson({ ok: false, message: "The checklist was not saved." }, 502);
+    return jobsJson({ ok: true, sends: false });
+  }
+
+  if (action === "undoStepLog") {
+    const logId = typeof body?.logId === "string" ? body.logId : "";
+    if (!logId) return jobsJson({ ok: false, message: "Choose a step." }, 400);
+    const saved = await undoJobStepLog(logId);
+    if (!saved) return jobsJson({ ok: false, message: "The step was not undone." }, 502);
+    return jobsJson({ ok: true, sends: false });
+  }
+
+  if (action === "keysCollected") {
+    const collected = body?.collected === true;
+    const at = await saveKeysCollectedAt(jobId, collected);
+    if (collected) {
+      await appendJobStepLog({ jobId, business, stepKey: "keys_collected", outcome: "done", source: "vacant" });
+    }
+    return jobsJson({ ok: true, keysCollectedAt: at, sends: false });
   }
 
   if (action === "smsPurpose") {

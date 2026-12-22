@@ -25,6 +25,9 @@ import { ActionHint } from "@/components/jobs/action-hint";
 import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel, neighbourEmailConfirmText, neighbourEmailLabel } from "@/lib/job-action-hints";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { NextStepCard } from "@/components/jobs/next-step-card";
+import { StepsBoard } from "@/components/jobs/steps-board";
+import { CallReturnPrompt, writeCallPending } from "@/components/jobs/step-trigger";
+import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
@@ -312,6 +315,47 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           </ul>
         ) : null}
       </header>
+      <StepsBoard
+        business={business}
+        jobId={id}
+        job={{
+          jobId: id,
+          business,
+          status: job.status,
+          vacant: job.vacant || family?.access === "vacant",
+          contactParty: job.contactParty,
+          neighbour: family?.neighbour === true || job.contacts.some((contact) => contact.role === "neighbour"),
+          fence: /fence/i.test(`${job.title} ${job.description}`),
+          hasEmail: job.contacts.some((contact) => contact.email.includes("@") && !contact.emailMuted),
+          hasPhone: job.contacts.some((contact) => Boolean(contact.phone.trim()) && !contact.phoneMuted),
+          scheduled: job.scheduled,
+        }}
+        logs={job.stepLogs ?? []}
+        inferred={{
+          introStatus: job.introEmailStatus,
+          introAt: job.introEmailAt,
+          introSkippedAt: job.introSkippedAt,
+          firstBookingAt: job.firstBookingAt,
+          smsSkippedAt: job.smsSkippedAt,
+          scheduled: job.scheduled,
+          bookSkippedAt: job.bookSkippedAt,
+          departedAt: job.departedAt,
+          visitDepartedAt: job.visitDepartedAt,
+          departSkippedAt: job.departSkippedAt,
+          completedAt: job.completedAt,
+          completionEmailed: job.completionEmailed,
+          keyPickupDate: job.keyPickupDate,
+          keysCollectedAt: job.keysCollectedAt,
+          keysReturned: job.keysReturned,
+          keysReturnedAt: job.keysReturnedAt,
+        }}
+        onChanged={() => void load()}
+      />
+      <CallReturnPrompt
+        business={business}
+        jobId={id}
+        job={{ jobId: id, business, status: job.status, vacant: job.vacant, hasEmail: job.contacts.some((contact) => contact.email.includes("@")) }}
+      />
       <NextStepCard
         jobId={id}
         business={business}
@@ -537,6 +581,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             ) : null}
             <p className="text-sm">Key email: {job.keyEmailStatus || "none"}</p>
             <label className="flex min-h-14 items-center gap-3 text-base">
+              <input type="checkbox" className="h-6 w-6 accent-black" checked={Boolean(job.keysCollectedAt)} onChange={(event) => void run("keysCollected", { collected: event.target.checked }, "Saving")} />
+              Keys collected{job.keysCollectedAt ? ` · ${job.keysCollectedAt.slice(0, 16).replace("T", " ")}` : ""}
+            </label>
+            {job.keysCollectedAt ? <FieldStepChecklist business={business} jobId={id} stepKey="keys_collected" status={job.status} vacant record={false} /> : null}
+            <label className="flex min-h-14 items-center gap-3 text-base">
               <input type="checkbox" className="h-6 w-6 accent-black" checked={job.keysReturned} onChange={(event) => void run("keys", { returned: event.target.checked }, "Saving")} />
               Keys returned{job.keysReturnedAt ? ` · ${job.keysReturnedAt.slice(0, 16).replace("T", " ")}` : ""}
             </label>
@@ -621,7 +670,7 @@ function ContactRow({
         <span>{contact.name || contactRoleTitle(contact.role)}</span>
       </p>
       <p className="flex flex-wrap items-center gap-2 text-sm">
-        <PhoneValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} />
+        <PhoneValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} onCall={() => writeCallPending(jobId, business)} />
         {contact.phone && contact.email ? <span>·</span> : null}
         <MutedValue value={contact.email} muted={contact.emailMuted} badge={wrongEmailLabel} />
       </p>

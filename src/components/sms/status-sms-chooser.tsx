@@ -14,7 +14,7 @@ import { firstBookingGreetingName, firstBookingSms } from "@/lib/sms-first-booki
 import { smsComposeHref } from "@/lib/sms-link";
 import { smsAgencyName, smsGroupOpenHref } from "@/lib/sms-reply-tenants";
 import type { SmsChooserFields } from "@/lib/sms-chooser";
-import { SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
+import { SmsPurposeChecklist, SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
 import { smsPurposeFromBrand } from "@/lib/sms-purpose";
 import {
   dateFromChip,
@@ -154,6 +154,7 @@ export function StatusSmsChooser({
           <SmsPurposeConfirm purpose={purpose.pending} busy={purpose.busy} error={purpose.error} onConfirm={() => void purpose.confirm()} onCancel={purpose.cancel} />
         ) : null}
         <SmsPurposeNote note={purpose.note} />
+        {purpose.logged && purpose.company ? <SmsPurposeChecklist business={purpose.company} jobId={job.jobId ?? ""} logId={purpose.logged.logId} stepKey={purpose.logged.stepKey} status={job.status} /> : null}
         <p className="text-base text-slate-700">No SMS for this status.</p>
         {fallbackHref && !onDraft ? (
           <a href={fallbackHref} onClick={() => purpose.markOpened()} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
@@ -171,6 +172,7 @@ export function StatusSmsChooser({
         <SmsPurposeConfirm purpose={purpose.pending} busy={purpose.busy} error={purpose.error} onConfirm={() => void purpose.confirm()} onCancel={purpose.cancel} />
       ) : null}
       <SmsPurposeNote note={purpose.note} />
+      {purpose.logged && purpose.company ? <SmsPurposeChecklist business={purpose.company} jobId={job.jobId ?? ""} logId={purpose.logged.logId} stepKey={purpose.logged.stepKey} status={job.status} /> : null}
       <div>
         <p className="text-sm text-slate-600">{index === 0 ? "Suggested" : "Other wording"}</p>
         <div className="mt-2 flex flex-col gap-2">

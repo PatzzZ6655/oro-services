@@ -17,6 +17,7 @@ import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from
 import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
 import { actionHint } from "@/lib/job-action-hints";
 import type { Business } from "@/lib/jobs-app/types";
+import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
 
 type Heard = {
   start: () => void;
@@ -605,6 +606,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {docUrl ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
           {quoteId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message || "Saved as accepted.")).catch((reason) => fail(reason))}>Mark accepted</JobsButton> : null}
           {offer === "email" && quoteId ? <><JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton><ActionHint id="quoteMarkSent" /></> : null}
+          <FieldStepChecklist business={business} jobId={jobId} stepKey="quote_sent" />
         </div>
       ) : null}
     </Screen>

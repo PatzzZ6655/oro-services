@@ -38,6 +38,7 @@ import { leaveDepartCatchHidden, leaveSmsReplyHref } from "@/lib/jobs-app/sms-re
 import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure-pick";
 import { isBusiness, type Business, type Contact } from "@/lib/jobs-app/types";
 import { clearVisit, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
+import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
 
 type Step = "checklist" | "outcome" | "details";
 
@@ -458,6 +459,7 @@ export function LeaveScreen() {
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
         {jobHeader}
         <p className="whitespace-pre-wrap text-lg">{result.summary || "Visit recorded."}</p>
+        <FieldStepChecklist business={result.business} jobId={current.jobId} stepKey="photos_leave" />
         {result.driveLink ? (
           <JobsLink href={result.driveLink} variant="outline">
             Open photo folder

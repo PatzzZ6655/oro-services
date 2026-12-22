@@ -14,7 +14,7 @@ import { messageBody, smsHref } from "@/lib/jobs-app/sms";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { PhoneValue } from "@/components/jobs/phone-value";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
-import { SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
+import { SmsPurposeChecklist, SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNote, useSmsPurposeFlow } from "@/components/sms/sms-purpose-panel";
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { wrongPhoneLabel } from "@/lib/intro-chip";
@@ -85,6 +85,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
         <SmsPurposeConfirm purpose={purpose.pending} busy={purpose.busy} error={purpose.error} onConfirm={() => void purpose.confirm()} onCancel={purpose.cancel} />
       ) : null}
       <SmsPurposeNote note={purpose.note} />
+      {purpose.logged && purpose.company ? <SmsPurposeChecklist business={purpose.company} jobId={id} logId={purpose.logged.logId} stepKey={purpose.logged.stepKey} status={job.status} /> : null}
       <p className="text-lg font-semibold">{job.address || job.title}</p>
       {job.vacant ? <p className="text-base">Vacant. Tenant and owner texts stay hidden.</p> : null}
       <label className="flex min-h-14 items-center gap-3 text-base">

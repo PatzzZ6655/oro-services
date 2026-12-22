@@ -282,6 +282,8 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
   const forms = idForms(id);
   const status = notionText(properties.Status);
   const description = notionText(properties["Job Description"]);
+  const scheduledDate = properties["Scheduled Date"];
+  const scheduledClear = Boolean(scheduledDate && typeof scheduledDate === "object" && (scheduledDate as { date?: unknown }).date === null);
   const scheduled = notionText(properties["Scheduled Date"]);
   const departed = notionText(properties["Departed At"]);
   const completed = notionText(properties["Completed At"]);
@@ -295,7 +297,7 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
        status_raw = CASE WHEN $2 <> '' THEN $2 ELSE status_raw END,
        status = CASE WHEN $2 <> '' THEN $2 ELSE status END,
        description = CASE WHEN $3 <> '' THEN $3 ELSE description END,
-       scheduled_at = CASE WHEN $4 <> '' THEN $4 ELSE scheduled_at END,
+       scheduled_at = CASE WHEN $4 <> '' THEN $4 WHEN $12 = 'clear-scheduled' THEN '' ELSE scheduled_at END,
        departed_at = CASE WHEN $5 <> '' THEN $5 ELSE departed_at END,
        completed_at = CASE WHEN $6 <> '' THEN $6 ELSE completed_at END,
        intro_email_status = CASE WHEN $8 <> '' THEN $8 ELSE intro_email_status END,
@@ -305,7 +307,7 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
        edited_at = now()
      WHERE notion_id = $1 OR notion_id = $7
      RETURNING notion_id`,
-    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar],
+    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar, scheduledClear ? "clear-scheduled" : ""],
   ).catch(() => []);
   if (rows.length > 0 && firstBookingAt) {
     await db(

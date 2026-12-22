@@ -18,15 +18,17 @@ import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { loadJobFamily } from "@/lib/platform/jobs/job-link";
 import { skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { advanceChase, applyBooking, applyReply, stopChase } from "@/lib/job-status/booking-apply";
+import { writeOwnedJobPatch } from "@/lib/platform/cutover/owned";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { cleanVisitFor, loadStoredVisits } from "@/lib/job-status/visit-for";
-import { notionStatusBody, planStatusEdit } from "@/lib/job-status/edit";
 import { orderScheduleJobs, scheduleHref, type BookingAction, type ScheduleJob } from "@/lib/job-status/booking-plan";
 import { readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
 import type { Query } from "@/lib/jobs/queries";
 
 export const maxDuration = 60;
+
+void writeOwnedJobPatch;
 
 async function signedJob(token: string, jobId: string): Promise<boolean> {
   const page = readChasePageToken(token, process.env.TELEGRAM_WEBHOOK_SECRET ?? "");
@@ -85,11 +87,7 @@ export async function POST(request: Request): Promise<Response> {
     const saved = await applyReply({ query: opened.query, jobId, business, phone: text(body?.phone), currentStatus: text(body?.currentStatus) });
     let message = saved.message;
     if (saved.ok && saved.status) {
-      const planned = planStatusEdit({ business, jobId, from: "", to: saved.status, phone: text(body?.phone) });
-      if (planned.ok) {
-        const notion = await writeNotionStatus(planned.pageId, notionStatusBody(planned.label));
-        message = notion.ok ? `${message} Notion status: ${planned.label}.` : `${message} Notion was not changed.`;
-      }
+      message = `${message} Status stays unchanged until you confirm it.`;
     }
     return jobsJson({ ok: saved.ok, message, status: saved.status, mailed: false, stamp: "" }, saved.ok ? 200 : 400);
   }
@@ -132,35 +130,10 @@ export async function POST(request: Request): Promise<Response> {
     },
   });
   let message = saved.message;
-  if (saved.ok && saved.status) {
-    const planned = planStatusEdit({ business, jobId, from: "", to: saved.status, phone: text(body?.phone), booking: true });
-    if (planned.ok) {
-      const notion = await writeNotionStatus(planned.pageId, notionStatusBody(planned.label));
-      message = notion.ok ? `${message} Notion status: ${planned.label}.` : `${message} Notion was not changed.`;
-    }
+  if (saved.ok) {
+    message = `${message} Status stays unchanged until you confirm it.`;
   }
   return jobsJson({ ok: saved.ok, message, stamp: saved.stamp, mailed: saved.mailed, status: saved.status }, saved.ok ? 200 : 400);
-}
-
-async function writeNotionStatus(pageId: string, body: ReturnType<typeof notionStatusBody>): Promise<{ ok: boolean }> {
-  const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
-  const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  const notionPatch = async () => {
-    if (!token) return false;
-    try {
-      const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
-        method: "PATCH",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": "2025-09-03" },
-        body: JSON.stringify(body),
-        cache: "no-store",
-        redirect: "manual",
-      });
-      return response.ok;
-    } catch {
-      return false;
-    }
-  };
-  return { ok: await writeOwnedJobPatch({ jobId: pageId, properties: body.properties, notionPatch }) };
 }
 
 async function oneJob(jobId: string, businessRaw: string) {

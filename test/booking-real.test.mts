@@ -118,6 +118,7 @@ test("applyBooking saves a real job when PLATFORM_REAL_CALENDAR is 1, and refuse
     assert.equal(booked.ok, true);
     assert.equal(booked.mailed, false);
     assert.equal(booked.status, "Scheduled");
+    assert.equal(sql.some((text) => text.includes("status_raw")), false);
     assert.match(booked.message, /No email was sent/);
     assert.equal(sql.some((text) => text.includes("INSERT INTO platform.job_visits")), true);
     assert.equal(sent.length, 0);
@@ -135,12 +136,13 @@ test("applyBooking saves a real job when PLATFORM_REAL_CALENDAR is 1, and refuse
       business: "emoro",
       jobId,
       from: "Contacting Tenant 1",
-      to: booked.status,
+      to: "Scheduled",
       phone: realPhone,
       env: process.env,
       booking: true,
     });
     assert.equal(planned.ok, true);
+    assert.equal(booked.status, "Scheduled");
   } finally {
     globalThis.fetch = original;
     restore("PLATFORM_REAL_CALENDAR", previous.calendar);

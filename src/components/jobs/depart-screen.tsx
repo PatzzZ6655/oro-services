@@ -15,6 +15,7 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { parseDepartArrival, readDepartArrival, writeDepartArrival } from "@/lib/jobs-app/next-visit";
 import { businessLabel, type DepartResult, type TodayJob } from "@/lib/jobs-app/types";
 import { loadVisit, saveVisit } from "@/lib/jobs-app/visit";
+import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
 
 type TodayResponse = { ok: true; date: string; jobs: TodayJob[]; message?: string };
 
@@ -128,6 +129,7 @@ export function DepartScreen() {
           }}
         />
         {done.result.sms ? null : <Alert>The server did not return a message. Navigation still works.</Alert>}
+        <FieldStepChecklist business={done.job.business} jobId={done.job.jobId} stepKey="depart_sms" status={done.job.status} />
         <JobsLink href={`/sms?job=${encodeURIComponent(done.job.jobId)}&business=${encodeURIComponent(done.job.business)}`} variant="outline">
           SMS for this job
         </JobsLink>

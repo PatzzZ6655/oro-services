@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { NextStepChecklist } from "@/components/jobs/next-step-checklist";
+import { suggestNextSteps } from "@/lib/jobs-app/step-library";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import {
   clearSmsPurposePending,
   readSmsPurposePending,
   smsPurposeAfterOpen,
-  smsPurposeCancelLabel,
   smsPurposeConfirmLabel,
   smsPurposeLinked,
   smsPurposeNone,
@@ -34,6 +35,7 @@ export function useSmsPurposeFlow(jobId: string, business: string) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [logged, setLogged] = useState<{ logId: string; stepKey: string } | null>(null);
 
   useEffect(() => {
     if (!linked) return;
@@ -74,11 +76,10 @@ export function useSmsPurposeFlow(jobId: string, business: string) {
 
   function markOpened() {
     if (!linked || !company) return;
-    if (smsPurposeAfterOpen(purpose) !== "pending") return;
     writeSmsPurposePending(browserStore(), {
       jobId,
       business: company,
-      purpose,
+      purpose: smsPurposeAfterOpen(purpose) === "pending" ? purpose : "contacting-1",
       openedAt: new Date().toISOString(),
     });
     setPending(purpose);
@@ -95,17 +96,21 @@ export function useSmsPurposeFlow(jobId: string, business: string) {
     setError("");
     setNote("");
     try {
-      const result = await postJobs<{ message?: string; jobStatus?: string }>("/jobs/api/job", {
-        action: "smsPurpose",
+      const stepKey = pending === "quoting" ? "quoting_contact_1" : pending === "in-progress" ? "in_progress_contact" : pending === "return-visit" ? "revisit" : pending === "after-sales" ? "after_sales_feedback" : pending === "contacting-2" ? "contacting_2" : pending === "contacting-3" ? "contacting_3" : "first_contact_sms";
+      const result = await postJobs<{ log?: { id: string }; message?: string }>("/jobs/api/job", {
+        action: "appendStepLog",
         business: company,
         jobId,
-        purpose: pending,
+        stepKey,
+        outcome: "sent",
+        source: "sms",
       });
       clearSmsPurposePending(browserStore(), jobId);
       setConfirming(false);
       setPending(null);
       setPurpose(smsPurposeNone);
-      setNote(result.message || smsPurposeSuccessLabel(pending, result.jobStatus ?? ""));
+      setLogged({ logId: result.log?.id ?? "", stepKey });
+      setNote(result.log ? "SMS logged. Confirm the next step below, or Skip." : (result.message || smsPurposeSuccessLabel(pending, "")));
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The job was not updated.");
     } finally {
@@ -123,7 +128,7 @@ export function useSmsPurposeFlow(jobId: string, business: string) {
     setNote("Job status was left unchanged.");
   }
 
-  return { linked, purpose, setPurpose, pending, confirming, busy, note, error, markOpened, confirm, cancel };
+  return { linked, purpose, setPurpose, pending, confirming, busy, note, error, markOpened, confirm, cancel, logged, company };
 }
 
 export function SmsPurposeFields({
@@ -167,8 +172,8 @@ export function SmsPurposeConfirm({
 }) {
   return (
     <section className="flex flex-col gap-3 rounded-2xl border border-black bg-white px-4 py-4">
-      <p className="text-base font-semibold text-black">Did you send the SMS?</p>
-      <p className="text-sm text-slate-600">短信发出了吗？确认后才会更新工单。</p>
+      <p className="text-base font-semibold text-black">Log this SMS?</p>
+      <p className="text-sm text-slate-600">Pick the outcome. Job status stays until you confirm it on the next-step checklist.</p>
       <button
         type="button"
         disabled={busy}
@@ -183,7 +188,7 @@ export function SmsPurposeConfirm({
         onClick={onCancel}
         className="flex min-h-14 items-center justify-center rounded-2xl border border-black bg-white px-4 text-center text-lg font-semibold text-black disabled:opacity-40"
       >
-        {`${smsPurposeCancelLabel("zh")} / ${smsPurposeCancelLabel("en")}`}
+        Skip
       </button>
       {error ? <p className="rounded-2xl border border-black bg-white px-3 py-2 text-base text-black">{error}</p> : null}
     </section>
@@ -193,4 +198,21 @@ export function SmsPurposeConfirm({
 export function SmsPurposeNote({ note }: { note: string }) {
   if (!note) return null;
   return <p className="text-base font-semibold text-black">{note}</p>;
+}
+
+export function SmsPurposeChecklist({
+  business,
+  jobId,
+  logId,
+  stepKey,
+  status = "",
+}: {
+  business: Business;
+  jobId: string;
+  logId: string;
+  stepKey: string;
+  status?: string;
+}) {
+  if (!logId) return null;
+  return <NextStepChecklist business={business} jobId={jobId} logId={logId} suggestion={suggestNextSteps(stepKey, { jobId, business, status })} currentStatus={status} />;
 }

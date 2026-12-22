@@ -16,6 +16,7 @@ import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import type { Query } from "@/lib/jobs/queries";
+import { loadVisitScheduleMap, overlayDeskScheduled } from "@/lib/platform/jobs/schedule-sync-store";
 
 const notionVersion = "2025-09-03";
 
@@ -54,6 +55,8 @@ export type JobRecord = {
   keyEmailStatus: string;
   keysReturned: boolean;
   keysReturnedAt: string;
+  keysCollectedAt?: string;
+  stepLogs?: import("@/lib/jobs-app/step-log").StepLogEntry[];
   neighbour: NeighbourProgress;
   neighbourAt: string;
   description: string;
@@ -292,11 +295,17 @@ function contactFromPage(item: unknown): JobContact | null {
   };
 }
 
+async function withVisitSchedule(job: JobRecord): Promise<JobRecord> {
+  const visits = await loadVisitScheduleMap([job.jobId]).catch(() => new Map<string, string>());
+  const scheduled = overlayDeskScheduled([{ jobId: job.jobId, scheduled: job.scheduled }], visits)[0]?.scheduled ?? job.scheduled;
+  return { ...job, scheduled };
+}
+
 export async function loadJob(business: Business, jobId: string, fetchImpl?: FetchLike, query?: Query | null): Promise<{ ok: true; job: JobRecord } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(jobId);
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
   const copied = neonPrimaryOn() || neonOnlyOn() ? await loadNeonJob(business, id, query).catch(() => null) : null;
-  if (copied && (neonOnlyOn() || neonOwnsJob(copied.createdAt))) return { ok: true, job: copied };
+  if (copied && (neonOnlyOn() || neonOwnsJob(copied.createdAt))) return { ok: true, job: await withVisitSchedule(copied) };
   if (neonOnlyOn()) return { ok: false, status: 404, message: "That job could not be read." };
   const page = await notion(`pages/${id}`, { method: "GET" }, fetchImpl);
   if (!page || !page.ok) return { ok: false, status: 404, message: "That job could not be read." };
@@ -304,7 +313,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
   const properties = json?.properties;
   if (!properties) return { ok: false, status: 404, message: "That job could not be read." };
   const notionCreatedAt = typeof json.created_time === "string" ? json.created_time : "";
-  if (copied && !(copied.createdAt ?? "").trim() && neonOwnsJob(notionCreatedAt)) return { ok: true, job: copied };
+  if (copied && !(copied.createdAt ?? "").trim() && neonOwnsJob(notionCreatedAt)) return { ok: true, job: await withVisitSchedule(copied) };
   const source = jobs[business];
   const linked = linkedContactIds(properties.Contacts);
   const fromRelation: JobContact[] = [];
@@ -362,7 +371,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
       pmPhone = phoneOf(body?.properties?.Phone);
     }
   }
-  return { ok: true, job: {
+  return { ok: true, job: await withVisitSchedule({
     business,
     jobId: id,
     title: titleText(properties.Job),
@@ -392,7 +401,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
     firstBookingAt: dateStart(properties["Last Contact Attempt At"]),
     pmPhone,
     contacts: people,
-  } };
+  }) };
 }
 
 export { contactDisplay } from "@/lib/jobs-app/contact-save";

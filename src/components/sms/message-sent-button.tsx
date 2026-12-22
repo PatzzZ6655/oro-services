@@ -9,7 +9,7 @@ import { messageSentLabel } from "@/lib/sms-message-sent";
 
 export { messageSentLabel };
 
-/** The only control that records the first booking text. Opening Messages does not. */
+/** Records the first booking text on the Steps board. It does not change job status. */
 export function MessageSentButton({
   language,
   business,

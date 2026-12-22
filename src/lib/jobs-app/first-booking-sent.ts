@@ -25,6 +25,5 @@ export function firstBookingNotionProperties(input: { currentStatus: string; exi
   const next = statusAfterFirstBooking(input.currentStatus, input.quoteFirst === true);
   const properties: Record<string, unknown> = {};
   if (!input.existingAt.trim()) properties[firstBookingAtField] = { date: { start: at } };
-  if (next) properties.Status = { select: { name: next } };
-  return { properties, status: next ?? input.currentStatus.trim(), at };
+  return { properties, status: input.currentStatus.trim(), at };
 }
