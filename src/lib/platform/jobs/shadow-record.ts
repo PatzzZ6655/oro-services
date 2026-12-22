@@ -8,6 +8,7 @@ import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/plat
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 import type { Query } from "@/lib/jobs/queries";
 import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
+import { compactNotionId, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
 
 export type JobAudit = {
   jobId: string;
@@ -93,7 +94,15 @@ function amountParam(value: string): string | null {
 export async function importUneditedJobs(jobs: readonly SampleJob[], query: Query | null, branchId: string): Promise<{ ok: boolean; reason: string }> {
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return guarded;
+  const backupPages = await loadNativeBackupPages(guarded.query);
+  const nativeIds = new Set(
+    (await guarded.query<{ notion_id: string }>(`SELECT notion_id FROM platform.jobs WHERE native_source = 'native'`).catch(() => []))
+      .map((row) => compactNotionId(row.notion_id))
+      .filter(Boolean),
+  );
   for (const job of jobs) {
+    const jobKey = compactNotionId(job.id);
+    if (jobKey && (backupPages.has(jobKey) || nativeIds.has(jobKey))) continue;
     if (job.propertyId && job.address && job.address !== "No address") {
       await guarded.query(
         `INSERT INTO platform.properties (notion_id, business, address)

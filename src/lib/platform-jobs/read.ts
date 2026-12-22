@@ -26,14 +26,27 @@ export async function readNotionBoard(token: string, today: string, fetchImpl: F
       const { listNeonDeskJobs } = await import("@/lib/platform/cutover/neon-jobs");
       const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
       const copied = (await Promise.all((["emoro", "emporo"] as const).map((business) => listNeonDeskJobs(business).catch(() => [])))).flat();
-      const owned = new Map(copied.filter((job) => job.native === true || neonOwnsJob(job.createdAt || "")).map((job) => [job.jobId.replace(/-/g, "").toLowerCase(), job]));
-      read.source.jobs = read.source.jobs.map((job) => {
+      const owned = new Map<string, (typeof copied)[number]>();
+      for (const job of copied.filter((row) => row.native === true || neonOwnsJob(row.createdAt || ""))) {
+        const keys = [job.jobId, job.notionPageId ?? ""].map((id) => id.replace(/-/g, "").toLowerCase()).filter(Boolean);
+        for (const key of keys) {
+          const existing = owned.get(key);
+          if (existing?.native === true && job.native !== true) continue;
+          owned.set(key, job);
+        }
+      }
+      read.source.jobs = read.source.jobs.flatMap((job) => {
         const own = owned.get(job.notionId.replace(/-/g, "").toLowerCase());
-        if (!own) return job;
-        return { ...job, title: own.title || job.title, address: own.address || job.address, status: own.status || job.status, description: own.description || job.description, scheduledAt: own.scheduled || job.scheduledAt };
+        if (!own) return [job];
+        if (own.native === true && own.jobId.replace(/-/g, "").toLowerCase() !== job.notionId.replace(/-/g, "").toLowerCase()) return [];
+        return [{ ...job, title: own.title || job.title, address: own.address || job.address, status: own.status || job.status, description: own.description || job.description, scheduledAt: own.scheduled || job.scheduledAt }];
       });
+      const appended = new Set<string>();
       for (const job of owned.values()) {
-        if (read.source.jobs.some((item) => item.notionId.replace(/-/g, "").toLowerCase() === job.jobId.replace(/-/g, "").toLowerCase())) continue;
+        const localId = job.jobId.replace(/-/g, "").toLowerCase();
+        if (!localId || appended.has(localId)) continue;
+        appended.add(localId);
+        if (read.source.jobs.some((item) => item.notionId.replace(/-/g, "").toLowerCase() === localId)) continue;
         read.source.jobs.push({
           notionId: job.jobId,
           business: job.business,

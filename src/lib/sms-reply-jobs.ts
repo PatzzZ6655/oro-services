@@ -611,14 +611,16 @@ async function ownedJobsWhenNotionFails(): Promise<SmsOpenJob[] | null> {
   const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
   if (!neonPrimaryOn()) return null;
   const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
-  const copied = await copiedDeskJobs();
+  const { preferNativeDeskJobs } = await import("@/lib/platform/cutover/source");
+  const copied = preferNativeDeskJobs(await copiedDeskJobs());
   return copied.filter((job) => job.native === true || neonOwnsJob(job.createdAt || ""));
 }
 
 export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
   const { neonOnlyOn } = await import("@/lib/platform/cutover/flags");
   if (neonOnlyOn()) {
-    return { status: 200, body: { ok: true, jobs: await copiedDeskJobs() } };
+    const { chooseDeskJobs } = await import("@/lib/platform/cutover/source");
+    return { status: 200, body: { ok: true, jobs: chooseDeskJobs([], await copiedDeskJobs()) } };
   }
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   const call = fetchImpl ?? globalThis.fetch;

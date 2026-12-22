@@ -158,6 +158,7 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
   }
   const opened = query === undefined ? await openBillingQuery().catch(() => null) : query ? { query, branch: "" } : null;
   const owned = new Map<string, OpenClawJob>();
+  const nativeByPage = new Map<string, string>();
   const token = onlyNeon ? "" : (process.env.NOTION_TOKEN?.trim() ?? "");
   if (opened && neonOpenClawOn()) {
     const rows = await opened.query<{
@@ -236,9 +237,19 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
     ).catch(() => []);
+    const { loadNotionPageMap } = await import("@/lib/platform/cutover/backup");
+    const nativeRows = await opened.query<{ notion_id: string }>(
+      `SELECT notion_id FROM platform.jobs WHERE native_source = 'native'`,
+    ).catch(() => []);
+    const nativePages = await loadNotionPageMap(opened.query, nativeRows.map((row) => row.notion_id)).catch(() => new Map<string, string>());
+    for (const [localId, pageId] of nativePages) {
+      const pageKey = sameId(pageId);
+      if (pageKey) nativeByPage.set(pageKey, localId);
+    }
     for (const row of jobRows) {
       const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
       const native = row.native_source === "native";
+      if (!native && nativeByPage.has(sameId(row.notion_id))) continue;
       if (!native && !neonOwnsJob(createdAt) && !onlyNeon) continue;
       const jobTenants = tenants.filter((tenant) => sameId(tenant.job_id) === sameId(row.notion_id)).map((tenant) => ({
         id: tenant.id,
@@ -331,8 +342,10 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
     for (const job of notionJobs) {
       const key = sameId(job.jobId);
       seen.add(key);
-      const own = owned.get(key);
+      const nativeId = nativeByPage.get(key) ?? "";
+      const own = owned.get(key) ?? (nativeId ? owned.get(sameId(nativeId)) : undefined);
       if (own) {
+        seen.add(sameId(own.id));
         jobs.push(own);
         continue;
       }

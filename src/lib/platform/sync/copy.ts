@@ -6,6 +6,7 @@ import { mapInvoice, mapJob, mapQuote } from "@/lib/platform/map";
 import { syncAllowed } from "@/lib/platform/parallel/report";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { compactNotionId, isNativeBackupPage } from "@/lib/platform/cutover/native-copy";
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
@@ -133,8 +134,9 @@ async function queryNotion(input: { source: SyncSource; watermark: string; curso
   };
 }
 
-async function writeJob(query: Query, business: Business, page: NotionPage): Promise<void> {
+async function writeJob(query: Query, business: Business, page: NotionPage): Promise<boolean> {
   const mapped = mapJob(business, page, []);
+  if (await isNativeBackupPage(query, mapped.notionId || String(page.id ?? ""))) return false;
   const raw = selectName(page.properties?.Status);
   const inactive = pageIsInactive(page);
   await query(
@@ -159,6 +161,7 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
   if (mapped.googleCalendarEventId) {
     await query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [mapped.notionId, mapped.googleCalendarEventId]);
   }
+  return true;
 }
 
 async function writeDocuments(query: Query, business: Business, parentKind: "quote" | "invoice", parentId: string, documents: { id: string; label: string; externalId: string; url: string }[]): Promise<void> {
@@ -273,18 +276,11 @@ async function rowExists(query: Query, sql: string, id: string): Promise<boolean
   return rows.length > 0;
 }
 
-function compactPageId(value: string): string {
-  return value.replace(/-/g, "").toLowerCase();
-}
-
 /** Native jobs keep a local UUID in platform.jobs.notion_id. Backup records the Notion page id on job_edits. */
 async function backedUpNativeJob(query: Query, pageId: string): Promise<boolean> {
-  const compact = compactPageId(pageId);
+  const compact = compactNotionId(pageId);
   if (!compact) return false;
-  const rows = await query<{ before_text: string | null; after_text: string | null }>(
-    `SELECT before_text, after_text FROM platform.job_edits WHERE action = 'notion-page-id'`,
-  ).catch(() => []);
-  return rows.some((row) => compactPageId(row.before_text ?? "") === compact || compactPageId(row.after_text ?? "") === compact);
+  return isNativeBackupPage(query, compact);
 }
 
 async function notionJobCreatedAt(jobId: string, token: string, fetchImpl: typeof fetch): Promise<string> {
@@ -327,7 +323,11 @@ async function skipNeonOwnedCopy(
 ): Promise<boolean> {
   if (source.kind === "job") {
     const pageId = String(page.id ?? "");
-    if (await backedUpNativeJob(query, pageId || notionId(page.id))) return true;
+    if (await backedUpNativeJob(query, pageId) || await backedUpNativeJob(query, notionId(page.id))) return true;
+  }
+  if (source.kind === "visit") {
+    const visit = visitFields(page);
+    if (visit && await backedUpNativeJob(query, visit.jobId)) return true;
   }
   if (!neonPrimaryOn()) return false;
   if (source.kind === "job") {
@@ -370,8 +370,7 @@ async function fillMissingJobCreatedAt(query: Query, page: NotionPage): Promise<
 
 async function writePage(query: Query, source: SyncSource, page: NotionPage): Promise<boolean> {
   if (source.kind === "job") {
-    await writeJob(query, source.business, page);
-    return true;
+    return writeJob(query, source.business, page);
   }
   if (source.kind === "invoice") {
     await writeInvoice(query, source.business, page);

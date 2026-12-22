@@ -42,13 +42,43 @@ function deskJobKeys(job: SmsOpenJob): string[] {
   return keys.filter(Boolean);
 }
 
+/** A mapped copied row never replaces the native job, whatever order the rows arrive in. */
+export function preferNativeDeskJobs(jobs: readonly SmsOpenJob[]): SmsOpenJob[] {
+  const nativeKeys = new Set<string>();
+  for (const job of jobs) {
+    if (job.native !== true) continue;
+    for (const key of deskJobKeys(job)) nativeKeys.add(key);
+  }
+  const kept: SmsOpenJob[] = [];
+  const seen = new Set<string>();
+  for (const job of jobs) {
+    if (job.native === true) {
+      const id = sameId(job.jobId);
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      kept.push(job);
+      continue;
+    }
+    if (deskJobKeys(job).some((key) => nativeKeys.has(key))) continue;
+    kept.push(job);
+  }
+  return kept;
+}
+
+function rememberNeonJob(neonById: Map<string, SmsOpenJob>, job: SmsOpenJob): void {
+  for (const key of deskJobKeys(job)) {
+    const existing = neonById.get(key);
+    if (existing?.native === true && job.native !== true) continue;
+    neonById.set(key, job);
+  }
+}
+
 export function chooseDeskJobs(notionJobs: readonly SmsOpenJob[], neonJobs: readonly SmsOpenJob[], env: object = process.env): SmsOpenJob[] {
-  if (neonOnlyOn(env)) return [...neonJobs];
+  const neon = preferNativeDeskJobs(neonJobs);
+  if (neonOnlyOn(env)) return neon;
   if (!neonPrimaryOn(env)) return [...notionJobs];
   const neonById = new Map<string, SmsOpenJob>();
-  for (const job of neonJobs) {
-    for (const key of deskJobKeys(job)) neonById.set(key, job);
-  }
+  for (const job of neon) rememberNeonJob(neonById, job);
   const seen = new Set<string>();
   const chosen: SmsOpenJob[] = [];
   for (const job of notionJobs) {
@@ -61,7 +91,7 @@ export function chooseDeskJobs(notionJobs: readonly SmsOpenJob[], neonJobs: read
     const createdAt = job.createdAt || copied?.createdAt || "";
     chosen.push(copied && (copied.native === true || neonOwnsJob(createdAt, env)) ? copied : job);
   }
-  for (const job of neonJobs) {
+  for (const job of neon) {
     if (deskJobKeys(job).some((key) => seen.has(key))) continue;
     if (job.native === true || neonOwnsJob(job.createdAt, env)) chosen.push(job);
   }

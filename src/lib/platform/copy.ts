@@ -16,6 +16,7 @@ import {
   upsertQuote,
   upsertWarranty,
 } from "@/lib/platform/store";
+import { compactNotionId, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
 
 const businesses: Business[] = ["emoro", "emporo"];
 
@@ -97,7 +98,9 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
   }
 
   const contactById = new Map<string, MappedContact>(people.map((row) => [row.notionId, row]));
+  const backupPages = await loadNativeBackupPages(query);
   for (const job of jobs) {
+    if (backupPages.has(compactNotionId(job.notionId))) continue;
     job.propertyId = known(propertyIds, job.propertyId);
     job.customerId = known(contactIds, job.customerId);
     job.contactIds = job.contactIds.filter((id) => contactIds.has(id));
