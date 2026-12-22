@@ -2,6 +2,8 @@ import { tenantWorkDescription, withoutScreenshotNote } from "@/lib/jobs-app/ten
 
 export type SmsPerson = { name: string; phone: string };
 
+export type SmsTemporaryContact = { name: string; phone: string; note?: string };
+
 export type SmsChooserFields = {
   jobId?: string;
   business?: "emoro" | "emporo";
@@ -15,6 +17,7 @@ export type SmsChooserFields = {
   tenantPhone: string;
   pmPhone: string;
   tenants?: SmsPerson[];
+  temporaryContacts?: SmsTemporaryContact[];
   description?: string;
   area?: string;
   time?: string;
@@ -59,6 +62,22 @@ function peopleFromParams(params: URLSearchParams): SmsPerson[] {
   return phone || name ? [{ name, phone }] : [];
 }
 
+function temporaryFromParams(params: URLSearchParams): SmsTemporaryContact[] {
+  const listed: SmsTemporaryContact[] = [];
+  for (const raw of params.getAll("temp")) {
+    const [name = "", phone = "", note = ""] = raw.split("|");
+    const person = {
+      name: name.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, 80),
+      phone: phone.trim().slice(0, 22),
+      note: note.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, 200),
+    };
+    if (!person.phone || listed.some((item) => item.phone === person.phone)) continue;
+    listed.push(person.note ? person : { name: person.name, phone: person.phone });
+    if (listed.length >= 8) break;
+  }
+  return listed;
+}
+
 export function smsChooserFromParams(params: URLSearchParams): SmsChooserFields {
   const pmName = one(params, "pm", 80);
   const vacant = params.get("vacant");
@@ -80,6 +99,7 @@ export function smsChooserFromParams(params: URLSearchParams): SmsChooserFields 
     tenantPhone: tenants[0]?.phone || one(params, "to", 22),
     pmPhone: one(params, "pmto", 22),
     tenants,
+    temporaryContacts: temporaryFromParams(params),
     description,
     area: one(params, "area", 20),
     time: one(params, "time", 20),
@@ -92,6 +112,9 @@ export function mergeSmsChooser(fromLink: SmsChooserFields, fromJob: SmsChooserF
   const linkPeople = (fromLink.tenants ?? []).filter((person) => person.phone.trim());
   const jobPeople = (fromJob.tenants ?? []).filter((person) => person.phone.trim());
   const tenants = jobPeople.length >= linkPeople.length && jobPeople.length > 0 ? jobPeople : linkPeople.length > 0 ? linkPeople : jobPeople;
+  const jobTemporary = (fromJob.temporaryContacts ?? []).filter((person) => person.phone.trim());
+  const linkTemporary = (fromLink.temporaryContacts ?? []).filter((person) => person.phone.trim());
+  const temporaryContacts = jobTemporary.length > 0 ? jobTemporary : linkTemporary;
   const primary = tenants[0];
   const storedChosen = Boolean(stored.area || stored.time || stored.visits);
   return {
@@ -108,6 +131,7 @@ export function mergeSmsChooser(fromLink: SmsChooserFields, fromJob: SmsChooserF
     tenantPhone: primary?.phone || fromJob.tenantPhone || fromLink.tenantPhone,
     pmPhone: fromJob.pmPhone || fromLink.pmPhone,
     tenants,
+    temporaryContacts,
     description: (fromJob.description || fromLink.description || "").trim(),
     area: storedChosen ? stored.area ?? "" : fromLink.area ?? "",
     time: storedChosen ? stored.time ?? "" : fromLink.time ?? "",
@@ -125,6 +149,7 @@ export function appendChooserContext(
     time?: string;
     visits?: string;
     tenants?: readonly SmsPerson[];
+    temporaryContacts?: readonly SmsTemporaryContact[];
   },
 ): void {
   const jobId = input.jobId?.trim() ?? "";
@@ -140,6 +165,12 @@ export function appendChooserContext(
     const phone = person.phone.trim();
     if (!phone) continue;
     params.append("who", `${person.name.replace(/[|\u0000-\u001F]+/g, " ").trim().slice(0, 80)}|${phone.slice(0, 22)}`);
+  }
+  for (const person of input.temporaryContacts ?? []) {
+    const phone = person.phone.trim();
+    if (!phone) continue;
+    const note = (person.note ?? "").replace(/[|\u0000-\u001F]+/g, " ").trim().slice(0, 200);
+    params.append("temp", `${person.name.replace(/[|\u0000-\u001F]+/g, " ").trim().slice(0, 80)}|${phone.slice(0, 22)}|${note}`);
   }
 }
 
@@ -160,6 +191,7 @@ export function smsPickToChooser(job: {
   tenantPhone: string;
   pmPhone: string;
   tenants?: SmsPerson[];
+  temporaryContacts?: SmsTemporaryContact[];
   description?: string;
 }): SmsChooserFields {
   const tenants = job.tenants?.length ? job.tenants : job.tenantPhone ? [{ name: job.tenantName, phone: job.tenantPhone }] : [];
@@ -176,6 +208,7 @@ export function smsPickToChooser(job: {
     tenantPhone: tenants[0]?.phone || job.tenantPhone,
     pmPhone: job.pmPhone,
     tenants,
+    temporaryContacts: job.temporaryContacts,
     description: withoutScreenshotNote(job.description ?? ""),
   };
 }

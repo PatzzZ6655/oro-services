@@ -9,6 +9,8 @@ import type { Business } from "@/lib/jobs-app/types";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { hiddenName } from "@/lib/platform/jobs/edit";
 import { sameDeskTenant } from "@/lib/jobs-app/desk-tenants";
+import type { TemporarySuggestion } from "@/lib/jobs-app/temporary-contact";
+import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 
 type DeskTenant = {
   pageId: string;
@@ -201,7 +203,7 @@ function ContactEditor({ contact, role, business, jobId, address, onSaved }: {
         jobId={jobId}
         address={address}
         pageId={contact.pageId}
-        initial={{ name: contact.name, phone: contact.phone, email: contact.email }}
+        initial={{ name: contact.name, phone: contact.phone, email: contact.email, note: contact.note ?? "" }}
         onCancel={() => setEditing(false)}
         onSaved={() => { setEditing(false); onSaved(); }}
       />
@@ -209,7 +211,7 @@ function ContactEditor({ contact, role, business, jobId, address, onSaved }: {
   }
   return (
     <div className="text-sm text-slate-900">
-      <p>{contact.name || "—"}</p>
+      <p className="flex flex-wrap items-center gap-2">{role === "other" ? <TemporaryBadge business={business} note={contact.note} /> : null}<span>{contact.name || "—"}</span></p>
       <p>{contact.phone ? <PhoneValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} /> : "No phone"}{contact.email ? ` · ${contact.email}` : ""}</p>
       <button type="button" className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900" onClick={() => setEditing(true)}>Edit</button>
     </div>
@@ -222,34 +224,65 @@ function ContactForm({ role, business, jobId, address, pageId, initial, onCancel
   jobId: string;
   address: string;
   pageId?: string;
-  initial?: { name: string; phone: string; email: string };
+  initial?: { name: string; phone: string; email: string; note?: string };
   onCancel: () => void;
   onSaved: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [phone, setPhone] = useState(initial?.phone ?? "");
   const [email, setEmail] = useState(initial?.email ?? "");
+  const [note, setNote] = useState(initial?.note ?? "");
+  const [suggestions, setSuggestions] = useState<TemporarySuggestion[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (pageId || role !== "other") return;
+    let cancel = false;
+    postJobs<{ suggestions?: TemporarySuggestion[] }>("/jobs/api/job", { action: "temporarySuggestions", business, jobId })
+      .then((loaded) => { if (!cancel) setSuggestions(loaded.suggestions ?? []); })
+      .catch(() => { if (!cancel) setSuggestions([]); });
+    return () => { cancel = true; };
+  }, [business, jobId, pageId, role]);
+  function save(next: { name: string; phone: string; email: string; note: string }, existingId?: string) {
+    setBusy(true);
+    setError("");
+    const body = existingId
+      ? { action: "edit", business, jobId, pageId: existingId, role, name: next.name, phone: next.phone, email: next.email, note: next.note, address }
+      : { action: "add", business, jobId, role, name: next.name, phone: next.phone, email: next.email, note: next.note, address };
+    postJobs("/jobs/api/job", body)
+      .then(() => onSaved())
+      .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "The contact could not be saved."))
+      .finally(() => setBusy(false));
+  }
   return (
     <form
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        setBusy(true);
-        setError("");
-        const body = pageId
-          ? { action: "edit", business, jobId, pageId, role, name, phone, email, address }
-          : { action: "add", business, jobId, role, name, phone, email, address };
-        postJobs("/jobs/api/job", body)
-          .then(() => onSaved())
-          .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "The contact could not be saved."))
-          .finally(() => setBusy(false));
+        save({ name, phone, email, note }, pageId);
       }}
     >
+      {!pageId && role === "other" && suggestions.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-slate-500">Reuse from same address</p>
+          {suggestions.map((item) => (
+            <button
+              key={`${item.phone}-${item.name}`}
+              type="button"
+              disabled={busy}
+              className="inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-left text-sm font-semibold text-slate-900 disabled:text-slate-400"
+              onClick={() => save({ name: item.name, phone: item.phone, email: item.email, note: item.note })}
+            >
+              <TemporaryBadge business={business} note={item.note} />
+              <span>{item.name || "Temporary contact"}{item.phone ? ` · ${item.phone}` : ""}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className="min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" />
       <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Mobile" inputMode="tel" className="min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" />
       <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className="min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" />
+      {role === "other" ? <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Note / relation (optional)" className="min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" /> : null}
       {error ? <p className="text-sm text-rose-800">{error}</p> : null}
       <div className="flex gap-3">
         <button type="submit" disabled={busy} className="inline-flex min-h-11 w-fit cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 disabled:text-slate-400">Save</button>

@@ -143,19 +143,27 @@ async function loadFirstBookingAt(db: Query, forms: [string, string]): Promise<s
 
 /** Own-database contacts keep the role saved on the job. Tenants already stored only in job_tenants stay tenants. */
 async function loadOwnedContacts(db: Query, forms: [string, string]): Promise<JobContact[]> {
-  const linked = await db<{ id: string; name: string | null; phone: string | null; email: string | null; role: string | null }>(
+  type Linked = { id: string; name: string | null; phone: string | null; email: string | null; role: string | null; note?: string | null };
+  const linked = await db<Linked>(
+    `SELECT c.notion_id AS id, c.name, c.phone, c.email, jc.role, jc.note
+     FROM platform.job_contacts jc
+     JOIN platform.contacts c ON c.notion_id = jc.contact_id
+     WHERE (jc.job_id = $1 OR jc.job_id = $2) AND jc.role <> 'customer'`,
+    [forms[0], forms[1]],
+  ).catch(() => db<Linked>(
     `SELECT c.notion_id AS id, c.name, c.phone, c.email, jc.role
      FROM platform.job_contacts jc
      JOIN platform.contacts c ON c.notion_id = jc.contact_id
      WHERE (jc.job_id = $1 OR jc.job_id = $2) AND jc.role <> 'customer'`,
     [forms[0], forms[1]],
-  ).catch(() => []);
+  ).catch(() => []));
   const contacts: JobContact[] = linked.map((row) => ({
     pageId: row.id,
     name: row.name ?? "",
     phone: row.phone ?? "",
     email: row.email ?? "",
     role: contactRole(row.role ?? ""),
+    note: row.note ?? "",
     googleStatus: "",
   }));
   const seen = new Set(contacts.map((contact) => contact.pageId.replace(/-/g, "").toLowerCase()));

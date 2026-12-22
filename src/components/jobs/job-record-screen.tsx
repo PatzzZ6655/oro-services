@@ -11,7 +11,9 @@ import { overdueLabel } from "@/lib/platform/billing/invoice-reminder";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { contactDisplay, contactSaveLine } from "@/lib/jobs-app/contact-save";
 import type { JobContact, JobRecord } from "@/lib/jobs-app/job-record";
-import { guidedNext, nextNeighbourProgress, roleLabel, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { guidedNext, nextNeighbourProgress, contactRoleTitle, contactRoles, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import type { TemporarySuggestion } from "@/lib/jobs-app/temporary-contact";
+import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 import { jobHasInstalment, listPlaceholder } from "@/lib/jobs-app/invoice";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { quotingStatus, showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
@@ -37,10 +39,10 @@ import { stageLine } from "@/lib/job-status/stage";
 import type { JobFamily } from "@/lib/platform/jobs/job-link";
 
 const groups: { role: ContactRole; title: string }[] = [
+  { role: "other", title: "Temporary contact" },
   { role: "tenant", title: "Tenants" },
   { role: "owner", title: "Owner" },
   { role: "neighbour", title: "Neighbours" },
-  { role: "other", title: "Other" },
 ];
 
 type ListedInvoice = {
@@ -84,6 +86,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [relation, setRelation] = useState("");
+  const [suggestions, setSuggestions] = useState<TemporarySuggestion[]>([]);
   const [pickup, setPickup] = useState("");
   const [nativeKey, setNativeKey] = useState(false);
   const [nativeNeighbour, setNativeNeighbour] = useState(false);
@@ -163,6 +167,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     setNeighbourId(neighbour?.pageId ?? "");
     return data.job;
   }
+
+  useEffect(() => {
+    let cancel = false;
+    postJobs<{ suggestions?: TemporarySuggestion[] }>("/jobs/api/job", { action: "temporarySuggestions", business, jobId: id })
+      .then((loaded) => { if (!cancel) setSuggestions(loaded.suggestions ?? []); })
+      .catch(() => { if (!cancel) setSuggestions([]); });
+    return () => { cancel = true; };
+  }, [business, id]);
 
   useEffect(() => {
     let cancel = false;
@@ -461,21 +473,40 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         className={failed === "add" ? "flex flex-col gap-3 rounded-2xl border border-red-600 p-4" : "flex flex-col gap-3"}
         onSubmit={(event) => {
           event.preventDefault();
-          void run("add", { role, name, phone, email, address: job.address }, "Saving").then((saved) => {
+          void run("add", { role, name, phone, email, note: role === "other" ? relation : "", address: job.address }, "Saving").then((saved) => {
             if (!saved) return;
             setName("");
             setPhone("");
             setEmail("");
+            setRelation("");
           });
         }}
       >
         <h2 className="text-lg font-semibold">Add contact</h2>
         <select value={role} onChange={(event) => setRole(contactRoleValue(event.target.value))} className={redBorder(fieldClass, failed === "add")}>
-          {contactRoles.map((item) => <option key={item} value={item}>{roleLabel(item)}</option>)}
+          {contactRoles.map((item) => <option key={item} value={item}>{contactRoleTitle(item)}</option>)}
         </select>
+        {role === "other" && suggestions.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-slate-600">Reuse from same address</p>
+            {suggestions.map((item) => (
+              <button
+                key={`${item.phone}-${item.name}`}
+                type="button"
+                disabled={Boolean(busy)}
+                className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-black bg-white px-3 text-left text-base font-semibold"
+                onClick={() => void run("add", { role: "other", name: item.name, phone: item.phone, email: item.email, note: item.note, address: job.address }, "Saving")}
+              >
+                <TemporaryBadge business={business} note={item.note} />
+                <span>{item.name || "Temporary contact"}{item.phone ? ` · ${item.phone}` : ""}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className={redBorder(fieldClass, failed === "add")} />
         <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Mobile" inputMode="tel" className={redBorder(fieldClass, failed === "add")} />
         <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className={redBorder(fieldClass, failed === "add")} />
+        {role === "other" ? <input value={relation} onChange={(event) => setRelation(event.target.value)} placeholder="Note / relation (optional)" className={redBorder(fieldClass, failed === "add")} /> : null}
         <JobsButton type="submit" disabled={Boolean(busy)}>Add</JobsButton>
         <ActionHint id="addContact" />
         {failed === "add" ? <ErrorBanner message={error} /> : null}
@@ -574,7 +605,7 @@ function ContactRow({
   pmEmail: string;
   bounced?: boolean;
   onMute: () => void;
-  onSave: (fields: { role: ContactRole; name: string; phone: string; email: string }) => void;
+  onSave: (fields: { role: ContactRole; name: string; phone: string; email: string; note: string }) => void;
   onRemove: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -582,9 +613,13 @@ function ContactRow({
   const [name, setName] = useState(contact.name);
   const [phone, setPhone] = useState(contact.phone);
   const [email, setEmail] = useState(contact.email);
+  const [note, setNote] = useState(contact.note ?? "");
   return (
     <div className="rounded-2xl border border-black p-3">
-      <p className="text-base font-semibold">{contact.name || roleLabel(contact.role)}</p>
+      <p className="flex flex-wrap items-center gap-2 text-base font-semibold">
+        {contact.role === "other" ? <TemporaryBadge business={business} note={contact.note} /> : null}
+        <span>{contact.name || contactRoleTitle(contact.role)}</span>
+      </p>
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <PhoneValue value={contact.phone} muted={contact.phoneMuted} badge={wrongPhoneLabel} />
         {contact.phone && contact.email ? <span>·</span> : null}
@@ -610,12 +645,13 @@ function ContactRow({
       {editing ? (
         <div className="mt-3 flex flex-col gap-3">
           <select value={role} onChange={(event) => setRole(contactRoleValue(event.target.value))} className={fieldClass}>
-            {contactRoles.map((item) => <option key={item} value={item}>{roleLabel(item)}</option>)}
+            {contactRoles.map((item) => <option key={item} value={item}>{contactRoleTitle(item)}</option>)}
           </select>
           <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className={fieldClass} />
           <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Mobile" inputMode="tel" className={fieldClass} />
           <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className={fieldClass} />
-          <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { onSave({ role, name, phone, email }); setEditing(false); }}>Save</JobsButton>
+          {role === "other" ? <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Note / relation (optional)" className={fieldClass} /> : null}
+          <JobsButton type="button" disabled={Boolean(busy)} onClick={() => { onSave({ role, name, phone, email, note: role === "other" ? note : "" }); setEditing(false); }}>Save</JobsButton>
           <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => setEditing(false)}>Cancel</JobsButton>
         </div>
       ) : (

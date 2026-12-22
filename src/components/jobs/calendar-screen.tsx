@@ -12,6 +12,7 @@ import { Screen, dateTimeFieldClass, fieldClass, webPageLinkProps } from "@/comp
 import type { CalendarCard, UnscheduledJob } from "@/lib/jobs-app/calendar-feed";
 import { calendarDropDay, calendarDropStart } from "@/lib/jobs-app/calendar-drag";
 import { calendarCallHref, calendarDisplayPhone, calendarMenuJob, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
+import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 import { overlapLayout } from "@/lib/jobs-app/calendar-overlap";
 import { travelGaps, type DayWeather } from "@/lib/jobs-app/calendar-phase2";
 import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
@@ -909,10 +910,16 @@ function Detail({ card, sheet, onClose }: { card: CalendarCard; sheet: boolean; 
       {card.tenantName ? <p className="mt-2">{card.tenantName}</p> : null}
       {(card.contacts?.length ? card.contacts : card.tenantPhone ? [{ name: card.tenantName, phone: card.tenantPhone }] : []).filter((contact) => contact.phone).map((contact) => {
         const href = calendarCallHref(contact.phone);
-        const label = calendarDisplayPhone(contact.phone);
+        const label = [contact.name, calendarDisplayPhone(contact.phone)].filter(Boolean).join(" · ");
+        const row = (
+          <>
+            {contact.role === "other" ? <TemporaryBadge business={card.company === "emporo" ? "emporo" : "emoro"} note={contact.note} /> : null}
+            {label ? <span>{label}</span> : null}
+          </>
+        );
         return href
-          ? <a key={contact.phone} className="block underline" href={href}>{label}</a>
-          : <span key={contact.phone} className="block">{label}</span>;
+          ? <a key={`${contact.role ?? ""}-${contact.phone}`} className="mt-1 flex flex-wrap items-center gap-2 underline" href={href}>{row}</a>
+          : <span key={`${contact.role ?? ""}-${contact.phone}`} className="mt-1 flex flex-wrap items-center gap-2">{row}</span>;
       })}
       {card.smsHref ? <a className="mt-2 block font-semibold underline" href={card.smsHref}>Text</a> : null}
       {card.jobHref ? <Link className="mt-2 block font-semibold underline" href={card.jobHref}>Open job</Link> : null}

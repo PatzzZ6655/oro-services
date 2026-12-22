@@ -21,6 +21,12 @@ export function roleLabel(role: ContactRole): string {
   return "Tenant";
 }
 
+/** Screen label. Notion Select stays on roleLabel, so "Other" is not rewritten there. */
+export function contactRoleTitle(role: ContactRole): string {
+  if (role === "other") return "Temporary contact";
+  return roleLabel(role);
+}
+
 export function notionSelectName(role: ContactRole): string {
   return roleLabel(role);
 }

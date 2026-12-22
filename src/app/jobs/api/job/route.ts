@@ -29,6 +29,7 @@ import { openBillingQuery, quoteAcceptance } from "@/lib/platform/billing/quote-
 import { setContactMute, withJobMutes } from "@/lib/platform/contacts/mute-store";
 import { loadIntroBounce } from "@/lib/platform/intro/bounce-store";
 import { applySmsPurposeLive } from "@/lib/sms-purpose-live";
+import { loadTemporarySuggestions } from "@/lib/jobs-app/temporary-suggestions";
 
 export const maxDuration = 30;
 
@@ -117,11 +118,19 @@ export async function POST(request: Request) {
     return jobsJson({ ok: true, at: saved.at, status: saved.status, sends: false });
   }
 
+  if (action === "temporarySuggestions") {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    const suggestions = opened ? await loadTemporarySuggestions(opened.query, jobId) : [];
+    return jobsJson({ ok: true, suggestions });
+  }
+
   if (action === "add") {
     const created = await createJobContact(business, jobId, {
       name: typeof body?.name === "string" ? body.name : "",
       phone: typeof body?.phone === "string" ? body.phone : "",
       email: typeof body?.email === "string" ? body.email : "",
+      note: typeof body?.note === "string" ? body.note : "",
       role: roleOf(body?.role),
     }, typeof body?.address === "string" ? body.address : "");
     if (!created.ok) return jobsJson({ ok: false, message: created.message }, 400);
@@ -134,6 +143,7 @@ export async function POST(request: Request) {
       name: typeof body?.name === "string" ? body.name : "",
       phone: typeof body?.phone === "string" ? body.phone : "",
       email: typeof body?.email === "string" ? body.email : "",
+      note: typeof body?.note === "string" ? body.note : "",
       role: roleOf(body?.role),
     }, typeof body?.address === "string" ? body.address : "");
     if (!updated.ok) return jobsJson({ ok: false, message: updated.message }, 400);

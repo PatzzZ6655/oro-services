@@ -109,15 +109,27 @@ export async function upsertJob(query: Query, row: MappedJob): Promise<void> {
 }
 
 export async function replaceJobContacts(query: Query, jobId: string, links: { contactId: string; role: string }[]): Promise<void> {
+  const prior = await query<{ contact_id: string; note: string | null }>(
+    `SELECT contact_id, COALESCE(note, '') AS note FROM platform.job_contacts WHERE job_id = $1`,
+    [jobId],
+  ).catch(() => [] as { contact_id: string; note: string | null }[]);
+  const notes = new Map(prior.map((row) => [row.contact_id, row.note ?? ""]));
   await query(`DELETE FROM platform.job_contacts WHERE job_id = $1`, [jobId]);
   const seen = new Set<string>();
   for (const link of links) {
     if (seen.has(link.contactId)) continue;
     seen.add(link.contactId);
-    await query(
-      `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3)`,
-      [jobId, link.contactId, link.role],
-    );
+    const note = notes.get(link.contactId) ?? "";
+    const saved = await query(
+      `INSERT INTO platform.job_contacts (job_id, contact_id, role, note) VALUES ($1, $2, $3, $4)`,
+      [jobId, link.contactId, link.role, note],
+    ).then(() => true).catch(() => false);
+    if (!saved) {
+      await query(
+        `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3)`,
+        [jobId, link.contactId, link.role],
+      );
+    }
   }
 }
 

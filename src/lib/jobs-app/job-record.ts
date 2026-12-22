@@ -10,6 +10,7 @@ import { contactSyncPayload, groupEmailPayload, keyPickupPayload, type ContactSy
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { clipContactNote, contactCopiesToJobTenants } from "@/lib/jobs-app/temporary-contact";
 import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
@@ -34,6 +35,7 @@ export type JobContact = {
   phone: string;
   email: string;
   role: ContactRole;
+  note?: string;
   googleStatus: string;
   phoneMuted?: boolean;
   emailMuted?: boolean;
@@ -395,10 +397,41 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
 
 export { contactDisplay } from "@/lib/jobs-app/contact-save";
 
+export async function writeJobContactLink(query: Query, jobId: string, contactId: string, role: string, note: string): Promise<void> {
+  const clipped = clipContactNote(note);
+  const saved = await query(
+    `INSERT INTO platform.job_contacts (job_id, contact_id, role, note) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (job_id, contact_id) DO UPDATE SET role = EXCLUDED.role, note = EXCLUDED.note`,
+    [jobId, contactId, role, clipped],
+  ).then(() => true).catch(() => false);
+  if (saved) return;
+  await query(
+    `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+    [jobId, contactId, role],
+  );
+}
+
+async function writeJobContactRole(query: Query, pageId: string, jobId: string, role: string, note: string): Promise<void> {
+  const clipped = clipContactNote(note);
+  const saved = await query(
+    `UPDATE platform.job_contacts SET role = $3, note = $4
+     WHERE (contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', ''))
+       AND (job_id = $2 OR replace(job_id, '-', '') = replace($2, '-', ''))`,
+    [pageId, jobId, role, clipped],
+  ).then(() => true).catch(() => false);
+  if (saved) return;
+  await query(
+    `UPDATE platform.job_contacts SET role = $3
+     WHERE (contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', ''))
+       AND (job_id = $2 OR replace(job_id, '-', '') = replace($2, '-', ''))`,
+    [pageId, jobId, role],
+  ).catch(() => undefined);
+}
+
 export async function createJobContact(
   business: Business,
   jobId: string,
-  input: { name: string; phone: string; email: string; role: ContactRole },
+  input: { name: string; phone: string; email: string; role: ContactRole; note?: string },
   address: string,
   fetchImpl?: FetchLike,
 ): Promise<{ ok: true; pageId: string; sync: "skipped" | "sent" } | { ok: false; message: string }> {
@@ -418,7 +451,7 @@ export async function createJobContact(
     ).catch(() => []);
     const storedJobId = stored[0]?.notion_id || jobId;
     const createdBody = contactCreateBody(business, storedJobId, { ...input, phone: phone ?? "" });
-    if (input.role === "tenant") {
+    if (contactCopiesToJobTenants(input.role)) {
       await opened.query(
         `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email) VALUES ($1, $2, $3, $4, $5, $6)`,
         [pageId, storedJobId, business, input.name, phone ?? "", input.email],
@@ -429,10 +462,7 @@ export async function createJobContact(
        ON CONFLICT (notion_id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email, role = EXCLUDED.role`,
       [pageId, business, input.name, phone ?? "", input.email, input.role],
     ).catch(() => undefined);
-    await opened.query(
-      `INSERT INTO platform.job_contacts (job_id, contact_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [storedJobId, pageId, input.role],
-    ).catch(() => undefined);
+    await writeJobContactLink(opened.query, storedJobId, pageId, input.role, input.note ?? "");
     const parent = createdBody.parent && typeof createdBody.parent === "object" ? createdBody.parent as { data_source_id?: string } : {};
     await enqueueNotionBackup({
       kind: "contact",
@@ -471,7 +501,7 @@ export async function createJobContact(
 export async function updateJobContact(
   business: Business,
   jobId: string,
-  input: { pageId: string; name: string; phone: string; email: string; role: ContactRole },
+  input: { pageId: string; name: string; phone: string; email: string; role: ContactRole; note?: string },
   address: string,
   fetchImpl?: FetchLike,
 ): Promise<{ ok: true; sync: "skipped" | "sent" } | { ok: false; message: string }> {
@@ -485,18 +515,22 @@ export async function updateJobContact(
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return { ok: false, message: "The contact could not be saved." };
-    await opened.query(
-      `UPDATE platform.job_tenants SET name = $2, phone = $3, email = $4 WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`,
-      [pageId, input.name, phone ?? "", input.email],
-    );
+    if (contactCopiesToJobTenants(input.role)) {
+      await opened.query(
+        `UPDATE platform.job_tenants SET name = $2, phone = $3, email = $4 WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`,
+        [pageId, input.name, phone ?? "", input.email],
+      );
+    } else if (input.role === "other") {
+      await opened.query(
+        `DELETE FROM platform.job_tenants WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`,
+        [pageId],
+      ).catch(() => undefined);
+    }
     await opened.query(
       `UPDATE platform.contacts SET name = $2, phone = $3, email = $4, role = $5 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
       [pageId, input.name, phone ?? "", input.email, input.role],
     ).catch(() => undefined);
-    await opened.query(
-      `UPDATE platform.job_contacts SET role = $3 WHERE (contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', '')) AND (job_id = $2 OR replace(job_id, '-', '') = replace($2, '-', ''))`,
-      [pageId, jobId, input.role],
-    ).catch(() => undefined);
+    await writeJobContactRole(opened.query, pageId, jobId, input.role, input.note ?? "");
     await enqueueNotionBackup({
       kind: "contact",
       business,
