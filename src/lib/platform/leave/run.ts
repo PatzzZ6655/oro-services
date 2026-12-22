@@ -157,7 +157,10 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
       vacant: job.vacant,
       replyTo: job.emailMsgId ?? "",
       status: job.status,
-      people: job.contacts.map((contact) => ({ name: contact.name, phone: contact.phone, email: contact.email, role: "Tenant" })),
+      people: (job.contacts.some((contact) => contact.role === "tenant")
+        ? job.contacts.filter((contact) => contact.role === "tenant")
+        : job.contacts.filter((contact) => contact.role === "owner"))
+        .map((contact) => ({ name: contact.name, phone: contact.phone, email: contact.email, role: contact.role === "owner" ? "Owner" : "Tenant" })),
       openVisit: open && visit ? { id: visit.id, number: visit.position ?? 0, photos: leave?.photos ?? "" } : null,
     };
   }

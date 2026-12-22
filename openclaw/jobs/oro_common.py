@@ -708,8 +708,23 @@ def load_contact(page_id: str) -> dict | None:
     return contact
 
 
+def is_temporary_contact(person: dict | None) -> bool:
+    """role='other' on the own database, or Notion Select Other. Not a tenant."""
+    person = person or {}
+    role = str(person.get("role") or person.get("select") or "").strip().lower()
+    return role in {"other", "temporary", "temporary contact"}
+
+
+def rank_slack_people(people: list[dict] | None) -> list[dict]:
+    """Temporary contacts first. Tenant and owner stay underneath, in their original order."""
+    rows = list(people or [])
+    temporary = [person for person in rows if is_temporary_contact(person)]
+    rest = [person for person in rows if not is_temporary_contact(person)]
+    return temporary + rest
+
+
 def tenants_from_contact_ids(contact_ids: list[str]) -> list[dict]:
-    """Job.Contacts only. Keep Tenant (or unset Select); never Owner, never Customer/PM."""
+    """Job.Contacts only. Keep Tenant (or unset Select) and temporary contacts; never Owner."""
     out: list[dict] = []
     seen: set[str] = set()
     for cid in contact_ids or []:
@@ -725,11 +740,11 @@ def tenants_from_contact_ids(contact_ids: list[str]) -> list[dict]:
         if not c.get("name") and not c.get("phone"):
             continue
         out.append(c)
-    return out
+    return rank_slack_people(out)
 
 
 def visible_tenants(item: dict) -> list[dict]:
-    """Tenants to show on a job card: skip Notion placeholders, keep real people."""
+    """People to show on a job card: temporary contacts first, then tenants. Placeholders stay hidden."""
     out: list[dict] = []
     for t in item.get("tenants") or []:
         raw_name = (t.get("name") or "").strip()
@@ -739,7 +754,7 @@ def visible_tenants(item: dict) -> list[dict]:
         if not raw_name and not phone_raw:
             continue
         out.append(t)
-    return out
+    return rank_slack_people(out)
 
 
 def _job_sms_context(item: dict) -> dict:
@@ -763,6 +778,12 @@ def _tenant_contact_bits(t: dict, ctx: dict, *, include_sms: bool) -> list[str]:
     raw_name = (t.get("name") or "").strip()
     phone_raw = t.get("phone") or ""
     bits: list[str] = []
+    if is_temporary_contact(t):
+        note = str(t.get("note") or "").strip()
+        label = "临时"
+        if note:
+            label = f"{label} {slack_mrkdwn_escape(note)}"
+        bits.append(label)
     if raw_name:
         bits.append(slack_mrkdwn_escape(raw_name))
     phone_bit = slack_tel_link(phone_raw)
@@ -987,7 +1008,11 @@ def _own_description(text: Any) -> str:
 
 
 def _people_from_endpoint(job: dict) -> list[dict]:
-    """Tenants of an own-database job, from the endpoint only (contacts, else tenants)."""
+    """People of an own-database job, from the endpoint only (contacts, else tenants).
+
+    Temporary contacts (role other) stay in this list and rank first. Owners stay out.
+    The same phone is kept once, so Call/SMS lines are not duplicated.
+    """
     people = list(job.get("contacts") or []) or list(job.get("tenants") or [])
     out: list[dict] = []
     seen: set[tuple[str, str]] = set()
@@ -997,14 +1022,22 @@ def _people_from_endpoint(job: dict) -> list[dict]:
             continue
         name = (c.get("name") or "").strip()
         phone = str(c.get("phone") or "").strip()
+        note = str(c.get("note") or "").strip()
         if not name and not phone:
             continue
         key = (name.lower(), re.sub(r"\D", "", phone))
         if key in seen:
             continue
         seen.add(key)
-        out.append({"id": c.get("id") or "", "name": name, "phone": phone, "select": role or "tenant"})
-    return out
+        out.append({
+            "id": c.get("id") or "",
+            "name": name,
+            "phone": phone,
+            "select": role or "tenant",
+            "role": role or "tenant",
+            "note": note,
+        })
+    return rank_slack_people(out)
 
 
 def _own_job_to_common(job: dict) -> dict:
@@ -1013,7 +1046,8 @@ def _own_job_to_common(job: dict) -> dict:
     parsed = parse_job_title(title)
     people = _people_from_endpoint(job)
     _OWN_TENANTS[_id_key(job.get("id"))] = people
-    first = people[0] if people else {}
+    permanent = [person for person in people if not is_temporary_contact(person)]
+    first = permanent[0] if permanent else {}
     desc = _own_description(job.get("description"))
     return {
         "brand": _brand_label(job.get("brand")),

@@ -1,3 +1,4 @@
+import { splitSmsContacts } from "@/lib/jobs-app/temporary-contact";
 import { tenantWorkDescription } from "@/lib/jobs-app/tenant-text";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { normalizePhone } from "@/lib/jobs-app/phones";
@@ -30,6 +31,7 @@ export type SmsPick = {
   brand: string;
   description?: string;
   tenants?: { name: string; phone: string }[];
+  temporaryContacts?: { name: string; phone: string; note?: string }[];
   area?: string;
   time?: string;
   visits?: string;
@@ -93,14 +95,14 @@ export function smsPicksFromPages(input: {
     const address = rollup || clip(properties.get(propertyId)?.address ?? "", 200);
     const linked = relationIds(propertiesRow.Contacts);
     const byId = new Map(contacts.map((contact) => [contact.notionId, contact]));
-    const tenants: { name: string; phone: string }[] = [];
-    for (const contactId of linked) {
+    const linkedPeople = linked.flatMap((contactId) => {
       const contact = byId.get(contactId);
-      const phone = normalizePhone(contact?.phone ?? "");
-      if (!contact || contact.role !== "tenant" || contact.placeholder !== null || !phone) continue;
-      if (tenants.some((person) => person.phone === phone)) continue;
-      tenants.push({ name: clip(contact.name, 80), phone });
-    }
+      if (!contact || contact.placeholder !== null) return [];
+      return [{ name: contact.name, phone: normalizePhone(contact.phone) ?? "", role: contact.role }];
+    });
+    const split = splitSmsContacts(linkedPeople);
+    const tenants = split.tenants.map((person) => ({ name: clip(person.name, 80), phone: person.phone }));
+    const temporaryContacts = split.temporaryContacts.map((person) => ({ name: clip(person.name, 80), phone: person.phone, note: person.note }));
     const tenant = tenants[0];
     const customerId = relationIds(propertiesRow.Customer)[0] ?? "";
     const customer = customerId ? customers.get(customerId) : undefined;
@@ -115,6 +117,7 @@ export function smsPicksFromPages(input: {
       tenantName: tenant?.name ?? "",
       tenantPhone: tenant?.phone ?? "",
       tenants,
+      temporaryContacts,
       description: tenantWorkDescription(descriptionText(propertiesRow["Job Description"])),
       pmName,
       pmPhone: normalizePhone(customer?.phone ?? "") ?? "",
@@ -141,7 +144,7 @@ export function searchSmsPicks(jobs: readonly SmsPick[], query: string, includeT
   const matches: SmsPick[] = [];
   for (const job of jobs) {
     if (!includeTest && (isSmsTestJob(job.title) || isSmsTestJob(job.address) || isSmsTestJob(job.tenantName))) continue;
-    const names = (job.tenants ?? []).map((person) => person.name).join(" ");
+    const names = [...(job.tenants ?? []), ...(job.temporaryContacts ?? [])].map((person) => person.name).join(" ");
     const hay = `${job.address} ${job.tenantName} ${names} ${job.title} ${job.pmName}`.toLowerCase();
     if (!hay.includes(needle)) continue;
     matches.push(job);
@@ -206,6 +209,13 @@ export async function readSmsPickById(id: string, token: string, fetchImpl: Fetc
     const business = businessForJobPage({ id, properties: {} }) ?? "emoro";
     const job = await loadNeonJob(business, id) ?? await loadNeonJob(business === "emoro" ? "emporo" : "emoro", id);
     if (!job) return null;
+    const split = splitSmsContacts(job.contacts.map((contact) => ({
+      name: contact.name,
+      phone: normalizePhone(contact.phone) ?? "",
+      role: contact.role,
+      note: contact.note,
+    })));
+    const tenant = job.contacts.find((contact) => contact.role === "tenant");
     return {
       id: job.jobId,
       business: job.business,
@@ -213,9 +223,10 @@ export async function readSmsPickById(id: string, token: string, fetchImpl: Fetc
       address: job.address,
       status: job.status,
       vacant: job.vacant,
-      tenantName: job.contacts[0]?.name ?? "",
-      tenantPhone: job.contacts[0]?.phone ?? "",
-      tenants: job.contacts.map((contact) => ({ name: contact.name, phone: contact.phone })),
+      tenantName: tenant?.name ?? "",
+      tenantPhone: normalizePhone(tenant?.phone ?? "") ?? "",
+      tenants: split.tenants,
+      temporaryContacts: split.temporaryContacts,
       pmName: job.customer,
       pmPhone: job.pmPhone,
       brand: job.business === "emporo" ? "Emporo" : "Emoro",

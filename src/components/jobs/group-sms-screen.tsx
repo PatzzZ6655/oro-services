@@ -6,6 +6,7 @@ import { contactSaveLine, contactSaved } from "@/lib/jobs-app/contact-save";
 import type { JobRecord } from "@/lib/jobs-app/job-record";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { primaryContacts, roleLabel, type ContactRole } from "@/lib/jobs-app/contact-groups";
+import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 import { fieldsFor, jobSmsBodyLimit, neighbourBooked, neighbourDateChange, neighbourDone, neighbourFollowUp, neighbourImpactLines, neighbourIntro, ownerFollowUp, ownerIntro } from "@/lib/jobs-app/group-messages";
 import { fillSmsTemplate, smsTemplateById } from "@/lib/sms-templates";
 import { smsMessageBody } from "@/lib/sms-link";
@@ -19,10 +20,10 @@ import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass }
 import { wrongPhoneLabel } from "@/lib/intro-chip";
 
 const sections: { role: ContactRole; title: string }[] = [
+  { role: "other", title: "Temporary contact" },
   { role: "tenant", title: "Tenants" },
   { role: "owner", title: "Owner" },
   { role: "neighbour", title: "Neighbours" },
-  { role: "other", title: "Other" },
 ];
 
 export function GroupSmsScreen({ id, business }: { id: string; business: Business }) {
@@ -109,7 +110,12 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
         return (
           <section key={section.role} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
             <h2 className="text-lg font-semibold">{section.title}</h2>
-            {people.map((person) => <p key={person.pageId} className="text-sm">{person.name || roleLabel(section.role)} · {person.phone ? <PhoneValue value={person.phone} muted={person.phoneMuted} badge={wrongPhoneLabel} /> : "no mobile"}{contactSaveLine(person.googleStatus) ? ` · ${contactSaveLine(person.googleStatus)}` : ""}</p>)}
+            {people.map((person) => (
+              <p key={person.pageId} className="flex flex-wrap items-center gap-2 text-sm">
+                {section.role === "other" ? <TemporaryBadge business={business} note={person.note} /> : null}
+                <span>{person.name || roleLabel(section.role)} · {person.phone ? <PhoneValue value={person.phone} muted={person.phoneMuted} badge={wrongPhoneLabel} /> : "no mobile"}{contactSaveLine(person.googleStatus) ? ` · ${contactSaveLine(person.googleStatus)}` : ""}</span>
+              </p>
+            ))}
             {section.role === "other" ? <textarea value={otherText} onChange={(event) => setOtherText(event.target.value)} rows={3} className={`${fieldClass} py-3`} /> : null}
             {choices.map((choice) => (
               <div key={choice.id} className="flex flex-wrap items-center gap-2">

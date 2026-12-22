@@ -8,7 +8,7 @@ import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { jobNotionHref } from "@/lib/jobs-app/next-step";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 
-export type OpenClawContact = { id: string; name: string; phone: string; email: string; role: string };
+export type OpenClawContact = { id: string; name: string; phone: string; email: string; role: string; note?: string };
 
 export type OpenClawSchedule = { start: string; end: string | null; time_zone: string | null };
 
@@ -232,11 +232,15 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
     const tenants = await opened.query<{ id: string; job_id: string; name: string | null; phone: string | null; email: string | null }>(
       `SELECT id, job_id, name, phone, email FROM platform.job_tenants`,
     ).catch(() => []);
-    const links = await opened.query<{ job_id: string; contact_id: string; role: string; name: string | null; phone: string | null; email: string | null }>(
+    const links = await opened.query<{ job_id: string; contact_id: string; role: string; name: string | null; phone: string | null; email: string | null; note: string | null }>(
+      `SELECT jc.job_id, jc.contact_id, jc.role, c.name, c.phone, c.email, COALESCE(jc.note, '') AS note
+       FROM platform.job_contacts jc
+       LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
+    ).catch(() => opened.query<{ job_id: string; contact_id: string; role: string; name: string | null; phone: string | null; email: string | null }>(
       `SELECT jc.job_id, jc.contact_id, jc.role, c.name, c.phone, c.email
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
-    ).catch(() => []);
+    ).then((rows) => rows.map((row) => ({ ...row, note: "" }))).catch(() => []));
     const { loadNotionPageMap } = await import("@/lib/platform/cutover/backup");
     const nativeRows = await opened.query<{ notion_id: string }>(
       `SELECT notion_id FROM platform.jobs WHERE native_source = 'native'`,
@@ -264,6 +268,7 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
         phone: link.phone ?? "",
         email: link.email ?? "",
         role: link.role,
+        note: link.note ?? "",
       }));
       const first = jobTenants[0];
       owned.set(sameId(row.notion_id), {

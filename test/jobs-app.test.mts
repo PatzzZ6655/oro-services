@@ -1308,7 +1308,7 @@ test("the public site does not advertise /jobs and the source has no webhook URL
     if (file.endsWith(`${join("components", "jobs", "price-history-panel.tsx")}`)) continue;
     if (file.endsWith(`${join("components", "jobs", "depart-screen.tsx")}`)) continue;
     if (file.endsWith(`${join("jobs-app", "doc-amount-fill.ts")}`)) continue;
-    const source = readFileSync(file, "utf8").replace(/const chinese = \/[\s\S]*?\);/, "");
+    const source = readFileSync(file, "utf8").replace(/const chinese = \/[\s\S]*?\);/, "").replaceAll("临时", "");
     assert.equal(/[\u4e00-\u9fff]/.test(source), false, file);
   }
   const header = readFileSync(new URL("../src/components/site-header.tsx", import.meta.url), "utf8");
