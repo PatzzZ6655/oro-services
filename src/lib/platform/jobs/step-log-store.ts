@@ -57,12 +57,27 @@ function fromRow(row: StepLogRow): StepLogEntry {
   };
 }
 
-async function copyQuery(): Promise<Query | null> {
+async function copyQuery(query?: Query | null): Promise<Query | null> {
+  if (query) return query;
   const opened = await openBillingQuery().catch(() => null);
   if (!opened) return null;
   if (opened.branch === productionBranchId || opened.branch.includes(productionBranchId)) return null;
   if (opened.branch && opened.branch !== testBranchId && !opened.branch.includes(testBranchId)) return null;
   return opened.query;
+}
+
+function sameJobSql(column: string, placeholder: string): string {
+  return `(${column} = ${placeholder} OR replace(lower(${column}), '-', '') = replace(lower(${placeholder}), '-', ''))`;
+}
+
+async function jobBelongsToBusiness(query: Query, jobId: string, business: string): Promise<boolean> {
+  const rows = await query<{ notion_id: string }>(
+    `SELECT notion_id FROM platform.jobs
+     WHERE business = $2 AND ${sameJobSql("notion_id", "$1")}
+     LIMIT 1`,
+    [jobId, business],
+  );
+  return Boolean(rows[0]?.notion_id);
 }
 
 async function ensure(query: Query): Promise<void> {
@@ -134,15 +149,16 @@ export async function appendJobStepLog(input: {
   note?: string;
   checklist?: StepChecklistJson;
   now?: string;
-}): Promise<StepLogEntry | null> {
+}, query?: Query | null): Promise<StepLogEntry | null> {
   try {
-    const query = await copyQuery();
-    if (!query || !input.jobId.trim() || !input.stepKey.trim()) return null;
-    await ensure(query);
+    const db = await copyQuery(query);
+    if (!db || !input.jobId.trim() || !input.stepKey.trim() || !input.business.trim()) return null;
+    await ensure(db);
+    if (!(await jobBelongsToBusiness(db, input.jobId, input.business))) return null;
     const id = crypto.randomUUID();
     const recordedAt = input.now ?? new Date().toISOString();
     const source: StepSource = isStepSource(input.source) ? input.source : "manual";
-    await query(
+    await db(
       `INSERT INTO platform.job_step_log
         (id, job_id, business, step_key, outcome, contact_id, contact_label, recorded_at, appointment_at, source, note, checklist_json)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, NULLIF($9, '')::timestamptz, $10, $11, $12::jsonb)`,
@@ -162,7 +178,7 @@ export async function appendJobStepLog(input: {
       ],
     );
     if (input.stepKey === "keys_collected") {
-      await query(
+      await db(
         `UPDATE platform.jobs SET keys_collected_at = COALESCE(keys_collected_at, $2::timestamptz) WHERE replace(notion_id, '-', '') = replace($1, '-', '')`,
         [input.jobId, recordedAt],
       ).catch(() => undefined);
@@ -187,31 +203,44 @@ export async function appendJobStepLog(input: {
   }
 }
 
-export async function updateJobStepChecklist(id: string, checklist: StepChecklistJson): Promise<boolean> {
+export async function updateJobStepChecklist(
+  input: { id: string; jobId: string; business: string; checklist: StepChecklistJson },
+  query?: Query | null,
+): Promise<boolean> {
   try {
-    const query = await copyQuery();
-    if (!query || !id.trim()) return false;
-    await ensure(query);
-    await query(
-      `UPDATE platform.job_step_log SET checklist_json = $2::jsonb WHERE id = $1 AND deleted_at IS NULL`,
-      [id, JSON.stringify(checklist)],
+    const db = await copyQuery(query);
+    if (!db || !input.id.trim() || !input.jobId.trim() || !input.business.trim()) return false;
+    await ensure(db);
+    const rows = await db<{ id: string }>(
+      `UPDATE platform.job_step_log
+       SET checklist_json = $4::jsonb
+       WHERE id = $1 AND ${sameJobSql("job_id", "$2")} AND business = $3 AND deleted_at IS NULL
+       RETURNING id`,
+      [input.id, input.jobId, input.business, JSON.stringify(input.checklist)],
     );
-    return true;
+    return Boolean(rows[0]?.id);
   } catch {
     return false;
   }
 }
 
-export async function undoJobStepLog(id: string, now = new Date().toISOString()): Promise<boolean> {
+export async function undoJobStepLog(
+  input: { id: string; jobId: string; business: string; now?: string },
+  query?: Query | null,
+): Promise<boolean> {
   try {
-    const query = await copyQuery();
-    if (!query || !id.trim()) return false;
-    await ensure(query);
-    await query(
-      `UPDATE platform.job_step_log SET deleted_at = $2::timestamptz WHERE id = $1 AND deleted_at IS NULL`,
-      [id, now],
+    const db = await copyQuery(query);
+    if (!db || !input.id.trim() || !input.jobId.trim() || !input.business.trim()) return false;
+    await ensure(db);
+    const now = input.now ?? new Date().toISOString();
+    const rows = await db<{ id: string }>(
+      `UPDATE platform.job_step_log
+       SET deleted_at = $4::timestamptz
+       WHERE id = $1 AND ${sameJobSql("job_id", "$2")} AND business = $3 AND deleted_at IS NULL
+       RETURNING id`,
+      [input.id, input.jobId, input.business, now],
     );
-    return true;
+    return Boolean(rows[0]?.id);
   } catch {
     return false;
   }

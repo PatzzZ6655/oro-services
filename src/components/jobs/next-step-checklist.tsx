@@ -4,8 +4,13 @@ import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { flowCard, flowLabel, flowPillAction, flowPillDone, flowPillSkip } from "@/components/jobs/flow-style";
 import { skipLabel, type NextStepSuggestion } from "@/lib/jobs-app/step-library";
-import type { StepChecklistJson } from "@/lib/jobs-app/step-log";
+import type { StepChecklistJson, StepLogEntry } from "@/lib/jobs-app/step-log";
 import type { Business } from "@/lib/jobs-app/types";
+
+function persistableLogId(logId: string): boolean {
+  const id = logId.trim();
+  return Boolean(id) && id !== "local" && !id.startsWith("inferred:");
+}
 
 export function NextStepChecklist({
   business,
@@ -35,6 +40,7 @@ export function NextStepChecklist({
   const [more, setMore] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  const [activeLogId, setActiveLogId] = useState(logId);
   const linkProps = newTab ? { target: "_blank" as const, rel: "noopener noreferrer" } : {};
 
   const savedChecklist = JSON.stringify(initialChecklist ?? {});
@@ -44,12 +50,35 @@ export function NextStepChecklist({
     setChecklist(initialChecklist ?? { jobStatus: { recommended: suggestion.defaultStatus, chosen: "", skipped: false, applied: false }, items: {} });
     setMore(false);
     setNote("");
+    setActiveLogId(logId);
   }, [currentStatus, logId, savedChecklist, suggestion.defaultStatus, suggestion.stepKey]);
 
-  async function save(next: StepChecklistJson) {
-    setChecklist(next);
-    if (!logId) return;
-    await postJobs("/jobs/api/job", { action: "updateStepChecklist", business, jobId, logId, checklist: next }).catch(() => undefined);
+  async function save(next: StepChecklistJson): Promise<boolean> {
+    setNote("");
+    try {
+      let id = persistableLogId(activeLogId) ? activeLogId : persistableLogId(logId) ? logId : "";
+      if (!id) {
+        const created = await postJobs<{ log?: StepLogEntry }>("/jobs/api/job", {
+          action: "appendStepLog",
+          business,
+          jobId,
+          stepKey: suggestion.stepKey,
+          outcome: "done",
+          source: "manual",
+          checklist: next,
+        });
+        id = created.log?.id ?? "";
+        if (!id) throw new JobsClientError(502, "upstream", "The checklist was not saved.");
+        setActiveLogId(id);
+      } else {
+        await postJobs("/jobs/api/job", { action: "updateStepChecklist", business, jobId, logId: id, checklist: next });
+      }
+      setChecklist(next);
+      return true;
+    } catch (reason) {
+      setNote(reason instanceof JobsClientError ? reason.message : "The checklist was not saved.");
+      return false;
+    }
   }
 
   async function applyStatus() {
@@ -58,7 +87,8 @@ export function NextStepChecklist({
     setNote("");
     try {
       await postJobs("/jobs/api/job", { action: "statusApply", business, jobId, status, backward: "keep" });
-      await save({ ...checklist, jobStatus: { recommended: suggestion.defaultStatus, chosen: status, skipped: false, applied: true } });
+      const saved = await save({ ...checklist, jobStatus: { recommended: suggestion.defaultStatus, chosen: status, skipped: false, applied: true } });
+      if (!saved) return;
       setNote(`Status saved: ${status}`);
       onApplied?.(status);
       onDone?.();
@@ -70,13 +100,15 @@ export function NextStepChecklist({
   }
 
   async function skipStatus() {
-    await save({ ...checklist, jobStatus: { recommended: suggestion.defaultStatus, chosen: currentStatus, skipped: true, applied: false } });
+    const saved = await save({ ...checklist, jobStatus: { recommended: suggestion.defaultStatus, chosen: currentStatus, skipped: true, applied: false } });
+    if (!saved) return;
     setNote("Status left unchanged.");
     if (refreshOnAction) onDone?.();
   }
 
   async function mark(id: string, state: "done" | "skipped") {
-    await save({ ...checklist, items: { ...(checklist.items ?? {}), [id]: state } });
+    const saved = await save({ ...checklist, items: { ...(checklist.items ?? {}), [id]: state } });
+    if (!saved) return;
     if (refreshOnAction) {
       setNote(state === "done" ? "Checklist item saved." : "Checklist item skipped.");
       onDone?.();

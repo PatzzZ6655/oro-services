@@ -154,4 +154,6 @@ test("desktop /jobs/list details show the Steps board beside an always-visible c
   const checklist = readFileSync(new URL("../src/components/jobs/next-step-checklist.tsx", import.meta.url), "utf8");
   assert.match(checklist, /skipLabel/);
   assert.equal(checklist.includes("这次不记"), false);
+  assert.equal(checklist.includes(".catch(() => undefined)"), false);
+  assert.match(checklist, /The checklist was not saved/);
 });
