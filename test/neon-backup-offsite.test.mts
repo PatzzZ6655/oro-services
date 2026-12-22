@@ -12,12 +12,17 @@ const offsite = new URL("../openclaw/jobs/neon_backup_offsite.py", import.meta.u
 const dumpScript = new URL("../openclaw/jobs/neon_backup.sh", import.meta.url);
 const WORKING_BRANCH = "br-soft-paper-a7pdzxfd";
 const FOLDER_ID = "folderTestId01";
+const REQUIRED_FINGERPRINT = "C405023B427E2F70A74FDD5EEB6F74479BF577C9";
+const ALLOWED_HOST_SHA256 = "67a0ae5c68d8f0a38870fa9a173c2201b09b877f48f1b1708dd11a6b518de03d";
+const FAKE_HOST = "ep-backup-test.example.neon.invalid";
+const FAKE_URL = `postgres://user:secret@${FAKE_HOST}/neondb`;
 
 type DriveState = {
   uploads: { name: string; body: Buffer; parents: string[] }[];
   failUpload: boolean;
   tamperDownload: boolean;
   wrongSize: boolean;
+  existingNames?: string[];
 };
 
 function listen(server: ReturnType<typeof createServer>): Promise<number> {
@@ -91,6 +96,12 @@ async function withDriveMock(state: DriveState, fn: (base: string) => Promise<vo
         size: String(parsed.file.length),
         md5Checksum: createHash("md5").update(parsed.file).digest("hex"),
       }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/files") {
+      const taken = (state.existingNames ?? []).map((name, index) => ({ id: `existing${index + 1}`, name }));
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ files: taken }));
       return;
     }
     const fileMatch = /^\/files\/([^/]+)$/.exec(url.pathname);
@@ -178,9 +189,31 @@ function writeDump(home: string, name = "neon-20261222-0315.sql.gz"): string {
   return path;
 }
 
-function runOffsite(home: string, dumpPath: string, base: string, extraEnv: Record<string, string> = {}) {
+function sha256Hex(value: string | Buffer): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function patchOffsiteScript(home: string, fingerprint: string): string {
+  const dest = join(home, ".openclaw/jobs/neon_backup_offsite.py");
+  const source = readFileSync(offsite, "utf8");
+  assert.match(source, new RegExp(REQUIRED_FINGERPRINT));
+  writeFileSync(dest, source.replaceAll(REQUIRED_FINGERPRINT, fingerprint.toUpperCase()));
+  chmodSync(dest, 0o755);
+  return dest;
+}
+
+function patchDumpScript(home: string, host = FAKE_HOST): string {
+  const dest = join(home, "neon_backup.sh");
+  const source = readFileSync(dumpScript, "utf8");
+  assert.match(source, new RegExp(ALLOWED_HOST_SHA256));
+  writeFileSync(dest, source.replaceAll(ALLOWED_HOST_SHA256, sha256Hex(host)));
+  chmodSync(dest, 0o755);
+  return dest;
+}
+
+function runOffsite(home: string, dumpPath: string, base: string, extraEnv: Record<string, string> = {}, scriptPath = offsite.pathname) {
   return new Promise<{ status: number | null; stderr: string }>((resolve, reject) => {
-    const child = spawn("python3", [offsite.pathname, dumpPath], {
+    const child = spawn("python3", [scriptPath, dumpPath], {
       env: {
         ...process.env,
         HOME: home,
@@ -209,12 +242,13 @@ function telegramCalls(home: string): string {
 
 test("encrypts with the public key and uploads only ciphertext after checksum verify", async () => {
   const home = makeHome();
-  const { ownerHome } = generatePublicKey(home);
+  const { ownerHome, fingerprint } = generatePublicKey(home);
+  const scriptPath = patchOffsiteScript(home, fingerprint);
   const dumpPath = writeDump(home);
   const before = readFileSync(dumpPath);
   const state: DriveState = { uploads: [], failUpload: false, tamperDownload: false, wrongSize: false };
   await withDriveMock(state, async (base) => {
-    const result = await runOffsite(home, dumpPath, base);
+    const result = await runOffsite(home, dumpPath, base, {}, scriptPath);
     assert.equal(result.status, 0, result.stderr + readFileSync(join(home, ".openclaw/state/neon-backup.log"), "utf8"));
   });
   assert.equal(state.uploads.length, 1);
@@ -230,8 +264,17 @@ test("encrypts with the public key and uploads only ciphertext after checksum ve
   assert.equal(existsSync(join(home, ".openclaw/backups/neon/offsite/neon-20261222-0315.sql.gz.gpg")), false);
   const log = readFileSync(join(home, ".openclaw/state/neon-backup.log"), "utf8");
   assert.match(log, /offsite ok:/);
+  assert.match(log, /sha256=[a-f0-9]{64}/);
   assert.doesNotMatch(log, /refresh-token|client-secret|folderTestId01/);
   assert.equal(telegramCalls(home), "");
+  const offsiteState = JSON.parse(readFileSync(join(home, ".openclaw/state/neon-backup-offsite-success.json"), "utf8")) as {
+    drive_id: string;
+    sha256: string;
+    bytes: number;
+  };
+  assert.equal(offsiteState.drive_id, "file1");
+  assert.equal(offsiteState.sha256, createHash("sha256").update(state.uploads[0].body).digest("hex"));
+  assert.equal(offsiteState.bytes, state.uploads[0].body.length);
 });
 
 test("missing folder or public key fails closed and keeps the local dump", async () => {
@@ -280,22 +323,23 @@ test("a private key file is refused and nothing is uploaded", async () => {
 
 test("upload or checksum failure keeps the local dump and exits non-zero", async () => {
   const home = makeHome();
-  generatePublicKey(home);
+  const { fingerprint } = generatePublicKey(home);
+  const scriptPath = patchOffsiteScript(home, fingerprint);
   const dumpPath = writeDump(home);
   const before = readFileSync(dumpPath);
   const failState: DriveState = { uploads: [], failUpload: true, tamperDownload: false, wrongSize: false };
   await withDriveMock(failState, async (base) => {
-    const result = await runOffsite(home, dumpPath, base);
+    const result = await runOffsite(home, dumpPath, base, {}, scriptPath);
     assert.equal(result.status, 1);
   });
   const sizeState: DriveState = { uploads: [], failUpload: false, tamperDownload: false, wrongSize: true };
   await withDriveMock(sizeState, async (base) => {
-    const result = await runOffsite(home, dumpPath, base);
+    const result = await runOffsite(home, dumpPath, base, {}, scriptPath);
     assert.equal(result.status, 1);
   });
   const hashState: DriveState = { uploads: [], failUpload: false, tamperDownload: true, wrongSize: false };
   await withDriveMock(hashState, async (base) => {
-    const result = await runOffsite(home, dumpPath, base);
+    const result = await runOffsite(home, dumpPath, base, {}, scriptPath);
     assert.equal(result.status, 1);
   });
   assert.deepEqual(readFileSync(dumpPath), before);
@@ -310,7 +354,7 @@ test("neon_backup.sh keeps the local dump when the off-site copy fails", () => {
   const home = makeHome();
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), "postgres://example.invalid/db\n");
+  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${FAKE_URL}\n`);
   writeFileSync(join(home, ".openclaw/secrets/neon_expected_branch_id"), `${WORKING_BRANCH}\n`);
   writeFileSync(join(bin, "psql"), `#!/bin/bash
 echo "${WORKING_BRANCH}"
@@ -325,14 +369,19 @@ sys.exit(1)
   chmodSync(join(bin, "psql"), 0o755);
   chmodSync(join(bin, "pg_dump"), 0o755);
   chmodSync(join(home, ".openclaw/jobs/neon_backup_offsite.py"), 0o755);
-  const result = spawnSync("bash", [dumpScript.pathname], {
-    env: {
-      ...process.env,
-      HOME: home,
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-      NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
-      NEON_EXPECTED_BRANCH_ID: WORKING_BRANCH,
-    },
+  const scriptPath = patchDumpScript(home);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
+    NEON_EXPECTED_BRANCH_ID: WORKING_BRANCH,
+  };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("PG")) delete env[key];
+  }
+  const result = spawnSync("bash", [scriptPath], {
+    env,
     encoding: "utf8",
   });
   assert.equal(result.status, 1, result.stderr);
@@ -340,14 +389,17 @@ sys.exit(1)
   assert.equal(dumps.length, 1);
   const log = readFileSync(join(home, ".openclaw/state/neon-backup.log"), "utf8");
   assert.match(log, /^.* ok: neon-/m);
+  assert.match(log, /sha256=[a-f0-9]{64}/);
   assert.match(log, /local dump kept/);
+  assert.equal(existsSync(join(home, ".openclaw/state/neon-backup-local-success.json")), true);
+  assert.equal(existsSync(join(home, ".openclaw/state/neon-backup-offsite-success.json")), false);
 });
 
 test("neon_backup.sh reads the expected branch id from config", () => {
   const home = makeHome();
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), "postgres://example.invalid/db\n");
+  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${FAKE_URL}\n`);
   writeFileSync(join(home, ".openclaw/secrets/neon_expected_branch_id"), "br-other-branch\n");
   writeFileSync(join(bin, "psql"), `#!/bin/bash
 echo "${WORKING_BRANCH}"
@@ -357,13 +409,18 @@ echo dumped
 `);
   chmodSync(join(bin, "psql"), 0o755);
   chmodSync(join(bin, "pg_dump"), 0o755);
-  const result = spawnSync("bash", [dumpScript.pathname], {
-    env: {
-      ...process.env,
-      HOME: home,
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-      NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
-    },
+  const scriptPath = patchDumpScript(home);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    NEON_BACKUP_PG_DUMP: join(bin, "pg_dump"),
+  };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("PG")) delete env[key];
+  }
+  const result = spawnSync("bash", [scriptPath], {
+    env,
     encoding: "utf8",
   });
   assert.equal(result.status, 1);
@@ -371,5 +428,5 @@ echo dumped
     ? readdirSync(join(home, ".openclaw/backups/neon")).filter((name) => name.endsWith(".sql.gz"))
     : [];
   assert.equal(dumps.length, 0);
-  assert.match(readFileSync(join(home, ".openclaw/state/neon-backup.log"), "utf8"), /branch check did not match/);
+  assert.match(readFileSync(join(home, ".openclaw/state/neon-backup.log"), "utf8"), /does not match the pinned allow list/);
 });
