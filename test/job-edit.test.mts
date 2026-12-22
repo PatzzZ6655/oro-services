@@ -85,9 +85,8 @@ test("an edited platform job wins, and the production database is refused", asyn
   };
   const imported = await importUneditedJobs([sample()], query, testBranchId);
   assert.equal(imported.ok, true);
-  assert.equal(calls.some((sql) => sql.includes("edited_at IS NULL")), true);
-  assert.equal(calls.some((sql) => sql.includes("platform.job_tenants") && sql.includes("property_id")), false);
-  assert.equal(calls.some((sql) => sql.includes("DROP")), false);
+  assert.equal(calls.length, 0);
+  assert.match(imported.reason, /paused/);
   const shown = applyStoredJobs([sample()], [{ id: "job", status: "Complete", booked: "2026-12-03T02:00:00.000Z", description: "Repaired", tenantName: "Daniel", tenantPhone: "0400111222", tenantEmail: "daniel@example.com", amount: "500.00", address: "6 Maple Gr, MITCHAM", keyCollectDate: "", keyCollectTime: "", keyReturnDate: "", keyReturnTime: "", waitingDate: "", waitingTime: "" }]);
   assert.equal(shown[0]?.notionStatus, "Complete");
   assert.equal(shown[0]?.description, "Repaired");
