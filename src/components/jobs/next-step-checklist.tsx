@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { flowCard, flowLabel, flowPillAction, flowPillDone, flowPillSkip } from "@/components/jobs/flow-style";
 import { skipLabel, type NextStepSuggestion } from "@/lib/jobs-app/step-library";
@@ -13,20 +13,38 @@ export function NextStepChecklist({
   logId,
   suggestion,
   currentStatus,
+  initialChecklist,
+  newTab = false,
+  refreshOnAction = false,
   onDone,
+  onApplied,
 }: {
   business: Business;
   jobId: string;
   logId: string;
   suggestion: NextStepSuggestion;
   currentStatus: string;
+  initialChecklist?: StepChecklistJson;
+  newTab?: boolean;
+  refreshOnAction?: boolean;
   onDone?: () => void;
+  onApplied?: (status: string) => void;
 }) {
   const [status, setStatus] = useState(suggestion.defaultStatus || currentStatus);
-  const [checklist, setChecklist] = useState<StepChecklistJson>({ jobStatus: { recommended: suggestion.defaultStatus, chosen: "", skipped: false, applied: false }, items: {} });
+  const [checklist, setChecklist] = useState<StepChecklistJson>(initialChecklist ?? { jobStatus: { recommended: suggestion.defaultStatus, chosen: "", skipped: false, applied: false }, items: {} });
   const [more, setMore] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  const linkProps = newTab ? { target: "_blank" as const, rel: "noopener noreferrer" } : {};
+
+  const savedChecklist = JSON.stringify(initialChecklist ?? {});
+
+  useEffect(() => {
+    setStatus(suggestion.defaultStatus || currentStatus);
+    setChecklist(initialChecklist ?? { jobStatus: { recommended: suggestion.defaultStatus, chosen: "", skipped: false, applied: false }, items: {} });
+    setMore(false);
+    setNote("");
+  }, [currentStatus, logId, savedChecklist, suggestion.defaultStatus, suggestion.stepKey]);
 
   async function save(next: StepChecklistJson) {
     setChecklist(next);
@@ -42,6 +60,7 @@ export function NextStepChecklist({
       await postJobs("/jobs/api/job", { action: "statusApply", business, jobId, status, backward: "keep" });
       await save({ ...checklist, jobStatus: { recommended: suggestion.defaultStatus, chosen: status, skipped: false, applied: true } });
       setNote(`Status saved: ${status}`);
+      onApplied?.(status);
       onDone?.();
     } catch (reason) {
       setNote(reason instanceof JobsClientError ? reason.message : "The status was not saved.");
@@ -53,10 +72,15 @@ export function NextStepChecklist({
   async function skipStatus() {
     await save({ ...checklist, jobStatus: { recommended: suggestion.defaultStatus, chosen: currentStatus, skipped: true, applied: false } });
     setNote("Status left unchanged.");
+    if (refreshOnAction) onDone?.();
   }
 
   async function mark(id: string, state: "done" | "skipped") {
     await save({ ...checklist, items: { ...(checklist.items ?? {}), [id]: state } });
+    if (refreshOnAction) {
+      setNote(state === "done" ? "Checklist item saved." : "Checklist item skipped.");
+      onDone?.();
+    }
   }
 
   const items = more ? [...suggestion.actions, ...suggestion.moreActions] : suggestion.actions;
@@ -87,7 +111,7 @@ export function NextStepChecklist({
                 {action.muted ? (
                   <span className={flowPillSkip}>No email ({skipLabel})</span>
                 ) : (
-                  <a href={action.href} className={flowPillDone} onClick={() => void mark(action.id, "done")}>Execute</a>
+                  <a href={action.href} className={flowPillDone} onClick={() => void mark(action.id, "done")} {...linkProps}>Execute</a>
                 )}
                 <button type="button" className={flowPillAction} onClick={() => void mark(action.id, "skipped")}>{skipLabel}</button>
                 {state !== "pending" ? <span className={state === "done" ? flowPillDone : flowPillSkip}>{state === "done" ? "Done" : skipLabel}</span> : null}

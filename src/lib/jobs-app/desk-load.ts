@@ -4,6 +4,8 @@ import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
 import { applyCutoffDeskDocs, chooseDeskJobs, fillMissingJobCreatedAt, keepNeonOwnedDeskDocs, loadJobCreatedAtMap, loadNeonDeskDocs } from "@/lib/platform/cutover/source";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { loadVisitScheduleMap, overlayDeskScheduled } from "@/lib/platform/jobs/schedule-sync-store";
+import { listJobStepLogsForJobs, loadFirstBookingAtMap, loadKeysCollectedMap } from "@/lib/platform/jobs/step-log-store";
+import { deskStampFor, deskStepLogsFor } from "@/lib/jobs-app/desk-steps";
 import { loadContactMutesForJobs } from "@/lib/platform/contacts/mute-store";
 import { emailIsMuted, phoneIsMuted } from "@/lib/platform/contacts/mute";
 import { loadIntroBounces } from "@/lib/platform/intro/bounce-store";
@@ -83,7 +85,15 @@ async function deskInvoices(
   return deskDocsForJobs(owned, jobs);
 }
 
-function deskJobsFromLoaded(loaded: readonly SmsOpenJob[], marks: Awaited<ReturnType<typeof loadJobStepMarks>>, mutes: Awaited<ReturnType<typeof loadContactMutesForJobs>>, bounces: Awaited<ReturnType<typeof loadIntroBounces>>) {
+function deskJobsFromLoaded(
+  loaded: readonly SmsOpenJob[],
+  marks: Awaited<ReturnType<typeof loadJobStepMarks>>,
+  mutes: Awaited<ReturnType<typeof loadContactMutesForJobs>>,
+  bounces: Awaited<ReturnType<typeof loadIntroBounces>>,
+  stepLogs: Awaited<ReturnType<typeof listJobStepLogsForJobs>>,
+  keysCollected: Awaited<ReturnType<typeof loadKeysCollectedMap>>,
+  firstBooking: Awaited<ReturnType<typeof loadFirstBookingAtMap>>,
+) {
   return loaded.map((job) => {
     const key = muteJobKey(job.jobId);
     const jobMutes = mutes.get(key) ?? [];
@@ -102,9 +112,13 @@ function deskJobsFromLoaded(loaded: readonly SmsOpenJob[], marks: Awaited<Return
       scheduled: (job.scheduled ?? "").slice(0, 10),
       pmEmail: job.pmEmail ?? "",
       vacant: job.vacant === true,
+      contactParty: job.contactParty ?? "",
       keyPickupOn: job.keyPickupOn ?? "",
       keyEmailStatus: job.keyEmailStatus ?? "",
       keysReturned: job.keysReturned === true,
+      keysCollectedAt: deskStampFor(keysCollected, job.jobId),
+      firstBookingAt: deskStampFor(firstBooking, job.jobId),
+      stepLogs: deskStepLogsFor(stepLogs, job.jobId),
       description: job.description ?? "",
       departedOn: (job.departedAt ?? "").slice(0, 10),
       completedOn: (job.completedAt ?? "").slice(0, 10),
@@ -141,12 +155,15 @@ export async function loadDeskPayload(business: Business, scope: DeskListScope, 
   ]);
   const loaded = deskJobsInScope(chooseDeskJobs(notionJobs, copied), scope);
   const jobIds = loaded.map((job) => job.jobId);
-  const [marks, mutes, bounces] = await Promise.all([
+  const [marks, mutes, bounces, stepLogs, keysCollected, firstBooking] = await Promise.all([
     loadJobStepMarks(jobIds),
     loadContactMutesForJobs(jobIds),
     loadIntroBounces(jobIds),
+    listJobStepLogsForJobs(jobIds),
+    loadKeysCollectedMap(jobIds),
+    loadFirstBookingAtMap(jobIds),
   ]);
-  const jobs = overlayDeskScheduled(deskJobsFromLoaded(loaded, marks, mutes, bounces), await loadVisitScheduleMap(jobIds, query));
+  const jobs = overlayDeskScheduled(deskJobsFromLoaded(loaded, marks, mutes, bounces, stepLogs, keysCollected, firstBooking), await loadVisitScheduleMap(jobIds, query));
   if (neonOn) {
     fillMissingJobCreatedAt(createdByJob, notionJobs);
     for (const job of loaded) {
