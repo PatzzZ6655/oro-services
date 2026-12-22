@@ -2,17 +2,20 @@
 """Encrypt a local Neon dump with a public GPG key and upload only the ciphertext.
 
 Usage: neon_backup_offsite.py /path/to/neon-YYYYMMDD-HHMM.sql.gz
+       neon_backup_offsite.py /path/to/neon-YYYYMMDD-HHMM-pre-NNN.sql.gz
 
 The VM must hold the recipient PUBLIC key only. A private key is refused.
 Folder id and public key come from env or secret files, never from git.
+The recipient is the hardcoded full 40-hex primary-key fingerprint. Env vars
+and secret files may only cross-check that fingerprint.
 Missing key or folder config fails closed for upload and leaves the local dump.
 A failed upload never deletes or rewrites the local dump.
-No remote deletion or retention.
+No remote deletion or retention. A remote file with the same name is refused.
 
 Config (env wins over files):
   NEON_BACKUP_DRIVE_FOLDER_ID or ~/.openclaw/secrets/neon_backup_drive_folder_id
   NEON_BACKUP_GPG_PUBLIC_KEY_FILE or ~/.openclaw/secrets/neon_backup_gpg_public.asc
-  NEON_BACKUP_GPG_RECIPIENT (optional fingerprint) or
+  NEON_BACKUP_GPG_RECIPIENT (optional full fingerprint cross-check) or
     ~/.openclaw/secrets/neon_backup_gpg_recipient
 OAuth (same files as transcript Drive sync):
   ~/.openclaw/secrets/{oro_client_id, oro_client_secret, oro-drive-refresh-token-new.txt}
@@ -43,9 +46,10 @@ LOG = os.path.join(STATE, "neon-backup.log")
 FOLDER_FILE = os.path.join(SECRETS, "neon_backup_drive_folder_id")
 PUBKEY_FILE_DEFAULT = os.path.join(SECRETS, "neon_backup_gpg_public.asc")
 RECIPIENT_FILE = os.path.join(SECRETS, "neon_backup_gpg_recipient")
-DUMP_NAME_RE = re.compile(r"^neon-\d{8}-\d{4}\.sql\.gz$")
+DUMP_NAME_RE = re.compile(r"^neon-\d{8}-\d{4}(?:-(?:pre|post)-\d+)?\.sql\.gz$")
 FOLDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,128}$")
-FINGERPRINT_RE = re.compile(r"^[A-Fa-f0-9]{40}$|^[A-Fa-f0-9]{64}$")
+FINGERPRINT_RE = re.compile(r"^[A-Fa-f0-9]{40}$")
+REQUIRED_GPG_FINGERPRINT = "C405023B427E2F70A74FDD5EEB6F74479BF577C9"
 GZIP_MAGIC = b"\x1f\x8b"
 TOKEN_URL = os.environ.get("NEON_BACKUP_OAUTH_TOKEN_URL", "https://oauth2.googleapis.com/token")
 DRIVE_UPLOAD_URL = os.environ.get(
@@ -187,29 +191,34 @@ def load_public_key(pubkey_path, expected_recipient):
         listed = run_gpg(["--list-keys", "--with-colons"], homedir)
         if listed.returncode != 0:
             raise RuntimeError("gpg public key list failed")
-        fingerprints = []
+        primary = ""
         encrypt_ok = False
-        current_caps = ""
+        saw_pub = False
         for line in (listed.stdout or b"").decode("utf-8", "replace").splitlines():
             parts = line.split(":")
+            if parts[0] in {"pub", "sub"}:
+                caps = parts[11] if len(parts) > 11 else ""
+                if "e" in caps.lower():
+                    encrypt_ok = True
             if parts[0] == "pub":
-                current_caps = parts[11] if len(parts) > 11 else ""
-                encrypt_ok = "e" in current_caps.lower()
-            elif parts[0] == "fpr" and len(parts) > 9:
-                fingerprints.append(parts[9].upper())
-        if not fingerprints:
+                if saw_pub:
+                    continue
+                saw_pub = True
+            elif parts[0] == "fpr" and saw_pub and not primary and len(parts) > 9:
+                primary = parts[9].upper()
+        if not primary:
             raise RuntimeError("gpg public key has no fingerprint")
         if not encrypt_ok:
             raise RuntimeError("gpg public key cannot encrypt")
-        fingerprint = fingerprints[0]
+        if primary != REQUIRED_GPG_FINGERPRINT:
+            raise RuntimeError("gpg primary key fingerprint does not match the required recipient")
         if expected_recipient:
             want = expected_recipient.replace(" ", "").upper()
             if not FINGERPRINT_RE.match(want):
                 raise RuntimeError("gpg recipient fingerprint is invalid")
-            if want not in fingerprints and not any(fp.endswith(want) for fp in fingerprints):
-                raise RuntimeError("gpg recipient does not match the public key")
-            fingerprint = want if want in fingerprints else fingerprint
-        return homedir, fingerprint
+            if want != REQUIRED_GPG_FINGERPRINT:
+                raise RuntimeError("gpg recipient does not match the required fingerprint")
+        return homedir, REQUIRED_GPG_FINGERPRINT
     except Exception:
         shutil.rmtree(homedir, ignore_errors=True)
         raise
@@ -266,6 +275,24 @@ def drive_token():
     if not token:
         raise RuntimeError("Drive token refresh returned no access token")
     return token
+
+
+def drive_name_taken(token, name, folder_id):
+    query = urllib.parse.urlencode({
+        "q": f"name = '{name}' and '{folder_id}' in parents and trashed = false",
+        "fields": "files(id,name)",
+        "pageSize": "10",
+        "spaces": "drive",
+    })
+    url = f"{DRIVE_API_URL}?{query}"
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            payload = json.load(resp)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Drive name check failed: HTTP {e.code}")
+    files = payload.get("files") or []
+    return any((item.get("name") or "") == name for item in files)
 
 
 def drive_upload(token, name, path, folder_id):
@@ -372,13 +399,17 @@ def main(argv):
     os.chmod(cipher_dir, 0o700)
     cipher_name = dump_name + ".gpg"
     cipher_path = os.path.join(cipher_dir, cipher_name)
+    if os.path.exists(cipher_path):
+        return fail("local ciphertext already exists", dump_path)
     try:
         encrypt_dump(dump_path, pubkey_path, recipient, cipher_path)
         size, sha, md5 = file_hashes(cipher_path)
         token = drive_token()
+        if drive_name_taken(token, cipher_name, folder_id):
+            raise RuntimeError("remote file with the same name already exists")
         file_id, _uploaded = drive_upload(token, cipher_name, cipher_path, folder_id)
         verify_upload(token, file_id, folder_id, size, sha, md5)
-        log(f"offsite ok: {cipher_name} bytes={size} sha256={sha[:12]} drive_id={file_id}")
+        log(f"offsite ok: {cipher_name} bytes={size} sha256={sha} drive_id={file_id}")
         return 0
     except Exception as e:
         return fail(str(e)[:200], dump_path)
