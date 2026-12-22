@@ -296,7 +296,7 @@ export async function POST(request: Request) {
     const logId = typeof body?.logId === "string" ? body.logId : "";
     const checklist = body?.checklist && typeof body.checklist === "object" ? body.checklist as StepChecklistJson : null;
     if (!logId || !checklist) return jobsJson({ ok: false, message: "Choose a checklist." }, 400);
-    const saved = await updateJobStepChecklist(logId, checklist);
+    const saved = await updateJobStepChecklist({ id: logId, jobId, business, checklist });
     if (!saved) return jobsJson({ ok: false, message: "The checklist was not saved." }, 502);
     return jobsJson({ ok: true, sends: false });
   }
@@ -304,7 +304,7 @@ export async function POST(request: Request) {
   if (action === "undoStepLog") {
     const logId = typeof body?.logId === "string" ? body.logId : "";
     if (!logId) return jobsJson({ ok: false, message: "Choose a step." }, 400);
-    const saved = await undoJobStepLog(logId);
+    const saved = await undoJobStepLog({ id: logId, jobId, business });
     if (!saved) return jobsJson({ ok: false, message: "The step was not undone." }, 502);
     return jobsJson({ ok: true, sends: false });
   }

@@ -206,4 +206,6 @@ test("migration 054 creates the append-only step log and keys_collected_at", () 
   assert.match(route, /updateStepChecklist/);
   assert.match(route, /undoStepLog/);
   assert.match(route, /listStepLog/);
+  assert.match(route, /updateJobStepChecklist\(\{ id: logId, jobId, business, checklist \}\)/);
+  assert.match(route, /undoJobStepLog\(\{ id: logId, jobId, business \}\)/);
 });

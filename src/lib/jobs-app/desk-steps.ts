@@ -159,6 +159,7 @@ export function deskDefaultChecklist(input: {
   const live = liveStepLogs([...input.logs, ...inferredStepEntries(input.jobId, input.business, input.inferred ?? {})]);
   const latest = live[0] ?? null;
   if (latest) {
+    // Inferred ticks have no job_step_log row. The checklist creates one on the first save.
     return {
       logId: latest.id.startsWith("inferred:") ? "" : latest.id,
       stepKey: latest.stepKey,
