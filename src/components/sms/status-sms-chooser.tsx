@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
 import { firstName } from "@/lib/jobs-app/contact-groups";
+import { smsSendPhones } from "@/lib/jobs-app/temporary-contact";
+import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { chaseSmsKind } from "@/lib/job-status/chase";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
@@ -84,13 +86,29 @@ export function StatusSmsChooser({
   const audience = template?.audience ?? "tenant";
   const people = (job.tenants ?? []).filter((person) => person.phone.trim());
   const tenantPeople = people.length > 0 ? people : job.tenantPhone ? [{ name: job.name, phone: job.tenantPhone }] : [];
+  const temporaryPeople = (job.temporaryContacts ?? []).filter((person) => person.phone.trim());
+  const defaultPick = audience === "pm" ? "tenants" : temporaryPeople[0]?.phone ? `temp:${temporaryPeople[0].phone}` : "tenants";
+  const [recipientPick, setRecipientPick] = useState(defaultPick);
+  const [seenRecipients, setSeenRecipients] = useState(`${job.jobId ?? ""}\n${temporaryPeople.map((person) => person.phone).join(",")}`);
+  const recipientKey = `${job.jobId ?? ""}\n${temporaryPeople.map((person) => person.phone).join(",")}`;
+  if (seenRecipients !== recipientKey) {
+    setSeenRecipients(recipientKey);
+    setRecipientPick(defaultPick);
+  }
+  const send = smsSendPhones({
+    audience,
+    pick: recipientPick,
+    temporary: temporaryPeople,
+    tenants: tenantPeople,
+    pmPhone: job.pmPhone,
+  });
   const booking = picked?.id === "first-visit" && audience !== "pm";
-  const phone = audience === "pm" ? job.pmPhone : tenantPeople[0]?.phone || job.tenantPhone;
-  const phones = audience === "pm" ? (job.pmPhone ? [job.pmPhone] : []) : tenantPeople.map((person) => person.phone);
+  const phone = send.phones[0] ?? "";
+  const phones = send.phones;
   const company = smsAgencyName(agency.trim() || job.agency.trim() || job.pmName.trim());
-  const greeting = booking ? firstBookingGreetingName(tenantPeople) : "";
+  const greeting = booking ? (send.temporary ? firstName(send.name) : firstBookingGreetingName(tenantPeople)) : "";
   const fields: SmsTemplateFields = {
-    name: greeting || firstName(job.name) || job.name.trim(),
+    name: send.temporary ? (firstName(send.name) || send.name.trim()) : (greeting || firstName(job.name) || job.name.trim()),
     pmName: company,
     brand: job.brand.trim(),
     agency: company,
@@ -115,7 +133,9 @@ export function StatusSmsChooser({
   const draft = quoted || plain;
   const missingTime = needs.time && !time.trim() && !clock.trim();
   const href = !missingTime && draft ? (phones.length >= 2 ? smsGroupOpenHref(phones, draft) : smsComposeHref(phone, draft)) : "";
-  const audienceLabel = phones.length >= 2 ? `Text the tenants · ${phones.join(", ")}` : `${audience === "pm" ? "Text the property manager" : "Text the tenant"}${phone ? ` · ${phone}` : " · no number on the job"}`;
+  const audienceLabel = send.temporary
+    ? `Text temporary contact${send.name ? ` · ${send.name}` : ""}${phone ? ` · ${phone}` : ""}`
+    : phones.length >= 2 ? `Text the tenants · ${phones.join(", ")}` : `${audience === "pm" ? "Text the property manager" : "Text the tenant"}${phone ? ` · ${phone}` : " · no number on the job"}`;
   useEffect(() => {
     onDraft?.(draft);
   }, [draft, onDraft]);
@@ -262,6 +282,25 @@ export function StatusSmsChooser({
           <input value={agency} onChange={(event) => setAgency(event.target.value.slice(0, 80))} className="mt-1 min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-3 text-base" />
         </label>
       ) : null}
+      {temporaryPeople.length > 0 && audience !== "pm" ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-slate-600">Temporary contact</p>
+          {temporaryPeople.map((person) => {
+            const selected = recipientPick === `temp:${person.phone}`;
+            return (
+              <button key={person.phone} type="button" aria-pressed={selected} onClick={() => setRecipientPick(`temp:${person.phone}`)} className={`${chipClass(selected, tone)} inline-flex items-center gap-2`}>
+                <TemporaryBadge business={job.business} note={person.note} />
+                <span className="ml-2">{person.name || "Temporary contact"} · {person.phone}</span>
+              </button>
+            );
+          })}
+          {tenantPeople.length > 0 ? (
+            <button type="button" aria-pressed={recipientPick === "tenants"} onClick={() => setRecipientPick("tenants")} className={chipClass(recipientPick === "tenants", tone)}>
+              Tenants · {tenantPeople.map((person) => person.name || person.phone).join(", ")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <p className="text-sm text-slate-600">{audienceLabel}</p>
       {draft && !onDraft ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
       {missingTime ? <p className="text-sm text-slate-700">Choose a time before opening Messages.</p> : null}
@@ -289,7 +328,7 @@ export function StatusSmsChooser({
         </a>
       ) : null}
       {picked?.id === "first-visit" && job.jobId && job.business ? (
-        <MessageSentButton language={tone === "jobs" ? "en" : "zh"} business={job.business} jobId={job.jobId} phone={phone} name={job.name} />
+        <MessageSentButton language={tone === "jobs" ? "en" : "zh"} business={job.business} jobId={job.jobId} phone={phone} name={send.temporary ? send.name : job.name} />
       ) : null}
       {job.jobId ? (
         <a href={scheduleHref(job.jobId)} target="_blank" rel="noopener noreferrer" className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>

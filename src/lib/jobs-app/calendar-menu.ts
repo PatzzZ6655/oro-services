@@ -9,6 +9,8 @@ export const calendarMovePx = 10;
 export type CalendarMenuContact = {
   name: string;
   phone: string;
+  role?: string;
+  note?: string;
 };
 
 export type CalendarMenuJob = {
@@ -34,6 +36,8 @@ export type CalendarMenuContactAction = {
   label: string;
   hint: "calendarCall" | "calendarSms";
   href: string;
+  badge?: string;
+  note?: string;
 };
 
 export function calendarMoved(dx: number, dy: number, limit = calendarMovePx): boolean {
@@ -75,7 +79,10 @@ function cleanContacts(contacts: readonly CalendarMenuContact[] | undefined): Ca
     const key = normalizePhone(phone) || name.toLocaleLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    list.push({ name, phone: phone && calendarCallHref(phone) ? phone : "" });
+    const next: CalendarMenuContact = { name, phone: phone && calendarCallHref(phone) ? phone : "" };
+    if (contact.role) next.role = contact.role;
+    if (contact.note?.trim()) next.note = contact.note.trim();
+    list.push(next);
   }
   return list;
 }
@@ -146,24 +153,35 @@ function contactLabel(contact: CalendarMenuContact): string {
   return contact.name || phone;
 }
 
+function temporaryMark(contact: CalendarMenuContact | null | undefined): { badge: string; note: string } {
+  if (contact?.role !== "other") return { badge: "", note: "" };
+  return { badge: "临时", note: (contact.note ?? "").trim() };
+}
+
 export function calendarMenuContactActions(job: CalendarMenuJob): CalendarMenuContactAction[] {
   const callable = callableContacts(job);
   const actions: CalendarMenuContactAction[] = [];
   for (const contact of callable) {
+    const mark = temporaryMark(contact);
     actions.push({
       id: `call:${normalizePhone(contact.phone) ?? contact.phone}`,
       label: `Call ${contactLabel(contact)}`,
       hint: "calendarCall",
       href: calendarCallHref(contact.phone),
+      badge: mark.badge,
+      note: mark.note,
     });
   }
   if (callable.length === 0) return actions;
   const only = callable.length === 1 ? callable[0] : null;
+  const mark = temporaryMark(only);
   actions.push({
     id: "sms",
     label: only ? `SMS ${contactLabel(only)}` : "SMS",
     hint: "calendarSms",
     href: calendarMenuHref("sms", job),
+    badge: mark.badge,
+    note: mark.note,
   });
   return actions;
 }

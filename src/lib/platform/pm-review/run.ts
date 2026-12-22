@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { automaticEmailContact } from "@/lib/jobs-app/temporary-contact";
 import type { Business } from "@/lib/jobs-app/types";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
@@ -280,8 +281,8 @@ export async function loadPmReviewFacts(business: Business, jobId: string, fetch
       phones: job.contacts.map((contact) => contact.phone).filter(Boolean),
       vacant: job.vacant,
       pmEmail: job.pmEmail,
-      tenantName: job.contacts[0]?.name ?? "",
-      tenantEmail: job.contacts[0]?.email ?? "",
+      tenantName: automaticEmailContact(job.contacts, "tenant")?.name ?? automaticEmailContact(job.contacts, "owner")?.name ?? "",
+      tenantEmail: automaticEmailContact(job.contacts, "tenant")?.email ?? automaticEmailContact(job.contacts, "owner")?.email ?? "",
       tenantReply: job.emailMsgId ?? "",
       scheduleReply: "",
       work: withoutScreenshotNote(job.description),

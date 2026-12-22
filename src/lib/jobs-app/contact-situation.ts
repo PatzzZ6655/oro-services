@@ -85,7 +85,8 @@ export function completionTarget(input: {
     };
   }
   if (input.kind === "owner") {
-    const owner = input.contacts.find((contact) => roleOf(contact) === "owner") ?? input.contacts.find((contact) => roleOf(contact) !== "neighbour");
+    const owner = input.contacts.find((contact) => roleOf(contact) === "owner")
+      ?? input.contacts.find((contact) => roleOf(contact) === "tenant" || roleOf(contact) === "");
     return named(owner, "owner");
   }
   const tenant = input.contacts.find((contact) => roleOf(contact) === "tenant" || roleOf(contact) === "");

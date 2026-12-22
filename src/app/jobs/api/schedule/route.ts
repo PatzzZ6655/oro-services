@@ -13,6 +13,7 @@ import { JOBS_COOKIE, readJobsSession } from "@/lib/jobs-app/session";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { businessLabel, isBusiness } from "@/lib/jobs-app/types";
 import { placeholderKind } from "@/lib/platform/fields";
+import { namedScheduleContact } from "@/lib/jobs-app/temporary-contact";
 import { loadIntroDetails } from "@/lib/platform/jobs/intro-details";
 import { loadJobFamily } from "@/lib/platform/jobs/job-link";
 import { skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
@@ -171,7 +172,7 @@ async function oneJob(jobId: string, businessRaw: string) {
   const contacts = await withJobMutes(loaded.job.jobId, loaded.job.contacts);
   const tenants = contacts.filter((contact) => contact.role === "tenant");
   const bookable = tenants.filter((contact) => placeholderKind(contact.name, contact.email) === null && contact.phone.trim() && !contact.phoneMuted);
-  const namedTenant = bookable[0] ?? tenants.find((contact) => !contact.phoneMuted && !contact.emailMuted) ?? tenants[0] ?? contacts[0];
+  const namedTenant = namedScheduleContact(contacts);
   const phone = namedTenant?.phoneMuted ? "" : (namedTenant?.phone ?? "");
   const details = await loadIntroDetails(loaded.job.jobId);
   const family = await loadJobFamily(loaded.job.jobId);

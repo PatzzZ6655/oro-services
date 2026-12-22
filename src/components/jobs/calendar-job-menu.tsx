@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type M
 import { ActionHint } from "@/components/jobs/action-hint";
 import { calendarDragArmMs } from "@/lib/jobs-app/calendar-drag";
 import { calendarHoldMs, calendarMenuActions, calendarMenuContactActions, calendarMenuHeaderContacts, calendarMoved, type CalendarMenuJob } from "@/lib/jobs-app/calendar-menu";
+import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 
 const jobTouchClass = "select-none [-webkit-touch-callout:none] [-webkit-user-select:none]";
 
@@ -309,20 +310,29 @@ export function CalendarJobMenu({
         {headerContacts.length > 0 ? (
           <div className="mt-2 flex flex-col gap-1">
             {headerContacts.map((contact) => (
-              <p key={contact.name} className="text-sm text-slate-700">{contact.name}</p>
+              <p key={`${contact.role ?? ""}-${contact.name}`} className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                {contact.role === "other" ? <TemporaryBadge business={job.business} note={contact.note} /> : null}
+                <span>{contact.name}</span>
+              </p>
             ))}
           </div>
         ) : null}
         <div className="mt-3 flex flex-col gap-1">
           {contactActions.map((action) => {
             const native = action.href.startsWith("tel:") || action.href.startsWith("sms:");
-            const className = "flex min-h-11 items-center text-base font-semibold";
+            const className = "flex min-h-11 items-center gap-2 text-base font-semibold";
+            const label = (
+              <>
+                {action.badge ? <TemporaryBadge business={job.business} note={action.note} /> : null}
+                <span>{action.label}</span>
+              </>
+            );
             return (
               <div key={action.id} className="flex flex-col">
                 {native ? (
-                  <a className={className} href={action.href} onClick={onClose}>{action.label}</a>
+                  <a className={className} href={action.href} onClick={onClose}>{label}</a>
                 ) : (
-                  <Link className={className} href={action.href} onClick={onClose}>{action.label}</Link>
+                  <Link className={className} href={action.href} onClick={onClose}>{label}</Link>
                 )}
                 <ActionHint id={action.hint} />
               </div>

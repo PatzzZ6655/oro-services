@@ -1,6 +1,6 @@
 import { skipHidesTenantSms } from "@/lib/jobs-app/skip-continue";
 import { placeholderKind } from "@/lib/platform/fields";
-import { appendChooserContext, type SmsPerson } from "@/lib/sms-chooser";
+import { appendChooserContext, type SmsPerson, type SmsTemporaryContact } from "@/lib/sms-chooser";
 import { australianSmsNumber } from "@/lib/sms-link";
 import { smsTemplateById, suggestTemplates } from "@/lib/sms-templates";
 
@@ -23,6 +23,7 @@ export function scheduleSmsHref(input: {
   time?: string;
   visits?: string;
   tenants?: readonly (SmsPerson & { email?: string })[];
+  temporaryContacts?: readonly SmsTemporaryContact[];
 }): string {
   const keyJob = input.vacant || skipHidesTenantSms({ vacant: input.vacant, status: input.status });
   const suggestions = suggestTemplates(input.status, { vacant: keyJob });
@@ -31,7 +32,7 @@ export function scheduleSmsHref(input: {
   const needsPm = keyJob || audience === "pm";
   if (needsPm) {
     if (!australianSmsNumber(input.pmPhone)) return "";
-  } else if (!bookableTenants(input).length) {
+  } else if (!bookableTenants(input).length && !(input.temporaryContacts ?? []).some((person) => australianSmsNumber(person.phone))) {
     return "";
   }
   const params = new URLSearchParams();
@@ -55,6 +56,7 @@ export function scheduleSmsHref(input: {
     time: input.time,
     visits: input.visits,
     tenants: people.length > 1 ? people : undefined,
+    temporaryContacts: input.temporaryContacts,
   });
   return `/sms?${params.toString()}`;
 }
