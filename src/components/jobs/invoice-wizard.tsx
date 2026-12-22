@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { DictateButton } from "@/components/jobs/dictate-button";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
@@ -30,6 +31,7 @@ import {
   type NotesMode,
   type QaChoice,
 } from "@/lib/jobs-app/invoice";
+import { appendDictation } from "@/lib/jobs-app/dictation";
 import { readInvoiceHandoff } from "@/lib/jobs-app/leave-draft";
 import type { Business } from "@/lib/jobs-app/types";
 import { invoiceKeptNote, invoiceModulesOff, optionalModulesFor, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
@@ -43,23 +45,6 @@ function WizardButton({ desk, variant = "solid", ...props }: ButtonHTMLAttribute
 
 function googleDocId(url: string): string {
   return /\/document\/d\/([A-Za-z0-9_-]+)/.exec(url)?.[1] ?? "";
-}
-
-function dictateInto(onText: (text: string) => void): boolean {
-  const host = window as Window & {
-    SpeechRecognition?: new () => { lang: string; start: () => void; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null };
-    webkitSpeechRecognition?: new () => { lang: string; start: () => void; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null };
-  };
-  const Recognition = host.SpeechRecognition || host.webkitSpeechRecognition;
-  if (!Recognition) return false;
-  const heard = new Recognition();
-  heard.lang = "en-AU";
-  heard.onresult = (event) => {
-    const said = event.results[0]?.[0]?.transcript?.trim() ?? "";
-    if (said) onText(said);
-  };
-  heard.start();
-  return true;
 }
 
 type Step = "type" | "context" | "dictate" | "edit" | "ready";
@@ -681,9 +666,7 @@ export function InvoiceWizard({
             <textarea value={form.dictation} onChange={(event) => patch({ dictation: event.target.value })} rows={8} className={`${inputClass} min-h-48 py-3`} />
           </label>
           <PriceHintLine business={business} text={`${form.dictation} ${form.primaryObjective}`} />
-          <WizardButton desk={desk} type="button" variant="outline" onClick={() => { if (!dictateInto((said) => setForm((current) => ({ ...current, dictation: current.dictation ? `${current.dictation} ${said}` : said })))) setError("Type the note in the box. This browser has no dictation."); }}>
-            Dictate
-          </WizardButton>
+          <DictateButton desk={desk} onText={(said) => setForm((current) => ({ ...current, dictation: appendDictation(current.dictation, said) }))} />
           <WizardButton desk={desk} type="button" onClick={draft}>
             Draft with AI
           </WizardButton>

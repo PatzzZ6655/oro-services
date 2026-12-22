@@ -83,6 +83,9 @@ const permissionsPolicy = [
   "xr-spatial-tracking=()",
   "browsing-topics=()",
 ].join(", ");
+// Jobs dictation uses the Web Speech API, which needs the microphone on this origin.
+const jobsMicPolicy = permissionsPolicy.replace("microphone=()", "microphone=(self)");
+const jobsPhotosPolicy = jobsMicPolicy.replace("camera=()", "camera=(self)");
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
@@ -127,15 +130,15 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: permissionsPolicy },
         ],
       },
-      { source: "/jobs", headers: jobsPrivacy },
-      { source: "/jobs/:path*", headers: jobsPrivacy },
+      { source: "/jobs", headers: [...jobsPrivacy, { key: "Permissions-Policy", value: jobsMicPolicy }] },
+      { source: "/jobs/:path*", headers: [...jobsPrivacy, { key: "Permissions-Policy", value: jobsMicPolicy }] },
       {
         source: "/jobs/photos",
-        headers: [{ key: "Permissions-Policy", value: permissionsPolicy.replace("camera=()", "camera=(self)") }],
+        headers: [{ key: "Permissions-Policy", value: jobsPhotosPolicy }],
       },
       {
         source: "/jobs/photos/:path*",
-        headers: [{ key: "Permissions-Policy", value: permissionsPolicy.replace("camera=()", "camera=(self)") }],
+        headers: [{ key: "Permissions-Policy", value: jobsPhotosPolicy }],
       },
     ];
   },

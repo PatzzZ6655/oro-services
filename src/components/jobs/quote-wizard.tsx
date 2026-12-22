@@ -3,12 +3,14 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { DictateButton } from "@/components/jobs/dictate-button";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
+import { appendDictation } from "@/lib/jobs-app/dictation";
 import { appendQuoteNote, type QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { insertSnippetNotes } from "@/lib/jobs-app/notes-library";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
@@ -18,11 +20,6 @@ import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-dra
 import { actionHint } from "@/lib/job-action-hints";
 import type { Business } from "@/lib/jobs-app/types";
 import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
-
-type Heard = {
-  start: () => void;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-};
 
 type Kind = "rough" | "inspection";
 type Pricing = "one" | "two";
@@ -207,20 +204,6 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     } finally {
       setBusy("");
     }
-  }
-
-  function dictate(into: "description" | "notes" = "notes") {
-    const recognition = (window as unknown as { webkitSpeechRecognition?: new () => Heard }).webkitSpeechRecognition;
-    if (!recognition) return;
-    const session = new recognition();
-    session.onresult = (event) => {
-      const said = event.results[0]?.[0]?.transcript ?? "";
-      if (!said) return;
-      const append = (current: string) => `${current}${current ? " " : ""}${said}`;
-      if (into === "description") setDescription(append);
-      else setBrief(append);
-    };
-    session.start();
   }
 
   function updateFromDoc() {
@@ -475,7 +458,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="300.00" />
             {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
           </label>
-          <JobsButton type="button" variant="outline" onClick={() => dictate("description")}>Dictate</JobsButton>
+          <DictateButton onText={(said) => setDescription((current) => appendDictation(current, said))} />
           <JobsButton type="button" disabled={!description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void writeSimple()}>Write email quote</JobsButton>
           {quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) ? <p className="text-xs text-neutral-500">{actionHint(quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) === "text" ? "quoteNeedText" : quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) === "amount" ? "quoteNeedAmount" : "quoteBadAmount")}</p> : null}
           <JobsButton type="button" variant="outline" disabled={!createEnabled || !description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
@@ -490,7 +473,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             Notes
             <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, photos, or what you saw. Chinese or English is fine." />
           </label>
-          <JobsButton type="button" variant="outline" onClick={() => dictate("notes")}>Dictate</JobsButton>
+          <DictateButton onText={(said) => setBrief((current) => appendDictation(current, said))} />
           <JobsButton type="button" disabled={!description.trim() && !brief.trim() && !photos && !pmText.trim()} onClick={() => void draft()}>Draft with AI</JobsButton>
           {!description.trim() && !brief.trim() && !photos && !pmText.trim() ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftNeed")}</p> : null}
           <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
