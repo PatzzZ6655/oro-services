@@ -179,12 +179,15 @@ if printf '%s' "$DB_URL" | grep -Fq "$REJECTED_BRANCH"; then
 fi
 
 HOST="$(
-  DB_URL="$DB_URL" python3 - <<'PY'
+  DB_URL="$DB_URL" ALLOWED_HOST_SHA256="$ALLOWED_HOST_SHA256" python3 - <<'PY'
+import ctypes
+import hashlib
 import os
 import re
 from urllib.parse import parse_qsl, urlsplit
 
 url = os.environ.get("DB_URL", "").strip()
+allowed_hash = os.environ.get("ALLOWED_HOST_SHA256", "").strip().lower()
 if not url or any(ch.isspace() for ch in url):
     raise SystemExit(2)
 parts = urlsplit(url)
@@ -192,7 +195,11 @@ if parts.scheme not in {"postgres", "postgresql"}:
     raise SystemExit(2)
 if parts.fragment:
     raise SystemExit(2)
+if parts.path != "/neondb":
+    raise SystemExit(5)
 netloc = parts.netloc or ""
+if netloc.count("@") > 1 or "," in netloc:
+    raise SystemExit(3)
 if "@" in netloc:
     userinfo, hostport = netloc.rsplit("@", 1)
     if not userinfo:
@@ -231,6 +238,67 @@ if parts.query:
         seen.add(key)
         if key not in allowed or value not in allowed[key]:
             raise SystemExit(4)
+
+def load_libpq():
+    for name in ("libpq.so.5", "libpq.so"):
+        try:
+            return ctypes.CDLL(name)
+        except OSError:
+            continue
+    return None
+
+lib = load_libpq()
+if lib is not None:
+    class PQconninfoOption(ctypes.Structure):
+        _fields_ = [
+            ("keyword", ctypes.c_char_p),
+            ("envvar", ctypes.c_char_p),
+            ("compiled", ctypes.c_char_p),
+            ("val", ctypes.c_char_p),
+            ("label", ctypes.c_char_p),
+            ("dispchar", ctypes.c_char_p),
+            ("dispsize", ctypes.c_int),
+        ]
+
+    lib.PQconninfoParse.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_char_p)]
+    lib.PQconninfoParse.restype = ctypes.POINTER(PQconninfoOption)
+    lib.PQconninfoFree.argtypes = [ctypes.POINTER(PQconninfoOption)]
+    lib.PQfreemem.argtypes = [ctypes.c_void_p]
+    errmsg = ctypes.c_char_p()
+    opts = lib.PQconninfoParse(url.encode("utf-8"), ctypes.byref(errmsg))
+    if not opts:
+        if errmsg:
+            lib.PQfreemem(errmsg)
+        raise SystemExit(6)
+    values = {}
+    index = 0
+    while opts[index].keyword:
+        keyword = opts[index].keyword.decode("utf-8", "replace")
+        raw = opts[index].val
+        values[keyword] = None if raw is None else raw.decode("utf-8", "replace")
+        index += 1
+    lib.PQconninfoFree(opts)
+    parsed_host = (values.get("host") or "").strip().lower()
+    if not parsed_host or "," in parsed_host or "@" in parsed_host:
+        raise SystemExit(6)
+    if hashlib.sha256(parsed_host.encode("utf-8")).hexdigest() != allowed_hash:
+        raise SystemExit(6)
+    if values.get("hostaddr"):
+        raise SystemExit(6)
+    parsed_port = values.get("port")
+    if parsed_port not in (None, "", "5432"):
+        raise SystemExit(6)
+    if (values.get("dbname") or "") != "neondb":
+        raise SystemExit(6)
+    sslmode = values.get("sslmode")
+    if sslmode not in (None, "") and sslmode not in allowed["sslmode"]:
+        raise SystemExit(6)
+    channel_binding = values.get("channel_binding")
+    if channel_binding not in (None, "") and channel_binding not in allowed["channel_binding"]:
+        raise SystemExit(6)
+    for banned in ("service", "options", "passfile", "target_session_attrs"):
+        if values.get(banned):
+            raise SystemExit(6)
 print(host)
 PY
 )" || { log "failed: database url failed strict pre-connect validation; nothing dumped"; exit 1; }
@@ -266,7 +334,10 @@ run_pg_dump() {
 }
 
 # Same connection string for the branch check and the dump. Host is already pinned.
-branch=$(run_psql 2>/dev/null)
+if ! branch=$(run_psql 2>/dev/null); then
+  log "failed: database branch check did not complete; nothing dumped"
+  exit 1
+fi
 if [ "$branch" = "$REJECTED_BRANCH" ]; then
   log "failed: database branch is the rejected branch; nothing dumped"
   exit 1
@@ -371,9 +442,9 @@ if ! python3 "$OFFSITE" "$OUT"; then
   exit 1
 fi
 
-if ! python3 - "$OFFSITE_STATE" <<'PY'
+if ! python3 - "$OFFSITE_STATE" "$(basename "$OUT")" <<'PY'
 import json, os, sys
-path = sys.argv[1]
+path, expected_file = sys.argv[1:3]
 if not os.path.isfile(path):
     raise SystemExit(1)
 with open(path, encoding="utf-8") as f:
@@ -381,13 +452,16 @@ with open(path, encoding="utf-8") as f:
 drive_id = str(payload.get("drive_id") or "")
 sha = str(payload.get("sha256") or "")
 size = payload.get("bytes")
+dump_name = str(payload.get("file") or "")
+if dump_name != expected_file:
+    raise SystemExit(1)
 if not drive_id or not isinstance(size, int) or size < 1:
     raise SystemExit(1)
 if len(sha) != 64 or any(ch not in "0123456789abcdef" for ch in sha):
     raise SystemExit(1)
 PY
 then
-  log "failed: off-site success state is missing Drive id or ciphertext checksum; local dump kept: $(basename "$OUT")"
+  log "failed: off-site success state is missing Drive id, ciphertext checksum, or current dump name; local dump kept: $(basename "$OUT")"
   exit 1
 fi
 exit 0

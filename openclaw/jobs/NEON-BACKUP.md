@@ -12,7 +12,7 @@ The only allowed Neon branch is `br-soft-paper-a7pdzxfd`. The old branch `br-dry
 
 The job checks the host **before** connecting, then checks `neon.branch_id` **before** dumping, using the same connection string for both. `NEON_EXPECTED_BRANCH_ID`, `~/.openclaw/secrets/neon_expected_branch_id`, `NEON_EXPECTED_HOST_SHA256`, and `~/.openclaw/secrets/neon_expected_host_sha256` may only cross-check the pinned values. They cannot widen the allow list.
 
-The connection URI must use `postgres://` or `postgresql://` and a single unambiguous host. Query parameters are limited to `sslmode=require|verify-ca|verify-full` and `channel_binding=require|prefer|disable`. Target-override parameters such as `host`, `hostaddr`, `port`, `service`, `options`, and `passfile` are rejected. Any `PG*` libpq environment variable also fails the job before `psql` or `pg_dump` is invoked. The overall timeout is hardcoded at 20 minutes and cannot be skipped or lengthened by environment variables.
+The connection URI must use `postgres://` or `postgresql://`, a single unambiguous host, and database path `/neondb`. A literal `@` in the password must be percent-encoded as `%40`. Query parameters are limited to `sslmode=require|verify-ca|verify-full` and `channel_binding=require|prefer|disable`. Target-override parameters such as `host`, `hostaddr`, `port`, `service`, `options`, and `passfile` are rejected. When `libpq` is installed, the URI is also parse-checked with `PQconninfoParse` and never connected during that check. Any `PG*` libpq environment variable also fails the job before `psql` or `pg_dump` is invoked. The overall timeout is hardcoded at 20 minutes and cannot be skipped or lengthened by environment variables.
 
 ## Manual install (not run by CI)
 
@@ -81,7 +81,7 @@ A labelled run exits non-zero unless both the local dump and the off-site copy s
 - Overall timeout is 20 minutes.
 - If another backup holds the lock, the job logs `failed: previous backup still running` and exits non-zero.
 - Local success is recorded in `~/.openclaw/state/neon-backup-local-success.json`.
-- Off-site success is recorded in `~/.openclaw/state/neon-backup-offsite-success.json`, including Drive file id, ciphertext SHA-256, and ciphertext byte size.
+- Off-site success is recorded in `~/.openclaw/state/neon-backup-offsite-success.json`, including the current dump filename, Drive file id, ciphertext SHA-256, and ciphertext byte size.
 - A failure does not overwrite the last success time in either file.
 - Logs include the full SHA-256 of the local dump and of the uploaded ciphertext.
 

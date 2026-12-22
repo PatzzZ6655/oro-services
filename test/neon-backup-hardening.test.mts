@@ -195,8 +195,8 @@ test("repo pins the endpoint hash and does not store the hostname or a connectio
 
 test("wrong endpoint, pooler host, and old branch are rejected before dump", () => {
   const cases = [
-    { url: "postgres://user:secret@ep-wrong.example.neon.invalid/neondb", log: /not the allowed direct endpoint/ },
-    { url: `postgres://user:secret@${FAKE_HOST.replace(".example", "-pooler.example")}/neondb`, log: /pooler endpoint/ },
+    { url: "postgres://user:secret@ep-wrong.example.neon.invalid/neondb", log: /not the allowed direct endpoint|strict pre-connect validation/ },
+    { url: `postgres://user:secret@${FAKE_HOST.replace(".example", "-pooler.example")}/neondb`, log: /pooler endpoint|strict pre-connect validation/ },
     { url: `postgres://user:secret@${FAKE_HOST}/neondb?options=${OLD_BRANCH}`, log: /rejected branch|strict pre-connect validation/ },
   ];
   for (const item of cases) {
@@ -319,6 +319,60 @@ test("connection override query params and PG env vars are rejected before psql"
     assert.equal(readdirSync(join(home, ".openclaw/backups/neon")).filter((name) => name.endsWith(".sql.gz")).length, 0);
     assert.match(dumpLog(home), /strict pre-connect validation|libpq environment variable is set/);
   }
+});
+
+test("multi-@ comma URI and wrong database name are rejected before psql", () => {
+  const cases = [
+    `postgresql://user:dummy@other.example,unused@${FAKE_HOST}/neondb?sslmode=require`,
+    `postgres://user:secret@${FAKE_HOST}/otherdb`,
+  ];
+  for (const url of cases) {
+    const home = makeHome();
+    const bin = installDumpMocks(home);
+    writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${url}\n`);
+    const result = runDump(home, bin, patchDumpScript(home));
+    assert.equal(result.status, 1, url);
+    assert.equal(psqlInvoked(home), false, url);
+    assert.equal(readdirSync(join(home, ".openclaw/backups/neon")).filter((name) => name.endsWith(".sql.gz")).length, 0);
+    assert.match(dumpLog(home), /strict pre-connect validation/);
+  }
+});
+
+test("percent-encoded @ in the password is accepted", () => {
+  const home = makeHome();
+  const bin = installDumpMocks(home);
+  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `postgres://user:p%40ss@${FAKE_HOST}/neondb\n`);
+  const result = runDump(home, bin, patchDumpScript(home));
+  assert.equal(result.status, 0, dumpLog(home) + result.stderr);
+  assert.equal(psqlInvoked(home), true);
+});
+
+test("stale off-site success filename is not treated as this run's success", () => {
+  const home = makeHome();
+  const bin = installDumpMocks(home);
+  writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${FAKE_URL}\n`);
+  writeFileSync(join(home, ".openclaw/jobs/neon_backup_offsite.py"), `#!/usr/bin/env python3
+import json, os, sys
+state = os.path.join(os.environ["HOME"], ".openclaw/state/neon-backup-offsite-success.json")
+os.makedirs(os.path.dirname(state), exist_ok=True)
+payload = {
+    "ok_at": "2026-01-01T00:00:00+11:00",
+    "file": "neon-20260101-0315.sql.gz",
+    "drive_id": "driveTestId01",
+    "sha256": "b" * 64,
+    "bytes": 34,
+}
+with open(state, "w", encoding="utf-8") as f:
+    json.dump(payload, f)
+    f.write("\\n")
+sys.exit(0)
+`);
+  chmodSync(join(home, ".openclaw/jobs/neon_backup_offsite.py"), 0o755);
+  const result = runDump(home, bin, patchDumpScript(home));
+  assert.equal(result.status, 1);
+  assert.match(dumpLog(home), /current dump name/);
+  const offsiteState = JSON.parse(readFileSync(join(home, ".openclaw/state/neon-backup-offsite-success.json"), "utf8")) as { file: string };
+  assert.equal(offsiteState.file, "neon-20260101-0315.sql.gz");
 });
 
 test("same-name local dump is not overwritten", () => {
