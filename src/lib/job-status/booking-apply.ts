@@ -49,26 +49,74 @@ function stamp(date: string, time: string): string {
 }
 
 async function rows<T>(query: Query, text: string, params: unknown[]): Promise<T[]> {
-  try {
-    return await query<T>(text, params);
-  } catch {
-    return [];
+  return query<T>(text, params);
+}
+
+function visitIdMatches(jobId: string, storedId: string, wanted: string): boolean {
+  const want = wanted.trim();
+  if (!want) return false;
+  return storedId === want || scopedVisitId(jobId, storedId) === scopedVisitId(jobId, want);
+}
+
+function findVisit<T extends { id: string }>(jobId: string, visits: readonly T[], visitId: string | undefined): T | undefined {
+  const wanted = visitId?.trim() ?? "";
+  if (!wanted) return visits[0];
+  return visits.find((visit) => visitIdMatches(jobId, visit.id, wanted));
+}
+
+function siblingEventIds(visits: readonly { id: string; eventId: string }[], exceptId: string, jobEvent: string, firstId: string): string {
+  const ids = new Set<string>();
+  for (const visit of visits) {
+    if (visit.id === exceptId) continue;
+    const own = realCalendarEventId(visit.eventId);
+    if (own) ids.add(own);
   }
+  if (firstId && exceptId !== firstId) {
+    const job = realCalendarEventId(jobEvent);
+    if (job) ids.add(job);
+  }
+  return [...ids].join(",");
+}
+
+function calendarPayload(plan: Record<string, string>, phone: string, eventId: string, excludeEvents: string, action: "create" | "update" | "delete", keepStyle = false): Record<string, string> {
+  return {
+    ...plan,
+    phone,
+    claim: "1",
+    excludeEvents,
+    ...(eventId ? { event: eventId, action, ...(keepStyle && action === "update" ? { keepStyle: "1" } : {}) } : { action: "create" }),
+  };
+}
+
+function bookingSaveFailed(calendarUpdated: boolean): { ok: false; message: string; mailed: false; stamp: ""; status: "" } {
+  return {
+    ok: false,
+    mailed: false,
+    stamp: "",
+    status: "",
+    message: calendarUpdated
+      ? "The calendar was updated. The booking was not saved. Retry to save the booking. A second calendar event will not be created."
+      : "The booking was not saved. Nothing was sent.",
+  };
 }
 
 /** A reply writes Time Confirming for this stage. It does not book a visit or send a message. */
 export async function applyReply(input: { query: Query; jobId: string; business: "emoro" | "emporo"; phone: string; currentStatus?: string }): Promise<{ ok: boolean; message: string; status: string }> {
-  const jobId = input.jobId.trim();
-  if (!jobId) return { ok: false, message: "Choose a job.", status: "" };
-  const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
-  const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
-  const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
-  if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved.", status: "" };
-  const existing = await rows<{ status: string | null }>(input.query, `SELECT status FROM platform.jobs WHERE notion_id = $1`, [jobId]);
-  const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
-  const next = replyTargetStatus(input.business, currentStatus);
-  await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, next || currentStatus]);
-  return { ok: true, message: `Reply recorded. Status stays ${currentStatus || "unchanged"} until you confirm it.`, status: "" };
+  try {
+    const jobId = input.jobId.trim();
+    if (!jobId) return { ok: false, message: "Choose a job.", status: "" };
+    const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
+    const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
+    const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
+    if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved.", status: "" };
+    const existing = await rows<{ status: string | null }>(input.query, `SELECT status FROM platform.jobs WHERE notion_id = $1`, [jobId]);
+    const currentStatus = existing[0]?.status?.trim() || input.currentStatus?.trim() || "";
+    const next = replyTargetStatus(input.business, currentStatus);
+    await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now(), intended_status = $2 WHERE job_id = $1 AND stopped_at IS NULL`, [jobId, next || currentStatus]);
+    return { ok: true, message: `Reply recorded. Status stays ${currentStatus || "unchanged"} until you confirm it.`, status: "" };
+  } catch {
+    return { ok: false, message: "The reply was not saved.", status: "" };
+  }
 }
 
 /** A booking email already went out. A saved time with no email does not count. */
@@ -100,6 +148,14 @@ async function chasePhone(query: Query, jobId: string, fallback: string): Promis
 
 /** No reply records the next chase step for this stage. It does not send a message or open Schedule. */
 export async function advanceChase(input: { query: Query; jobId: string; business: "emoro" | "emporo"; phone: string; currentStatus?: string }): Promise<{ ok: boolean; message: string; status: string }> {
+  try {
+    return await writeChaseStep(input);
+  } catch {
+    return { ok: false, message: "The chase step was not saved.", status: "" };
+  }
+}
+
+async function writeChaseStep(input: { query: Query; jobId: string; business: "emoro" | "emporo"; phone: string; currentStatus?: string }): Promise<{ ok: boolean; message: string; status: string }> {
   const jobId = input.jobId.trim();
   if (!jobId) return { ok: false, message: "Choose a job.", status: "" };
   const phone = await chasePhone(input.query, jobId, input.phone);
@@ -175,166 +231,219 @@ export async function advanceChase(input: { query: Query; jobId: string; busines
 async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
   const jobId = input.jobId.trim();
   const quiet = { mailed: false, stamp: "", status: "" };
-  const existing = await rows<{ google_calendar_event_id: string | null; address: string | null }>(
-    input.query,
-    `SELECT google_calendar_event_id, address FROM platform.jobs WHERE notion_id = $1`,
-    [jobId],
-  );
-  const visitRows = await rows<{ id: string; event_id: string | null; position: number | string }>(
-    input.query,
-    `SELECT id, position, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
-    [jobId],
-  );
-  const stored = input.visitId ? visitRows.find((row) => row.id === input.visitId) : input.action === "add" ? undefined : visitRows[0];
-  const visitEvent = realCalendarEventId(stored?.event_id ?? "");
-  const jobEvent = realCalendarEventId(existing[0]?.google_calendar_event_id ?? "");
-  const usesJobEvent = stored ? stored.id === visitRows[0]?.id : visitRows.length === 0;
-  const eventId = visitEvent || (usesJobEvent ? jobEvent : "");
-  const address = existing[0]?.address || input.address;
-  const plan = shadowVisitPlan({
-    id: jobId,
-    business: input.business,
-    address,
-    date: input.date,
-    time: clock(input.time),
-    eventId,
-    contactName: input.tenantName,
-    contactPhone: phone,
-  });
-  plan.payload.description = makeCalendarDescription(input.tenantName, phone, "");
-  const written = await applyCalendarPlan({
-    ...plan.payload,
-    phone,
-    ...(eventId ? { event: eventId, action: "update", keepStyle: "1" } : { action: "create" }),
-  });
-  if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
-    return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
-  }
-  if (input.action === "cancel") {
-    if (stored?.id) await rows(input.query, `DELETE FROM platform.job_visits WHERE id = $1`, [stored.id]);
-    else await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1 OR replace(job_id, '-', '') = replace($1, '-', '')`, [jobId]);
-  } else if (stored?.id) {
-    await rows(input.query, `UPDATE platform.job_visits SET event_id = $2, visit_date = $3, visit_time = $4 WHERE id = $1`, [stored.id, written.eventId, input.date, clock(input.time)]);
-  } else {
-    await rows(
+  let calendarUpdated = false;
+  try {
+    const existing = await rows<{ google_calendar_event_id: string | null; address: string | null }>(
       input.query,
-      `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id)
-       VALUES ($1, $2, $3, $4, $5, '', $6)
-       ON CONFLICT (id) DO UPDATE SET visit_date = EXCLUDED.visit_date, visit_time = EXCLUDED.visit_time, event_id = EXCLUDED.event_id`,
-      [`${jobId}-visit-${visitRows.length + 1}`, jobId, visitRows.length + 1, input.date, clock(input.time), written.eventId],
+      `SELECT google_calendar_event_id, address FROM platform.jobs WHERE notion_id = $1`,
+      [jobId],
     );
+    const visitRows = await rows<{ id: string; event_id: string | null; position: number | string }>(
+      input.query,
+      `SELECT id, position, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
+      [jobId],
+    );
+    const stored = input.action === "add" ? undefined : findVisit(jobId, visitRows, input.visitId);
+    if (input.action !== "add" && (input.visitId ?? "").trim() && visitRows.length > 0 && !stored) {
+      return { ok: false, ...quiet, message: "Choose a visit. Nothing was saved." };
+    }
+    const visitEvent = realCalendarEventId(stored?.event_id ?? "");
+    const jobEvent = realCalendarEventId(existing[0]?.google_calendar_event_id ?? "");
+    const usesJobEvent = stored ? stored.id === visitRows[0]?.id : visitRows.length === 0;
+    const eventId = visitEvent || (usesJobEvent ? jobEvent : "");
+    const excludeEvents = siblingEventIds(
+      visitRows.map((row) => ({ id: row.id, eventId: row.event_id ?? "" })),
+      stored?.id ?? "",
+      jobEvent,
+      visitRows[0]?.id ?? "",
+    );
+    const address = existing[0]?.address || input.address;
+    if (input.action === "cancel") {
+      if (eventId) {
+        const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: input.date || "2026-01-01", time: clock(input.time), eventId });
+        const removed = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, "delete"));
+        if (removed.action === "failed") return { ok: false, ...quiet, message: "The calendar event was not removed. The booking was not cancelled. Nothing was sent." };
+        if (removed.action !== "skipped") calendarUpdated = true;
+      }
+    } else {
+      const plan = shadowVisitPlan({
+        id: jobId,
+        business: input.business,
+        address,
+        date: input.date,
+        time: clock(input.time),
+        eventId,
+        contactName: input.tenantName,
+        contactPhone: phone,
+      });
+      plan.payload.description = makeCalendarDescription(input.tenantName, phone, "");
+      const written = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, eventId ? "update" : "create", true));
+      if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
+        return { ok: false, ...quiet, message: "Calendar was not changed. The booking was not saved. Nothing was sent." };
+      }
+      calendarUpdated = true;
+      if (stored?.id) {
+        await rows(input.query, `UPDATE platform.job_visits SET event_id = $2, visit_date = $3, visit_time = $4 WHERE id = $1`, [stored.id, written.eventId, input.date, clock(input.time)]);
+      } else {
+        await rows(
+          input.query,
+          `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id)
+           VALUES ($1, $2, $3, $4, $5, '', $6)
+           ON CONFLICT (id) DO UPDATE SET visit_date = EXCLUDED.visit_date, visit_time = EXCLUDED.visit_time, event_id = EXCLUDED.event_id`,
+          [`${jobId}-visit-${visitRows.length + 1}`, jobId, visitRows.length + 1, input.date, clock(input.time), written.eventId],
+        );
+      }
+      const stamp = await syncJobScheduledAt(input.query, jobId);
+      const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
+      if (first) {
+        await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [jobId, written.eventId]);
+        const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start: stamp, clear: false });
+        if (!saved.ok) return { ok: true, ...quiet, stamp, message: "Calendar updated. Notion was not updated. Nothing was sent." };
+      }
+      return { ok: true, ...quiet, stamp, message: "Calendar updated. Nothing was sent." };
+    }
+    if (input.action === "cancel") {
+      if (stored?.id) await rows(input.query, `DELETE FROM platform.job_visits WHERE id = $1`, [stored.id]);
+      else await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1 OR replace(job_id, '-', '') = replace($1, '-', '')`, [jobId]);
+    }
+    const stamp = await syncJobScheduledAt(input.query, jobId);
+    const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
+    if (first) {
+      await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [jobId, input.action === "cancel" ? "" : eventId]);
+      const saved = await saveCalendarNotion({ jobId, address, eventId, start: stamp, clear: input.action === "cancel" });
+      if (!saved.ok) return { ok: true, ...quiet, stamp, message: "Calendar updated. Notion was not updated. Nothing was sent." };
+    }
+    return { ok: true, ...quiet, stamp, message: "Calendar updated. Nothing was sent." };
+  } catch {
+    return bookingSaveFailed(calendarUpdated);
   }
-  const stamp = await syncJobScheduledAt(input.query, jobId);
-  const first = Boolean(stored && stored.id === visitRows[0]?.id) || (!stored && visitRows.length === 0);
-  if (first) {
-    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [jobId, written.eventId]);
-    const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start: stamp, clear: input.action === "cancel" });
-    if (!saved.ok) return { ok: true, ...quiet, stamp, message: "Calendar updated. Notion was not updated. Nothing was sent." };
-  }
-  return { ok: true, ...quiet, stamp, message: "Calendar updated. Nothing was sent." };
 }
 
 /** Saves the visit and the Notion date for a real job. Status and email stay unchanged. */
 async function saveRealCalendarBooking(input: BookingWrite, phone: string): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
   const jobId = input.jobId.trim();
   const quiet = { mailed: false, stamp: "", status: "" };
-  const existing = await rows<{ google_calendar_event_id: string | null; address: string | null; priority: string | null }>(
-    input.query,
-    `SELECT google_calendar_event_id, address, priority FROM platform.jobs WHERE notion_id = $1`,
-    [jobId],
-  );
-  const eventId = realCalendarEventId(existing[0]?.google_calendar_event_id ?? "");
-  const address = existing[0]?.address || input.address;
-  if (input.action === "cancel") {
-    if (eventId) {
-      const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: input.date || "2026-01-01", time: clock(input.time), eventId });
-      await applyCalendarPlan({ ...plan.payload, action: "delete", event: eventId, phone });
+  let calendarUpdated = false;
+  try {
+    const existing = await rows<{ google_calendar_event_id: string | null; address: string | null; priority: string | null }>(
+      input.query,
+      `SELECT google_calendar_event_id, address, priority FROM platform.jobs WHERE notion_id = $1`,
+      [jobId],
+    );
+    const eventId = realCalendarEventId(existing[0]?.google_calendar_event_id ?? "");
+    const address = existing[0]?.address || input.address;
+    if (input.action === "cancel") {
+      if (eventId) {
+        const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: input.date || "2026-01-01", time: clock(input.time), eventId });
+        const removed = await applyCalendarPlan({ ...plan.payload, action: "delete", event: eventId, phone });
+        if (removed.action === "failed") return { ok: false, ...quiet, message: "The calendar event was not removed. The booking was not cancelled. Nothing was sent." };
+        if (removed.action !== "skipped") calendarUpdated = true;
+      }
+      await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '', scheduled_at = '' WHERE notion_id = $1`, [jobId]);
+      await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
+      const cleared = await saveCalendarNotion({ jobId, address, clear: true });
+      const notionNote = cleared.ok ? "" : " Notion was not updated.";
+      return { ok: true, ...quiet, message: `The booking was cancelled.${notionNote} Nothing was sent.` };
     }
-    await rows(input.query, `UPDATE platform.jobs SET google_calendar_event_id = '', scheduled_at = '' WHERE notion_id = $1`, [jobId]);
-    await rows(input.query, `DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
-    const cleared = await saveCalendarNotion({ jobId, address, clear: true });
-    const notionNote = cleared.ok ? "" : " Notion was not updated.";
-    return { ok: true, ...quiet, message: `The booking was cancelled.${notionNote} Nothing was sent.` };
-  }
-  const start = melbourneDateTime(input.date, clock(input.time));
-  const plan = shadowVisitPlan({
-    id: jobId,
-    business: input.business,
-    address,
-    date: input.date,
-    time: clock(input.time),
-    eventId,
-    contactName: input.tenantName,
-    contactPhone: phone,
-  });
-  plan.payload.description = makeCalendarDescription(input.tenantName, phone, existing[0]?.priority ?? "");
-  if (eventId) plan.payload.keepStyle = "1";
-  const written = await applyCalendarPlan({
-    ...plan.payload,
-    phone,
-    ...(eventId ? { event: eventId, action: "update" } : { action: "create" }),
-  });
-  if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
-    return { ok: false, ...quiet, message: "Calendar was not changed. Nothing was sent." };
-  }
-  const end = plan.payload.end;
-  const bookedCreatedAt = await createdAtForOwnJob(jobId);
-  await rows(
-    input.query,
-    `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, google_calendar_event_id, notion_created_at)
-     VALUES ($1, $2, $3, '', 'has_contact', $4, $5, $6, $7::timestamptz)
-     ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END, ${keepJobCreatedAtSql}`,
-    [jobId, input.business, address || "Untitled job", start, address, written.eventId, bookedCreatedAt],
-  );
-  const ready = await loadStoredVisits(input.query, jobId);
-  const audience = ready.columns ? cleanVisitFor(input.visitFor) : "tenant";
-  await replaceStoredVisits(input.query, jobId, [{
-    id: `${jobId}-visit-1`,
-    date: input.date,
-    time: clock(input.time),
-    eventId: written.eventId,
-    audience,
-    neighbourEmail: audience === "neighbour" ? (input.neighbourEmail ?? "").trim() : "",
-    mentionTenant: audience === "neighbour" && input.mentionTenant === true,
-  }], ready.columns);
-  await syncJobScheduledAt(input.query, jobId);
-  const key = nativeScheduleEmail() ? scheduleKey(start, end) : "";
-  const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end, scheduleKey: key });
-  let mailed = false;
-  if (key && input.sendMail) {
-    const plan = planNativeScheduleEmail({
-      audience,
+    const start = melbourneDateTime(input.date, clock(input.time));
+    const plan = shadowVisitPlan({
+      id: jobId,
       business: input.business,
       address,
-      tenantNames: [input.tenantName],
-      tenantEmails: [input.tenantEmail],
-      pmEmail: input.pmEmail,
-      neighbourEmail: input.neighbourEmail ?? "",
-      mentionTenant: input.mentionTenant === true,
-      start,
-      end,
-      phone,
+      date: input.date,
+      time: clock(input.time),
+      eventId,
+      contactName: input.tenantName,
+      contactPhone: phone,
     });
-    if (plan.send) {
-      mailed = await input.sendMail({ to: plan.to, cc: plan.cc, bcc: plan.bcc, subject: plan.subject, text: plan.text, threadId: "" }).catch(() => false);
+    plan.payload.description = makeCalendarDescription(input.tenantName, phone, existing[0]?.priority ?? "");
+    if (eventId) plan.payload.keepStyle = "1";
+    const written = await applyCalendarPlan({
+      ...plan.payload,
+      phone,
+      claim: "1",
+      ...(eventId ? { event: eventId, action: "update" } : { action: "create" }),
+    });
+    if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
+      return { ok: false, ...quiet, message: "Calendar was not changed. The booking was not saved. Nothing was sent." };
     }
+    calendarUpdated = true;
+    const end = plan.payload.end;
+    const bookedCreatedAt = await createdAtForOwnJob(jobId);
+    await rows(
+      input.query,
+      `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, google_calendar_event_id, notion_created_at)
+       VALUES ($1, $2, $3, '', 'has_contact', $4, $5, $6, $7::timestamptz)
+       ON CONFLICT (notion_id) DO UPDATE SET scheduled_at = EXCLUDED.scheduled_at, google_calendar_event_id = EXCLUDED.google_calendar_event_id, address = CASE WHEN EXCLUDED.address <> '' THEN EXCLUDED.address ELSE platform.jobs.address END, ${keepJobCreatedAtSql}`,
+      [jobId, input.business, address || "Untitled job", start, address, written.eventId, bookedCreatedAt],
+    );
+    const ready = await loadStoredVisits(input.query, jobId);
+    const audience = ready.columns ? cleanVisitFor(input.visitFor) : "tenant";
+    await replaceStoredVisits(input.query, jobId, [{
+      id: `${jobId}-visit-1`,
+      date: input.date,
+      time: clock(input.time),
+      eventId: written.eventId,
+      audience,
+      neighbourEmail: audience === "neighbour" ? (input.neighbourEmail ?? "").trim() : "",
+      mentionTenant: audience === "neighbour" && input.mentionTenant === true,
+    }], ready.columns);
+    await syncJobScheduledAt(input.query, jobId);
+    const key = nativeScheduleEmail() ? scheduleKey(start, end) : "";
+    const saved = await saveCalendarNotion({ jobId, address, eventId: written.eventId, start, end, scheduleKey: key });
+    let mailed = false;
+    if (key && input.sendMail) {
+      const mailPlan = planNativeScheduleEmail({
+        audience,
+        business: input.business,
+        address,
+        tenantNames: [input.tenantName],
+        tenantEmails: [input.tenantEmail],
+        pmEmail: input.pmEmail,
+        neighbourEmail: input.neighbourEmail ?? "",
+        mentionTenant: input.mentionTenant === true,
+        start,
+        end,
+        phone,
+      });
+      if (mailPlan.send) {
+        mailed = await input.sendMail({ to: mailPlan.to, cc: mailPlan.cc, bcc: mailPlan.bcc, subject: mailPlan.subject, text: mailPlan.text, threadId: "" }).catch(() => false);
+      }
+    }
+    const notionNote = saved.ok ? "" : " Notion was not updated.";
+    const emailNote = mailed ? " The schedule email was sent." : " Nothing was sent.";
+    return { ok: true, mailed, stamp: start, status: "", message: `The time was saved.${notionNote}${emailNote}` };
+  } catch {
+    return bookingSaveFailed(calendarUpdated);
   }
-  const notionNote = saved.ok ? "" : " Notion was not updated.";
-  const emailNote = mailed ? " The schedule email was sent." : " Nothing was sent.";
-  return { ok: true, mailed, stamp: start, status: "", message: `The time was saved.${notionNote}${emailNote}` };
 }
 
 /** A time is agreed. Stop the chase and leave the status until the visit is saved. */
 export async function stopChase(input: { query: Query; jobId: string; phone: string }): Promise<{ ok: boolean; message: string }> {
-  const jobId = input.jobId.trim();
-  if (!jobId) return { ok: false, message: "Choose a job." };
-  const phone = await chasePhone(input.query, jobId, input.phone);
-  if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved." };
-  await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
-  return { ok: true, message: "Chase stopped. Enter the time on Schedule." };
+  try {
+    const jobId = input.jobId.trim();
+    if (!jobId) return { ok: false, message: "Choose a job." };
+    const phone = await chasePhone(input.query, jobId, input.phone);
+    if (!passesTestJobGate(phone)) return { ok: false, message: "Read only. Only the test job can be booked. Nothing was saved." };
+    await rows(input.query, `UPDATE platform.tenant_chases SET stopped_at = now() WHERE job_id = $1 AND stopped_at IS NULL`, [jobId]);
+    return { ok: true, message: "Chase stopped. Enter the time on Schedule." };
+  } catch {
+    return { ok: false, message: "The chase was not stopped. Nothing was saved." };
+  }
 }
 
 export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
+  let calendarUpdated = false;
+  try {
+    return await writeBooking(input, (updated) => {
+      calendarUpdated = updated;
+    });
+  } catch {
+    return bookingSaveFailed(calendarUpdated);
+  }
+}
+
+async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean) => void): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
   const jobId = input.jobId.trim();
   const dated = /^\d{4}-\d{2}-\d{2}$/.test(input.date);
   if (!jobId || (!dated && input.action !== "cancel")) return { ok: false, message: "Choose a date.", mailed: false, stamp: "", status: "" };
@@ -373,12 +482,16 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   if (loadedVisits.columns && input.action !== "cancel" && chosen.audience === "neighbour" && !chosen.neighbourEmail.includes("@")) {
     return { ok: false, message: "Enter the neighbour email.", mailed: false, stamp: "", status: "" };
   }
-  const target = input.visitId ? visits.find((visit) => visit.id === input.visitId) ?? visits[0] : visits[0];
+  const wantedVisit = input.action === "add" ? "" : (input.visitId ?? "").trim();
+  if (wantedVisit && visits.length > 0 && !findVisit(jobId, visits, wantedVisit)) {
+    return { ok: false, message: "Choose a visit. Nothing was saved.", mailed: false, stamp: "", status: "" };
+  }
+  const target = input.action === "add" ? undefined : findVisit(jobId, visits, wantedVisit);
   let next: StoredVisit[] = visits;
   if (input.action === "book" || input.action === "change") {
     const current = target ?? { id: scopedVisitId(jobId, "visit-1"), date: "", time: "", eventId: existing[0]?.google_calendar_event_id ?? "", audience: "tenant" as const, neighbourEmail: "", mentionTenant: false };
     const updated = { ...current, id: scopedVisitId(jobId, current.id || "visit-1"), date: input.date, time: input.time || "", ...chosen };
-    next = visits.length === 0 ? [updated] : visits.map((visit) => visit.id === updated.id ? updated : visit);
+    next = visits.length === 0 ? [updated] : visits.map((visit) => visit.id === updated.id || visitIdMatches(jobId, visit.id, updated.id) ? updated : visit);
     if (!next.some((visit) => visit.id === updated.id)) next = [updated, ...visits];
   } else if (input.action === "add") {
     next = [...visits, { id: scopedVisitId(jobId, `visit-${visits.length + 1}-${crypto.randomUUID().slice(0, 8)}`), date: input.date, time: input.time || "", eventId: "", ...chosen }];
@@ -392,9 +505,18 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
   const status = bookingTargetStatus(input.business, input.action, next.length, shownStatus || platformStatus);
   const stored = platformStatus;
   const address = existing[0]?.address || input.address;
-  const changed = input.action === "cancel" ? (target ?? visits[0]) : next.find((visit) => visit.date === input.date) ?? next[next.length - 1];
+  const jobEvent = existing[0]?.google_calendar_event_id ?? "";
+  const changed = input.action === "cancel"
+    ? (target ?? visits[0])
+    : input.action === "add"
+      ? next[next.length - 1]
+      : next.find((visit) => target && visitIdMatches(jobId, visit.id, target.id)) ?? (visits.length <= 1 ? next[0] : undefined);
   if (changed && input.action !== "cancel") {
-    const eventId = realCalendarEventId(changed.eventId || existing[0]?.google_calendar_event_id || "");
+    const firstId = visits[0]?.id ?? changed.id;
+    const legacySingle = visits.length <= 1;
+    const ownEvent = realCalendarEventId(changed.eventId);
+    const eventId = ownEvent || ((legacySingle || visitIdMatches(jobId, changed.id, firstId)) ? realCalendarEventId(jobEvent) : "");
+    const excludeEvents = siblingEventIds(visits, changed.id, jobEvent, firstId);
     const plan = shadowVisitPlan({
       id: jobId,
       business: input.business,
@@ -403,14 +525,26 @@ export async function applyBooking(input: BookingWrite): Promise<{ ok: boolean; 
       time: clock(changed.time),
       eventId,
     });
-    const written = await applyCalendarPlan({ ...plan.payload, phone, ...(eventId ? { event: eventId, action: "update" } : { action: "create" }) });
+    const written = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, eventId ? "update" : "create"));
+    if (written.action === "failed") {
+      return { ok: false, message: "The calendar was not updated. The booking was not saved. Nothing was sent.", mailed: false, stamp: "", status: "" };
+    }
+    if (written.action !== "skipped") markCalendar(true);
     if (written.eventId) changed.eventId = written.eventId;
   }
   if (input.action === "cancel") {
-    const cancelEvent = realCalendarEventId(target?.eventId || (next.length === 0 ? existing[0]?.google_calendar_event_id ?? "" : ""));
+    const firstId = visits[0]?.id ?? "";
+    const cancelTarget = target ?? visits[0];
+    const ownEvent = realCalendarEventId(cancelTarget?.eventId ?? "");
+    const cancelEvent = ownEvent || ((visits.length <= 1 || (cancelTarget && visitIdMatches(jobId, cancelTarget.id, firstId))) ? realCalendarEventId(jobEvent) : (next.length === 0 ? realCalendarEventId(jobEvent) : ""));
     if (cancelEvent) {
-      const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: target?.date || input.date || "2026-01-01", time: clock(target?.time || input.time), eventId: cancelEvent });
-      await applyCalendarPlan({ ...plan.payload, action: "delete", event: cancelEvent, phone });
+      const excludeEvents = siblingEventIds(visits, cancelTarget?.id ?? "", jobEvent, firstId);
+      const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: cancelTarget?.date || input.date || "2026-01-01", time: clock(cancelTarget?.time || input.time), eventId: cancelEvent });
+      const removed = await applyCalendarPlan(calendarPayload(plan.payload, phone, cancelEvent, excludeEvents, "delete"));
+      if (removed.action === "failed") {
+        return { ok: false, message: "The calendar event was not removed. The booking was not cancelled. Nothing was sent.", mailed: false, stamp: "", status: "" };
+      }
+      if (removed.action !== "skipped") markCalendar(true);
     }
   }
 

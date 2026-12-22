@@ -73,6 +73,9 @@ test("a missing visit-for column saves a tenant booking and keeps the later visi
       inserted.push(params);
       return [];
     }
+    if (sql.includes("DELETE FROM platform.job_visits") && !sql.includes("INSERT")) {
+      return [];
+    }
     return [];
   }) as Query;
   const listed = await loadStoredVisits(query, "job-1");
@@ -104,7 +107,7 @@ test("a missing visit-for column saves a tenant booking and keeps the later visi
       },
     });
     assert.equal(saved.ok, true);
-    const dates = inserted.map((params) => String(params[3]));
+    const dates = inserted.flatMap((params) => params.map((value) => String(value)));
     assert.equal(dates.includes("2026-12-01"), true);
     assert.equal(dates.includes("2026-12-20"), true);
     assert.equal(dates.includes("2026-12-14"), true);

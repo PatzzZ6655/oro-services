@@ -116,8 +116,9 @@ export function eventMatchesVisit(event: ListedEvent, address: string, start: st
 }
 
 /** The closest start wins. A second event is never created when one already matches. */
-export function pickClaim(events: ListedEvent[], address: string, start: string, allDay: boolean): ListedEvent | null {
-  const matches = events.filter((event) => eventMatchesVisit(event, address, start, allDay));
+export function pickClaim(events: ListedEvent[], address: string, start: string, allDay: boolean, excludeEventIds: readonly string[] = []): ListedEvent | null {
+  const blocked = new Set(excludeEventIds.map((id) => id.trim()).filter(Boolean));
+  const matches = events.filter((event) => !blocked.has(event.id) && eventMatchesVisit(event, address, start, allDay));
   if (matches.length === 0) return null;
   const want = Date.parse(start);
   if (allDay || !Number.isFinite(want)) return matches[0] ?? null;
@@ -187,8 +188,11 @@ export async function resolveClaim(input: {
   allDay: boolean;
   token: string;
   fetchImpl: typeof fetch;
+  excludeEventIds?: readonly string[];
 }): Promise<{ eventId: string; claimed: boolean; title: string } | "error"> {
+  const blocked = new Set((input.excludeEventIds ?? []).map((id) => storedGoogleId(id)).filter(Boolean));
   let eventId = storedGoogleId(input.eventId);
+  if (eventId && blocked.has(eventId)) eventId = "";
   if (eventId) {
     const state = await readStoredEvent(input.calendarId, eventId, input.token, input.fetchImpl);
     if (state === "error") return "error";
@@ -198,7 +202,7 @@ export async function resolveClaim(input: {
   }
   const listed = await listClaimEvents(input.calendarId, input.start, input.allDay, input.token, input.fetchImpl);
   if (listed === "error") return "error";
-  const found = pickClaim(listed, input.address, input.start, input.allDay);
+  const found = pickClaim(listed, input.address, input.start, input.allDay, [...blocked]);
   if (!found) return { eventId: "", claimed: false, title: "" };
   return { eventId: found.id, claimed: true, title: found.summary };
 }
@@ -320,7 +324,11 @@ export async function previewCalendarSync(input: {
       visits.push({ ...base, start, decision: "skipped", eventId: stored, reason: "calendar could not be read" });
       continue;
     }
-    const found = pickClaim(listed, address, start, allDay);
+    const siblingEvents = rows
+      .filter((other) => other.job_id === row.job_id && other.visit_id !== row.visit_id)
+      .map((other) => storedEventId(other))
+      .filter(Boolean);
+    const found = pickClaim(listed, address, start, allDay, siblingEvents);
     if (found) {
       visits.push({ ...base, start, decision: "would_claim", eventId: found.id, reason: stored ? "stored event is cancelled or missing" : "matching event" });
       continue;
