@@ -106,7 +106,7 @@ export function BookingPanel({
 
   async function confirm() {
     if (locked || !action) return;
-    const chosen = action === "cancel" ? visits.find((visit) => visit.id === visitId) ?? visits[0] : null;
+    const chosen = action === "cancel" || action === "change" ? visits.find((visit) => visit.id === visitId) ?? visits[0] : null;
     const date = action === "cancel" ? chosen?.date ?? "" : slot.date;
     const time = action === "cancel" ? chosen?.time ?? "" : slot.time;
     if (!date) {
@@ -128,7 +128,7 @@ export function BookingPanel({
           action,
           date,
           time,
-          visitId: chosen?.id ?? visitId,
+          visitId: action === "add" ? "" : (chosen?.id ?? visitId),
           notify: visitFor === "tenant" && notify,
           visitFor,
           neighbourEmail: visitFor === "neighbour" ? neighbourEmail.trim() : "",
@@ -214,6 +214,21 @@ export function BookingPanel({
       ) : null}
       {action && action !== "cancel" ? (
         <div className="mt-4 flex min-w-0 flex-col gap-3">
+          {action === "change" && visits.length > 1 ? (
+            <div className="flex flex-wrap gap-2">
+              {visits.map((visit, index) => (
+                <button key={visit.id} type="button" aria-pressed={visitId === visit.id} onClick={() => {
+                  setVisitId(visit.id);
+                  setSlot({ date: visit.date, time: /^\d{2}:\d{2}$/.test(visit.time) || visit.time === "morning" || visit.time === "afternoon" ? visit.time : "" });
+                  setVisitFor(cleanVisitFor(visit.audience));
+                  setNeighbourEmail(visit.neighbourEmail ?? "");
+                  setMentionTenant(visit.mentionTenant === true);
+                }} className={chip(visitId === visit.id)}>
+                  {index === 0 ? "Visit 1" : `Visit ${index + 1}`}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <label className="min-w-0 text-base">
             Date
             <input type="date" value={slot.date} onChange={(event) => setSlot({ ...slot, date: event.target.value })} className={dateTimeFieldClass} />

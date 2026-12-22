@@ -123,7 +123,8 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
     }
     let target = eventId;
     let claimed = false;
-    if (realJobs) {
+    const excludeEventIds = (payload.excludeEvents ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+    if (realJobs || payload.claim === "1") {
       const resolved = await resolveClaim({
         calendarId: payload.calendar,
         eventId: target,
@@ -132,6 +133,7 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
         allDay: payload.allDay === "true",
         token,
         fetchImpl,
+        excludeEventIds,
       });
       if (resolved === "error") {
         console.info("Calendar sync did not write.");

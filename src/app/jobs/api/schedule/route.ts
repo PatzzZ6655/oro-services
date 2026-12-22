@@ -232,15 +232,19 @@ function visitsFromScheduled(scheduled: string): { id: string; date: string; tim
 }
 
 async function platformVisits(query: Query, jobId: string, scheduled: string) {
-  const loaded = await loadStoredVisits(query, jobId);
-  const visits = loaded.visits.map((visit) => ({
-    id: visit.id,
-    date: visit.date,
-    time: visit.time,
-    eventId: visit.eventId,
-    audience: visit.audience,
-    neighbourEmail: visit.neighbourEmail,
-    mentionTenant: visit.mentionTenant,
-  }));
-  return visits.length > 0 ? visits : visitsFromScheduled(scheduled);
+  try {
+    const loaded = await loadStoredVisits(query, jobId);
+    const visits = loaded.visits.map((visit) => ({
+      id: visit.id,
+      date: visit.date,
+      time: visit.time,
+      eventId: visit.eventId,
+      audience: visit.audience,
+      neighbourEmail: visit.neighbourEmail,
+      mentionTenant: visit.mentionTenant,
+    }));
+    return visits.length > 0 ? visits : visitsFromScheduled(scheduled);
+  } catch {
+    return visitsFromScheduled(scheduled);
+  }
 }

@@ -34,8 +34,6 @@ export function scopedVisitId(jobId: string, id: string): string {
 
 const plainVisitSelect = `SELECT id, visit_date, visit_time, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`;
 const visitSelect = `SELECT id, visit_date, visit_time, event_id, audience, neighbour_email, mention_tenant FROM platform.job_visits WHERE job_id = $1 ORDER BY position`;
-const plainVisitInsert = `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id) VALUES ($1, $2, $3, $4, $5, '', $6)`;
-const visitInsert = `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id, audience, neighbour_email, mention_tenant) VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9)`;
 
 type VisitQueryRow = {
   id: string;
@@ -89,35 +87,42 @@ export async function loadStoredVisits(query: Query, jobId: string): Promise<{ v
       /* The alter reported success but the columns are not readable. */
     }
   }
-  try {
-    const listed = await query<VisitQueryRow>(plainVisitSelect, [jobId]);
-    return { visits: listed.flatMap((row) => { const visit = storedVisit(row, false); return visit ? [visit] : []; }), columns: false };
-  } catch {
-    return { visits: [], columns: false };
-  }
+  const listed = await query<VisitQueryRow>(plainVisitSelect, [jobId]);
+  return { visits: listed.flatMap((row) => { const visit = storedVisit(row, false); return visit ? [visit] : []; }), columns: false };
 }
 
-async function writePlainVisits(query: Query, jobId: string, visits: readonly StoredVisitRow[]): Promise<void> {
+function visitWrite(jobId: string, visits: readonly StoredVisitRow[], columns: boolean): { text: string; params: unknown[] } {
+  const params: unknown[] = [jobId];
+  const values: string[] = [];
   for (let index = 0; index < visits.length; index += 1) {
     const visit = visits[index]!;
-    await query(plainVisitInsert, [scopedVisitId(jobId, visit.id || `visit-${index + 1}`), jobId, index + 1, visit.date, visit.time, visit.eventId]);
+    const id = scopedVisitId(jobId, visit.id || `visit-${index + 1}`);
+    if (columns) {
+      const base = params.length;
+      params.push(id, index + 1, visit.date, visit.time, visit.eventId, visit.audience, visit.neighbourEmail, visit.mentionTenant);
+      values.push(`($${base + 1}, $1, $${base + 2}, $${base + 3}, $${base + 4}, '', $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8})`);
+    } else {
+      const base = params.length;
+      params.push(id, index + 1, visit.date, visit.time, visit.eventId);
+      values.push(`($${base + 1}, $1, $${base + 2}, $${base + 3}, $${base + 4}, '', $${base + 5})`);
+    }
   }
+  const cols = columns
+    ? "id, job_id, position, visit_date, visit_time, place, event_id, audience, neighbour_email, mention_tenant"
+    : "id, job_id, position, visit_date, visit_time, place, event_id";
+  return {
+    text: `WITH removed AS (DELETE FROM platform.job_visits WHERE job_id = $1 RETURNING id)
+     INSERT INTO platform.job_visits (${cols}) VALUES ${values.join(", ")}`,
+    params,
+  };
 }
 
-/** Replaces the job's visits. A failed column write is rewritten as ordinary tenant rows, including every later visit. */
+/** Replaces the job's visits in one statement. A failed write leaves the existing rows in place. */
 export async function replaceStoredVisits(query: Query, jobId: string, visits: readonly StoredVisitRow[], columns: boolean): Promise<void> {
-  await query(`DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
-  if (!columns) {
-    await writePlainVisits(query, jobId, visits);
+  if (visits.length === 0) {
+    await query(`DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]);
     return;
   }
-  try {
-    for (let index = 0; index < visits.length; index += 1) {
-      const visit = visits[index]!;
-      await query(visitInsert, [scopedVisitId(jobId, visit.id || `visit-${index + 1}`), jobId, index + 1, visit.date, visit.time, visit.eventId, visit.audience, visit.neighbourEmail, visit.mentionTenant]);
-    }
-  } catch {
-    await query(`DELETE FROM platform.job_visits WHERE job_id = $1`, [jobId]).catch(() => []);
-    await writePlainVisits(query, jobId, visits);
-  }
+  const write = visitWrite(jobId, visits, columns);
+  await query(write.text, write.params);
 }
