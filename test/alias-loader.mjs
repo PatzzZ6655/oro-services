@@ -12,6 +12,14 @@ function existingFile(base) {
 }
 
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === "server-only") {
+    return { url: pathToFileURL(join(root, "test/stubs/server-only.mjs")).href, shortCircuit: true };
+  }
+
+  if (specifier === "next/server" || specifier === "next/cache") {
+    return nextResolve(`${specifier}.js`, context);
+  }
+
   if (specifier.startsWith("@/")) {
     return nextResolve(pathToFileURL(existingFile(join(root, "src", specifier.slice(2)))).href, context);
   }

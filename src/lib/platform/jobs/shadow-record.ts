@@ -1,14 +1,12 @@
-import { mapStatus } from "@/lib/job-status/map";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import { jobDetailStoredText, type JobDetails } from "@/lib/jobs-app/job-details";
 import { planVisitMail, planVisitSteps, cleanVisitPlace, type JobVisit, type VisitMail } from "@/lib/platform/jobs/visits";
 import { syncJobTime, type JobClock, type TimeKind, type TimeSync } from "@/lib/job-status/times";
 import { assertShadowBranch, productionBranchId, testBranchId } from "@/lib/platform/automations/types";
-import { hiddenEmail, hiddenName, hiddenPhone, type JobFields } from "@/lib/platform/jobs/edit";
+import { type JobFields } from "@/lib/platform/jobs/edit";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
 import type { Query } from "@/lib/jobs/queries";
 import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
-import { compactNotionId, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
 
 export type JobAudit = {
   jobId: string;
@@ -92,106 +90,16 @@ function amountParam(value: string): string | null {
 
 /** Notion rows fill the platform only while nobody has edited that job here. */
 export async function importUneditedJobs(jobs: readonly SampleJob[], query: Query | null, branchId: string): Promise<{ ok: boolean; reason: string }> {
-  const guarded = await guard(query, branchId);
-  if (!guarded.ok) return guarded;
-  const backupPages = await loadNativeBackupPages(guarded.query);
-  const nativeIds = new Set(
-    (await guarded.query<{ notion_id: string }>(`SELECT notion_id FROM platform.jobs WHERE native_source = 'native'`).catch(() => []))
-      .map((row) => compactNotionId(row.notion_id))
-      .filter(Boolean),
-  );
-  for (const job of jobs) {
-    const jobKey = compactNotionId(job.id);
-    if (jobKey && (backupPages.has(jobKey) || nativeIds.has(jobKey))) continue;
-    if (job.propertyId && job.address && job.address !== "No address") {
-      await guarded.query(
-        `INSERT INTO platform.properties (notion_id, business, address)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (notion_id) DO UPDATE SET address = EXCLUDED.address`,
-        [job.propertyId, job.business, job.address],
-      );
-    }
-    const amount = job.invoice?.amountExGst ? job.invoice.amountExGst.toFixed(2) : job.quote?.amountExGst ? job.quote.amountExGst.toFixed(2) : null;
-    const createdAt = await createdAtForOwnJob(job.id);
-    await guarded.query(
-      `INSERT INTO platform.jobs (
-         notion_id, business, title, description, status, priority, contact_state, property_id,
-         scheduled_at, scheduled_end, address, amount_ex_gst, google_calendar_event_id, email_thread_id,
-         email_msg_id, last_schedule_emailed, schedule_recipient, rework, keys_returned, notion_created_at
-       ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7, $8,
-         $9, $10, $11, $12, $13, $14,
-         '', '', $15, $16, $17, $18::timestamptz
-       )
-       ON CONFLICT (notion_id) DO UPDATE SET
-         title = EXCLUDED.title,
-         description = EXCLUDED.description,
-         status = EXCLUDED.status,
-         priority = EXCLUDED.priority,
-         contact_state = EXCLUDED.contact_state,
-         property_id = EXCLUDED.property_id,
-         scheduled_at = EXCLUDED.scheduled_at,
-         scheduled_end = EXCLUDED.scheduled_end,
-         address = EXCLUDED.address,
-         amount_ex_gst = EXCLUDED.amount_ex_gst,
-         google_calendar_event_id = EXCLUDED.google_calendar_event_id,
-         email_thread_id = EXCLUDED.email_thread_id,
-         schedule_recipient = EXCLUDED.schedule_recipient,
-         rework = EXCLUDED.rework,
-         keys_returned = EXCLUDED.keys_returned,
-         ${keepJobCreatedAtSql}
-       WHERE platform.jobs.edited_at IS NULL`,
-      [
-        job.id,
-        job.business,
-        job.title || job.address || "Untitled job",
-        job.description,
-        job.notionStatus === "No status" ? "" : job.notionStatus,
-        job.priority,
-        job.contactState,
-        job.propertyId || null,
-        job.scheduledStart || job.scheduledOn,
-        job.scheduledEnd || "",
-        job.address === "No address" ? "" : job.address,
-        amount,
-        job.calendarEventId || "",
-        job.emailThreadId || "",
-        job.pmEmail.includes("@") ? job.pmEmail : "",
-        job.rework,
-        job.keysReturned,
-        createdAt,
-      ],
-    );
-    await guarded.query(
-      `UPDATE platform.jobs SET notion_created_at = $2::timestamptz WHERE notion_id = $1 AND notion_created_at IS NULL`,
-      [job.id, createdAt],
-    );
-    await guarded.query(
-      `DELETE FROM platform.job_tenants
-       WHERE job_id = $1
-         AND NOT EXISTS (SELECT 1 FROM platform.jobs WHERE notion_id = $1 AND edited_at IS NOT NULL)`,
-      [job.id],
-    );
-    const tenantName = hiddenName(job.tenantName) ? "" : job.tenantName.trim();
-    const tenantPhone = hiddenPhone(job.tenantPhone) ? "" : job.tenantPhone.trim();
-    const tenantEmail = hiddenEmail(job.tenantEmail) ? "" : job.tenantEmail.trim();
-    if (tenantName || tenantPhone || tenantEmail) {
-      await guarded.query(
-        `INSERT INTO platform.job_tenants (id, job_id, business, name, phone, email)
-         SELECT gen_random_uuid()::text, $1, $2, $3, $4, $5
-         WHERE NOT EXISTS (SELECT 1 FROM platform.jobs WHERE notion_id = $1 AND edited_at IS NOT NULL)
-           AND NOT EXISTS (SELECT 1 FROM platform.job_tenants WHERE job_id = $1)`,
-        [job.id, job.business, tenantName, tenantPhone, tenantEmail],
-      );
-    }
-    const raw = job.notionStatus === "No status" ? "" : job.notionStatus;
-    const mapped = mapStatus(raw);
-    await guarded.query(
-      `UPDATE platform.jobs SET status_main = $2, status_sub = $3, status_raw = $4 WHERE notion_id = $1`,
-      [job.id, mapped?.main ?? "", mapped?.sub ?? raw, raw],
-    );
-  }
-  return { ok: true, reason: "Notion was imported. Later edits stay on the platform." };
+  // Default-off in code. No env flag can turn the Notion-to-Neon import writes back on.
+  void query;
+  void branchId;
+  console.info(JSON.stringify({
+    event: "importUneditedJobs.skipped",
+    paused: true,
+    writes: 0,
+    jobCount: jobs.length,
+  }));
+  return { ok: true, reason: "Notion import is paused. Existing platform jobs were not changed." };
 }
 
 export async function loadEditedJobs(query: Query): Promise<StoredJob[]> {
