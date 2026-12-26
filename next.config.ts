@@ -139,6 +139,9 @@ const nextConfig: NextConfig = {
       { source: "/jobs/:path*", headers: [...jobsPrivacy, { key: "Permissions-Policy", value: jobsMicPolicy }] },
       { source: "/price-list", headers: priceListPrivacy },
       { source: "/price-list/:path*", headers: priceListPrivacy },
+      { source: "/q", headers: priceListPrivacy },
+      { source: "/q/:path*", headers: priceListPrivacy },
+      { source: "/api/q/:path*", headers: priceListPrivacy },
       {
         source: "/jobs/photos",
         headers: [{ key: "Permissions-Policy", value: jobsPhotosPolicy }],
