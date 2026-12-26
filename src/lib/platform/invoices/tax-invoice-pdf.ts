@@ -18,11 +18,11 @@ const pageWidth = 595.28;
 const pageHeight = 841.89;
 const margin = 40;
 const contentWidth = pageWidth - margin * 2;
-const qrSize = 62;
-const footerReserve = 124;
+const footerReserve = 96;
 
 const navy = rgb(15 / 255, 23 / 255, 42 / 255);
 const ink = rgb(15 / 255, 23 / 255, 42 / 255);
+const black = rgb(0, 0, 0);
 const slate = rgb(71 / 255, 85 / 255, 105 / 255);
 const line = rgb(226 / 255, 232 / 255, 240 / 255);
 const wash = rgb(248 / 255, 250 / 255, 252 / 255);
@@ -31,6 +31,31 @@ const ochre = rgb(122 / 255, 91 / 255, 22 / 255);
 const ochreWash = rgb(251 / 255, 246 / 255, 234 / 255);
 const blue = rgb(30 / 255, 64 / 255, 175 / 255);
 const blueWash = rgb(239 / 255, 246 / 255, 255 / 255);
+
+const qrFooterGap = 48;
+const qrCaptionSize = 7;
+const qrCaptionGap = 10;
+
+/** Header logo draw size used on every Tax Invoice PDF. */
+export function taxInvoiceLogoDrawSize(
+  business: InvoiceBusiness,
+  pixelWidth: number,
+  pixelHeight: number,
+): { width: number; height: number } {
+  const width = business === "emoro" ? 118 : 124;
+  return { width, height: (pixelHeight / pixelWidth) * width };
+}
+
+/** Each footer QR stays strictly smaller than the header logo on both axes. */
+export function taxInvoiceQrDrawSize(logoWidth: number, logoHeight: number): number {
+  return Math.min(logoWidth, logoHeight) - 2;
+}
+
+function qrCaptionX(labelWidth: number, qrX: number, qrSize: number): number {
+  const centered = qrX + (qrSize - labelWidth) / 2;
+  const maxX = pageWidth - margin - labelWidth;
+  return Math.max(margin, Math.min(centered, maxX));
+}
 
 const companies = {
   emoro: {
@@ -168,37 +193,48 @@ function sectionHeading(ctx: DrawCtx, label: string): void {
   ctx.y -= 14;
 }
 
-function drawQrFooter(page: PDFPage, fonts: { regular: PDFFont; semibold: PDFFont }, plan: TaxInvoiceQrPlan, accent: RGB): void {
+function drawQrFooter(
+  page: PDFPage,
+  fonts: { regular: PDFFont; semibold: PDFFont },
+  plan: TaxInvoiceQrPlan,
+  accent: RGB,
+  qrSize: number,
+): void {
   const termsX = pageWidth - margin - qrSize;
-  const qrY = 36;
+  const qrY = 30;
   page.drawLine({
     start: { x: margin, y: footerReserve - 10 },
     end: { x: pageWidth - margin, y: footerReserve - 10 },
     thickness: 0.8,
     color: accent,
   });
+  const termsLabel = "Terms & Conditions";
+  const termsWidth = fonts.semibold.widthOfTextAtSize(termsLabel, qrCaptionSize);
+  const termsLabelX = qrCaptionX(termsWidth, termsX, qrSize);
   if (plan.priceListUrl) {
-    const priceX = termsX - 22 - qrSize;
+    const priceX = termsX - qrFooterGap - qrSize;
     drawQrCode(page, plan.priceListUrl, priceX, qrY, qrSize);
     const priceLabel = "Price List";
-    const priceWidth = fonts.semibold.widthOfTextAtSize(priceLabel, 7);
+    const priceWidth = fonts.semibold.widthOfTextAtSize(priceLabel, qrCaptionSize);
+    let priceLabelX = qrCaptionX(priceWidth, priceX, qrSize);
+    if (priceLabelX + priceWidth + qrCaptionGap > termsLabelX) {
+      priceLabelX = Math.max(margin, termsLabelX - qrCaptionGap - priceWidth);
+    }
     page.drawText(priceLabel, {
-      x: priceX + (qrSize - priceWidth) / 2,
-      y: 24,
-      size: 7,
+      x: priceLabelX,
+      y: 20,
+      size: qrCaptionSize,
       font: fonts.semibold,
-      color: accent,
+      color: black,
     });
   }
   drawQrCode(page, plan.termsUrl, termsX, qrY, qrSize);
-  const termsLabel = "Terms & Conditions";
-  const termsWidth = fonts.semibold.widthOfTextAtSize(termsLabel, 7);
   page.drawText(termsLabel, {
-    x: termsX + (qrSize - termsWidth) / 2,
-    y: 24,
-    size: 7,
+    x: termsLabelX,
+    y: 20,
+    size: qrCaptionSize,
     font: fonts.semibold,
-    color: navy,
+    color: black,
   });
 }
 
@@ -242,8 +278,8 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
   const regular = await doc.embedFont(readAsset("regular"), { subset: true });
   const semibold = await doc.embedFont(readAsset("semibold"), { subset: true });
   const logo = await doc.embedPng(readAsset(company.logo));
-  const logoWidth = input.business === "emoro" ? 118 : 124;
-  const logoHeight = (logo.height / logo.width) * logoWidth;
+  const { width: logoWidth, height: logoHeight } = taxInvoiceLogoDrawSize(input.business, logo.width, logo.height);
+  const qrSize = taxInvoiceQrDrawSize(logoWidth, logoHeight);
 
   const ctx: DrawCtx = {
     doc,
@@ -404,7 +440,7 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
   ctx.y -= 18;
 
   for (const page of doc.getPages()) {
-    drawQrFooter(page, { regular, semibold }, plan, company.accent);
+    drawQrFooter(page, { regular, semibold }, plan, company.accent, qrSize);
   }
 
   return doc.save();

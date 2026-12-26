@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { PDFDocument } from "pdf-lib";
 import { invoiceShowsPriceListQr, TERMS_QR_URL, taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
-import { renderTaxInvoicePdf } from "@/lib/platform/invoices/tax-invoice-pdf";
+import {
+  renderTaxInvoicePdf,
+  taxInvoiceLogoDrawSize,
+  taxInvoiceQrDrawSize,
+} from "@/lib/platform/invoices/tax-invoice-pdf";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 const TOKEN = "price-list-token-primary-001";
@@ -26,6 +32,51 @@ async function pdfText(bytes: Uint8Array): Promise<string> {
 async function pdfKeywords(bytes: Uint8Array): Promise<string> {
   const doc = await PDFDocument.load(bytes);
   return doc.getKeywords() ?? "";
+}
+
+function pngSize(file: string): { width: number; height: number } {
+  const bytes = readFileSync(file);
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+function logoQrSizes(business: InvoiceBusiness): { logoWidth: number; logoHeight: number; qrSize: number } {
+  const file = join(process.cwd(), business === "emoro" ? "public/logos/emoro-building.png" : "public/logos/emporo-plumbing.png");
+  const png = pngSize(file);
+  const logo = taxInvoiceLogoDrawSize(business, png.width, png.height);
+  return { logoWidth: logo.width, logoHeight: logo.height, qrSize: taxInvoiceQrDrawSize(logo.width, logo.height) };
+}
+
+async function pdfPageItems(bytes: Uint8Array) {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, useSystemFonts: true });
+  const pdf = await task.promise;
+  const page = await pdf.getPage(1);
+  const content = await page.getTextContent();
+  const items = content.items.flatMap((item) => ("str" in item ? [{ str: item.str, transform: item.transform, width: item.width }] : []));
+  await pdf.destroy();
+  return items;
+}
+
+async function footerCaptionColors(bytes: Uint8Array): Promise<Array<[number, number, number]>> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, useSystemFonts: true });
+  const pdf = await task.promise;
+  const page = await pdf.getPage(1);
+  const ops = await page.getOperatorList();
+  const colors: Array<[number, number, number]> = [];
+  let fill: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < ops.fnArray.length; i += 1) {
+    const fn = ops.fnArray[i];
+    const args = ops.argsArray[i];
+    if (fn === pdfjs.OPS.setFillRGBColor) {
+      fill = [Number(args[0]), Number(args[1]), Number(args[2])];
+    }
+    if (fn === pdfjs.OPS.showText || fn === pdfjs.OPS.showSpacedText) {
+      colors.push(fill);
+    }
+  }
+  await pdf.destroy();
+  return colors;
 }
 
 function sample(business: InvoiceBusiness, kind: InvoiceKind, env?: Record<string, string | undefined>) {
@@ -113,5 +164,33 @@ test("Stage and Deposit invoices never include the Price List QR even when PRICE
       assert.equal(text.includes("Price List"), false);
       assert.match(text, /Terms & Conditions/);
     }
+  }
+});
+
+test("each Tax Invoice QR stays no larger than the header logo and captions stay black", async () => {
+  const env = { PRICE_LIST_TOKEN: TOKEN };
+  for (const business of businesses) {
+    const { logoWidth, logoHeight, qrSize } = logoQrSizes(business);
+    assert.ok(qrSize <= logoWidth);
+    assert.ok(qrSize <= logoHeight);
+    assert.ok(qrSize < logoWidth);
+    assert.ok(qrSize < logoHeight);
+
+    const bytes = await sample(business, "final", env);
+    const items = await pdfPageItems(bytes);
+    const captions = items.filter((item) => item.str === "Price List" || item.str === "Terms & Conditions");
+    assert.equal(captions.length, 2);
+    for (const caption of captions) {
+      const x = caption.transform[4];
+      assert.ok(x >= 40, `${caption.str} starts inside the left margin`);
+      assert.ok(x + caption.width <= 595.28 - 40, `${caption.str} ends inside the right margin`);
+    }
+    const price = captions.find((item) => item.str === "Price List");
+    const terms = captions.find((item) => item.str === "Terms & Conditions");
+    assert.ok(price && terms);
+    assert.ok(price.transform[4] + price.width + 8 <= terms.transform[4]);
+
+    const colors = await footerCaptionColors(bytes);
+    assert.ok(colors.some((color) => color[0] === 0 && color[1] === 0 && color[2] === 0));
   }
 });
