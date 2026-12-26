@@ -111,7 +111,8 @@ test("every Tax Invoice template renders the Terms QR and the unified reminder",
       assert.match(keywords, /oro-terms-qr:https:\/\/www\.orosvc\.com\/terms/);
       const text = await pdfText(bytes);
       assert.match(text, /see QR code below/);
-      assert.match(text, /Terms & Conditions/);
+      assert.match(text, /(^|\n)Terms(\n|$)/);
+      assert.equal(text.includes("Terms & Conditions"), false);
       assert.equal(text.includes("standard terms and conditions at orosvc.com/terms"), false);
     }
   }
@@ -128,7 +129,8 @@ test("General and Final invoices include the Price List QR when PRICE_LIST_TOKEN
       assert.match(keywords, new RegExp(`oro-price-list-qr:https://www\\.orosvc\\.com/price-list/${TOKEN}`));
       const text = await pdfText(bytes);
       assert.match(text, /Price List/);
-      assert.match(text, /Terms & Conditions/);
+      assert.match(text, /(^|\n)Terms(\n|$)/);
+      assert.equal(text.includes("Terms & Conditions"), false);
     }
   }
 });
@@ -144,7 +146,8 @@ test("General and Final invoices omit the Price List QR when PRICE_LIST_TOKEN is
       assert.match(keywords, /oro-price-list-qr:omitted/);
       const text = await pdfText(bytes);
       assert.equal(text.includes("Price List"), false);
-      assert.match(text, /Terms & Conditions/);
+      assert.match(text, /(^|\n)Terms(\n|$)/);
+      assert.equal(text.includes("Terms & Conditions"), false);
     }
   }
 });
@@ -162,7 +165,8 @@ test("Stage and Deposit invoices never include the Price List QR even when PRICE
       assert.match(keywords, /oro-price-list-qr:omitted/);
       const text = await pdfText(bytes);
       assert.equal(text.includes("Price List"), false);
-      assert.match(text, /Terms & Conditions/);
+      assert.match(text, /(^|\n)Terms(\n|$)/);
+      assert.equal(text.includes("Terms & Conditions"), false);
     }
   }
 });
@@ -178,7 +182,7 @@ test("each Tax Invoice QR stays no larger than the header logo and captions stay
 
     const bytes = await sample(business, "final", env);
     const items = await pdfPageItems(bytes);
-    const captions = items.filter((item) => item.str === "Price List" || item.str === "Terms & Conditions");
+    const captions = items.filter((item) => item.str === "Price List" || item.str === "Terms");
     assert.equal(captions.length, 2);
     for (const caption of captions) {
       const x = caption.transform[4];
@@ -186,9 +190,20 @@ test("each Tax Invoice QR stays no larger than the header logo and captions stay
       assert.ok(x + caption.width <= 595.28 - 40, `${caption.str} ends inside the right margin`);
     }
     const price = captions.find((item) => item.str === "Price List");
-    const terms = captions.find((item) => item.str === "Terms & Conditions");
+    const terms = captions.find((item) => item.str === "Terms");
     assert.ok(price && terms);
     assert.ok(price.transform[4] + price.width + 8 <= terms.transform[4]);
+    const termsQrX = 595.28 - 40 - qrSize;
+    const termsCenter = terms.transform[4] + terms.width / 2;
+    assert.ok(Math.abs(termsCenter - (termsQrX + qrSize / 2)) < 0.6, "Terms caption stays centered under the Terms QR");
+
+    const accountName = items.find((item) => item.str.startsWith("Account Name:"));
+    const bsb = items.find((item) => item.str === "BSB: 033-070");
+    const accountNumber = items.find((item) => item.str.startsWith("Account Number:"));
+    assert.ok(accountName && bsb && accountNumber);
+    assert.ok(accountName.transform[5] - bsb.transform[5] >= 22, "one blank line sits between Account Name and BSB");
+    assert.ok(bsb.transform[5] - accountNumber.transform[5] >= 10, "BSB and Account Number stay on separate stacked lines");
+    assert.ok(Math.abs(bsb.transform[4] - accountNumber.transform[4]) < 0.6);
 
     const colors = await footerCaptionColors(bytes);
     assert.ok(colors.some((color) => color[0] === 0 && color[1] === 0 && color[2] === 0));

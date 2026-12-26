@@ -208,7 +208,7 @@ function drawQrFooter(
     thickness: 0.8,
     color: accent,
   });
-  const termsLabel = "Terms & Conditions";
+  const termsLabel = "Terms";
   const termsWidth = fonts.semibold.widthOfTextAtSize(termsLabel, qrCaptionSize);
   const termsLabelX = qrCaptionX(termsWidth, termsX, qrSize);
   if (plan.priceListUrl) {
@@ -415,13 +415,13 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
   if (input.notes?.trim()) drawWrapped(ctx, input.notes.trim(), 8, regular, ink, contentWidth);
   drawWrapped(ctx, "All work is subject to our standard terms (see QR code below).", 8, regular, ink, contentWidth);
 
-  if (ctx.y - 132 < footerReserve) {
+  if (ctx.y - 144 < footerReserve) {
     ctx.page = ctx.doc.addPage([pageWidth, pageHeight]);
     ctx.y = pageHeight - margin;
   }
   sectionHeading(ctx, "PAYMENT TERMS");
   const boxTop = ctx.y + 10;
-  ctx.page.drawRectangle({ x: margin, y: boxTop - 82, width: contentWidth, height: 82, color: ctx.tint });
+  ctx.page.drawRectangle({ x: margin, y: boxTop - 94, width: contentWidth, height: 94, color: ctx.tint });
   ctx.y = boxTop - 16;
   for (const row of wrap(
     `Please arrange payment by the due date. Include the invoice number (${printed}) as your payment reference.`,
@@ -433,7 +433,7 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
     ctx.y -= 11;
   }
   drawText(ctx, `Account Name: ${company.legal}`, margin + 8, 8, regular, ink);
-  ctx.y -= 12;
+  ctx.y -= 24;
   drawText(ctx, "BSB: 033-070", margin + 8, 8, regular, ink);
   ctx.y -= 12;
   drawText(ctx, `Account Number: ${company.account}`, margin + 8, 8, regular, ink);
