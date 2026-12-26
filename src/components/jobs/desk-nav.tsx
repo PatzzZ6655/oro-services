@@ -4,12 +4,13 @@ const links = [
   { href: "/jobs/list", label: "Jobs", id: "jobs" },
   { href: "/jobs/quotes", label: "Quotes", id: "quotes" },
   { href: "/jobs/invoices", label: "Tax Invoices", id: "invoices" },
+  { href: "/jobs/invoices/editor", label: "Invoice editor", id: "editor" },
   { href: "/jobs/calendar", label: "Calendar", id: "calendar" },
   { href: "/jobs/contacts", label: "Contact preview", id: "contacts" },
   { href: "/jobs/library", label: "Notes library", id: "library" },
 ] as const;
 
-export function DeskNav({ current }: { current: "jobs" | "quotes" | "invoices" | "calendar" | "contacts" | "library" }) {
+export function DeskNav({ current }: { current: "jobs" | "quotes" | "invoices" | "editor" | "calendar" | "contacts" | "library" }) {
   return (
     <nav className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Desktop lists">
       {links.map((link, index) => {
