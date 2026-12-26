@@ -26,6 +26,41 @@ import type {
 } from "@/lib/platform/reports/plumbing/types";
 import { SPECIALIST_LEAK_RANGE_LABEL } from "@/lib/platform/reports/plumbing/types";
 
+type DualPdfAttachmentView = {
+  role: string;
+  filename: string;
+  byteSize: number;
+  sha256: string;
+};
+
+type DualPdfBundleView = {
+  ok: boolean;
+  attachmentCount: number;
+  attachments: DualPdfAttachmentView[];
+  plumbingReportOmittedReason: string;
+  totalByteSize: number;
+  scheduledSendAt: string;
+  undoWindowMs: number;
+  message: string;
+};
+
+function downloadPdf(filename: string, bytes: ArrayBuffer) {
+  const blob = new Blob([bytes], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  return `${(size / 1024).toFixed(1)} KB`;
+}
+
 const field = `${fieldClass} min-[1100px]:min-h-11 min-[1100px]:rounded-xl min-[1100px]:text-base`;
 const labelClass = "flex flex-col gap-2 text-base min-[1100px]:text-sm min-[1100px]:font-medium";
 
@@ -43,6 +78,7 @@ export function PlumbingReportBuilder() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [bundle, setBundle] = useState<DualPdfBundleView | null>(null);
   const entity = plumbingReportEntity(draft.billingEntity);
   const accent = draft.billingEntity === "emoro" ? "border-brand-orange" : "border-brand-blue";
   const accentText = draft.billingEntity === "emoro" ? "text-brand-orange" : "text-brand-blue";
@@ -56,6 +92,7 @@ export function PlumbingReportBuilder() {
   function patch(partial: Partial<PlumbingReportDraft>) {
     setDraft((current) => parsePlumbingReportDraft({ ...current, ...partial, photos }));
     setNote("");
+    setBundle(null);
   }
 
   useEffect(() => {
@@ -98,6 +135,7 @@ export function PlumbingReportBuilder() {
 
   function patchPhoto(index: number, partial: Partial<PlumbingReportPhotoSlot>) {
     setPhotos((current) => current.map((photo, photoIndex) => (photoIndex === index ? { ...photo, ...partial } : photo)));
+    setBundle(null);
   }
 
   async function polish() {
@@ -130,6 +168,48 @@ export function PlumbingReportBuilder() {
       setNote("Narrative polished. Locked report fields were left unchanged.");
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The narrative could not be polished.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function downloadReportPdf() {
+    setBusy("pdf");
+    setError("");
+    try {
+      const response = await fetch("/jobs/api/reports/plumbing/pdf", {
+        method: "POST",
+        headers: { accept: "application/pdf", "content-type": "application/json" },
+        body: JSON.stringify({ draft: { ...draft, photos } }),
+        cache: "no-store",
+      });
+      if (response.status === 401) throw new JobsClientError(401, "unauthorized", "Sign in again.");
+      if (!response.ok) {
+        const data = await response.json().catch(() => null) as { message?: string } | null;
+        throw new JobsClientError(response.status, "pdf", data?.message ?? "The report PDF could not be generated.");
+      }
+      const filename = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1]
+        ?? `${draft.reportNumber}_Plumbing_Report.pdf`;
+      downloadPdf(filename, await response.arrayBuffer());
+      setNote("Plumbing Report PDF downloaded. Tax Invoice layouts were not changed.");
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The report PDF could not be generated.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function previewBundle() {
+    setBusy("bundle");
+    setError("");
+    try {
+      const data = await postJobs<DualPdfBundleView>("/jobs/api/reports/plumbing/bundle", {
+        draft: { ...draft, photos },
+      });
+      setBundle(data);
+      setNote(data.message);
+    } catch (reason) {
+      setError(reason instanceof JobsClientError ? reason.message : "The Dual-PDF bundle preview could not be staged.");
     } finally {
       setBusy("");
     }
@@ -412,11 +492,51 @@ export function PlumbingReportBuilder() {
       </article>
 
       <section className="rounded-2xl border border-black p-4">
-        <h2 className="text-lg font-semibold">Dual-PDF attachment readiness</h2>
-        <p className="mt-1 text-sm text-neutral-600">This preview stays draft-only. It does not generate a live PDF or send Gmail.</p>
-        <p className="mt-3 text-sm">Plumbing Report PDF: {preview.dualPdfReady ? "ready as its own attachment" : "not produced for this Handyman default"}</p>
-        <p className="text-sm">Tax Invoice PDF: kept as a separate companion attachment</p>
-        <p className="text-sm">Layouts merged: no</p>
+        <h2 className="text-lg font-semibold">Plumbing Report PDF</h2>
+        <p className="mt-1 text-sm text-neutral-600">Download a branded A4 report PDF. Handyman jobs without a formal-report opt-in stay invoice-only.</p>
+        <div className="mt-3">
+          <JobsButton type="button" disabled={busy === "pdf" || !formal} onClick={() => void downloadReportPdf()}>
+            {busy === "pdf" ? "Preparing PDF" : "Download Report PDF"}
+          </JobsButton>
+        </div>
+        {!formal ? <p className="mt-2 text-sm text-neutral-600">{HANDYMAN_NO_FORMAL_REPORT_NOTICE}</p> : null}
+      </section>
+
+      <section className="rounded-2xl border border-black p-4">
+        <h2 className="text-lg font-semibold">Preview Dual-PDF Email Bundle (Dry-Run)</h2>
+        <p className="mt-1 text-sm text-neutral-600">Stages a 10-minute undo-send preview. Nothing is emailed. Tax Invoice PDF and Plumbing Report PDF stay separate attachments.</p>
+        <div className="mt-3">
+          <JobsButton type="button" variant="outline" disabled={busy === "bundle"} onClick={() => void previewBundle()}>
+            {busy === "bundle" ? "Staging preview" : "Preview Dual-PDF Email Bundle (Dry-Run)"}
+          </JobsButton>
+        </div>
+        {bundle ? (
+          <div className="mt-4 grid gap-3 min-[1100px]:grid-cols-2">
+            {bundle.attachments.map((attachment) => (
+              <article key={attachment.role} className="rounded-2xl border border-neutral-300 p-3">
+                <p className="text-sm font-semibold">{attachment.role === "tax_invoice_pdf" ? "Tax Invoice PDF" : "Plumbing Report PDF"}</p>
+                <p className="mt-1 break-all text-sm">{attachment.filename}</p>
+                <p className="text-sm text-neutral-600">{formatBytes(attachment.byteSize)}</p>
+                <p className="mt-1 break-all text-xs text-neutral-600">SHA-256 {attachment.sha256}</p>
+              </article>
+            ))}
+            {bundle.attachmentCount === 1 ? (
+              <article className="rounded-2xl border border-neutral-300 bg-neutral-50 p-3">
+                <p className="text-sm font-semibold">Plumbing Report PDF omitted</p>
+                <p className="mt-1 text-sm text-neutral-700">{bundle.plumbingReportOmittedReason || HANDYMAN_NO_FORMAL_REPORT_NOTICE}</p>
+              </article>
+            ) : null}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-neutral-600">
+            {formal ? "Formal reports attach Tax Invoice PDF and Plumbing Report PDF side by side." : "Handyman default attaches the Tax Invoice PDF only."}
+          </p>
+        )}
+        {bundle ? (
+          <p className="mt-3 text-sm">
+            {bundle.attachmentCount} PDF{bundle.attachmentCount === 1 ? "" : "s"} · undo window until {new Date(bundle.scheduledSendAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne" })}
+          </p>
+        ) : null}
         <p className="mt-2 break-all text-xs text-neutral-600">Snapshot {preview.snapshotHash}</p>
       </section>
     </div>
@@ -431,7 +551,7 @@ export function PlumbingReportBuilder() {
             <span className="hidden min-[1100px]:flex"><DeskNav current="reports" /></span>
           </div>
           <h1 className="text-xl font-semibold min-[1100px]:text-2xl">Plumbing Report Builder</h1>
-          <p className="text-sm text-neutral-600">Draft workspace for {businessLabel(draft.billingEntity)}. Live report PDFs and Gmail sending stay unchanged.</p>
+          <p className="text-sm text-neutral-600">Draft workspace for {businessLabel(draft.billingEntity)}. Report PDFs can be downloaded here. Gmail sending stays dry-run only.</p>
         </div>
       </header>
       <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 min-[1100px]:px-6">

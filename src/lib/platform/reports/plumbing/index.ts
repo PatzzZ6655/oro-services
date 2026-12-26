@@ -7,7 +7,31 @@ export {
   reportAgencyCompanyName,
   splitFindingItems,
 } from "@/lib/platform/reports/plumbing/format";
-export { handlePlumbingPolishPost, handlePlumbingReportPost, plumbingReportBootstrap } from "@/lib/platform/reports/plumbing/handle";
+export {
+  DUAL_PDF_BUNDLE_CHANNEL,
+  DUAL_PDF_BUNDLE_MAX_BYTES,
+  bundleSizeGuard,
+  inspectBundleAttachment,
+  parseDualPdfInvoiceCompanion,
+  planDualPdfEmailBundle,
+} from "@/lib/platform/reports/plumbing/bundle";
+export {
+  handlePlumbingPolishPost,
+  handlePlumbingReportBundlePost,
+  handlePlumbingReportPdfPost,
+  handlePlumbingReportPost,
+  plumbingReportBootstrap,
+} from "@/lib/platform/reports/plumbing/handle";
+export {
+  FORMAL_REPORT_PDF_REQUIRED,
+  isPdfBytes,
+  melbourneInspectionDateLabel,
+  plumbingReportPdfFilename,
+  renderPlumbingReportPdf,
+  sanitizePdfFilename,
+  sha256PdfBytes,
+  taxInvoicePdfFilename,
+} from "@/lib/platform/reports/plumbing/pdf";
 export {
   defaultModuleSections,
   defaultSelectedModules,
