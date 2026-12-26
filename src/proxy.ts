@@ -11,6 +11,16 @@ const priceListPrivacy = {
   "Referrer-Policy": "no-referrer",
 };
 
+const quotePrivacy = {
+  "X-Robots-Tag": "noindex, nofollow",
+  "Cache-Control": "no-store, private",
+  "Referrer-Policy": "no-referrer",
+};
+
+function isOnlineQuotePath(pathname: string): boolean {
+  return pathname === "/q" || pathname.startsWith("/q/") || pathname.startsWith("/api/q/");
+}
+
 function requestToken(pathname: string): string | null {
   const prefix = `${PRICE_LIST_PATH_PREFIX}/`;
   if (!pathname.startsWith(prefix)) return null;
@@ -35,6 +45,13 @@ function denied(request: NextRequest): NextResponse {
 }
 
 export function proxy(request: NextRequest) {
+  if (isOnlineQuotePath(request.nextUrl.pathname)) {
+    const response = NextResponse.next();
+    for (const [key, value] of Object.entries(quotePrivacy)) {
+      response.headers.set(key, value);
+    }
+    return response;
+  }
   const token = requestToken(request.nextUrl.pathname);
   if (!priceListTokenAccepted(token)) return denied(request);
 
@@ -46,5 +63,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/price-list", "/price-list/:path*"],
+  matcher: ["/price-list", "/price-list/:path*", "/q", "/q/:path*", "/api/q/:path*"],
 };

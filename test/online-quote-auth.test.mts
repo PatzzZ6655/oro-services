@@ -57,9 +57,11 @@ test("the public quotation page is unlisted and uncached", () => {
   const layout = readFileSync(new URL("../src/app/q/layout.tsx", import.meta.url), "utf8");
   const robots = readFileSync(new URL("../src/app/robots.ts", import.meta.url), "utf8");
   const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
+  const proxy = readFileSync(new URL("../src/proxy.ts", import.meta.url), "utf8");
   assert.match(page, /robots: \{ index: false, follow: false \}/);
   assert.match(layout, /index: false, follow: false/);
   assert.match(robots, /"\/q"/);
   assert.match(config, /source: "\/q\/:path\*"/);
   assert.match(config, /Cache-Control/);
+  assert.match(proxy, /no-store, private/);
 });

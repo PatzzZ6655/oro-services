@@ -58,13 +58,13 @@ export function createMemoryOnlineQuoteStore(): OnlineQuoteStore {
   };
 }
 
-let fallbackStore: OnlineQuoteStore | null = null;
+const globalStore = globalThis as typeof globalThis & { __oroOnlineQuoteStore?: OnlineQuoteStore };
 
 export function memoryOnlineQuoteStore(): OnlineQuoteStore {
-  fallbackStore ??= createMemoryOnlineQuoteStore();
-  return fallbackStore;
+  globalStore.__oroOnlineQuoteStore ??= createMemoryOnlineQuoteStore();
+  return globalStore.__oroOnlineQuoteStore;
 }
 
 export function resetMemoryOnlineQuoteStore(): void {
-  fallbackStore = createMemoryOnlineQuoteStore();
+  globalStore.__oroOnlineQuoteStore = createMemoryOnlineQuoteStore();
 }
