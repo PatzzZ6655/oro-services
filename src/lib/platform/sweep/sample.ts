@@ -1,8 +1,21 @@
 import { sha256Hex } from "@/lib/platform/quotes/online/hash";
+import { sourceKeyFor } from "@/lib/platform/sweep/router";
 import type { SweepSourceItem } from "@/lib/platform/sweep/types";
 
+const sampleContentBySourceKey = new Map<string, string>();
+
 function item(patch: SweepSourceItem, content: string): SweepSourceItem {
+  sampleContentBySourceKey.set(sourceKeyFor(patch.sourceAccount, patch.sourceType, patch.externalId), content);
   return { ...patch, contentSha256: sha256Hex(content), sizeBytes: patch.sizeBytes || content.length };
+}
+
+export function sampleSweepBytesFor(sourceKey: string): Uint8Array | undefined {
+  const content = sampleContentBySourceKey.get(sourceKey);
+  if (content === undefined) {
+    sampleSweepItems();
+  }
+  const resolved = sampleContentBySourceKey.get(sourceKey);
+  return resolved === undefined ? undefined : new TextEncoder().encode(resolved);
 }
 
 /** Preview catalog used when Gmail or Drive credentials are absent. Read-only sample metadata only. */
