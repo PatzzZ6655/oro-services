@@ -119,6 +119,11 @@ const nextConfig: NextConfig = {
       { key: "X-Robots-Tag", value: "noindex, nofollow" },
       { key: "Cache-Control", value: "private, no-store" },
     ];
+    const priceListPrivacy = [
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+      { key: "Cache-Control", value: "private, no-store" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+    ];
     return [
       {
         source: "/(.*)",
@@ -132,6 +137,8 @@ const nextConfig: NextConfig = {
       },
       { source: "/jobs", headers: [...jobsPrivacy, { key: "Permissions-Policy", value: jobsMicPolicy }] },
       { source: "/jobs/:path*", headers: [...jobsPrivacy, { key: "Permissions-Policy", value: jobsMicPolicy }] },
+      { source: "/price-list", headers: priceListPrivacy },
+      { source: "/price-list/:path*", headers: priceListPrivacy },
       {
         source: "/jobs/photos",
         headers: [{ key: "Permissions-Policy", value: jobsPhotosPolicy }],
