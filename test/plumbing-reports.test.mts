@@ -56,6 +56,15 @@ test("plumbing jobs default to a formal report and compose the selected modules"
     "leak_investigation",
     "recommendations_compliance",
   ]);
+  const reordered = parsePlumbingReportDraft({
+    ...current,
+    selectedModules: ["recommendations_compliance", "blocked_drain_cctv", "leak_investigation"],
+  });
+  assert.deepEqual(reordered.selectedModules, [
+    "leak_investigation",
+    "blocked_drain_cctv",
+    "recommendations_compliance",
+  ]);
   assert.equal(payload.dualPdfReady, true);
 });
 

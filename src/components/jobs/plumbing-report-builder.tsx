@@ -359,8 +359,8 @@ export function PlumbingReportBuilder() {
             <p>Report No: {preview.report.reportNumber}</p>
             <p>Job: {preview.report.jobId || "—"}</p>
             <p>Inspection date: {preview.report.inspectionDate}</p>
-            <p>Trade: {preview.report.trade}</p>
-            <p>Mode: {preview.report.reportMode}</p>
+            <p>Trade: {preview.report.trade === "handyman" ? "Handyman" : "Plumbing"}</p>
+            <p>Mode: {preview.report.reportMode === "formal" ? "Formal report" : "No formal report"}</p>
           </div>
         </div>
         {preview.handymanNotice ? (
@@ -403,10 +403,12 @@ export function PlumbingReportBuilder() {
             ))}
           </div>
         ) : null}
-        <div className="mt-4">
-          <p className="font-semibold">Limitations</p>
-          <p className="mt-1 text-sm">{preview.report.limitations}</p>
-        </div>
+        {preview.report.reportMode === "formal" && !preview.report.selectedModules.includes("recommendations_compliance") ? (
+          <div className="mt-4">
+            <p className="font-semibold">Limitations</p>
+            <p className="mt-1 text-sm">{preview.report.limitations}</p>
+          </div>
+        ) : null}
       </article>
 
       <section className="rounded-2xl border border-black p-4">

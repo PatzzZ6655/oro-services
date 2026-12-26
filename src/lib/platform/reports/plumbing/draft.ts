@@ -7,6 +7,7 @@ import {
   defaultSelectedModules,
   isPlumbingReportModuleId,
   plumbingReportModule,
+  plumbingReportModuleIds,
 } from "@/lib/platform/reports/plumbing/modules";
 import { isPlumbingReportTrade, resolveReportMode } from "@/lib/platform/reports/plumbing/policy";
 import {
@@ -70,7 +71,8 @@ function selectedModules(value: unknown, trade: PlumbingReportTrade): PlumbingRe
     seen.add(item);
     ids.push(item);
   }
-  return ids;
+  const order = plumbingReportModuleIds();
+  return ids.sort((left, right) => order.indexOf(left) - order.indexOf(right));
 }
 
 function parseSections(value: unknown): Record<string, Record<string, string>> {
