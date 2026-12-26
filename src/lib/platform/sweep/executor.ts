@@ -132,7 +132,7 @@ function liveExecutionAllowed(input: SweepExecuteInput): boolean {
   return process.env.SWEEP_LIVE_EXECUTION === "1" && Boolean(input.liveAdapter);
 }
 
-function blockedRecord(base: Omit<SweepExecutionRecord, "status" | "blockReason" | "verifiedMatch" | "copiedSha256" | "resolvedFilename"> & {
+function blockedRecord(base: Omit<SweepExecutionRecord, "status" | "blockReason" | "verifiedMatch" | "copiedSha256" | "resolvedFilename" | "errorMessage"> & {
   resolvedFilename?: string;
   blockReason: string;
 }): SweepExecutionRecord {
@@ -230,7 +230,7 @@ export async function executeSweepCopy(input: SweepExecuteInput): Promise<SweepE
     };
   }
 
-  const finishBlocked = (reason: string, extras: Partial<SweepExecutionRecord> = {}) => {
+  const finishBlocked = (reason: string, extras: { destination?: SweepExecutionDestination; destinationFolderPath?: string } = {}) => {
     const record = blockedRecord({ ...base, ...extras, blockReason: reason });
     return ledger.append(record);
   };
