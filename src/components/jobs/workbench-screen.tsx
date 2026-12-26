@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { Alert, JobsButton, Spinner } from "@/components/jobs/ui";
-import { simulateReviewAction } from "@/lib/platform/workbench/review";
+import { checkApprovalPreconditions, preconditionLabel } from "@/lib/platform/workbench/intelligence/preconditions";
+import { confirmationNeededLabel, type JobIntelligenceSummary, type WorkbenchIntelligenceResult } from "@/lib/platform/workbench/intelligence/types";
+import { markReviewExecuted, markReviewFailed, simulateReviewAction } from "@/lib/platform/workbench/review";
 import type {
   TrackerJobCard,
   WorkbenchActivityEvent,
@@ -19,6 +21,13 @@ type WorkbenchSyncResponse = {
   ok: true;
   snapshot: WorkbenchSnapshot;
   dataStale: boolean;
+};
+
+type DraftPayload = {
+  kind?: string;
+  subject?: string;
+  body?: string;
+  manualTap?: boolean;
 };
 
 const tabs: { id: WorkbenchTab; label: string }[] = [
@@ -45,7 +54,14 @@ function chipClass(chip: WorkbenchSourceChip): string {
   return "border-amber-700 bg-amber-50 text-amber-950";
 }
 
-function TrackerCard({ job }: { job: TrackerJobCard }) {
+function confidenceClass(confidence: JobIntelligenceSummary["confidence"]): string {
+  if (confidence === "high") return "bg-emerald-100 text-emerald-950";
+  if (confidence === "medium") return "bg-sky-100 text-sky-950";
+  return "bg-amber-100 text-amber-950";
+}
+
+function TrackerCard({ job, summary }: { job: TrackerJobCard; summary?: JobIntelligenceSummary }) {
+  const [openEvidence, setOpenEvidence] = useState<string | null>(null);
   return (
     <article className={`rounded-2xl border bg-white p-4 ${job.urgent ? "border-red-700" : "border-neutral-200"}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -58,6 +74,14 @@ function TrackerCard({ job }: { job: TrackerJobCard }) {
           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${job.bookingBadge === "unverified" ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-950"}`}>
             {job.bookingBadgeLabel}
           </span>
+        ) : null}
+        {summary ? (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${confidenceClass(summary.confidence)}`}>
+            {summary.confidence} confidence
+          </span>
+        ) : null}
+        {summary?.needsConfirmation ? (
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-950">{confirmationNeededLabel}</span>
         ) : null}
       </div>
       <h3 className="mt-3 text-lg font-semibold">
@@ -72,6 +96,28 @@ function TrackerCard({ job }: { job: TrackerJobCard }) {
         </p>
       )}
       <p className="mt-2 text-sm"><span className="font-semibold">Next step:</span> {job.nextStep}</p>
+      {summary ? (
+        <div className="mt-2 rounded-xl bg-neutral-50 px-3 py-2 text-sm">
+          <p><span className="font-semibold">Blocker:</span> {summary.currentBlocker}</p>
+          <p className="mt-1"><span className="font-semibold">Suggested next step:</span> {summary.suggestedNextStep}</p>
+          {summary.evidenceIds.length > 0 ? (
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {summary.evidenceIds.map((id) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs font-semibold"
+                    onClick={() => setOpenEvidence((current) => current === id ? null : id)}
+                  >
+                    {id}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {openEvidence ? <p className="mt-2 break-all text-xs text-neutral-600">Evidence citation: {openEvidence}</p> : null}
+        </div>
+      ) : null}
       {job.lastUpdatedLabel ? <p className="mt-1 text-xs text-neutral-500">Updated {job.lastUpdatedLabel}</p> : null}
       <div className="mt-3 flex flex-wrap gap-3 text-sm font-semibold">
         <a href={job.jobHref} className="underline">Open job</a>
@@ -82,13 +128,39 @@ function TrackerCard({ job }: { job: TrackerJobCard }) {
   );
 }
 
+function draftFromItem(item: WorkbenchReviewItem): DraftPayload | null {
+  const draft = item.payload.draft;
+  if (!draft || typeof draft !== "object") return null;
+  return draft as DraftPayload;
+}
+
 function ReviewCard({
   item,
+  jobStatus,
+  currentHash,
+  executedKeys,
+  serverLabel,
   onPreview,
 }: {
   item: WorkbenchReviewItem;
-  onPreview: (id: string, action: "approve" | "dismiss") => void;
+  jobStatus: string;
+  currentHash: string;
+  executedKeys: readonly string[];
+  serverLabel?: string;
+  onPreview: (id: string, action: "approve" | "dismiss" | "execute" | "fail") => void;
 }) {
+  const draft = draftFromItem(item);
+  const hashForCheck = item.evidenceSource === "intelligence" ? (currentHash || item.evidenceSnapshotHash) : item.evidenceSnapshotHash;
+  const precondition = checkApprovalPreconditions(
+    item,
+    item.jobId ? { jobId: item.jobId, status: jobStatus || "In Progress", draftVersion: item.draftVersion } : { jobId: "", status: "In Progress", draftVersion: item.draftVersion },
+    hashForCheck,
+    executedKeys,
+  );
+  const label = executedKeys.includes(item.idempotencyKey) || item.status === "executed"
+    ? "Blocked: duplicate key"
+    : (serverLabel && item.status === "pending" ? serverLabel : preconditionLabel(precondition));
+  const ready = label === "Ready for preview approval";
   return (
     <article className="flex h-full flex-col rounded-2xl border border-neutral-200 bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -97,10 +169,25 @@ function ReviewCard({
         </span>
         {item.priority === "urgent" ? <span className="rounded-full bg-red-700 px-2 py-0.5 text-xs font-semibold text-white">Urgent</span> : null}
         <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-700">{item.status}</span>
+        {item.status === "approved" ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-950">Approved</span> : null}
+        {item.status === "executed" ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-950">Executed</span> : null}
+        {item.status === "failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-950">Failed</span> : null}
         <span className="rounded-full border border-black px-2 py-0.5 text-xs font-semibold">Dry-run preview</span>
+        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${ready ? "bg-emerald-100 text-emerald-950" : "bg-amber-100 text-amber-950"}`}>
+          {label}
+        </span>
       </div>
       <h3 className="mt-3 text-lg font-semibold">{item.title}</h3>
       <p className="mt-1 text-sm text-neutral-700">{item.summary}</p>
+      {draft?.body || item.kind === "email_draft" || item.kind === "sms_draft" ? (
+        <div className="mt-2 rounded-xl bg-neutral-50 px-3 py-2 text-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+            {item.kind === "sms_draft" || draft?.kind === "sms_draft" ? "Manual-tap SMS draft" : "Email draft"}
+          </p>
+          {draft?.subject ? <p className="mt-1 font-semibold">{draft.subject}</p> : null}
+          <pre className="mt-1 whitespace-pre-wrap font-sans text-sm">{draft?.body || item.summary}</pre>
+        </div>
+      ) : null}
       <p className="mt-2 text-xs text-neutral-500">Evidence: {item.evidenceSource} · Draft v{item.draftVersion}</p>
       <p className="mt-1 break-all text-xs text-neutral-500">Idempotency: {item.idempotencyKey}</p>
       {item.conflictWarnings.length > 0 ? (
@@ -112,8 +199,13 @@ function ReviewCard({
       ) : null}
       {item.status === "pending" ? (
         <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
-          <JobsButton type="button" onClick={() => onPreview(item.id, "approve")}>Preview approve</JobsButton>
+          <JobsButton type="button" onClick={() => onPreview(item.id, "approve")} disabled={!ready}>Preview approve</JobsButton>
           <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "dismiss")}>Preview dismiss</JobsButton>
+        </div>
+      ) : item.status === "approved" ? (
+        <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
+          <JobsButton type="button" onClick={() => onPreview(item.id, "execute")}>Preview execute</JobsButton>
+          <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "fail")}>Preview fail</JobsButton>
         </div>
       ) : (
         <p className="mt-auto pt-3 text-sm text-neutral-600">Preview state is {item.status}. Nothing was sent.</p>
@@ -142,19 +234,40 @@ export function WorkbenchScreen() {
   const [business, setBusiness] = useState<WorkbenchBusinessFilter>("all");
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const [reviews, setReviews] = useState<WorkbenchReviewItem[]>([]);
+  const [summaries, setSummaries] = useState<JobIntelligenceSummary[]>([]);
+  const [preconditions, setPreconditions] = useState<WorkbenchIntelligenceResult["preconditions"]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+
+  async function loadIntelligence(nextBusiness: WorkbenchBusinessFilter, reviewItems: WorkbenchReviewItem[]) {
+    const data = await postJobs<WorkbenchIntelligenceResult>("/jobs/api/workbench/intelligence", {
+      business: nextBusiness,
+      reviewItems,
+    });
+    setSummaries(data.summaries);
+    setPreconditions(data.preconditions);
+    setReviews((current) => {
+      const seen = new Set(current.map((item) => item.idempotencyKey));
+      const extra = data.reviewItems.filter((item) => !seen.has(item.idempotencyKey));
+      return extra.length > 0 ? [...current, ...extra] : current;
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     void getJobs<WorkbenchSnapshot>(`/jobs/api/workbench?business=${encodeURIComponent(business)}`)
-      .then((data) => {
+      .then(async (data) => {
         if (cancelled) return;
         setSnapshot(data);
         setReviews(data.review.items);
         setError("");
+        try {
+          await loadIntelligence(business, data.review.items);
+        } catch {
+          if (!cancelled) setSummaries([]);
+        }
       })
       .catch((caught: unknown) => {
         if (cancelled) return;
@@ -172,9 +285,11 @@ export function WorkbenchScreen() {
   const activity = snapshot?.activity.events ?? [];
   const pendingCount = useMemo(() => reviews.filter((item) => item.status === "pending").length, [reviews]);
 
-  function previewReview(id: string, action: "approve" | "dismiss") {
+  function previewReview(id: string, action: "approve" | "dismiss" | "execute" | "fail") {
     setReviews((current) => current.map((item) => {
       if (item.id !== id) return item;
+      if (action === "execute") return markReviewExecuted(item);
+      if (action === "fail") return markReviewFailed(item);
       const result = simulateReviewAction(item, action);
       return result.item;
     }));
@@ -187,12 +302,28 @@ export function WorkbenchScreen() {
       setSnapshot(data.snapshot);
       setReviews(data.snapshot.review.items);
       setError("");
+      await loadIntelligence(business, data.snapshot.review.items);
     } catch (caught: unknown) {
       setError(caught instanceof JobsClientError ? caught.message : "The read-only sync could not finish.");
     } finally {
       setSyncing(false);
     }
   }
+
+  const summaryByJob = useMemo(() => {
+    const map = new Map<string, JobIntelligenceSummary>();
+    for (const summary of summaries) map.set(summary.jobId, summary);
+    return map;
+  }, [summaries]);
+  const executedKeys = useMemo(
+    () => reviews.filter((item) => item.status === "executed").map((item) => item.idempotencyKey),
+    [reviews],
+  );
+  const preconditionById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of preconditions) map.set(row.reviewItemId, row.label);
+    return map;
+  }, [preconditions]);
 
   return (
     <div className="min-h-dvh bg-white text-black">
@@ -270,7 +401,7 @@ export function WorkbenchScreen() {
             <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">No active jobs in this filter.</p>
           ) : (
             <div className="grid gap-3 min-[1100px]:grid-cols-2">
-              {trackerJobs.map((job) => <TrackerCard key={`${job.business}-${job.jobId}`} job={job} />)}
+              {trackerJobs.map((job) => <TrackerCard key={`${job.business}-${job.jobId}`} job={job} summary={summaryByJob.get(job.jobId)} />)}
             </div>
           )
         ) : null}
@@ -280,7 +411,17 @@ export function WorkbenchScreen() {
             <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">Nothing waiting for review.</p>
           ) : (
             <div className="grid gap-3 min-[1100px]:grid-cols-2">
-              {reviews.map((item) => <ReviewCard key={item.id} item={item} onPreview={previewReview} />)}
+              {reviews.map((item) => (
+                <ReviewCard
+                  key={item.id}
+                  item={item}
+                  jobStatus={snapshot?.tracker.jobs.find((job) => job.jobId === item.jobId)?.status ?? ""}
+                  currentHash={summaryByJob.get(item.jobId ?? "")?.evidenceSnapshotHash ?? item.evidenceSnapshotHash}
+                  executedKeys={executedKeys}
+                  serverLabel={preconditionById.get(item.id)}
+                  onPreview={previewReview}
+                />
+              ))}
             </div>
           )
         ) : null}

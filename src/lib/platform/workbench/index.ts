@@ -45,6 +45,14 @@ export {
   sampleWorkbenchJobs,
   sampleWorkbenchSeedReviews,
 } from "@/lib/platform/workbench/sample";
+export {
+  checkApprovalPreconditions,
+  evaluateJobRules,
+  preserveManualStatus,
+  runWorkbenchIntelligence,
+  summarizeJobIntelligence,
+} from "@/lib/platform/workbench/intelligence";
+export type { JobIntelligenceSummary, WorkbenchIntelligenceResult } from "@/lib/platform/workbench/intelligence";
 export type {
   EvidenceMatchResult,
   JobCoreRecord,
