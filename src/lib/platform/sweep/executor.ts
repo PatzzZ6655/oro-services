@@ -13,6 +13,7 @@ import {
   type SweepExecutionDestination,
   type SweepExecutionMode,
   type SweepExecutionRecord,
+  type SweepExecutionStatus,
 } from "@/lib/platform/sweep/types";
 
 export type { SweepExecutionDestination, SweepExecutionMode, SweepExecutionRecord };
@@ -49,17 +50,21 @@ const companyDocPattern =
 let memoryLedger = createMemorySweepExecutionLedger();
 let memoryDryRunAdapter = createDryRunDestinationAdapter();
 
+function executionConsumesKey(status: SweepExecutionStatus): boolean {
+  return status === "registered" || status === "failed" || status === "copied" || status === "verified";
+}
+
 export function createMemorySweepExecutionLedger(): SweepExecutionLedger {
   const rows: SweepExecutionRecord[] = [];
   const byKey = new Map<string, SweepExecutionRecord>();
   return {
     append(record) {
-      if (byKey.has(record.idempotencyKey)) {
+      if (executionConsumesKey(record.status) && byKey.has(record.idempotencyKey)) {
         throw new Error(`Execution ledger already has idempotency key ${record.idempotencyKey}.`);
       }
       const frozen = Object.freeze({ ...record });
       rows.push(frozen);
-      byKey.set(frozen.idempotencyKey, frozen);
+      if (executionConsumesKey(frozen.status)) byKey.set(frozen.idempotencyKey, frozen);
       return frozen;
     },
     findByIdempotencyKey(key) {
@@ -218,16 +223,17 @@ export async function executeSweepCopy(input: SweepExecuteInput): Promise<SweepE
 
   const existing = ledger.findByIdempotencyKey(idempotencyKey);
   if (existing) {
-    return {
-      ...existing,
+    return ledger.append({
+      ...base,
       id: crypto.randomUUID(),
-      status: "blocked",
-      verifiedMatch: false,
+      resolvedFilename: existing.resolvedFilename,
       copiedSha256: "",
+      verifiedMatch: false,
+      status: "blocked",
       blockReason: "This idempotency key was already executed. Duplicate uploads are blocked.",
       errorMessage: "",
       createdAt,
-    };
+    });
   }
 
   const finishBlocked = (reason: string, extras: { destination?: SweepExecutionDestination; destinationFolderPath?: string } = {}) => {

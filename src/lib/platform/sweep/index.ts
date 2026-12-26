@@ -14,7 +14,7 @@ export {
   createDryRunDestinationAdapter,
   resolveNonOverwriteFilename,
 } from "@/lib/platform/sweep/destinations";
-export { runSweepExecute, sweepExecuteErrorBody } from "@/lib/platform/sweep/execute-handle";
+export { runSweepExecute, sweepExecuteErrorBody, sweepExecuteLedgerSnapshot } from "@/lib/platform/sweep/execute-handle";
 export {
   executeSweepBatch,
   executeSweepCopy,

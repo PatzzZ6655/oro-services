@@ -77,6 +77,22 @@ export async function runSweepExecute(input: SweepExecuteRequest, approvedBy: st
   };
 }
 
+export function sweepExecuteLedgerSnapshot(): {
+  ok: true;
+  dryRun: true;
+  writesExternal: false;
+  writesDatabase: false;
+  ledger: SweepExecutionRecord[];
+} {
+  return {
+    ok: true,
+    dryRun: true,
+    writesExternal: false,
+    writesDatabase: false,
+    ledger: sweepExecutionLedger().list(),
+  };
+}
+
 export function sweepExecuteErrorBody(caught: unknown): { ok: false; error: string; message: string } {
   return {
     ok: false,

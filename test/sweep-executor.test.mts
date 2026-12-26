@@ -198,13 +198,22 @@ test("sensitive documents stay blocked without explicit per-item confirmation", 
   assert.equal(batch[0]?.status, "blocked");
   assert.equal(batch[1]?.status, "registered");
 
+  const retryLedger = createMemorySweepExecutionLedger();
+  const blockedThenOpen = await executeSweepCopy({
+    item: passport,
+    source: sourceFor(passport),
+    approvedBy: "pat.z@orosvc.com",
+    destinationAdapter: adapter,
+    ledger: retryLedger,
+  });
+  assert.equal(blockedThenOpen.status, "blocked");
   const confirmed = await executeSweepCopy({
     item: passport,
     source: sourceFor(passport),
     approvedBy: "pat.z@orosvc.com",
     explicitSensitiveApproval: true,
     destinationAdapter: adapter,
-    ledger: createMemorySweepExecutionLedger(),
+    ledger: retryLedger,
   });
   assert.equal(confirmed.status, "registered");
   assert.equal(confirmed.verifiedMatch, true);

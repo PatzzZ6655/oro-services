@@ -124,15 +124,14 @@ function ItemActions({
           <span>Confirm sensitive document routing</span>
         </label>
       ) : null}
-      <JobsButton
+      <button
         type="button"
-        variant="outline"
-        className="w-auto px-4 text-base"
+        className="min-h-11 w-full rounded-2xl border border-black bg-white px-3 text-sm font-semibold text-black disabled:opacity-40"
         disabled={duplicate || busy || blockedSensitive || blockedManual}
         onClick={onExecute}
       >
         {busy ? "Running dry-run…" : "Preview Copy → Verify → Register (Dry-Run)"}
-      </JobsButton>
+      </button>
     </div>
   );
 }
@@ -170,9 +169,13 @@ export function SweepScreen() {
   const [manualFolder, setManualFolder] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    getJobs<SweepSnapshot>("/jobs/api/sweep")
-      .then((data) => {
+    Promise.all([
+      getJobs<SweepSnapshot>("/jobs/api/sweep"),
+      getJobs<{ ledger: SweepExecutionRecord[] }>("/jobs/api/sweep/execute"),
+    ])
+      .then(([data, executeState]) => {
         setSnapshot(data);
+        setLedger(executeState.ledger ?? []);
         setError("");
       })
       .catch((caught: unknown) => {
@@ -304,7 +307,7 @@ export function SweepScreen() {
               {items.map((item) => <ItemCard key={item.sourceKey} item={item} {...actionsFor(item)} />)}
             </div>
             <div className="hidden overflow-x-auto min-[1100px]:block">
-              <table className="w-full min-w-[960px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[1180px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-black">
                     <th className="px-2 py-2 font-semibold">File</th>
@@ -313,7 +316,7 @@ export function SweepScreen() {
                     <th className="px-2 py-2 font-semibold">Dedupe</th>
                     <th className="px-2 py-2 font-semibold">Flags</th>
                     <th className="px-2 py-2 font-semibold">Source</th>
-                    <th className="px-2 py-2 font-semibold">Dry-Run</th>
+                    <th className="min-w-[240px] px-2 py-2 font-semibold">Dry-Run</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -332,7 +335,7 @@ export function SweepScreen() {
                         {item.dedupeStatus === "exact_duplicate" ? " · Exact Duplicate" : ""}
                       </td>
                       <td className="px-2 py-3">{item.sourceProvenance}</td>
-                      <td className="px-2 py-3">
+                      <td className="min-w-[240px] px-2 py-3">
                         <ItemActions item={item} {...actionsFor(item)} />
                       </td>
                     </tr>
@@ -363,11 +366,14 @@ export function SweepScreen() {
                 <tbody>
                   {ledger.map((row) => (
                     <tr key={row.id} className="border-b border-neutral-200 align-top">
-                      <td className="px-2 py-3">{row.status}</td>
+                      <td className="px-2 py-3">
+                        {row.status}
+                        {row.blockReason ? <p className="mt-1 text-xs text-neutral-600">{row.blockReason}</p> : null}
+                      </td>
                       <td className="px-2 py-3">{row.resolvedFilename || "—"}</td>
                       <td className="px-2 py-3">{row.verifiedMatch ? "SHA-256 verified" : "Not verified"}</td>
                       <td className="px-2 py-3 break-all">{row.idempotencyKey}</td>
-                      <td className="px-2 py-3">
+                      <td className="whitespace-nowrap px-2 py-3">
                         <span className="rounded-full border border-neutral-300 px-2 py-0.5 text-xs font-semibold">
                           mode: {row.mode}
                         </span>
