@@ -238,7 +238,7 @@ export function SweepScreen() {
   return (
     <div className="min-h-dvh bg-white text-black">
       <header className="border-b border-black px-4 py-3 min-[1100px]:px-6">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
             <a href="/jobs" className="text-sm font-semibold underline">Jobs</a>
             <span className="hidden min-[1100px]:flex"><DeskNav current="sweep" /></span>
@@ -248,7 +248,7 @@ export function SweepScreen() {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 min-[1100px]:px-6">
+      <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 min-[1100px]:px-6">
         <p role="status" className="rounded-2xl border border-black bg-neutral-50 px-4 py-3 text-base font-semibold">
           Read-Only Sweep (Suggestions Only — Zero Moves / Uploads)
         </p>
@@ -307,7 +307,7 @@ export function SweepScreen() {
               {items.map((item) => <ItemCard key={item.sourceKey} item={item} {...actionsFor(item)} />)}
             </div>
             <div className="hidden overflow-x-auto min-[1100px]:block">
-              <table className="w-full min-w-[1180px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[1100px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-black">
                     <th className="px-2 py-2 font-semibold">File</th>
@@ -316,7 +316,7 @@ export function SweepScreen() {
                     <th className="px-2 py-2 font-semibold">Dedupe</th>
                     <th className="px-2 py-2 font-semibold">Flags</th>
                     <th className="px-2 py-2 font-semibold">Source</th>
-                    <th className="min-w-[240px] px-2 py-2 font-semibold">Dry-Run</th>
+                    <th className="sticky right-0 min-w-[240px] bg-white px-2 py-2 font-semibold">Dry-Run</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -335,7 +335,7 @@ export function SweepScreen() {
                         {item.dedupeStatus === "exact_duplicate" ? " · Exact Duplicate" : ""}
                       </td>
                       <td className="px-2 py-3">{item.sourceProvenance}</td>
-                      <td className="min-w-[240px] px-2 py-3">
+                      <td className="sticky right-0 min-w-[240px] bg-white px-2 py-3">
                         <ItemActions item={item} {...actionsFor(item)} />
                       </td>
                     </tr>
