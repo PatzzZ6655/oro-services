@@ -146,7 +146,44 @@ export type SweepSnapshot = {
   items: SweepClassifiedItem[];
 };
 
+export const sweepExecutionModes = ["dry_run", "live"] as const;
+export type SweepExecutionMode = (typeof sweepExecutionModes)[number];
+
+export const sweepExecutionStatuses = ["approved", "copied", "verified", "registered", "failed", "blocked"] as const;
+export type SweepExecutionStatus = (typeof sweepExecutionStatuses)[number];
+
+export const sweepExecutionDestinations = [
+  "box_personal",
+  "dropbox_emoro",
+  "dropbox_emporo",
+  "onedrive_study",
+  "platform_job",
+] as const;
+export type SweepExecutionDestination = (typeof sweepExecutionDestinations)[number];
+
+export type SweepExecutionRecord = {
+  id: string;
+  sweepItemId: string;
+  idempotencyKey: string;
+  mode: SweepExecutionMode;
+  approvedBy: string;
+  approvedAt: string;
+  explicitSensitiveApproval: boolean;
+  destination: SweepExecutionDestination;
+  destinationFolderPath: string;
+  resolvedFilename: string;
+  sourceSha256: string;
+  copiedSha256: string;
+  verifiedMatch: boolean;
+  status: SweepExecutionStatus;
+  blockReason: string;
+  errorMessage: string;
+  createdAt: string;
+};
+
 export const sweepBanner = "Read-Only Sweep (Suggestions Only — Zero Moves / Uploads)" as const;
+
+export const sweepDryRunBanner = "Dry-Run Copy → Verify → Register (Zero Live Writes / Deletes / Moves / Overwrites)" as const;
 
 export const googlePhotosUnattendedCode = "google_photos_unattended" as const;
 

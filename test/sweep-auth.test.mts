@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { GET } from "@/app/jobs/api/sweep/route";
 import { POST } from "@/app/jobs/api/sweep/scan/route";
+import { POST as executePost } from "@/app/jobs/api/sweep/execute/route";
 
 test("unauthenticated GET /jobs/api/sweep returns 401", async () => {
   const unauth = await GET(new Request("https://oro.example/jobs/api/sweep"));
@@ -14,6 +15,14 @@ test("unauthenticated GET /jobs/api/sweep returns 401", async () => {
 
 test("unauthenticated POST /jobs/api/sweep/scan returns 401", async () => {
   const unauth = await POST(new Request("https://oro.example/jobs/api/sweep/scan", { method: "POST" }));
+  assert.equal(unauth.status, 401);
+  const body = await unauth.json() as { ok?: boolean; message?: string };
+  assert.equal(body.ok, false);
+  assert.equal(body.message, "Sign in again.");
+});
+
+test("unauthenticated POST /jobs/api/sweep/execute returns 401", async () => {
+  const unauth = await executePost(new Request("https://oro.example/jobs/api/sweep/execute", { method: "POST" }));
   assert.equal(unauth.status, 401);
   const body = await unauth.json() as { ok?: boolean; message?: string };
   assert.equal(body.ok, false);
@@ -46,6 +55,9 @@ test("sweep routes fail closed, stay private, and never write files", () => {
   assert.match(ui, /Sensitive · Manual Confirm Required/);
   assert.match(ui, /Candidate New Version/);
   assert.match(ui, /Exact Duplicate/);
+  assert.match(ui, /Preview Copy → Verify → Register \(Dry-Run\)/);
+  assert.match(ui, /Confirm sensitive document routing/);
+  assert.match(ui, /Execution Audit Ledger/);
   assert.match(adapters, /EXAMINE INBOX/);
   assert.match(adapters, /BODY\.PEEK/);
   assert.equal(adapters.includes("SELECT INBOX"), false);
