@@ -292,3 +292,6 @@ export function reconcileWorkbenchEvidence(input: {
     sync: syncHealth(input.cursors),
   };
 }
+
+/** Alias used by the Phase 2-2 sync runner. */
+export const reconcileEvidence = reconcileWorkbenchEvidence;

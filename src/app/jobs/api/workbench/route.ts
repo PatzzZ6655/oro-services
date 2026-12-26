@@ -13,5 +13,5 @@ function workbenchJson(body: unknown, status = 200): Response {
 export async function GET(request: Request) {
   const denied = await requireJobsUser(request);
   if (denied) return denied;
-  return workbenchJson(workbenchBootstrap(request.url));
+  return workbenchJson(await workbenchBootstrap(request.url));
 }

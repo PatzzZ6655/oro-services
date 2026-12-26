@@ -1,5 +1,7 @@
 export { buildActivityTimeline, buildWorkbenchSnapshot, parseWorkbenchBusiness, sampleWorkbenchSnapshot } from "@/lib/platform/workbench/aggregator";
 export { workbenchBootstrap } from "@/lib/platform/workbench/handle";
+export { readPlatformWorkbench } from "@/lib/platform/workbench/connectors/platform-reader";
+export { runWorkbenchSync, reconcileEvidence } from "@/lib/platform/workbench/sync";
 export {
   companyLabel,
   companyTone,
@@ -53,6 +55,7 @@ export type {
   WorkbenchEvidenceEvent,
   WorkbenchReviewItem,
   WorkbenchSnapshot,
+  WorkbenchSourceChip,
   WorkbenchSyncCursor,
   WorkbenchSyncHealth,
   WorkbenchTab,

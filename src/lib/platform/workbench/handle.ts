@@ -1,6 +1,69 @@
-import { parseWorkbenchBusiness, sampleWorkbenchSnapshot } from "@/lib/platform/workbench/aggregator";
+import { buildWorkbenchSnapshot, parseWorkbenchBusiness, sampleWorkbenchSnapshot } from "@/lib/platform/workbench/aggregator";
+import { readPlatformWorkbench } from "@/lib/platform/workbench/connectors/platform-reader";
+import type { SourceHealthChip } from "@/lib/platform/workbench/connectors/types";
+import { listWorkbenchCursors } from "@/lib/platform/workbench/cursor-store";
+import { lastWorkbenchSyncState } from "@/lib/platform/workbench/sync";
+import type { WorkbenchSnapshot } from "@/lib/platform/workbench/types";
 
-export function workbenchBootstrap(url: string) {
+function sampleSources(error: string): SourceHealthChip[] {
+  return [
+    { source: "platform", status: "sample", label: "Platform", dataStale: false, lastError: error },
+    { source: "gmail", status: "sample", label: "Gmail", dataStale: false, lastError: "" },
+    { source: "calendar", status: "stale", label: "Calendar", dataStale: true, lastError: "Calendar window is older than 24 hours." },
+  ];
+}
+
+export async function workbenchBootstrap(url: string): Promise<WorkbenchSnapshot> {
+  const parsed = new URL(url);
+  const business = parseWorkbenchBusiness(parsed.searchParams.get("business"));
+  const platform = await readPlatformWorkbench();
+  const last = lastWorkbenchSyncState();
+
+  if (platform.mode !== "live") {
+    const snapshot = sampleWorkbenchSnapshot(business);
+    snapshot.sourceMode = "sample";
+    snapshot.sources = sampleSources(platform.error);
+    return snapshot;
+  }
+
+  const now = new Date().toISOString();
+  if (last) {
+    return buildWorkbenchSnapshot({
+      jobs: platform.jobs,
+      evidence: last.evidence,
+      calendarEvents: last.calendarEvents,
+      cursors: listWorkbenchCursors(),
+      activity: platform.activity,
+      business,
+      now,
+      sourceMode: last.sourceMode,
+      sources: last.sources,
+    });
+  }
+
+  const snapshot = buildWorkbenchSnapshot({
+    jobs: platform.jobs,
+    evidence: [],
+    calendarEvents: [],
+    cursors: listWorkbenchCursors(),
+    activity: platform.activity,
+    business,
+    now,
+    sourceMode: "live",
+    sources: [
+      { source: "platform", status: "live", label: "Platform", dataStale: false, lastError: platform.error },
+      { source: "gmail", status: "unconfigured", label: "Gmail", dataStale: true, lastError: "Run Refresh Sync to read Gmail." },
+      { source: "calendar", status: "unconfigured", label: "Calendar", dataStale: true, lastError: "Run Refresh Sync to read Calendar." },
+    ],
+  });
+  snapshot.dataStale = true;
+  snapshot.staleBanner = "Stale Data";
+  snapshot.staleBannerZh = "数据过期";
+  snapshot.sync = { ...snapshot.sync, dataStale: true, banner: "Stale Data", bannerZh: "数据过期" };
+  return snapshot;
+}
+
+export function workbenchSampleFallback(url: string): WorkbenchSnapshot {
   const parsed = new URL(url);
   const business = parseWorkbenchBusiness(parsed.searchParams.get("business"));
   return sampleWorkbenchSnapshot(business);

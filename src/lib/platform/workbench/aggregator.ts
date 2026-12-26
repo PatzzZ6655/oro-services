@@ -27,6 +27,7 @@ import type {
   WorkbenchSyncCursor,
 } from "@/lib/platform/workbench/types";
 
+
 export function parseWorkbenchBusiness(value: unknown): WorkbenchBusinessFilter {
   if (value === "all" || value === "" || value == null) return "all";
   return isBusiness(value) ? value : "all";
@@ -51,6 +52,8 @@ export function buildWorkbenchSnapshot(input: {
   activity?: readonly Omit<WorkbenchActivityEvent, "occurredLabel">[];
   business?: WorkbenchBusinessFilter;
   now?: string;
+  sourceMode?: WorkbenchSnapshot["sourceMode"];
+  sources?: WorkbenchSnapshot["sources"];
 }): WorkbenchSnapshot {
   const now = input.now ?? new Date().toISOString();
   const business = input.business ?? "all";
@@ -97,6 +100,12 @@ export function buildWorkbenchSnapshot(input: {
     dataStale: reconciled.sync.dataStale,
     staleBanner: reconciled.sync.banner,
     staleBannerZh: reconciled.sync.bannerZh,
+    sourceMode: input.sourceMode ?? "sample",
+    sources: input.sources ?? [
+      { source: "platform", status: "sample", label: "Platform", dataStale: false, lastError: "" },
+      { source: "gmail", status: "sample", label: "Gmail", dataStale: false, lastError: "" },
+      { source: "calendar", status: reconciled.sync.dataStale ? "stale" : "sample", label: "Calendar", dataStale: reconciled.sync.dataStale, lastError: "" },
+    ],
     sync: reconciled.sync,
     tracker: {
       groups: groupTrackerCards(trackerJobs),

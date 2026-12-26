@@ -182,6 +182,14 @@ export type WorkbenchTrackerGroup = {
   jobs: TrackerJobCard[];
 };
 
+export type WorkbenchSourceChip = {
+  source: WorkbenchSource;
+  status: "live" | "sample" | "stale" | "unconfigured" | "error";
+  label: string;
+  dataStale: boolean;
+  lastError: string;
+};
+
 export type WorkbenchSnapshot = {
   ok: true;
   dryRun: true;
@@ -193,6 +201,8 @@ export type WorkbenchSnapshot = {
   dataStale: boolean;
   staleBanner: string;
   staleBannerZh: string;
+  sourceMode: "live" | "sample" | "stale";
+  sources: WorkbenchSourceChip[];
   sync: WorkbenchSyncHealth;
   tracker: {
     groups: WorkbenchTrackerGroup[];
