@@ -1,6 +1,8 @@
+import { parseDualPdfInvoiceCompanion, planDualPdfEmailBundle } from "@/lib/platform/reports/plumbing/bundle";
 import { parsePlumbingReportDraft } from "@/lib/platform/reports/plumbing/draft";
 import { plumbingReportModules } from "@/lib/platform/reports/plumbing/modules";
 import { buildDualPdfReadyPayload } from "@/lib/platform/reports/plumbing/payload";
+import { renderPlumbingReportPdf } from "@/lib/platform/reports/plumbing/pdf";
 import { HANDYMAN_NO_FORMAL_REPORT_NOTICE } from "@/lib/platform/reports/plumbing/policy";
 import {
   parsePlumbingPolishRequest,
@@ -59,6 +61,57 @@ export async function handlePlumbingPolishPost(
       workCompleted: polished.workCompleted,
       recommendations: polished.recommendations,
       payload: polished.payload,
+    },
+  };
+}
+
+export async function handlePlumbingReportPdfPost(
+  body: unknown,
+  now = new Date(),
+): Promise<
+  | { kind: "pdf"; status: 200; bytes: Uint8Array; filename: string }
+  | { kind: "json"; status: number; body: Record<string, unknown> }
+> {
+  const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const draft = parsePlumbingReportDraft(row.draft ?? row, now);
+  const rendered = await renderPlumbingReportPdf(draft);
+  if (!rendered.ok) {
+    return {
+      kind: "json",
+      status: rendered.status,
+      body: { ok: false, error: rendered.error, message: rendered.message },
+    };
+  }
+  return { kind: "pdf", status: 200, bytes: rendered.bytes, filename: rendered.filename };
+}
+
+export async function handlePlumbingReportBundlePost(
+  body: unknown,
+  now = new Date(),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const draft = parsePlumbingReportDraft(row.draft ?? row, now);
+  const invoice = parseDualPdfInvoiceCompanion(draft, row.invoice ?? row);
+  const recipientEmail = typeof row.recipientEmail === "string" ? row.recipientEmail : "";
+  const bundle = await planDualPdfEmailBundle({ draft, invoice, recipientEmail, now });
+  if (!bundle.ok) {
+    return {
+      status: bundle.status,
+      body: {
+        ok: false,
+        error: bundle.error,
+        message: bundle.message,
+        plumbingReportOmittedReason: bundle.plumbingReportOmittedReason,
+        dryRun: true,
+        liveSend: false,
+        writesDatabase: false,
+      },
+    };
+  }
+  return {
+    status: 200,
+    body: {
+      ...bundle,
     },
   };
 }
