@@ -20,17 +20,11 @@ const margin = 40;
 const contentWidth = pageWidth - margin * 2;
 const footerReserve = 96;
 
-const navy = rgb(15 / 255, 23 / 255, 42 / 255);
-const ink = rgb(15 / 255, 23 / 255, 42 / 255);
 const black = rgb(0, 0, 0);
-const slate = rgb(71 / 255, 85 / 255, 105 / 255);
-const line = rgb(226 / 255, 232 / 255, 240 / 255);
-const wash = rgb(248 / 255, 250 / 255, 252 / 255);
-const white = rgb(1, 1, 1);
 const ochre = rgb(122 / 255, 91 / 255, 22 / 255);
-const ochreWash = rgb(251 / 255, 246 / 255, 234 / 255);
+const ochreTint = rgb(252 / 255, 249 / 255, 242 / 255);
 const blue = rgb(30 / 255, 64 / 255, 175 / 255);
-const blueWash = rgb(239 / 255, 246 / 255, 255 / 255);
+const blueTint = rgb(244 / 255, 248 / 255, 255 / 255);
 
 const qrFooterGap = 48;
 const qrCaptionSize = 7;
@@ -66,7 +60,7 @@ const companies = {
     email: "info.emoro@orosvc.com",
     account: "659901",
     accent: ochre,
-    tint: ochreWash,
+    tint: ochreTint,
     logo: "emoro" as const,
   },
   emporo: {
@@ -77,7 +71,7 @@ const companies = {
     email: "info.emporo@orosvc.com",
     account: "659645",
     accent: blue,
-    tint: blueWash,
+    tint: blueTint,
     logo: "emporo" as const,
   },
 } as const;
@@ -174,7 +168,7 @@ function ensureSpace(ctx: DrawCtx, needed: number): void {
   ctx.y = pageHeight - margin;
 }
 
-function drawText(ctx: DrawCtx, text: string, x: number, size: number, font: PDFFont, color: RGB = ink): void {
+function drawText(ctx: DrawCtx, text: string, x: number, size: number, font: PDFFont, color: RGB = black): void {
   ctx.page.drawText(latin(text), { x, y: ctx.y, size, font, color });
 }
 
@@ -189,7 +183,7 @@ function drawWrapped(ctx: DrawCtx, text: string, size: number, font: PDFFont, co
 function sectionHeading(ctx: DrawCtx, label: string): void {
   ensureSpace(ctx, 22);
   ctx.y -= 8;
-  drawText(ctx, label, margin, 9, ctx.semibold, ctx.accent);
+  drawText(ctx, label, margin, 9, ctx.semibold, black);
   ctx.y -= 14;
 }
 
@@ -241,10 +235,10 @@ function drawQrFooter(
 function amountRow(ctx: DrawCtx, label: string, amount: string, bold = false): void {
   ensureSpace(ctx, 16);
   const font = bold ? ctx.semibold : ctx.regular;
-  drawText(ctx, label, margin, 9, font, ink);
+  drawText(ctx, label, margin, 9, font, black);
   const value = moneyLabel(amount);
   const width = font.widthOfTextAtSize(value, 9);
-  ctx.page.drawText(value, { x: pageWidth - margin - width, y: ctx.y, size: 9, font, color: ink });
+  ctx.page.drawText(value, { x: pageWidth - margin - width, y: ctx.y, size: 9, font, color: black });
   ctx.y -= 14;
 }
 
@@ -252,11 +246,19 @@ function dueBar(ctx: DrawCtx, label: string, amount: string): void {
   ensureSpace(ctx, 36);
   ctx.y -= 4;
   const barY = ctx.y - 16;
-  ctx.page.drawRectangle({ x: margin, y: barY, width: contentWidth, height: 24, color: navy });
-  ctx.page.drawText(latin(label), { x: margin + 10, y: barY + 8, size: 9, font: ctx.semibold, color: white });
+  ctx.page.drawRectangle({
+    x: margin,
+    y: barY,
+    width: contentWidth,
+    height: 24,
+    color: ctx.tint,
+    borderColor: ctx.accent,
+    borderWidth: 0.8,
+  });
+  ctx.page.drawText(latin(label), { x: margin + 10, y: barY + 8, size: 9, font: ctx.semibold, color: black });
   const value = moneyLabel(amount);
   const width = ctx.semibold.widthOfTextAtSize(value, 9);
-  ctx.page.drawText(value, { x: pageWidth - margin - 10 - width, y: barY + 8, size: 9, font: ctx.semibold, color: white });
+  ctx.page.drawText(value, { x: pageWidth - margin - 10 - width, y: barY + 8, size: 9, font: ctx.semibold, color: black });
   ctx.y = barY - 14;
 }
 
@@ -286,46 +288,49 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
     page: doc.addPage([pageWidth, pageHeight]),
     regular,
     semibold,
-    y: pageHeight - 36,
+    y: pageHeight - 46,
     accent: company.accent,
     tint: company.tint,
   };
 
-  ctx.page.drawImage(logo, { x: margin, y: ctx.y - logoHeight + 8, width: logoWidth, height: logoHeight });
+  ctx.page.drawImage(logo, { x: margin, y: ctx.y - logoHeight + 6, width: logoWidth, height: logoHeight });
   const titleWidth = semibold.widthOfTextAtSize(heading.title, 16);
-  ctx.page.drawText(heading.title, { x: pageWidth - margin - titleWidth, y: ctx.y - 4, size: 16, font: semibold, color: navy });
+  ctx.page.drawText(heading.title, { x: pageWidth - margin - titleWidth, y: ctx.y - 2, size: 16, font: semibold, color: black });
   if (heading.subtitle) {
     const subWidth = regular.widthOfTextAtSize(heading.subtitle, 8);
-    ctx.page.drawText(heading.subtitle, { x: pageWidth - margin - subWidth, y: ctx.y - 18, size: 8, font: regular, color: slate });
+    ctx.page.drawText(heading.subtitle, { x: pageWidth - margin - subWidth, y: ctx.y - 18, size: 8, font: regular, color: black });
   }
-  ctx.y -= Math.max(logoHeight, 28) + 10;
+  ctx.y -= Math.max(logoHeight, 28) + 20;
   const meta = `ABN: ${company.abn}  |  Phone: ${company.phone}  |  Email: ${company.email}`;
   const metaWidth = regular.widthOfTextAtSize(latin(meta), 8);
-  drawText(ctx, meta, (pageWidth - metaWidth) / 2, 8, regular, slate);
-  ctx.y -= 10;
-  ctx.page.drawLine({ start: { x: margin, y: ctx.y }, end: { x: pageWidth - margin, y: ctx.y }, thickness: 1.1, color: navy });
+  drawText(ctx, meta, (pageWidth - metaWidth) / 2, 8, regular, black);
   ctx.y -= 16;
+  ctx.page.drawLine({ start: { x: margin, y: ctx.y }, end: { x: pageWidth - margin, y: ctx.y }, thickness: 1.1, color: company.accent });
+  ctx.y -= 22;
 
-  ctx.page.drawRectangle({ x: margin, y: ctx.y - 62, width: contentWidth, height: 74, color: wash });
-  drawText(ctx, "INVOICE TO", margin + 10, 8, semibold, slate);
-  ctx.page.drawText("INVOICE DETAILS", { x: margin + contentWidth / 2, y: ctx.y, size: 8, font: semibold, color: slate });
-  ctx.y -= 14;
-  drawText(ctx, input.customerName || "Customer", margin + 10, 10, semibold, ink);
-  ctx.page.drawText(`Invoice No: ${printed}`, { x: margin + contentWidth / 2, y: ctx.y, size: 9, font: regular, color: ink });
-  ctx.y -= 13;
-  drawText(ctx, `Property Address: ${input.address || "No address"}`, margin + 10, 8, regular, ink);
-  ctx.page.drawText(`Invoice Date: ${input.issueDate}`, { x: margin + contentWidth / 2, y: ctx.y, size: 9, font: regular, color: ink });
-  ctx.y -= 13;
-  ctx.page.drawText(`Due Date: ${due}`, { x: margin + contentWidth / 2, y: ctx.y, size: 9, font: regular, color: ink });
-  ctx.y -= 13;
+  const metaBoxTop = ctx.y + 14;
+  const metaBoxHeight = 98;
+  ctx.page.drawRectangle({ x: margin, y: metaBoxTop - metaBoxHeight, width: contentWidth, height: metaBoxHeight, color: ctx.tint });
+  ctx.y = metaBoxTop - 20;
+  drawText(ctx, "INVOICE TO", margin + 14, 8, semibold, black);
+  ctx.page.drawText("INVOICE DETAILS", { x: margin + contentWidth / 2, y: ctx.y, size: 8, font: semibold, color: black });
+  ctx.y -= 18;
+  drawText(ctx, input.customerName || "Customer", margin + 14, 10, semibold, black);
+  ctx.page.drawText(`Invoice No: ${printed}`, { x: margin + contentWidth / 2, y: ctx.y, size: 9, font: regular, color: black });
+  ctx.y -= 16;
+  drawText(ctx, `Property Address: ${input.address || "No address"}`, margin + 14, 8, regular, black);
+  ctx.page.drawText(`Invoice Date: ${input.issueDate}`, { x: margin + contentWidth / 2, y: ctx.y, size: 9, font: regular, color: black });
+  ctx.y -= 16;
+  ctx.page.drawText(`Due Date: ${due}`, { x: margin + contentWidth / 2, y: ctx.y, size: 9, font: regular, color: black });
+  ctx.y -= 16;
   ctx.page.drawText(`Payment Terms: ${paymentTermsLabel(input.kind)}`, {
     x: margin + contentWidth / 2,
     y: ctx.y,
     size: 9,
     font: regular,
-    color: ink,
+    color: black,
   });
-  ctx.y -= 22;
+  ctx.y = metaBoxTop - metaBoxHeight - 22;
 
   const description = (input.description ?? "").trim() || "Works as described for this attendance.";
 
@@ -336,11 +341,11 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
       `Prompt payment is required to secure the allocated team slot for ${input.address || "this property"} and finalize materials procurement.`,
       8,
       regular,
-      ink,
+      black,
       contentWidth,
     );
     sectionHeading(ctx, "PRIMARY OBJECTIVE (DEPOSIT STAGE)");
-    drawWrapped(ctx, description, 8, regular, ink, contentWidth);
+    drawWrapped(ctx, description, 8, regular, black, contentWidth);
     sectionHeading(ctx, "DEPOSIT");
     amountRow(ctx, "Project Total (Excl. GST)", money.ex);
     amountRow(ctx, "Project Total (Incl. GST)", money.inc);
@@ -349,14 +354,14 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
     dueBar(ctx, "DEPOSIT TOTAL (incl. GST) — AMOUNT DUE NOW", money.halfInc);
   } else if (input.kind === "stage1" || input.kind === "stage2") {
     sectionHeading(ctx, "PROJECT SCOPE");
-    drawWrapped(ctx, description, 8, regular, ink, contentWidth);
+    drawWrapped(ctx, description, 8, regular, black, contentWidth);
     sectionHeading(ctx, "PAYMENT SCHEDULE");
     drawWrapped(
       ctx,
       "This project is invoiced in four stages. Each stage becomes payable when its milestone is reached. This invoice is for the stage marked below.",
       8,
       regular,
-      ink,
+      black,
       contentWidth,
     );
     const schedule = stageScheduleFromEx(money.ex, input.kind, { deposit: true, stage1: input.kind === "stage2" });
@@ -370,12 +375,12 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
       schedule.rows.forEach((row, index) => {
         const [name, milestone, percent] = labels[index]!;
         ensureSpace(ctx, 22);
-        drawText(ctx, `${name}  ${percent}`, margin, 8, semibold, ink);
+        drawText(ctx, `${name}  ${percent}`, margin, 8, semibold, black);
         const status = row.status;
         const statusWidth = regular.widthOfTextAtSize(status, 8);
-        ctx.page.drawText(status, { x: pageWidth - margin - statusWidth, y: ctx.y, size: 8, font: regular, color: slate });
+        ctx.page.drawText(status, { x: pageWidth - margin - statusWidth, y: ctx.y, size: 8, font: regular, color: black });
         ctx.y -= 11;
-        drawText(ctx, `${milestone}   ${moneyLabel(row.ex)} ex GST   ${moneyLabel(row.inc)} inc GST`, margin, 8, regular, slate);
+        drawText(ctx, `${milestone}   ${moneyLabel(row.ex)} ex GST   ${moneyLabel(row.inc)} inc GST`, margin, 8, regular, black);
         ctx.y -= 14;
       });
       amountRow(ctx, "Project total (excl. GST)", schedule.project.ex, true);
@@ -383,7 +388,7 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
     }
   } else if (input.kind === "final") {
     sectionHeading(ctx, "WORK COMPLETED");
-    drawWrapped(ctx, description, 8, regular, ink, contentWidth);
+    drawWrapped(ctx, description, 8, regular, black, contentWidth);
     sectionHeading(ctx, "AMOUNTS");
     amountRow(ctx, "Subtotal (excl. GST)", money.ex);
     amountRow(ctx, "Less: Deposit Previously Paid (Excl. GST)", money.halfEx);
@@ -392,7 +397,7 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
     dueBar(ctx, "BALANCE DUE (incl. GST) — AMOUNT DUE NOW", money.halfInc);
   } else {
     sectionHeading(ctx, "WORK COMPLETED");
-    drawWrapped(ctx, description, 8, regular, ink, contentWidth);
+    drawWrapped(ctx, description, 8, regular, black, contentWidth);
     sectionHeading(ctx, "AMOUNTS");
     amountRow(ctx, "Subtotal (excl. GST)", money.ex);
     amountRow(ctx, "GST (10%)", money.gst);
@@ -406,14 +411,14 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
       "Compliance: Works completed in accordance with relevant Australian Standards, using certified materials appropriate for long-term durability and site compatibility.",
       8,
       regular,
-      ink,
+      black,
       contentWidth,
     );
   }
 
   sectionHeading(ctx, "NOTES");
-  if (input.notes?.trim()) drawWrapped(ctx, input.notes.trim(), 8, regular, ink, contentWidth);
-  drawWrapped(ctx, "All work is subject to our standard terms (see QR code below).", 8, regular, ink, contentWidth);
+  if (input.notes?.trim()) drawWrapped(ctx, input.notes.trim(), 8, regular, black, contentWidth);
+  drawWrapped(ctx, "All work is subject to our standard terms (see QR code below).", 8, regular, black, contentWidth);
 
   if (ctx.y - 144 < footerReserve) {
     ctx.page = ctx.doc.addPage([pageWidth, pageHeight]);
@@ -429,14 +434,14 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
     8,
     contentWidth - 16,
   )) {
-    drawText(ctx, row, margin + 8, 8, regular, ink);
+    drawText(ctx, row, margin + 8, 8, regular, black);
     ctx.y -= 11;
   }
-  drawText(ctx, `Account Name: ${company.legal}`, margin + 8, 8, regular, ink);
+  drawText(ctx, `Account Name: ${company.legal}`, margin + 8, 8, regular, black);
   ctx.y -= 24;
-  drawText(ctx, "BSB: 033-070", margin + 8, 8, regular, ink);
+  drawText(ctx, "BSB: 033-070", margin + 8, 8, regular, black);
   ctx.y -= 12;
-  drawText(ctx, `Account Number: ${company.account}`, margin + 8, 8, regular, ink);
+  drawText(ctx, `Account Number: ${company.account}`, margin + 8, 8, regular, black);
   ctx.y -= 18;
 
   for (const page of doc.getPages()) {

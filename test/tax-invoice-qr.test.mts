@@ -206,6 +206,93 @@ test("each Tax Invoice QR stays no larger than the header logo and captions stay
     assert.ok(Math.abs(bsb.transform[4] - accountNumber.transform[4]) < 0.6);
 
     const colors = await footerCaptionColors(bytes);
-    assert.ok(colors.some((color) => color[0] === 0 && color[1] === 0 && color[2] === 0));
+    assert.ok(colors.length > 0);
+    assert.ok(colors.every((color) => isBlack(color)));
+  }
+});
+
+function channel(value: number): number {
+  return value > 1 ? value / 255 : value;
+}
+
+function isBlack(color: [number, number, number]): boolean {
+  return channel(color[0]) === 0 && channel(color[1]) === 0 && channel(color[2]) === 0;
+}
+
+function isWhite(color: [number, number, number]): boolean {
+  return channel(color[0]) >= 0.99 && channel(color[1]) >= 0.99 && channel(color[2]) >= 0.99;
+}
+
+function isBlueish(color: [number, number, number]): boolean {
+  const [r, g, b] = color.map(channel) as [number, number, number];
+  return b > r && b >= g;
+}
+
+function isYellowish(color: [number, number, number]): boolean {
+  const [r, g, b] = color.map(channel) as [number, number, number];
+  return r >= b && g >= b && r + g > b * 2;
+}
+
+async function pdfPaintColors(bytes: Uint8Array): Promise<Array<[number, number, number]>> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, useSystemFonts: true });
+  const pdf = await task.promise;
+  const page = await pdf.getPage(1);
+  const ops = await page.getOperatorList();
+  const colors: Array<[number, number, number]> = [];
+  for (let i = 0; i < ops.fnArray.length; i += 1) {
+    const fn = ops.fnArray[i];
+    const args = ops.argsArray[i];
+    if (fn === pdfjs.OPS.setFillRGBColor || fn === pdfjs.OPS.setStrokeRGBColor) {
+      colors.push([Number(args[0]), Number(args[1]), Number(args[2])]);
+    }
+  }
+  await pdf.destroy();
+  return colors;
+}
+
+async function pdfPageCount(bytes: Uint8Array): Promise<number> {
+  const doc = await PDFDocument.load(bytes);
+  return doc.getPageCount();
+}
+
+test("normal Tax Invoices keep the upper section on one page with room above the line items", async () => {
+  const env = { PRICE_LIST_TOKEN: TOKEN };
+  for (const business of businesses) {
+    for (const kind of kinds) {
+      const bytes = await sample(business, kind, env);
+      assert.equal(await pdfPageCount(bytes), 1, `${business} ${kind} should stay on one page`);
+      const items = await pdfPageItems(bytes);
+      const contact = items.find((item) => item.str.includes("ABN:"));
+      const invoiceTo = items.find((item) => item.str === "INVOICE TO");
+      const paymentTerms = items.find((item) => item.str.startsWith("Payment Terms:"));
+      const firstSection = items.find((item) =>
+        ["WORK COMPLETED", "PROJECT SCOPE", "SCHEDULING HOLD NOTE"].includes(item.str),
+      );
+      assert.ok(contact && invoiceTo && paymentTerms && firstSection);
+      assert.ok(contact.transform[5] - invoiceTo.transform[5] >= 36, "contact line and metadata block have vertical room");
+      assert.ok(paymentTerms.transform[5] - firstSection.transform[5] >= 36, "metadata block and line items have vertical room");
+    }
+  }
+});
+
+test("each Tax Invoice uses one brand palette and pure black text", async () => {
+  const env = { PRICE_LIST_TOKEN: TOKEN };
+  for (const business of businesses) {
+    const bytes = await sample(business, business === "emoro" ? "final" : "stage2", env);
+    const colors = await pdfPaintColors(bytes);
+    assert.ok(colors.length > 0);
+    for (const color of colors) {
+      if (isBlack(color) || isWhite(color)) continue;
+      if (business === "emoro") {
+        assert.equal(isBlueish(color), false, `Emoro invoice used a blue colour ${color.join(",")}`);
+        assert.equal(isYellowish(color), true, `Emoro invoice used a non-ochre colour ${color.join(",")}`);
+      } else {
+        assert.equal(isYellowish(color), false, `Emporo invoice used a yellow colour ${color.join(",")}`);
+        assert.equal(isBlueish(color), true, `Emporo invoice used a non-blue colour ${color.join(",")}`);
+      }
+    }
+    const textColors = await footerCaptionColors(bytes);
+    assert.ok(textColors.every((color) => isBlack(color)));
   }
 });

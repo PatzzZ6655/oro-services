@@ -1,7 +1,7 @@
 import QRCode from "qrcode";
 import { rgb, type PDFPage } from "pdf-lib";
 
-const ink = rgb(0.06, 0.09, 0.16);
+const black = rgb(0, 0, 0);
 const white = rgb(1, 1, 1);
 
 /** Draws a quiet-zoned QR as vector squares so the code stays sharp in print. */
@@ -25,7 +25,7 @@ export function drawQrCode(page: PDFPage, url: string, x: number, y: number, siz
         y: y + (modules - 1 - row) * cell,
         width: cell,
         height: cell,
-        color: ink,
+        color: black,
       });
     }
   }
