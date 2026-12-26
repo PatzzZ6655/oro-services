@@ -124,6 +124,11 @@ const nextConfig: NextConfig = {
       { key: "Cache-Control", value: "private, no-store" },
       { key: "Referrer-Policy", value: "no-referrer" },
     ];
+    const bookingCardPrivacy = [
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+      { key: "Cache-Control", value: "no-store, private" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+    ];
     return [
       {
         source: "/(.*)",
@@ -142,6 +147,9 @@ const nextConfig: NextConfig = {
       { source: "/q", headers: priceListPrivacy },
       { source: "/q/:path*", headers: priceListPrivacy },
       { source: "/api/q/:path*", headers: priceListPrivacy },
+      { source: "/b", headers: bookingCardPrivacy },
+      { source: "/b/:path*", headers: bookingCardPrivacy },
+      { source: "/api/b/:path*", headers: bookingCardPrivacy },
       {
         source: "/jobs/photos",
         headers: [{ key: "Permissions-Policy", value: jobsPhotosPolicy }],
