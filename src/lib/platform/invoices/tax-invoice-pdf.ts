@@ -264,7 +264,8 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
   }
   ctx.y -= Math.max(logoHeight, 28) + 10;
   const meta = `ABN: ${company.abn}  |  Phone: ${company.phone}  |  Email: ${company.email}`;
-  drawText(ctx, meta, margin, 8, regular, slate);
+  const metaWidth = regular.widthOfTextAtSize(latin(meta), 8);
+  drawText(ctx, meta, (pageWidth - metaWidth) / 2, 8, regular, slate);
   ctx.y -= 10;
   ctx.page.drawLine({ start: { x: margin, y: ctx.y }, end: { x: pageWidth - margin, y: ctx.y }, thickness: 1.1, color: navy });
   ctx.y -= 16;
@@ -378,13 +379,13 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
   if (input.notes?.trim()) drawWrapped(ctx, input.notes.trim(), 8, regular, ink, contentWidth);
   drawWrapped(ctx, "All work is subject to our standard terms (see QR code below).", 8, regular, ink, contentWidth);
 
-  if (ctx.y - 120 < footerReserve) {
+  if (ctx.y - 132 < footerReserve) {
     ctx.page = ctx.doc.addPage([pageWidth, pageHeight]);
     ctx.y = pageHeight - margin;
   }
   sectionHeading(ctx, "PAYMENT TERMS");
   const boxTop = ctx.y + 10;
-  ctx.page.drawRectangle({ x: margin, y: boxTop - 70, width: contentWidth, height: 70, color: ctx.tint });
+  ctx.page.drawRectangle({ x: margin, y: boxTop - 82, width: contentWidth, height: 82, color: ctx.tint });
   ctx.y = boxTop - 16;
   for (const row of wrap(
     `Please arrange payment by the due date. Include the invoice number (${printed}) as your payment reference.`,
@@ -397,7 +398,9 @@ export async function renderTaxInvoicePdf(input: TaxInvoicePdfInput): Promise<Ui
   }
   drawText(ctx, `Account Name: ${company.legal}`, margin + 8, 8, regular, ink);
   ctx.y -= 12;
-  drawText(ctx, `BSB: 033-070      Account Number: ${company.account}`, margin + 8, 8, regular, ink);
+  drawText(ctx, "BSB: 033-070", margin + 8, 8, regular, ink);
+  ctx.y -= 12;
+  drawText(ctx, `Account Number: ${company.account}`, margin + 8, 8, regular, ink);
   ctx.y -= 18;
 
   for (const page of doc.getPages()) {
