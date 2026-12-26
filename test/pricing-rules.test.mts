@@ -165,20 +165,23 @@ test("handyman consumables at or under $10 are included at $0, and materials ove
   assert.equal(over.gstCents, 800 + 130);
 });
 
-test("specialist leak detection returns the $550–$750 ex GST indicative range", () => {
+test("specialist leak detection returns the $550–$750 inc GST indicative range", () => {
   const quote = quoteIndicativeRange(requireService("emp-partner-specialist-leak-detection"));
-  assert.equal(quote.minExGstCents, 55000);
-  assert.equal(quote.maxExGstCents, 75000);
-  assert.equal(quote.minGstCents, 5500);
-  assert.equal(quote.maxGstCents, 7500);
-  assert.equal(quote.minIncGstCents, 60500);
-  assert.equal(quote.maxIncGstCents, 82500);
+  assert.equal(quote.minExGstCents, 50000);
+  assert.equal(quote.maxExGstCents, 68182);
+  assert.equal(quote.minGstCents, 5000);
+  assert.equal(quote.maxGstCents, 6818);
+  assert.equal(quote.minIncGstCents, 55000);
+  assert.equal(quote.maxIncGstCents, 75000);
+  assert.equal(quote.minExGstCents + quote.minGstCents, quote.minIncGstCents);
+  assert.equal(quote.maxExGstCents + quote.maxGstCents, quote.maxIncGstCents);
 
   const result = priceVisit({
     tasks: [{ serviceId: "emp-partner-specialist-leak-detection" }],
   });
   assert.equal(result.indicativeRanges.length, 1);
   assert.equal(result.lines[0]?.kind, "indicative_range");
-  assert.match(result.lines[0]!.label, /\$550\.00–\$750\.00 ex GST/);
+  assert.match(result.lines[0]!.label, /\$550\.00–\$750\.00 inc GST/);
+  assert.equal(result.lines[0]!.label.includes("ex GST"), false);
   assert.equal(result.subtotalExGstCents, 0);
 });

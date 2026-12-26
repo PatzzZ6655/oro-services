@@ -1,10 +1,15 @@
+import { exGstFromIncCents } from "@/lib/platform/service-catalogue/money";
 import { DEFAULT_ORG_ID, type ServiceCatalogueItem } from "@/lib/platform/service-catalogue/types";
+
+/** Published partner range, matching the 22 Dec invoice: $550–$750 inc GST. */
+export const LEAK_DETECTION_MIN_INC_GST_CENTS = 55000;
+export const LEAK_DETECTION_MAX_INC_GST_CENTS = 75000;
 
 /**
  * Curated default catalogue. Amounts are integer cents ex GST.
  * Plumbing figures follow the confirmed same-visit invoice pattern
  * ($300 / 1-hr, $180 / 30-min, $30 per extra 15 minutes).
- * Handyman is $80/hr. Specialist leak detection is $550–$750 + GST.
+ * Handyman is $80/hr. Specialist leak detection is $550–$750 inc GST.
  */
 export const defaultServiceCatalogue: readonly ServiceCatalogueItem[] = [
   {
@@ -78,14 +83,14 @@ export const defaultServiceCatalogue: readonly ServiceCatalogueItem[] = [
     business: "emporo",
     tradeCategory: "specialist_partner",
     priceListWording:
-      "Specialist Electronic Leak Detection (partner contractor) — indicative range $550.00–$750.00 ex GST, depending on the detection equipment required.",
+      "Specialist Electronic Leak Detection (partner contractor) — indicative range $550.00–$750.00 inc GST, depending on the detection equipment required.",
     quotationWording:
-      "Engage a specialist electronic/acoustic leak detection contractor to pinpoint a concealed supply leak. Indicative fee $550.00–$750.00 ex GST. Remedial repair is quoted separately after the leak is located.",
-    taxInvoiceWording: "Specialist Electronic Leak Detection (indicative range)",
+      "Engage a specialist electronic/acoustic leak detection contractor to pinpoint a concealed supply leak. Indicative fee $550.00–$750.00 inc GST. Remedial repair is quoted separately after the leak is located.",
+    taxInvoiceWording: "Specialist Electronic Leak Detection (indicative range $550.00–$750.00 inc GST)",
     standardRateExGstCents: null,
     billingUnit: "indicative_range",
-    indicativeRangeMinExGstCents: 55000,
-    indicativeRangeMaxExGstCents: 75000,
+    indicativeRangeMinExGstCents: exGstFromIncCents(LEAK_DETECTION_MIN_INC_GST_CENTS),
+    indicativeRangeMaxExGstCents: exGstFromIncCents(LEAK_DETECTION_MAX_INC_GST_CENTS),
     includedMinutes: null,
     incrementMinutes: 15,
     additionalRateExGstCents: null,

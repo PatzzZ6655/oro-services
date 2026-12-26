@@ -13,10 +13,15 @@ export {
   applyPercentCents,
   centsToDollarString,
   dollarsToCents,
+  exGstFromIncCents,
   gstOnCents,
   roundUpToIncrement,
   withGst,
 } from "@/lib/platform/service-catalogue/money";
+export {
+  LEAK_DETECTION_MAX_INC_GST_CENTS,
+  LEAK_DETECTION_MIN_INC_GST_CENTS,
+} from "@/lib/platform/service-catalogue/seed";
 export { priceMaterials, priceVisit, quoteIndicativeRange, reconciledLabourExGstCents } from "@/lib/platform/service-catalogue/pricing";
 export { defaultServiceCatalogue } from "@/lib/platform/service-catalogue/seed";
 export type {

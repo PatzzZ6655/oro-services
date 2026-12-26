@@ -221,7 +221,7 @@ export function priceVisit(input: PriceVisitInput): PriceVisitResult {
         kind: "indicative_range",
         serviceId: item.serviceId,
         tradeCategory: item.tradeCategory,
-        label: `${item.taxInvoiceWording} ($${centsToDollarString(quote.minExGstCents)}–$${centsToDollarString(quote.maxExGstCents)} ex GST)`,
+        label: `${item.taxInvoiceWording} ($${centsToDollarString(quote.minIncGstCents)}–$${centsToDollarString(quote.maxIncGstCents)} inc GST)`,
         amountExGstCents: 0,
         gstApplicable: item.gstApplicable,
       }),

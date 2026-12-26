@@ -3,6 +3,8 @@
 -- Does not alter platform.price_index, platform.price_history_entries, or platform.price_reference_stats.
 -- org_id is the future SaaS account key. Do not name it tenant_id, because tenant already means renter.
 -- business stays the legal/billing entity, decoupled from trade_category.
+-- Catalogue money columns stay ex GST. Specialist leak detection is published as
+-- $550-$750 inc GST, stored as the lossless ex-GST pair 500.00 and 681.82.
 
 CREATE TABLE IF NOT EXISTS platform.service_catalogue (
   service_id text PRIMARY KEY,
@@ -115,11 +117,11 @@ INSERT INTO platform.service_catalogue (
 )
 SELECT
   'emp-partner-specialist-leak-detection', 'oro', 'emporo', 'specialist_partner',
-  'Specialist Electronic Leak Detection (partner contractor) — indicative range $550.00–$750.00 ex GST, depending on the detection equipment required.',
-  'Engage a specialist electronic/acoustic leak detection contractor to pinpoint a concealed supply leak. Indicative fee $550.00–$750.00 ex GST. Remedial repair is quoted separately after the leak is located.',
-  'Specialist Electronic Leak Detection (indicative range)',
+  'Specialist Electronic Leak Detection (partner contractor) — indicative range $550.00–$750.00 inc GST, depending on the detection equipment required.',
+  'Engage a specialist electronic/acoustic leak detection contractor to pinpoint a concealed supply leak. Indicative fee $550.00–$750.00 inc GST. Remedial repair is quoted separately after the leak is located.',
+  'Specialist Electronic Leak Detection (indicative range $550.00–$750.00 inc GST)',
   NULL, 'indicative_range',
-  550.00, 750.00,
+  500.00, 681.82,
   NULL, 15, NULL,
   false, true, true, 40
 WHERE NOT EXISTS (

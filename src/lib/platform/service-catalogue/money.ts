@@ -51,6 +51,24 @@ export function withGst(exGstCents: number, gstApplicable = true): {
   };
 }
 
+/**
+ * Recover the unique ex-GST cents whose 10% GST reconstructs the published
+ * inc-GST amount. $550.00 inc GST is $500.00 ex GST. $750.00 inc GST is
+ * $681.82 ex GST, because $681.82 + $68.18 GST = $750.00.
+ */
+export function exGstFromIncCents(incGstCents: number, gstApplicable = true): number {
+  assertCents(incGstCents, "inc-GST amount");
+  if (!gstApplicable) return incGstCents;
+  const sign = incGstCents < 0 ? -1 : 1;
+  const target = Math.abs(incGstCents);
+  const candidate = Math.round((target * 10) / 11);
+  for (const delta of [0, -1, 1, -2, 2]) {
+    const ex = candidate + delta;
+    if (ex >= 0 && ex + gstOnCents(ex, true) === target) return sign * ex;
+  }
+  throw new Error(`No lossless ex-GST amount reconstructs ${incGstCents} inc-GST cents.`);
+}
+
 /** Apply a whole-number percent and round half away from zero. */
 export function applyPercentCents(cents: number, percent: number): number {
   assertCents(cents);
