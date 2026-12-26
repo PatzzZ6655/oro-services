@@ -1,0 +1,49 @@
+import { formatFindingBlock } from "@/lib/platform/reports/plumbing/format";
+import { plumbingReportModule, STANDARD_INSPECTION_LIMITATIONS, SPECIALIST_REFERRAL_WORDING } from "@/lib/platform/reports/plumbing/modules";
+import {
+  SPECIALIST_LEAK_RANGE_LABEL,
+  type PlumbingReportDraft,
+  type PlumbingReportSectionView,
+} from "@/lib/platform/reports/plumbing/types";
+
+export function composeSelectedSections(draft: PlumbingReportDraft): PlumbingReportSectionView[] {
+  return draft.selectedModules.map((moduleId) => {
+    const module = plumbingReportModule(moduleId);
+    const values = draft.sections[moduleId] ?? {};
+    return {
+      moduleId,
+      title: module.title,
+      fields: module.fields.map((field) => {
+        const raw = values[field.key] ?? field.defaultValue;
+        const locked = moduleId === "specialist_partner_referral" && field.key === "indicativeRange"
+          ? SPECIALIST_LEAK_RANGE_LABEL
+          : raw;
+        return {
+          key: field.key,
+          label: field.label,
+          value: locked,
+          formatted: formatFindingBlock(locked),
+        };
+      }),
+    };
+  });
+}
+
+export function specialistReferralView(draft: PlumbingReportDraft): {
+  included: boolean;
+  rangeLabel: string;
+  wording: string;
+} {
+  const included = draft.selectedModules.includes("specialist_partner_referral");
+  const notes = draft.sections.specialist_partner_referral?.referralNotes?.trim() || SPECIALIST_REFERRAL_WORDING;
+  return {
+    included,
+    rangeLabel: SPECIALIST_LEAK_RANGE_LABEL,
+    wording: included ? notes : "",
+  };
+}
+
+export function reportLimitations(draft: PlumbingReportDraft): string {
+  const fromModule = draft.sections.recommendations_compliance?.limitations?.trim();
+  return fromModule || STANDARD_INSPECTION_LIMITATIONS;
+}
