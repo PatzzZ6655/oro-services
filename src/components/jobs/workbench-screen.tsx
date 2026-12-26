@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { JobsClientError, getJobs } from "@/components/jobs/api";
+import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { Alert, JobsButton, Spinner } from "@/components/jobs/ui";
 import { simulateReviewAction } from "@/lib/platform/workbench/review";
@@ -11,8 +11,15 @@ import type {
   WorkbenchBusinessFilter,
   WorkbenchReviewItem,
   WorkbenchSnapshot,
+  WorkbenchSourceChip,
   WorkbenchTab,
 } from "@/lib/platform/workbench/types";
+
+type WorkbenchSyncResponse = {
+  ok: true;
+  snapshot: WorkbenchSnapshot;
+  dataStale: boolean;
+};
 
 const tabs: { id: WorkbenchTab; label: string }[] = [
   { id: "tracker", label: "Tracker" },
@@ -30,6 +37,12 @@ function companyClass(tone: "ochre" | "blue"): string {
   return tone === "ochre"
     ? "border-[#c4a35a] bg-[#f8f1de] text-[#8a6a22]"
     : "border-brand-blue bg-blue-50 text-brand-blue";
+}
+
+function chipClass(chip: WorkbenchSourceChip): string {
+  if (chip.status === "live") return "border-emerald-700 bg-emerald-50 text-emerald-950";
+  if (chip.status === "sample") return "border-neutral-400 bg-neutral-50 text-neutral-800";
+  return "border-amber-700 bg-amber-50 text-amber-950";
 }
 
 function TrackerCard({ job }: { job: TrackerJobCard }) {
@@ -131,6 +144,7 @@ export function WorkbenchScreen() {
   const [reviews, setReviews] = useState<WorkbenchReviewItem[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -166,6 +180,20 @@ export function WorkbenchScreen() {
     }));
   }
 
+  async function refreshSync() {
+    setSyncing(true);
+    try {
+      const data = await postJobs<WorkbenchSyncResponse>("/jobs/api/workbench/sync", { business });
+      setSnapshot(data.snapshot);
+      setReviews(data.snapshot.review.items);
+      setError("");
+    } catch (caught: unknown) {
+      setError(caught instanceof JobsClientError ? caught.message : "The read-only sync could not finish.");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   return (
     <div className="min-h-dvh bg-white text-black">
       <header className="border-b border-black px-4 py-3 min-[1100px]:px-6">
@@ -175,7 +203,7 @@ export function WorkbenchScreen() {
             <span className="hidden min-[1100px]:flex"><DeskNav current="workbench" /></span>
           </div>
           <h1 className="text-xl font-semibold min-[1100px]:text-2xl">Workbench</h1>
-          <p className="text-sm text-neutral-600">Tracker, review, and activity for Emoro and Emporo. Preview only — nothing is sent.</p>
+          <p className="text-sm text-neutral-600">Tracker, review, and activity for Emoro and Emporo. Read-only sync — nothing is sent.</p>
         </div>
       </header>
 
@@ -186,6 +214,26 @@ export function WorkbenchScreen() {
           </p>
         ) : null}
         {error ? <Alert>{error}</Alert> : null}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <JobsButton type="button" className="w-auto px-4 text-base" onClick={() => void refreshSync()} disabled={syncing}>
+            {syncing ? "Refreshing…" : "Refresh Sync (Read-Only)"}
+          </JobsButton>
+          {snapshot?.sourceMode ? (
+            <span className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
+              Source: {snapshot.sourceMode}
+            </span>
+          ) : null}
+          {(snapshot?.sources ?? [
+            { source: "platform", status: "sample", label: "Platform", dataStale: false, lastError: "" },
+            { source: "gmail", status: "sample", label: "Gmail", dataStale: false, lastError: "" },
+            { source: "calendar", status: "sample", label: "Calendar", dataStale: false, lastError: "" },
+          ]).map((chip) => (
+            <span key={chip.source} className={`rounded-full border px-3 py-1 text-xs font-semibold ${chipClass(chip)}`}>
+              {chip.label}: {chip.status}
+            </span>
+          ))}
+        </div>
 
         <div className="flex flex-wrap gap-2" role="group" aria-label="Company filter">
           {companies.map((company) => (

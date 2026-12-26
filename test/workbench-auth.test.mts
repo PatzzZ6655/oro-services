@@ -38,6 +38,7 @@ test("workbench routes fail closed and stay dry-run", () => {
   assert.match(ui, /Activity/);
   assert.match(ui, /Dry-run preview/);
   assert.match(ui, /Booking Unverified|bookingBadgeLabel/);
+  assert.match(ui, /Refresh Sync \(Read-Only\)/);
 });
 
 test("a cross-origin workbench request is rejected", async () => {
