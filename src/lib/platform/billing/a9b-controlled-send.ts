@@ -1,10 +1,14 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Query } from "@/lib/jobs/queries";
 import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { readEmailOutbox } from "@/lib/platform/outbox/store";
-import { cancelQueuedEmail } from "@/lib/platform/outbox/state";
 import { DEFAULT_ORG_ID, UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
+import type { A9RevisionBoundExport } from "@/lib/platform/invoices/a9-revision-bound-export";
 import { redactPriceListSecrets, redactPriceListUnknown } from "@/lib/platform/service-catalogue/price-list-token";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/tokens";
 
@@ -21,6 +25,13 @@ export const A9B_ALLOWED_PAT_TEST_ADDRESSES = [
 
 const A9B_CAP_LOCK = 9040901;
 
+export type A9BAttachment = {
+  filename: string;
+  contentType: "application/pdf";
+  content: Buffer;
+  sha256: string;
+};
+
 export type A9BMailMessage = {
   from?: string;
   to: string | readonly string[];
@@ -29,6 +40,7 @@ export type A9BMailMessage = {
   replyTo?: string | readonly string[] | null;
   subject: string;
   text: string;
+  attachments: readonly [A9BAttachment, A9BAttachment];
   headers?: Record<string, string>;
 };
 
@@ -42,6 +54,24 @@ export type A9BMailTransport = {
 
 export type A9BSentMailProof = {
   findByMessageId(messageId: string): Promise<{ messageId: string } | null>;
+};
+
+export type A9BTrustedSyntheticInvoice = {
+  invoiceId: string;
+  invoiceNumber: string;
+  business: InvoiceBusiness;
+  amountExGstCents: number;
+  amountIncGstCents: number;
+  jobMarker: string;
+  isSyntheticTest: true;
+};
+
+export type A9BScope = {
+  orgId?: string;
+  business: InvoiceBusiness;
+  invoiceId: string;
+  channel?: string;
+  testRunId: string;
 };
 
 export type A9BSendResult = {
@@ -85,9 +115,17 @@ export function configuredA9BRecipient(env: Record<string, string | undefined> =
   return allowedPatAddress(configured) ? configured : null;
 }
 
+export function a9bBoundSubject(invoiceNumber: string): string {
+  return `${A9B_SUBJECT_PREFIX} Tax Invoice ${invoiceNumber.trim()}`;
+}
+
+export function a9bBoundBody(invoiceNumber: string): string {
+  return `Synthetic A9 test invoice ${invoiceNumber.trim()}.`;
+}
+
 /**
  * Final transport-layer hard lock. Exactly one `to` recipient, no cc/bcc/replyTo,
- * and the recipient must be the configured Pat test address.
+ * ordered dual PDF attachments, and the recipient must be the configured Pat test address.
  */
 export function assertA9BTransportHardLock(
   message: A9BMailMessage,
@@ -104,43 +142,37 @@ export function assertA9BTransportHardLock(
   if (!allowedPatAddress(recipient) || recipient !== allowed) {
     return { ok: false, reason: "recipient_not_allowlisted" };
   }
+  if (!Array.isArray(message.attachments) || message.attachments.length !== 2) {
+    return { ok: false, reason: "dual_pdf_required" };
+  }
+  const tax = message.attachments[0];
+  const companion = message.attachments[1];
+  if (!tax?.filename.endsWith("_Tax-Invoice.pdf") || !companion?.filename.endsWith("_Work-Summary.pdf")) {
+    return { ok: false, reason: "dual_pdf_required" };
+  }
   return { ok: true, to: recipient };
 }
-
-const REAL_CUSTOMER_MARKERS = [
-  /@example\.com$/i,
-  /northside/i,
-  /property manager/i,
-  /\bpm@/i,
-  /tenant/i,
-];
 
 const BANK_LEAK = /\b(?:bsb|account number|063[- ]?\d{3})\b/i;
 
 export function assertA9BSyntheticOnly(input: {
   subject: string;
   text?: string;
-  isSyntheticTest?: boolean;
-  invoiceNumber?: string;
-  jobMarker?: string;
+  invoice: A9BTrustedSyntheticInvoice;
   metadata?: Record<string, unknown>;
 }): { ok: true } | { ok: false; reason: string } {
-  if (input.isSyntheticTest !== true) return { ok: false, reason: "synthetic_marker_required" };
+  if (input.invoice.isSyntheticTest !== true) return { ok: false, reason: "synthetic_marker_required" };
   if (!input.subject.startsWith(A9B_SUBJECT_PREFIX)) return { ok: false, reason: "synthetic_subject_required" };
-  const invoiceNumber = (input.invoiceNumber ?? "").trim();
-  const jobMarker = (input.jobMarker ?? "").trim();
-  if (invoiceNumber && !/^TEST[_-]/i.test(invoiceNumber) && !/A9-TEST/i.test(invoiceNumber)) {
+  if (!/^TEST[_-]/i.test(input.invoice.invoiceNumber) && !/A9-TEST/i.test(input.invoice.invoiceNumber)) {
     return { ok: false, reason: "synthetic_invoice_required" };
   }
-  if (jobMarker && !/synthetic|a9-test|test/i.test(jobMarker)) {
+  if (!/synthetic|a9-test/i.test(input.invoice.jobMarker)) {
     return { ok: false, reason: "synthetic_job_required" };
   }
   const haystack = `${input.subject}\n${input.text ?? ""}\n${JSON.stringify(input.metadata ?? {})}`;
   if (BANK_LEAK.test(haystack)) return { ok: false, reason: "bank_detail_leak" };
-  for (const marker of REAL_CUSTOMER_MARKERS) {
-    if (marker.test(haystack) && !/example\.invalid/i.test(haystack)) {
-      return { ok: false, reason: "real_customer_data_rejected" };
-    }
+  if (/northside|property manager|tenant|@example\.com/i.test(haystack)) {
+    return { ok: false, reason: "real_customer_data_rejected" };
   }
   return { ok: true };
 }
@@ -164,6 +196,20 @@ function emptyResult(reason: string, status: string): A9BSendResult {
   };
 }
 
+function payloadString(payload: Record<string, unknown>, key: string): string {
+  return typeof payload[key] === "string" ? payload[key] : "";
+}
+
+export function assertA9BRowScope(row: EmailOutboxRow, scope: A9BScope): string | null {
+  if (row.orgId !== (scope.orgId ?? DEFAULT_ORG_ID)) return "scope_mismatch";
+  if (row.business !== scope.business) return "scope_mismatch";
+  if (row.invoiceId !== scope.invoiceId) return "scope_mismatch";
+  if (row.channel !== (scope.channel ?? A9B_CHANNEL)) return "scope_mismatch";
+  if (row.payload.a9bControlledTest !== true) return "not_a9b_row";
+  if (payloadString(row.payload, "testRunId") !== scope.testRunId) return "scope_mismatch";
+  return null;
+}
+
 const SELECT_A9B_SQL = `
 SELECT id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
        scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
@@ -183,11 +229,16 @@ SET status = 'sending',
     payload = payload || $5::jsonb,
     updated_at = $2
 WHERE id = $1::uuid
+  AND org_id = $6
+  AND business = $7
+  AND invoice_id = $8
+  AND channel = $9
   AND status = 'queued'
   AND claimed_at IS NULL
   AND claim_token IS NULL
   AND canceled_at IS NULL
-  AND payload->>'a9bControlledSend' = 'true'
+  AND payload->>'a9bControlledTest' = 'true'
+  AND payload->>'testRunId' = $10
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
@@ -197,13 +248,14 @@ RETURNING
 const COUNT_A9B_ATTEMPTS_SQL = `
 SELECT COALESCE(SUM(attempt_count), 0)::int AS attempts
   FROM platform.email_outbox
- WHERE payload->>'a9bControlledSend' = 'true'
+ WHERE payload->>'a9bControlledTest' = 'true'
 `.trim();
 
 const MARK_UNKNOWN_SQL = `
 UPDATE platform.email_outbox
 SET status = 'unknown', last_error = $3, smtp_message_id = $4, updated_at = $5
 WHERE id = $1::uuid AND status = 'sending' AND claim_token = $2
+  AND payload->>'a9bControlledTest' = 'true'
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
@@ -219,6 +271,7 @@ SET status = 'sent',
     payload = payload || $5::jsonb,
     updated_at = $3
 WHERE id = $1::uuid AND status IN ('sending', 'unknown') AND ($2::text IS NULL OR claim_token = $2)
+  AND payload->>'a9bControlledTest' = 'true'
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
@@ -229,6 +282,7 @@ const MARK_FAILED_SQL = `
 UPDATE platform.email_outbox
 SET status = 'failed', last_error = $3, updated_at = $4
 WHERE id = $1::uuid AND status = 'sending' AND claim_token = $2
+  AND payload->>'a9bControlledTest' = 'true'
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
@@ -239,60 +293,164 @@ const CANCEL_A9B_SQL = `
 UPDATE platform.email_outbox
 SET status = 'canceled', canceled_at = $2, updated_at = $2
 WHERE id = $1::uuid
+  AND org_id = $3
+  AND business = $4
+  AND invoice_id = $5
+  AND channel = $6
   AND status = 'queued'
   AND claimed_at IS NULL
   AND claim_token IS NULL
-  AND payload->>'a9bControlledSend' = 'true'
+  AND payload->>'a9bControlledTest' = 'true'
+  AND payload->>'testRunId' = $7
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
   reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
 `.trim();
 
+async function writePrivateAttachments(input: {
+  invoiceNumber: string;
+  taxInvoicePdf: Uint8Array;
+  companionPdf: Uint8Array;
+}): Promise<{
+  taxPath: string;
+  companionPath: string;
+  taxSha256: string;
+  companionSha256: string;
+  taxFilename: string;
+  companionFilename: string;
+}> {
+  const dir = join(tmpdir(), "oro-a9b", crypto.randomUUID());
+  await mkdir(dir, { recursive: true });
+  const taxFilename = `${input.invoiceNumber}_Tax-Invoice.pdf`;
+  const companionFilename = `${input.invoiceNumber}_Work-Summary.pdf`;
+  const taxPath = join(dir, taxFilename);
+  const companionPath = join(dir, companionFilename);
+  const tax = Buffer.from(input.taxInvoicePdf);
+  const companion = Buffer.from(input.companionPdf);
+  await writeFile(taxPath, tax);
+  await writeFile(companionPath, companion);
+  return {
+    taxPath,
+    companionPath,
+    taxSha256: sha256PdfBytes(tax),
+    companionSha256: sha256PdfBytes(companion),
+    taxFilename,
+    companionFilename,
+  };
+}
+
+async function readVerifiedAttachments(payload: Record<string, unknown>): Promise<[A9BAttachment, A9BAttachment]> {
+  const taxPath = payloadString(payload, "taxInvoicePath");
+  const companionPath = payloadString(payload, "companionPath");
+  const taxSha = payloadString(payload, "taxInvoiceSha256");
+  const companionSha = payloadString(payload, "companionSha256");
+  const taxFilename = payloadString(payload, "taxInvoiceFilename");
+  const companionFilename = payloadString(payload, "companionFilename");
+  if (!taxPath.startsWith(join(tmpdir(), "oro-a9b")) || !companionPath.startsWith(join(tmpdir(), "oro-a9b"))) {
+    throw new Error("attachment_path_rejected");
+  }
+  const tax = await readFile(taxPath);
+  const companion = await readFile(companionPath);
+  if (sha256PdfBytes(tax) !== taxSha || sha256PdfBytes(companion) !== companionSha) {
+    throw new Error("attachment_hash_mismatch");
+  }
+  return [
+    { filename: taxFilename, contentType: "application/pdf", content: tax, sha256: taxSha },
+    { filename: companionFilename, contentType: "application/pdf", content: companion, sha256: companionSha },
+  ];
+}
+
 export async function enqueueA9BControlledSend(input: {
   query: Query;
   env?: Record<string, string | undefined>;
-  business: InvoiceBusiness;
-  invoiceId: string;
-  invoiceNumber: string;
+  artifact: A9RevisionBoundExport;
+  invoice: A9BTrustedSyntheticInvoice;
   recipient: string;
-  subject: string;
-  text: string;
-  isSyntheticTest: boolean;
-  jobMarker?: string;
+  testRunId: string;
   now?: Date;
+  subject?: string;
+  text?: string;
+  from?: string;
+  isSyntheticTest?: boolean;
 }): Promise<A9BSendResult> {
   const env = input.env ?? process.env;
   if (!invoiceA9BControlledSendEnabled(env)) return emptyResult("controlled_send_off", "disabled");
-  const lock = assertA9BTransportHardLock({ to: input.recipient, subject: input.subject, text: input.text }, env);
+  if (input.subject !== undefined || input.text !== undefined || input.from !== undefined || input.isSyntheticTest !== undefined) {
+    return emptyResult("caller_mutated_payload", "blocked");
+  }
+  if (!input.artifact || !input.invoice || input.invoice.isSyntheticTest !== true) {
+    return emptyResult("trusted_artifact_required", "blocked");
+  }
+  if (
+    input.artifact.business !== input.invoice.business
+    || input.artifact.invoiceNumber !== input.invoice.invoiceNumber
+    || input.artifact.amountExGstCents !== input.invoice.amountExGstCents
+    || input.artifact.amountIncGstCents !== input.invoice.amountIncGstCents
+  ) {
+    return emptyResult("artifact_invoice_mismatch", "blocked");
+  }
+  if (sha256PdfBytes(input.artifact.taxInvoicePdf) !== input.artifact.pdfSha256
+    || sha256PdfBytes(input.artifact.companionPdf) !== input.artifact.companionSha256) {
+    return emptyResult("attachment_hash_mismatch", "blocked");
+  }
+  const subject = a9bBoundSubject(input.invoice.invoiceNumber);
+  const text = a9bBoundBody(input.invoice.invoiceNumber);
+  const lock = assertA9BTransportHardLock({
+    to: input.recipient,
+    subject,
+    text,
+    attachments: [
+      { filename: `${input.invoice.invoiceNumber}_Tax-Invoice.pdf`, contentType: "application/pdf", content: Buffer.from(input.artifact.taxInvoicePdf), sha256: input.artifact.pdfSha256 },
+      { filename: `${input.invoice.invoiceNumber}_Work-Summary.pdf`, contentType: "application/pdf", content: Buffer.from(input.artifact.companionPdf), sha256: input.artifact.companionSha256 },
+    ],
+  }, env);
   if (!lock.ok) return emptyResult(lock.reason, "blocked");
-  const synthetic = assertA9BSyntheticOnly({
-    subject: input.subject,
-    text: input.text,
-    isSyntheticTest: input.isSyntheticTest,
-    invoiceNumber: input.invoiceNumber,
-    jobMarker: input.jobMarker,
-  });
+  const synthetic = assertA9BSyntheticOnly({ subject, text, invoice: input.invoice });
   if (!synthetic.ok) return emptyResult(synthetic.reason, "blocked");
+  const stored = await writePrivateAttachments({
+    invoiceNumber: input.invoice.invoiceNumber,
+    taxInvoicePdf: input.artifact.taxInvoicePdf,
+    companionPdf: input.artifact.companionPdf,
+  });
+  if (stored.taxSha256 !== input.artifact.pdfSha256 || stored.companionSha256 !== input.artifact.companionSha256) {
+    return emptyResult("attachment_hash_mismatch", "blocked");
+  }
   const now = input.now ?? new Date();
   const queued = await enqueueEmailOutbox(input.query, {
-    business: input.business,
+    business: input.invoice.business,
     channel: A9B_CHANNEL,
-    invoiceId: input.invoiceId,
-    idempotencyKey: [DEFAULT_ORG_ID, input.business, "a9b", input.invoiceId, input.invoiceNumber].join(":"),
+    invoiceId: input.invoice.invoiceId,
+    idempotencyKey: [DEFAULT_ORG_ID, input.invoice.business, "a9b", input.invoice.invoiceId, input.invoice.invoiceNumber, input.testRunId].join(":"),
     payload: redactPriceListUnknown({
+      a9bControlledTest: true,
       a9bControlledSend: true,
+      isolatedMock: true,
       isSyntheticTest: true,
       mockOnly: false,
-      isolatedMock: false,
+      testRunId: input.testRunId,
       recipient: lock.to,
-      subject: input.subject,
-      text: input.text,
-      invoiceNumber: input.invoiceNumber,
-      jobMarker: input.jobMarker ?? "synthetic-a9-test",
+      subject,
+      text,
+      invoiceNumber: input.invoice.invoiceNumber,
+      jobMarker: input.invoice.jobMarker,
+      business: input.invoice.business,
+      amountExGstCents: input.invoice.amountExGstCents,
+      amountIncGstCents: input.invoice.amountIncGstCents,
+      revisionId: input.artifact.liveRevisionId,
+      taxInvoiceSha256: stored.taxSha256,
+      companionSha256: stored.companionSha256,
+      taxInvoicePath: stored.taxPath,
+      companionPath: stored.companionPath,
+      taxInvoiceFilename: stored.taxFilename,
+      companionFilename: stored.companionFilename,
     }) as Record<string, unknown>,
   }, now);
   if (!queued.row) return emptyResult(queued.reason, "blocked");
+  const serialised = JSON.stringify(queued.row.payload);
+  if (serialised.includes("contentBase64") || serialised.includes("%PDF")) {
+    return emptyResult("payload_pdf_leak", "blocked");
+  }
   return {
     ok: true,
     sent: false,
@@ -309,6 +467,7 @@ export async function enqueueA9BControlledSend(input: {
 export async function cancelA9BControlledSend(input: {
   query: Query;
   outboxId: string;
+  scope: A9BScope;
   now?: Date;
 }): Promise<A9BSendResult> {
   const now = input.now ?? new Date();
@@ -316,30 +475,27 @@ export async function cancelA9BControlledSend(input: {
     const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(SELECT_A9B_SQL, [input.outboxId]);
     const current = locked[0] ? asEmailOutboxRow(locked[0]) : null;
     if (!current) return emptyResult("missing", "missing");
-    if (current.payload.a9bControlledSend !== true) return emptyResult("not_a9b_row", current.status);
-    const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(CANCEL_A9B_SQL, [input.outboxId, now.toISOString()]);
+    const scopeError = assertA9BRowScope(current, input.scope);
+    if (scopeError) return emptyResult(scopeError, current.status);
+    const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(CANCEL_A9B_SQL, [
+      input.outboxId,
+      now.toISOString(),
+      input.scope.orgId ?? DEFAULT_ORG_ID,
+      input.scope.business,
+      input.scope.invoiceId,
+      input.scope.channel ?? A9B_CHANNEL,
+      input.scope.testRunId,
+    ]);
     const row = updated[0] ? asEmailOutboxRow(updated[0]) : current;
-    if (updated[0]) {
-      return { ok: true, sent: false, productionSent: false, blocked: false, status: "canceled", reason: "", attempts: runScopedRealSendAttempts, messageId: "", row };
-    }
-    const fallback = cancelQueuedEmail(current, now);
-    return {
-      ok: fallback.ok,
-      sent: false,
-      productionSent: false,
-      blocked: !fallback.ok,
-      status: fallback.ok ? fallback.row.status : fallback.status,
-      reason: fallback.ok ? "" : fallback.reason,
-      attempts: runScopedRealSendAttempts,
-      messageId: current.smtpMessageId,
-      row: fallback.ok ? fallback.row : current,
-    };
+    if (!updated[0]) return emptyResult("cancel_conflict", current.status);
+    return { ok: true, sent: false, productionSent: false, blocked: false, status: "canceled", reason: "", attempts: runScopedRealSendAttempts, messageId: "", row };
   });
 }
 
 export async function dispatchA9BControlledSend(input: {
   query: Query;
   outboxId: string;
+  scope: A9BScope;
   transport: A9BMailTransport;
   env?: Record<string, string | undefined>;
   now?: Date;
@@ -347,6 +503,7 @@ export async function dispatchA9BControlledSend(input: {
 }): Promise<A9BSendResult> {
   const env = input.env ?? process.env;
   if (!invoiceA9BControlledSendEnabled(env)) return emptyResult("controlled_send_off", "disabled");
+  if (input.message) return emptyResult("caller_mutated_payload", "blocked");
   const now = input.now ?? new Date();
   const claimToken = crypto.randomUUID();
 
@@ -357,7 +514,8 @@ export async function dispatchA9BControlledSend(input: {
       const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(SELECT_A9B_SQL, [input.outboxId]);
       const current = locked[0] ? asEmailOutboxRow(locked[0]) : null;
       if (!current) throw Object.assign(new Error("missing"), { code: "A9B" });
-      if (current.payload.a9bControlledSend !== true) throw Object.assign(new Error("not_a9b_row"), { code: "A9B" });
+      const scopeError = assertA9BRowScope(current, input.scope);
+      if (scopeError) throw Object.assign(new Error(scopeError), { code: "A9B" });
       if (current.status === "canceled" || current.canceledAt) {
         throw Object.assign(new Error("canceled"), { code: "A9B_CANCEL" });
       }
@@ -375,34 +533,17 @@ export async function dispatchA9BControlledSend(input: {
       }
       const nextAttempt = current.attemptCount + 1;
       const messageId = a9bDeterministicMessageId(current.id, nextAttempt);
-      const recipient = typeof current.payload.recipient === "string" ? current.payload.recipient : "";
-      const subject = typeof current.payload.subject === "string" ? current.payload.subject : "";
-      const text = typeof current.payload.text === "string" ? current.payload.text : "";
-      const lock = assertA9BTransportHardLock({
-        to: input.message?.to ?? recipient,
-        cc: input.message?.cc,
-        bcc: input.message?.bcc,
-        replyTo: input.message?.replyTo,
-        from: input.message?.from,
-        subject: input.message?.subject ?? subject,
-        text: input.message?.text ?? text,
-      }, env);
-      if (!lock.ok) throw Object.assign(new Error(lock.reason), { code: "A9B" });
-      const synthetic = assertA9BSyntheticOnly({
-        subject: input.message?.subject ?? subject,
-        text: input.message?.text ?? text,
-        isSyntheticTest: current.payload.isSyntheticTest === true,
-        invoiceNumber: typeof current.payload.invoiceNumber === "string" ? current.payload.invoiceNumber : "",
-        jobMarker: typeof current.payload.jobMarker === "string" ? current.payload.jobMarker : "",
-        metadata: current.payload,
-      });
-      if (!synthetic.ok) throw Object.assign(new Error(synthetic.reason), { code: "A9B" });
       const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(CLAIM_A9B_SQL, [
         current.id,
         now.toISOString(),
         claimToken,
         messageId,
         JSON.stringify({ messageId, a9bAttempt: nextAttempt }),
+        input.scope.orgId ?? DEFAULT_ORG_ID,
+        input.scope.business,
+        input.scope.invoiceId,
+        input.scope.channel ?? A9B_CHANNEL,
+        input.scope.testRunId,
       ]);
       const row = updated[0] ? asEmailOutboxRow(updated[0]) : null;
       if (!row) throw Object.assign(new Error("claim_conflict"), { code: "A9B" });
@@ -417,15 +558,21 @@ export async function dispatchA9BControlledSend(input: {
   }
 
   const messageId = claimed.smtpMessageId || a9bDeterministicMessageId(claimed.id, claimed.attemptCount);
-  const recipient = typeof claimed.payload.recipient === "string" ? claimed.payload.recipient : "";
+  let attachments: [A9BAttachment, A9BAttachment];
+  try {
+    attachments = await readVerifiedAttachments(claimed.payload);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "attachment_hash_mismatch";
+    await input.query(MARK_FAILED_SQL, [claimed.id, claimToken, reason, now.toISOString()]);
+    const stored = await readEmailOutbox(input.query, claimed.id);
+    return { ...emptyResult(reason, stored?.status ?? "failed"), row: stored, messageId };
+  }
+
   const outbound: A9BMailMessage = {
-    from: input.message?.from,
-    to: input.message?.to ?? recipient,
-    cc: input.message?.cc,
-    bcc: input.message?.bcc,
-    replyTo: input.message?.replyTo,
-    subject: input.message?.subject ?? String(claimed.payload.subject ?? ""),
-    text: input.message?.text ?? String(claimed.payload.text ?? ""),
+    to: payloadString(claimed.payload, "recipient"),
+    subject: payloadString(claimed.payload, "subject"),
+    text: payloadString(claimed.payload, "text"),
+    attachments,
     headers: { "Message-ID": messageId },
   };
   const finalLock = assertA9BTransportHardLock(outbound, env);
@@ -497,55 +644,57 @@ export async function dispatchA9BControlledSend(input: {
   };
 }
 
-/**
- * Reconcile an unknown row by exact Message-ID proof. Confirmed proof marks
- * sent. Unconfirmed proof stays unknown. This never resends.
- */
 export async function reconcileUnknownOutbox(input: {
   query: Query;
   outboxId: string;
+  scope: A9BScope;
   proof: A9BSentMailProof;
   now?: Date;
 }): Promise<A9BSendResult> {
   const now = input.now ?? new Date();
-  const current = await readEmailOutbox(input.query, input.outboxId);
-  if (!current) return emptyResult("missing", "missing");
-  if (current.status !== "unknown") return emptyResult("not_unknown", current.status);
-  const messageId = current.smtpMessageId.trim();
-  if (!messageId) return emptyResult("message_id_required", "unknown");
-  const found = await input.proof.findByMessageId(messageId);
-  if (!found || found.messageId.trim() !== messageId) {
+  return runQueryTransaction(input.query, async (tx) => {
+    const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(SELECT_A9B_SQL, [input.outboxId]);
+    const current = locked[0] ? asEmailOutboxRow(locked[0]) : null;
+    if (!current) return emptyResult("missing", "missing");
+    const scopeError = assertA9BRowScope(current, input.scope);
+    if (scopeError) return emptyResult(scopeError, current.status);
+    if (current.status !== "unknown") return emptyResult("not_unknown", current.status);
+    const messageId = current.smtpMessageId.trim();
+    if (!messageId) return emptyResult("message_id_required", "unknown");
+    const found = await input.proof.findByMessageId(messageId);
+    if (!found || found.messageId.trim() !== messageId) {
+      return {
+        ok: false,
+        sent: false,
+        productionSent: false,
+        blocked: true,
+        status: "unknown",
+        reason: "manual_reconcile_required",
+        attempts: runScopedRealSendAttempts,
+        messageId,
+        row: current,
+      };
+    }
+    const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(MARK_SENT_SQL, [
+      current.id,
+      current.claimToken,
+      now.toISOString(),
+      messageId,
+      JSON.stringify({ confirmedSent: true, proofReference: messageId }),
+    ]);
+    const stored = updated[0] ? asEmailOutboxRow(updated[0]) : current;
     return {
-      ok: false,
-      sent: false,
-      productionSent: false,
-      blocked: true,
-      status: "unknown",
-      reason: "manual_reconcile_required",
+      ok: stored.status === "sent",
+      sent: stored.status === "sent",
+      productionSent: stored.status === "sent",
+      blocked: stored.status !== "sent",
+      status: stored.status,
+      reason: stored.status === "sent" ? "" : "manual_reconcile_required",
       attempts: runScopedRealSendAttempts,
       messageId,
-      row: current,
+      row: stored,
     };
-  }
-  const updated = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(MARK_SENT_SQL, [
-    current.id,
-    current.claimToken,
-    now.toISOString(),
-    messageId,
-    JSON.stringify({ confirmedSent: true, proofReference: messageId }),
-  ]);
-  const stored = updated[0] ? asEmailOutboxRow(updated[0]) : await readEmailOutbox(input.query, current.id);
-  return {
-    ok: stored?.status === "sent",
-    sent: stored?.status === "sent",
-    productionSent: stored?.status === "sent",
-    blocked: stored?.status !== "sent",
-    status: stored?.status ?? "unknown",
-    reason: stored?.status === "sent" ? "" : "manual_reconcile_required",
-    attempts: runScopedRealSendAttempts,
-    messageId,
-    row: stored,
-  };
+  });
 }
 
 export function wrapA9BHardLockedTransport(

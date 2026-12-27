@@ -9,6 +9,7 @@ import {
   resolveA9TrustedCopy,
   type A9TrustedCopy,
 } from "@/lib/platform/invoices/a9-v4-copy-registry";
+import { extractA9DocsText } from "@/lib/platform/invoices/a9-document-content";
 import type {
   IsolatedLiveRevisionReader,
   IsolatedLiveRevisionSnapshot,
@@ -17,13 +18,18 @@ import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/token
 
 export type A9DriveFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export const A9_NATIVE_DOC_MIME = "application/vnd.google-apps.document";
+
 export type A9LiveDocMetadata = {
   docId: string;
   parentFolderId: string;
   parents: readonly string[];
   shared: boolean;
-  headRevisionId: string;
+  revisionId: string;
+  version: string;
+  modifiedTime: string;
   mimeType: string;
+  documentText: string;
   business: InvoiceBusiness;
   kind: InvoiceKind;
 };
@@ -33,14 +39,22 @@ export type A9ReadOnlyDocsAdapter = {
   readMetadata(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<A9LiveDocMetadata>;
   listRevisions(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<readonly string[]>;
   exportPdf(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<Uint8Array>;
+  exportCompanionPdf(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<Uint8Array>;
 };
 
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
-const METADATA_FIELDS = "id,parents,shared,headRevisionId,mimeType";
+const DOCS_DOCUMENTS = "https://docs.googleapis.com/v1/documents";
+/** Native Google Docs files.get does not populate headRevisionId. */
+const DRIVE_METADATA_FIELDS = "id,parents,shared,mimeType,version,modifiedTime";
+const DOCS_FIELDS = "documentId,revisionId,title,body";
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function driveUrl(docId: string, suffix = ""): string {
   return `${DRIVE_FILES}/${encodeURIComponent(docId)}${suffix}`;
+}
+
+function docsUrl(docId: string): string {
+  return `${DOCS_DOCUMENTS}/${encodeURIComponent(docId)}?fields=${encodeURIComponent(DOCS_FIELDS)}`;
 }
 
 function assertReadOnlyMethod(method: string | undefined): void {
@@ -65,7 +79,8 @@ export function assertA9LiveIsolation(metadata: {
   docId: string;
   parents: readonly string[];
   shared: boolean;
-  headRevisionId: string;
+  revisionId: string;
+  mimeType: string;
 }): void {
   rejectForbiddenId(metadata.docId);
   const trusted = lookupA9TrustedCopyByDocId(metadata.docId);
@@ -81,12 +96,15 @@ export function assertA9LiveIsolation(metadata: {
   if (metadata.shared !== false) {
     throw new Error("Live isolated copies must remain unshared.");
   }
-  if (!metadata.headRevisionId.trim()) {
-    throw new Error("A live revision ID is required.");
+  if (metadata.mimeType !== A9_NATIVE_DOC_MIME) {
+    throw new Error("Live isolated copies must be native Google Docs.");
+  }
+  if (!metadata.revisionId.trim()) {
+    throw new Error("A live Docs revision ID is required.");
   }
 }
 
-async function driveGet(
+async function googleGet(
   fetchImpl: A9DriveFetch,
   accessToken: string,
   url: string,
@@ -105,9 +123,17 @@ function parseParents(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
 
+function asPdf(bytes: Uint8Array): Uint8Array {
+  if (bytes.byteLength < 5 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46) {
+    throw new Error("Live document PDF export did not return PDF bytes.");
+  }
+  return bytes;
+}
+
 /**
- * Real read-only Google Drive/Docs adapter. Metadata, revisions, and PDF
- * export only. There is no write, edit, copy, or share capability.
+ * Real read-only Google Drive/Docs adapter. Native Docs revision comes from
+ * documents.get revisionId. Drive files.get supplies version, modifiedTime,
+ * parents, shared, and mimeType. There is no write, edit, copy, or share.
  */
 export function createA9ReadOnlyDocsAdapter(input: {
   accessToken: string;
@@ -123,60 +149,80 @@ export function createA9ReadOnlyDocsAdapter(input: {
   async function readMetadata(request: { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>): Promise<A9LiveDocMetadata> {
     const trusted = await loadTrusted(request);
     rejectForbiddenId(trusted.docId);
-    const url = `${driveUrl(trusted.docId)}?fields=${encodeURIComponent(METADATA_FIELDS)}&supportsAllDrives=true`;
-    const response = await driveGet(fetchImpl, accessToken, url);
-    if (!response.ok) throw new Error("Live document metadata could not be read.");
-    const json = await response.json() as {
+    const driveResponse = await googleGet(
+      fetchImpl,
+      accessToken,
+      `${driveUrl(trusted.docId)}?fields=${encodeURIComponent(DRIVE_METADATA_FIELDS)}&supportsAllDrives=true`,
+    );
+    if (!driveResponse.ok) throw new Error("Live document metadata could not be read.");
+    const drive = await driveResponse.json() as {
       id?: unknown;
       parents?: unknown;
       shared?: unknown;
-      headRevisionId?: unknown;
       mimeType?: unknown;
+      version?: unknown;
+      modifiedTime?: unknown;
+      headRevisionId?: unknown;
     };
-    const docId = typeof json.id === "string" ? json.id : "";
-    const parents = parseParents(json.parents);
-    const headRevisionId = typeof json.headRevisionId === "string" ? json.headRevisionId.trim() : "";
-    const mimeType = typeof json.mimeType === "string" ? json.mimeType : "";
-    if (docId !== trusted.docId) throw new Error("Live document identity does not match the trusted registry.");
-    if (json.shared !== false) {
+    const docsResponse = await googleGet(fetchImpl, accessToken, docsUrl(trusted.docId));
+    if (!docsResponse.ok) throw new Error("Live Docs revision could not be read.");
+    const docs = await docsResponse.json() as {
+      documentId?: unknown;
+      revisionId?: unknown;
+      body?: unknown;
+    };
+    const docId = typeof drive.id === "string" ? drive.id : "";
+    const parents = parseParents(drive.parents);
+    const mimeType = typeof drive.mimeType === "string" ? drive.mimeType : "";
+    const version = drive.version == null ? "" : String(drive.version).trim();
+    const modifiedTime = typeof drive.modifiedTime === "string" ? drive.modifiedTime.trim() : "";
+    const revisionId = typeof docs.revisionId === "string" ? docs.revisionId.trim() : "";
+    const documentId = typeof docs.documentId === "string" ? docs.documentId : "";
+    if (docId !== trusted.docId || (documentId && documentId !== trusted.docId)) {
+      throw new Error("Live document identity does not match the trusted registry.");
+    }
+    if (drive.shared !== false) {
       throw new Error("Live isolated copies must remain unshared.");
     }
-    assertA9LiveIsolation({ docId, parents, shared: false, headRevisionId });
+    if (!version || !modifiedTime) {
+      throw new Error("Live Drive version and modifiedTime are required.");
+    }
+    assertA9LiveIsolation({ docId, parents, shared: false, revisionId, mimeType });
     return {
       docId,
       parentFolderId: parents[0] ?? "",
       parents,
       shared: false,
-      headRevisionId,
+      revisionId,
+      version,
+      modifiedTime,
       mimeType,
+      documentText: extractA9DocsText(docs),
       business: trusted.business,
       kind: trusted.kind,
     };
+  }
+
+  async function exportBytes(request: { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>): Promise<Uint8Array> {
+    const trusted = await loadTrusted(request);
+    const url = `${driveUrl(trusted.docId, "/export")}?mimeType=${encodeURIComponent("application/pdf")}`;
+    const response = await googleGet(fetchImpl, accessToken, url);
+    if (!response.ok) throw new Error("Live document PDF export failed.");
+    return asPdf(new Uint8Array(await response.arrayBuffer()));
   }
 
   return {
     capability: "read-only",
     readMetadata,
     async listRevisions(request) {
-      const trusted = await loadTrusted(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
-      const url = `${driveUrl(trusted.docId, "/revisions")}?fields=${encodeURIComponent("revisions(id)")}&supportsAllDrives=true`;
-      const response = await driveGet(fetchImpl, accessToken, url);
-      if (!response.ok) throw new Error("Live document revisions could not be read.");
-      const json = await response.json() as { revisions?: Array<{ id?: unknown }> };
-      return (json.revisions ?? [])
-        .map((row) => (typeof row.id === "string" ? row.id.trim() : ""))
-        .filter(Boolean);
+      const metadata = await readMetadata(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
+      return metadata.revisionId ? [metadata.revisionId] : [];
     },
-    async exportPdf(request) {
-      const trusted = await loadTrusted(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
-      const url = `${driveUrl(trusted.docId, "/export")}?mimeType=${encodeURIComponent("application/pdf")}`;
-      const response = await driveGet(fetchImpl, accessToken, url);
-      if (!response.ok) throw new Error("Live document PDF export failed.");
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength < 5 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46) {
-        throw new Error("Live document PDF export did not return PDF bytes.");
-      }
-      return bytes;
+    exportPdf(request) {
+      return exportBytes(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
+    },
+    exportCompanionPdf(request) {
+      return exportBytes(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
     },
   };
 }
@@ -184,11 +230,22 @@ export function createA9ReadOnlyDocsAdapter(input: {
 export function snapshotFromA9Metadata(metadata: A9LiveDocMetadata): IsolatedLiveRevisionSnapshot {
   return {
     docId: metadata.docId,
-    revisionId: metadata.headRevisionId,
+    revisionId: metadata.revisionId,
     parentFolderId: metadata.parentFolderId,
     business: metadata.business,
     kind: metadata.kind,
   };
+}
+
+export function a9MetadataFingerprint(metadata: A9LiveDocMetadata): string {
+  return [
+    metadata.revisionId,
+    metadata.version,
+    metadata.modifiedTime,
+    metadata.parents.join(","),
+    String(metadata.shared),
+    metadata.mimeType,
+  ].join("|");
 }
 
 /** Sync A8 reader backed by snapshots already verified by the live adapter. */
