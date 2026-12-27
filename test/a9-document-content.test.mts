@@ -428,6 +428,145 @@ test("Design A Stage 1 and Stage 2 parse multi-line wrapped schedule description
   }
 });
 
+function fullPageStageInvoice(input: {
+  business: "emoro" | "emporo";
+  kind: "stage1" | "stage2";
+  invoiceNumber: string;
+  amounts: typeof EMORO_STAGE_AMOUNTS;
+  dueNow: string;
+  wrapped: boolean;
+}): string {
+  const legalName = input.business === "emoro" ? "Emoro Building Pty Ltd" : "Emporo Plumbing Pty Ltd";
+  const title = input.kind === "stage1" ? "STAGE 1 TAX INVOICE" : "STAGE 2 TAX INVOICE";
+  const depositStatus = "Paid";
+  const stage1Status = input.kind === "stage1" ? "Due Now" : "Paid";
+  const stage2Status = input.kind === "stage2" ? "Due Now" : "Pending";
+  const schedule = input.wrapped
+    ? wrappedStageSchedule({
+      businessLine: `Account Name: ${legalName}`,
+      invoiceNumber: input.invoiceNumber,
+      depositStatus,
+      stage1Status,
+      stage2Status,
+      amounts: input.amounts,
+      dueNow: input.dueNow,
+      wrapAfterNumbers: input.kind === "stage2",
+    })
+    : stageSchedule({
+      businessLine: `Account Name: ${legalName}`,
+      invoiceNumber: input.invoiceNumber,
+      depositStatus,
+      stage1Status,
+      stage2Status,
+      amounts: input.amounts,
+      dueNow: input.dueNow,
+    });
+  const tableStart = schedule.indexOf("STAGE / MILESTONE");
+  return [
+    title,
+    `Account Name: ${legalName}`,
+    input.invoiceNumber,
+    "Project scope",
+    "Stage 1 rough-in follows waterproofing. Stage 2 fit-off follows tiling. Deposit is collected on acceptance. Final is due on practical completion.",
+    "Stage 1",
+    "Deposit",
+    "Final",
+    schedule.slice(tableStart),
+    "Payment terms",
+    "7 days from invoice date",
+  ].join("\n");
+}
+
+test("Design A Stage 1 and Stage 2 full-page titles and Project scope do not match as schedule rows", () => {
+  const cases = [
+    {
+      business: "emoro" as const,
+      kind: "stage1" as const,
+      invoiceNumber: "SYNTH-EMB-ST1-004",
+      amountExGstCents: 1045000,
+      amountIncGstCents: 1149500,
+      amounts: EMORO_STAGE_AMOUNTS,
+      dueNow: "$3,448.50",
+      payable: 344850,
+      wrapped: false,
+    },
+    {
+      business: "emoro" as const,
+      kind: "stage2" as const,
+      invoiceNumber: "SYNTH-EMB-ST2-005",
+      amountExGstCents: 1045000,
+      amountIncGstCents: 1149500,
+      amounts: EMORO_STAGE_AMOUNTS,
+      dueNow: "$3,448.50",
+      payable: 344850,
+      wrapped: true,
+    },
+    {
+      business: "emporo" as const,
+      kind: "stage1" as const,
+      invoiceNumber: "SYNTH-EMP-ST1-004",
+      amountExGstCents: 820000,
+      amountIncGstCents: 902000,
+      amounts: EMPORO_STAGE_AMOUNTS,
+      dueNow: "$2,706.00",
+      payable: 270600,
+      wrapped: true,
+    },
+    {
+      business: "emporo" as const,
+      kind: "stage2" as const,
+      invoiceNumber: "SYNTH-EMP-ST2-005",
+      amountExGstCents: 820000,
+      amountIncGstCents: 902000,
+      amounts: EMPORO_STAGE_AMOUNTS,
+      dueNow: "$2,706.00",
+      payable: 270600,
+      wrapped: false,
+    },
+  ];
+  for (const item of cases) {
+    const text = fullPageStageInvoice(item);
+    assert.match(text, item.kind === "stage1" ? /^STAGE 1 TAX INVOICE/m : /^STAGE 2 TAX INVOICE/m);
+    assert.match(text, /Project scope\nStage 1 rough-in follows waterproofing/);
+    assert.equal(text.indexOf("STAGE 1 TAX INVOICE") < text.indexOf("STAGE / MILESTONE") || text.indexOf("STAGE 2 TAX INVOICE") < text.indexOf("STAGE / MILESTONE"), true);
+    assert.equal(text.indexOf("Project scope") < text.indexOf("STAGE / MILESTONE"), true);
+    const matched = assertA9ContentMatchesConfirmation({
+      documentText: text,
+      pdfText: text,
+      business: item.business,
+      kind: item.kind,
+      invoiceNumber: item.invoiceNumber,
+      amountExGstCents: item.amountExGstCents,
+      amountIncGstCents: item.amountIncGstCents,
+    });
+    assert.equal(matched.document.payableIncGstCents, item.payable);
+    assert.equal(matched.pdf.payableIncGstCents, item.payable);
+  }
+});
+
+test("Design A Stage schedule fails closed when the table header is missing or duplicated", () => {
+  const fullPage = fullPageStageInvoice({
+    business: "emoro",
+    kind: "stage1",
+    invoiceNumber: "SYNTH-EMB-ST1-004",
+    amounts: EMORO_STAGE_AMOUNTS,
+    dueNow: "$3,448.50",
+    wrapped: false,
+  });
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    fullPage.replace("STAGE / MILESTONE\n%\nEXCL. GST\nGST (10%)\nINCL. GST\nSTATUS\n", ""),
+    "stage1",
+  ), /table header is missing/);
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    fullPage.replace("STATUS\nDeposit", "STATUS\nSTAGE / MILESTONE\n%\nEXCL. GST\nGST (10%)\nINCL. GST\nSTATUS\nDeposit"),
+    "stage1",
+  ), /table header is duplicated/);
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    fullPage.replace("INCL. GST\nSTATUS", "INCL. GST"),
+    "stage1",
+  ), /table header is missing/);
+});
+
 test("Design A Final, Stage 1, and Stage 2 parse for Emoro and Emporo", () => {
   const cases = [
     {

@@ -184,18 +184,70 @@ function statusTokens(line: string): string[] {
 }
 
 function isScheduleBoundary(line: string): boolean {
-  return rowName(line) !== null || /^AMOUNT DUE THIS STAGE\b/i.test(line);
+  return rowName(line) !== null || /^AMOUNT DUE THIS STAGE\b/i.test(line) || /^Payment terms\b/i.test(line);
+}
+
+const STAGE_SCHEDULE_HEADER_MARKERS = [
+  /STAGE\s*\/\s*MILESTONE/i,
+  /EXCL\.?\s*GST/i,
+  /GST\s*\(\s*10%\s*\)/i,
+  /INCL\.?\s*GST/i,
+  /\bSTATUS\b/i,
+] as const;
+
+function headerWindowComplete(text: string): boolean {
+  return STAGE_SCHEDULE_HEADER_MARKERS.every((marker) => marker.test(text));
+}
+
+function findStageScheduleTable(lines: string[]): { bodyStart: number; bodyEnd: number } | null {
+  const headers: { start: number; end: number }[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/STAGE\s*\/\s*MILESTONE/i.test(lines[index]!)) continue;
+    let end = index;
+    let joined = lines[index]!;
+    while (end + 1 < lines.length && end - index < 8 && !/\bSTATUS\b/i.test(joined)) {
+      end += 1;
+      joined = `${joined} ${lines[end]!}`;
+    }
+    if (!headerWindowComplete(joined)) {
+      throw new Error("Stage schedule table header is missing.");
+    }
+    headers.push({ start: index, end });
+    index = end;
+  }
+  if (headers.length > 1) {
+    throw new Error("Stage schedule table header is duplicated.");
+  }
+  if (headers.length === 0) {
+    if (lines.some((line) => /^AMOUNT DUE THIS STAGE\b/i.test(line))) {
+      throw new Error("Stage schedule table header is missing.");
+    }
+    return null;
+  }
+  const header = headers[0]!;
+  const bodyStart = header.end + 1;
+  let bodyEnd = lines.length;
+  for (let index = bodyStart; index < lines.length; index += 1) {
+    if (/^AMOUNT DUE THIS STAGE\b/i.test(lines[index]!) || /^Payment terms\b/i.test(lines[index]!)) {
+      bodyEnd = index;
+      break;
+    }
+  }
+  return { bodyStart, bodyEnd };
 }
 
 function parseStageSchedule(text: string): StageScheduleRow[] | null {
   const lines = linesOf(text);
+  const table = findStageScheduleTable(lines);
+  if (!table) return null;
+  const body = lines.slice(table.bodyStart, table.bodyEnd);
   const rows: StageScheduleRow[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const name = rowName(lines[index]!);
+  for (let index = 0; index < body.length; index += 1) {
+    const name = rowName(body[index]!);
     if (!name) continue;
     let end = index + 1;
-    while (end < lines.length && !isScheduleBoundary(lines[end]!)) end += 1;
-    const joined = lines.slice(index, end).join(" ");
+    while (end < body.length && !isScheduleBoundary(body[end]!)) end += 1;
+    const joined = body.slice(index, end).join(" ");
     const amounts = moneyTokens(joined);
     if (amounts.length !== 3) {
       throw new Error(`Stage schedule ${name} must contain exactly three labeled amounts.`);
