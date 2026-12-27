@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { emailOutboxIdempotencyKey } from "@/lib/platform/outbox/idempotency";
 import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
-import { cancelEmailOutbox, claimDueEmailOutbox, readEmailOutbox } from "@/lib/platform/outbox/store";
-import { emailOutboxBlindRetryAllowed, markEmailUnknown } from "@/lib/platform/outbox/state";
+import { cancelEmailOutbox, readEmailOutbox } from "@/lib/platform/outbox/store";
+import { emailOutboxBlindRetryAllowed } from "@/lib/platform/outbox/state";
 import { reconcileOutboxEmail } from "@/lib/platform/outbox/reconcile";
-import { EMAIL_OUTBOX_REF_HEADER, UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
+import { DEFAULT_ORG_ID, EMAIL_OUTBOX_REF_HEADER, UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
@@ -12,6 +13,7 @@ import type { InvoiceBusiness } from "@/lib/platform/invoices/tokens";
 import type { InvoiceDelivery } from "@/lib/platform/billing/invoice-send";
 
 export const INVOICE_A8_OUTBOX_FLAG = "INVOICE_A8_OUTBOX_ENABLED";
+export const A8_MOCK_CHANNEL = "tax_invoice";
 
 export function invoiceA8OutboxEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env[INVOICE_A8_OUTBOX_FLAG] === "1";
@@ -20,7 +22,8 @@ export function invoiceA8OutboxEnabled(env: Record<string, string | undefined> =
 export type InvoiceOutboxAttachment = {
   filename: string;
   contentType: string;
-  bytes: number;
+  content: Buffer;
+  sha256: string;
 };
 
 export type MockMailTransport = {
@@ -32,40 +35,115 @@ export type MockMailTransport = {
   >;
 };
 
+const CLAIM_SCOPED_MOCK_SQL = `
+WITH due AS (
+  SELECT id
+  FROM platform.email_outbox
+  WHERE status = 'queued'
+    AND scheduled_send_at <= $1
+    AND canceled_at IS NULL
+    AND org_id = $2
+    AND business = $3
+    AND invoice_id = $4
+    AND channel = $5
+    AND payload->>'isolatedMock' = 'true'
+  ORDER BY scheduled_send_at, created_at
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1
+)
+UPDATE platform.email_outbox AS outbox
+SET status = 'sending',
+    claimed_at = $1,
+    claim_token = $6,
+    attempt_count = outbox.attempt_count + 1,
+    updated_at = $1
+FROM due
+WHERE outbox.id = due.id
+RETURNING
+  outbox.id::text AS id, outbox.org_id, outbox.business, outbox.job_id, outbox.invoice_id,
+  outbox.channel, outbox.idempotency_key, outbox.status, outbox.scheduled_send_at,
+  outbox.canceled_at, outbox.claimed_at, outbox.claim_token, outbox.sent_at,
+  outbox.smtp_message_id, outbox.reconciliation_ref, outbox.attempt_count, outbox.last_error,
+  outbox.payload, outbox.created_at, outbox.updated_at
+`.trim();
+
 const MARK_UNKNOWN_SQL = `
 UPDATE platform.email_outbox
-SET status = 'unknown',
-    last_error = $2,
-    updated_at = $3
-WHERE id = $1::uuid
-  AND status = 'sending'
+SET status = 'unknown', last_error = $3, updated_at = $4
+WHERE id = $1::uuid AND status = 'sending' AND claim_token = $2
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
   reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
 `.trim();
 
-const UPDATE_PAYLOAD_SQL = `
+const MARK_FAILED_SQL = `
 UPDATE platform.email_outbox
-SET payload = $2::jsonb,
-    updated_at = $3
-WHERE id = $1::uuid
+SET status = 'failed', last_error = $3, updated_at = $4
+WHERE id = $1::uuid AND status = 'sending' AND claim_token = $2
 RETURNING
   id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
   scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
   reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
 `.trim();
+
+const MARK_MOCK_SQL = `
+UPDATE platform.email_outbox
+SET status = 'mock_delivered',
+    payload = payload || $3::jsonb,
+    last_error = '',
+    updated_at = $4
+WHERE id = $1::uuid AND status = 'sending' AND claim_token = $2
+RETURNING
+  id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
+  scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
+  reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
+`.trim();
+
+export function sha256Buffer(content: Buffer | Uint8Array): string {
+  return createHash("sha256").update(content).digest("hex");
+}
 
 export function dualInvoicePdfAttachments(input: {
   invoiceNumber: string;
   taxInvoicePdf: Uint8Array;
   companionPdf: Uint8Array;
-}): InvoiceDelivery["attachments"] {
+}): InvoiceOutboxAttachment[] {
   const base = input.invoiceNumber.trim() || "tax-invoice";
+  const tax = Buffer.from(input.taxInvoicePdf);
+  const companion = Buffer.from(input.companionPdf);
   return [
-    { filename: `${base}_Tax-Invoice.pdf`, content: Buffer.from(input.taxInvoicePdf), contentType: "application/pdf" },
-    { filename: `${base}_Work-Summary.pdf`, content: Buffer.from(input.companionPdf), contentType: "application/pdf" },
+    { filename: `${base}_Tax-Invoice.pdf`, contentType: "application/pdf", content: tax, sha256: sha256Buffer(tax) },
+    { filename: `${base}_Work-Summary.pdf`, contentType: "application/pdf", content: companion, sha256: sha256Buffer(companion) },
   ];
+}
+
+function persistedAttachments(attachments: readonly InvoiceOutboxAttachment[]) {
+  return attachments.map((item) => ({
+    filename: item.filename,
+    contentType: item.contentType,
+    sha256: item.sha256,
+    contentBase64: item.content.toString("base64"),
+    bytes: item.content.byteLength,
+  }));
+}
+
+function deliveryFromPayload(row: EmailOutboxRow): InvoiceDelivery | null {
+  const payload = row.payload;
+  const recipient = typeof payload.recipient === "string" ? payload.recipient : "";
+  const subject = typeof payload.subject === "string" ? payload.subject : "";
+  const text = typeof payload.text === "string" ? payload.text : "";
+  const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+  if (!recipient || !subject || attachments.length < 2) return null;
+  const decoded = attachments.map((item) => {
+    const rowItem = item as { filename?: string; contentType?: string; contentBase64?: string; sha256?: string };
+    const content = Buffer.from(rowItem.contentBase64 ?? "", "base64");
+    if (!rowItem.filename || sha256Buffer(content) !== rowItem.sha256) return null;
+    return { filename: rowItem.filename, content, contentType: rowItem.contentType ?? "application/pdf" };
+  });
+  if (decoded.some((item) => !item)) return null;
+  if (!decoded[0]?.filename.endsWith("_Tax-Invoice.pdf")) return null;
+  return { to: recipient, subject, text, attachments: decoded as InvoiceDelivery["attachments"] };
 }
 
 export async function enqueueInvoiceOutbox(input: {
@@ -75,25 +153,30 @@ export async function enqueueInvoiceOutbox(input: {
   jobId?: string;
   invoiceNumber: string;
   recipient: string;
+  subject: string;
+  text: string;
   attachments: readonly InvoiceOutboxAttachment[];
   now?: Date;
   failAttachmentWrite?: boolean;
 }): Promise<{ queued: boolean; blocked: boolean; reason: string; row: EmailOutboxRow | null }> {
-  const gate = await assertInvoiceSendAllowed(input.query, { notionId: input.notionId, business: input.business });
-  if (!gate.ok) return { queued: false, blocked: true, reason: gate.reason, row: null };
-  if (input.attachments.length < 2 || !/_Tax-Invoice\.pdf$/.test(input.attachments[0]?.filename ?? "")) {
+  if (input.attachments.length < 2 || !input.attachments[0]?.filename.endsWith("_Tax-Invoice.pdf")) {
     return { queued: false, blocked: true, reason: "dual_pdf_required", row: null };
+  }
+  if (input.attachments.some((item) => item.content.byteLength < 8 || item.sha256 !== sha256Buffer(item.content))) {
+    return { queued: false, blocked: true, reason: "attachment_hash_mismatch", row: null };
   }
   try {
     return await runQueryTransaction(input.query, async (tx) => {
+      const gate = await assertInvoiceSendAllowed(tx, { notionId: input.notionId, business: input.business, lock: true });
+      if (!gate.ok) return { queued: false, blocked: true, reason: gate.reason, row: null };
       const queued = await enqueueEmailOutbox(tx, {
         business: input.business,
-        channel: "tax_invoice",
+        channel: A8_MOCK_CHANNEL,
         jobId: input.jobId ?? null,
         invoiceId: input.notionId,
         idempotencyKey: emailOutboxIdempotencyKey({
           business: input.business,
-          channel: "tax_invoice",
+          channel: A8_MOCK_CHANNEL,
           jobId: input.jobId ?? input.notionId,
           invoiceId: input.invoiceNumber,
           purpose: "send",
@@ -101,8 +184,14 @@ export async function enqueueInvoiceOutbox(input: {
         }),
         payload: {
           mockOnly: true,
+          isolatedMock: true,
           productionSent: false,
-          attachments: input.attachments,
+          recipient: input.recipient,
+          subject: input.subject,
+          text: input.text,
+          invoiceNumber: input.invoiceNumber,
+          amountExGst: gate.amountExGst,
+          attachments: persistedAttachments(input.attachments),
         },
       }, input.now ?? new Date());
       if (!queued.row) return { queued: false, blocked: true, reason: queued.reason, row: null };
@@ -123,8 +212,9 @@ export async function claimAndDispatchInvoiceOutbox(input: {
   notionId: string;
   business: InvoiceBusiness;
   transport: MockMailTransport;
-  message: InvoiceDelivery;
   now?: Date;
+  swapRecipient?: string;
+  swapAttachmentSha256?: string;
 }): Promise<{
   claimed: boolean;
   blocked: boolean;
@@ -137,59 +227,80 @@ export async function claimAndDispatchInvoiceOutbox(input: {
   if (input.transport.kind !== "mock") {
     return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason: "mock_transport_required", row: null };
   }
+  if (input.swapRecipient || input.swapAttachmentSha256) {
+    return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason: "immutable_payload", row: null };
+  }
   const now = input.now ?? new Date();
-  const gate = await assertInvoiceSendAllowed(input.query, { notionId: input.notionId, business: input.business });
-  if (!gate.ok) {
-    return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason: gate.reason, row: null };
+  const claimToken = crypto.randomUUID();
+  let claimedRow: EmailOutboxRow | null = null;
+  try {
+    claimedRow = await runQueryTransaction(input.query, async (tx) => {
+      const gate = await assertInvoiceSendAllowed(tx, { notionId: input.notionId, business: input.business, lock: true });
+      if (!gate.ok) throw Object.assign(new Error(gate.reason), { code: "A8_GATE" });
+      const claimed = await tx<Parameters<typeof asEmailOutboxRow>[0]>(CLAIM_SCOPED_MOCK_SQL, [
+        now.toISOString(),
+        DEFAULT_ORG_ID,
+        input.business,
+        input.notionId,
+        A8_MOCK_CHANNEL,
+        claimToken,
+      ]);
+      const row = claimed[0] ? asEmailOutboxRow(claimed[0]) : null;
+      if (!row) throw Object.assign(new Error("nothing_due"), { code: "A8_NONE" });
+      if (row.invoiceId !== input.notionId || row.business !== input.business || row.channel !== A8_MOCK_CHANNEL) {
+        throw Object.assign(new Error("claim_mismatch"), { code: "A8_GATE" });
+      }
+      const recheck = await assertInvoiceSendAllowed(tx, { notionId: row.invoiceId ?? "", business: row.business, lock: true });
+      if (!recheck.ok) throw Object.assign(new Error(recheck.reason), { code: "A8_GATE" });
+      return row;
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "query_error";
+    return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason, row: null };
   }
-  const claimed = await runQueryTransaction(input.query, async (tx) => claimDueEmailOutbox(tx, { now, limit: 1 }));
-  const row = claimed[0] ?? null;
-  if (!row) {
-    return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "missing", reason: "nothing_due", row: null };
+
+  const message = deliveryFromPayload(claimedRow);
+  if (!message) {
+    await input.query(MARK_FAILED_SQL, [claimedRow.id, claimToken, "persisted payload is incomplete", now.toISOString()]);
+    const stored = await readEmailOutbox(input.query, claimedRow.id);
+    return { claimed: true, blocked: true, mockDelivered: false, productionSent: false, status: stored?.status ?? "failed", reason: "immutable_payload", row: stored };
   }
-  const recheck = await assertInvoiceSendAllowed(input.query, { notionId: input.notionId, business: input.business });
-  if (!recheck.ok) {
-    return { claimed: true, blocked: true, mockDelivered: false, productionSent: false, status: row.status, reason: recheck.reason, row };
+
+  let delivered: Awaited<ReturnType<MockMailTransport["send"]>>;
+  try {
+    delivered = await input.transport.send({
+      ...message,
+      headers: { [EMAIL_OUTBOX_REF_HEADER]: claimedRow.reconciliationRef },
+    });
+  } catch (error) {
+    const text = error instanceof Error ? error.message : "transport threw";
+    await input.query(MARK_UNKNOWN_SQL, [claimedRow.id, claimToken, text, now.toISOString()]);
+    const stored = await readEmailOutbox(input.query, claimedRow.id);
+    return { claimed: true, blocked: true, mockDelivered: false, productionSent: false, status: stored?.status ?? "unknown", reason: "unknown", row: stored };
   }
-  const delivered = await input.transport.send({
-    ...input.message,
-    headers: { [EMAIL_OUTBOX_REF_HEADER]: row.reconciliationRef },
-  });
+
   if (!delivered.ok && delivered.timeout) {
-    const unknown = markEmailUnknown(row, { now, error: delivered.error, claimToken: row.claimToken ?? undefined });
-    if (unknown.ok) {
-      await input.query(MARK_UNKNOWN_SQL, [row.id, unknown.row.lastError, now.toISOString()]);
-    }
-    const stored = await readEmailOutbox(input.query, row.id);
-    return {
-      claimed: true,
-      blocked: true,
-      mockDelivered: false,
-      productionSent: false,
-      status: stored?.status ?? "unknown",
-      reason: "unknown",
-      row: stored,
-    };
+    await input.query(MARK_UNKNOWN_SQL, [claimedRow.id, claimToken, delivered.error, now.toISOString()]);
+    const stored = await readEmailOutbox(input.query, claimedRow.id);
+    return { claimed: true, blocked: true, mockDelivered: false, productionSent: false, status: stored?.status ?? "unknown", reason: "unknown", row: stored };
   }
   if (!delivered.ok) {
-    return { claimed: true, blocked: true, mockDelivered: false, productionSent: false, status: row.status, reason: delivered.error, row };
+    await input.query(MARK_FAILED_SQL, [claimedRow.id, claimToken, delivered.error, now.toISOString()]);
+    const stored = await readEmailOutbox(input.query, claimedRow.id);
+    return { claimed: true, blocked: true, mockDelivered: false, productionSent: false, status: stored?.status ?? "failed", reason: delivered.error, row: stored };
   }
-  const payload = {
-    ...row.payload,
-    mockOnly: true,
-    mockDelivered: true,
-    productionSent: false,
-  };
-  const updated = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(UPDATE_PAYLOAD_SQL, [
-    row.id,
-    JSON.stringify(payload),
+
+  const updated = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(MARK_MOCK_SQL, [
+    claimedRow.id,
+    claimToken,
+    JSON.stringify({ mockDelivered: true, productionSent: false, mockTerminal: true }),
     now.toISOString(),
   ]);
-  const stored = updated[0] ? asEmailOutboxRow(updated[0]) : await readEmailOutbox(input.query, row.id);
+  const stored = updated[0] ? asEmailOutboxRow(updated[0]) : await readEmailOutbox(input.query, claimedRow.id);
   return {
     claimed: true,
     blocked: false,
-    mockDelivered: true,
+    mockDelivered: stored?.status === "mock_delivered",
     productionSent: false,
     status: stored?.status ?? "sending",
     reason: "",
@@ -197,8 +308,8 @@ export async function claimAndDispatchInvoiceOutbox(input: {
   };
 }
 
-export function invoiceOutboxBlindRetryAllowed(status: EmailOutboxRow["status"]): boolean {
-  return emailOutboxBlindRetryAllowed(status);
+export function invoiceOutboxBlindRetryAllowed(status: string): boolean {
+  return emailOutboxBlindRetryAllowed(status as EmailOutboxRow["status"]);
 }
 
 export function reconcileInvoiceOutboxNeverFabricatesSent(

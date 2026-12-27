@@ -46,6 +46,16 @@ export async function deliverInvoiceEmail(input: {
   return { sent, message: sent ? message : "The email was not sent.", to: who.to };
 }
 
+/** Isolated A8 send never calls a real transport. Production deliverInvoiceEmail stays unchanged. */
+export async function deliverIsolatedA8InvoiceEmail(input: {
+  enabled: boolean;
+  send: (message: InvoiceDelivery) => Promise<boolean>;
+}): Promise<{ sent: false; mocked: boolean; message: string }> {
+  if (!input.enabled) return { sent: false, mocked: false, message: "Isolated A8 send is off. Nothing was sent." };
+  void input.send;
+  return { sent: false, mocked: true, message: "Mock transport only. Nothing was emailed." };
+}
+
 export function invoicePdfFileId(url: string): string {
   return /\/file\/d\/([A-Za-z0-9_-]+)/.exec(url)?.[1] ?? "";
 }

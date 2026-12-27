@@ -30,6 +30,9 @@ export type NativeInvoiceSnapshot = {
   revisionId: string;
   tabId: string;
   content: readonly Element[];
+  parentFolderId?: string;
+  logoBytes?: Uint8Array;
+  accentHex?: string;
 };
 type Side = "borderTop" | "borderBottom" | "borderLeft" | "borderRight";
 
@@ -94,21 +97,16 @@ export function nativeV4CopyBatch(
   sourceDocumentId: string,
   copy: NativeInvoiceSnapshot,
   requests: readonly Request[],
-  gate?: NativeV4WriteGate,
+  gate: NativeV4WriteGate,
 ) {
-  const originals = originalInvoiceTemplateIdSet();
-  if (!sourceDocumentId || !copy.documentId || sourceDocumentId === copy.documentId ||
-      originals.has(copy.documentId) || !copy.revisionId) {
-    throw new Error("A separate invoice test copy and fresh revision are required.");
-  }
-  if (gate) {
-    assertNativeV4WriteTarget({
-      sourceDocumentId,
-      copyDocumentId: copy.documentId,
-      revisionId: copy.revisionId,
-      gate,
-    });
-  }
+  if (!gate) throw new Error("V4 writes require a mandatory write gate.");
+  assertNativeV4WriteTarget({
+    sourceDocumentId,
+    copyDocumentId: copy.documentId,
+    revisionId: copy.revisionId,
+    liveParentFolderId: copy.parentFolderId ?? "",
+    gate: { ...gate, copyParentFolderId: copy.parentFolderId ?? gate.copyParentFolderId },
+  });
   return { documentId: copy.documentId, requests, writeControl: { requiredRevisionId: copy.revisionId } };
 }
 

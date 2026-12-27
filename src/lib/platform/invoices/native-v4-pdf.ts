@@ -15,6 +15,9 @@ import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/token
 import { stageScheduleFromEx } from "@/lib/platform/billing/invoice-copy";
 import { leftoverPlaceholders } from "@/lib/platform/invoices/tokens";
 
+/** Test-only PDF fixture helper. Google Docs remains the authoritative editable Doc → PDF pipeline. */
+export const NATIVE_V4_PDF_HELPER_SCOPE = "test-fixture-only";
+
 export type NativeV4PdfModules = {
   notes: boolean;
   recommendation: boolean;
@@ -143,6 +146,7 @@ export async function renderNativeV4InvoicePdf(
     lines.push(moneyLine("Deposit (Excl. GST):", money.halfEx));
     lines.push(moneyLine("GST (10%):", money.halfGst));
     lines.push(moneyLine("Deposit (Incl. GST):", money.halfInc));
+    lines.push(moneyLine("Balance (Incl. GST):", money.halfInc));
   } else if (fixture.kind === "stage1" || fixture.kind === "stage2") {
     const stage = stageScheduleFromEx(fixture.amountExGst, fixture.kind, { deposit: true, stage1: fixture.kind === "stage2" });
     if (stage) {
@@ -156,8 +160,8 @@ export async function renderNativeV4InvoicePdf(
     lines.push(moneyLine("GST (10%):", money.gst));
     lines.push(moneyLine("Total (incl. GST):", money.inc));
     if (fixture.kind === "final") {
-      lines.push("Deposit already paid");
-      lines.push("Balance due");
+      lines.push(moneyLine("Deposit already paid:", money.halfInc));
+      lines.push(moneyLine("Balance due:", money.halfInc));
     }
   }
   if (fixture.longContent) {
@@ -185,7 +189,7 @@ export async function renderNativeV4InvoicePdf(
     });
     let y = 750;
     for (const line of pageLines) {
-      page.drawText(line.slice(0, 90), { x: 40, y, size: 10, font: line === entity.legalName ? bold : font, color: black });
+      page.drawText(line, { x: 40, y, size: 10, font: line === entity.legalName ? bold : font, color: black });
       y -= 14;
     }
     if (pageIndex === pagesNeeded.length - 1) {
@@ -210,7 +214,7 @@ export async function renderNativeV4InvoicePdf(
   const companionPage = companion.addPage([595.28, 841.89]);
   const companionFont = await companion.embedFont(StandardFonts.Helvetica);
   companionPage.drawText("Work summary", { x: 40, y: 780, size: 14, font: companionFont, color: black });
-  companionPage.drawText(fixture.workCompleted.slice(0, 90), { x: 40, y: 756, size: 10, font: companionFont, color: black });
+  companionPage.drawText(fixture.workCompleted, { x: 40, y: 756, size: 10, font: companionFont, color: black });
   const companionPdf = await companion.save();
 
   const extracted = [

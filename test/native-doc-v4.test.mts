@@ -11,7 +11,15 @@ import {
 } from "@/lib/platform/invoices/native-doc-v4";
 import { taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
 import { invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
-import { FENCE_TEMPLATE_ID } from "@/lib/platform/invoices/native-v4-ids";
+import { A8_ISOLATED_FOLDER_ID, FENCE_TEMPLATE_ID, nativeV4MappingFromCopyIds } from "@/lib/platform/invoices/native-v4-ids";
+
+const TEST_GATE = {
+  mapping: nativeV4MappingFromCopyIds(["test-copy", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"])!,
+  isolatedFolderId: A8_ISOLATED_FOLDER_ID,
+  copyParentFolderId: A8_ISOLATED_FOLDER_ID,
+  business: "emoro" as const,
+  kind: "general" as const,
+};
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 const fixtureUri = "https://example.invalid/fixture-qr.png";
@@ -59,7 +67,7 @@ function fixture(business: InvoiceBusiness, kind: InvoiceKind, state: "legacy" |
     ]);
     bank = table(301, 520, [row({ content: [payment] })]);
   }
-  return { documentId: "test-copy", revisionId: "test-revision", tabId: "t.0", content: [p(1, "\n"), header, p(100, "\n"), body, p(300, "\n"), bank, p(bank.endIndex, "\n")] };
+  return { documentId: "test-copy", revisionId: "test-revision", tabId: "t.0", parentFolderId: A8_ISOLATED_FOLDER_ID, content: [p(1, "\n"), header, p(100, "\n"), body, p(300, "\n"), bank, p(bank.endIndex, "\n")] };
 }
 
 test("native style covers both brands and all five active kinds; only the header accent differs", () => {
@@ -77,13 +85,13 @@ test("native style covers both brands and all five active kinds; only the header
 
 test("copy migration is revision-locked and rejects the source document", () => {
   const d = fixture("emoro", "general");
-  assert.throws(() => nativeV4CopyBatch(d.documentId, d, []), /separate invoice test copy/);
-  assert.throws(() => nativeV4CopyBatch("source", { ...d, revisionId: "" }, []), /fresh revision/);
+  assert.throws(() => nativeV4CopyBatch(d.documentId, d, [], TEST_GATE), /separate invoice test copy|Original|matching/);
+  assert.throws(() => nativeV4CopyBatch(invoiceTemplates.emoro.general, { ...d, revisionId: "" }, [], TEST_GATE), /fresh revision/);
   for (const row of Object.values(invoiceTemplates)) for (const id of Object.values(row)) {
-    assert.throws(() => nativeV4CopyBatch("wrong-source-id", { ...d, documentId: id }, []), /separate invoice test copy/);
+    assert.throws(() => nativeV4CopyBatch(invoiceTemplates.emoro.general, { ...d, documentId: id }, [], TEST_GATE), /Original|mapped|read-only|separate invoice/);
   }
-  assert.throws(() => nativeV4CopyBatch("wrong-source-id", { ...d, documentId: FENCE_TEMPLATE_ID }, []), /separate invoice test copy/);
-  assert.deepEqual(nativeV4CopyBatch("source", d, [{ updateTextStyle: {} }]), {
+  assert.throws(() => nativeV4CopyBatch(invoiceTemplates.emoro.general, { ...d, documentId: FENCE_TEMPLATE_ID }, [], TEST_GATE), /Original|mapped|read-only|separate invoice/);
+  assert.deepEqual(nativeV4CopyBatch(invoiceTemplates.emoro.general, d, [{ updateTextStyle: {} }], TEST_GATE), {
     documentId: "test-copy", requests: [{ updateTextStyle: {} }], writeControl: { requiredRevisionId: "test-revision" },
   });
   assert.throws(() => planNativeV4Style(d, "emporo"), /company could not be verified/);

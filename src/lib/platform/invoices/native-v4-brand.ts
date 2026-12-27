@@ -13,13 +13,6 @@ export type NativeV4BrandSpec = {
   paymentLabels: readonly ["Account Name", "BSB", "Account Number"];
 };
 
-export type NativeV4BrandEvidence = {
-  text: string;
-  logoSha256: string;
-  accentHex: string;
-  bankFingerprint: string;
-};
-
 const ACCENT: Record<InvoiceBusiness, string> = {
   emoro: "#826236",
   emporo: "#45697D",
@@ -27,6 +20,10 @@ const ACCENT: Record<InvoiceBusiness, string> = {
 
 function fingerprint(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+export function sha256Bytes(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 export function nativeV4BrandSpec(business: InvoiceBusiness, logoSha256: string): NativeV4BrandSpec {
@@ -48,7 +45,7 @@ export function nativeV4BankFingerprint(business: InvoiceBusiness): string {
   return fingerprint(`${bank.accountName}|${bank.bsb}|${bank.accountNumber}`);
 }
 
-function snapshotText(doc: NativeInvoiceSnapshot): string {
+export function snapshotText(doc: NativeInvoiceSnapshot): string {
   const walk = (elements: NativeInvoiceSnapshot["content"]): string =>
     elements.map((element) => {
       if (element.paragraph) {
@@ -64,63 +61,47 @@ function snapshotText(doc: NativeInvoiceSnapshot): string {
   return walk(doc.content);
 }
 
-function hasLogo(doc: NativeInvoiceSnapshot): boolean {
-  const walk = (elements: NativeInvoiceSnapshot["content"]): boolean =>
-    elements.some((element) => {
-      if (element.paragraph?.elements.some((run) => run.inlineObjectElement)) return true;
-      if (element.table) {
-        return element.table.tableRows.some((row) => row.tableCells.some((cell) => walk(cell.content)));
-      }
-      return false;
-    });
-  return walk(doc.content);
+function paymentSection(text: string): string {
+  const start = text.search(/Account Name/i);
+  if (start < 0) return "";
+  return text.slice(start);
+}
+
+function snapshotBankFingerprint(text: string): string | null {
+  const section = paymentSection(text);
+  const account = /Account Name:\s*([^\n]+)/i.exec(section)?.[1]?.trim() ?? "";
+  const bsb = /BSB:\s*([0-9-]+)/i.exec(section)?.[1]?.trim() ?? "";
+  const accountNumber = /Account Number:\s*([0-9]+)/i.exec(section)?.[1]?.trim() ?? "";
+  if (!account || !bsb || !accountNumber) return null;
+  return fingerprint(`${account}|${bsb}|${accountNumber}`);
 }
 
 /**
- * Brand/entity mapping check. Failures never include bank numbers, BSB, or tokens.
+ * Brand/entity mapping is taken only from the live snapshot and image bytes.
+ * Failures never include bank numbers, BSB, or tokens.
  */
-export function verifyNativeV4BrandIdentity(
-  doc: NativeInvoiceSnapshot,
-  spec: NativeV4BrandSpec,
-  evidence: NativeV4BrandEvidence,
-): void {
-  const text = evidence.text || snapshotText(doc);
+export function verifyNativeV4BrandIdentity(doc: NativeInvoiceSnapshot, spec: NativeV4BrandSpec): void {
+  const text = snapshotText(doc);
   if (!text.includes(spec.legalName) || text.includes(spec.otherLegalName)) {
     throw new Error("Invoice brand identity could not be verified.");
   }
-  if (!text.includes(`ABN: ${spec.abn}`) && !text.includes(`ABN:${spec.abn}`) && !text.includes(spec.abn)) {
+  if (!text.includes(`ABN: ${spec.abn}`) && !text.includes(`ABN:${spec.abn}`)) {
     throw new Error("Invoice brand identity could not be verified.");
   }
   for (const label of spec.paymentLabels) {
     if (!text.includes(label)) throw new Error("Invoice payment field mapping could not be verified.");
   }
-  if (!hasLogo(doc) || evidence.logoSha256 !== spec.logoSha256) {
+  if (!doc.logoBytes || doc.logoBytes.byteLength < 8) {
     throw new Error("Invoice logo identity could not be verified.");
   }
-  if (evidence.accentHex.toUpperCase() !== spec.accentHex.toUpperCase()) {
+  if (sha256Bytes(doc.logoBytes) !== spec.logoSha256) {
+    throw new Error("Invoice logo identity could not be verified.");
+  }
+  if ((doc.accentHex ?? "").toUpperCase() !== spec.accentHex.toUpperCase()) {
     throw new Error("Invoice brand accent could not be verified.");
   }
-  if (evidence.bankFingerprint !== nativeV4BankFingerprint(spec.business)) {
+  const bank = snapshotBankFingerprint(text);
+  if (!bank || bank !== nativeV4BankFingerprint(spec.business)) {
     throw new Error("Invoice payment field mapping could not be verified.");
   }
-}
-
-export function brandEvidenceFromSynthetic(input: {
-  business: InvoiceBusiness;
-  logoSha256: string;
-  accentHex: string;
-}): NativeV4BrandEvidence {
-  const entity = invoiceEditorEntity(input.business);
-  return {
-    text: [
-      entity.legalName,
-      `ABN: ${entity.abn}`,
-      "Account Name",
-      "BSB",
-      "Account Number",
-    ].join("\n"),
-    logoSha256: input.logoSha256,
-    accentHex: input.accentHex,
-    bankFingerprint: nativeV4BankFingerprint(input.business),
-  };
 }

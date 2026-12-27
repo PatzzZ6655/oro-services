@@ -14,6 +14,12 @@ import { undoWindowOpen } from "@/lib/platform/outbox/schedule";
 import { UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
 import { buildInvoiceEditorPreview } from "@/lib/platform/invoices/editor/preview";
 import type { InvoiceEditorDraft, InvoiceEditorStagingState } from "@/lib/platform/invoices/editor/types";
+import { invoiceA8OutboxEnabled } from "@/lib/platform/billing/invoice-outbox";
+import { runIsolatedA8InvoiceSend } from "@/lib/platform/invoices/a8-isolated-send";
+import type { Query } from "@/lib/jobs/queries";
+import type { MockMailTransport } from "@/lib/platform/billing/invoice-outbox";
+import { defaultNativeV4Modules } from "@/lib/platform/invoices/native-v4-pdf";
+import { centsToDollarString } from "@/lib/platform/service-catalogue/money";
 
 export type InvoiceEditorStagingResult = {
   ok: boolean;
@@ -130,6 +136,54 @@ export function stageInvoiceEditorSend(
     "Undo-send preview queued for 10 minutes. Nothing was emailed.",
     now,
   );
+}
+
+/**
+ * Isolated A8 staging. Default production behaviour stays draft-only unless
+ * INVOICE_A8_OUTBOX_ENABLED is exactly 1 and a disposable query is supplied.
+ */
+export async function stageInvoiceEditorSendIsolated(
+  draft: InvoiceEditorDraft,
+  staging: InvoiceEditorStagingState,
+  options: {
+    query?: Query | null;
+    env?: Record<string, string | undefined>;
+    notionId: string;
+    transport: MockMailTransport;
+    now?: Date;
+  },
+): Promise<InvoiceEditorStagingResult> {
+  const preview = stageInvoiceEditorSend(draft, staging, options.now);
+  if (!invoiceA8OutboxEnabled(options.env ?? process.env) || !options.query) return preview;
+  const priced = buildInvoiceEditorPreview(draft);
+  const amountExGst = priced.pricing ? centsToDollarString(priced.pricing.subtotalExGstCents) : "";
+  const isolated = await runIsolatedA8InvoiceSend({
+    query: options.query,
+    env: options.env,
+    notionId: options.notionId,
+    recipient: draft.recipientEmail,
+    transport: options.transport,
+    now: options.now,
+    fixture: {
+      business: draft.billingEntity,
+      kind: draft.kind,
+      customerName: draft.customerName,
+      address: draft.address,
+      invoiceNumber: draft.invoiceNumber,
+      issueDate: draft.issueDate,
+      amountExGst,
+      workCompleted: draft.workCompleted,
+      recommendation: draft.recommendation,
+      notes: "Synthetic notes only.",
+      modules: defaultNativeV4Modules(),
+      dueDays: 14,
+    },
+  });
+  return {
+    ...preview,
+    ok: isolated.ok,
+    message: isolated.ok ? "Isolated mock outbox queued. Nothing was emailed." : isolated.reason,
+  };
 }
 
 export function undoInvoiceEditorSend(

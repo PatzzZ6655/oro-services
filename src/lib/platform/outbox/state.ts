@@ -13,7 +13,7 @@ function success(row: EmailOutboxRow, idempotent = false): EmailOutboxSuccess {
 }
 
 export function isEmailOutboxStatus(value: string): value is EmailOutboxStatus {
-  return value === "queued" || value === "canceled" || value === "sending" || value === "sent" || value === "unknown" || value === "failed";
+  return value === "queued" || value === "canceled" || value === "sending" || value === "sent" || value === "unknown" || value === "failed" || value === "mock_delivered";
 }
 
 /** Undo succeeds only while the row is still queued and unclaimed. */
@@ -24,6 +24,7 @@ export function cancelQueuedEmail(row: EmailOutboxRow, now: Date): EmailOutboxSu
     if (row.status === "sent") return conflict("sent", "This email was already sent. Undo is closed.");
     if (row.status === "unknown") return conflict("unknown", "Delivery is unknown. Undo is closed until reconciliation.");
     if (row.status === "failed") return conflict("failed", "This email already failed. Undo is closed.");
+  if (row.status === "mock_delivered") return conflict("mock_delivered", "This mock delivery already finished. Undo is closed.");
     return conflict(row.status, "This email is no longer queued. Undo is closed.");
   }
   const at = stamp(now);

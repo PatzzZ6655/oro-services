@@ -9,16 +9,18 @@ import {
 } from "@/lib/platform/invoices/native-doc-v4";
 import { taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
 import { assertNativeV4WriteTarget, type NativeV4WriteGate } from "@/lib/platform/invoices/native-v4-ids";
-import {
-  verifyNativeV4BrandIdentity,
-  type NativeV4BrandEvidence,
-  type NativeV4BrandSpec,
-} from "@/lib/platform/invoices/native-v4-brand";
+import { nativeV4BrandSpec, verifyNativeV4BrandIdentity, sha256Bytes } from "@/lib/platform/invoices/native-v4-brand";
 import type { PriceListTokenEnv } from "@/lib/platform/service-catalogue/price-list-token";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 
+export type NativeV4LiveSnapshot = NativeInvoiceSnapshot & {
+  parentFolderId: string;
+  logoBytes: Uint8Array;
+  accentHex: string;
+};
+
 export type NativeV4DocAdapter = {
-  read(documentId: string): Promise<NativeInvoiceSnapshot & { parentFolderId: string }>;
+  read(documentId: string): Promise<NativeV4LiveSnapshot>;
   batchUpdate(documentId: string, requests: readonly Record<string, unknown>[], revisionId: string): Promise<void>;
 };
 
@@ -27,9 +29,25 @@ export type NativeV4QrImages = {
   priceListUri?: string;
 };
 
+function assertLiveIdentity(
+  snapshot: NativeV4LiveSnapshot,
+  input: { sourceDocumentId: string; copyDocumentId: string; gate: NativeV4WriteGate },
+): void {
+  if (snapshot.documentId !== input.copyDocumentId) {
+    throw new Error("V4 readback identity did not match the mapped copy.");
+  }
+  assertNativeV4WriteTarget({
+    sourceDocumentId: input.sourceDocumentId,
+    copyDocumentId: snapshot.documentId,
+    revisionId: snapshot.revisionId,
+    liveParentFolderId: snapshot.parentFolderId,
+    gate: { ...input.gate, copyParentFolderId: snapshot.parentFolderId },
+  });
+}
+
 /**
- * Isolated V4 copy executor. Never writes originals, Fence, or Make folders.
- * Each batch requires a fresh revision and a readback.
+ * Isolated V4 copy executor. Never writes originals, Fence, or protected folders.
+ * Each batch requires a fresh revision and a live identity readback.
  */
 export async function executeNativeV4Copy(input: {
   sourceDocumentId: string;
@@ -38,19 +56,19 @@ export async function executeNativeV4Copy(input: {
   kind: InvoiceKind;
   gate: NativeV4WriteGate;
   adapter: NativeV4DocAdapter;
-  brand: NativeV4BrandSpec;
-  evidence: NativeV4BrandEvidence;
+  expectedLogoSha256: string;
   images: NativeV4QrImages;
   env?: PriceListTokenEnv;
 }): Promise<{ revisionId: string; batches: number }> {
+  if (input.gate.business !== input.business || input.gate.kind !== input.kind) {
+    throw new Error("V4 writes require the matching brand and kind gate.");
+  }
   const first = await input.adapter.read(input.copyDocumentId);
-  assertNativeV4WriteTarget({
-    sourceDocumentId: input.sourceDocumentId,
-    copyDocumentId: first.documentId,
-    revisionId: first.revisionId,
-    gate: { ...input.gate, copyParentFolderId: first.parentFolderId },
-  });
-  verifyNativeV4BrandIdentity(first, input.brand, input.evidence);
+  assertLiveIdentity(first, input);
+  verifyNativeV4BrandIdentity(first, nativeV4BrandSpec(input.business, input.expectedLogoSha256));
+  if (sha256Bytes(first.logoBytes) !== input.expectedLogoSha256) {
+    throw new Error("Invoice logo identity could not be verified.");
+  }
 
   let snapshot = first;
   let batches = 0;
@@ -65,6 +83,8 @@ export async function executeNativeV4Copy(input: {
     if (!readback.revisionId || readback.revisionId === snapshot.revisionId) {
       throw new Error("A fresh revision is required after each V4 batch.");
     }
+    assertLiveIdentity(readback, input);
+    verifyNativeV4BrandIdentity(readback, nativeV4BrandSpec(input.business, input.expectedLogoSha256));
     snapshot = readback;
     batches += 1;
   };

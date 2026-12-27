@@ -39,7 +39,7 @@ function amountVerified(value: unknown): string | null {
  */
 export async function assertInvoiceSendAllowed(
   query: Query,
-  input: { notionId: string; business: InvoiceBusiness },
+  input: { notionId: string; business: InvoiceBusiness; lock?: boolean },
 ): Promise<InvoiceSendGuardResult> {
   const notionId = input.notionId.trim();
   if (!notionId) return { ok: false, reason: "missing_row" };
@@ -56,12 +56,13 @@ export async function assertInvoiceSendAllowed(
               i.amount_ex_gst,
               r.review_state
          FROM platform.invoices i
-         LEFT JOIN platform.invoice_lifecycle_review r
+         INNER JOIN platform.invoice_lifecycle_review r
            ON r.notion_id = i.notion_id
            OR replace(r.notion_id, '-', '') = replace(i.notion_id, '-', '')
         WHERE i.notion_id = $1
            OR replace(i.notion_id, '-', '') = replace($1, '-', '')
-        LIMIT 1`,
+        LIMIT 1
+        ${input.lock ? "FOR UPDATE OF i, r" : ""}`,
       [notionId],
     );
   } catch {
