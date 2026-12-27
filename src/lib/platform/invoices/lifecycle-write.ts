@@ -99,6 +99,10 @@ function lowTrust(source: string | null | undefined): boolean {
   return source === "notion_sync" || source === "copy_platform";
 }
 
+function sendLike(source: string | null | undefined): boolean {
+  return lowTrust(source) || source === "native_sent";
+}
+
 export function pgErrorCode(error: unknown): string {
   if (!error || typeof error !== "object") return "";
   const code = (error as { code?: unknown }).code;
@@ -162,14 +166,12 @@ export function decideInvoiceLifecycleWrite(
     return { action: "keep", reason: "untrusted_source" };
   }
 
-  if (current.reviewState === "manually_adjudicated" && lowTrust(incoming.source)) {
-    const sameStatus = (incoming.status ?? "") === (current.legacyStatusSeen ?? current.status ?? "");
-    const sameDate = (incoming.paidDate ?? "") === (current.legacyPaidDateSeen ?? current.paidDate ?? "");
-    if (sameStatus && sameDate) return { action: "keep", reason: "manual_adjudication_unchanged" };
+  if (current.reviewState === "manually_adjudicated" && sendLike(incoming.source)) {
+    return { action: "keep", reason: "manual_adjudication_protected" };
   }
 
   if (
-    lowTrust(incoming.source)
+    sendLike(incoming.source)
     && paidLike(current.status, current.paymentStatus, current.paidDate)
     && !paidLike(incoming.status, mapping.paymentStatus, incoming.paidDate)
   ) {
@@ -177,7 +179,7 @@ export function decideInvoiceLifecycleWrite(
   }
 
   if (
-    lowTrust(incoming.source)
+    sendLike(incoming.source)
     && paidLike(current.status, current.paymentStatus, current.paidDate)
     && (incoming.paidDate ?? "") === ""
     && (current.paidDate ?? "") !== ""
@@ -186,9 +188,8 @@ export function decideInvoiceLifecycleWrite(
   }
 
   if (
-    lowTrust(incoming.source)
+    sendLike(incoming.source)
     && sourcePriority(incoming.source) < sourcePriority(current.lastWriteSource)
-    && paidLike(current.status, current.paymentStatus, current.paidDate)
   ) {
     return { action: "keep", reason: "lower_priority_sync" };
   }
@@ -209,8 +210,8 @@ export function decideInvoiceLifecycleWrite(
 
 export async function invoiceLifecycleWriteReady(query: Query): Promise<boolean> {
   try {
-    await query(`SELECT document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE false`);
-    return true;
+    const rows = await query(`SELECT document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE false`);
+    return rows.length === 0;
   } catch (error) {
     if (isMissingLifecycleSchemaError(error)) return false;
     throw error;
@@ -268,40 +269,17 @@ export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInpu
       [JSON.stringify(payload)],
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error ?? "");
-    if (input.legacyWrite && /pg-mem/i.test(message)) {
-      await input.legacyWrite();
-      return {
-        ok: true,
-        action: "apply",
-        reason: "legacy_schema",
-        notionId: input.notionId,
-        lifecycleVersion: 0,
-        schema: "legacy",
-      };
-    }
-    if (isMissingLifecycleSchemaError(error)) {
+    if (isMissingLifecycleSchemaError(error) && pgErrorCode(error) !== "42P01" && pgErrorCode(error) !== "42703") {
       throw Object.assign(new Error("partial invoice lifecycle schema"), { code: "A2_PARTIAL_SCHEMA" });
     }
     throw error;
   }
   const row = rows[0];
-  if (!row || (row.action !== "apply" && row.action !== "keep" && row.action !== "pending")) {
-    if (input.legacyWrite) {
-      await input.legacyWrite();
-      return {
-        ok: true,
-        action: "apply",
-        reason: "legacy_schema",
-        notionId: input.notionId,
-        lifecycleVersion: 0,
-        schema: "legacy",
-      };
-    }
-    throw new Error("Atomic invoice lifecycle write returned no result.");
+  if (!row || (row.action !== "apply" && row.action !== "keep" && row.action !== "pending") || !row.out_notion_id) {
+    throw new Error("Atomic invoice lifecycle write returned an anomalous result.");
   }
   return {
-    ok: row.action !== "keep" || row.reason === "pending_unchanged" || row.reason === "manual_adjudication_unchanged",
+    ok: row.action !== "keep" || row.reason === "pending_unchanged",
     action: row.action,
     reason: row.reason,
     notionId: row.out_notion_id,
@@ -327,6 +305,66 @@ export async function syncInvoiceLifecycleAfterWrite(input: {
     legacyWrite: async () => undefined,
   });
   return { action: result.action, reason: result.reason };
+}
+
+export async function invoiceChaseStillAllowed(query: Query, input: {
+  business: string;
+  notionId?: string;
+  number?: string;
+  unmatchedOk?: boolean;
+}): Promise<boolean> {
+  try {
+    const rows = await query<{
+      notion_id: string;
+      status: string | null;
+      paid_date: string | null;
+      review_state: string | null;
+    }>(
+      `SELECT i.notion_id, i.status, i.paid_date, r.review_state
+       FROM platform.invoices i
+       LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
+       WHERE i.business = $1
+         AND (
+           ($2::text IS NOT NULL AND (i.notion_id = $2 OR replace(i.notion_id, '-', '') = replace($2, '-', '')))
+           OR ($3::text IS NOT NULL AND replace(coalesce(i.invoice_number, ''), ' ', '') = replace($3, ' ', ''))
+         )
+       LIMIT 1`,
+      [input.business, input.notionId ?? null, input.number ?? null],
+    );
+    const row = rows[0];
+    if (!row) return input.unmatchedOk === true;
+    if (paidLike(row.status, null, row.paid_date)) return false;
+    return !invoiceExcludedFromAutomatedChasing({
+      status: row.status,
+      paidDate: row.paid_date,
+      reviewState: row.review_state,
+      invoicePresent: true,
+    });
+  } catch (error) {
+    if (!isMissingLifecycleSchemaError(error)) return false;
+    try {
+      const rows = await query<{ status: string | null; paid_date: string | null }>(
+        `SELECT status, paid_date FROM platform.invoices
+         WHERE business = $1
+           AND (
+             ($2::text IS NOT NULL AND (notion_id = $2 OR replace(notion_id, '-', '') = replace($2, '-', '')))
+             OR ($3::text IS NOT NULL AND replace(coalesce(invoice_number, ''), ' ', '') = replace($3, ' ', ''))
+           )
+         LIMIT 1`,
+        [input.business, input.notionId ?? null, input.number ?? null],
+      );
+      const row = rows[0];
+      if (!row) return input.unmatchedOk === true;
+      if (paidLike(row.status, null, row.paid_date)) return false;
+      return !invoiceExcludedFromAutomatedChasing({
+        status: row.status,
+        paidDate: row.paid_date,
+        invoicePresent: true,
+      });
+    } catch {
+      return false;
+    }
+  }
 }
 
 export async function invoiceReminderMarkAllowed(query: Query, notionId: string, business?: string): Promise<boolean> {

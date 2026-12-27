@@ -10,7 +10,7 @@ import { invoiceLive, stageRemindersLive } from "@/lib/platform/test-job";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { finalReminderHourOpen, nativeFinalReminderEnabled, tickNotionReminder } from "@/lib/platform/invoices/make-file";
 import { invoiceCountsAsPaid } from "@/lib/platform/aftercare/monitor";
-import { invoiceReminderMarkAllowed } from "@/lib/platform/invoices/lifecycle-write";
+import { invoiceChaseStillAllowed, invoiceReminderMarkAllowed } from "@/lib/platform/invoices/lifecycle-write";
 import { invoiceRowExcludedFromChasing, readInvoiceLifecycleView } from "@/lib/platform/invoices/lifecycle-read";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
@@ -184,6 +184,17 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     const notion = candidate.source === "notion";
+    const chaseInput = {
+      business,
+      notionId: notion ? candidate.id : undefined,
+      number,
+      unmatchedOk: !notion,
+    };
+    if (!(await invoiceChaseStillAllowed(input.query, chaseInput))) {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
+      continue;
+    }
     if (notion && !(await invoiceReminderMarkAllowed(input.query, candidate.id, business))) {
       summary.skipped += 1;
       summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
@@ -195,6 +206,13 @@ export async function runInvoiceReminders(input: {
     if (!claimed) {
       summary.skipped += 1;
       summary.invoices.push({ number, result: "skipped", reason: "already reminded" });
+      continue;
+    }
+    if (!(await invoiceChaseStillAllowed(input.query, chaseInput))) {
+      if (notion) await releaseSyncedStageReminder({ query: input.query, notionId: candidate.id, sentAt: input.today }).catch(() => undefined);
+      else await releaseInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
       continue;
     }
     const mail = stage && (candidate.type === "stage1" || candidate.type === "stage2")

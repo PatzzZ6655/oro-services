@@ -128,6 +128,9 @@ export async function writeInvoiceStatus(input: {
           if (updated.length === 0) throw new Error("missing invoice");
         },
       });
+      if (written.reason === "invoice_not_found") {
+        return fail("This invoice could not be found. Nothing was changed.");
+      }
       if (written.action === "keep" && written.reason !== "pending_unchanged") {
         return fail("The invoice status was not saved. Nothing was changed.");
       }

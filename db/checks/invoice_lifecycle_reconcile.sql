@@ -97,9 +97,17 @@ WHERE invoice.paid_date IS NOT NULL
   AND NOT platform.invoice_valid_calendar_date(invoice.paid_date)
 ORDER BY invoice.notion_id;
 
-SELECT invoice.notion_id, invoice.amount_ex_gst
+SELECT invoice.notion_id, invoice.amount_ex_gst, audit.legacy_amount_ex_gst
 FROM platform.invoices AS invoice
-WHERE invoice.amount_ex_gst = 0
+JOIN LATERAL (
+  SELECT legacy_amount_ex_gst
+  FROM platform.invoice_lifecycle_backfill_audit
+  WHERE notion_id = invoice.notion_id
+  ORDER BY created_at DESC
+  LIMIT 1
+) AS audit ON true
+WHERE invoice.amount_ex_gst IS DISTINCT FROM audit.legacy_amount_ex_gst
+   OR invoice.amount_ex_gst = 0
 ORDER BY invoice.notion_id;
 
 SELECT audit.notion_id, audit.business, invoice.business AS invoice_business, audit.legacy_status, invoice.status

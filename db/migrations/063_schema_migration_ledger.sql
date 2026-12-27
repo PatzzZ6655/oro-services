@@ -48,9 +48,15 @@ BEGIN
   WHERE migration_id = p_migration_id
   FOR UPDATE;
   IF existing IS NULL THEN
-    INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
-    VALUES (p_migration_id, p_checksum, p_applied_by, p_notes);
-    RETURN 'inserted';
+    BEGIN
+      INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+      VALUES (p_migration_id, p_checksum, p_applied_by, p_notes);
+      RETURN 'inserted';
+    EXCEPTION WHEN unique_violation THEN
+      SELECT checksum INTO existing
+      FROM platform.schema_migrations
+      WHERE migration_id = p_migration_id;
+    END;
   END IF;
   IF existing = p_checksum THEN
     RETURN 'idempotent';

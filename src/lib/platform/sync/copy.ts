@@ -201,17 +201,27 @@ async function writeInvoice(query: Query, business: Business, page: NotionPage):
            $1, $2, $3, (SELECT notion_id FROM platform.jobs WHERE notion_id = $4), $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10
          )
          ON CONFLICT (notion_id) DO UPDATE SET
-           invoice_number = EXCLUDED.invoice_number,
-           job_id = EXCLUDED.job_id,
-           status = EXCLUDED.status,
-           invoice_type = EXCLUDED.invoice_type,
-           issue_date = EXCLUDED.issue_date,
-           paid_date = EXCLUDED.paid_date,
+           invoice_number = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_number ELSE EXCLUDED.invoice_number END,
+           job_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.job_id ELSE EXCLUDED.job_id END,
+           invoice_type = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type ELSE EXCLUDED.invoice_type END,
+           issue_date = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.issue_date ELSE EXCLUDED.issue_date END,
+           paid_date = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.paid_date
+             WHEN coalesce(platform.invoices.paid_date, '') <> '' AND coalesce(EXCLUDED.paid_date, '') = '' THEN platform.invoices.paid_date
+             ELSE EXCLUDED.paid_date
+           END,
            amount_ex_gst = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.amount_ex_gst
              WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
+             WHEN platform.invoices.amount_ex_gst IS NOT NULL THEN platform.invoices.amount_ex_gst
              ELSE EXCLUDED.amount_ex_gst
            END,
-           inactive = EXCLUDED.inactive,
+           inactive = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.inactive ELSE EXCLUDED.inactive END,
+           status = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.status
+             WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' AND lower(coalesce(EXCLUDED.status, '')) NOT LIKE 'paid%' THEN platform.invoices.status
+             ELSE EXCLUDED.status
+           END,
            copied_at = now()`,
         [mapped.notionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, amount, pageIsInactive(page)],
       );

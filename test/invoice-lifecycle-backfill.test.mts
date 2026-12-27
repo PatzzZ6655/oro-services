@@ -50,6 +50,7 @@ function memory(): { query: Query } {
     business text NOT NULL,
     legacy_status text,
     legacy_paid_date text,
+    legacy_amount_ex_gst numeric,
     document_status text,
     delivery_status text,
     payment_status text,

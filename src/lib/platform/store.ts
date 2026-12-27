@@ -183,15 +183,32 @@ export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<v
            issue_date, paid_date, amount_ex_gst, reminder_send, pm_email, notion_created_at
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (notion_id) DO UPDATE SET
-           business = EXCLUDED.business, invoice_number = EXCLUDED.invoice_number, job_id = EXCLUDED.job_id,
-           property_id = EXCLUDED.property_id, customer_id = EXCLUDED.customer_id, status = EXCLUDED.status,
-           invoice_type = EXCLUDED.invoice_type, issue_date = EXCLUDED.issue_date, paid_date = EXCLUDED.paid_date,
+           invoice_number = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_number ELSE EXCLUDED.invoice_number END,
+           job_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.job_id ELSE EXCLUDED.job_id END,
+           property_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.property_id ELSE EXCLUDED.property_id END,
+           customer_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.customer_id ELSE EXCLUDED.customer_id END,
+           status = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.status
+             WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' AND lower(coalesce(EXCLUDED.status, '')) NOT LIKE 'paid%' THEN platform.invoices.status
+             ELSE EXCLUDED.status
+           END,
+           invoice_type = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type ELSE EXCLUDED.invoice_type END,
+           issue_date = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.issue_date ELSE EXCLUDED.issue_date END,
+           paid_date = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.paid_date
+             WHEN coalesce(platform.invoices.paid_date, '') <> '' AND coalesce(EXCLUDED.paid_date, '') = '' THEN platform.invoices.paid_date
+             ELSE EXCLUDED.paid_date
+           END,
            amount_ex_gst = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.amount_ex_gst
              WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
+             WHEN platform.invoices.amount_ex_gst IS NOT NULL THEN platform.invoices.amount_ex_gst
              ELSE EXCLUDED.amount_ex_gst
            END,
-           reminder_send = EXCLUDED.reminder_send, pm_email = EXCLUDED.pm_email,
-           notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
+           reminder_send = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.reminder_send ELSE EXCLUDED.reminder_send END,
+           pm_email = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.pm_email ELSE EXCLUDED.pm_email END,
+           notion_created_at = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.notion_created_at ELSE EXCLUDED.notion_created_at END,
+           copied_at = now()`,
         [
           row.notionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
           empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), amount,

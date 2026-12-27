@@ -98,6 +98,15 @@ BEGIN
     FOR UPDATE;
   END IF;
 
+  IF NOT v_exists AND v_mode = 'status_only' THEN
+    action := 'keep';
+    reason := 'invoice_not_found';
+    out_notion_id := v_id;
+    out_lifecycle_version := 0;
+    RETURN NEXT;
+    RETURN;
+  END IF;
+
   IF v_exists AND current_row.business IS NOT NULL AND v_business IS NOT NULL AND current_row.business <> v_business THEN
     action := 'keep';
     reason := 'entity_conflict';
@@ -179,15 +188,13 @@ BEGIN
       v_keep_reason := 'stale_event';
     ELSIF v_priority = 0 THEN
       v_keep_reason := 'untrusted_source';
-    ELSIF review_row.review_state = 'manually_adjudicated' AND v_low_trust
-          AND coalesce(v_status, '') IS NOT DISTINCT FROM coalesce(review_row.legacy_status_seen, current_row.status)
-          AND coalesce(v_paid_date, '') IS NOT DISTINCT FROM coalesce(review_row.legacy_paid_date_seen, current_row.paid_date, '') THEN
-      v_keep_reason := 'manual_adjudication_unchanged';
-    ELSIF v_low_trust AND v_paid_now AND NOT v_paid_incoming THEN
+    ELSIF review_row.review_state = 'manually_adjudicated' AND (v_low_trust OR v_source = 'native_sent') THEN
+      v_keep_reason := 'manual_adjudication_protected';
+    ELSIF (v_low_trust OR v_source = 'native_sent') AND v_paid_now AND NOT v_paid_incoming THEN
       v_keep_reason := 'stale_sync_cannot_unpay';
-    ELSIF v_low_trust AND v_paid_now AND coalesce(v_paid_date, '') = '' AND coalesce(current_row.paid_date, '') <> '' THEN
+    ELSIF (v_low_trust OR v_source = 'native_sent') AND v_paid_now AND coalesce(v_paid_date, '') = '' AND coalesce(current_row.paid_date, '') <> '' THEN
       v_keep_reason := 'stale_sync_cannot_clear_paid_date';
-    ELSIF v_low_trust AND v_current_priority > v_priority AND v_paid_now THEN
+    ELSIF (v_low_trust OR v_source = 'native_sent') AND v_current_priority > v_priority THEN
       v_keep_reason := 'lower_priority_sync';
     ELSIF review_row.review_state = 'pending_manual_review'
           AND coalesce(v_status, '') IS NOT DISTINCT FROM coalesce(current_row.status, '')
@@ -266,11 +273,12 @@ BEGIN
     updated_at = now();
 
   INSERT INTO platform.invoice_lifecycle_backfill_audit (
-    notion_id, business, legacy_status, legacy_paid_date,
+    notion_id, business, legacy_status, legacy_paid_date, legacy_amount_ex_gst,
     document_status, delivery_status, payment_status,
     review_state, mapping_rule, paid_date_precision, batch_id, write_source, lifecycle_version
   ) VALUES (
     v_id, coalesce(v_business, ''), v_status, NULLIF(v_paid_date, ''),
+    (SELECT amount_ex_gst FROM platform.invoices WHERE notion_id = v_id),
     CASE WHEN v_apply_3d THEN v_doc ELSE coalesce(current_row.document_status, 'draft') END,
     CASE WHEN v_apply_3d THEN v_delivery ELSE coalesce(current_row.delivery_status, 'not_sent') END,
     CASE WHEN v_apply_3d THEN v_payment ELSE coalesce(current_row.payment_status, 'unpaid') END,

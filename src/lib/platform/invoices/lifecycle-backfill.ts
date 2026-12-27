@@ -137,15 +137,16 @@ export async function applyInvoiceLifecycleBackfill(
     );
     await query(
       `INSERT INTO platform.invoice_lifecycle_backfill_audit (
-         notion_id, business, legacy_status, legacy_paid_date,
+         notion_id, business, legacy_status, legacy_paid_date, legacy_amount_ex_gst,
          document_status, delivery_status, payment_status,
          review_state, mapping_rule, paid_date_precision, batch_id, write_source, lifecycle_version
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'backfill', $12)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'backfill', $13)`,
       [
         item.notionId,
         item.business,
         item.legacyStatus,
         item.legacyPaidDate,
+        item.amountExGst,
         item.documentStatus,
         item.deliveryStatus,
         item.paymentStatus,

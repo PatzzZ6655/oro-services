@@ -141,7 +141,7 @@ WHERE platform.invoice_lifecycle_review.review_state <> 'manually_adjudicated'
   );
 
 INSERT INTO platform.invoice_lifecycle_backfill_audit (
-  notion_id, business, legacy_status, legacy_paid_date,
+  notion_id, business, legacy_status, legacy_paid_date, legacy_amount_ex_gst,
   document_status, delivery_status, payment_status,
   review_state, mapping_rule, paid_date_precision, batch_id, write_source, lifecycle_version
 )
@@ -150,6 +150,7 @@ SELECT
   invoice.business,
   invoice.status,
   invoice.paid_date,
+  invoice.amount_ex_gst,
   invoice.document_status,
   invoice.delivery_status,
   invoice.payment_status,

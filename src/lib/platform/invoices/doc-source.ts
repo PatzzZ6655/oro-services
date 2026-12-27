@@ -151,7 +151,21 @@ export async function writeNotionInvoiceSent(input: {
           await opened.query(
             `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, issue_date = EXCLUDED.issue_date, invoice_type = EXCLUDED.invoice_type`,
+             ON CONFLICT (notion_id) DO UPDATE SET
+               status = CASE
+                 WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.status
+                 WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' OR coalesce(platform.invoices.paid_date, '') <> '' THEN platform.invoices.status
+                 ELSE EXCLUDED.status
+               END,
+               issue_date = CASE
+                 WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.issue_date
+                 WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' OR coalesce(platform.invoices.paid_date, '') <> '' THEN platform.invoices.issue_date
+                 ELSE EXCLUDED.issue_date
+               END,
+               invoice_type = CASE
+                 WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type
+                 ELSE EXCLUDED.invoice_type
+               END`,
             [pageId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
           );
         },

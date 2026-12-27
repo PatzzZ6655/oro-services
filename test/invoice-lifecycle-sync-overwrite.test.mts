@@ -59,7 +59,7 @@ test("manual adjudication is kept when delayed sync repeats the same legacy stat
     eventAt: "2026-12-22T00:00:00.000Z",
   });
   assert.equal(decision.action, "keep");
-  assert.equal(decision.reason, "manual_adjudication_unchanged");
+  assert.equal(decision.reason, "manual_adjudication_protected");
 });
 
 test("pending review stays pending when the legacy status is unchanged", () => {
