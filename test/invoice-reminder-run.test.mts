@@ -3,6 +3,15 @@ import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
 import { runInvoiceReminders } from "@/lib/platform/billing/invoice-reminder-run";
 
+function cleanLegacyProbe(sql: string): void {
+  if (
+    sql.includes("WHERE false")
+    || sql.includes("pg_proc")
+  ) {
+    throw Object.assign(new Error("column document_status does not exist"), { code: "42703" });
+  }
+}
+
 function row(input: { id: string; number: string; business: "emoro" | "emporo"; test: boolean; due: string; issue?: string; sentAt?: string; reminded?: string; paid?: string; type?: string; messageId?: string; emailSubject?: string; notionStatus?: string; notionPaidDate?: string; jobStatus?: string }) {
   return {
     id: input.id,
@@ -32,6 +41,7 @@ function row(input: { id: string; number: string; business: "emoro" | "emporo"; 
 test("automatic reminders send a TEST job only to the test inbox, and send nothing real while the switch is off", async () => {
   const sent: { to: string; cc: string }[] = [];
   const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
     if (sql.includes("FROM platform.billing_docs d")) {
       return [
         row({ id: "11111111-1111-1111-1111-111111111111", number: "TEST_INV_S001", business: "emoro", test: true, due: "2026-11-01" }),
@@ -62,6 +72,7 @@ test("automatic reminders send a TEST job only to the test inbox, and send nothi
 test("a real job is not reminded even when the invoice switch is on", async () => {
   const sent: { to: string; cc: string }[] = [];
   const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
     if (sql.includes("FROM platform.billing_docs d")) {
       return [row({ id: "22222222-2222-2222-2222-222222222222", number: "EMB_INV_0171", business: "emoro", test: false, due: "2026-11-01" })];
     }
@@ -115,6 +126,7 @@ test("a real job is not reminded even when the invoice switch is on", async () =
 test("a reminder uses the issue date plus 45 days when the due date is not 30 days after issue", async () => {
   const sent: string[] = [];
   const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
     if (sql.includes("FROM platform.billing_docs d")) {
       return [
         row({ id: "33333333-3333-3333-3333-333333333333", number: "TEST_INV_S010", business: "emoro", test: true, issue: "2026-10-01", due: "2026-12-20" }),
@@ -159,6 +171,7 @@ test("a stage invoice is reminded once, 14 days after the issue date, and a depo
   });
   const deposit = row({ id: "77777777-7777-7777-7777-777777777777", number: "TEST_INV_S017", business: "emoro", test: true, type: "deposit", issue: "2026-10-01", due: "2026-10-31" });
   const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
     if (sql.includes("FROM platform.billing_docs d")) return [stage, deposit];
     if (sql.includes("UPDATE") && sql.includes("reminderSentAt")) return [{ id: "claimed" }];
     return [];
@@ -202,6 +215,7 @@ test("a stage invoice is reminded once, 14 days after the issue date, and a depo
 test("a real stage reminder goes to the property manager only when the stage switch is on, and a real final stays with Make", async () => {
   const sent: { to: string; cc: string; text: string }[] = [];
   const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
     if (sql.includes("FROM platform.billing_docs d")) {
       return [
         row({ id: "88888888-8888-8888-8888-888888888888", number: "EMB_INV_S018", business: "emoro", test: false, type: "stage2", issue: "2026-12-01", due: "2026-12-08" }),
@@ -264,6 +278,10 @@ test("a real stage reminder goes to the property manager only when the stage swi
 test("a stage invoice already 14 days overdue before the cutoff is skipped, and a synced one is reminded after the cutoff", async () => {
   const sent: { to: string; cc: string; text: string }[] = [];
   const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
+    if (sql.includes("FROM platform.invoices") && sql.includes("business = $1")) {
+      return [{ notion_id: "notion-stage-1", status: "Send (Stage 1 Tax Invoice)", paid_date: "" }];
+    }
     if (sql.includes("FROM platform.invoices i") && sql.includes("r.review_state") && sql.includes("i.business = $1")) {
       return [{ notion_id: "notion-stage-1", business: "emoro", status: "Send (Stage 1 Tax Invoice)", paid_date: "", review_state: null }];
     }

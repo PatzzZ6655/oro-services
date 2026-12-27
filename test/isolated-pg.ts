@@ -33,7 +33,7 @@ function migrationSql(name: string): string {
   return readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
 }
 
-export async function openIsolatedPg(options: { lifecycle?: boolean } = {}): Promise<IsolatedPg> {
+export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?: string[] } = {}): Promise<IsolatedPg> {
   await assertIsolatedPostgres();
   const database = `a2_${randomUUID().replace(/-/g, "")}`;
   const admin = new Client({ connectionString: isolatedPgUrl() });
@@ -50,8 +50,15 @@ export async function openIsolatedPg(options: { lifecycle?: boolean } = {}): Pro
     "004_platform.sql",
     "006_platform_shadow_fields.sql",
     "025_platform_billing.sql",
+    "027_native_job.sql",
+    "020_platform_job_visits.sql",
+    "029_departures.sql",
+    "030_leaves.sql",
+    "036_missed_step_alerts.sql",
   ];
-  if (options.lifecycle !== false) {
+  if (options.migrations) {
+    files.push(...options.migrations);
+  } else if (options.lifecycle !== false) {
     files.push(
       "056_email_outbox_invoice_lifecycle.sql",
       "063_schema_migration_ledger.sql",

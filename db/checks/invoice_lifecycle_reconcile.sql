@@ -68,6 +68,11 @@ WHERE review.review_state = 'auto_mapped'
     OR (btrim(coalesce(invoice.status, '')) IN ('Sent (Deposit Tax Invoice)', 'Send (Stage 1 Tax Invoice)', 'Send (Stage 2 Tax Invoice)', 'Sent (Final Tax Invoice)', 'Sent', 'Overdue')
         AND (invoice.document_status, invoice.delivery_status, invoice.payment_status) IS DISTINCT FROM ('issued', 'sent', 'unpaid'))
     OR (btrim(coalesce(invoice.status, '')) = 'Paid (Final)' AND (invoice.document_status, invoice.delivery_status, invoice.payment_status) IS DISTINCT FROM ('issued', 'sent', 'paid'))
+    OR (
+      btrim(coalesce(invoice.status, '')) IN ('Paid (Deposit)_Webhook', 'Paid (Stage 1)', 'Paid (Stage 2)', 'Paid (Deposit)')
+      AND platform.invoice_valid_calendar_date(invoice.paid_date)
+      AND (invoice.document_status, invoice.delivery_status, invoice.payment_status) IS DISTINCT FROM ('issued', 'sent', 'paid')
+    )
     OR (btrim(coalesce(invoice.status, '')) = 'Bad Debt' AND (invoice.document_status, invoice.delivery_status, invoice.payment_status) IS DISTINCT FROM ('issued', 'sent', 'written_off'))
   )
 ORDER BY invoice.notion_id;
@@ -99,15 +104,17 @@ ORDER BY invoice.notion_id;
 
 SELECT invoice.notion_id, invoice.amount_ex_gst, audit.legacy_amount_ex_gst
 FROM platform.invoices AS invoice
-JOIN LATERAL (
+LEFT JOIN LATERAL (
   SELECT legacy_amount_ex_gst
   FROM platform.invoice_lifecycle_backfill_audit
   WHERE notion_id = invoice.notion_id
-  ORDER BY created_at DESC
+  ORDER BY lifecycle_version DESC NULLS LAST, created_at DESC, id DESC
   LIMIT 1
 ) AS audit ON true
-WHERE invoice.amount_ex_gst IS DISTINCT FROM audit.legacy_amount_ex_gst
-   OR invoice.amount_ex_gst = 0
+WHERE audit.legacy_amount_ex_gst IS NULL AND NOT EXISTS (
+    SELECT 1 FROM platform.invoice_lifecycle_backfill_audit missing WHERE missing.notion_id = invoice.notion_id
+  )
+   OR invoice.amount_ex_gst IS DISTINCT FROM audit.legacy_amount_ex_gst
 ORDER BY invoice.notion_id;
 
 SELECT audit.notion_id, audit.business, invoice.business AS invoice_business, audit.legacy_status, invoice.status

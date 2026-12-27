@@ -194,6 +194,10 @@ export function decideInvoiceLifecycleWrite(
     return { action: "keep", reason: "lower_priority_sync" };
   }
 
+  if (current.reviewState === "pending_manual_review" && lowTrust(incoming.source)) {
+    return { action: "keep", reason: "pending_protected" };
+  }
+
   if (mapping.reviewState === "pending_manual_review") {
     if (
       (incoming.status ?? "") === (current.status ?? "")
@@ -208,22 +212,96 @@ export function decideInvoiceLifecycleWrite(
   return { action: "apply", reason: mapping.mappingRule };
 }
 
-export async function invoiceLifecycleWriteReady(query: Query): Promise<boolean> {
+export type InvoiceSchemaCapability = "full_lifecycle" | "clean_legacy" | "partial_or_invalid";
+
+async function probeSchemaObject(query: Query, sql: string, emptyRequired = false): Promise<"present" | "absent" | "invalid"> {
   try {
-    const rows = await query(`SELECT document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE false`);
-    return rows.length === 0;
+    const rows = await query(sql);
+    if (emptyRequired && rows.length !== 0) return "invalid";
+    if (!emptyRequired && rows.length === 0) return "absent";
+    return "present";
   } catch (error) {
-    if (isMissingLifecycleSchemaError(error)) return false;
-    throw error;
+    if (isMissingLifecycleSchemaError(error)) return "absent";
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    if (/pg_proc|does not exist|pg-mem/i.test(message)) return "absent";
+    return "invalid";
   }
 }
 
-export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInput): Promise<InvoiceWriteResult> {
-  const ready = await invoiceLifecycleWriteReady(input.query);
+export async function detectInvoiceSchemaCapability(query: Query): Promise<InvoiceSchemaCapability> {
+  const columns = await probeSchemaObject(
+    query,
+    `SELECT document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE false`,
+    true,
+  );
+  const review = await probeSchemaObject(query, `SELECT review_state FROM platform.invoice_lifecycle_review WHERE false`, true);
+  const audit = await probeSchemaObject(query, `SELECT notion_id FROM platform.invoice_lifecycle_backfill_audit WHERE false`, true);
+  const outbox = await probeSchemaObject(query, `SELECT id FROM platform.email_outbox WHERE false`, true);
+  const writer = await probeSchemaObject(
+    query,
+    `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'platform' AND p.proname = 'write_invoice_lifecycle'`,
+  );
+  const states = [columns, review, audit, outbox, writer];
+  if (states.includes("invalid")) return "partial_or_invalid";
+  if (states.every((state) => state === "present")) return "full_lifecycle";
+  if (states.every((state) => state === "absent")) return "clean_legacy";
+  return "partial_or_invalid";
+}
 
-  if (!ready) {
+export async function invoiceLifecycleWriteReady(query: Query): Promise<boolean> {
+  return (await detectInvoiceSchemaCapability(query)) === "full_lifecycle";
+}
+
+export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInput): Promise<InvoiceWriteResult> {
+  const capability = await detectInvoiceSchemaCapability(input.query);
+  if (capability === "partial_or_invalid") {
+    throw Object.assign(new Error("partial invoice lifecycle schema"), { code: "A2_PARTIAL_SCHEMA" });
+  }
+
+  if (capability === "clean_legacy") {
     if (!input.legacyWrite) {
       throw new Error("Legacy invoice write is required when lifecycle schema is absent.");
+    }
+    const existing = await input.query<{ notion_id: string; business: string | null }>(
+      `SELECT notion_id, business FROM platform.invoices WHERE notion_id = $1`,
+      [input.notionId],
+    );
+    if (existing.length === 0) {
+      const normalized = await input.query<{ notion_id: string; business: string | null }>(
+        `SELECT notion_id, business FROM platform.invoices`,
+      ).catch(() => []);
+      const match = normalized.filter((row) => row.notion_id.replace(/-/g, "") === input.notionId.replace(/-/g, ""));
+      existing.push(...match);
+    }
+    if (existing.length > 1) {
+      return {
+        ok: false,
+        action: "keep",
+        reason: "entity_conflict",
+        notionId: input.notionId,
+        lifecycleVersion: 0,
+        schema: "legacy",
+      };
+    }
+    if (existing[0] && input.business && existing[0].business && existing[0].business !== input.business) {
+      return {
+        ok: false,
+        action: "keep",
+        reason: "entity_conflict",
+        notionId: existing[0].notion_id,
+        lifecycleVersion: 0,
+        schema: "legacy",
+      };
+    }
+    if (input.mode === "status_only" && existing.length === 0) {
+      return {
+        ok: false,
+        action: "keep",
+        reason: "invoice_not_found",
+        notionId: input.notionId,
+        lifecycleVersion: 0,
+        schema: "legacy",
+      };
     }
     await input.legacyWrite();
     return {
@@ -307,109 +385,73 @@ export async function syncInvoiceLifecycleAfterWrite(input: {
   return { action: result.action, reason: result.reason };
 }
 
+function invoiceIdentitySql(alias = ""): string {
+  const prefix = alias ? `${alias}.` : "";
+  return `${prefix}business = $1
+    AND ($2::text IS NULL OR ${prefix}notion_id = $2 OR replace(${prefix}notion_id, '-', '') = replace($2, '-', ''))
+    AND ($3::text IS NULL OR replace(coalesce(${prefix}invoice_number, ''), ' ', '') = replace($3, ' ', ''))`;
+}
+
 export async function invoiceChaseStillAllowed(query: Query, input: {
   business: string;
   notionId?: string;
   number?: string;
   unmatchedOk?: boolean;
 }): Promise<boolean> {
+  if (!input.business || (!input.notionId && !input.number)) return false;
+  let capability: InvoiceSchemaCapability;
   try {
-    const rows = await query<{
-      notion_id: string;
-      status: string | null;
-      paid_date: string | null;
-      review_state: string | null;
-    }>(
-      `SELECT i.notion_id, i.status, i.paid_date, r.review_state
-       FROM platform.invoices i
-       LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
-       WHERE i.business = $1
-         AND (
-           ($2::text IS NOT NULL AND (i.notion_id = $2 OR replace(i.notion_id, '-', '') = replace($2, '-', '')))
-           OR ($3::text IS NOT NULL AND replace(coalesce(i.invoice_number, ''), ' ', '') = replace($3, ' ', ''))
-         )
-       LIMIT 1`,
-      [input.business, input.notionId ?? null, input.number ?? null],
-    );
-    const row = rows[0];
-    if (!row) return input.unmatchedOk === true;
-    if (paidLike(row.status, null, row.paid_date)) return false;
-    return !invoiceExcludedFromAutomatedChasing({
-      status: row.status,
-      paidDate: row.paid_date,
-      reviewState: row.review_state,
-      invoicePresent: true,
-    });
-  } catch (error) {
-    if (!isMissingLifecycleSchemaError(error)) return false;
-    try {
-      const rows = await query<{ status: string | null; paid_date: string | null }>(
-        `SELECT status, paid_date FROM platform.invoices
-         WHERE business = $1
-           AND (
-             ($2::text IS NOT NULL AND (notion_id = $2 OR replace(notion_id, '-', '') = replace($2, '-', '')))
-             OR ($3::text IS NOT NULL AND replace(coalesce(invoice_number, ''), ' ', '') = replace($3, ' ', ''))
-           )
-         LIMIT 1`,
+    capability = await detectInvoiceSchemaCapability(query);
+  } catch {
+    return false;
+  }
+  if (capability === "partial_or_invalid") return false;
+  try {
+    if (capability === "full_lifecycle") {
+      const rows = await query<{
+        notion_id: string;
+        status: string | null;
+        paid_date: string | null;
+        payment_status: string | null;
+        review_state: string | null;
+      }>(
+        `SELECT i.notion_id, i.status, i.paid_date, i.payment_status, r.review_state
+         FROM platform.invoices i
+         LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
+         WHERE ${invoiceIdentitySql("i")}`,
         [input.business, input.notionId ?? null, input.number ?? null],
       );
+      if (rows.length === 0) return input.unmatchedOk === true;
+      if (rows.length !== 1) return false;
       const row = rows[0];
-      if (!row) return input.unmatchedOk === true;
-      if (paidLike(row.status, null, row.paid_date)) return false;
+      if (!row?.review_state) return false;
+      if (paidLike(row.status, row.payment_status, row.paid_date)) return false;
       return !invoiceExcludedFromAutomatedChasing({
         status: row.status,
         paidDate: row.paid_date,
+        reviewState: row.review_state,
         invoicePresent: true,
       });
-    } catch {
-      return false;
     }
+    const rows = await query<{ status: string | null; paid_date: string | null }>(
+      `SELECT status, paid_date FROM platform.invoices WHERE ${invoiceIdentitySql()}`,
+      [input.business, input.notionId ?? null, input.number ?? null],
+    );
+    if (rows.length === 0) return input.unmatchedOk === true;
+    if (rows.length !== 1) return false;
+    const row = rows[0];
+    if (paidLike(row?.status, null, row?.paid_date)) return false;
+    return !invoiceExcludedFromAutomatedChasing({
+      status: row?.status,
+      paidDate: row?.paid_date,
+      invoicePresent: true,
+    });
+  } catch {
+    return false;
   }
 }
 
 export async function invoiceReminderMarkAllowed(query: Query, notionId: string, business?: string): Promise<boolean> {
-  try {
-    const rows = await query<{
-      notion_id: string;
-      business: string | null;
-      status: string | null;
-      paid_date: string | null;
-      review_state: string | null;
-    }>(
-      `SELECT i.notion_id, i.business, i.status, i.paid_date, r.review_state
-       FROM platform.invoices i
-       LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
-       WHERE (i.notion_id = $1 OR replace(i.notion_id, '-', '') = replace($1, '-', ''))
-         AND ($2::text IS NULL OR i.business = $2)
-       LIMIT 1`,
-      [notionId, business ?? null],
-    );
-    const row = rows[0];
-    if (!row) return false;
-    return !invoiceExcludedFromAutomatedChasing({
-      status: row.status,
-      paidDate: row.paid_date,
-      reviewState: row.review_state,
-      invoicePresent: true,
-    });
-  } catch (error) {
-    if (!isMissingLifecycleSchemaError(error)) return false;
-    try {
-      const rows = await query<{ status: string | null; paid_date: string | null }>(
-        `SELECT status, paid_date FROM platform.invoices
-         WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')
-         LIMIT 1`,
-        [notionId],
-      );
-      const row = rows[0];
-      if (!row) return false;
-      return !invoiceExcludedFromAutomatedChasing({
-        status: row.status,
-        paidDate: row.paid_date,
-        invoicePresent: true,
-      });
-    } catch {
-      return false;
-    }
-  }
+  if (!business) return false;
+  return invoiceChaseStillAllowed(query, { business, notionId });
 }

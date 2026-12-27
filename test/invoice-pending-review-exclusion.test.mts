@@ -71,19 +71,19 @@ test("reminder mark is refused for pending rows and still allowed when review ta
     }
     return [{ status: "Refund", paid_date: "" }];
   }) as Query;
-  assert.equal(await invoiceReminderMarkAllowed(pendingQuery, "inv-refund"), false);
+  assert.equal(await invoiceReminderMarkAllowed(pendingQuery, "inv-refund", "emoro"), false);
 
   const legacyQuery = (async (sql: string) => {
     if (sql.includes("invoice_lifecycle_review")) throw new Error("missing table");
     return [{ status: "Sent (Final Tax Invoice)", paid_date: "" }];
   }) as Query;
-  assert.equal(await invoiceReminderMarkAllowed(legacyQuery, "inv-sent"), false);
+  assert.equal(await invoiceReminderMarkAllowed(legacyQuery, "inv-sent", "emoro"), false);
 
   const unknownLegacy = (async (sql: string) => {
     if (sql.includes("invoice_lifecycle_review")) throw new Error("missing table");
     return [{ status: "Mystery", paid_date: "" }];
   }) as Query;
-  assert.equal(await invoiceReminderMarkAllowed(unknownLegacy, "inv-unknown"), false);
+  assert.equal(await invoiceReminderMarkAllowed(unknownLegacy, "inv-unknown", "emoro"), false);
 });
 
 test("read and reminder modules keep pending exclusion wired without enabling the 3D flag", () => {

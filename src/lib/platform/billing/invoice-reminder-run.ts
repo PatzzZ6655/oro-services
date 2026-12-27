@@ -215,6 +215,13 @@ export async function runInvoiceReminders(input: {
       summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
       continue;
     }
+    if (!(await invoiceChaseStillAllowed(input.query, chaseInput))) {
+      if (notion) await releaseSyncedStageReminder({ query: input.query, notionId: candidate.id, sentAt: input.today }).catch(() => undefined);
+      else await releaseInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
+      continue;
+    }
     const mail = stage && (candidate.type === "stage1" || candidate.type === "stage2")
       ? stageReminderEmail({ business, number, address: candidate.address, stage: candidate.type })
       : reminderEmail({ business, number, address: candidate.address });

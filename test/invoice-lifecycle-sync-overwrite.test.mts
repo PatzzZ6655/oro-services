@@ -77,7 +77,7 @@ test("pending review stays pending when the legacy status is unchanged", () => {
     source: "notion_sync",
   });
   assert.equal(decision.action, "keep");
-  assert.equal(decision.reason, "pending_unchanged");
+  assert.equal(decision.reason, "pending_protected");
 });
 
 test("a real manual unpaid write can reverse paid, unlike a stale sync", () => {

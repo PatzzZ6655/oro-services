@@ -196,11 +196,8 @@ BEGIN
       v_keep_reason := 'stale_sync_cannot_clear_paid_date';
     ELSIF (v_low_trust OR v_source = 'native_sent') AND v_current_priority > v_priority THEN
       v_keep_reason := 'lower_priority_sync';
-    ELSIF review_row.review_state = 'pending_manual_review'
-          AND coalesce(v_status, '') IS NOT DISTINCT FROM coalesce(current_row.status, '')
-          AND coalesce(v_paid_date, '') IS NOT DISTINCT FROM coalesce(current_row.paid_date, '')
-          AND v_low_trust THEN
-      v_keep_reason := 'pending_unchanged';
+    ELSIF review_row.review_state = 'pending_manual_review' AND v_low_trust THEN
+      v_keep_reason := 'pending_protected';
     END IF;
   END IF;
 
@@ -269,7 +266,7 @@ BEGIN
     legacy_status_seen = EXCLUDED.legacy_status_seen,
     legacy_paid_date_seen = EXCLUDED.legacy_paid_date_seen,
     last_write_source = EXCLUDED.last_write_source,
-    last_event_at = EXCLUDED.last_event_at,
+    last_event_at = COALESCE(EXCLUDED.last_event_at, platform.invoice_lifecycle_review.last_event_at),
     updated_at = now();
 
   INSERT INTO platform.invoice_lifecycle_backfill_audit (

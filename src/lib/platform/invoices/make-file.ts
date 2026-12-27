@@ -85,10 +85,24 @@ export async function tickNotionReminder(input: {
     if (!opened) return false;
     if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) return false;
     if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) return false;
-    await opened.query(
-      `UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
-      [page.pageId],
+    const marked = await opened.query<{ notion_id: string }>(
+      `UPDATE platform.invoices SET reminder_send = true
+       WHERE business = $2
+         AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+         AND lower(coalesce(status, '')) NOT LIKE 'paid%'
+         AND coalesce(paid_date, '') = ''
+       RETURNING notion_id`,
+      [page.pageId, input.business],
     );
+    if (marked.length !== 1) return false;
+    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) {
+      await opened.query(
+        `UPDATE platform.invoices SET reminder_send = false
+         WHERE business = $2 AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
+        [page.pageId, input.business],
+      );
+      return false;
+    }
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,

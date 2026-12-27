@@ -166,7 +166,7 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
 }
 
 async function writeDocuments(query: Query, business: Business, parentKind: "quote" | "invoice", parentId: string, documents: { id: string; label: string; externalId: string; url: string }[]): Promise<void> {
-  await query(`DELETE FROM platform.documents WHERE parent_kind = $1 AND parent_id = $2`, [parentKind, parentId]);
+  await query(`DELETE FROM platform.documents WHERE business = $1 AND parent_kind = $2 AND parent_id = $3`, [business, parentKind, parentId]);
   for (const document of documents) {
     if (!document.externalId && !document.url) continue;
     await query(
@@ -178,10 +178,10 @@ async function writeDocuments(query: Query, business: Business, parentKind: "quo
   }
 }
 
-async function writeInvoice(query: Query, business: Business, page: NotionPage): Promise<void> {
+export async function writeSyncedInvoice(query: Query, business: Business, page: NotionPage): Promise<void> {
   const mapped = mapInvoice(business, page);
   const amount = money(mapped.amountExGst);
-  await writeInvoiceWithLifecycle({
+  const written = await writeInvoiceWithLifecycle({
     query,
     notionId: mapped.notionId,
     business,
@@ -227,10 +227,16 @@ async function writeInvoice(query: Query, business: Business, page: NotionPage):
       );
     },
   });
+  if (written.action === "keep") return;
   await query(
-    `UPDATE platform.invoices SET inactive = $2 WHERE notion_id = $1`,
-    [mapped.notionId, pageIsInactive(page)],
-  ).catch(() => undefined);
+    `UPDATE platform.invoices SET inactive = $3
+     WHERE business = $2
+       AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
+    [mapped.notionId, business, pageIsInactive(page)],
+  ).catch((error: unknown) => {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+    if (code !== "42703") throw error;
+  });
   await writeDocuments(query, business, "invoice", mapped.notionId, mapped.documents);
 }
 
@@ -407,7 +413,7 @@ async function writePage(query: Query, source: SyncSource, page: NotionPage): Pr
     return writeJob(query, source.business, page);
   }
   if (source.kind === "invoice") {
-    await writeInvoice(query, source.business, page);
+    await writeSyncedInvoice(query, source.business, page);
     return true;
   }
   if (source.kind === "quote") {
