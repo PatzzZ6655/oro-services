@@ -4,6 +4,7 @@ import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import type { Query } from "@/lib/jobs/queries";
 import { invoiceReminderMarkAllowed, writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const notionVersion = "2025-09-03";
 
@@ -57,42 +58,61 @@ export function notionReminderSentProperties(overdue: boolean): Record<string, u
   return properties;
 }
 
-/** Marks reminder_send for an owned invoice. A failed re-check only undoes a mark this run created. */
+/** Marks reminder_send for an owned invoice inside one locked transaction. A rejection rolls back and never clears another workflow's committed mark. */
 export async function markOwnedInvoiceReminder(query: Query, notionId: string, business: string): Promise<boolean> {
-  if (!(await invoiceReminderMarkAllowed(query, notionId, business))) return false;
-  if (!(await invoiceReminderMarkAllowed(query, notionId, business))) return false;
-  const claimed = await query<{ notion_id: string }>(
-    `UPDATE platform.invoices SET reminder_send = true
-     WHERE business = $2
-       AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
-       AND coalesce(reminder_send, false) IS NOT TRUE
-       AND lower(coalesce(status, '')) NOT LIKE 'paid%'
-       AND coalesce(paid_date, '') = ''
-     RETURNING notion_id`,
-    [notionId, business],
-  );
-  const claimedThisRun = claimed.length === 1;
-  if (!claimedThisRun) {
-    const current = await query<{ reminder_send: boolean | null }>(
-      `SELECT reminder_send FROM platform.invoices
-       WHERE business = $2
-         AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
-      [notionId, business],
-    );
-    if (current[0]?.reminder_send === true && (await invoiceReminderMarkAllowed(query, notionId, business))) return true;
-    return false;
+  try {
+    return await runQueryTransaction(query, async (tx) => {
+      const locked = await tx<{ notion_id: string; reminder_send: boolean | null }>(
+        `SELECT notion_id, reminder_send FROM platform.invoices
+         WHERE business = $2
+           AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+         FOR UPDATE`,
+        [notionId, business],
+      );
+      if (locked.length !== 1 || !locked[0]?.notion_id) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      const canonicalId = locked[0].notion_id;
+      await tx(
+        `SELECT notion_id FROM platform.invoice_lifecycle_review WHERE notion_id = $1 FOR UPDATE`,
+        [canonicalId],
+      ).catch((error: unknown) => {
+        const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+        if (code !== "42P01") throw error;
+        return [];
+      });
+      if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      if (locked[0].reminder_send === true) {
+        if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
+          throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+        }
+        return true;
+      }
+      const marked = await tx<{ notion_id: string }>(
+        `UPDATE platform.invoices SET reminder_send = true
+         WHERE business = $2
+           AND notion_id = $1
+           AND coalesce(reminder_send, false) IS NOT TRUE
+           AND lower(coalesce(status, '')) NOT LIKE 'paid%'
+           AND coalesce(paid_date, '') = ''
+         RETURNING notion_id`,
+        [canonicalId, business],
+      );
+      if (marked.length !== 1) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      return true;
+    });
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+    if (code === "A2_REMINDER_REJECTED") return false;
+    throw error;
   }
-  if (!(await invoiceReminderMarkAllowed(query, notionId, business))) {
-    await query(
-      `UPDATE platform.invoices SET reminder_send = false
-       WHERE business = $2
-         AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
-         AND reminder_send IS TRUE`,
-      [notionId, business],
-    );
-    return false;
-  }
-  return true;
 }
 
 /** Ticks reminder send, and sets Overdue for a final payment reminder. A missing page is left alone. */

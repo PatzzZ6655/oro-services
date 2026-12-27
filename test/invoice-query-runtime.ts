@@ -10,6 +10,12 @@ export function attachPgMemInvoiceRuntime(
   query: Query,
 ): Query {
   db.public.registerFunction({
+    name: "replace",
+    args: ["text", "text", "text"],
+    returns: "text",
+    implementation: (value: string, search: string, replacement: string) => String(value ?? "").split(String(search)).join(String(replacement)),
+  } as never);
+  db.public.registerFunction({
     name: "hashtext",
     args: ["text"],
     returns: "int",

@@ -12,7 +12,8 @@ import type {
 } from "@/lib/platform/map";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
-import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
+import { writeInvoiceWithLifecycle, type InvoiceWriteResult } from "@/lib/platform/invoices/lifecycle-write";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 function empty(value: string): string | null {
   const trimmed = value.trim();
@@ -157,9 +158,9 @@ export async function upsertQuote(query: Query, row: MappedQuote): Promise<void>
   );
 }
 
-export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<void> {
+export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<InvoiceWriteResult> {
   const amount = empty(row.amountExGst);
-  await writeInvoiceWithLifecycle({
+  return writeInvoiceWithLifecycle({
     query,
     notionId: row.notionId,
     business: row.business,
@@ -246,4 +247,32 @@ export async function replaceDocuments(query: Query, parentKind: string, parentI
       [document.id, document.business, document.parentKind, document.parentId, document.label, empty(document.externalId), empty(document.url)],
     );
   }
+}
+
+export async function replaceInvoiceDocuments(query: Query, business: string, parentId: string, documents: MappedDocument[]): Promise<void> {
+  await runQueryTransaction(query, async (tx) => {
+    await tx(
+      `DELETE FROM platform.documents
+       WHERE business = $1
+         AND parent_kind = 'invoice'
+         AND (parent_id = $2 OR replace(parent_id, '-', '') = replace($2, '-', ''))`,
+      [business, parentId],
+    );
+    for (const document of documents) {
+      if (!document.externalId && !document.url) continue;
+      const inserted = await tx<{ id: string }>(
+        `INSERT INTO platform.documents (id, business, parent_kind, parent_id, label, external_id, url)
+         VALUES ($1, $2, 'invoice', $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()
+         WHERE platform.documents.business = EXCLUDED.business
+           AND platform.documents.parent_kind = 'invoice'
+           AND (platform.documents.parent_id = EXCLUDED.parent_id OR replace(platform.documents.parent_id, '-', '') = replace(EXCLUDED.parent_id, '-', ''))
+         RETURNING id`,
+        [document.id, business, parentId, document.label, empty(document.externalId), empty(document.url)],
+      );
+      if (inserted.length !== 1) {
+        throw Object.assign(new Error("invoice attachment write crossed entity ownership"), { code: "A2_ENTITY_CONFLICT" });
+      }
+    }
+  });
 }

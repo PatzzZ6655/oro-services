@@ -8,6 +8,7 @@ import { markOwnedInvoiceReminder } from "@/lib/platform/invoices/make-file";
 import type { Query } from "@/lib/jobs/queries";
 import { openIsolatedPg } from "./isolated-pg";
 import { pinnedClientQuery } from "./invoice-query-runtime";
+import { attachQueryTransaction, runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const emoroId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
 const hyphenatedId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1";
@@ -347,7 +348,7 @@ test("F16 reminder_send rollback preserves a mark that was already true", async 
       [emoroId],
     );
     let checks = 0;
-    const query = (async (text: string, params: unknown[] = []) => {
+    const query = attachQueryTransaction(async <T,>(text: string, params: unknown[] = []) => {
       const rows = await db.query(text, params);
       if (text.includes("FROM platform.invoices i") && text.includes("r.review_state")) {
         checks += 1;
@@ -355,8 +356,17 @@ test("F16 reminder_send rollback preserves a mark that was already true", async 
           await db.query(`UPDATE platform.invoices SET payment_status = 'paid', status = 'Paid (Final)', paid_date = '2026-12-20' WHERE notion_id = $1`, [emoroId]);
         }
       }
-      return rows;
-    }) as typeof db.query;
+      return rows as T[];
+    }, (fn) => runQueryTransaction(db.query, async (tx) => fn(async <T,>(text: string, params: unknown[] = []) => {
+      const rows = await tx(text, params);
+      if (text.includes("FROM platform.invoices i") && text.includes("r.review_state")) {
+        checks += 1;
+        if (checks >= 1) {
+          await tx(`UPDATE platform.invoices SET payment_status = 'paid', status = 'Paid (Final)', paid_date = '2026-12-20' WHERE notion_id = $1`, [emoroId]);
+        }
+      }
+      return rows as T[];
+    })));
     const marked = await markOwnedInvoiceReminder(query, emoroId, "emoro");
     assert.equal(marked, false);
     const row = await db.query<{ reminder_send: boolean }>(`SELECT reminder_send FROM platform.invoices WHERE notion_id = $1`, [emoroId]);

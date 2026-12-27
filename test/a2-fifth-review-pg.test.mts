@@ -3,7 +3,7 @@ import test from "node:test";
 import { writeSyncedInvoice } from "@/lib/platform/sync/copy";
 import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 import { markOwnedInvoiceReminder } from "@/lib/platform/invoices/make-file";
-import { attachQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import { attachQueryTransaction, runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { openIsolatedPg } from "./isolated-pg";
 import { pinnedClientQuery, statelessPgQuery } from "./invoice-query-runtime";
 
@@ -140,17 +140,17 @@ test("F16 reminder mark rollback runs after a successful claim, and a concurrent
       [compactId],
     );
     let claimed = false;
-    const query = (async (text: string, params: unknown[] = []) => {
-      const rows = await rollback.query(text, params);
+    const query = attachQueryTransaction(async <T,>(text: string, params: unknown[] = []) => rollback.query<T>(text, params), (fn) => runQueryTransaction(rollback.query, async (tx) => fn(async <T,>(text: string, params: unknown[] = []) => {
+      const rows = await tx(text, params);
       if (!claimed && text.includes("SET reminder_send = true") && text.includes("RETURNING")) {
         claimed = true;
-        await rollback.query(
+        await tx(
           `UPDATE platform.invoices SET payment_status = 'paid', status = 'Paid (Final)', paid_date = '2026-12-20' WHERE notion_id = $1`,
           [compactId],
         );
       }
-      return rows;
-    }) as typeof rollback.query;
+      return rows as T[];
+    })));
     const marked = await markOwnedInvoiceReminder(query, compactId, "emoro");
     assert.equal(claimed, true);
     assert.equal(marked, false);
@@ -173,17 +173,22 @@ test("F16 reminder mark rollback runs after a successful claim, and a concurrent
       [compactId],
     );
     let sawClaim = false;
-    const query = (async (text: string, params: unknown[] = []) => {
-      if (!sawClaim && text.includes("SET reminder_send = true") && text.includes("coalesce(reminder_send, false) IS NOT TRUE")) {
+    const query = attachQueryTransaction(async <T,>(text: string, params: unknown[] = []) => race.query<T>(text, params), (fn) => runQueryTransaction(race.query, async (tx) => fn(async <T,>(text: string, params: unknown[] = []) => {
+      if (!sawClaim && text.includes("FOR UPDATE") && text.includes("FROM platform.invoices")) {
         sawClaim = true;
-        await race.query(`UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1`, [compactId]);
-        await race.query(
-          `UPDATE platform.invoices SET payment_status = 'paid', status = 'Paid (Final)', paid_date = '2026-12-20' WHERE notion_id = $1`,
-          [compactId],
-        );
+        const other = await race.pool.connect();
+        try {
+          await other.query(`UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1`, [compactId]);
+          await other.query(
+            `UPDATE platform.invoices SET payment_status = 'paid', status = 'Paid (Final)', paid_date = '2026-12-20' WHERE notion_id = $1`,
+            [compactId],
+          );
+        } finally {
+          other.release();
+        }
       }
-      return race.query(text, params);
-    }) as typeof race.query;
+      return tx<T>(text, params);
+    })));
     const marked = await markOwnedInvoiceReminder(query, compactId, "emoro");
     assert.equal(sawClaim, true);
     assert.equal(marked, false);
