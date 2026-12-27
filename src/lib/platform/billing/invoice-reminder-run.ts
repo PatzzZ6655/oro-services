@@ -9,6 +9,8 @@ import { classifyReminder, notionStageSent, reminderEmail, reminderSendTarget, s
 import { invoiceLive, stageRemindersLive } from "@/lib/platform/test-job";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { finalReminderHourOpen, nativeFinalReminderEnabled, tickNotionReminder } from "@/lib/platform/invoices/make-file";
+import { invoiceCountsAsPaid } from "@/lib/platform/aftercare/monitor";
+import { invoiceRowExcludedFromChasing, readInvoiceLifecycleView } from "@/lib/platform/invoices/lifecycle-read";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
 /** Not added to vercel.json. The VM calls this once a day. */
@@ -119,6 +121,22 @@ export async function runInvoiceReminders(input: {
     if (pagePaid) {
       candidate.notionStatus = pagePaid.status;
       candidate.notionPaidDate = pagePaid.paidDate;
+    }
+    const view = readInvoiceLifecycleView({
+      status: candidate.notionStatus ?? "",
+      paidDate: candidate.notionPaidDate ?? "",
+    }, input.env as Record<string, string | undefined>);
+    candidate.notionStatus = view.status;
+    candidate.notionPaidDate = view.paidDate;
+    const paidLike = invoiceCountsAsPaid(candidate.notionStatus ?? "", candidate.notionPaidDate ?? "");
+    if (!paidLike && (view.chaseExcluded || invoiceRowExcludedFromChasing({
+      notion_status: candidate.notionStatus,
+      notion_paid_date: candidate.notionPaidDate,
+      invoicePresent: Boolean((candidate.notionStatus ?? "").trim() || (candidate.notionPaidDate ?? "").trim()),
+    }))) {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
+      continue;
     }
     candidate.paid = stageInvoiceSettled({
       paidAt: textOf(sections.paidAt),

@@ -10,6 +10,8 @@ import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 import { platformSources } from "@/lib/platform/catalog";
 import type { Business } from "@/lib/jobs-app/types";
 import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
+import { invoiceExcludedFromAutomatedChasing } from "@/lib/platform/invoices/lifecycle-map";
+import { readInvoiceLifecycleView } from "@/lib/platform/invoices/lifecycle-read";
 
 export const missedStepCron = {
   path: "/api/platform/missed-steps",
@@ -113,7 +115,10 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
       hasInvoice: yes(row.has_invoice),
       invoiceIssueDate: dateOf(row.issue_date),
       invoicePaid: yes(row.paid),
-      invoiceStatus: row.invoice_status ?? "",
+      invoiceStatus: readInvoiceLifecycleView({
+        status: row.invoice_status ?? "",
+        paidDate: yes(row.paid) ? "paid" : "",
+      }).status,
       latestVisitDate: dateOf(row.latest_visit),
       visitId: (row.visit_id ?? "").trim(),
       visitRecorded: row.visit_state === "recorded",

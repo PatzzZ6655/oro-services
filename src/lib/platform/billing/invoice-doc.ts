@@ -6,6 +6,8 @@ import { mapStatus } from "@/lib/job-status/map";
 import { invoiceSentSeen } from "@/lib/platform/billing/invoice-mail";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
 import { createdAtForOwnJob, keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
+import { invoiceCountsAsPaid } from "@/lib/platform/aftercare/monitor";
+import { invoiceRowExcludedFromChasing } from "@/lib/platform/invoices/lifecycle-read";
 
 const invoiceNumberPattern = /TEST_INV_S\d+|TEST_CN_S\d+|EMB_INV_\d+|EMP_INV_\d+/;
 
@@ -335,7 +337,7 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
 }
 
 export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null }[]> {
-  return query(
+  const rows = await query<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null; review_state?: string | null }>(
     `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
       (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at,
@@ -355,11 +357,18 @@ export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: strin
        )
        AND coalesce(d.sections->>'paidAt', '') = ''`,
   );
+  return rows.filter((row) => {
+    if (invoiceCountsAsPaid(row.notion_status ?? "", row.notion_paid_date ?? "")) return true;
+    return !invoiceRowExcludedFromChasing({
+      ...row,
+      invoicePresent: Boolean((row.notion_status ?? "").trim() || (row.notion_paid_date ?? "").trim()),
+    });
+  });
 }
 
 /** Stage invoices copied from Notion that have no platform billing row yet. */
 export async function listSyncedStageInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; property_address: string | null; title: string | null; issue_date: string | null; notion_status: string | null; notion_paid_date: string | null; job_status: string | null; invoice_type: string | null; pm_email: string | null; reminded: boolean | string | null }[]> {
-  return query(
+  const rows = await query<{ id: string; number: string | null; business: string; job_id: string; property_address: string | null; title: string | null; issue_date: string | null; notion_status: string | null; notion_paid_date: string | null; job_status: string | null; invoice_type: string | null; pm_email: string | null; reminded: boolean | string | null; review_state?: string | null }>(
     `SELECT i.notion_id AS id, i.invoice_number AS number, i.business, coalesce(i.job_id, '') AS job_id,
       coalesce(j.address, '') AS property_address, coalesce(j.title, '') AS title,
       i.issue_date, coalesce(i.status, '') AS notion_status, coalesce(i.paid_date, '') AS notion_paid_date,
@@ -377,6 +386,10 @@ export async function listSyncedStageInvoices(query: Query): Promise<{ id: strin
            AND replace(coalesce(billed.number, ''), ' ', '') = replace(coalesce(i.invoice_number, ''), ' ', '')
        )`,
   );
+  return rows.filter((row) => {
+    if (invoiceCountsAsPaid(row.notion_status ?? "", row.notion_paid_date ?? "")) return true;
+    return !invoiceRowExcludedFromChasing({ ...row, invoicePresent: true });
+  });
 }
 
 /** One reminder for a Notion invoice that has no billing row. A second claim changes nothing. */

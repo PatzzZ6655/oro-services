@@ -169,12 +169,14 @@ export function invoiceExcludedFromAutomatedChasing(input: {
   status: string | null | undefined;
   paidDate?: string | null;
   reviewState?: string | null;
+  invoicePresent?: boolean;
 }): boolean {
   const review = (input.reviewState ?? "").trim();
   if (review === "pending_manual_review") return true;
+  const status = (input.status ?? "").trim();
+  if (!status) return input.invoicePresent === true;
   const mapping = mapLegacyInvoiceStatus(input.status, input.paidDate);
   if (mapping.reviewState === "pending_manual_review") return true;
-  if (!isKnownLegacyInvoiceStatus(input.status) && (input.status ?? "").trim() !== "") return true;
-  if (input.status == null || (input.status ?? "").trim() === "") return true;
+  if (!isKnownLegacyInvoiceStatus(input.status)) return true;
   return mapping.chaseExcluded;
 }

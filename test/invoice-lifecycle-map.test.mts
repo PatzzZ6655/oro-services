@@ -73,8 +73,9 @@ test("the six pending-review classes and unknown values stay pending_manual_revi
 
 test("pending and unknown statuses are excluded from automated chasing even without review tables", () => {
   assert.equal(invoiceExcludedFromAutomatedChasing({ status: "Refund" }), true);
-  assert.equal(invoiceExcludedFromAutomatedChasing({ status: "" }), true);
-  assert.equal(invoiceExcludedFromAutomatedChasing({ status: null }), true);
+  assert.equal(invoiceExcludedFromAutomatedChasing({ status: "", invoicePresent: true }), true);
+  assert.equal(invoiceExcludedFromAutomatedChasing({ status: null, invoicePresent: true }), true);
+  assert.equal(invoiceExcludedFromAutomatedChasing({ status: "" }), false);
   assert.equal(invoiceExcludedFromAutomatedChasing({ status: "Paid (Stage 1)", paidDate: "" }), true);
   assert.equal(invoiceExcludedFromAutomatedChasing({ status: "Mystery" }), true);
   assert.equal(invoiceExcludedFromAutomatedChasing({ status: "Sent (Final Tax Invoice)", reviewState: "pending_manual_review" }), true);
