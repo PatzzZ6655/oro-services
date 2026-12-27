@@ -18,6 +18,10 @@ import { invoiceA8OutboxEnabled } from "@/lib/platform/billing/invoice-outbox";
 import { enqueueIsolatedA8InvoiceSend } from "@/lib/platform/invoices/a8-isolated-send";
 import type { IsolatedExportedPdfArtifact } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import type { NativeV4WriteGate } from "@/lib/platform/invoices/native-v4-ids";
+import type {
+  IsolatedLiveRevisionReader,
+  TrustedIsolatedExportRegistry,
+} from "@/lib/platform/invoices/native-v4-export-registry";
 import type { Query } from "@/lib/jobs/queries";
 import { centsToDollarString } from "@/lib/platform/service-catalogue/money";
 
@@ -153,6 +157,8 @@ export async function stageInvoiceEditorSendIsolated(
     confirmed?: boolean;
     liveRevisionId: string;
     artifact: IsolatedExportedPdfArtifact;
+    registry: TrustedIsolatedExportRegistry;
+    liveReader: IsolatedLiveRevisionReader;
     gate?: NativeV4WriteGate | null;
     now?: Date;
   },
@@ -173,6 +179,8 @@ export async function stageInvoiceEditorSendIsolated(
     env: options.env,
     gate: options.gate,
     artifact: options.artifact,
+    registry: options.registry,
+    liveReader: options.liveReader,
     notionId: options.notionId,
     recipient: draft.recipientEmail,
     liveRevisionId: options.liveRevisionId,

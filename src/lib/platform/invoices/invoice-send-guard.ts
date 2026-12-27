@@ -31,7 +31,21 @@ export type InvoiceSendGuardFail = {
 export type InvoiceSendGuardResult = InvoiceSendGuardOk | InvoiceSendGuardFail;
 
 const ALLOWED_REVIEW = new Set(["auto_mapped", "manually_adjudicated"]);
-const NON_SENDABLE_DOCUMENT = new Set(["void", "superseded", "credited"]);
+const SENDABLE_DOCUMENT = new Set(["draft", "issued"]);
+/** Explicit legal sendable legacy statuses. Unknown values fail closed. */
+export const SENDABLE_INVOICE_STATUSES = new Set([
+  "Draft",
+  "Draft Send",
+  "Ready to send (Deposit)_Webhook",
+  "Ready ro send (Stage 1)",
+  "Ready to send (Stage 2)",
+  "Ready to send (Final)",
+  "Sent",
+  "Sent (Deposit Tax Invoice)",
+  "Send (Stage 1 Tax Invoice)",
+  "Send (Stage 2 Tax Invoice)",
+  "Sent (Final Tax Invoice)",
+]);
 
 function amountVerified(value: unknown): string | null {
   if (value === null || value === undefined) return null;
@@ -42,18 +56,26 @@ function amountVerified(value: unknown): string | null {
   return `${whole}.${frac.padEnd(2, "0")}`;
 }
 
+function inactiveFlag(value: unknown): boolean {
+  return value === true || value === "t" || value === "true" || value === 1 || value === "1";
+}
+
 function statusSendable(row: {
   document_status: string | null;
   voided_at: string | Date | null;
   superseded_by_invoice_id: string | null;
+  credit_note_ref: string | null;
+  inactive: unknown;
   status: string | null;
 }): boolean {
-  const documentStatus = (row.document_status ?? "draft").trim().toLowerCase();
-  if (NON_SENDABLE_DOCUMENT.has(documentStatus)) return false;
+  if (inactiveFlag(row.inactive)) return false;
+  if ((row.credit_note_ref ?? "").trim()) return false;
+  const documentStatus = (row.document_status ?? "").trim().toLowerCase();
+  if (!SENDABLE_DOCUMENT.has(documentStatus)) return false;
   if (row.voided_at) return false;
   if ((row.superseded_by_invoice_id ?? "").trim()) return false;
-  const legacy = (row.status ?? "").trim().toLowerCase();
-  if (/\b(inactive|void|superseded)\b/.test(legacy)) return false;
+  const legacy = (row.status ?? "").trim();
+  if (!legacy || !SENDABLE_INVOICE_STATUSES.has(legacy)) return false;
   return true;
 }
 
@@ -61,7 +83,8 @@ function statusSendable(row: {
  * Fail-closed send gate. Independent of INVOICE_LIFECYCLE_READ_ENABLED.
  * Requires an exact unique invoice/review match. Duplicate normalized IDs,
  * query errors, pending review, unknown state, null amounts, entity mismatch,
- * invoice/amount/version drift, and non-sendable legal status all block.
+ * invoice/amount/version drift, inactive rows, credit notes, and statuses
+ * outside the explicit sendable allowlist all block.
  */
 export async function assertInvoiceSendAllowed(
   query: Query,
@@ -84,6 +107,8 @@ export async function assertInvoiceSendAllowed(
     document_status: string | null;
     voided_at: string | Date | null;
     superseded_by_invoice_id: string | null;
+    credit_note_ref: string | null;
+    inactive: unknown;
     status: string | null;
     review_state: string | null;
     lifecycle_version: number | string | null;
@@ -97,6 +122,8 @@ export async function assertInvoiceSendAllowed(
               i.document_status,
               i.voided_at,
               i.superseded_by_invoice_id,
+              i.credit_note_ref,
+              i.inactive,
               i.status,
               r.review_state,
               r.lifecycle_version

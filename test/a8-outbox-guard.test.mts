@@ -15,6 +15,8 @@ function row(overrides: Record<string, unknown> = {}) {
     voided_at: null,
     superseded_by_invoice_id: null,
     status: "Draft",
+    inactive: false,
+    credit_note_ref: null,
     review_state: "auto_mapped",
     lifecycle_version: 1,
     ...overrides,
@@ -73,6 +75,15 @@ test("send guard blocks pending, unknown, null amount, mismatch, duplicates, and
 
     const voided = (async () => [row({ document_status: "void" })]) as Query;
     assert.deepEqual(await assertInvoiceSendAllowed(voided, { notionId: "a", business: "emoro" }), { ok: false, reason: "non_sendable_status" });
+
+    const inactive = (async () => [row({ inactive: true, status: "Sent" })]) as Query;
+    assert.deepEqual(await assertInvoiceSendAllowed(inactive, { notionId: "a", business: "emoro" }), { ok: false, reason: "non_sendable_status" });
+
+    const credited = (async () => [row({ credit_note_ref: "CN-1" })]) as Query;
+    assert.deepEqual(await assertInvoiceSendAllowed(credited, { notionId: "a", business: "emoro" }), { ok: false, reason: "non_sendable_status" });
+
+    const unknownStatus = (async () => [row({ status: "Mystery" })]) as Query;
+    assert.deepEqual(await assertInvoiceSendAllowed(unknownStatus, { notionId: "a", business: "emoro" }), { ok: false, reason: "non_sendable_status" });
 
     const number = (async () => [row()]) as Query;
     assert.deepEqual(

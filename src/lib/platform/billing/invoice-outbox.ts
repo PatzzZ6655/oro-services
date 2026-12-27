@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
-import { cancelEmailOutbox, readEmailOutbox } from "@/lib/platform/outbox/store";
+import { readEmailOutbox } from "@/lib/platform/outbox/store";
+import { cancelQueuedEmail } from "@/lib/platform/outbox/state";
+import type { EmailOutboxConflict, EmailOutboxSuccess } from "@/lib/platform/outbox/types";
+import {
+  readTrustedLiveRevision,
+  type IsolatedLiveRevisionReader,
+  type TrustedIsolatedExportRegistry,
+} from "@/lib/platform/invoices/native-v4-export-registry";
+import { A8_ISOLATED_FOLDER_ID } from "@/lib/platform/invoices/native-v4-ids";
 import { emailOutboxBlindRetryAllowed } from "@/lib/platform/outbox/state";
 import { reconcileOutboxEmail } from "@/lib/platform/outbox/reconcile";
 import { DEFAULT_ORG_ID, EMAIL_OUTBOX_REF_HEADER, UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
@@ -197,15 +205,14 @@ function deliveryFromPayload(row: EmailOutboxRow): InvoiceDelivery | null {
 function boundPayloadMatches(
   row: EmailOutboxRow,
   gate: { invoiceNumber: string; amountExGst: string; lifecycleVersion: number },
-  liveRevisionId?: string,
+  liveRevisionId: string,
 ): string | null {
   const payload = row.payload;
   if (payloadString(payload, "invoiceNumber") !== gate.invoiceNumber) return "invoice_mismatch";
   if (payloadString(payload, "amountExGst") !== gate.amountExGst) return "amount_mismatch";
   if (payloadNumber(payload, "lifecycleVersion") !== gate.lifecycleVersion) return "version_mismatch";
   const revisionId = payloadString(payload, "revisionId");
-  if (!revisionId) return "revision_mismatch";
-  if (liveRevisionId !== undefined && liveRevisionId !== revisionId) return "revision_mismatch";
+  if (!revisionId || !liveRevisionId.trim() || liveRevisionId !== revisionId) return "revision_mismatch";
   const hashes = attachmentHashes(payload);
   if (hashes.length < 2 || hashes.some((hash) => hash.length !== 64)) return "attachment_hash_mismatch";
   if (payloadString(payload, "taxInvoiceSha256") !== hashes[0] || payloadString(payload, "companionSha256") !== hashes[1]) {
@@ -298,8 +305,65 @@ export async function enqueueInvoiceOutbox(input: {
   }
 }
 
-export async function cancelInvoiceOutbox(query: Query, id: string, now = new Date()) {
-  return cancelEmailOutbox(query, id, now);
+const CANCEL_SCOPED_MOCK_SQL = `
+UPDATE platform.email_outbox
+SET status = 'canceled',
+    canceled_at = $6,
+    updated_at = $6
+WHERE id = $1::uuid
+  AND org_id = $2
+  AND business = $3
+  AND invoice_id = $4
+  AND channel = $5
+  AND payload->>'isolatedMock' = 'true'
+  AND status = 'queued'
+  AND claimed_at IS NULL
+  AND claim_token IS NULL
+RETURNING
+  id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
+  scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
+  reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
+`.trim();
+
+export async function cancelInvoiceOutbox(
+  query: Query,
+  input: { id: string; notionId: string; business: InvoiceBusiness; now?: Date },
+): Promise<EmailOutboxSuccess | EmailOutboxConflict> {
+  const now = input.now ?? new Date();
+  return runQueryTransaction(query, async (tx) => {
+    const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+      `SELECT id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
+              scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
+              reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
+         FROM platform.email_outbox
+        WHERE id = $1::uuid
+        FOR UPDATE`,
+      [input.id],
+    );
+    const current = locked[0] ? asEmailOutboxRow(locked[0]) : null;
+    if (!current) return { ok: false, conflict: true, status: "missing", reason: "This email is not in the outbox." };
+    if (
+      current.orgId !== DEFAULT_ORG_ID
+      || current.business !== input.business
+      || current.invoiceId !== input.notionId
+      || current.channel !== A8_MOCK_CHANNEL
+      || current.payload.isolatedMock !== true
+    ) {
+      return { ok: false, conflict: true, status: current.status, reason: "This email is not an isolated mock invoice send." };
+    }
+    const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(CANCEL_SCOPED_MOCK_SQL, [
+      input.id,
+      DEFAULT_ORG_ID,
+      input.business,
+      input.notionId,
+      A8_MOCK_CHANNEL,
+      now.toISOString(),
+    ]);
+    const row = updated[0] ? asEmailOutboxRow(updated[0]) : await readEmailOutbox(tx, input.id);
+    if (!row) return { ok: false, conflict: true, status: "missing", reason: "This email is not in the outbox." };
+    if (updated[0]) return { ok: true, conflict: false, row };
+    return cancelQueuedEmail(row, now);
+  });
 }
 
 export async function claimAndDispatchInvoiceOutbox(input: {
@@ -308,7 +372,9 @@ export async function claimAndDispatchInvoiceOutbox(input: {
   business: InvoiceBusiness;
   transport: MockMailTransport;
   now?: Date;
-  liveRevisionId?: string;
+  liveRevisionId: string;
+  registry: TrustedIsolatedExportRegistry;
+  liveReader: IsolatedLiveRevisionReader;
   swapRecipient?: string;
   swapAttachmentSha256?: string;
 }): Promise<{
@@ -325,6 +391,12 @@ export async function claimAndDispatchInvoiceOutbox(input: {
   }
   if (input.swapRecipient || input.swapAttachmentSha256) {
     return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason: "immutable_payload", row: null };
+  }
+  if (!input.liveRevisionId.trim()) {
+    return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason: "revision_mismatch", row: null };
+  }
+  if (!input.registry || !input.liveReader) {
+    return { claimed: false, blocked: true, mockDelivered: false, productionSent: false, status: "blocked", reason: "export_registry_required", row: null };
   }
   const now = input.now ?? new Date();
   const claimToken = crypto.randomUUID();
@@ -357,6 +429,28 @@ export async function claimAndDispatchInvoiceOutbox(input: {
       if (!recheck.ok) throw Object.assign(new Error(recheck.reason), { code: "A8_GATE" });
       const drift = boundPayloadMatches(row, recheck, input.liveRevisionId);
       if (drift) throw Object.assign(new Error(drift), { code: "A8_GATE" });
+      const docId = payloadString(row.payload, "docId");
+      const registered = input.registry.get(docId);
+      if (!registered || registered.parentFolderId !== A8_ISOLATED_FOLDER_ID) {
+        throw Object.assign(new Error("export_registry_mismatch"), { code: "A8_GATE" });
+      }
+      if (registered.business !== row.business || registered.revisionId !== input.liveRevisionId) {
+        throw Object.assign(new Error("export_registry_mismatch"), { code: "A8_GATE" });
+      }
+      if (registered.taxInvoiceSha256 !== payloadString(row.payload, "taxInvoiceSha256")
+        || registered.companionSha256 !== payloadString(row.payload, "companionSha256")) {
+        throw Object.assign(new Error("attachment_hash_mismatch"), { code: "A8_GATE" });
+      }
+      try {
+        readTrustedLiveRevision(input.liveReader, {
+          docId,
+          business: row.business,
+          kind: registered.kind,
+          liveRevisionId: input.liveRevisionId,
+        });
+      } catch (error) {
+        throw Object.assign(new Error(error instanceof Error ? error.message : "revision_mismatch"), { code: "A8_GATE" });
+      }
       const recipient = payloadString(row.payload, "recipient");
       if (!isSyntheticA8Recipient(recipient)) {
         throw Object.assign(new Error("synthetic_recipient_required"), { code: "A8_GATE" });

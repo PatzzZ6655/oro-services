@@ -24,6 +24,8 @@ END $$;
 ALTER TABLE platform.email_outbox
   ADD CONSTRAINT email_outbox_status_check
   CHECK (status IN ('queued', 'canceled', 'sending', 'sent', 'unknown', 'failed', 'mock_delivered'));
+
+ALTER TABLE platform.invoices ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false;
 `.trim();
 
 export const A8_LIFECYCLE_MIGRATIONS = [

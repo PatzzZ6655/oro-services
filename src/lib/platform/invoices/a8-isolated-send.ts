@@ -14,6 +14,10 @@ import {
   type IsolatedExportedPdfArtifact,
 } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { nativeV4GateFromEnv, type NativeV4WriteGate } from "@/lib/platform/invoices/native-v4-ids";
+import type {
+  IsolatedLiveRevisionReader,
+  TrustedIsolatedExportRegistry,
+} from "@/lib/platform/invoices/native-v4-export-registry";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/tokens";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 
@@ -63,6 +67,8 @@ export async function enqueueIsolatedA8InvoiceSend(input: {
   env?: Record<string, string | undefined>;
   gate?: NativeV4WriteGate | null;
   artifact: IsolatedExportedPdfArtifact;
+  registry: TrustedIsolatedExportRegistry;
+  liveReader: IsolatedLiveRevisionReader;
   notionId: string;
   recipient: string;
   liveRevisionId: string;
@@ -71,16 +77,18 @@ export async function enqueueIsolatedA8InvoiceSend(input: {
   const env = input.env ?? process.env;
   if (!invoiceA8OutboxEnabled(env) || !input.query) return emptyResult("isolated_mode_off", "disabled");
   if (!isSyntheticA8Recipient(input.recipient)) return emptyResult("synthetic_recipient_required", "blocked");
+  if (!input.liveRevisionId.trim()) return emptyResult("revision_mismatch", "blocked");
   const gate = resolveGate(env, input.artifact, input.gate);
   if (!gate) return emptyResult("allowlist_required", "blocked");
   let artifact: IsolatedExportedPdfArtifact;
   try {
-    artifact = verifyIsolatedExportedPdf(input.artifact, gate);
+    artifact = verifyIsolatedExportedPdf(input.artifact, gate, {
+      registry: input.registry,
+      liveReader: input.liveReader,
+      liveRevisionId: input.liveRevisionId,
+    });
   } catch (error) {
     return emptyResult(error instanceof Error ? error.message : "exported_pdf_rejected", "blocked");
-  }
-  if (artifact.revisionId !== input.liveRevisionId.trim()) {
-    return emptyResult("revision_mismatch", "blocked");
   }
   const attachments = dualInvoicePdfAttachments({
     invoiceNumber: artifact.invoiceNumber,
@@ -128,9 +136,16 @@ export async function enqueueIsolatedA8InvoiceSend(input: {
 export async function cancelIsolatedA8InvoiceSend(input: {
   query: Query;
   outboxId: string;
+  notionId: string;
+  business: InvoiceBusiness;
   now?: Date;
 }): Promise<IsolatedA8SendResult> {
-  const canceled = await cancelInvoiceOutbox(input.query, input.outboxId, input.now);
+  const canceled = await cancelInvoiceOutbox(input.query, {
+    id: input.outboxId,
+    notionId: input.notionId,
+    business: input.business,
+    now: input.now,
+  });
   return {
     ok: canceled.ok,
     draftOnly: false,
@@ -155,6 +170,8 @@ export async function dispatchIsolatedA8InvoiceAtTestClock(input: {
   business: InvoiceBusiness;
   transport: MockMailTransport;
   liveRevisionId: string;
+  registry: TrustedIsolatedExportRegistry;
+  liveReader: IsolatedLiveRevisionReader;
   queuedAt: Date;
   taxInvoiceSha256: string;
   companionSha256: string;
@@ -179,6 +196,8 @@ export async function dispatchIsolatedA8InvoiceAtTestClock(input: {
     },
     now: due,
     liveRevisionId: input.liveRevisionId,
+    registry: input.registry,
+    liveReader: input.liveReader,
   });
   return {
     ok: dispatched.mockDelivered,
