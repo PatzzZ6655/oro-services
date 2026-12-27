@@ -1,6 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import type { Query } from "@/lib/jobs/queries";
 import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
@@ -9,6 +9,13 @@ import { DEFAULT_ORG_ID, UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import type { A9RevisionBoundExport } from "@/lib/platform/invoices/a9-revision-bound-export";
+import {
+  isA9TrustedRevisionBoundExport,
+  issueA9TrustedRevisionBoundExport,
+  type A9TrustedRevisionBoundExport,
+} from "@/lib/platform/invoices/a9-trusted-artifact";
+import { resolveA9CompanionSource } from "@/lib/platform/invoices/a9-companion-source";
+import { resolveA9TrustedCopy } from "@/lib/platform/invoices/a9-v4-copy-registry";
 import { redactPriceListSecrets, redactPriceListUnknown } from "@/lib/platform/service-catalogue/price-list-token";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/tokens";
 
@@ -115,6 +122,14 @@ export function configuredA9BRecipient(env: Record<string, string | undefined> =
   return allowedPatAddress(configured) ? configured : null;
 }
 
+export function isRegisteredSyntheticInvoiceNumber(invoiceNumber: string): boolean {
+  const value = invoiceNumber.trim();
+  return /^TEST[_-]/i.test(value)
+    || /A9-TEST/i.test(value)
+    || /^SYNTH-EMB-[A-Z0-9-]+$/i.test(value)
+    || /^SYNTH-EMP-[A-Z0-9-]+$/i.test(value);
+}
+
 export function a9bBoundSubject(invoiceNumber: string): string {
   return `${A9B_SUBJECT_PREFIX} Tax Invoice ${invoiceNumber.trim()}`;
 }
@@ -163,7 +178,7 @@ export function assertA9BSyntheticOnly(input: {
 }): { ok: true } | { ok: false; reason: string } {
   if (input.invoice.isSyntheticTest !== true) return { ok: false, reason: "synthetic_marker_required" };
   if (!input.subject.startsWith(A9B_SUBJECT_PREFIX)) return { ok: false, reason: "synthetic_subject_required" };
-  if (!/^TEST[_-]/i.test(input.invoice.invoiceNumber) && !/A9-TEST/i.test(input.invoice.invoiceNumber)) {
+  if (!isRegisteredSyntheticInvoiceNumber(input.invoice.invoiceNumber)) {
     return { ok: false, reason: "synthetic_invoice_required" };
   }
   if (!/synthetic|a9-test/i.test(input.invoice.jobMarker)) {
@@ -308,11 +323,39 @@ RETURNING
   reconciliation_ref, attempt_count, last_error, payload, created_at, updated_at
 `.trim();
 
+const SAFE_FILENAME = /^[A-Za-z0-9._-]+$/;
+
+export function a9bPrivateTempRoot(): string {
+  return join(tmpdir(), "oro-a9b");
+}
+
+function assertSafeAttachmentFilename(filename: string): string {
+  const base = basename(filename);
+  if (base !== filename || !SAFE_FILENAME.test(base) || base.includes("..") || base.includes("/") || base.includes("\\")) {
+    throw new Error("attachment_path_rejected");
+  }
+  return base;
+}
+
+async function assertContainedPath(filePath: string, directory: string): Promise<string> {
+  const resolvedDir = await realpath(directory);
+  const resolvedFile = await realpath(filePath);
+  const prefix = resolvedDir.endsWith(sep) ? resolvedDir : `${resolvedDir}${sep}`;
+  if (resolvedFile !== resolvedDir && !resolvedFile.startsWith(prefix)) {
+    throw new Error("attachment_path_rejected");
+  }
+  if (!resolvedDir.startsWith(resolve(a9bPrivateTempRoot()))) {
+    throw new Error("attachment_path_rejected");
+  }
+  return resolvedFile;
+}
+
 async function writePrivateAttachments(input: {
   invoiceNumber: string;
   taxInvoicePdf: Uint8Array;
   companionPdf: Uint8Array;
 }): Promise<{
+  directory: string;
   taxPath: string;
   companionPath: string;
   taxSha256: string;
@@ -320,17 +363,24 @@ async function writePrivateAttachments(input: {
   taxFilename: string;
   companionFilename: string;
 }> {
-  const dir = join(tmpdir(), "oro-a9b", crypto.randomUUID());
-  await mkdir(dir, { recursive: true });
-  const taxFilename = `${input.invoiceNumber}_Tax-Invoice.pdf`;
-  const companionFilename = `${input.invoiceNumber}_Work-Summary.pdf`;
-  const taxPath = join(dir, taxFilename);
-  const companionPath = join(dir, companionFilename);
+  const root = a9bPrivateTempRoot();
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await chmod(root, 0o700);
+  const directory = join(root, crypto.randomUUID());
+  await mkdir(directory, { recursive: false, mode: 0o700 });
+  await chmod(directory, 0o700);
+  const taxFilename = assertSafeAttachmentFilename(`${input.invoiceNumber}_Tax-Invoice.pdf`);
+  const companionFilename = assertSafeAttachmentFilename(`${input.invoiceNumber}_Work-Summary.pdf`);
+  const taxPath = join(directory, taxFilename);
+  const companionPath = join(directory, companionFilename);
   const tax = Buffer.from(input.taxInvoicePdf);
   const companion = Buffer.from(input.companionPdf);
-  await writeFile(taxPath, tax);
-  await writeFile(companionPath, companion);
+  await writeFile(taxPath, tax, { mode: 0o600 });
+  await writeFile(companionPath, companion, { mode: 0o600 });
+  await chmod(taxPath, 0o600);
+  await chmod(companionPath, 0o600);
   return {
+    directory,
     taxPath,
     companionPath,
     taxSha256: sha256PdfBytes(tax),
@@ -340,31 +390,60 @@ async function writePrivateAttachments(input: {
   };
 }
 
+async function cleanupPrivateAttachments(payload: Record<string, unknown>): Promise<void> {
+  const directory = payloadString(payload, "attachmentDir");
+  if (!directory) return;
+  try {
+    const resolved = await realpath(directory);
+    if (resolved.startsWith(resolve(a9bPrivateTempRoot()))) {
+      await rm(resolved, { recursive: true, force: true });
+    }
+  } catch {
+    // Best-effort cleanup after dispatch.
+  }
+}
+
 async function readVerifiedAttachments(payload: Record<string, unknown>): Promise<[A9BAttachment, A9BAttachment]> {
+  const directory = payloadString(payload, "attachmentDir");
   const taxPath = payloadString(payload, "taxInvoicePath");
   const companionPath = payloadString(payload, "companionPath");
   const taxSha = payloadString(payload, "taxInvoiceSha256");
   const companionSha = payloadString(payload, "companionSha256");
-  const taxFilename = payloadString(payload, "taxInvoiceFilename");
-  const companionFilename = payloadString(payload, "companionFilename");
-  if (!taxPath.startsWith(join(tmpdir(), "oro-a9b")) || !companionPath.startsWith(join(tmpdir(), "oro-a9b"))) {
+  const taxFilename = assertSafeAttachmentFilename(payloadString(payload, "taxInvoiceFilename"));
+  const companionFilename = assertSafeAttachmentFilename(payloadString(payload, "companionFilename"));
+  if (!directory || basename(taxPath) !== taxFilename || basename(companionPath) !== companionFilename) {
     throw new Error("attachment_path_rejected");
   }
-  const tax = await readFile(taxPath);
-  const companion = await readFile(companionPath);
+  const containedTax = await assertContainedPath(taxPath, directory);
+  const containedCompanion = await assertContainedPath(companionPath, directory);
+  const tax = await readFile(containedTax);
+  const companion = await readFile(containedCompanion);
   if (sha256PdfBytes(tax) !== taxSha || sha256PdfBytes(companion) !== companionSha) {
     throw new Error("attachment_hash_mismatch");
   }
+  if (taxSha === companionSha) throw new Error("attachment_hash_mismatch");
   return [
     { filename: taxFilename, contentType: "application/pdf", content: tax, sha256: taxSha },
     { filename: companionFilename, contentType: "application/pdf", content: companion, sha256: companionSha },
   ];
 }
 
+export function issueA9RegisteredSyntheticFixture(artifact: A9RevisionBoundExport): A9TrustedRevisionBoundExport {
+  if (!isRegisteredSyntheticInvoiceNumber(artifact.invoiceNumber)) {
+    throw new Error("synthetic_invoice_required");
+  }
+  const trusted = resolveA9TrustedCopy({ business: artifact.business, kind: artifact.kind });
+  const companion = resolveA9CompanionSource(artifact.business, artifact.kind);
+  if (artifact.docId !== trusted.docId || artifact.companionSource !== companion.sourceId) {
+    throw new Error("trusted_artifact_required");
+  }
+  return issueA9TrustedRevisionBoundExport(artifact);
+}
+
 export async function enqueueA9BControlledSend(input: {
   query: Query;
   env?: Record<string, string | undefined>;
-  artifact: A9RevisionBoundExport;
+  artifact: A9RevisionBoundExport | A9TrustedRevisionBoundExport;
   invoice: A9BTrustedSyntheticInvoice;
   recipient: string;
   testRunId: string;
@@ -381,6 +460,13 @@ export async function enqueueA9BControlledSend(input: {
   }
   if (!input.artifact || !input.invoice || input.invoice.isSyntheticTest !== true) {
     return emptyResult("trusted_artifact_required", "blocked");
+  }
+  if (!isA9TrustedRevisionBoundExport(input.artifact)) {
+    return emptyResult("trusted_artifact_required", "blocked");
+  }
+  if (input.artifact.companionSource === input.artifact.docId
+    || sha256PdfBytes(input.artifact.taxInvoicePdf) === sha256PdfBytes(input.artifact.companionPdf)) {
+    return emptyResult("companion_source_rejected", "blocked");
   }
   if (
     input.artifact.business !== input.invoice.business
@@ -440,10 +526,12 @@ export async function enqueueA9BControlledSend(input: {
       revisionId: input.artifact.liveRevisionId,
       taxInvoiceSha256: stored.taxSha256,
       companionSha256: stored.companionSha256,
+      attachmentDir: stored.directory,
       taxInvoicePath: stored.taxPath,
       companionPath: stored.companionPath,
       taxInvoiceFilename: stored.taxFilename,
       companionFilename: stored.companionFilename,
+      companionSource: input.artifact.companionSource,
     }) as Record<string, unknown>,
   }, now);
   if (!queued.row) return emptyResult(queued.reason, "blocked");
@@ -488,6 +576,7 @@ export async function cancelA9BControlledSend(input: {
     ]);
     const row = updated[0] ? asEmailOutboxRow(updated[0]) : current;
     if (!updated[0]) return emptyResult("cancel_conflict", current.status);
+    await cleanupPrivateAttachments(current.payload);
     return { ok: true, sent: false, productionSent: false, blocked: false, status: "canceled", reason: "", attempts: runScopedRealSendAttempts, messageId: "", row };
   });
 }
@@ -565,6 +654,7 @@ export async function dispatchA9BControlledSend(input: {
     const reason = error instanceof Error ? error.message : "attachment_hash_mismatch";
     await input.query(MARK_FAILED_SQL, [claimed.id, claimToken, reason, now.toISOString()]);
     const stored = await readEmailOutbox(input.query, claimed.id);
+    await cleanupPrivateAttachments(claimed.payload);
     return { ...emptyResult(reason, stored?.status ?? "failed"), row: stored, messageId };
   }
 
@@ -579,6 +669,7 @@ export async function dispatchA9BControlledSend(input: {
   if (!finalLock.ok) {
     await input.query(MARK_FAILED_SQL, [claimed.id, claimToken, finalLock.reason, now.toISOString()]);
     const stored = await readEmailOutbox(input.query, claimed.id);
+    await cleanupPrivateAttachments(claimed.payload);
     return { ...emptyResult(finalLock.reason, stored?.status ?? "failed"), row: stored, messageId };
   }
 
@@ -589,6 +680,7 @@ export async function dispatchA9BControlledSend(input: {
   } catch (error) {
     await input.query(MARK_UNKNOWN_SQL, [claimed.id, claimToken, safeError(error), messageId, now.toISOString()]);
     const stored = await readEmailOutbox(input.query, claimed.id);
+    await cleanupPrivateAttachments(claimed.payload);
     return {
       ok: false,
       sent: false,
@@ -605,6 +697,7 @@ export async function dispatchA9BControlledSend(input: {
   if (!delivered.ok && delivered.timeout) {
     await input.query(MARK_UNKNOWN_SQL, [claimed.id, claimToken, safeError(delivered.error), messageId, now.toISOString()]);
     const stored = await readEmailOutbox(input.query, claimed.id);
+    await cleanupPrivateAttachments(claimed.payload);
     return {
       ok: false,
       sent: false,
@@ -620,6 +713,7 @@ export async function dispatchA9BControlledSend(input: {
   if (!delivered.ok) {
     await input.query(MARK_FAILED_SQL, [claimed.id, claimToken, safeError(delivered.error), now.toISOString()]);
     const stored = await readEmailOutbox(input.query, claimed.id);
+    await cleanupPrivateAttachments(claimed.payload);
     return { ...emptyResult(safeError(delivered.error), stored?.status ?? "failed"), row: stored, messageId };
   }
 
@@ -631,6 +725,7 @@ export async function dispatchA9BControlledSend(input: {
     JSON.stringify({ confirmedSent: true, proofReference: messageId }),
   ]);
   const stored = updated[0] ? asEmailOutboxRow(updated[0]) : await readEmailOutbox(input.query, claimed.id);
+  await cleanupPrivateAttachments(claimed.payload);
   return {
     ok: stored?.status === "sent",
     sent: stored?.status === "sent",

@@ -16,6 +16,14 @@ import {
   resolveA9TrustedCopy,
 } from "@/lib/platform/invoices/a9-v4-copy-registry";
 import { readTrustedLiveRevision } from "@/lib/platform/invoices/native-v4-export-registry";
+import {
+  assertIndependentCompanionSource,
+  resolveA9CompanionSource,
+} from "@/lib/platform/invoices/a9-companion-source";
+import {
+  issueA9TrustedRevisionBoundExport,
+  type A9TrustedRevisionBoundExport,
+} from "@/lib/platform/invoices/a9-trusted-artifact";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 export type A9EditorConfirmation = {
@@ -44,6 +52,7 @@ export type A9RevisionBoundExport = {
   taxInvoicePdf: Uint8Array;
   companionPdf: Uint8Array;
   pdfBytes: Uint8Array;
+  companionSource: string;
 };
 
 function confirmationCents(confirmation: A9EditorConfirmation): { ex: number; inc: number } {
@@ -78,7 +87,8 @@ export async function exportA9RevisionBoundPdf(input: {
   confirmation: A9EditorConfirmation;
   expectedRevisionId?: string;
   expectedPdfSha256?: string;
-} & Record<string, unknown>): Promise<A9RevisionBoundExport> {
+  companionSource?: string;
+} & Record<string, unknown>): Promise<A9TrustedRevisionBoundExport> {
   rejectA9CallerRegistryOverride({
     docId: input.docId,
     documentId: input.documentId,
@@ -110,8 +120,17 @@ export async function exportA9RevisionBoundPdf(input: {
     throw new Error("Pinned revision does not match the live pre-export revision.");
   }
 
+  const companion = resolveA9CompanionSource(trusted.business, trusted.kind);
+  if (input.companionSource && input.companionSource.trim() !== companion.sourceId) {
+    throw new Error("Caller-supplied companion source is rejected.");
+  }
+  assertIndependentCompanionSource(companion.sourceId, trusted.docId);
   const taxInvoicePdf = await input.adapter.exportPdf({ business: trusted.business, kind: trusted.kind });
-  const companionPdf = await input.adapter.exportCompanionPdf({ business: trusted.business, kind: trusted.kind });
+  const companionPdf = await input.adapter.exportCompanionPdf({
+    business: trusted.business,
+    kind: trusted.kind,
+    companionSource: companion.sourceId,
+  });
   const post = await input.adapter.readMetadata({ business: trusted.business, kind: trusted.kind });
   if (a9MetadataFingerprint(pre) !== a9MetadataFingerprint(post)) {
     throw new Error("Live revision changed between pre-export and post-export reads.");
@@ -130,6 +149,9 @@ export async function exportA9RevisionBoundPdf(input: {
   }
   if (pdfSha256 === companionSha256) {
     throw new Error("Tax Invoice and companion PDF hashes must be distinct.");
+  }
+  if (Buffer.from(taxInvoicePdf).equals(Buffer.from(companionPdf))) {
+    throw new Error("Companion PDF content cannot equal Tax Invoice content.");
   }
 
   const pdfText = await extractA9PdfText(taxInvoicePdf);
@@ -151,7 +173,7 @@ export async function exportA9RevisionBoundPdf(input: {
     liveRevisionId: pre.revisionId,
   });
 
-  return {
+  return issueA9TrustedRevisionBoundExport({
     liveRevisionId: pre.revisionId,
     version: pre.version,
     modifiedTime: pre.modifiedTime,
@@ -167,5 +189,6 @@ export async function exportA9RevisionBoundPdf(input: {
     taxInvoicePdf,
     companionPdf,
     pdfBytes: taxInvoicePdf,
-  };
+    companionSource: companion.sourceId,
+  });
 }

@@ -10,6 +10,11 @@ import {
   type A9TrustedCopy,
 } from "@/lib/platform/invoices/a9-v4-copy-registry";
 import { extractA9DocsText } from "@/lib/platform/invoices/a9-document-content";
+import {
+  assertIndependentCompanionSource,
+  companionSourceIdSet,
+  resolveA9CompanionSource,
+} from "@/lib/platform/invoices/a9-companion-source";
 import type {
   IsolatedLiveRevisionReader,
   IsolatedLiveRevisionSnapshot,
@@ -39,7 +44,11 @@ export type A9ReadOnlyDocsAdapter = {
   readMetadata(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<A9LiveDocMetadata>;
   listRevisions(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<readonly string[]>;
   exportPdf(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<Uint8Array>;
-  exportCompanionPdf(input: { business: InvoiceBusiness; kind: InvoiceKind }): Promise<Uint8Array>;
+  exportCompanionPdf(input: {
+    business: InvoiceBusiness;
+    kind: InvoiceKind;
+    companionSource: string;
+  }): Promise<Uint8Array>;
 };
 
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
@@ -211,6 +220,24 @@ export function createA9ReadOnlyDocsAdapter(input: {
     return asPdf(new Uint8Array(await response.arrayBuffer()));
   }
 
+  async function exportCompanionBytes(request: {
+    business: InvoiceBusiness;
+    kind: InvoiceKind;
+    companionSource: string;
+  } & Record<string, unknown>): Promise<Uint8Array> {
+    const trusted = await loadTrusted({ business: request.business, kind: request.kind });
+    const expected = resolveA9CompanionSource(trusted.business, trusted.kind);
+    const companionSource = request.companionSource.trim();
+    assertIndependentCompanionSource(companionSource, trusted.docId);
+    if (companionSource !== expected.sourceId || !companionSourceIdSet().has(companionSource)) {
+      throw new Error("Companion PDF source is not the registered independent Work Summary source.");
+    }
+    const url = `${driveUrl(companionSource)}?alt=media&supportsAllDrives=true`;
+    const response = await googleGet(fetchImpl, accessToken, url);
+    if (!response.ok) throw new Error("Independent companion PDF could not be read.");
+    return asPdf(new Uint8Array(await response.arrayBuffer()));
+  }
+
   return {
     capability: "read-only",
     readMetadata,
@@ -222,7 +249,11 @@ export function createA9ReadOnlyDocsAdapter(input: {
       return exportBytes(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
     },
     exportCompanionPdf(request) {
-      return exportBytes(request as { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>);
+      return exportCompanionBytes(request as {
+        business: InvoiceBusiness;
+        kind: InvoiceKind;
+        companionSource: string;
+      } & Record<string, unknown>);
     },
   };
 }

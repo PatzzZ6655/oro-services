@@ -18,6 +18,8 @@ import {
 import { exportA9RevisionBoundPdf } from "@/lib/platform/invoices/a9-revision-bound-export";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { defaultNativeV4Modules, renderNativeV4InvoicePdf } from "@/lib/platform/invoices/native-v4-pdf";
+import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
+import { A9_COMPANION_SOURCES } from "@/lib/platform/invoices/a9-companion-source";
 import {
   FENCE_TEMPLATE_ID,
   ORIGINAL_INVOICE_TEMPLATE_IDS,
@@ -37,7 +39,6 @@ type DriveFile = {
   modifiedTime: string;
   mimeType: string;
   pdf: Uint8Array;
-  companionPdf: Uint8Array;
   documentText: string;
   includeHeadRevisionId?: boolean;
 };
@@ -67,12 +68,11 @@ async function renderPair(business: InvoiceBusiness, kind: InvoiceKind, invoiceN
   });
 }
 
-function createMockGoogle(files: Map<string, DriveFile>, hooks?: {
+function createMockGoogle(files: Map<string, DriveFile>, companions: Map<string, Uint8Array>, hooks?: {
   onExport?: (file: DriveFile) => void;
   revisionAfterExport?: string;
 }) {
   const calls: { method: string; url: string }[] = [];
-  const exportCounts = new Map<string, number>();
   const fetchImpl: A9DriveFetch = async (url, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
     calls.push({ method, url });
@@ -93,14 +93,17 @@ function createMockGoogle(files: Map<string, DriveFile>, hooks?: {
     const match = /\/files\/([^/]+)(?:\/(export|revisions))?$/.exec(parsed.pathname);
     if (!match) return new Response("missing", { status: 404 });
     const id = decodeURIComponent(match[1]!);
+    if (parsed.searchParams.get("alt") === "media") {
+      const companion = companions.get(id);
+      if (!companion) return new Response("missing", { status: 404 });
+      return pdfResponse(companion);
+    }
     const file = files.get(id);
     if (!file) return new Response("missing", { status: 404 });
     if (match[2] === "export") {
-      const count = (exportCounts.get(id) ?? 0) + 1;
-      exportCounts.set(id, count);
       hooks?.onExport?.(file);
       if (hooks?.revisionAfterExport) file.revisionId = hooks.revisionAfterExport;
-      return pdfResponse(count % 2 === 0 ? file.companionPdf : file.pdf);
+      return pdfResponse(file.pdf);
     }
     const driveBody: Record<string, unknown> = {
       id: file.id,
@@ -128,22 +131,25 @@ async function isolatedFile(docId: string, business: InvoiceBusiness, kind: Invo
     modifiedTime: "2026-12-27T01:00:00.000Z",
     mimeType: A9_NATIVE_DOC_MIME,
     pdf: rendered.taxInvoicePdf,
+    documentText: [entity, INVOICE, ...nativeV4PaymentLines(kind, "123.45")].join("\n"),
     companionPdf: rendered.companionPdf,
-    documentText: `${entity}\n${INVOICE}\nSubtotal (excl. GST): 123.45\nTotal (incl. GST): 135.80\n`,
-  };
+  } as DriveFile & { companionPdf: Uint8Array };
 }
 
-async function filesForAllCopies(): Promise<Map<string, DriveFile>> {
+async function filesForAllCopies(): Promise<{ files: Map<string, DriveFile>; companions: Map<string, Uint8Array> }> {
   const files = new Map<string, DriveFile>();
+  const companions = new Map<string, Uint8Array>();
   for (const business of ["emoro", "emporo"] as const) {
     for (const kind of ["general", "deposit", "stage1", "stage2", "final"] as const) {
-      files.set(A9_V4_COPY_MAPPING[business][kind], await isolatedFile(A9_V4_COPY_MAPPING[business][kind], business, kind));
+      const file = await isolatedFile(A9_V4_COPY_MAPPING[business][kind], business, kind);
+      files.set(file.id, file);
+      companions.set(A9_COMPANION_SOURCES[business][kind], (file as DriveFile & { companionPdf: Uint8Array }).companionPdf);
     }
   }
-  return files;
+  return { files, companions };
 }
 
-async function confirmationFor(file: DriveFile, business: InvoiceBusiness) {
+async function confirmationFor(file: DriveFile, companions: Map<string, Uint8Array>, business: InvoiceBusiness, kind: InvoiceKind) {
   return {
     business,
     invoiceNumber: INVOICE,
@@ -151,7 +157,7 @@ async function confirmationFor(file: DriveFile, business: InvoiceBusiness) {
     amountIncGstCents: 13580,
     liveRevisionId: file.revisionId,
     pdfSha256: sha256PdfBytes(file.pdf),
-    companionSha256: sha256PdfBytes(file.companionPdf),
+    companionSha256: sha256PdfBytes(companions.get(A9_COMPANION_SOURCES[business][kind])!),
   };
 }
 
@@ -175,8 +181,8 @@ test("caller-supplied registry, docId, folder, brand, kind, or revision override
 });
 
 test("native Docs adapter uses documents.get revisionId when Drive files.get omits headRevisionId", async () => {
-  const files = await filesForAllCopies();
-  const drive = createMockGoogle(files);
+  const { files, companions } = await filesForAllCopies();
+  const drive = createMockGoogle(files, companions);
   const adapter = createA9ReadOnlyDocsAdapter({ accessToken: TOKEN, fetchImpl: drive.fetchImpl });
   const metadata = await adapter.readMetadata({ business: "emporo", kind: "final" });
   assert.equal(metadata.docId, A9_V4_COPY_MAPPING.emporo.final);
@@ -195,25 +201,25 @@ test("native Docs adapter uses documents.get revisionId when Drive files.get omi
 
 test("live isolation rejects wrong parent, extra parents, shared copies, and original templates", async () => {
   const general = A9_V4_COPY_MAPPING.emoro.general;
-  const files = await filesForAllCopies();
-  files.set(general, { ...(await isolatedFile(general, "emoro", "general")), parents: ["1w62Hbo-wA6WLsFhqFHKRZe1AO6DWlAnQ"] });
+  const wrong = await filesForAllCopies();
+  wrong.files.set(general, { ...(await isolatedFile(general, "emoro", "general")), parents: ["1w62Hbo-wA6WLsFhqFHKRZe1AO6DWlAnQ"] });
   await assert.rejects(() => createA9ReadOnlyDocsAdapter({
     accessToken: TOKEN,
-    fetchImpl: createMockGoogle(files).fetchImpl,
+    fetchImpl: createMockGoogle(wrong.files, wrong.companions).fetchImpl,
   }).readMetadata({ business: "emoro", kind: "general" }), /parent folder/);
 
   const extra = await filesForAllCopies();
-  extra.set(general, { ...(await isolatedFile(general, "emoro", "general")), parents: [A9_ISOLATED_FOLDER_ID, "extra-folder"] });
+  extra.files.set(general, { ...(await isolatedFile(general, "emoro", "general")), parents: [A9_ISOLATED_FOLDER_ID, "extra-folder"] });
   await assert.rejects(() => createA9ReadOnlyDocsAdapter({
     accessToken: TOKEN,
-    fetchImpl: createMockGoogle(extra).fetchImpl,
+    fetchImpl: createMockGoogle(extra.files, extra.companions).fetchImpl,
   }).readMetadata({ business: "emoro", kind: "general" }), /parent folder/);
 
   const shared = await filesForAllCopies();
-  shared.set(general, { ...(await isolatedFile(general, "emoro", "general")), shared: true });
+  shared.files.set(general, { ...(await isolatedFile(general, "emoro", "general")), shared: true });
   await assert.rejects(() => createA9ReadOnlyDocsAdapter({
     accessToken: TOKEN,
-    fetchImpl: createMockGoogle(shared).fetchImpl,
+    fetchImpl: createMockGoogle(shared.files, shared.companions).fetchImpl,
   }).readMetadata({ business: "emoro", kind: "general" }), /unshared/);
 
   assert.throws(() => assertA9LiveIsolation({
@@ -226,11 +232,11 @@ test("live isolation rejects wrong parent, extra parents, shared copies, and ori
 });
 
 test("pre/post export binding uses native Docs revisionId and verifies document content", async () => {
-  const files = await filesForAllCopies();
+  const { files, companions } = await filesForAllCopies();
   const file = files.get(A9_V4_COPY_MAPPING.emoro.general)!;
-  const drive = createMockGoogle(files);
+  const drive = createMockGoogle(files, companions);
   const adapter = createA9ReadOnlyDocsAdapter({ accessToken: TOKEN, fetchImpl: drive.fetchImpl });
-  const confirmation = await confirmationFor(file, "emoro");
+  const confirmation = await confirmationFor(file, companions, "emoro", "general");
   const bound = await exportA9RevisionBoundPdf({
     adapter,
     business: "emoro",
@@ -248,10 +254,10 @@ test("pre/post export binding uses native Docs revisionId and verifies document 
 });
 
 test("revision drift, missing pins, wrong amount, wrong invoice number, and forged SHA fail closed", async () => {
-  const files = await filesForAllCopies();
-  const file = files.get(A9_V4_COPY_MAPPING.emoro.general)!;
-  const confirmation = await confirmationFor(file, "emoro");
-  const drift = createMockGoogle(files, { revisionAfterExport: "rev-live-2" });
+  const first = await filesForAllCopies();
+  const file = first.files.get(A9_V4_COPY_MAPPING.emoro.general)!;
+  const confirmation = await confirmationFor(file, first.companions, "emoro", "general");
+  const drift = createMockGoogle(first.files, first.companions, { revisionAfterExport: "rev-live-2" });
   await assert.rejects(() => exportA9RevisionBoundPdf({
     adapter: createA9ReadOnlyDocsAdapter({ accessToken: TOKEN, fetchImpl: drift.fetchImpl }),
     business: "emoro",
@@ -260,9 +266,9 @@ test("revision drift, missing pins, wrong amount, wrong invoice number, and forg
   }), /changed between pre-export and post-export/);
 
   const stable = await filesForAllCopies();
-  const adapter = createA9ReadOnlyDocsAdapter({ accessToken: TOKEN, fetchImpl: createMockGoogle(stable).fetchImpl });
-  const stableFile = stable.get(A9_V4_COPY_MAPPING.emoro.general)!;
-  const stableConfirmation = await confirmationFor(stableFile, "emoro");
+  const adapter = createA9ReadOnlyDocsAdapter({ accessToken: TOKEN, fetchImpl: createMockGoogle(stable.files, stable.companions).fetchImpl });
+  const stableFile = stable.files.get(A9_V4_COPY_MAPPING.emoro.general)!;
+  const stableConfirmation = await confirmationFor(stableFile, stable.companions, "emoro", "general");
   await assert.rejects(() => exportA9RevisionBoundPdf({
     adapter,
     business: "emoro",
@@ -300,4 +306,31 @@ test("revision drift, missing pins, wrong amount, wrong invoice number, and forg
     confirmation: stableConfirmation,
     expectedRevisionId: "rev-other",
   }), /Pinned revision/);
+});
+
+test("same-source companion PDF is rejected even when bytes or SHA differ", async () => {
+  const { files, companions } = await filesForAllCopies();
+  const invoiceId = A9_V4_COPY_MAPPING.emoro.general;
+  const adapter = createA9ReadOnlyDocsAdapter({
+    accessToken: TOKEN,
+    fetchImpl: createMockGoogle(files, companions).fetchImpl,
+  });
+  await assert.rejects(() => adapter.exportCompanionPdf({
+    business: "emoro",
+    kind: "general",
+    companionSource: invoiceId,
+  }), /cannot be the Tax Invoice|independent companion|registered independent/);
+
+  const sameBytes = new Map(companions);
+  sameBytes.set(A9_COMPANION_SOURCES.emoro.general, files.get(invoiceId)!.pdf);
+  const confirmation = await confirmationFor(files.get(invoiceId)!, sameBytes, "emoro", "general");
+  await assert.rejects(() => exportA9RevisionBoundPdf({
+    adapter: createA9ReadOnlyDocsAdapter({
+      accessToken: TOKEN,
+      fetchImpl: createMockGoogle(files, sameBytes).fetchImpl,
+    }),
+    business: "emoro",
+    kind: "general",
+    confirmation: { ...confirmation, companionSha256: confirmation.pdfSha256 },
+  }), /distinct|cannot equal/);
 });

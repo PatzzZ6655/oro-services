@@ -19,6 +19,10 @@ import {
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { defaultNativeV4Modules, renderNativeV4InvoicePdf } from "@/lib/platform/invoices/native-v4-pdf";
 import type { A9RevisionBoundExport } from "@/lib/platform/invoices/a9-revision-bound-export";
+import { issueA9RegisteredSyntheticFixture } from "@/lib/platform/billing/a9b-controlled-send";
+import { A9_V4_COPY_MAPPING } from "@/lib/platform/invoices/a9-v4-copy-registry";
+import { A9_COMPANION_SOURCES } from "@/lib/platform/invoices/a9-companion-source";
+import type { A9TrustedRevisionBoundExport } from "@/lib/platform/invoices/a9-trusted-artifact";
 import { claimDueEmailOutbox } from "@/lib/platform/outbox/store";
 import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
@@ -51,7 +55,11 @@ function mockTransport(impl?: A9BMailTransport["send"]): A9BMailTransport & { ca
   return transport;
 }
 
-async function artifactFor(invoiceNumber: string): Promise<A9RevisionBoundExport> {
+async function artifactFor(invoiceNumber: string): Promise<A9TrustedRevisionBoundExport> {
+  return issueA9RegisteredSyntheticFixture(await unbrandedArtifactFor(invoiceNumber));
+}
+
+async function unbrandedArtifactFor(invoiceNumber: string): Promise<A9RevisionBoundExport> {
   const rendered = await renderNativeV4InvoicePdf({
     business: "emoro",
     kind: "general",
@@ -77,11 +85,12 @@ async function artifactFor(invoiceNumber: string): Promise<A9RevisionBoundExport
     invoiceNumber,
     amountExGstCents: 12345,
     amountIncGstCents: 13580,
-    docId: "a9-test-copy",
+    docId: A9_V4_COPY_MAPPING.emoro.general,
     parentFolderId: "1Y8tI_Hujt_uvMTOKcijVBT5rmbP09P1G",
     taxInvoicePdf: rendered.taxInvoicePdf,
     companionPdf: rendered.companionPdf,
     pdfBytes: rendered.taxInvoicePdf,
+    companionSource: A9_COMPANION_SOURCES.emoro.general,
   };
 }
 
@@ -453,5 +462,51 @@ test("concurrent claim sends once, cancel in the undo window sends zero times, a
     assert.equal(capTransport.calls, 4);
   } finally {
     await capDb.close();
+  }
+});
+
+test("arbitrary caller-constructed artifacts, SYNTH invoice numbers, and traversal temp paths fail closed", async () => {
+  resetA9BRunScopedSendAttempts();
+  const db = await openA9Pg();
+  try {
+    const unbranded = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: await unbrandedArtifactFor("TEST_INV_FORGE"),
+      invoice: invoiceFor("forge-1", "TEST_INV_FORGE"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: TEST_RUN,
+    });
+    assert.equal(unbranded.reason, "trusted_artifact_required");
+
+    const synth = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: await artifactFor("SYNTH-EMB-GEN-001"),
+      invoice: invoiceFor("synth-1", "SYNTH-EMB-GEN-001"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: TEST_RUN,
+      now: new Date("2026-12-27T06:00:00.000Z"),
+    });
+    assert.equal(synth.ok, true);
+
+    const queued = await enqueueOne(db, "path-1", new Date("2026-12-27T06:10:00.000Z"));
+    await db.query(
+      `UPDATE platform.email_outbox SET payload = payload || $2::jsonb WHERE id = $1::uuid`,
+      [queued.row!.id, JSON.stringify({ taxInvoicePath: "/tmp/oro-a9b/../escape.pdf", taxInvoiceFilename: "../escape.pdf" })],
+    );
+    const transport = mockTransport();
+    const traversed = await dispatchA9BControlledSend({
+      query: db.query,
+      outboxId: queued.row!.id,
+      scope: scopeFor("path-1"),
+      transport,
+      env: ENABLED,
+      now: new Date("2026-12-27T06:20:00.000Z"),
+    });
+    assert.equal(traversed.reason, "attachment_path_rejected");
+    assert.equal(transport.calls, 0);
+  } finally {
+    await db.close();
   }
 });
