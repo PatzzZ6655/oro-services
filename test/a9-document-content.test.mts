@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertA9ContentMatchesConfirmation,
+  extractA9DocsText,
   extractA9PdfText,
   parseA9StructuredInvoiceContent,
 } from "@/lib/platform/invoices/a9-document-content";
@@ -223,6 +224,38 @@ test("Design A wrong amount on Doc or PDF still fails closed", () => {
     amountExGstCents: 1045000,
     amountIncGstCents: 1149500,
   }), /Doc deposit amount due now|Doc labeled/);
+});
+
+test("Google Docs Shift+Enter vertical tabs split Payment details identity lines", () => {
+  const softBreakDoc = [
+    "SYNTH-EMB-GEN-001",
+    "Subtotal",
+    "$765.00",
+    "GST (10%)",
+    "$76.50",
+    "AMOUNT DUE",
+    "$841.50",
+    "Account Name: Emoro Building Pty Ltd\u000bReference: SYNTH-EMB-GEN-001",
+  ].join("\n");
+  const extracted = extractA9DocsText({
+    body: {
+      content: [{
+        paragraph: {
+          elements: [{ textRun: { content: softBreakDoc } }],
+        },
+      }],
+    },
+  });
+  assert.equal(extracted.includes("\u000b"), false);
+  assert.match(extracted, /Account Name: Emoro Building Pty Ltd\nReference: SYNTH-EMB-GEN-001/);
+  const parsed = parseA9StructuredInvoiceContent(softBreakDoc, "general");
+  assert.equal(parsed.business, "emoro");
+  assert.equal(parsed.invoiceNumber, "SYNTH-EMB-GEN-001");
+  assert.equal(parsed.amountIncGstCents, 84150);
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    softBreakDoc.replace("Emoro Building Pty Ltd", "Wrong Brand Pty Ltd"),
+    "general",
+  ), /business identity/);
 });
 
 test("cross-brand Account Name is rejected", () => {

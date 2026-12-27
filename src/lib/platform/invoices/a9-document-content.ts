@@ -29,10 +29,14 @@ function collectDocsText(node: unknown, out: string[]): void {
   }
 }
 
+function normalizeExtractedText(text: string): string {
+  return text.replace(/\u200b/g, "").replace(/[\r\n\u000b\u000c\u2028\u2029]+/g, "\n");
+}
+
 export function extractA9DocsText(document: unknown): string {
   const parts: string[] = [];
   collectDocsText(document, parts);
-  return parts.join("");
+  return normalizeExtractedText(parts.join(""));
 }
 
 export async function extractA9PdfText(bytes: Uint8Array): Promise<string> {
@@ -51,12 +55,8 @@ export async function extractA9PdfText(bytes: Uint8Array): Promise<string> {
   return pages.join("\n");
 }
 
-function normalizeExtractedText(text: string): string {
-  return text.replace(/\u200b/g, "");
-}
-
 function linesOf(text: string): string[] {
-  return normalizeExtractedText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return normalizeExtractedText(text).split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
 function parseDollarToCents(raw: string): number | null {
