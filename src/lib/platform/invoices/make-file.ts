@@ -3,7 +3,7 @@ import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
 import type { Query } from "@/lib/jobs/queries";
-import { invoiceReminderMarkAllowed, writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
+import { detectInvoiceSchemaCapability, invoiceReminderMarkAllowed, writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const notionVersion = "2025-09-03";
@@ -73,14 +73,16 @@ export async function markOwnedInvoiceReminder(query: Query, notionId: string, b
         throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
       }
       const canonicalId = locked[0].notion_id;
-      await tx(
-        `SELECT notion_id FROM platform.invoice_lifecycle_review WHERE notion_id = $1 FOR UPDATE`,
-        [canonicalId],
-      ).catch((error: unknown) => {
-        const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
-        if (code !== "42P01") throw error;
-        return [];
-      });
+      const capability = await detectInvoiceSchemaCapability(tx);
+      if (capability === "partial_or_invalid") {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      if (capability === "full_lifecycle") {
+        await tx(
+          `SELECT notion_id FROM platform.invoice_lifecycle_review WHERE notion_id = $1 FOR UPDATE`,
+          [canonicalId],
+        );
+      }
       if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
         throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
       }

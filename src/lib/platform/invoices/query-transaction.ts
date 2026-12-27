@@ -38,6 +38,7 @@ export async function withPgClientTransaction<T>(
 ): Promise<T> {
   await client.query("BEGIN");
   const tx: Query = async (text, params = []) => (await client.query(text, params)).rows as never[];
+  attachQueryTransaction(tx, async (fn) => fn(tx));
   try {
     const result = await fn(tx);
     await client.query("COMMIT");

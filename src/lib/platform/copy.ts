@@ -18,6 +18,7 @@ import {
   upsertWarranty,
 } from "@/lib/platform/store";
 import { compactNotionId, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const businesses: Business[] = ["emoro", "emporo"];
 
@@ -121,12 +122,16 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
     invoice.jobId = known(jobIds, invoice.jobId);
     invoice.propertyId = known(propertyIds, invoice.propertyId);
     invoice.customerId = known(contactIds, invoice.customerId);
-    const written = await upsertInvoice(query, invoice);
+    const written = await runQueryTransaction(query, async (tx) => {
+      const result = await upsertInvoice(tx, invoice);
+      if (result.action === "keep" || !result.ok) return result;
+      await replaceInvoiceDocuments(tx, invoice.business, result.notionId, invoice.documents.map((document) => ({
+        ...document,
+        parentId: result.notionId,
+      })));
+      return result;
+    });
     if (written.action === "keep" || !written.ok) continue;
-    await replaceInvoiceDocuments(query, invoice.business, written.notionId, invoice.documents.map((document) => ({
-      ...document,
-      parentId: written.notionId,
-    })));
     copiedInvoices.push({ ...invoice, notionId: written.notionId });
   }
   for (const warranty of warranties) {

@@ -42,6 +42,7 @@ function hookedQuery(db: Awaited<ReturnType<typeof openIsolatedPg>>, hook: (text
   const query: Query = async <T,>(text: string, params: unknown[] = []) => hook(text, params, db.query) as Promise<T[]>;
   return attachQueryTransaction(query, (fn) => runQueryTransaction(db.query, async (tx) => {
     const wrapped: Query = async <T,>(text: string, params: unknown[] = []) => hook(text, params, tx) as Promise<T[]>;
+    attachQueryTransaction(wrapped, async (inner) => inner(wrapped));
     return fn(wrapped);
   }));
 }
@@ -126,7 +127,7 @@ test("F15 copyPlatform attachment replacement failure leaves the original attach
   try {
     await db.query(
       `INSERT INTO platform.invoices (notion_id, business, invoice_number, status, invoice_type, amount_ex_gst)
-       VALUES ($1, 'emoro', 'EMB_INV_1001', 'Draft', 'Final', 10)`,
+       VALUES ($1, 'emoro', 'EMB_INV_OLD', 'Draft', 'Final', 10)`,
       [invoiceId],
     );
     await db.query(
@@ -146,6 +147,12 @@ test("F15 copyPlatform attachment replacement failure leaves the original attach
       fetchImpl: invoiceFetch("emoro", "Sent (Final Tax Invoice)", "new-doc"),
       businesses: ["emoro"],
     }));
+    const invoice = await db.query<{ status: string; invoice_number: string }>(
+      `SELECT status, invoice_number FROM platform.invoices WHERE notion_id = $1`,
+      [invoiceId],
+    );
+    assert.equal(invoice[0]?.status, "Draft");
+    assert.equal(invoice[0]?.invoice_number, "EMB_INV_OLD");
     const docs = await db.query<{ external_id: string | null }>(
       `SELECT external_id FROM platform.documents WHERE parent_id = $1`,
       [invoiceId],
