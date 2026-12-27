@@ -5,6 +5,7 @@ import {
   PRICE_LIST_PATH_PREFIX,
   PRICE_LIST_TOKEN_ENV,
   PRICE_LIST_TOKEN_PREVIOUS_ENV,
+  PRICE_LIST_PREVIOUS_TOKENS_ENV,
   configuredPriceListTokens,
   currentPriceListUrl,
   priceListPath,
@@ -65,6 +66,7 @@ test("token comparison uses timingSafeEqual and does not throw on length mismatc
 test("the tokenized URL builder uses the primary token and stays ready for QR codes", () => {
   assert.equal(PRICE_LIST_TOKEN_ENV, "PRICE_LIST_TOKEN");
   assert.equal(PRICE_LIST_TOKEN_PREVIOUS_ENV, "PRICE_LIST_TOKEN_PREVIOUS");
+  assert.equal(PRICE_LIST_PREVIOUS_TOKENS_ENV, "PRICE_LIST_PREVIOUS_TOKENS");
   assert.equal(PRICE_LIST_PATH_PREFIX, "/price-list");
   assert.equal(priceListPath(PRIMARY), `/price-list/${PRIMARY}`);
   assert.equal(priceListUrl(PRIMARY), `https://www.orosvc.com/price-list/${PRIMARY}`);
