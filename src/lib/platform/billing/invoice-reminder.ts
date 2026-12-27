@@ -4,6 +4,7 @@ import { invoiceTestRecipient } from "@/lib/platform/billing/invoice-mail";
 import { invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { companySignOff, type QuoteCompany } from "@/lib/platform/billing/quote-mail";
 import { invoiceCountsAsPaid, invoiceIsBadDebt } from "@/lib/platform/aftercare/monitor";
+import { invoiceExcludedFromAutomatedChasing } from "@/lib/platform/invoices/lifecycle-map";
 
 /** Make's Reminder Date is the date printed on the tax invoice plus 45 days. The due date is not used. */
 export const reminderDaysAfterIssue = 45;
@@ -143,6 +144,13 @@ export type ReminderCandidate = {
 /** Final stays with Make for real jobs until PLATFORM_NATIVE_FINAL_REMINDER is on. Stage 1 and Stage 2 can send when stage reminders are on. Deposit never sends. */
 export function classifyReminder(row: ReminderCandidate, today: string, live: boolean, stageReminders = false, from = stageReminderFromDefault, finalLive = false, hourOpen = true): { action: "send" } | { action: "skip"; reason: string } {
   if (row.paid || invoiceCountsAsPaid(row.notionStatus ?? "", row.notionPaidDate ?? "")) return { action: "skip", reason: "paid" };
+  if (invoiceExcludedFromAutomatedChasing({
+    status: row.notionStatus,
+    paidDate: row.notionPaidDate,
+    invoicePresent: Boolean((row.notionStatus ?? "").trim() || (row.notionPaidDate ?? "").trim()),
+  })) {
+    return { action: "skip", reason: "pending_manual_review" };
+  }
   if (row.reminded) return { action: "skip", reason: "already reminded" };
   if (!row.sent) return { action: "skip", reason: "not sent" };
   if (row.type === "deposit") return { action: "skip", reason: "deposit is not reminded" };

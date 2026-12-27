@@ -2,6 +2,9 @@ import { notionPaidStatus } from "@/lib/platform/billing/invoice-paid";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
+import type { Query } from "@/lib/jobs/queries";
+import { detectInvoiceSchemaCapability, invoiceReminderMarkAllowed, writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const notionVersion = "2025-09-03";
 
@@ -55,6 +58,65 @@ export function notionReminderSentProperties(overdue: boolean): Record<string, u
   return properties;
 }
 
+/** Marks reminder_send for an owned invoice inside one locked transaction. A rejection rolls back and never clears another workflow's committed mark. */
+export async function markOwnedInvoiceReminder(query: Query, notionId: string, business: string): Promise<boolean> {
+  try {
+    return await runQueryTransaction(query, async (tx) => {
+      const locked = await tx<{ notion_id: string; reminder_send: boolean | null }>(
+        `SELECT notion_id, reminder_send FROM platform.invoices
+         WHERE business = $2
+           AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+         FOR UPDATE`,
+        [notionId, business],
+      );
+      if (locked.length !== 1 || !locked[0]?.notion_id) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      const canonicalId = locked[0].notion_id;
+      const capability = await detectInvoiceSchemaCapability(tx);
+      if (capability === "partial_or_invalid") {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      if (capability === "full_lifecycle") {
+        await tx(
+          `SELECT notion_id FROM platform.invoice_lifecycle_review WHERE notion_id = $1 FOR UPDATE`,
+          [canonicalId],
+        );
+      }
+      if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      if (locked[0].reminder_send === true) {
+        if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
+          throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+        }
+        return true;
+      }
+      const marked = await tx<{ notion_id: string }>(
+        `UPDATE platform.invoices SET reminder_send = true
+         WHERE business = $2
+           AND notion_id = $1
+           AND coalesce(reminder_send, false) IS NOT TRUE
+           AND lower(coalesce(status, '')) NOT LIKE 'paid%'
+           AND coalesce(paid_date, '') = ''
+         RETURNING notion_id`,
+        [canonicalId, business],
+      );
+      if (marked.length !== 1) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      if (!(await invoiceReminderMarkAllowed(tx, canonicalId, business))) {
+        throw Object.assign(new Error("invoice reminder mark rejected"), { code: "A2_REMINDER_REJECTED" });
+      }
+      return true;
+    });
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+    if (code === "A2_REMINDER_REJECTED") return false;
+    throw error;
+  }
+}
+
 /** Ticks reminder send, and sets Overdue for a final payment reminder. A missing page is left alone. */
 export async function tickNotionReminder(input: {
   business: InvoiceBusiness;
@@ -82,10 +144,7 @@ export async function tickNotionReminder(input: {
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return false;
-    await opened.query(
-      `UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
-      [page.pageId],
-    );
+    if (!(await markOwnedInvoiceReminder(opened.query, page.pageId, input.business))) return false;
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,
@@ -149,14 +208,39 @@ async function patchInvoicePage(input: {
       : "";
     const paid = (input.properties["Paid Date"] as { date?: { start?: string } | null } | undefined)?.date;
     const paidDate = paid && typeof paid.start === "string" ? paid.start.slice(0, 10) : input.properties["Paid Date"] === undefined ? null : "";
-    await opened.query(
-      `UPDATE platform.invoices SET
-         status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
-         paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,
-         reminder_send = CASE WHEN $5 THEN true ELSE reminder_send END
-       WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
-      [page.pageId, page.pageId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties],
-    );
+    if (status) {
+      const nextPaidDate = paidDate === null ? page.paidDate ?? null : paidDate || null;
+      const written = await writeInvoiceWithLifecycle({
+        query: opened.query,
+        notionId: page.pageId,
+        business: input.business,
+        status,
+        paidDate: nextPaidDate,
+        source: /^paid\b/i.test(status) ? "manual_paid" : "manual_status",
+        reminderSend: "Reminder Send" in input.properties || "reminder send" in input.properties,
+        mode: "status_only",
+        legacyWrite: async (resolvedNotionId, query) => {
+          await query(
+            `UPDATE platform.invoices SET
+               status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
+               paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,
+               reminder_send = CASE WHEN $5 THEN true ELSE reminder_send END
+             WHERE business = $6
+               AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', ''))
+             RETURNING notion_id, business`,
+            [resolvedNotionId, resolvedNotionId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties, input.business],
+          );
+        },
+      });
+      if (written.action === "keep" && written.reason !== "pending_unchanged") return false;
+    } else {
+      await opened.query(
+        `UPDATE platform.invoices SET
+           reminder_send = CASE WHEN $3 THEN true ELSE reminder_send END
+         WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
+        [page.pageId, page.pageId, "Reminder Send" in input.properties || "reminder send" in input.properties],
+      );
+    }
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,

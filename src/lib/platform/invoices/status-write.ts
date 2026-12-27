@@ -10,6 +10,7 @@ import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { patchJob } from "@/lib/jobs-app/job-record";
+import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -69,6 +70,42 @@ async function patchNotionInvoice(pageId: string, properties: Record<string, unk
   return Boolean(response?.ok);
 }
 
+export async function writeOwnedInvoiceStatus(input: {
+  query: Query;
+  business: Business;
+  notionId: string;
+  status: string;
+  paidDate: string | null;
+}): Promise<{ ok: boolean; reason: string }> {
+  const written = await writeInvoiceWithLifecycle({
+    query: input.query,
+    notionId: input.notionId,
+    business: input.business,
+    status: input.status,
+    paidDate: input.paidDate,
+    source: input.paidDate ? "manual_paid" : "manual_status",
+    mode: "status_only",
+    legacyWrite: async (resolvedNotionId, query) => {
+      const updated = await query<{ notion_id: string; business: string | null }>(
+        `UPDATE platform.invoices
+         SET status = $3, paid_date = $4
+         WHERE business = $2
+           AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+         RETURNING notion_id, business`,
+        [resolvedNotionId, input.business, input.status, input.paidDate],
+      );
+      if (updated.length === 0) throw new Error("missing invoice");
+    },
+  });
+  if (written.reason === "invoice_not_found" || written.reason === "entity_conflict") {
+    return { ok: false, reason: written.reason };
+  }
+  if (written.action === "keep" && written.reason !== "pending_unchanged") {
+    return { ok: false, reason: written.reason };
+  }
+  return { ok: true, reason: written.reason };
+}
+
 /** Saves one invoice status. Recent owned jobs write the copy database and queue the Notion backup. Older jobs stay on Notion. */
 export async function writeInvoiceStatus(input: {
   business: Business;
@@ -108,14 +145,19 @@ export async function writeInvoiceStatus(input: {
     const id = pageId || input.pageId.trim();
     if (!id) return fail("This invoice could not be found. Nothing was changed.");
     try {
-      const updated = await opened.query<{ notion_id: string }>(
-        `UPDATE platform.invoices
-         SET status = $2, paid_date = $3
-         WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')
-         RETURNING notion_id`,
-        [id, status, paid ? paidDate : null],
-      );
-      if (updated.length === 0) return fail("This invoice could not be found. Nothing was changed.");
+      const written = await writeOwnedInvoiceStatus({
+        query: opened.query,
+        business: input.business,
+        notionId: id,
+        status,
+        paidDate: paid ? paidDate : null,
+      });
+      if (written.reason === "invoice_not_found") {
+        return fail("This invoice could not be found. Nothing was changed.");
+      }
+      if (!written.ok) {
+        return fail("The invoice status was not saved. Nothing was changed.");
+      }
     } catch {
       return fail("The invoice status was not saved. Nothing was changed.");
     }

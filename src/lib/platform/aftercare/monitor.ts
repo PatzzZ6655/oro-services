@@ -4,6 +4,7 @@ import { siteUrl } from "@/lib/content";
 import { mapStatus } from "@/lib/job-status/map";
 import { missedOccurrence } from "@/lib/platform/aftercare/mute";
 import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
+import { invoiceExcludedFromAutomatedChasing } from "@/lib/platform/invoices/lifecycle-map";
 
 /** Defaults Pat can change later. Listed in the pull request. */
 export const missedStepThresholds = {
@@ -105,6 +106,7 @@ export function invoiceIsBadDebt(status: string): boolean {
 
 /** Still collectable. Age is the issue date, not the paid date. */
 export function invoiceIsOpen(status: string, paidDate: string): boolean {
+  if (invoiceExcludedFromAutomatedChasing({ status, paidDate, invoicePresent: Boolean(status.trim() || paidDate.trim()) })) return false;
   if (invoiceIsBadDebt(status) || invoiceCountsAsPaid(status, paidDate)) return false;
   return true;
 }

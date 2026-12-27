@@ -10,6 +10,9 @@ import { nativeAftercareEnabled } from "@/lib/platform/drive/aftercare-quote";
 import { platformSources } from "@/lib/platform/catalog";
 import type { Business } from "@/lib/jobs-app/types";
 import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
+import { invoiceExcludedFromAutomatedChasing } from "@/lib/platform/invoices/lifecycle-map";
+import { readInvoiceLifecycleView } from "@/lib/platform/invoices/lifecycle-read";
+import { invoiceChaseStillAllowed } from "@/lib/platform/invoices/lifecycle-write";
 
 export const missedStepCron = {
   path: "/api/platform/missed-steps",
@@ -113,7 +116,10 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
       hasInvoice: yes(row.has_invoice),
       invoiceIssueDate: dateOf(row.issue_date),
       invoicePaid: yes(row.paid),
-      invoiceStatus: row.invoice_status ?? "",
+      invoiceStatus: readInvoiceLifecycleView({
+        status: row.invoice_status ?? "",
+        paidDate: yes(row.paid) ? "paid" : "",
+      }).status,
       latestVisitDate: dateOf(row.latest_visit),
       visitId: (row.visit_id ?? "").trim(),
       visitRecorded: row.visit_state === "recorded",
@@ -256,6 +262,11 @@ export async function runMissedSteps(input: {
   for (const alert of alerts) {
     const key = `${alert.jobId}:${alert.kind}`;
     if (seen.has(key)) continue;
+    if (alert.kind === "unpaid") {
+      const invoiceId = (jobs.find((job) => job.id === alert.jobId)?.invoiceId ?? "").trim();
+      const business = jobs.find((job) => job.id === alert.jobId)?.business ?? "";
+      if (!invoiceId || !business || !(await invoiceChaseStillAllowed(input.query, { business, notionId: invoiceId }))) continue;
+    }
     const told = input.send ? await input.send(alert).catch(() => false) : false;
     if (!told) continue;
     await input.query(

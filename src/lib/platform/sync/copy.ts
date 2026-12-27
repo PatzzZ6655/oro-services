@@ -10,6 +10,7 @@ import { compactNotionId, isNativeBackupPage } from "@/lib/platform/cutover/nati
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
+import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -165,39 +166,83 @@ async function writeJob(query: Query, business: Business, page: NotionPage): Pro
 }
 
 async function writeDocuments(query: Query, business: Business, parentKind: "quote" | "invoice", parentId: string, documents: { id: string; label: string; externalId: string; url: string }[]): Promise<void> {
-  await query(`DELETE FROM platform.documents WHERE parent_kind = $1 AND parent_id = $2`, [parentKind, parentId]);
+  await query(`DELETE FROM platform.documents WHERE business = $1 AND parent_kind = $2 AND parent_id = $3`, [business, parentKind, parentId]);
   for (const document of documents) {
     if (!document.externalId && !document.url) continue;
     await query(
       `INSERT INTO platform.documents (id, business, parent_kind, parent_id, label, external_id, url)
        VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''))
-       ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()`,
+       ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()
+       WHERE platform.documents.business = EXCLUDED.business
+         AND platform.documents.parent_kind = EXCLUDED.parent_kind
+         AND platform.documents.parent_id = EXCLUDED.parent_id`,
       [document.id, business, parentKind, parentId, document.label, document.externalId, document.url],
     );
   }
 }
 
-async function writeInvoice(query: Query, business: Business, page: NotionPage): Promise<void> {
+export async function writeSyncedInvoice(query: Query, business: Business, page: NotionPage): Promise<void> {
   const mapped = mapInvoice(business, page);
+  const amount = money(mapped.amountExGst);
+  const written = await writeInvoiceWithLifecycle({
+    query,
+    notionId: mapped.notionId,
+    business,
+    status: mapped.status,
+    paidDate: mapped.paidDate,
+    amountExGst: amount,
+    source: "notion_sync",
+    invoiceNumber: mapped.invoiceNumber,
+    jobId: mapped.jobId,
+    invoiceType: mapped.invoiceType,
+    issueDate: mapped.issueDate,
+    legacyWrite: async (resolvedNotionId, query) => {
+      await query(
+        `INSERT INTO platform.invoices (
+           notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, paid_date, amount_ex_gst, inactive
+         ) VALUES (
+           $1, $2, $3, (SELECT notion_id FROM platform.jobs WHERE notion_id = $4), $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10
+         )
+         ON CONFLICT (notion_id) DO UPDATE SET
+           invoice_number = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_number ELSE EXCLUDED.invoice_number END,
+           job_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.job_id ELSE EXCLUDED.job_id END,
+           invoice_type = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type ELSE EXCLUDED.invoice_type END,
+           issue_date = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.issue_date ELSE EXCLUDED.issue_date END,
+           paid_date = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.paid_date
+             WHEN coalesce(platform.invoices.paid_date, '') <> '' AND coalesce(EXCLUDED.paid_date, '') = '' THEN platform.invoices.paid_date
+             ELSE EXCLUDED.paid_date
+           END,
+           amount_ex_gst = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.amount_ex_gst
+             WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
+             WHEN platform.invoices.amount_ex_gst IS NOT NULL THEN platform.invoices.amount_ex_gst
+             ELSE EXCLUDED.amount_ex_gst
+           END,
+           inactive = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.inactive ELSE EXCLUDED.inactive END,
+           status = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.status
+             WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' AND lower(coalesce(EXCLUDED.status, '')) NOT LIKE 'paid%' THEN platform.invoices.status
+             ELSE EXCLUDED.status
+           END,
+           copied_at = now()
+         WHERE coalesce(platform.invoices.business, '') = '' OR platform.invoices.business = EXCLUDED.business
+         RETURNING notion_id, business`,
+        [resolvedNotionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, amount, pageIsInactive(page)],
+      );
+    },
+  });
+  if (written.action === "keep") return;
   await query(
-    `INSERT INTO platform.invoices (
-       notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, paid_date, amount_ex_gst, inactive
-     ) VALUES (
-       $1, $2, $3, (SELECT notion_id FROM platform.jobs WHERE notion_id = $4), $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10
-     )
-     ON CONFLICT (notion_id) DO UPDATE SET
-       invoice_number = EXCLUDED.invoice_number,
-       job_id = EXCLUDED.job_id,
-       status = EXCLUDED.status,
-       invoice_type = EXCLUDED.invoice_type,
-       issue_date = EXCLUDED.issue_date,
-       paid_date = EXCLUDED.paid_date,
-       amount_ex_gst = EXCLUDED.amount_ex_gst,
-       inactive = EXCLUDED.inactive,
-       copied_at = now()`,
-    [mapped.notionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, money(mapped.amountExGst), pageIsInactive(page)],
-  );
-  await writeDocuments(query, business, "invoice", mapped.notionId, mapped.documents);
+    `UPDATE platform.invoices SET inactive = $3
+     WHERE business = $2
+       AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
+    [written.notionId, business, pageIsInactive(page)],
+  ).catch((error: unknown) => {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+    if (code !== "42703") throw error;
+  });
+  await writeDocuments(query, business, "invoice", written.notionId, mapped.documents);
 }
 
 async function writeQuote(query: Query, business: Business, page: NotionPage): Promise<void> {
@@ -373,7 +418,7 @@ async function writePage(query: Query, source: SyncSource, page: NotionPage): Pr
     return writeJob(query, source.business, page);
   }
   if (source.kind === "invoice") {
-    await writeInvoice(query, source.business, page);
+    await writeSyncedInvoice(query, source.business, page);
     return true;
   }
   if (source.kind === "quote") {

@@ -8,6 +8,7 @@ import {
   applyPlatformSchema,
   applyShadowFieldSchema,
   replaceDocuments,
+  replaceInvoiceDocuments,
   replaceJobContacts,
   upsertContact,
   upsertInvoice,
@@ -17,6 +18,7 @@ import {
   upsertWarranty,
 } from "@/lib/platform/store";
 import { compactNotionId, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const businesses: Business[] = ["emoro", "emporo"];
 
@@ -115,12 +117,22 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
     await upsertQuote(query, quote);
     await replaceDocuments(query, "quote", quote.notionId, quote.documents);
   }
+  const copiedInvoices: typeof invoices = [];
   for (const invoice of invoices) {
     invoice.jobId = known(jobIds, invoice.jobId);
     invoice.propertyId = known(propertyIds, invoice.propertyId);
     invoice.customerId = known(contactIds, invoice.customerId);
-    await upsertInvoice(query, invoice);
-    await replaceDocuments(query, "invoice", invoice.notionId, invoice.documents);
+    const written = await runQueryTransaction(query, async (tx) => {
+      const result = await upsertInvoice(tx, invoice);
+      if (result.action === "keep" || !result.ok) return result;
+      await replaceInvoiceDocuments(tx, invoice.business, result.notionId, invoice.documents.map((document) => ({
+        ...document,
+        parentId: result.notionId,
+      })));
+      return result;
+    });
+    if (written.action === "keep" || !written.ok) continue;
+    copiedInvoices.push({ ...invoice, notionId: written.notionId });
   }
   for (const warranty of warranties) {
     warranty.jobId = known(jobIds, warranty.jobId);
@@ -129,7 +141,7 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
   }
 
   const addressById = new Map(properties.map((row) => [row.notionId, row.address]));
-  const documents = [...quotes.flatMap((row) => row.documents), ...invoices.flatMap((row) => row.documents), ...warranties.flatMap((row) => row.documents)];
+  const documents = [...quotes.flatMap((row) => row.documents), ...copiedInvoices.flatMap((row) => row.documents), ...warranties.flatMap((row) => row.documents)];
   return {
     business,
     skippedPlaceholders: contacts.length - keptContacts.length,
@@ -146,7 +158,7 @@ async function copyBusiness(query: Query, business: Business, token: string, fet
       id: row.notionId,
       fields: { quoteNumber: row.quoteNumber, status: row.status, issueDate: row.issueDate, quotedAmount: row.quotedAmountExGst },
     })))),
-    invoices: snapshot(invoices.length, invoices.length, rows(invoices.map((row) => ({
+    invoices: snapshot(invoices.length, copiedInvoices.length, rows(copiedInvoices.map((row) => ({
       id: row.notionId,
       fields: { invoiceNumber: row.invoiceNumber, status: row.status, invoiceType: row.invoiceType, issueDate: row.issueDate, amount: row.amountExGst, reminderSend: row.reminderSend ? "true" : "false", pmEmail: row.pmEmail },
     })))),

@@ -3,6 +3,7 @@ import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { invoicePageForNumber, invoicePdfFields, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
 import { platformSources } from "@/lib/platform/catalog";
+import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -133,12 +134,51 @@ export async function writeNotionInvoiceSent(input: {
       });
     }
     const status = input.markSent === false ? "Draft" : "Sent";
-    await opened.query(
-      `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, issue_date = EXCLUDED.issue_date, invoice_type = EXCLUDED.invoice_type`,
-      [pageId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
-    ).catch(() => undefined);
+    try {
+      const written = await writeInvoiceWithLifecycle({
+        query: opened.query,
+        notionId: pageId,
+        business: input.business,
+        status,
+        paidDate: null,
+        source: "native_sent",
+        invoiceNumber: input.number,
+        jobId: input.jobId,
+        invoiceType: input.type,
+        issueDate: input.issueDate,
+        mode: "upsert",
+        legacyWrite: async (resolvedNotionId, query) => {
+          await query(
+            `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (notion_id) DO UPDATE SET
+               status = CASE
+                 WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.status
+                 WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' OR coalesce(platform.invoices.paid_date, '') <> '' THEN platform.invoices.status
+                 ELSE EXCLUDED.status
+               END,
+               issue_date = CASE
+                 WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.issue_date
+                 WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' OR coalesce(platform.invoices.paid_date, '') <> '' THEN platform.invoices.issue_date
+                 ELSE EXCLUDED.issue_date
+               END,
+               invoice_type = CASE
+                 WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type
+                 ELSE EXCLUDED.invoice_type
+               END
+             WHERE coalesce(platform.invoices.business, '') = '' OR platform.invoices.business = EXCLUDED.business
+             RETURNING notion_id, business`,
+            [resolvedNotionId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
+          );
+        },
+      });
+      if (!written.ok && written.action === "keep") {
+        return failed("The invoice copy was not saved.");
+      }
+    } catch {
+      console.error("invoice copy write failed", { business: input.business, number: input.number });
+      return failed("The invoice copy was not saved.");
+    }
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,

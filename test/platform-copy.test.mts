@@ -8,6 +8,7 @@ import { copyPlatform } from "@/lib/platform/copy";
 import { aftercareDates, dataStatus, jobContactState, placeholderKind } from "@/lib/platform/fields";
 import { assertCopyTarget } from "@/lib/platform/guard";
 import { readOnlyNotionFetch, type FetchLike } from "@/lib/platform/notion";
+import { attachPgMemInvoiceRuntime } from "./invoice-query-runtime";
 
 const migration = readFileSync(new URL("../db/migrations/004_platform.sql", import.meta.url), "utf8");
 
@@ -15,7 +16,7 @@ function memoryQuery(): Query {
   const db = newDb({ noAstCoverageCheck: true });
   const { Pool } = db.adapters.createPg();
   const pool = new Pool();
-  return async (text, params = []) => {
+  const query: Query = async (text, params = []) => {
     if (/^\s*create\s+/i.test(text)) {
       db.public.none(text.replace(/CHECK\s*\((?:[^)(]|\([^)]*\))*\)/g, "").replace(/,\s*\)/g, ")"));
       return [];
@@ -23,6 +24,7 @@ function memoryQuery(): Query {
     const result = await pool.query(text, params);
     return result.rows as never[];
   };
+  return attachPgMemInvoiceRuntime(db, pool, query);
 }
 
 function title(text: string) {

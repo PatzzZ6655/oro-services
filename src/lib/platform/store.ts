@@ -12,6 +12,8 @@ import type {
 } from "@/lib/platform/map";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
+import { writeInvoiceWithLifecycle, type InvoiceWriteResult } from "@/lib/platform/invoices/lifecycle-write";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 function empty(value: string): string | null {
   const trimmed = value.trim();
@@ -156,24 +158,68 @@ export async function upsertQuote(query: Query, row: MappedQuote): Promise<void>
   );
 }
 
-export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<void> {
-  await query(
-    `INSERT INTO platform.invoices (
-       notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
-       issue_date, paid_date, amount_ex_gst, reminder_send, pm_email, notion_created_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-     ON CONFLICT (notion_id) DO UPDATE SET
-       business = EXCLUDED.business, invoice_number = EXCLUDED.invoice_number, job_id = EXCLUDED.job_id,
-       property_id = EXCLUDED.property_id, customer_id = EXCLUDED.customer_id, status = EXCLUDED.status,
-       invoice_type = EXCLUDED.invoice_type, issue_date = EXCLUDED.issue_date, paid_date = EXCLUDED.paid_date,
-       amount_ex_gst = EXCLUDED.amount_ex_gst, reminder_send = EXCLUDED.reminder_send, pm_email = EXCLUDED.pm_email,
-       notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
-    [
-      row.notionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
-      empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), empty(row.amountExGst),
-      row.reminderSend, empty(row.pmEmail), empty(row.createdAt),
-    ],
-  );
+export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<InvoiceWriteResult> {
+  const amount = empty(row.amountExGst);
+  return writeInvoiceWithLifecycle({
+    query,
+    notionId: row.notionId,
+    business: row.business,
+    status: empty(row.status),
+    paidDate: day(row.paidDate),
+    amountExGst: amount,
+    source: "copy_platform",
+    invoiceNumber: row.invoiceNumber,
+    jobId: empty(row.jobId),
+    propertyId: empty(row.propertyId),
+    customerId: empty(row.customerId),
+    invoiceType: empty(row.invoiceType),
+    issueDate: day(row.issueDate),
+    reminderSend: row.reminderSend,
+    pmEmail: empty(row.pmEmail),
+    createdAt: empty(row.createdAt),
+    legacyWrite: async (resolvedNotionId, query) => {
+      await query(
+        `INSERT INTO platform.invoices (
+           notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
+           issue_date, paid_date, amount_ex_gst, reminder_send, pm_email, notion_created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         ON CONFLICT (notion_id) DO UPDATE SET
+           invoice_number = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_number ELSE EXCLUDED.invoice_number END,
+           job_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.job_id ELSE EXCLUDED.job_id END,
+           property_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.property_id ELSE EXCLUDED.property_id END,
+           customer_id = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.customer_id ELSE EXCLUDED.customer_id END,
+           status = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.status
+             WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' AND lower(coalesce(EXCLUDED.status, '')) NOT LIKE 'paid%' THEN platform.invoices.status
+             ELSE EXCLUDED.status
+           END,
+           invoice_type = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type ELSE EXCLUDED.invoice_type END,
+           issue_date = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.issue_date ELSE EXCLUDED.issue_date END,
+           paid_date = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.paid_date
+             WHEN coalesce(platform.invoices.paid_date, '') <> '' AND coalesce(EXCLUDED.paid_date, '') = '' THEN platform.invoices.paid_date
+             ELSE EXCLUDED.paid_date
+           END,
+           amount_ex_gst = CASE
+             WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.amount_ex_gst
+             WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
+             WHEN platform.invoices.amount_ex_gst IS NOT NULL THEN platform.invoices.amount_ex_gst
+             ELSE EXCLUDED.amount_ex_gst
+           END,
+           reminder_send = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.reminder_send ELSE EXCLUDED.reminder_send END,
+           pm_email = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.pm_email ELSE EXCLUDED.pm_email END,
+           notion_created_at = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.notion_created_at ELSE EXCLUDED.notion_created_at END,
+           copied_at = now()
+         WHERE coalesce(platform.invoices.business, '') = '' OR platform.invoices.business = EXCLUDED.business
+         RETURNING notion_id, business`,
+        [
+          resolvedNotionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
+          empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), amount,
+          row.reminderSend, empty(row.pmEmail), empty(row.createdAt),
+        ],
+      );
+    },
+  });
 }
 
 export async function upsertWarranty(query: Query, row: MappedWarranty): Promise<void> {
@@ -201,4 +247,32 @@ export async function replaceDocuments(query: Query, parentKind: string, parentI
       [document.id, document.business, document.parentKind, document.parentId, document.label, empty(document.externalId), empty(document.url)],
     );
   }
+}
+
+export async function replaceInvoiceDocuments(query: Query, business: string, parentId: string, documents: MappedDocument[]): Promise<void> {
+  await runQueryTransaction(query, async (tx) => {
+    await tx(
+      `DELETE FROM platform.documents
+       WHERE business = $1
+         AND parent_kind = 'invoice'
+         AND (parent_id = $2 OR replace(parent_id, '-', '') = replace($2, '-', ''))`,
+      [business, parentId],
+    );
+    for (const document of documents) {
+      if (!document.externalId && !document.url) continue;
+      const inserted = await tx<{ id: string }>(
+        `INSERT INTO platform.documents (id, business, parent_kind, parent_id, label, external_id, url)
+         VALUES ($1, $2, 'invoice', $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()
+         WHERE platform.documents.business = EXCLUDED.business
+           AND platform.documents.parent_kind = 'invoice'
+           AND (platform.documents.parent_id = EXCLUDED.parent_id OR replace(platform.documents.parent_id, '-', '') = replace(EXCLUDED.parent_id, '-', ''))
+         RETURNING id`,
+        [document.id, business, parentId, document.label, empty(document.externalId), empty(document.url)],
+      );
+      if (inserted.length !== 1) {
+        throw Object.assign(new Error("invoice attachment write crossed entity ownership"), { code: "A2_ENTITY_CONFLICT" });
+      }
+    }
+  });
 }

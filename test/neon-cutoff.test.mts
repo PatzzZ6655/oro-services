@@ -14,6 +14,7 @@ import { enqueueNotionBackup, listPendingBackups } from "@/lib/platform/cutover/
 import { runNotionBackup } from "@/lib/platform/cutover/backup";
 import { neonPrimaryOn, notionBackupOn } from "@/lib/platform/cutover/flags";
 import { runCopySync, type SyncSource } from "@/lib/platform/sync/copy";
+import { attachQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { testBranchId } from "@/lib/platform/automations/types";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import type { DeskDoc } from "@/lib/jobs-app/desk-list";
@@ -826,12 +827,15 @@ test("Notion copy does not overwrite existing post-cutoff quotes, invoices, or v
       assert.equal(heldSql.some((text) => text.startsWith(`INSERT INTO ${table}`)), false);
 
       const olderSql: string[] = [];
-      const olderQuery: Query = async (text) => {
+      const olderQuery: Query = attachQueryTransaction(async (text) => {
         olderSql.push(text);
         if (text.includes("FROM platform.jobs") && text.includes("notion_created_at")) return [{ notion_created_at: null }] as never[];
-        if (text.startsWith("SELECT")) return [{ notion_id: "existing" }] as never[];
+        if (text.includes("information_schema") || text.includes("pg_catalog") || text.includes("pg_proc")) return [] as never[];
+        if (text.includes("pg_advisory_xact_lock")) return [{ pg_advisory_xact_lock: true }] as never[];
+        if (text.includes("WHERE false")) throw Object.assign(new Error("column document_status does not exist"), { code: "42703" });
+        if (text.startsWith("SELECT")) return [{ notion_id: "existing", business: "emoro" }] as never[];
         return [];
-      };
+      }, async (fn) => fn(olderQuery));
       const older = await runCopySync({
         dryRun: false,
         branch: testBranchId,
