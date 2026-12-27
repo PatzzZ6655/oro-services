@@ -264,6 +264,9 @@ test("a real stage reminder goes to the property manager only when the stage swi
 test("a stage invoice already 14 days overdue before the cutoff is skipped, and a synced one is reminded after the cutoff", async () => {
   const sent: { to: string; cc: string; text: string }[] = [];
   const query = (async (sql: string) => {
+    if (sql.includes("i.notion_id, i.business, i.status")) {
+      return [{ notion_id: "notion-stage-1", business: "emoro", status: "Send (Stage 1 Tax Invoice)", paid_date: "", review_state: null }];
+    }
     if (sql.includes("FROM platform.invoices i")) {
       return [{
         id: "notion-stage-1",

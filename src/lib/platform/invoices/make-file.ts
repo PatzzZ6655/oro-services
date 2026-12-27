@@ -2,7 +2,7 @@ import { notionPaidStatus } from "@/lib/platform/billing/invoice-paid";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
-import { invoiceReminderMarkAllowed, syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
+import { invoiceReminderMarkAllowed, writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -83,7 +83,8 @@ export async function tickNotionReminder(input: {
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return false;
-    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId))) return false;
+    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) return false;
+    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) return false;
     await opened.query(
       `UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
       [page.pageId],
@@ -151,24 +152,36 @@ async function patchInvoicePage(input: {
       : "";
     const paid = (input.properties["Paid Date"] as { date?: { start?: string } | null } | undefined)?.date;
     const paidDate = paid && typeof paid.start === "string" ? paid.start.slice(0, 10) : input.properties["Paid Date"] === undefined ? null : "";
-    await opened.query(
-      `UPDATE platform.invoices SET
-         status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
-         paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,
-         reminder_send = CASE WHEN $5 THEN true ELSE reminder_send END
-       WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
-      [page.pageId, page.pageId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties],
-    );
     if (status) {
       const nextPaidDate = paidDate === null ? page.paidDate ?? null : paidDate || null;
-      await syncInvoiceLifecycleAfterWrite({
+      const written = await writeInvoiceWithLifecycle({
         query: opened.query,
         notionId: page.pageId,
         business: input.business,
         status,
         paidDate: nextPaidDate,
         source: /^paid\b/i.test(status) ? "manual_paid" : "manual_status",
+        reminderSend: "Reminder Send" in input.properties || "reminder send" in input.properties,
+        mode: "status_only",
+        legacyWrite: async () => {
+          await opened.query(
+            `UPDATE platform.invoices SET
+               status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
+               paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,
+               reminder_send = CASE WHEN $5 THEN true ELSE reminder_send END
+             WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
+            [page.pageId, page.pageId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties],
+          );
+        },
       });
+      if (written.action === "keep" && written.reason !== "pending_unchanged") return false;
+    } else {
+      await opened.query(
+        `UPDATE platform.invoices SET
+           reminder_send = CASE WHEN $3 THEN true ELSE reminder_send END
+         WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
+        [page.pageId, page.pageId, "Reminder Send" in input.properties || "reminder send" in input.properties],
+      );
     }
     await enqueueNotionBackup({
       kind: "invoice",

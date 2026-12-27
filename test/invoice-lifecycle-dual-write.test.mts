@@ -4,6 +4,7 @@ import test from "node:test";
 import { newDb } from "pg-mem";
 import type { Query } from "@/lib/jobs/queries";
 import { upsertInvoice } from "@/lib/platform/store";
+import { openIsolatedPg } from "./isolated-pg";
 import {
   invoiceLifecycleWriteReady,
   preserveVerifiedAmount,
@@ -110,11 +111,11 @@ const sample = {
 };
 
 test("every invoice writer calls the shared lifecycle dual-write helper", () => {
-  assert.match(storeSource, /syncInvoiceLifecycleAfterWrite/);
-  assert.match(syncSource, /syncInvoiceLifecycleAfterWrite/);
-  assert.match(docSource, /syncInvoiceLifecycleAfterWrite/);
-  assert.match(statusSource, /syncInvoiceLifecycleAfterWrite/);
-  assert.match(makeFileSource, /syncInvoiceLifecycleAfterWrite/);
+  assert.match(storeSource, /writeInvoiceWithLifecycle/);
+  assert.match(syncSource, /writeInvoiceWithLifecycle/);
+  assert.match(docSource, /writeInvoiceWithLifecycle/);
+  assert.match(statusSource, /writeInvoiceWithLifecycle/);
+  assert.match(makeFileSource, /writeInvoiceWithLifecycle/);
   assert.match(docSource, /invoice copy write failed/);
   assert.doesNotMatch(docSource, /\.catch\(\(\) => undefined\)/);
 });
@@ -128,21 +129,27 @@ test("dual-write updates 3D columns when the new schema exists and falls back wh
   );
   assert.equal(legacyRow[0]?.status, "Sent (Final Tax Invoice)");
 
-  const ready = memory(true);
-  assert.equal(await invoiceLifecycleWriteReady(ready), true);
-  await upsertInvoice(ready, sample);
-  const row = await ready<{ status: string; document_status: string; delivery_status: string; payment_status: string; paid_at: string | null }>(
-    `SELECT status, document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE notion_id = 'inv-1'`,
-  );
-  assert.equal(row[0]?.status, "Sent (Final Tax Invoice)");
-  assert.equal(row[0]?.document_status, "issued");
-  assert.equal(row[0]?.delivery_status, "sent");
-  assert.equal(row[0]?.payment_status, "unpaid");
-  assert.equal(row[0]?.paid_at, null);
+  const ready = await openIsolatedPg();
+  try {
+    assert.equal(await invoiceLifecycleWriteReady(ready.query), true);
+    await upsertInvoice(ready.query, sample);
+    const row = await ready.query<{ status: string; document_status: string; delivery_status: string; payment_status: string; paid_at: string | null }>(
+      `SELECT status, document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE notion_id = 'inv-1'`,
+    );
+    assert.equal(row[0]?.status, "Sent (Final Tax Invoice)");
+    assert.equal(row[0]?.document_status, "issued");
+    assert.equal(row[0]?.delivery_status, "sent");
+    assert.equal(row[0]?.payment_status, "unpaid");
+    assert.equal(row[0]?.paid_at, null);
+  } finally {
+    await ready.close();
+  }
 });
 
 test("pending rows keep 056 defaults and paid_at is never fabricated", async () => {
-  const query = memory(true);
+  const db = await openIsolatedPg();
+  const query = db.query;
+  try {
   await upsertInvoice(query, { ...sample, notionId: "inv-pending", status: "Paid (Stage 1)", paidDate: "" });
   const row = await query<{ document_status: string; payment_status: string; review_state: string; paid_at: string | null }>(
     `SELECT i.document_status, i.payment_status, i.paid_at, r.review_state
@@ -154,6 +161,9 @@ test("pending rows keep 056 defaults and paid_at is never fabricated", async () 
   assert.equal(row[0]?.document_status, "draft");
   assert.equal(row[0]?.payment_status, "unpaid");
   assert.equal(row[0]?.paid_at, null);
+  } finally {
+    await db.close();
+  }
 });
 
 test("verified amounts are preserved when a later copy has no amount", () => {
@@ -163,22 +173,25 @@ test("verified amounts are preserved when a later copy has no amount", () => {
 });
 
 test("manual status dual-write stays atomic with the legacy status", async () => {
-  const query = memory(true);
-  await upsertInvoice(query, sample);
-  await query(`UPDATE platform.invoices SET status = 'Paid (Final)', paid_date = '2026-11-03' WHERE notion_id = 'inv-1'`);
-  await syncInvoiceLifecycleAfterWrite({
-    query,
-    notionId: "inv-1",
-    business: "emoro",
-    status: "Paid (Final)",
-    paidDate: "2026-11-03",
-    source: "manual_paid",
-  });
-  const row = await query<{ status: string; payment_status: string; paid_date: string; paid_at: string | null }>(
-    `SELECT status, payment_status, paid_date, paid_at FROM platform.invoices WHERE notion_id = 'inv-1'`,
-  );
-  assert.equal(row[0]?.status, "Paid (Final)");
-  assert.equal(row[0]?.paid_date, "2026-11-03");
-  assert.equal(row[0]?.payment_status, "paid");
-  assert.equal(row[0]?.paid_at, null);
+  const db = await openIsolatedPg();
+  try {
+    await upsertInvoice(db.query, sample);
+    await syncInvoiceLifecycleAfterWrite({
+      query: db.query,
+      notionId: "inv-1",
+      business: "emoro",
+      status: "Paid (Final)",
+      paidDate: "2026-11-03",
+      source: "manual_paid",
+    });
+    const row = await db.query<{ status: string; payment_status: string; paid_date: string; paid_at: string | null }>(
+      `SELECT status, payment_status, paid_date, paid_at FROM platform.invoices WHERE notion_id = 'inv-1'`,
+    );
+    assert.equal(row[0]?.status, "Paid (Final)");
+    assert.equal(row[0]?.paid_date, "2026-11-03");
+    assert.equal(row[0]?.payment_status, "paid");
+    assert.equal(row[0]?.paid_at, null);
+  } finally {
+    await db.close();
+  }
 });

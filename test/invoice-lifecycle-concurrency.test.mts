@@ -4,8 +4,10 @@ import { newDb } from "pg-mem";
 import type { Query } from "@/lib/jobs/queries";
 import {
   decideInvoiceLifecycleWrite,
-  syncInvoiceLifecycleAfterWrite,
+  writeInvoiceWithLifecycle,
 } from "@/lib/platform/invoices/lifecycle-write";
+import { upsertInvoice } from "@/lib/platform/store";
+import { openIsolatedPg } from "./isolated-pg";
 
 function memory(): Query {
   const db = newDb({ noAstCoverageCheck: true });
@@ -94,45 +96,55 @@ test("an expected lifecycle version mismatch is treated as a conflict", () => {
 });
 
 test("concurrent dual-write leaves legacy status and 3D payment aligned", async () => {
-  const query = memory();
-  await query(
-    `INSERT INTO platform.invoices (notion_id, business, status, paid_date)
-     VALUES ('inv-1', 'emoro', 'Sent (Final Tax Invoice)', NULL)`,
-  );
-  await syncInvoiceLifecycleAfterWrite({
-    query,
-    notionId: "inv-1",
-    business: "emoro",
-    status: "Sent (Final Tax Invoice)",
-    paidDate: null,
-    source: "native_sent",
-    eventAt: "2026-12-20T00:00:00.000Z",
-  });
-  await query(`UPDATE platform.invoices SET status = 'Paid (Final)', paid_date = '2026-12-21' WHERE notion_id = 'inv-1'`);
-  const paid = await syncInvoiceLifecycleAfterWrite({
-    query,
-    notionId: "inv-1",
-    business: "emoro",
-    status: "Paid (Final)",
-    paidDate: "2026-12-21",
-    source: "manual_paid",
-    eventAt: "2026-12-21T00:00:00.000Z",
-  });
-  assert.equal(paid.action, "apply");
-  const stale = await syncInvoiceLifecycleAfterWrite({
-    query,
-    notionId: "inv-1",
-    business: "emoro",
-    status: "Sent (Final Tax Invoice)",
-    paidDate: null,
-    source: "notion_sync",
-    eventAt: "2026-12-21T01:00:00.000Z",
-  });
-  assert.equal(stale.action, "keep");
-  const row = await query<{ status: string; payment_status: string; paid_date: string | null }>(
-    `SELECT status, payment_status, paid_date FROM platform.invoices WHERE notion_id = 'inv-1'`,
-  );
-  assert.equal(row[0]?.status, "Paid (Final)");
-  assert.equal(row[0]?.payment_status, "paid");
-  assert.equal(row[0]?.paid_date, "2026-12-21");
+  const db = await openIsolatedPg();
+  try {
+    await upsertInvoice(db.query, {
+      notionId: "inv-1",
+      business: "emoro",
+      invoiceNumber: "EMB_INV_0001",
+      jobId: "",
+      propertyId: "",
+      customerId: "",
+      status: "Sent (Final Tax Invoice)",
+      invoiceType: "Final",
+      issueDate: "2026-11-01",
+      paidDate: "",
+      dueDate: "",
+      reminderSend: false,
+      pmEmail: "",
+      amountExGst: "",
+      createdAt: "",
+      documents: [],
+    });
+    const paid = await writeInvoiceWithLifecycle({
+      query: db.query,
+      notionId: "inv-1",
+      business: "emoro",
+      status: "Paid (Final)",
+      paidDate: "2026-12-21",
+      source: "manual_paid",
+      eventAt: "2026-12-21T00:00:00.000Z",
+      mode: "status_only",
+    });
+    assert.equal(paid.action, "apply");
+    const stale = await writeInvoiceWithLifecycle({
+      query: db.query,
+      notionId: "inv-1",
+      business: "emoro",
+      status: "Sent (Final Tax Invoice)",
+      paidDate: null,
+      source: "notion_sync",
+      eventAt: "2026-12-21T01:00:00.000Z",
+      mode: "status_only",
+    });
+    assert.equal(stale.action, "keep");
+    const row = await db.query<{ status: string; payment_status: string; paid_date: string | null }>(
+      `SELECT status, payment_status, paid_date FROM platform.invoices WHERE notion_id = 'inv-1'`,
+    );
+    assert.equal(row[0]?.status, "Paid (Final)");
+    assert.equal(row[0]?.payment_status, "paid");
+    assert.equal(row[0]?.paid_date, "2026-12-21");
+  } finally {
+    await db.close();
+  }
 });

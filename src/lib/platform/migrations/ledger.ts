@@ -9,9 +9,7 @@ export const MIGRATION_ID_PATTERN = /^[0-9]{3}_[A-Za-z0-9._-]+\.sql$/;
 export const MIGRATION_CHECKSUM_PATTERN = /^[0-9a-f]{64}$/;
 
 export const SCHEMA_MIGRATIONS_INSERT_SQL = `
-INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (migration_id) DO NOTHING
+SELECT platform.register_schema_migration($1, $2, $3, $4)
 `.trim();
 
 export type MigrationLedgerErrorCode =
@@ -233,10 +231,10 @@ export function buildSchemaMigrationRegistration(input: {
   recorded?: MigrationLedgerEntry[];
   executed?: boolean;
 }): SchemaMigrationRegistration | null {
-  if (input.executed === false) {
+  if (input.executed !== true) {
     throw new MigrationLedgerError(
       "unexecuted_registration",
-      `Refusing to register ${input.migrationId}: the migration was not executed.`,
+      `Refusing to register ${input.migrationId}: executed: true evidence is required.`,
     );
   }
   const migrationId = requireMigrationId(input.migrationId);

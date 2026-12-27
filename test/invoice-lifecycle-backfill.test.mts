@@ -41,6 +41,7 @@ function memory(): { query: Query } {
     legacy_status_seen text,
     last_write_source text,
     last_event_at timestamptz,
+    legacy_paid_date_seen text,
     updated_at timestamptz NOT NULL DEFAULT now()
   )`);
   db.public.none(`CREATE TABLE platform.invoice_lifecycle_backfill_audit (
@@ -162,7 +163,7 @@ test("065 backfill SQL never rewrites legacy invoice columns and reconcile SQL i
   assert.doesNotMatch(backfillSql, /SET[\s\S]*\bstatus\s*=/);
   assert.doesNotMatch(backfillSql, /paid_date\s*=/);
   assert.doesNotMatch(backfillSql, /amount_ex_gst\s*=/);
-  assert.match(backfillSql, /paid_at = NULL/);
+  assert.match(backfillSql, /paid_at = invoice\.paid_at/);
   assert.match(backfillSql, /manually_adjudicated/);
   assert.match(backfillSql, /pending_manual_review/);
   assert.doesNotMatch(backfillSql, /\bDROP\b/i);
@@ -181,6 +182,7 @@ test("065 backfill SQL never rewrites legacy invoice columns and reconcile SQL i
 
 test("auto-migration list excludes 065 and earlier unlisted migrations", () => {
   assert.equal(migrateSource.includes("065_invoice_lifecycle_backfill.sql"), false);
+  assert.equal(migrateSource.includes("066_invoice_lifecycle_atomic_write.sql"), false);
   assert.equal(migrateSource.includes("064_invoice_lifecycle_backfill_audit.sql"), false);
   assert.equal(migrateSource.includes("063_schema_migration_ledger.sql"), false);
   assert.equal(migrateSource.includes("056_email_outbox_invoice_lifecycle.sql"), false);

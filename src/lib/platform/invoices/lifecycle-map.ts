@@ -35,6 +35,16 @@ export type LegacyInvoiceMapping = {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+export function isValidCalendarDate(value: string | null | undefined): boolean {
+  const text = (value ?? "").trim();
+  if (!DATE_ONLY.test(text)) return false;
+  const year = Number(text.slice(0, 4));
+  const month = Number(text.slice(5, 7));
+  const day = Number(text.slice(8, 10));
+  const stamp = new Date(Date.UTC(year, month - 1, day));
+  return stamp.getUTCFullYear() === year && stamp.getUTCMonth() === month - 1 && stamp.getUTCDate() === day;
+}
+
 const KNOWN_LEGACY_STATUSES = new Set<string>([
   ...emoroInvoiceStatuses,
   ...emporoInvoiceStatuses,
@@ -43,8 +53,7 @@ const KNOWN_LEGACY_STATUSES = new Set<string>([
 ]);
 
 function paidDatePrecision(paidDate: string | null | undefined): PaidDatePrecision {
-  const value = (paidDate ?? "").trim().slice(0, 10);
-  return DATE_ONLY.test(value) ? "date_only" : "none";
+  return isValidCalendarDate((paidDate ?? "").trim().slice(0, 10)) ? "date_only" : "none";
 }
 
 function pending(
@@ -102,7 +111,7 @@ export function isKnownLegacyInvoiceStatus(status: string | null | undefined): b
 }
 
 export function isDateOnlyPaidDate(paidDate: string | null | undefined): boolean {
-  return DATE_ONLY.test((paidDate ?? "").trim().slice(0, 10));
+  return isValidCalendarDate((paidDate ?? "").trim().slice(0, 10));
 }
 
 /**
@@ -121,7 +130,7 @@ export function mapLegacyInvoiceStatus(
     return mapped(value, "draft", "draft", "not_sent", "unpaid", paidDate, "draft_label");
   }
   if (value === "Draft Send") {
-    return mapped(value, "draft_send_legacy", "draft", "queued_undo", "unpaid", paidDate, "draft_send_label");
+    return mapped(value, "draft_send_legacy", "draft", "not_sent", "unpaid", paidDate, "draft_send_label");
   }
   if (
     value === "Ready to send (Deposit)_Webhook"
@@ -147,6 +156,10 @@ export function mapLegacyInvoiceStatus(
     return mapped(value, "paid_final", "issued", "sent", "paid", paidDate, "legacy_paid_label");
   }
   if (value === "Paid (Deposit)_Webhook" || value === "Paid (Stage 1)" || value === "Paid (Stage 2)" || value === "Paid (Deposit)") {
+    const rawDate = (paidDate ?? "").trim();
+    if (rawDate && !isValidCalendarDate(rawDate.slice(0, 10))) {
+      return pending(value, "invalid_paid_date", paidDate, "legacy_paid_label");
+    }
     if (paidDatePrecision(paidDate) === "none") {
       return pending(value, "paid_without_paid_date", paidDate, "legacy_paid_label");
     }

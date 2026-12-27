@@ -12,7 +12,7 @@ import type {
 } from "@/lib/platform/map";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
-import { preserveVerifiedAmount, syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
+import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 function empty(value: string): string | null {
   const trimmed = value.trim();
@@ -158,39 +158,47 @@ export async function upsertQuote(query: Query, row: MappedQuote): Promise<void>
 }
 
 export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<void> {
-  const existing = await query<{ amount_ex_gst: string | number | null }>(
-    `SELECT amount_ex_gst FROM platform.invoices WHERE notion_id = $1 LIMIT 1`,
-    [row.notionId],
-  ).catch(() => []);
-  const amount = preserveVerifiedAmount(existing[0]?.amount_ex_gst ?? null, empty(row.amountExGst));
-  await query(
-    `INSERT INTO platform.invoices (
-       notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
-       issue_date, paid_date, amount_ex_gst, reminder_send, pm_email, notion_created_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-     ON CONFLICT (notion_id) DO UPDATE SET
-       business = EXCLUDED.business, invoice_number = EXCLUDED.invoice_number, job_id = EXCLUDED.job_id,
-       property_id = EXCLUDED.property_id, customer_id = EXCLUDED.customer_id, status = EXCLUDED.status,
-       invoice_type = EXCLUDED.invoice_type, issue_date = EXCLUDED.issue_date, paid_date = EXCLUDED.paid_date,
-       amount_ex_gst = CASE
-         WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
-         ELSE EXCLUDED.amount_ex_gst
-       END,
-       reminder_send = EXCLUDED.reminder_send, pm_email = EXCLUDED.pm_email,
-       notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
-    [
-      row.notionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
-      empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), amount,
-      row.reminderSend, empty(row.pmEmail), empty(row.createdAt),
-    ],
-  );
-  await syncInvoiceLifecycleAfterWrite({
+  const amount = empty(row.amountExGst);
+  await writeInvoiceWithLifecycle({
     query,
     notionId: row.notionId,
     business: row.business,
     status: empty(row.status),
     paidDate: day(row.paidDate),
+    amountExGst: amount,
     source: "copy_platform",
+    invoiceNumber: row.invoiceNumber,
+    jobId: empty(row.jobId),
+    propertyId: empty(row.propertyId),
+    customerId: empty(row.customerId),
+    invoiceType: empty(row.invoiceType),
+    issueDate: day(row.issueDate),
+    reminderSend: row.reminderSend,
+    pmEmail: empty(row.pmEmail),
+    createdAt: empty(row.createdAt),
+    legacyWrite: async () => {
+      await query(
+        `INSERT INTO platform.invoices (
+           notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
+           issue_date, paid_date, amount_ex_gst, reminder_send, pm_email, notion_created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         ON CONFLICT (notion_id) DO UPDATE SET
+           business = EXCLUDED.business, invoice_number = EXCLUDED.invoice_number, job_id = EXCLUDED.job_id,
+           property_id = EXCLUDED.property_id, customer_id = EXCLUDED.customer_id, status = EXCLUDED.status,
+           invoice_type = EXCLUDED.invoice_type, issue_date = EXCLUDED.issue_date, paid_date = EXCLUDED.paid_date,
+           amount_ex_gst = CASE
+             WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
+             ELSE EXCLUDED.amount_ex_gst
+           END,
+           reminder_send = EXCLUDED.reminder_send, pm_email = EXCLUDED.pm_email,
+           notion_created_at = EXCLUDED.notion_created_at, copied_at = now()`,
+        [
+          row.notionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
+          empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), amount,
+          row.reminderSend, empty(row.pmEmail), empty(row.createdAt),
+        ],
+      );
+    },
   });
 }
 

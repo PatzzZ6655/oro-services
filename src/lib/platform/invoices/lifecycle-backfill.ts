@@ -15,6 +15,7 @@ export type InvoiceBackfillSourceRow = {
   paidAt?: string | null;
   reviewState?: InvoiceReviewState | null;
   legacyStatusSeen?: string | null;
+  legacyPaidDateSeen?: string | null;
   lifecycleVersion?: number | null;
 };
 
@@ -29,7 +30,7 @@ export type InvoiceBackfillPlanRow = {
   deliveryStatus: string;
   paymentStatus: string;
   applyLifecycleColumns: boolean;
-  paidAt: null;
+  paidAt: string | null;
   paidDatePrecision: "date_only" | "none";
   legacyStatus: string | null;
   legacyPaidDate: string | null;
@@ -52,7 +53,7 @@ export function planInvoiceLifecycleBackfill(rows: InvoiceBackfillSourceRow[]): 
     if (row.reviewState === "manually_adjudicated") {
       return planRow(row, mapping, true, "manually_adjudicated", version || 1);
     }
-    if (row.reviewState && row.legacyStatusSeen === row.status) {
+    if (row.reviewState && row.legacyStatusSeen === row.status && (row.legacyPaidDateSeen ?? null) === (row.paidDate ?? null)) {
       return planRow(row, mapping, true, "already_current", version || 1);
     }
     return planRow(row, mapping, false, "", version + 1);
@@ -76,10 +77,11 @@ export async function applyInvoiceLifecycleBackfill(
     review_state: InvoiceReviewState | null;
     legacy_status_seen: string | null;
     lifecycle_version: number | null;
+    legacy_paid_date_seen: string | null;
   }>(
     `SELECT i.notion_id, i.business, i.status, i.paid_date, i.amount_ex_gst,
             i.document_status, i.delivery_status, i.payment_status, i.paid_at,
-            r.review_state, r.legacy_status_seen, r.lifecycle_version
+            r.review_state, r.legacy_status_seen, r.legacy_paid_date_seen, r.lifecycle_version
      FROM platform.invoices i
      LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id`,
   );
@@ -96,6 +98,7 @@ export async function applyInvoiceLifecycleBackfill(
     paidAt: row.paid_at,
     reviewState: row.review_state,
     legacyStatusSeen: row.legacy_status_seen,
+    legacyPaidDateSeen: row.legacy_paid_date_seen,
     lifecycleVersion: row.lifecycle_version,
   })));
 
@@ -112,31 +115,25 @@ export async function applyInvoiceLifecycleBackfill(
     if (item.applyLifecycleColumns) {
       await query(
         `UPDATE platform.invoices
-         SET document_status = $2, delivery_status = $3, payment_status = $4, paid_at = NULL
+         SET document_status = $2, delivery_status = $3, payment_status = $4
          WHERE notion_id = $1`,
         [item.notionId, item.documentStatus, item.deliveryStatus, item.paymentStatus],
-      );
-    } else {
-      await query(
-        `UPDATE platform.invoices
-         SET paid_at = NULL
-         WHERE notion_id = $1`,
-        [item.notionId],
       );
     }
     await query(
       `INSERT INTO platform.invoice_lifecycle_review (
-         notion_id, review_state, lifecycle_version, legacy_status_seen, last_write_source, last_event_at, updated_at
-       ) VALUES ($1, $2, $3, $4, 'backfill', now(), now())
+         notion_id, review_state, lifecycle_version, legacy_status_seen, legacy_paid_date_seen, last_write_source, last_event_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, 'backfill', now(), now())
        ON CONFLICT (notion_id) DO UPDATE SET
          review_state = EXCLUDED.review_state,
          lifecycle_version = EXCLUDED.lifecycle_version,
          legacy_status_seen = EXCLUDED.legacy_status_seen,
+         legacy_paid_date_seen = EXCLUDED.legacy_paid_date_seen,
          last_write_source = EXCLUDED.last_write_source,
          last_event_at = EXCLUDED.last_event_at,
          updated_at = now()
        WHERE platform.invoice_lifecycle_review.review_state <> 'manually_adjudicated'`,
-      [item.notionId, item.reviewState, item.lifecycleVersion, item.legacyStatus],
+      [item.notionId, item.reviewState, item.lifecycleVersion, item.legacyStatus, item.legacyPaidDate],
     );
     await query(
       `INSERT INTO platform.invoice_lifecycle_backfill_audit (
@@ -184,7 +181,7 @@ function planRow(
     deliveryStatus: mapping.applyLifecycleColumns ? mapping.deliveryStatus : (row.deliveryStatus ?? "not_sent"),
     paymentStatus: mapping.applyLifecycleColumns ? mapping.paymentStatus : (row.paymentStatus ?? "unpaid"),
     applyLifecycleColumns: mapping.applyLifecycleColumns,
-    paidAt: null,
+    paidAt: row.paidAt ?? null,
     paidDatePrecision: mapping.paidDatePrecision,
     legacyStatus: row.status,
     legacyPaidDate: row.paidDate,

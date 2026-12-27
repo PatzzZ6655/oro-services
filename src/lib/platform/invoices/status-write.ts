@@ -10,7 +10,7 @@ import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { patchJob } from "@/lib/jobs-app/job-record";
-import { syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
+import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -109,22 +109,28 @@ export async function writeInvoiceStatus(input: {
     const id = pageId || input.pageId.trim();
     if (!id) return fail("This invoice could not be found. Nothing was changed.");
     try {
-      const updated = await opened.query<{ notion_id: string }>(
-        `UPDATE platform.invoices
-         SET status = $2, paid_date = $3
-         WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')
-         RETURNING notion_id`,
-        [id, status, paid ? paidDate : null],
-      );
-      if (updated.length === 0) return fail("This invoice could not be found. Nothing was changed.");
-      await syncInvoiceLifecycleAfterWrite({
+      const written = await writeInvoiceWithLifecycle({
         query: opened.query,
-        notionId: updated[0]?.notion_id ?? id,
+        notionId: id,
         business: input.business,
         status,
         paidDate: paid ? paidDate : null,
         source: paid ? "manual_paid" : "manual_status",
+        mode: "status_only",
+        legacyWrite: async () => {
+          const updated = await opened.query<{ notion_id: string }>(
+            `UPDATE platform.invoices
+             SET status = $2, paid_date = $3
+             WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')
+             RETURNING notion_id`,
+            [id, status, paid ? paidDate : null],
+          );
+          if (updated.length === 0) throw new Error("missing invoice");
+        },
       });
+      if (written.action === "keep" && written.reason !== "pending_unchanged") {
+        return fail("The invoice status was not saved. Nothing was changed.");
+      }
     } catch {
       return fail("The invoice status was not saved. Nothing was changed.");
     }

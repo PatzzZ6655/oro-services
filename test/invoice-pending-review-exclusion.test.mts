@@ -77,7 +77,7 @@ test("reminder mark is refused for pending rows and still allowed when review ta
     if (sql.includes("invoice_lifecycle_review")) throw new Error("missing table");
     return [{ status: "Sent (Final Tax Invoice)", paid_date: "" }];
   }) as Query;
-  assert.equal(await invoiceReminderMarkAllowed(legacyQuery, "inv-sent"), true);
+  assert.equal(await invoiceReminderMarkAllowed(legacyQuery, "inv-sent"), false);
 
   const unknownLegacy = (async (sql: string) => {
     if (sql.includes("invoice_lifecycle_review")) throw new Error("missing table");

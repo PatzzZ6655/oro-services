@@ -10,6 +10,7 @@ import { invoiceLive, stageRemindersLive } from "@/lib/platform/test-job";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { finalReminderHourOpen, nativeFinalReminderEnabled, tickNotionReminder } from "@/lib/platform/invoices/make-file";
 import { invoiceCountsAsPaid } from "@/lib/platform/aftercare/monitor";
+import { invoiceReminderMarkAllowed } from "@/lib/platform/invoices/lifecycle-write";
 import { invoiceRowExcludedFromChasing, readInvoiceLifecycleView } from "@/lib/platform/invoices/lifecycle-read";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
@@ -117,14 +118,25 @@ export async function runInvoiceReminders(input: {
       notionStatus: textOf(raw.notion_status),
       notionPaidDate: textOf(raw.notion_paid_date),
     };
+    const storedStatus = candidate.notionStatus ?? "";
+    const storedPaidDate = candidate.notionPaidDate ?? "";
+    const storedReview = textOf((raw as { review_state?: unknown }).review_state);
     const pagePaid = await livePayment(business, candidate.jobId, number).catch(() => null);
     if (pagePaid) {
-      candidate.notionStatus = pagePaid.status;
-      candidate.notionPaidDate = pagePaid.paidDate;
+      const liveWouldErase = invoiceCountsAsPaid(storedStatus, storedPaidDate) && !invoiceCountsAsPaid(pagePaid.status, pagePaid.paidDate);
+      const pendingProtected = storedReview === "pending_manual_review" || storedReview === "manually_adjudicated";
+      if (!liveWouldErase && !pendingProtected) {
+        candidate.notionStatus = pagePaid.status;
+        candidate.notionPaidDate = pagePaid.paidDate;
+      }
     }
     const view = readInvoiceLifecycleView({
       status: candidate.notionStatus ?? "",
       paidDate: candidate.notionPaidDate ?? "",
+      reviewState: storedReview,
+      documentStatus: textOf((raw as { document_status?: unknown }).document_status) || null,
+      deliveryStatus: textOf((raw as { delivery_status?: unknown }).delivery_status) || null,
+      paymentStatus: textOf((raw as { payment_status?: unknown }).payment_status) || null,
     }, input.env as Record<string, string | undefined>);
     candidate.notionStatus = view.status;
     candidate.notionPaidDate = view.paidDate;
@@ -132,7 +144,8 @@ export async function runInvoiceReminders(input: {
     if (!paidLike && (view.chaseExcluded || invoiceRowExcludedFromChasing({
       notion_status: candidate.notionStatus,
       notion_paid_date: candidate.notionPaidDate,
-      invoicePresent: Boolean((candidate.notionStatus ?? "").trim() || (candidate.notionPaidDate ?? "").trim()),
+      invoicePresent: Boolean((raw as { invoice_notion_id?: string | null }).invoice_notion_id) || raw.source === "notion",
+      review_state: storedReview,
     }))) {
       summary.skipped += 1;
       summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
@@ -171,6 +184,11 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     const notion = candidate.source === "notion";
+    if (notion && !(await invoiceReminderMarkAllowed(input.query, candidate.id, business))) {
+      summary.skipped += 1;
+      summary.invoices.push({ number, result: "skipped", reason: "pending_manual_review" });
+      continue;
+    }
     const claimed = notion
       ? await claimSyncedStageReminder({ query: input.query, notionId: candidate.id, number, sentAt: input.today }).catch(() => false)
       : await claimInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => false);

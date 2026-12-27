@@ -337,17 +337,20 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
 }
 
 export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null }[]> {
-  const rows = await query<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null; review_state?: string | null }>(
-    `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
+  const sql = `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
       (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at,
       coalesce(i.status, '') AS notion_status,
       coalesce(i.paid_date, '') AS notion_paid_date,
-      coalesce(j.status, '') AS job_status
+      coalesce(j.status, '') AS job_status,
+      i.notion_id AS invoice_notion_id,
+      i.document_status, i.delivery_status, i.payment_status,
+      r.review_state
      FROM platform.billing_docs d
      LEFT JOIN platform.invoices i
        ON i.business = d.business
       AND replace(coalesce(i.invoice_number, ''), ' ', '') = replace(coalesce(d.number, ''), ' ', '')
+     LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
      LEFT JOIN platform.jobs j
        ON replace(j.notion_id, '-', '') = replace(d.job_id, '-', '')
      WHERE d.kind = 'invoice'
@@ -355,37 +358,90 @@ export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: strin
          coalesce(d.invoice_type, '') IN ('final', 'stage1', 'stage2')
          OR coalesce(d.sections->>'invoiceType', '') IN ('final', 'stage1', 'stage2')
        )
-       AND coalesce(d.sections->>'paidAt', '') = ''`,
-  );
+       AND coalesce(d.sections->>'paidAt', '') = ''`;
+  let rows: { id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null; invoice_notion_id?: string | null; review_state?: string | null; document_status?: string | null; delivery_status?: string | null; payment_status?: string | null }[];
+  try {
+    rows = await query(sql);
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+    if (code !== "42P01" && code !== "42703") throw error;
+    rows = await query(
+      `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
+        EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
+        (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at,
+        coalesce(i.status, '') AS notion_status,
+        coalesce(i.paid_date, '') AS notion_paid_date,
+        coalesce(j.status, '') AS job_status,
+        i.notion_id AS invoice_notion_id
+       FROM platform.billing_docs d
+       LEFT JOIN platform.invoices i
+         ON i.business = d.business
+        AND replace(coalesce(i.invoice_number, ''), ' ', '') = replace(coalesce(d.number, ''), ' ', '')
+       LEFT JOIN platform.jobs j
+         ON replace(j.notion_id, '-', '') = replace(d.job_id, '-', '')
+       WHERE d.kind = 'invoice'
+         AND (
+           coalesce(d.invoice_type, '') IN ('final', 'stage1', 'stage2')
+           OR coalesce(d.sections->>'invoiceType', '') IN ('final', 'stage1', 'stage2')
+         )
+         AND coalesce(d.sections->>'paidAt', '') = ''`,
+    );
+  }
   return rows.filter((row) => {
     if (invoiceCountsAsPaid(row.notion_status ?? "", row.notion_paid_date ?? "")) return true;
     return !invoiceRowExcludedFromChasing({
       ...row,
-      invoicePresent: Boolean((row.notion_status ?? "").trim() || (row.notion_paid_date ?? "").trim()),
+      invoicePresent: Boolean(row.invoice_notion_id),
     });
   });
 }
 
 /** Stage invoices copied from Notion that have no platform billing row yet. */
 export async function listSyncedStageInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; property_address: string | null; title: string | null; issue_date: string | null; notion_status: string | null; notion_paid_date: string | null; job_status: string | null; invoice_type: string | null; pm_email: string | null; reminded: boolean | string | null }[]> {
-  const rows = await query<{ id: string; number: string | null; business: string; job_id: string; property_address: string | null; title: string | null; issue_date: string | null; notion_status: string | null; notion_paid_date: string | null; job_status: string | null; invoice_type: string | null; pm_email: string | null; reminded: boolean | string | null; review_state?: string | null }>(
-    `SELECT i.notion_id AS id, i.invoice_number AS number, i.business, coalesce(i.job_id, '') AS job_id,
-      coalesce(j.address, '') AS property_address, coalesce(j.title, '') AS title,
-      i.issue_date, coalesce(i.status, '') AS notion_status, coalesce(i.paid_date, '') AS notion_paid_date,
-      coalesce(j.status, '') AS job_status, i.invoice_type, coalesce(i.pm_email, '') AS pm_email,
-      EXISTS (
-        SELECT 1 FROM platform.billing_events e
-        WHERE e.action = 'reminded' AND e.detail->>'notionId' = i.notion_id
-      ) AS reminded
-     FROM platform.invoices i
-     LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
-     WHERE i.invoice_type IN ('Stage 1', 'Stage 2')
-       AND NOT EXISTS (
-         SELECT 1 FROM platform.billing_docs billed
-         WHERE billed.kind = 'invoice'
-           AND replace(coalesce(billed.number, ''), ' ', '') = replace(coalesce(i.invoice_number, ''), ' ', '')
-       )`,
-  );
+  let rows: { id: string; number: string | null; business: string; job_id: string; property_address: string | null; title: string | null; issue_date: string | null; notion_status: string | null; notion_paid_date: string | null; job_status: string | null; invoice_type: string | null; pm_email: string | null; reminded: boolean | string | null; review_state?: string | null }[];
+  try {
+    rows = await query(
+      `SELECT i.notion_id AS id, i.invoice_number AS number, i.business, coalesce(i.job_id, '') AS job_id,
+        coalesce(j.address, '') AS property_address, coalesce(j.title, '') AS title,
+        i.issue_date, coalesce(i.status, '') AS notion_status, coalesce(i.paid_date, '') AS notion_paid_date,
+        coalesce(j.status, '') AS job_status, i.invoice_type, coalesce(i.pm_email, '') AS pm_email,
+        i.document_status, i.delivery_status, i.payment_status, r.review_state,
+        EXISTS (
+          SELECT 1 FROM platform.billing_events e
+          WHERE e.action = 'reminded' AND e.detail->>'notionId' = i.notion_id
+        ) AS reminded
+       FROM platform.invoices i
+       LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
+       LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
+       WHERE i.invoice_type IN ('Stage 1', 'Stage 2')
+         AND NOT EXISTS (
+           SELECT 1 FROM platform.billing_docs billed
+           WHERE billed.kind = 'invoice'
+             AND replace(coalesce(billed.number, ''), ' ', '') = replace(coalesce(i.invoice_number, ''), ' ', '')
+         )`,
+    );
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+    if (code !== "42P01" && code !== "42703") throw error;
+    rows = await query(
+      `SELECT i.notion_id AS id, i.invoice_number AS number, i.business, coalesce(i.job_id, '') AS job_id,
+        coalesce(j.address, '') AS property_address, coalesce(j.title, '') AS title,
+        i.issue_date, coalesce(i.status, '') AS notion_status, coalesce(i.paid_date, '') AS notion_paid_date,
+        coalesce(j.status, '') AS job_status, i.invoice_type, coalesce(i.pm_email, '') AS pm_email,
+        EXISTS (
+          SELECT 1 FROM platform.billing_events e
+          WHERE e.action = 'reminded' AND e.detail->>'notionId' = i.notion_id
+        ) AS reminded
+       FROM platform.invoices i
+       LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
+       WHERE i.invoice_type IN ('Stage 1', 'Stage 2')
+         AND NOT EXISTS (
+           SELECT 1 FROM platform.billing_docs billed
+           WHERE billed.kind = 'invoice'
+             AND replace(coalesce(billed.number, ''), ' ', '') = replace(coalesce(i.invoice_number, ''), ' ', '')
+         )`,
+    );
+  }
   return rows.filter((row) => {
     if (invoiceCountsAsPaid(row.notion_status ?? "", row.notion_paid_date ?? "")) return true;
     return !invoiceRowExcludedFromChasing({ ...row, invoicePresent: true });

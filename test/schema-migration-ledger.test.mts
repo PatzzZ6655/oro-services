@@ -138,8 +138,15 @@ test("verifyMigrationLedger hard-errors on duplicate input IDs and empty or inva
 });
 
 test("ledger registration is idempotent, refuses checksum changes, and does not fabricate unexecuted rows", () => {
-  assert.match(SCHEMA_MIGRATIONS_INSERT_SQL, /INSERT INTO platform\.schema_migrations/);
-  assert.match(SCHEMA_MIGRATIONS_INSERT_SQL, /ON CONFLICT \(migration_id\) DO NOTHING/);
+  assert.match(SCHEMA_MIGRATIONS_INSERT_SQL, /platform\.register_schema_migration/);
+  assert.throws(
+    () => buildSchemaMigrationRegistration({
+      migrationId: "001_jobs.sql",
+      checksum: sampleChecksum,
+      appliedBy: "a2-pr-1-unit-test",
+    }),
+    (error: unknown) => error instanceof MigrationLedgerError && error.code === "unexecuted_registration",
+  );
 
   const insert = buildSchemaMigrationRegistration({
     migrationId: "001_jobs.sql",
@@ -236,8 +243,8 @@ test("063_schema_migration_ledger.sql is the next additive ledger migration", ()
   assert.match(ledgerMigration, /never production/);
   assert.match(ledgerMigration, /does not apply it to Neon/);
   assert.doesNotMatch(ledgerMigration, /\bDROP\b/i);
-  assert.doesNotMatch(ledgerMigration, /INSERT INTO platform\.schema_migrations/i);
-  assert.doesNotMatch(ledgerMigration, /INSERT INTO/i);
+  assert.match(ledgerMigration, /register_schema_migration/);
+  assert.doesNotMatch(ledgerMigration, /INSERT INTO platform\.schema_migrations \(\s*migration_id[\s\S]*VALUES\s*\(\s*'0/i);
 });
 
 test("auto-migration list still excludes 055-062 and the new 063 ledger file", async () => {

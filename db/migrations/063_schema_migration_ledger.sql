@@ -5,7 +5,8 @@
 -- Does not insert fabricated "already applied" rows.
 -- migration_id is the exact migration filename. checksum is the 64-char lowercase hex SHA-256 of file content.
 -- applied_by is an execution batch or operator identifier, never credentials.
--- Rows are append-only. UPDATE and DELETE are rejected at the schema level.
+-- Rows are append-only. UPDATE, DELETE, and TRUNCATE are rejected at the schema level.
+-- Same migration_id with a different checksum raises an error; identical checksum is idempotent.
 
 CREATE SCHEMA IF NOT EXISTS platform;
 
@@ -30,6 +31,35 @@ BEGIN
 END;
 $fn$;
 
+CREATE OR REPLACE FUNCTION platform.register_schema_migration(
+  p_migration_id text,
+  p_checksum text,
+  p_applied_by text,
+  p_notes text
+)
+RETURNS text
+LANGUAGE plpgsql
+AS $fn$
+DECLARE
+  existing text;
+BEGIN
+  SELECT checksum INTO existing
+  FROM platform.schema_migrations
+  WHERE migration_id = p_migration_id
+  FOR UPDATE;
+  IF existing IS NULL THEN
+    INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+    VALUES (p_migration_id, p_checksum, p_applied_by, p_notes);
+    RETURN 'inserted';
+  END IF;
+  IF existing = p_checksum THEN
+    RETURN 'idempotent';
+  END IF;
+  RAISE EXCEPTION 'schema migration checksum mismatch for %', p_migration_id
+    USING ERRCODE = 'integrity_constraint_violation';
+END;
+$fn$;
+
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -45,6 +75,21 @@ BEGIN
     CREATE TRIGGER schema_migrations_append_only
       BEFORE UPDATE OR DELETE ON platform.schema_migrations
       FOR EACH ROW
+      EXECUTE PROCEDURE platform.schema_migrations_reject_mutation();
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger AS trigger_row
+    JOIN pg_class AS table_row ON table_row.oid = trigger_row.tgrelid
+    JOIN pg_namespace AS schema_row ON schema_row.oid = table_row.relnamespace
+    WHERE schema_row.nspname = 'platform'
+      AND table_row.relname = 'schema_migrations'
+      AND trigger_row.tgname = 'schema_migrations_append_only_truncate'
+      AND NOT trigger_row.tgisinternal
+  ) THEN
+    CREATE TRIGGER schema_migrations_append_only_truncate
+      BEFORE TRUNCATE ON platform.schema_migrations
+      FOR EACH STATEMENT
       EXECUTE PROCEDURE platform.schema_migrations_reject_mutation();
   END IF;
 END $$;

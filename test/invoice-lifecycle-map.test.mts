@@ -33,7 +33,7 @@ test("historical auto-mapped statuses keep issued sent unpaid or paid semantics"
 test("Draft Send and Ready labels stay legacy semantics and are not outbox or provider proof", () => {
   const draftSend = mapLegacyInvoiceStatus("Draft Send");
   assert.equal(draftSend.documentStatus, "draft");
-  assert.equal(draftSend.deliveryStatus, "queued_undo");
+  assert.equal(draftSend.deliveryStatus, "not_sent");
   assert.equal(draftSend.legacyDeliverySemantic, "draft_send_label");
   assert.equal(draftSend.outboxQueuedProven, false);
   assert.equal(draftSend.providerDeliveryProven, false);

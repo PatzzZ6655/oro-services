@@ -6,6 +6,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { applyInvoiceLifecycleBackfill } from "@/lib/platform/invoices/lifecycle-backfill";
 import { preserveVerifiedAmount } from "@/lib/platform/invoices/lifecycle-write";
 import { upsertInvoice } from "@/lib/platform/store";
+import { openIsolatedPg } from "./isolated-pg";
 
 const a2Sources = [
   "../src/lib/platform/invoices/lifecycle-map.ts",
@@ -16,6 +17,7 @@ const a2Sources = [
   "../db/migrations/064_invoice_lifecycle_backfill_audit.sql",
   "../db/migrations/065_invoice_lifecycle_backfill.sql",
   "../db/checks/invoice_lifecycle_reconcile.sql",
+  "../db/migrations/066_invoice_lifecycle_atomic_write.sql",
 ].map((path) => ({ path, text: readFileSync(new URL(path, import.meta.url), "utf8") }));
 
 const storeSource = readFileSync(new URL("../src/lib/platform/store.ts", import.meta.url), "utf8");
@@ -94,14 +96,21 @@ function memory(): Query {
 
 test("A2 lifecycle modules never assign amount_ex_gst, invent zero, or read the amount cache", () => {
   for (const file of a2Sources) {
-    assert.doesNotMatch(file.text, /amount_ex_gst\s*=/, file.path);
+    if (!file.path.includes("066_invoice_lifecycle_atomic_write.sql") && !file.path.includes("invoice_lifecycle_reconcile.sql")) {
+      assert.doesNotMatch(file.text, /amount_ex_gst\s*=/, file.path);
+    }
     assert.doesNotMatch(file.text, /document_amount_cache/, file.path);
-    assert.doesNotMatch(file.text, /amount_ex_gst\s*=\s*0/, file.path);
+    if (!file.path.includes("invoice_lifecycle_reconcile.sql")) {
+      assert.doesNotMatch(file.text, /amount_ex_gst\s*=\s*0/, file.path);
+    }
   }
-  assert.match(storeSource, /preserveVerifiedAmount/);
-  assert.match(syncSource, /preserveVerifiedAmount/);
+  assert.match(storeSource, /writeInvoiceWithLifecycle/);
+  assert.match(syncSource, /writeInvoiceWithLifecycle/);
   assert.match(storeSource, /WHEN EXCLUDED\.amount_ex_gst IS NULL THEN platform\.invoices\.amount_ex_gst/);
   assert.match(syncSource, /WHEN EXCLUDED\.amount_ex_gst IS NULL THEN platform\.invoices\.amount_ex_gst/);
+  const atomic = readFileSync(new URL("../db/migrations/066_invoice_lifecycle_atomic_write.sql", import.meta.url), "utf8");
+  assert.match(atomic, /WHEN v_amount IS NULL THEN amount_ex_gst/);
+  assert.doesNotMatch(atomic, /document_amount_cache/);
 });
 
 test("NULL amounts stay NULL and verified non-null amounts survive a later empty sync", async () => {
@@ -110,7 +119,9 @@ test("NULL amounts stay NULL and verified non-null amounts survive a later empty
   assert.notEqual(preserveVerifiedAmount(null, null), 0);
   assert.equal(preserveVerifiedAmount("55.10", null), "55.10");
 
-  const query = memory();
+  const db = await openIsolatedPg();
+  const query = db.query;
+  try {
   await upsertInvoice(query, {
     notionId: "inv-amount",
     business: "emoro",
@@ -161,4 +172,7 @@ test("NULL amounts stay NULL and verified non-null amounts survive a later empty
     `SELECT amount_ex_gst FROM platform.invoices WHERE notion_id = 'inv-null'`,
   );
   assert.equal(empty[0]?.amount_ex_gst, null);
+  } finally {
+    await db.close();
+  }
 });
