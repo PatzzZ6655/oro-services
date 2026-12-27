@@ -3,6 +3,7 @@ import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { invoicePageForNumber, invoicePdfFields, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
 import { platformSources } from "@/lib/platform/catalog";
+import { syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -133,12 +134,25 @@ export async function writeNotionInvoiceSent(input: {
       });
     }
     const status = input.markSent === false ? "Draft" : "Sent";
-    await opened.query(
-      `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, issue_date = EXCLUDED.issue_date, invoice_type = EXCLUDED.invoice_type`,
-      [pageId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
-    ).catch(() => undefined);
+    try {
+      await opened.query(
+        `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, issue_date = EXCLUDED.issue_date, invoice_type = EXCLUDED.invoice_type`,
+        [pageId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
+      );
+      await syncInvoiceLifecycleAfterWrite({
+        query: opened.query,
+        notionId: pageId,
+        business: input.business,
+        status,
+        paidDate: null,
+        source: "native_sent",
+      });
+    } catch {
+      console.error("invoice copy write failed", { business: input.business, number: input.number });
+      return failed("The invoice copy was not saved.");
+    }
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,

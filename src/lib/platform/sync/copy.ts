@@ -10,6 +10,7 @@ import { compactNotionId, isNativeBackupPage } from "@/lib/platform/cutover/nati
 import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
+import { preserveVerifiedAmount, syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -179,6 +180,11 @@ async function writeDocuments(query: Query, business: Business, parentKind: "quo
 
 async function writeInvoice(query: Query, business: Business, page: NotionPage): Promise<void> {
   const mapped = mapInvoice(business, page);
+  const existing = await query<{ amount_ex_gst: string | number | null }>(
+    `SELECT amount_ex_gst FROM platform.invoices WHERE notion_id = $1 LIMIT 1`,
+    [mapped.notionId],
+  ).catch(() => []);
+  const amount = preserveVerifiedAmount(existing[0]?.amount_ex_gst ?? null, money(mapped.amountExGst));
   await query(
     `INSERT INTO platform.invoices (
        notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, paid_date, amount_ex_gst, inactive
@@ -192,11 +198,22 @@ async function writeInvoice(query: Query, business: Business, page: NotionPage):
        invoice_type = EXCLUDED.invoice_type,
        issue_date = EXCLUDED.issue_date,
        paid_date = EXCLUDED.paid_date,
-       amount_ex_gst = EXCLUDED.amount_ex_gst,
+       amount_ex_gst = CASE
+         WHEN EXCLUDED.amount_ex_gst IS NULL THEN platform.invoices.amount_ex_gst
+         ELSE EXCLUDED.amount_ex_gst
+       END,
        inactive = EXCLUDED.inactive,
        copied_at = now()`,
-    [mapped.notionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, money(mapped.amountExGst), pageIsInactive(page)],
+    [mapped.notionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, amount, pageIsInactive(page)],
   );
+  await syncInvoiceLifecycleAfterWrite({
+    query,
+    notionId: mapped.notionId,
+    business,
+    status: mapped.status,
+    paidDate: mapped.paidDate,
+    source: "notion_sync",
+  });
   await writeDocuments(query, business, "invoice", mapped.notionId, mapped.documents);
 }
 

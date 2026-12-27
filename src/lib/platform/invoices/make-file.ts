@@ -2,6 +2,7 @@ import { notionPaidStatus } from "@/lib/platform/billing/invoice-paid";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
+import { invoiceReminderMarkAllowed, syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -82,6 +83,7 @@ export async function tickNotionReminder(input: {
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return false;
+    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId))) return false;
     await opened.query(
       `UPDATE platform.invoices SET reminder_send = true WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`,
       [page.pageId],
@@ -157,6 +159,17 @@ async function patchInvoicePage(input: {
        WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
       [page.pageId, page.pageId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties],
     );
+    if (status) {
+      const nextPaidDate = paidDate === null ? page.paidDate ?? null : paidDate || null;
+      await syncInvoiceLifecycleAfterWrite({
+        query: opened.query,
+        notionId: page.pageId,
+        business: input.business,
+        status,
+        paidDate: nextPaidDate,
+        source: /^paid\b/i.test(status) ? "manual_paid" : "manual_status",
+      });
+    }
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,

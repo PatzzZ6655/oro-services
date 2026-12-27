@@ -10,6 +10,7 @@ import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { patchJob } from "@/lib/jobs-app/job-record";
+import { syncInvoiceLifecycleAfterWrite } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
 
@@ -116,6 +117,14 @@ export async function writeInvoiceStatus(input: {
         [id, status, paid ? paidDate : null],
       );
       if (updated.length === 0) return fail("This invoice could not be found. Nothing was changed.");
+      await syncInvoiceLifecycleAfterWrite({
+        query: opened.query,
+        notionId: updated[0]?.notion_id ?? id,
+        business: input.business,
+        status,
+        paidDate: paid ? paidDate : null,
+        source: paid ? "manual_paid" : "manual_status",
+      });
     } catch {
       return fail("The invoice status was not saved. Nothing was changed.");
     }
