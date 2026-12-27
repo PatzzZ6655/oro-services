@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { invoiceEditorEntity } from "@/lib/platform/invoices/editor/entities";
+import { nativeV4AccentHex } from "@/lib/platform/invoices/native-v4-spec";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/tokens";
 import type { NativeInvoiceSnapshot } from "@/lib/platform/invoices/native-doc-v4";
 
@@ -11,11 +12,6 @@ export type NativeV4BrandSpec = {
   accentHex: string;
   logoSha256: string;
   paymentLabels: readonly ["Account Name", "BSB", "Account Number"];
-};
-
-const ACCENT: Record<InvoiceBusiness, string> = {
-  emoro: "#826236",
-  emporo: "#45697D",
 };
 
 function fingerprint(value: string): string {
@@ -34,7 +30,7 @@ export function nativeV4BrandSpec(business: InvoiceBusiness, logoSha256: string)
     legalName: entity.legalName,
     otherLegalName: other.legalName,
     abn: entity.abn,
-    accentHex: ACCENT[business],
+    accentHex: nativeV4AccentHex(business),
     logoSha256,
     paymentLabels: ["Account Name", "BSB", "Account Number"],
   };

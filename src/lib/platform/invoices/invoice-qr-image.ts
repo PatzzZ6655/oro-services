@@ -1,9 +1,18 @@
 import QRCode from "qrcode";
+import {
+  NATIVE_V4_LOGO_PDF_POINTS,
+  NATIVE_V4_QR_DARK,
+  NATIVE_V4_QR_LIGHT,
+  NATIVE_V4_QR_PDF_POINTS,
+  NATIVE_V4_QR_PIXEL_SIZE,
+  NATIVE_V4_QR_QUIET_ZONE_MODULES,
+  nativeV4QrFitsUnderLogo,
+} from "@/lib/platform/invoices/native-v4-spec";
 
-export const QR_QUIET_ZONE_MODULES = 4;
-export const QR_PIXEL_SIZE = 152;
-export const QR_PDF_POINTS = 36;
-export const LOGO_PDF_POINTS = 48;
+export const QR_QUIET_ZONE_MODULES = NATIVE_V4_QR_QUIET_ZONE_MODULES;
+export const QR_PIXEL_SIZE = NATIVE_V4_QR_PIXEL_SIZE;
+export const QR_PDF_POINTS = NATIVE_V4_QR_PDF_POINTS;
+export const LOGO_PDF_POINTS = NATIVE_V4_LOGO_PDF_POINTS;
 
 export type LocalQrImage = {
   png: Buffer;
@@ -29,7 +38,7 @@ export async function renderLocalQrPng(payload: string): Promise<LocalQrImage> {
     errorCorrectionLevel: "M",
     margin: QR_QUIET_ZONE_MODULES,
     width: QR_PIXEL_SIZE,
-    color: { dark: "#000000", light: "#FFFFFF" },
+    color: { dark: NATIVE_V4_QR_DARK, light: NATIVE_V4_QR_LIGHT },
   });
   return {
     png,
@@ -41,5 +50,5 @@ export async function renderLocalQrPng(payload: string): Promise<LocalQrImage> {
 }
 
 export function qrFitsUnderLogo(qrPoints = QR_PDF_POINTS, logoPoints = LOGO_PDF_POINTS): boolean {
-  return qrPoints > 0 && logoPoints > qrPoints;
+  return nativeV4QrFitsUnderLogo(qrPoints, logoPoints);
 }

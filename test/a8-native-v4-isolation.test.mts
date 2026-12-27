@@ -15,6 +15,7 @@ import {
   type NativeV4WriteGate,
 } from "@/lib/platform/invoices/native-v4-ids";
 import { nativeV4BrandSpec, verifyNativeV4BrandIdentity } from "@/lib/platform/invoices/native-v4-brand";
+import { NATIVE_V4_ACCENT_HEX } from "@/lib/platform/invoices/native-v4-spec";
 import { executeNativeV4Copy } from "@/lib/platform/invoices/native-v4-executor";
 import { invoiceEditorEntity } from "@/lib/platform/invoices/editor/entities";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
@@ -43,7 +44,7 @@ function brandSnapshot(business: InvoiceBusiness, documentId: string, revisionId
     tabId: "t.0",
     parentFolderId: A8_ISOLATED_FOLDER_ID,
     logoBytes: logo(business),
-    accentHex: business === "emoro" ? "#826236" : "#45697D",
+    accentHex: business === "emoro" ? NATIVE_V4_ACCENT_HEX.emoro : NATIVE_V4_ACCENT_HEX.emporo,
     content: [{
       startIndex: 1,
       endIndex: 200,

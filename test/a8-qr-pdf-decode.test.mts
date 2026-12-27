@@ -3,6 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { TERMS_QR_URL, taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
 import { QR_PDF_POINTS, LOGO_PDF_POINTS, renderLocalQrPng } from "@/lib/platform/invoices/invoice-qr-image";
+import {
+  NATIVE_V4_ACCENT_HEX,
+  NATIVE_V4_QR_LABEL_PRICE_LIST,
+  NATIVE_V4_QR_LABEL_TERMS,
+  NATIVE_V4_QR_MM,
+  NATIVE_V4_QR_PDF_POINTS,
+} from "@/lib/platform/invoices/native-v4-spec";
+import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
 import { defaultNativeV4Modules, renderNativeV4InvoicePdf, NATIVE_V4_PDF_HELPER_SCOPE, type NativeV4PdfFixture } from "@/lib/platform/invoices/native-v4-pdf";
 import { decodeQrPayloads, rasterizePdfPages } from "@/lib/platform/invoices/native-v4-raster";
 import { nativeV4TenScenarioFixtures, planNativeV4Scenario } from "@/lib/platform/invoices/native-v4-scenario";
@@ -37,10 +45,37 @@ test("local QR images are pure black with a 4-module quiet zone and stay smaller
   const image = await renderLocalQrPng(TERMS_QR_URL);
   assert.equal(image.quietZoneModules, 4);
   assert.equal(image.dark, "#000000");
+  assert.equal(QR_PDF_POINTS, 72);
+  assert.equal(NATIVE_V4_QR_PDF_POINTS, 72);
+  assert.equal(NATIVE_V4_QR_MM, 25.4);
+  assert.equal(NATIVE_V4_QR_LABEL_TERMS, "Terms");
+  assert.equal(NATIVE_V4_QR_LABEL_PRICE_LIST, "Price List");
+  assert.equal(NATIVE_V4_ACCENT_HEX.emoro, "#826236");
+  assert.equal(NATIVE_V4_ACCENT_HEX.emporo, "#45697D");
   assert.ok(QR_PDF_POINTS < LOGO_PDF_POINTS);
   const source = readFileSync(new URL("../src/lib/platform/invoices/invoice-qr-image.ts", import.meta.url), "utf8");
   assert.match(source, /QR images must be generated locally/);
   await assert.rejects(() => renderLocalQrPng("https://api.qrserver.com/v1/create-qr-code/?data=secret"), /locally/);
+});
+
+test("V4 payment lines use the 30/30/30/10 schedule rather than half-amount math", () => {
+  const deposit = nativeV4PaymentLines("deposit", "123.45");
+  assert.equal(deposit.some((line) => line.includes("37.04") || line.includes("37.03")), true);
+  assert.equal(deposit.some((line) => line.includes("61.73") || line.includes("61.72")), false);
+  const plan = planNativeV4Scenario({
+    business: "emoro",
+    kind: "deposit",
+    customerName: "Test Customer",
+    address: "1 Test Street",
+    invoiceNumber: "TEST_INV_S801",
+    issueDate: "2026-12-27",
+    amountExGst: "123.45",
+    workCompleted: "Synthetic isolated test work.",
+    recommendation: "Monitor the synthetic fixture.",
+    notes: "Synthetic notes only.",
+    dueDays: 14,
+  });
+  assert.deepEqual(plan.paymentLines, deposit);
 });
 
 test("Google Docs V4 planner covers all 10 brand-kind scenarios", () => {

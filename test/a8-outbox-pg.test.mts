@@ -9,35 +9,39 @@ import {
   reconcileInvoiceOutboxNeverFabricatesSent,
 } from "@/lib/platform/billing/invoice-outbox";
 import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
-import { renderNativeV4InvoicePdf, defaultNativeV4Modules } from "@/lib/platform/invoices/native-v4-pdf";
+import { claimDueEmailOutbox } from "@/lib/platform/outbox/store";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { openIsolatedPg } from "./isolated-pg";
+import { A8_LIFECYCLE_MIGRATIONS, applyA8MockOutboxFixture } from "./a8-pg-fixture";
+import { exportedPdfFixture } from "./a8-exported-pdf";
 
 const NOW = new Date("2026-12-27T01:00:00.000Z");
+const REVISION = "rev-live-1";
 
 async function openA8Pg() {
-  return openIsolatedPg({
-    migrations: [
-      "056_email_outbox_invoice_lifecycle.sql",
-      "063_schema_migration_ledger.sql",
-      "064_invoice_lifecycle_backfill_audit.sql",
-      "066_invoice_lifecycle_atomic_write.sql",
-      "065_invoice_lifecycle_backfill.sql",
-      "067_a8_mock_outbox_terminal.sql",
-    ],
-  });
+  const db = await openIsolatedPg({ migrations: [...A8_LIFECYCLE_MIGRATIONS] });
+  await applyA8MockOutboxFixture(db);
+  return db;
 }
 
 async function seedInvoice(db: Awaited<ReturnType<typeof openA8Pg>>, input: {
   notionId: string;
+  invoiceNumber?: string;
   business?: "emoro" | "emporo";
   amount?: string | null;
   review?: string;
+  documentStatus?: string;
 }) {
   await db.query(
-    `INSERT INTO platform.invoices (notion_id, business, invoice_number, status, amount_ex_gst)
-     VALUES ($1, $2, $3, 'Sent (Final Tax Invoice)', $4)`,
-    [input.notionId, input.business ?? "emoro", input.notionId, input.amount === undefined ? "88.00" : input.amount],
+    `INSERT INTO platform.invoices (notion_id, business, invoice_number, status, amount_ex_gst, document_status)
+     VALUES ($1, $2, $3, 'Draft', $4, $5)`,
+    [
+      input.notionId,
+      input.business ?? "emoro",
+      input.invoiceNumber ?? input.notionId,
+      input.amount === undefined ? "123.45" : input.amount,
+      input.documentStatus ?? "draft",
+    ],
   );
   if (input.review !== "") {
     await db.query(
@@ -48,38 +52,32 @@ async function seedInvoice(db: Awaited<ReturnType<typeof openA8Pg>>, input: {
   }
 }
 
-async function realAttachments(invoiceNumber: string) {
-  const rendered = await renderNativeV4InvoicePdf({
-    business: "emoro",
-    kind: "general",
-    customerName: "Test Customer",
-    address: "1 Test Street",
-    invoiceNumber,
-    issueDate: "2026-12-27",
-    amountExGst: "123.45",
-    workCompleted: "Synthetic isolated test work.",
-    recommendation: "Monitor the synthetic fixture.",
-    notes: "Synthetic notes only.",
-    modules: defaultNativeV4Modules(),
-    dueDays: 14,
-  }, { PRICE_LIST_TOKEN: "a8-synth-primary-token" });
+async function realAttachments(invoiceNumber: string, amountExGst = "123.45") {
+  const artifact = await exportedPdfFixture({ invoiceNumber, amountExGst });
   return dualInvoicePdfAttachments({
     invoiceNumber,
-    taxInvoicePdf: rendered.taxInvoicePdf,
-    companionPdf: rendered.companionPdf,
+    taxInvoicePdf: artifact.taxInvoicePdf,
+    companionPdf: artifact.companionPdf,
   });
 }
 
-async function enqueue(db: Awaited<ReturnType<typeof openA8Pg>>, notionId: string, invoiceNumber: string, recipient = "test@example.invalid") {
+async function enqueue(
+  db: Awaited<ReturnType<typeof openA8Pg>>,
+  notionId: string,
+  invoiceNumber: string,
+  recipient = "test@example.invalid",
+) {
   return enqueueInvoiceOutbox({
     query: db.query,
     notionId,
     business: "emoro",
     invoiceNumber,
+    amountExGst: "123.45",
     recipient,
     subject: `Tax Invoice ${invoiceNumber}`,
     text: "Synthetic isolated A8 invoice.",
     attachments: await realAttachments(invoiceNumber),
+    revisionId: REVISION,
     now: NOW,
   });
 }
@@ -87,12 +85,14 @@ async function enqueue(db: Awaited<ReturnType<typeof openA8Pg>>, notionId: strin
 test("A8 isolated PG applies lifecycle DDL and fail-closed enqueue", async () => {
   const db = await openA8Pg();
   try {
-    await seedInvoice(db, { notionId: "ok-1" });
+    await seedInvoice(db, { notionId: "ok-1", invoiceNumber: "TEST_INV_S801" });
     const queued = await enqueue(db, "ok-1", "TEST_INV_S801");
     assert.equal(queued.queued, true);
     assert.equal(queued.row?.status, "queued");
     const again = await enqueue(db, "ok-1", "TEST_INV_S801");
     assert.equal(again.row?.id, queued.row?.id);
+    const changedRecipient = await enqueue(db, "ok-1", "TEST_INV_S801", "other@example.invalid");
+    assert.equal(changedRecipient.row?.id, queued.row?.id);
 
     for (const [id, review, amount, business] of [
       ["pending-1", "pending_manual_review", "10.00", "emoro"],
@@ -113,11 +113,26 @@ test("A8 isolated PG applies lifecycle DDL and fail-closed enqueue", async () =>
         recipient: "test@example.invalid",
         subject: "Tax Invoice",
         text: "Synthetic",
-        attachments: await realAttachments(id),
+        attachments: await realAttachments(id, amount ?? "10.00"),
+        revisionId: REVISION,
         now: NOW,
       });
       assert.equal(blocked.blocked, true, id);
     }
+
+    const realRecipient = await enqueueInvoiceOutbox({
+      query: db.query,
+      notionId: "ok-1",
+      business: "emoro",
+      invoiceNumber: "TEST_INV_S801",
+      recipient: "pm@example.com",
+      subject: "Tax Invoice",
+      text: "Synthetic",
+      attachments: await realAttachments("TEST_INV_S801"),
+      revisionId: REVISION,
+      now: NOW,
+    });
+    assert.equal(realRecipient.reason, "synthetic_recipient_required");
   } finally {
     await db.close();
   }
@@ -126,8 +141,8 @@ test("A8 isolated PG applies lifecycle DDL and fail-closed enqueue", async () =>
 test("scoped claim ignores cross-entity and cross-channel due rows", async () => {
   const db = await openA8Pg();
   try {
-    await seedInvoice(db, { notionId: "emoro-1" });
-    await seedInvoice(db, { notionId: "emporo-1", business: "emporo" });
+    await seedInvoice(db, { notionId: "emoro-1", invoiceNumber: "TEST_INV_S811" });
+    await seedInvoice(db, { notionId: "emporo-1", invoiceNumber: "TEST_INV_S812", business: "emporo" });
     await enqueue(db, "emoro-1", "TEST_INV_S811");
     await enqueueEmailOutbox(db.query, {
       business: "emporo",
@@ -149,6 +164,7 @@ test("scoped claim ignores cross-entity and cross-channel due rows", async () =>
       notionId: "emoro-1",
       business: "emoro",
       now: due,
+      liveRevisionId: REVISION,
       transport: {
         kind: "mock",
         async send(message) {
@@ -169,10 +185,35 @@ test("scoped claim ignores cross-entity and cross-channel due rows", async () =>
   }
 });
 
+test("global claimDueEmailOutbox never claims isolatedMock rows", async () => {
+  const db = await openA8Pg();
+  try {
+    await seedInvoice(db, { notionId: "global-1", invoiceNumber: "TEST_INV_S821" });
+    await enqueue(db, "global-1", "TEST_INV_S821");
+    await enqueueEmailOutbox(db.query, {
+      business: "emoro",
+      channel: "quotation",
+      invoiceId: "global-prod",
+      idempotencyKey: "global-prod",
+      payload: { recipient: "ops@example.invalid" },
+    }, NOW);
+    const due = new Date(NOW.getTime() + UNDO_SEND_WINDOW_MS);
+    const claimed = await claimDueEmailOutbox(db.query, { now: due, limit: 10 });
+    assert.equal(claimed.length, 1);
+    assert.equal(claimed[0]?.idempotencyKey, "global-prod");
+    const isolated = await db.query<{ status: string }>(
+      `SELECT status FROM platform.email_outbox WHERE invoice_id = 'global-1'`,
+    );
+    assert.equal(isolated[0]?.status, "queued");
+  } finally {
+    await db.close();
+  }
+});
+
 test("dispatch rejects recipient or attachment swaps and wrong notionId", async () => {
   const db = await openA8Pg();
   try {
-    await seedInvoice(db, { notionId: "swap-1" });
+    await seedInvoice(db, { notionId: "swap-1", invoiceNumber: "TEST_INV_S812" });
     await enqueue(db, "swap-1", "TEST_INV_S812");
     const due = new Date(NOW.getTime() + UNDO_SEND_WINDOW_MS);
     const swapped = await claimAndDispatchInvoiceOutbox({
@@ -184,6 +225,14 @@ test("dispatch rejects recipient or attachment swaps and wrong notionId", async 
       transport: { kind: "mock", async send() { return { ok: true, mocked: true }; } },
     });
     assert.equal(swapped.reason, "immutable_payload");
+    const untrusted = await claimAndDispatchInvoiceOutbox({
+      query: db.query,
+      notionId: "swap-1",
+      business: "emoro",
+      now: due,
+      transport: { kind: "smtp" as "mock", async send() { return { ok: true, mocked: true }; } },
+    });
+    assert.equal(untrusted.reason, "mock_transport_required");
     const wrong = await claimAndDispatchInvoiceOutbox({
       query: db.query,
       notionId: "missing-id",
@@ -200,12 +249,12 @@ test("dispatch rejects recipient or attachment swaps and wrong notionId", async 
 test("undo cancel, claim race, timeout unknown, transport throw, and half-write rollback", async () => {
   const db = await openA8Pg();
   try {
-    await seedInvoice(db, { notionId: "flow-1" });
+    await seedInvoice(db, { notionId: "flow-1", invoiceNumber: "TEST_INV_S801" });
     const queued = await enqueue(db, "flow-1", "TEST_INV_S801");
     const canceled = await cancelInvoiceOutbox(db.query, queued.row!.id, new Date(NOW.getTime() + 60_000));
     assert.equal(canceled.ok, true);
 
-    await seedInvoice(db, { notionId: "flow-2" });
+    await seedInvoice(db, { notionId: "flow-2", invoiceNumber: "TEST_INV_S802" });
     await enqueue(db, "flow-2", "TEST_INV_S802");
     const due = new Date(NOW.getTime() + UNDO_SEND_WINDOW_MS);
     const [left, right] = await Promise.all([
@@ -214,19 +263,21 @@ test("undo cancel, claim race, timeout unknown, transport throw, and half-write 
         notionId: "flow-2",
         business: "emoro",
         now: due,
+        liveRevisionId: REVISION,
         transport: { kind: "mock", async send() { return { ok: true, mocked: true }; } },
       }),
       cancelInvoiceOutbox(db.query, (await db.query<{ id: string }>(`SELECT id::text AS id FROM platform.email_outbox WHERE invoice_id = 'flow-2'`))[0]!.id, due),
     ]);
     assert.equal(left.mockDelivered || right.ok, true);
 
-    await seedInvoice(db, { notionId: "flow-4" });
+    await seedInvoice(db, { notionId: "flow-4", invoiceNumber: "TEST_INV_S804" });
     await enqueue(db, "flow-4", "TEST_INV_S804");
     const timeout = await claimAndDispatchInvoiceOutbox({
       query: db.query,
       notionId: "flow-4",
       business: "emoro",
       now: due,
+      liveRevisionId: REVISION,
       transport: { kind: "mock", async send() { return { ok: false, timeout: true, error: "SMTP timeout" }; } },
     });
     assert.equal(timeout.status, "unknown");
@@ -237,27 +288,30 @@ test("undo cancel, claim race, timeout unknown, transport throw, and half-write 
       assert.notEqual(timeout.row.status, "sent");
     }
 
-    await seedInvoice(db, { notionId: "flow-throw" });
+    await seedInvoice(db, { notionId: "flow-throw", invoiceNumber: "TEST_INV_S814" });
     await enqueue(db, "flow-throw", "TEST_INV_S814");
     const thrown = await claimAndDispatchInvoiceOutbox({
       query: db.query,
       notionId: "flow-throw",
       business: "emoro",
       now: due,
+      liveRevisionId: REVISION,
       transport: { kind: "mock", async send() { throw new Error("socket closed"); } },
     });
     assert.equal(thrown.status, "unknown");
 
-    await seedInvoice(db, { notionId: "flow-5" });
+    await seedInvoice(db, { notionId: "flow-5", invoiceNumber: "TEST_INV_S805" });
     const half = await enqueueInvoiceOutbox({
       query: db.query,
       notionId: "flow-5",
       business: "emoro",
       invoiceNumber: "TEST_INV_S805",
+      amountExGst: "123.45",
       recipient: "test@example.invalid",
       subject: "Tax Invoice",
       text: "Synthetic",
       attachments: await realAttachments("TEST_INV_S805"),
+      revisionId: REVISION,
       now: NOW,
       failAttachmentWrite: true,
     });
@@ -269,10 +323,10 @@ test("undo cancel, claim race, timeout unknown, transport throw, and half-write 
   }
 });
 
-test("dispatch re-checks pending review even after enqueue", async () => {
+test("dispatch re-checks pending review, amount, number, and revision even after enqueue", async () => {
   const db = await openA8Pg();
   try {
-    await seedInvoice(db, { notionId: "recheck-1" });
+    await seedInvoice(db, { notionId: "recheck-1", invoiceNumber: "TEST_INV_S806" });
     await enqueue(db, "recheck-1", "TEST_INV_S806");
     await db.query(`UPDATE platform.invoice_lifecycle_review SET review_state = 'pending_manual_review' WHERE notion_id = 'recheck-1'`);
     const blocked = await claimAndDispatchInvoiceOutbox({
@@ -280,11 +334,39 @@ test("dispatch re-checks pending review even after enqueue", async () => {
       notionId: "recheck-1",
       business: "emoro",
       now: new Date(NOW.getTime() + UNDO_SEND_WINDOW_MS),
+      liveRevisionId: REVISION,
       transport: { kind: "mock", async send() { return { ok: true, mocked: true }; } },
     });
     assert.equal(blocked.blocked, true);
     assert.equal(blocked.reason, "pending_manual_review");
     assert.equal(blocked.productionSent, false);
+
+    await seedInvoice(db, { notionId: "recheck-2", invoiceNumber: "TEST_INV_S807" });
+    await enqueue(db, "recheck-2", "TEST_INV_S807");
+    await db.query(`UPDATE platform.invoices SET invoice_number = 'TEST_INV_CHANGED' WHERE notion_id = 'recheck-2'`);
+    const numberDrift = await claimAndDispatchInvoiceOutbox({
+      query: db.query,
+      notionId: "recheck-2",
+      business: "emoro",
+      now: new Date(NOW.getTime() + UNDO_SEND_WINDOW_MS),
+      liveRevisionId: REVISION,
+      transport: { kind: "mock", async send() { return { ok: true, mocked: true }; } },
+    });
+    assert.equal(numberDrift.blocked, true);
+    assert.equal(numberDrift.reason, "invoice_mismatch");
+
+    await seedInvoice(db, { notionId: "recheck-3", invoiceNumber: "TEST_INV_S808" });
+    await enqueue(db, "recheck-3", "TEST_INV_S808");
+    const revisionDrift = await claimAndDispatchInvoiceOutbox({
+      query: db.query,
+      notionId: "recheck-3",
+      business: "emoro",
+      now: new Date(NOW.getTime() + UNDO_SEND_WINDOW_MS),
+      liveRevisionId: "rev-changed",
+      transport: { kind: "mock", async send() { return { ok: true, mocked: true }; } },
+    });
+    assert.equal(revisionDrift.blocked, true);
+    assert.equal(revisionDrift.reason, "revision_mismatch");
   } finally {
     await db.close();
   }

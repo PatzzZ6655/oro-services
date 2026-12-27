@@ -10,9 +10,14 @@ import {
   renderLocalQrPng,
 } from "@/lib/platform/invoices/invoice-qr-image";
 import { deriveMoney } from "@/lib/platform/invoices/tokens";
+import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
+import {
+  NATIVE_V4_QR_LABEL_PRICE_LIST,
+  NATIVE_V4_QR_LABEL_TERMS,
+  nativeV4AccentRgb,
+} from "@/lib/platform/invoices/native-v4-spec";
 import type { PriceListTokenEnv } from "@/lib/platform/service-catalogue/price-list-token";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
-import { stageScheduleFromEx } from "@/lib/platform/billing/invoice-copy";
 import { leftoverPlaceholders } from "@/lib/platform/invoices/tokens";
 
 /** Test-only PDF fixture helper. Google Docs remains the authoritative editable Doc → PDF pipeline. */
@@ -55,17 +60,13 @@ export type NativeV4PdfResult = {
   pageCount: number;
 };
 
-const ACCENT = {
-  emoro: rgb(130 / 255, 98 / 255, 54 / 255),
-  emporo: rgb(69 / 255, 105 / 255, 125 / 255),
-} as const;
+function accentRgb(business: InvoiceBusiness) {
+  const color = nativeV4AccentRgb(business);
+  return rgb(color.red, color.green, color.blue);
+}
 
 function logoPath(business: InvoiceBusiness): string {
   return join(process.cwd(), "public/logos", business === "emoro" ? "emoro-building.png" : "emporo-plumbing.png");
-}
-
-function moneyLine(label: string, value: string): string {
-  return `${label} ${value}`;
 }
 
 function dueDate(issueDate: string, days: number): string {
@@ -141,29 +142,7 @@ export async function renderNativeV4InvoicePdf(
   if (fixture.modules.investigative) lines.push("INVESTIGATIVE REPAIRS");
   if (fixture.modules.additionalOnSiteTime) lines.push("Additional On-Site Time");
   if (fixture.modules.sameVisitDiscount) lines.push("Same-Visit Combined Work Discount");
-  if (fixture.kind === "deposit") {
-    lines.push(moneyLine("Project Total (Excl. GST):", money.ex));
-    lines.push(moneyLine("Deposit (Excl. GST):", money.halfEx));
-    lines.push(moneyLine("GST (10%):", money.halfGst));
-    lines.push(moneyLine("Deposit (Incl. GST):", money.halfInc));
-    lines.push(moneyLine("Balance (Incl. GST):", money.halfInc));
-  } else if (fixture.kind === "stage1" || fixture.kind === "stage2") {
-    const stage = stageScheduleFromEx(fixture.amountExGst, fixture.kind, { deposit: true, stage1: fixture.kind === "stage2" });
-    if (stage) {
-      lines.push(moneyLine("Project Total (Excl. GST):", stage.project.ex));
-      lines.push(moneyLine("GST (10%):", stage.project.gst));
-      lines.push(moneyLine("Total (Incl. GST):", stage.project.inc));
-      lines.push(moneyLine("Amount due now:", stage.dueNowInc));
-    }
-  } else {
-    lines.push(moneyLine("Subtotal (excl. GST):", money.ex));
-    lines.push(moneyLine("GST (10%):", money.gst));
-    lines.push(moneyLine("Total (incl. GST):", money.inc));
-    if (fixture.kind === "final") {
-      lines.push(moneyLine("Deposit already paid:", money.halfInc));
-      lines.push(moneyLine("Balance due:", money.halfInc));
-    }
-  }
+  lines.push(...nativeV4PaymentLines(fixture.kind, fixture.amountExGst));
   if (fixture.longContent) {
     for (let index = 0; index < 40; index += 1) {
       lines.push(`Long content line ${index + 1} for pagination.`);
@@ -180,14 +159,14 @@ export async function renderNativeV4InvoicePdf(
   for (const [pageIndex, pageLines] of pagesNeeded.entries()) {
     const page = doc.addPage([595.28, 841.89]);
     const logoWidth = LOGO_PDF_POINTS * (logo.width / logo.height);
-    page.drawImage(logo, { x: 40, y: 780, width: logoWidth, height: LOGO_PDF_POINTS });
+    page.drawImage(logo, { x: 40, y: 730, width: logoWidth, height: LOGO_PDF_POINTS });
     page.drawLine({
-      start: { x: 40, y: 770 },
-      end: { x: 555, y: 770 },
+      start: { x: 40, y: 720 },
+      end: { x: 555, y: 720 },
       thickness: 1.5,
-      color: ACCENT[fixture.business],
+      color: accentRgb(fixture.business),
     });
-    let y = 750;
+    let y = 700;
     for (const line of pageLines) {
       page.drawText(line, { x: 40, y, size: 10, font: line === entity.legalName ? bold : font, color: black });
       y -= 14;
@@ -198,14 +177,14 @@ export async function renderNativeV4InvoicePdf(
       page.drawText(`Account Name: ${entity.legalName}`, { x: 40, y: 134, size: 10, font, color: black });
       page.drawText("BSB: 000-000", { x: 40, y: 120, size: 10, font, color: black });
       page.drawText("Account Number: 000000", { x: 40, y: 106, size: 10, font, color: black });
-      const qrY = 108;
-      let qrX = 500;
+      const qrY = 36;
+      const qrX = 483;
       if (priceImage) {
-        page.drawImage(priceImage, { x: qrX - 90, y: qrY, width: QR_PDF_POINTS, height: QR_PDF_POINTS });
-        page.drawText("Price List", { x: qrX - 90, y: qrY - 12, size: 8, font: bold, color: black });
+        page.drawImage(priceImage, { x: qrX - 84, y: qrY, width: QR_PDF_POINTS, height: QR_PDF_POINTS });
+        page.drawText(NATIVE_V4_QR_LABEL_PRICE_LIST, { x: qrX - 84, y: qrY - 12, size: 8, font: bold, color: black });
       }
       page.drawImage(termsImage, { x: qrX, y: qrY, width: QR_PDF_POINTS, height: QR_PDF_POINTS });
-      page.drawText("Terms", { x: qrX + 4, y: qrY - 12, size: 8, font: bold, color: black });
+      page.drawText(NATIVE_V4_QR_LABEL_TERMS, { x: qrX + 16, y: qrY - 12, size: 8, font: bold, color: black });
     }
   }
 

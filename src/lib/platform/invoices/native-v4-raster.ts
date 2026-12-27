@@ -76,9 +76,9 @@ export function decodeQrPayloads(page: RasterPage): string[] {
   const regions = [
     page,
     crop(page, Math.floor(page.width / 2), 0, Math.ceil(page.width / 2), page.height),
-    crop(page, Math.floor(page.width * 0.55), Math.floor(page.height * 0.7), Math.floor(page.width * 0.45), Math.floor(page.height * 0.3)),
-    crop(page, Math.floor(page.width * 0.62), Math.floor(page.height * 0.72), Math.floor(page.width * 0.18), Math.floor(page.height * 0.22)),
-    crop(page, Math.floor(page.width * 0.78), Math.floor(page.height * 0.72), Math.floor(page.width * 0.2), Math.floor(page.height * 0.22)),
+    crop(page, Math.floor(page.width * 0.55), Math.floor(page.height * 0.78), Math.floor(page.width * 0.45), Math.floor(page.height * 0.22)),
+    crop(page, Math.floor(page.width * 0.64), Math.floor(page.height * 0.84), Math.floor(page.width * 0.16), Math.floor(page.height * 0.14)),
+    crop(page, Math.floor(page.width * 0.78), Math.floor(page.height * 0.84), Math.floor(page.width * 0.2), Math.floor(page.height * 0.14)),
   ];
   for (const region of regions) {
     const decoded = jsQR(region.rgba, region.width, region.height);

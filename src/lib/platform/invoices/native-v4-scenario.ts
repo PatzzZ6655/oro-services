@@ -1,6 +1,7 @@
 import { invoiceFillRequests, optionalModulesFor, stageScheduleFromEx } from "@/lib/platform/billing/invoice-copy";
 import { taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
 import { deriveMoney, leftoverPlaceholders, taxInvoiceTokens } from "@/lib/platform/invoices/tokens";
+import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
 import type { PriceListTokenEnv } from "@/lib/platform/service-catalogue/price-list-token";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 import { A8_V4_KINDS } from "@/lib/platform/invoices/native-v4-ids";
@@ -81,34 +82,7 @@ export function planNativeV4Scenario(
   const stage = fixture.kind === "stage1" || fixture.kind === "stage2"
     ? stageScheduleFromEx(fixture.amountExGst, fixture.kind, { deposit: true, stage1: fixture.kind === "stage2" })
     : null;
-  const paymentLines = fixture.kind === "deposit"
-    ? [
-      `Project Total (Excl. GST): ${money.ex}`,
-      `Deposit (Excl. GST): ${money.halfEx}`,
-      `GST (10%): ${money.halfGst}`,
-      `Deposit (Incl. GST): ${money.halfInc}`,
-      `Balance (Incl. GST): ${money.halfInc}`,
-    ]
-    : fixture.kind === "final"
-      ? [
-        `Subtotal (excl. GST): ${money.ex}`,
-        `GST (10%): ${money.gst}`,
-        `Total (incl. GST): ${money.inc}`,
-        `Deposit already paid: ${money.halfInc}`,
-        `Balance due: ${money.halfInc}`,
-      ]
-      : stage
-        ? [
-          `Project Total (Excl. GST): ${stage.project.ex}`,
-          `GST (10%): ${stage.project.gst}`,
-          `Total (Incl. GST): ${stage.project.inc}`,
-          `Amount due now: ${stage.dueNowInc}`,
-        ]
-        : [
-          `Subtotal (excl. GST): ${money.ex}`,
-          `GST (10%): ${money.gst}`,
-          `Total (incl. GST): ${money.inc}`,
-        ];
+  const paymentLines = nativeV4PaymentLines(fixture.kind, fixture.amountExGst);
   const fill = invoiceFillRequests({
     customerName: fixture.customerName,
     address: fixture.address,

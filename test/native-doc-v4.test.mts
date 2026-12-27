@@ -114,7 +114,7 @@ test("deposit and stage bank migration only replaces the separator, keeps both b
       const qr = planNativeV4TermsQr(fixture(business, kind, "bank"), business, kind, fixtureUri);
       assert.ok(qr.some(r => "insertInlineImage" in r));
       assert.match(JSON.stringify(qr), /"text":"\\nTerms"/);
-      assert.match(JSON.stringify(qr), /"magnitude":38/);
+      assert.match(JSON.stringify(qr), /"magnitude":72/);
       assert.throws(() => planNativeV4TermsQr(d, business, kind, fixtureUri), /Unexpected empty QR cell/);
     }
   }
@@ -142,7 +142,7 @@ test("optional Price List cell is used only on General/Final with eligible plan 
       const plan = { kind, showPriceListQr: true };
       const requests = planNativeV4PriceListQr(d, "emoro", plan, fixtureUri);
       assert.deepEqual(requests[0], { insertText: { location: { index: 410, tabId: "t.0" }, text: "\nPrice List" } });
-      assert.match(JSON.stringify(requests), /"magnitude":38/);
+      assert.match(JSON.stringify(requests), /"magnitude":72/);
       assert.throws(() => planNativeV4PriceListQr(d, "emoro", plan), /image is missing/);
     } else assert.throws(() => planNativeV4PriceListQr(d, "emoro", { kind, showPriceListQr: true }, fixtureUri), /not eligible/);
   }

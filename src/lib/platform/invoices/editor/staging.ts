@@ -15,10 +15,10 @@ import { UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/
 import { buildInvoiceEditorPreview } from "@/lib/platform/invoices/editor/preview";
 import type { InvoiceEditorDraft, InvoiceEditorStagingState } from "@/lib/platform/invoices/editor/types";
 import { invoiceA8OutboxEnabled } from "@/lib/platform/billing/invoice-outbox";
-import { runIsolatedA8InvoiceSend } from "@/lib/platform/invoices/a8-isolated-send";
+import { enqueueIsolatedA8InvoiceSend } from "@/lib/platform/invoices/a8-isolated-send";
+import type { IsolatedExportedPdfArtifact } from "@/lib/platform/invoices/native-v4-exported-pdf";
+import type { NativeV4WriteGate } from "@/lib/platform/invoices/native-v4-ids";
 import type { Query } from "@/lib/jobs/queries";
-import type { MockMailTransport } from "@/lib/platform/billing/invoice-outbox";
-import { defaultNativeV4Modules } from "@/lib/platform/invoices/native-v4-pdf";
 import { centsToDollarString } from "@/lib/platform/service-catalogue/money";
 
 export type InvoiceEditorStagingResult = {
@@ -139,8 +139,9 @@ export function stageInvoiceEditorSend(
 }
 
 /**
- * Isolated A8 staging. Default production behaviour stays draft-only unless
- * INVOICE_A8_OUTBOX_ENABLED is exactly 1 and a disposable query is supplied.
+ * Isolated A8 staging. Enqueues only. Default production behaviour stays
+ * draft-only unless INVOICE_A8_OUTBOX_ENABLED is exactly 1, preview.ok is
+ * true, and the caller supplies explicit human confirmation plus exported PDFs.
  */
 export async function stageInvoiceEditorSendIsolated(
   draft: InvoiceEditorDraft,
@@ -149,35 +150,33 @@ export async function stageInvoiceEditorSendIsolated(
     query?: Query | null;
     env?: Record<string, string | undefined>;
     notionId: string;
-    transport: MockMailTransport;
+    confirmed?: boolean;
+    liveRevisionId: string;
+    artifact: IsolatedExportedPdfArtifact;
+    gate?: NativeV4WriteGate | null;
     now?: Date;
   },
 ): Promise<InvoiceEditorStagingResult> {
   const preview = stageInvoiceEditorSend(draft, staging, options.now);
+  if (preview.ok !== true) return preview;
+  if (options.confirmed !== true) {
+    return { ...preview, ok: false, message: "Explicit human confirmation is required before isolated enqueue." };
+  }
   if (!invoiceA8OutboxEnabled(options.env ?? process.env) || !options.query) return preview;
   const priced = buildInvoiceEditorPreview(draft);
   const amountExGst = priced.pricing ? centsToDollarString(priced.pricing.subtotalExGstCents) : "";
-  const isolated = await runIsolatedA8InvoiceSend({
+  if (options.artifact.invoiceNumber !== draft.invoiceNumber || options.artifact.amountExGst !== amountExGst) {
+    return { ...preview, ok: false, message: "Exported PDF identity does not match the staged invoice." };
+  }
+  const isolated = await enqueueIsolatedA8InvoiceSend({
     query: options.query,
     env: options.env,
+    gate: options.gate,
+    artifact: options.artifact,
     notionId: options.notionId,
     recipient: draft.recipientEmail,
-    transport: options.transport,
+    liveRevisionId: options.liveRevisionId,
     now: options.now,
-    fixture: {
-      business: draft.billingEntity,
-      kind: draft.kind,
-      customerName: draft.customerName,
-      address: draft.address,
-      invoiceNumber: draft.invoiceNumber,
-      issueDate: draft.issueDate,
-      amountExGst,
-      workCompleted: draft.workCompleted,
-      recommendation: draft.recommendation,
-      notes: "Synthetic notes only.",
-      modules: defaultNativeV4Modules(),
-      dueDays: 14,
-    },
   });
   return {
     ...preview,
