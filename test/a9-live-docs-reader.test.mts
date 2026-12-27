@@ -192,16 +192,16 @@ async function confirmationFor(file: DriveFile, companions: Map<string, Uint8Arr
 test("A9 trusted registry is hard-locked to the 10 isolated copies and resolves by business and kind only", () => {
   assert.equal(a9MappedCopyIds().length, 10);
   assert.equal(new Set(a9MappedCopyIds()).size, 10);
-  assert.equal(A9_V4_COPY_MAPPING.emoro.general, "1u6drYGGGAvxpOowLkcvlhnV4mgNzENdXB-yicfX6pV4");
-  assert.equal(A9_V4_COPY_MAPPING.emoro.final, "1gK5Vwe4fl4GiBeYThWoBDA6N_H02lQbz_z7A8sPjxRQ");
-  assert.equal(A9_V4_COPY_MAPPING.emoro.deposit, "1a3HVwgNghMKicIZLv1NqXzJqQQUIjhBDc3X74OTfRCA");
-  assert.equal(A9_V4_COPY_MAPPING.emoro.stage1, "1QNWq1NxUzQxWrXBpanmzAoCb8j2HXN57b10ewFnJnuM");
-  assert.equal(A9_V4_COPY_MAPPING.emoro.stage2, "1sxA2HBcROhFDO3K72P3UnzRuYxJ6K33wXTN9bEPKFPU");
-  assert.equal(A9_V4_COPY_MAPPING.emporo.general, "1v1B5Rtn7mfT0WAIPdTv6tek8kxn-w7bUUQcf_SSF4gM");
-  assert.equal(A9_V4_COPY_MAPPING.emporo.final, "1W5QN_EEncPqUOOWXk7_l18QZySXs5tt7BHSCMFCapbQ");
-  assert.equal(A9_V4_COPY_MAPPING.emporo.deposit, "1YZJ5xpDvcmxYogygER9QrIkChr9BJJTRbLdLRpVF3Kw");
-  assert.equal(A9_V4_COPY_MAPPING.emporo.stage1, "11RZzT2VKBPsYaNv3a6YTd0xCUiYPflMrIQa_4XglFbU");
-  assert.equal(A9_V4_COPY_MAPPING.emporo.stage2, "1x9vCi5vTQQirTVKmSqVKMX-CaSz7TI4_KVoy6SkkAaU");
+  assert.equal(A9_V4_COPY_MAPPING.emoro.general, "1Ywtc6ELNAibRcUMB55M_4SZOkiIi8zhqQZQ2cE7fQtI");
+  assert.equal(A9_V4_COPY_MAPPING.emoro.final, "13B8m-J3QbkdTHZkSzLrbN2-pvWk-j-Vn37pWmsarurI");
+  assert.equal(A9_V4_COPY_MAPPING.emoro.deposit, "1cX1TK6_A_2x0QYFHpoonAZSbQb9C7GG3pvND0EJojD4");
+  assert.equal(A9_V4_COPY_MAPPING.emoro.stage1, "1m3DztfNM28tE5Pxyo9pG8UQ3ozvsUjWpq7LVuKVOl3s");
+  assert.equal(A9_V4_COPY_MAPPING.emoro.stage2, "1zaOVsr346shXrrj0AoiCpe7taDGycnFUboxI4nF3wio");
+  assert.equal(A9_V4_COPY_MAPPING.emporo.general, "10AMzCeWsX8dkoxFMI84x2kDOtOsb01_hdS41YRZrj28");
+  assert.equal(A9_V4_COPY_MAPPING.emporo.final, "1NZbBV6oyfHYQi6wpohgMWU-b5Ni86LIpDndWkApqYzQ");
+  assert.equal(A9_V4_COPY_MAPPING.emporo.deposit, "1kxPc45RTyZPXajD4cqMy34ptuDIv17tcHUNIyoO8UZU");
+  assert.equal(A9_V4_COPY_MAPPING.emporo.stage1, "14paFd6tYNJZ95oc3x3wPKGB2Qc9gGZmKmqyo4uFLMj8");
+  assert.equal(A9_V4_COPY_MAPPING.emporo.stage2, "15UKGafPEC4t4LaVARQKprJURakie1tKd0vrsEj1-oR0");
   const resolved = resolveA9TrustedCopy({ business: "emoro", kind: "general" });
   assert.equal(resolved.docId, A9_V4_COPY_MAPPING.emoro.general);
   assert.equal(resolved.parentFolderId, A9_ISOLATED_FOLDER_ID);

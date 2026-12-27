@@ -10,10 +10,10 @@ import type { NativeV4CopyMapping } from "@/lib/platform/invoices/native-v4-ids"
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 /**
- * Phase 9A hard-locked isolated Design A copies. Resolution is by
+ * Phase 9A hard-locked isolated Design A v2 copies. Resolution is by
  * (business, kind) only. Caller-supplied doc IDs, folders, brands, kinds, or
- * revisions are rejected. These IDs are the verified private copies, not the
- * original templates.
+ * revisions are rejected. These IDs are the verified private F-A9-05 copies,
+ * not the original templates or the superseded 09:05 Design A copies.
  *
  * Emoro general SYNTH-EMB-GEN-001, final SYNTH-EMB-FIN-002, deposit
  * SYNTH-EMB-DEP-003, stage1 SYNTH-EMB-ST1-004, stage2 SYNTH-EMB-ST2-005.
@@ -22,18 +22,18 @@ import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/token
  */
 export const A9_V4_COPY_MAPPING: NativeV4CopyMapping = {
   emoro: {
-    general: "1u6drYGGGAvxpOowLkcvlhnV4mgNzENdXB-yicfX6pV4",
-    final: "1gK5Vwe4fl4GiBeYThWoBDA6N_H02lQbz_z7A8sPjxRQ",
-    deposit: "1a3HVwgNghMKicIZLv1NqXzJqQQUIjhBDc3X74OTfRCA",
-    stage1: "1QNWq1NxUzQxWrXBpanmzAoCb8j2HXN57b10ewFnJnuM",
-    stage2: "1sxA2HBcROhFDO3K72P3UnzRuYxJ6K33wXTN9bEPKFPU",
+    general: "1Ywtc6ELNAibRcUMB55M_4SZOkiIi8zhqQZQ2cE7fQtI",
+    final: "13B8m-J3QbkdTHZkSzLrbN2-pvWk-j-Vn37pWmsarurI",
+    deposit: "1cX1TK6_A_2x0QYFHpoonAZSbQb9C7GG3pvND0EJojD4",
+    stage1: "1m3DztfNM28tE5Pxyo9pG8UQ3ozvsUjWpq7LVuKVOl3s",
+    stage2: "1zaOVsr346shXrrj0AoiCpe7taDGycnFUboxI4nF3wio",
   },
   emporo: {
-    general: "1v1B5Rtn7mfT0WAIPdTv6tek8kxn-w7bUUQcf_SSF4gM",
-    final: "1W5QN_EEncPqUOOWXk7_l18QZySXs5tt7BHSCMFCapbQ",
-    deposit: "1YZJ5xpDvcmxYogygER9QrIkChr9BJJTRbLdLRpVF3Kw",
-    stage1: "11RZzT2VKBPsYaNv3a6YTd0xCUiYPflMrIQa_4XglFbU",
-    stage2: "1x9vCi5vTQQirTVKmSqVKMX-CaSz7TI4_KVoy6SkkAaU",
+    general: "10AMzCeWsX8dkoxFMI84x2kDOtOsb01_hdS41YRZrj28",
+    final: "1NZbBV6oyfHYQi6wpohgMWU-b5Ni86LIpDndWkApqYzQ",
+    deposit: "1kxPc45RTyZPXajD4cqMy34ptuDIv17tcHUNIyoO8UZU",
+    stage1: "14paFd6tYNJZ95oc3x3wPKGB2Qc9gGZmKmqyo4uFLMj8",
+    stage2: "15UKGafPEC4t4LaVARQKprJURakie1tKd0vrsEj1-oR0",
   },
 };
 
