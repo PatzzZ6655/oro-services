@@ -25,22 +25,65 @@ type StageScheduleRow = {
   status: string;
 };
 
-function collectDocsText(node: unknown, out: string[]): void {
-  if (!node || typeof node !== "object") return;
-  const row = node as Record<string, unknown>;
-  const textRun = row.textRun as { content?: unknown } | undefined;
-  if (textRun && typeof textRun.content === "string") {
-    out.push(textRun.content);
-  } else if (typeof row.content === "string") {
-    out.push(row.content);
-  }
-  for (const [key, value] of Object.entries(row)) {
-    if (key === "textRun") continue;
-    if (Array.isArray(value)) {
-      for (const item of value) collectDocsText(item, out);
-    } else if (value && typeof value === "object") {
-      collectDocsText(value, out);
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function collectParagraphText(paragraph: unknown, out: string[]): void {
+  const row = asRecord(paragraph);
+  if (!row || !Array.isArray(row.elements)) return;
+  for (const element of row.elements) {
+    const item = asRecord(element);
+    const textRun = asRecord(item?.textRun);
+    if (textRun && typeof textRun.content === "string") {
+      out.push(textRun.content);
     }
+  }
+}
+
+function collectStructuralElements(content: unknown, out: string[]): void {
+  if (!Array.isArray(content)) return;
+  for (const item of content) {
+    const element = asRecord(item);
+    if (!element) continue;
+    if (element.paragraph) {
+      collectParagraphText(element.paragraph, out);
+      continue;
+    }
+    const table = asRecord(element.table);
+    if (table && Array.isArray(table.tableRows)) {
+      for (const tableRow of table.tableRows) {
+        const row = asRecord(tableRow);
+        if (!row || !Array.isArray(row.tableCells)) continue;
+        for (const cell of row.tableCells) {
+          const cellRow = asRecord(cell);
+          const before = out.length;
+          collectStructuralElements(cellRow?.content, out);
+          const cellText = out.slice(before).join("");
+          if (cellText && !/[\r\n\u000b\u000c\u2028\u2029]$/.test(cellText)) out.push("\n");
+        }
+      }
+      continue;
+    }
+    const tableOfContents = asRecord(element.tableOfContents);
+    if (tableOfContents) collectStructuralElements(tableOfContents.content, out);
+  }
+}
+
+function collectDocsBodyText(document: unknown, out: string[]): void {
+  const root = asRecord(document);
+  if (!root) return;
+  const body = asRecord(root.body);
+  if (body) {
+    collectStructuralElements(body.content, out);
+    return;
+  }
+  if (!Array.isArray(root.tabs)) return;
+  for (const tab of root.tabs) {
+    const tabRow = asRecord(tab);
+    const documentTab = asRecord(tabRow?.documentTab);
+    const tabBody = asRecord(documentTab?.body);
+    if (tabBody) collectStructuralElements(tabBody.content, out);
   }
 }
 
@@ -54,7 +97,7 @@ export function normalizeA9ExtractedText(text: string): string {
 
 export function extractA9DocsText(document: unknown): string {
   const parts: string[] = [];
-  collectDocsText(document, parts);
+  collectDocsBodyText(document, parts);
   return normalizeExtractedText(parts.join(""));
 }
 

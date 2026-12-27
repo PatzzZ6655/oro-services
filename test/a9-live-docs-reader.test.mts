@@ -17,7 +17,7 @@ import {
   type A9DriveFetch,
 } from "@/lib/platform/invoices/a9-live-docs-reader";
 import { exportA9RevisionBoundPdf } from "@/lib/platform/invoices/a9-revision-bound-export";
-import { extractA9PdfText } from "@/lib/platform/invoices/a9-document-content";
+import { extractA9DocsText, extractA9PdfText } from "@/lib/platform/invoices/a9-document-content";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { defaultNativeV4Modules, renderNativeV4InvoicePdf } from "@/lib/platform/invoices/native-v4-pdf";
 import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
@@ -42,6 +42,7 @@ type DriveFile = {
   mimeType: string;
   pdf: Uint8Array;
   documentText: string;
+  documentJson?: unknown;
   includeHeadRevisionId?: boolean;
 };
 
@@ -85,11 +86,20 @@ function createMockGoogle(files: Map<string, DriveFile>, companions: Map<string,
       const id = decodeURIComponent(match?.[1] ?? "");
       const file = files.get(id);
       if (!file) return new Response("missing", { status: 404 });
+      const nativeBody = file.documentJson && typeof file.documentJson === "object"
+        ? file.documentJson as Record<string, unknown>
+        : {
+          body: {
+            content: file.documentText.split("\n").map((line) => ({
+              paragraph: { elements: [{ textRun: { content: `${line}\n` } }] },
+            })),
+          },
+        };
       return jsonResponse({
         documentId: file.id,
         revisionId: file.revisionId,
         title: "Synthetic isolated copy",
-        body: { content: [{ paragraph: { elements: [{ textRun: { content: file.documentText } }] } }] },
+        ...nativeBody,
       });
     }
     const match = /\/files\/([^/]+)(?:\/(export|revisions))?$/.exec(parsed.pathname);
@@ -460,15 +470,59 @@ function fullPageStageInvoice(input: {
   ].join("\n");
 }
 
-async function stageExportFixture(kind: "stage1" | "stage2") {
-  const business = "emoro" as const;
-  const invoiceNumber = kind === "stage1" ? "SYNTH-EMB-ST1-004" : "SYNTH-EMB-ST2-005";
+function nativeParagraph(text: string) {
+  return { paragraph: { elements: [{ textRun: { content: text.endsWith("\n") ? text : `${text}\n` } }] } };
+}
+
+function nativeStageDocsJson(documentText: string, duplicateHeader = false) {
+  const lines = documentText.split("\n");
+  const tableStart = lines.indexOf("STAGE / MILESTONE");
+  const dueIndex = lines.indexOf("AMOUNT DUE THIS STAGE");
+  const before = lines.slice(0, tableStart).map((line) => nativeParagraph(line));
+  const tableLines = lines.slice(tableStart, dueIndex);
+  const rows: string[][] = [];
+  for (let index = 0; index < tableLines.length;) {
+    const width = tableLines[index] === "TOTAL" ? 5 : 6;
+    rows.push(tableLines.slice(index, index + width));
+    index += width;
+  }
+  const after = lines.slice(dueIndex).map((line) => nativeParagraph(line));
+  const table = {
+    table: {
+      tableRows: rows.map((cells) => ({
+        tableCells: cells.map((cell) => ({ content: [nativeParagraph(cell || "")] })),
+      })),
+    },
+  };
+  return {
+    body: {
+      content: [
+        ...before,
+        table,
+        ...(duplicateHeader ? [table] : []),
+        ...after,
+      ],
+    },
+  };
+}
+
+async function stageExportFixture(business: InvoiceBusiness, kind: "stage1" | "stage2") {
+  const invoiceNumber = business === "emoro"
+    ? (kind === "stage1" ? "SYNTH-EMB-ST1-004" : "SYNTH-EMB-ST2-005")
+    : (kind === "stage1" ? "SYNTH-EMP-ST1-004" : "SYNTH-EMP-ST2-005");
   const documentText = fullPageStageInvoice({ business, kind, invoiceNumber });
+  const documentJson = nativeStageDocsJson(documentText);
+  const extractedDocs = extractA9DocsText(documentJson);
+  assert.equal(extractedDocs.split("STAGE / MILESTONE").length - 1, 1);
+  assert.equal(extractedDocs.split(kind === "stage1" ? "STAGE 1 TAX INVOICE" : "STAGE 2 TAX INVOICE").length - 1, 1);
   const pdf = await renderTextPdf(documentText);
   const extracted = await extractA9PdfText(pdf);
   assert.match(extracted, /STAGE \/ MILESTONE/);
   assert.match(extracted, kind === "stage1" ? /STAGE 1 TAX INVOICE/ : /STAGE 2 TAX INVOICE/);
   const rendered = await renderPair(business, kind, invoiceNumber);
+  const amounts = business === "emoro"
+    ? { amountExGstCents: 1045000, amountIncGstCents: 1149500 }
+    : { amountExGstCents: 820000, amountIncGstCents: 902000 };
   const file: DriveFile = {
     id: A9_V4_COPY_MAPPING[business][kind],
     parents: [A9_ISOLATED_FOLDER_ID],
@@ -479,6 +533,7 @@ async function stageExportFixture(kind: "stage1" | "stage2") {
     mimeType: A9_NATIVE_DOC_MIME,
     pdf,
     documentText,
+    documentJson,
   };
   const files = new Map<string, DriveFile>([[file.id, file]]);
   const companions = new Map<string, Uint8Array>([[A9_COMPANION_SOURCES[business][kind], rendered.companionPdf]]);
@@ -492,8 +547,7 @@ async function stageExportFixture(kind: "stage1" | "stage2") {
     confirmation: {
       business,
       invoiceNumber,
-      amountExGstCents: 1045000,
-      amountIncGstCents: 1149500,
+      ...amounts,
       liveRevisionId: file.revisionId,
       pdfSha256: sha256PdfBytes(pdf),
       companionSha256: sha256PdfBytes(rendered.companionPdf),
@@ -502,28 +556,28 @@ async function stageExportFixture(kind: "stage1" | "stage2") {
 }
 
 test("Stage 1 and Stage 2 revision-bound export validates pre and post Docs separately", async () => {
-  for (const kind of ["stage1", "stage2"] as const) {
-    const fixture = await stageExportFixture(kind);
-    const { adapter } = adapterFor(fixture.files, fixture.companions);
-    const bound = await exportA9RevisionBoundPdf({
-      adapter,
-      business: fixture.business,
-      kind,
-      confirmation: fixture.confirmation,
-    });
-    assert.equal(bound.invoiceNumber, fixture.invoiceNumber);
-    assert.equal(bound.kind, kind);
-    assert.equal(bound.pdfSha256, fixture.confirmation.pdfSha256);
-    assert.equal(bound.artifactProvenance, "live_export");
+  for (const business of ["emoro", "emporo"] as const) {
+    for (const kind of ["stage1", "stage2"] as const) {
+      const fixture = await stageExportFixture(business, kind);
+      const { adapter } = adapterFor(fixture.files, fixture.companions);
+      const bound = await exportA9RevisionBoundPdf({
+        adapter,
+        business: fixture.business,
+        kind,
+        confirmation: fixture.confirmation,
+      });
+      assert.equal(bound.invoiceNumber, fixture.invoiceNumber);
+      assert.equal(bound.kind, kind);
+      assert.equal(bound.pdfSha256, fixture.confirmation.pdfSha256);
+      assert.equal(bound.artifactProvenance, "live_export");
+    }
   }
 });
 
 test("revision-bound export fails closed on a duplicated Stage header or pre/post text drift", async () => {
-  const duplicated = await stageExportFixture("stage1");
-  const duplicatedText = duplicated.file.documentText.replace(
-    "STATUS\nDeposit - On acceptance, before commencement",
-    "STATUS\nSTAGE / MILESTONE\n%\nEXCL. GST\nGST (10%)\nINCL. GST\nSTATUS\nDeposit - On acceptance, before commencement",
-  );
+  const duplicated = await stageExportFixture("emoro", "stage1");
+  duplicated.file.documentJson = nativeStageDocsJson(duplicated.file.documentText, true);
+  const duplicatedText = extractA9DocsText(duplicated.file.documentJson);
   duplicated.file.documentText = duplicatedText;
   duplicated.file.pdf = await renderTextPdf(duplicatedText);
   duplicated.confirmation.pdfSha256 = sha256PdfBytes(duplicated.file.pdf);
@@ -534,11 +588,12 @@ test("revision-bound export fails closed on a duplicated Stage header or pre/pos
     confirmation: duplicated.confirmation,
   }), /table header is duplicated/);
 
-  const drifted = await stageExportFixture("stage2");
+  const drifted = await stageExportFixture("emporo", "stage2");
   await assert.rejects(() => exportA9RevisionBoundPdf({
     adapter: adapterFor(drifted.files, drifted.companions, {
       onExport: (file) => {
         file.documentText = `${file.documentText}\nPost-export drift`;
+        file.documentJson = nativeStageDocsJson(file.documentText);
       },
     }).adapter,
     business: drifted.business,

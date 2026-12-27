@@ -745,18 +745,98 @@ test("Design A wrong amount on Doc or PDF still fails closed", () => {
   }), /Doc deposit amount due now|Doc labeled/);
 });
 
-test("extractA9DocsText collects each Google Docs text run once", () => {
+function nativeParagraph(text: string) {
+  return { paragraph: { elements: [{ textRun: { content: text.endsWith("\n") ? text : `${text}\n` } }] } };
+}
+
+function nativeTable(rows: string[][]) {
+  return {
+    table: {
+      tableRows: rows.map((cells) => ({
+        tableCells: cells.map((cell) => ({ content: [nativeParagraph(cell)] })),
+      })),
+    },
+  };
+}
+
+function nativeStageDocsJson(input: {
+  business: "emoro" | "emporo";
+  kind: "stage1" | "stage2";
+  invoiceNumber: string;
+  duplicateHeader?: boolean;
+}) {
+  const legalName = input.business === "emoro" ? "Emoro Building Pty Ltd" : "Emporo Plumbing Pty Ltd";
+  const title = input.kind === "stage1" ? "STAGE 1 TAX INVOICE" : "STAGE 2 TAX INVOICE";
+  const amounts = input.business === "emoro"
+    ? { projectEx: "$10,450.00", projectGst: "$1,045.00", projectInc: "$11,495.00", stageEx: "$3,135.00", stageGst: "$313.50", stageInc: "$3,448.50", finalEx: "$1,045.00", finalGst: "$104.50", finalInc: "$1,149.50", dueNow: "$3,448.50" }
+    : { projectEx: "$8,200.00", projectGst: "$820.00", projectInc: "$9,020.00", stageEx: "$2,460.00", stageGst: "$246.00", stageInc: "$2,706.00", finalEx: "$820.00", finalGst: "$82.00", finalInc: "$902.00", dueNow: "$2,706.00" };
+  const stage1Status = input.kind === "stage1" ? "Due Now" : "Paid";
+  const stage2Status = input.kind === "stage2" ? "Due Now" : "Pending";
+  const header = ["STAGE / MILESTONE", "%", "EXCL. GST", "GST (10%)", "INCL. GST", "STATUS"];
+  const scheduleRows = [
+    header,
+    ["Deposit - On acceptance, before commencement", "30%", amounts.stageEx, amounts.stageGst, amounts.stageInc, "Paid"],
+    ["Stage 1 - Rough-in (on completion of waterproofing)", "30%", amounts.stageEx, amounts.stageGst, amounts.stageInc, stage1Status],
+    ["Stage 2 - Fit-off (on completion of tiling and fit-off)", "30%", amounts.stageEx, amounts.stageGst, amounts.stageInc, stage2Status],
+    ["Final - On practical completion", "10%", amounts.finalEx, amounts.finalGst, amounts.finalInc, "Pending"],
+    ["TOTAL", "100%", amounts.projectEx, amounts.projectGst, amounts.projectInc, ""],
+  ];
+  return {
+    body: {
+      content: [
+        nativeParagraph(title),
+        nativeParagraph(`Account Name: ${legalName}`),
+        nativeParagraph(input.invoiceNumber),
+        nativeParagraph("Project scope"),
+        nativeParagraph("Stage 1 rough-in follows waterproofing. Stage 2 fit-off follows tiling. Deposit is collected on acceptance. Final is due on practical completion."),
+        nativeTable(scheduleRows),
+        ...(input.duplicateHeader ? [nativeTable(scheduleRows)] : []),
+        nativeParagraph("AMOUNT DUE THIS STAGE"),
+        nativeParagraph(amounts.dueNow),
+        nativeParagraph("Payment terms"),
+        nativeParagraph("7 days from invoice date"),
+      ],
+    },
+  };
+}
+
+test("extractA9DocsText collects each native Google Docs text run once", () => {
   const extracted = extractA9DocsText({
     body: {
-      content: [{
-        paragraph: {
-          elements: [{ textRun: { content: "STAGE / MILESTONE\nSTATUS\nDeposit" } }],
-        },
-      }],
+      content: [
+        nativeParagraph("STAGE 1 TAX INVOICE"),
+        nativeTable([["STAGE / MILESTONE", "STATUS"], ["Deposit", "Paid"]]),
+      ],
     },
   });
-  assert.equal(extracted, "STAGE / MILESTONE\nSTATUS\nDeposit");
+  assert.equal(extracted.includes("STAGE 1 TAX INVOICE"), true);
+  assert.equal(extracted.split("STAGE 1 TAX INVOICE").length - 1, 1);
   assert.equal(extracted.split("STAGE / MILESTONE").length - 1, 1);
+  assert.match(extracted, /STAGE 1 TAX INVOICE\nSTAGE \/ MILESTONE\nSTATUS\nDeposit\nPaid/);
+});
+
+test("native Google Docs JSON Stage 1 and Stage 2 extract each text run once for Emoro and Emporo", () => {
+  const cases = [
+    { business: "emoro" as const, kind: "stage1" as const, invoiceNumber: "SYNTH-EMB-ST1-004", amountExGstCents: 1045000, amountIncGstCents: 1149500, payable: 344850 },
+    { business: "emoro" as const, kind: "stage2" as const, invoiceNumber: "SYNTH-EMB-ST2-005", amountExGstCents: 1045000, amountIncGstCents: 1149500, payable: 344850 },
+    { business: "emporo" as const, kind: "stage1" as const, invoiceNumber: "SYNTH-EMP-ST1-004", amountExGstCents: 820000, amountIncGstCents: 902000, payable: 270600 },
+    { business: "emporo" as const, kind: "stage2" as const, invoiceNumber: "SYNTH-EMP-ST2-005", amountExGstCents: 820000, amountIncGstCents: 902000, payable: 270600 },
+  ];
+  for (const item of cases) {
+    const document = nativeStageDocsJson(item);
+    const extracted = extractA9DocsText(document);
+    const title = item.kind === "stage1" ? "STAGE 1 TAX INVOICE" : "STAGE 2 TAX INVOICE";
+    assert.equal(extracted.split(title).length - 1, 1);
+    assert.equal(extracted.split("STAGE / MILESTONE").length - 1, 1);
+    assert.equal(extracted.split(item.invoiceNumber).length - 1, 1);
+    const parsed = parseA9StructuredInvoiceContent(extracted, item.kind);
+    assert.equal(parsed.business, item.business);
+    assert.equal(parsed.payableIncGstCents, item.payable);
+    assert.throws(() => parseA9StructuredInvoiceContent(
+      extractA9DocsText(nativeStageDocsJson({ ...item, duplicateHeader: true })),
+      item.kind,
+    ), /table header is duplicated/);
+  }
 });
 
 test("Google Docs Shift+Enter vertical tabs split Payment details identity lines", () => {
