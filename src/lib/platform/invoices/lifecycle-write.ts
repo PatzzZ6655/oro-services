@@ -4,6 +4,7 @@ import {
   mapLegacyInvoiceStatus,
   type InvoiceReviewState,
 } from "@/lib/platform/invoices/lifecycle-map";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 export type InvoiceWriteSource =
   | "manual_status"
@@ -75,7 +76,7 @@ export type InvoiceLifecycleWriteInput = IncomingInvoiceWrite & {
   pmEmail?: string | null;
   createdAt?: string | null;
   mode?: "upsert" | "status_only";
-  legacyWrite?: (resolvedNotionId: string) => Promise<void>;
+  legacyWrite?: (resolvedNotionId: string, query: Query) => Promise<void>;
 };
 
 function sourcePriority(source: string | null | undefined): number {
@@ -119,13 +120,8 @@ async function loadInvoiceIdentityRows(query: Query, notionId: string, resolvedN
   }
 }
 
-function invoiceLockKey(notionId: string): number {
-  const normalized = normalizeInvoiceId(notionId);
-  let hash = 0;
-  for (let index = 0; index < normalized.length; index += 1) {
-    hash = Math.imul(hash, 31) + normalized.charCodeAt(index) | 0;
-  }
-  return hash;
+function invoiceLockKey(notionId: string): string {
+  return normalizeInvoiceId(notionId);
 }
 
 function eventTime(value: string | null | undefined): number | null {
@@ -400,16 +396,9 @@ export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInpu
     if (!input.legacyWrite) {
       throw new Error("Legacy invoice write is required when lifecycle schema is absent.");
     }
-    const lockKey = invoiceLockKey(input.notionId);
-    let locked = false;
-    try {
-      await input.query(`SELECT pg_advisory_lock($1)`, [lockKey]);
-      locked = true;
-    } catch {
-      locked = false;
-    }
-    try {
-      const existing = await loadInvoiceIdentityRows(input.query, input.notionId);
+    return runQueryTransaction(input.query, async (query) => {
+      await query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [invoiceLockKey(input.notionId)]);
+      const existing = await loadInvoiceIdentityRows(query, input.notionId);
       if (existing.length > 1) {
         return {
           ok: false,
@@ -441,27 +430,14 @@ export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInpu
         };
       }
       const resolvedNotionId = existing[0]?.notion_id ?? input.notionId;
-      await input.legacyWrite(resolvedNotionId);
-      const owned = await loadInvoiceIdentityRows(input.query, input.notionId, resolvedNotionId);
+      if (!input.legacyWrite) throw new Error("Legacy invoice write is required when lifecycle schema is absent.");
+      await input.legacyWrite(resolvedNotionId, query);
+      const owned = await loadInvoiceIdentityRows(query, input.notionId, resolvedNotionId);
       if (owned.length !== 1) {
-        return {
-          ok: false,
-          action: "keep",
-          reason: owned.length === 0 ? "invoice_not_found" : "entity_conflict",
-          notionId: input.notionId,
-          lifecycleVersion: 0,
-          schema: "legacy",
-        };
+        throw Object.assign(new Error("legacy invoice write lost normalized identity"), { code: "A2_IDENTITY_CONFLICT" });
       }
       if (input.business && owned[0]?.business && owned[0].business !== input.business) {
-        return {
-          ok: false,
-          action: "keep",
-          reason: "entity_conflict",
-          notionId: owned[0].notion_id,
-          lifecycleVersion: 0,
-          schema: "legacy",
-        };
+        throw Object.assign(new Error("legacy invoice write crossed entity ownership"), { code: "A2_ENTITY_CONFLICT" });
       }
       return {
         ok: true,
@@ -471,9 +447,7 @@ export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInpu
         lifecycleVersion: 0,
         schema: "legacy",
       };
-    } finally {
-      if (locked) await input.query(`SELECT pg_advisory_unlock($1)`, [lockKey]).catch(() => undefined);
-    }
+    });
   }
 
   const payload = {

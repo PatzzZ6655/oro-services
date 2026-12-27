@@ -196,7 +196,7 @@ export async function writeSyncedInvoice(query: Query, business: Business, page:
     jobId: mapped.jobId,
     invoiceType: mapped.invoiceType,
     issueDate: mapped.issueDate,
-    legacyWrite: async (resolvedNotionId) => {
+    legacyWrite: async (resolvedNotionId, query) => {
       await query(
         `INSERT INTO platform.invoices (
            notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, paid_date, amount_ex_gst, inactive

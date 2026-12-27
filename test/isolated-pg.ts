@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import type { Query } from "@/lib/jobs/queries";
+import { attachPgPoolTransaction } from "@/lib/platform/invoices/query-transaction";
 
 const { Client, Pool } = pg;
 
@@ -26,6 +27,7 @@ export type IsolatedPg = {
   query: Query;
   pool: pg.Pool;
   schema: string;
+  url: string;
   close: () => Promise<void>;
 };
 
@@ -72,15 +74,16 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
   }
   await bootstrap.end();
 
-  const query: Query = async (text, params = []) => {
+  const query: Query = attachPgPoolTransaction(async (text, params = []) => {
     const result = await pool.query(text, params);
     return result.rows as never[];
-  };
+  }, pool);
 
   return {
     query,
     pool,
     schema: database,
+    url: dbUrl,
     close: async () => {
       await pool.end();
       const cleanup = new Client({ connectionString: isolatedPgUrl() });

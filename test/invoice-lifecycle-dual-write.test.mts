@@ -5,6 +5,7 @@ import { newDb } from "pg-mem";
 import type { Query } from "@/lib/jobs/queries";
 import { upsertInvoice } from "@/lib/platform/store";
 import { openIsolatedPg } from "./isolated-pg";
+import { attachPgMemInvoiceRuntime } from "./invoice-query-runtime";
 import {
   invoiceLifecycleWriteReady,
   preserveVerifiedAmount,
@@ -85,10 +86,11 @@ function memory(withLifecycle: boolean): Query {
   }
   const { Pool } = db.adapters.createPg();
   const pool = new Pool();
-  return async (text, params = []) => {
+  const query: Query = async (text, params = []) => {
     const result = await pool.query(text, params);
     return result.rows as never[];
   };
+  return attachPgMemInvoiceRuntime(db, pool, query);
 }
 
 const sample = {

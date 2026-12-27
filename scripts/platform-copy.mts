@@ -12,6 +12,7 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import type { Query } from "@/lib/jobs/queries";
 import { copyPlatform } from "@/lib/platform/copy";
+import { attachPgPoolTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertCopyTarget } from "@/lib/platform/guard";
 
 function safeMessage(error: unknown): string {
@@ -41,7 +42,7 @@ if (!token) {
 }
 
 const pool = new pg.Pool({ connectionString: databaseConnectionString(target), max: 1 });
-const query: Query = async (text, params = []) => (await pool.query(text, params)).rows as never[];
+const query: Query = attachPgPoolTransaction(async (text, params = []) => (await pool.query(text, params)).rows as never[], pool);
 
 try {
   const { text, report } = await copyPlatform({

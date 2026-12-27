@@ -1,6 +1,6 @@
-import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
+import { createNeonQuery } from "@/lib/platform/neon-query";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
 import { quoteMoneyFields } from "@/lib/platform/billing/money";
@@ -13,8 +13,7 @@ export async function openBillingQuery(): Promise<{ query: Query; branch: string
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
   if (platformDatabaseDecision(url) !== "check") return null;
   try {
-    const sql = neon(databaseConnectionString(url));
-    const query: Query = async (text, params = []) => (await sql.query(text, params)) as never[];
+    const query = createNeonQuery(databaseConnectionString(url));
     const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
     return { query, branch: found[0]?.branch ?? "" };
   } catch {

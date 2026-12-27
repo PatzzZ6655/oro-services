@@ -7,6 +7,7 @@ import { runInvoiceReminders } from "@/lib/platform/billing/invoice-reminder-run
 import { markOwnedInvoiceReminder } from "@/lib/platform/invoices/make-file";
 import type { Query } from "@/lib/jobs/queries";
 import { openIsolatedPg } from "./isolated-pg";
+import { pinnedClientQuery } from "./invoice-query-runtime";
 
 const emoroId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
 const hyphenatedId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1";
@@ -151,8 +152,8 @@ test("F15 two-connection sync keeps the loser from writing attachments or a seco
       await db.query(`ALTER TABLE platform.invoices ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
       const first = await db.pool.connect();
       const second = await db.pool.connect();
-      const queryA = (async (text: string, params: unknown[] = []) => (await first.query(text, params)).rows) as typeof db.query;
-      const queryB = (async (text: string, params: unknown[] = []) => (await second.query(text, params)).rows) as typeof db.query;
+      const queryA = pinnedClientQuery(first);
+      const queryB = pinnedClientQuery(second);
       try {
         await Promise.all([
           writeSyncedInvoice(queryA, "emoro", invoicePage(emoroId, "EMB_INV_0815", "Sent (Final Tax Invoice)", "https://example.test/emoro")),

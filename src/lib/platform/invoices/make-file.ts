@@ -61,33 +61,35 @@ export function notionReminderSentProperties(overdue: boolean): Record<string, u
 export async function markOwnedInvoiceReminder(query: Query, notionId: string, business: string): Promise<boolean> {
   if (!(await invoiceReminderMarkAllowed(query, notionId, business))) return false;
   if (!(await invoiceReminderMarkAllowed(query, notionId, business))) return false;
-  const before = await query<{ reminder_send: boolean | null }>(
-    `SELECT reminder_send FROM platform.invoices
-     WHERE business = $2
-       AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
-    [notionId, business],
-  );
-  const alreadyMarked = before[0]?.reminder_send === true;
-  const marked = await query<{ notion_id: string }>(
+  const claimed = await query<{ notion_id: string }>(
     `UPDATE platform.invoices SET reminder_send = true
      WHERE business = $2
        AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+       AND coalesce(reminder_send, false) IS NOT TRUE
        AND lower(coalesce(status, '')) NOT LIKE 'paid%'
        AND coalesce(paid_date, '') = ''
      RETURNING notion_id`,
     [notionId, business],
   );
-  if (marked.length !== 1) return false;
+  const claimedThisRun = claimed.length === 1;
+  if (!claimedThisRun) {
+    const current = await query<{ reminder_send: boolean | null }>(
+      `SELECT reminder_send FROM platform.invoices
+       WHERE business = $2
+         AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
+      [notionId, business],
+    );
+    if (current[0]?.reminder_send === true && (await invoiceReminderMarkAllowed(query, notionId, business))) return true;
+    return false;
+  }
   if (!(await invoiceReminderMarkAllowed(query, notionId, business))) {
-    if (!alreadyMarked) {
-      await query(
-        `UPDATE platform.invoices SET reminder_send = false
-         WHERE business = $2
-           AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
-           AND reminder_send IS TRUE`,
-        [notionId, business],
-      );
-    }
+    await query(
+      `UPDATE platform.invoices SET reminder_send = false
+       WHERE business = $2
+         AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+         AND reminder_send IS TRUE`,
+      [notionId, business],
+    );
     return false;
   }
   return true;
@@ -195,8 +197,8 @@ async function patchInvoicePage(input: {
         source: /^paid\b/i.test(status) ? "manual_paid" : "manual_status",
         reminderSend: "Reminder Send" in input.properties || "reminder send" in input.properties,
         mode: "status_only",
-        legacyWrite: async (resolvedNotionId) => {
-          await opened.query(
+        legacyWrite: async (resolvedNotionId, query) => {
+          await query(
             `UPDATE platform.invoices SET
                status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
                paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,

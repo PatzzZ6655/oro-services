@@ -85,8 +85,8 @@ export async function writeOwnedInvoiceStatus(input: {
     paidDate: input.paidDate,
     source: input.paidDate ? "manual_paid" : "manual_status",
     mode: "status_only",
-    legacyWrite: async (resolvedNotionId) => {
-      const updated = await input.query<{ notion_id: string; business: string | null }>(
+    legacyWrite: async (resolvedNotionId, query) => {
+      const updated = await query<{ notion_id: string; business: string | null }>(
         `UPDATE platform.invoices
          SET status = $3, paid_date = $4
          WHERE business = $2

@@ -3,6 +3,7 @@ import { drawingsJson, requireDrawingUser } from "@/lib/draw/http";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { copyPlatform } from "@/lib/platform/copy";
+import { attachPgPoolTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertCopyTarget } from "@/lib/platform/guard";
 
 export const maxDuration = 300;
@@ -26,7 +27,7 @@ export async function POST(request: Request): Promise<Response> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!token) return drawingsJson({ ok: false, message: "Notion isn't connected." }, 503);
   const pool = new pg.Pool({ connectionString: databaseConnectionString(target), max: 1 });
-  const query: Query = async (text, params = []) => (await pool.query(text, params)).rows as never[];
+  const query: Query = attachPgPoolTransaction(async (text, params = []) => (await pool.query(text, params)).rows as never[], pool);
   try {
     const { report } = await copyPlatform({ query, token });
     return drawingsJson({ ok: report.mismatchCount === 0, report });

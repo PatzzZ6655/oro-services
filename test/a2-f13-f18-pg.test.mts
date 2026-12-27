@@ -10,6 +10,7 @@ import { invoiceChaseStillAllowed, invoiceReminderMarkAllowed } from "@/lib/plat
 import { mapLegacyInvoiceStatus } from "@/lib/platform/invoices/lifecycle-map";
 import { buildSchemaMigrationRegistration, computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { openIsolatedPg } from "./isolated-pg";
+import { pinnedClientQuery } from "./invoice-query-runtime";
 
 const sample = {
   notionId: "inv-paid",
@@ -524,7 +525,7 @@ test("F15 legacy-only fallback preserves amounts, rejects entity conflicts, and 
     try {
       await Promise.all([
         upsertInvoice(db.query, { ...sample, amountExGst: "" }),
-        upsertInvoice(async (text, params = []) => (await other.query(text, params)).rows, { ...sample, amountExGst: "" }),
+        upsertInvoice(pinnedClientQuery(other), { ...sample, amountExGst: "" }),
       ]);
     } finally {
       other.release();

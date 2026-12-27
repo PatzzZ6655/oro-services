@@ -147,8 +147,8 @@ export async function writeNotionInvoiceSent(input: {
         invoiceType: input.type,
         issueDate: input.issueDate,
         mode: "upsert",
-        legacyWrite: async (resolvedNotionId) => {
-          await opened.query(
+        legacyWrite: async (resolvedNotionId, query) => {
+          await query(
             `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (notion_id) DO UPDATE SET

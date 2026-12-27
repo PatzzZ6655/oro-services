@@ -176,7 +176,7 @@ export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<v
     reminderSend: row.reminderSend,
     pmEmail: empty(row.pmEmail),
     createdAt: empty(row.createdAt),
-    legacyWrite: async (resolvedNotionId) => {
+    legacyWrite: async (resolvedNotionId, query) => {
       await query(
         `INSERT INTO platform.invoices (
            notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
