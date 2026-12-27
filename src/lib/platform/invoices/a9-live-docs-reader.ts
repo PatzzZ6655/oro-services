@@ -11,9 +11,11 @@ import {
 } from "@/lib/platform/invoices/a9-v4-copy-registry";
 import { extractA9DocsText } from "@/lib/platform/invoices/a9-document-content";
 import {
+  assertDriveCompanionFile,
   assertIndependentCompanionSource,
-  companionSourceIdSet,
+  isSyntheticCompanionId,
   resolveA9CompanionSource,
+  type A9LocalGeneratorCompanionSource,
 } from "@/lib/platform/invoices/a9-companion-source";
 import type {
   IsolatedLiveRevisionReader,
@@ -147,9 +149,11 @@ function asPdf(bytes: Uint8Array): Uint8Array {
 export function createA9ReadOnlyDocsAdapter(input: {
   accessToken: string;
   fetchImpl?: A9DriveFetch;
+  localCompanions?: Partial<Record<InvoiceBusiness, Partial<Record<InvoiceKind, Uint8Array>>>>;
 }): A9ReadOnlyDocsAdapter {
   const fetchImpl = input.fetchImpl ?? fetch;
   const accessToken = input.accessToken;
+  const localCompanions = input.localCompanions ?? {};
 
   async function loadTrusted(request: { business: InvoiceBusiness; kind: InvoiceKind } & Record<string, unknown>): Promise<A9TrustedCopy> {
     return resolveA9TrustedCopy(request);
@@ -226,13 +230,43 @@ export function createA9ReadOnlyDocsAdapter(input: {
     companionSource: string;
   } & Record<string, unknown>): Promise<Uint8Array> {
     const trusted = await loadTrusted({ business: request.business, kind: request.kind });
-    const expected = resolveA9CompanionSource(trusted.business, trusted.kind);
+    const localBytes = localCompanions[trusted.business]?.[trusted.kind];
+    const expected = resolveA9CompanionSource(
+      trusted.business,
+      trusted.kind,
+      localBytes ? { bytes: localBytes } : undefined,
+    );
     const companionSource = request.companionSource.trim();
     assertIndependentCompanionSource(companionSource, trusted.docId);
-    if (companionSource !== expected.sourceId || !companionSourceIdSet().has(companionSource)) {
+    if (companionSource !== expected.sourceId) {
       throw new Error("Companion PDF source is not the registered independent Work Summary source.");
     }
-    const url = `${driveUrl(companionSource)}?alt=media&supportsAllDrives=true`;
+    if (expected.sourceKind === "local_generator") {
+      if (isSyntheticCompanionId(companionSource) === false && companionSource !== expected.generatorId) {
+        throw new Error("Companion PDF source is not the registered independent Work Summary source.");
+      }
+      const local = expected as A9LocalGeneratorCompanionSource;
+      if (!local.bytes.byteLength) {
+        throw new Error("Local companion generator bytes are required.");
+      }
+      return asPdf(local.bytes);
+    }
+    if (isSyntheticCompanionId(expected.fileId) || isSyntheticCompanionId(companionSource)) {
+      throw new Error("Synthetic companion IDs cannot be read from Google Drive.");
+    }
+    assertDriveCompanionFile(expected.fileId, trusted.docId, expected.parentFolderId);
+    const metadataResponse = await googleGet(
+      fetchImpl,
+      accessToken,
+      `${driveUrl(expected.fileId)}?fields=${encodeURIComponent("id,parents,shared,mimeType")}&supportsAllDrives=true`,
+    );
+    if (!metadataResponse.ok) throw new Error("Independent companion PDF metadata could not be read.");
+    const metadata = await metadataResponse.json() as { id?: unknown; parents?: unknown; shared?: unknown };
+    const parents = parseParents(metadata.parents);
+    if (metadata.id !== expected.fileId || metadata.shared !== false || parents.length !== 1 || parents[0] !== expected.parentFolderId) {
+      throw new Error("Companion Drive file is not an unshared file in the authorized private folder.");
+    }
+    const url = `${driveUrl(expected.fileId)}?alt=media&supportsAllDrives=true`;
     const response = await googleGet(fetchImpl, accessToken, url);
     if (!response.ok) throw new Error("Independent companion PDF could not be read.");
     return asPdf(new Uint8Array(await response.arrayBuffer()));

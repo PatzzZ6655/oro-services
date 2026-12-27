@@ -53,6 +53,7 @@ export type A9RevisionBoundExport = {
   companionPdf: Uint8Array;
   pdfBytes: Uint8Array;
   companionSource: string;
+  artifactProvenance: "live_export" | "test_fixture";
 };
 
 function confirmationCents(confirmation: A9EditorConfirmation): { ex: number; inc: number } {
@@ -190,5 +191,6 @@ export async function exportA9RevisionBoundPdf(input: {
     companionPdf,
     pdfBytes: taxInvoicePdf,
     companionSource: companion.sourceId,
+    artifactProvenance: "live_export",
   });
 }

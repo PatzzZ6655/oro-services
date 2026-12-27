@@ -8,10 +8,17 @@ export type A9TrustedRevisionBoundExport = A9RevisionBoundExport & {
   readonly artifactToken: string;
 };
 
-export function issueA9TrustedRevisionBoundExport(artifact: A9RevisionBoundExport): A9TrustedRevisionBoundExport {
+export function issueA9TrustedRevisionBoundExport(
+  artifact: A9RevisionBoundExport,
+  provenance: "live_export" | "test_fixture" = artifact.artifactProvenance,
+): A9TrustedRevisionBoundExport {
+  if (provenance !== "live_export" && provenance !== "test_fixture") {
+    throw new Error("A9 artifact provenance is required.");
+  }
   const artifactToken = crypto.randomUUID();
-  const trusted = { ...artifact, artifactToken } as A9TrustedRevisionBoundExport;
+  const trusted = { ...artifact, artifactProvenance: provenance, artifactToken } as A9TrustedRevisionBoundExport;
   Object.defineProperty(trusted, A9_ARTIFACT_BRAND, { value: true, enumerable: false });
+  Object.defineProperty(trusted, "artifactProvenance", { value: provenance, enumerable: true, writable: false });
   issuedArtifacts.add(trusted);
   issuedTokens.set(artifactToken, trusted);
   return trusted;

@@ -91,6 +91,7 @@ async function unbrandedArtifactFor(invoiceNumber: string): Promise<A9RevisionBo
     companionPdf: rendered.companionPdf,
     pdfBytes: rendered.taxInvoicePdf,
     companionSource: A9_COMPANION_SOURCES.emoro.general,
+    artifactProvenance: "test_fixture",
   };
 }
 
@@ -489,6 +490,39 @@ test("arbitrary caller-constructed artifacts, SYNTH invoice numbers, and travers
       now: new Date("2026-12-27T06:00:00.000Z"),
     });
     assert.equal(synth.ok, true);
+    const fixture = await artifactFor("TEST_INV_REAL");
+    assert.equal(fixture.artifactProvenance, "test_fixture");
+    const realEnqueue = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: fixture,
+      invoice: invoiceFor("real-1", "TEST_INV_REAL"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: TEST_RUN,
+      transportMode: "real",
+    });
+    assert.equal(realEnqueue.reason, "fixture_artifact_forbidden_for_real_send");
+    const isolated = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: fixture,
+      invoice: invoiceFor("mock-1", "TEST_INV_REAL"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: TEST_RUN,
+      transportMode: "isolated_mock",
+      now: new Date("2026-12-27T06:05:00.000Z"),
+    });
+    assert.equal(isolated.ok, true);
+    const realDispatch = await dispatchA9BControlledSend({
+      query: db.query,
+      outboxId: isolated.row!.id,
+      scope: scopeFor("mock-1"),
+      transport: mockTransport(),
+      env: ENABLED,
+      now: new Date("2026-12-27T06:20:00.000Z"),
+      transportMode: "real",
+    });
+    assert.equal(realDispatch.reason, "fixture_artifact_forbidden_for_real_send");
 
     const queued = await enqueueOne(db, "path-1", new Date("2026-12-27T06:10:00.000Z"));
     await db.query(

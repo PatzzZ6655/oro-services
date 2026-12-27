@@ -437,7 +437,10 @@ export function issueA9RegisteredSyntheticFixture(artifact: A9RevisionBoundExpor
   if (artifact.docId !== trusted.docId || artifact.companionSource !== companion.sourceId) {
     throw new Error("trusted_artifact_required");
   }
-  return issueA9TrustedRevisionBoundExport(artifact);
+  return issueA9TrustedRevisionBoundExport({
+    ...artifact,
+    artifactProvenance: "test_fixture",
+  }, "test_fixture");
 }
 
 export async function enqueueA9BControlledSend(input: {
@@ -452,6 +455,7 @@ export async function enqueueA9BControlledSend(input: {
   text?: string;
   from?: string;
   isSyntheticTest?: boolean;
+  transportMode?: "isolated_mock" | "real";
 }): Promise<A9BSendResult> {
   const env = input.env ?? process.env;
   if (!invoiceA9BControlledSendEnabled(env)) return emptyResult("controlled_send_off", "disabled");
@@ -463,6 +467,13 @@ export async function enqueueA9BControlledSend(input: {
   }
   if (!isA9TrustedRevisionBoundExport(input.artifact)) {
     return emptyResult("trusted_artifact_required", "blocked");
+  }
+  const transportMode = input.transportMode ?? "isolated_mock";
+  if (transportMode !== "isolated_mock" && input.artifact.artifactProvenance === "test_fixture") {
+    return emptyResult("fixture_artifact_forbidden_for_real_send", "blocked");
+  }
+  if (transportMode !== "isolated_mock" && input.artifact.artifactProvenance !== "live_export") {
+    return emptyResult("fixture_artifact_forbidden_for_real_send", "blocked");
   }
   if (input.artifact.companionSource === input.artifact.docId
     || sha256PdfBytes(input.artifact.taxInvoicePdf) === sha256PdfBytes(input.artifact.companionPdf)) {
@@ -511,7 +522,8 @@ export async function enqueueA9BControlledSend(input: {
     payload: redactPriceListUnknown({
       a9bControlledTest: true,
       a9bControlledSend: true,
-      isolatedMock: true,
+      isolatedMock: transportMode === "isolated_mock",
+      artifactProvenance: input.artifact.artifactProvenance,
       isSyntheticTest: true,
       mockOnly: false,
       testRunId: input.testRunId,
@@ -589,6 +601,7 @@ export async function dispatchA9BControlledSend(input: {
   env?: Record<string, string | undefined>;
   now?: Date;
   message?: Partial<A9BMailMessage>;
+  transportMode?: "isolated_mock" | "real";
 }): Promise<A9BSendResult> {
   const env = input.env ?? process.env;
   if (!invoiceA9BControlledSendEnabled(env)) return emptyResult("controlled_send_off", "disabled");
@@ -612,6 +625,13 @@ export async function dispatchA9BControlledSend(input: {
         throw Object.assign(new Error("blind_retry_forbidden"), { code: "A9B" });
       }
       if (current.status !== "queued") throw Object.assign(new Error("not_queued"), { code: "A9B" });
+      const transportMode = input.transportMode ?? (current.payload.isolatedMock === true ? "isolated_mock" : "real");
+      if (transportMode !== "isolated_mock" && payloadString(current.payload, "artifactProvenance") === "test_fixture") {
+        throw Object.assign(new Error("fixture_artifact_forbidden_for_real_send"), { code: "A9B" });
+      }
+      if (transportMode !== "isolated_mock" && payloadString(current.payload, "artifactProvenance") !== "live_export") {
+        throw Object.assign(new Error("fixture_artifact_forbidden_for_real_send"), { code: "A9B" });
+      }
       if (Date.parse(current.scheduledSendAt) > now.getTime()) {
         throw Object.assign(new Error("undo_window_open"), { code: "A9B" });
       }

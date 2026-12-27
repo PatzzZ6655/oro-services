@@ -131,32 +131,105 @@ const DESIGN_A_DEPOSIT = [
   "$3,448.50",
 ].join("\n");
 
-const DESIGN_A_STAGE1 = [
-  "Account Name: Emporo Plumbing Pty Ltd",
-  "SYNTH-EMP-ST1-004",
-  "Project total (excl. GST)",
-  "$10,450.00",
-  "Project total (incl. GST)",
-  "$11,495.00",
-  "Stage subtotal (excl. GST)",
-  "$3,135.00",
-  "GST (10%)",
-  "$1,045.00",
-  "AMOUNT DUE NOW",
-  "$3,448.50",
-].join("\n");
+function stageSchedule(input: {
+  businessLine: string;
+  invoiceNumber: string;
+  depositStatus: string;
+  stage1Status: string;
+  stage2Status: string;
+  amounts: { projectEx: string; projectGst: string; projectInc: string; stageEx: string; stageGst: string; stageInc: string; finalEx: string; finalGst: string; finalInc: string };
+  dueNow: string;
+}): string {
+  return [
+    input.businessLine,
+    input.invoiceNumber,
+    "STAGE / MILESTONE",
+    "%",
+    "EXCL. GST",
+    "GST (10%)",
+    "INCL. GST",
+    "STATUS",
+    "Deposit — On acceptance, before commencement",
+    "30%",
+    input.amounts.stageEx,
+    input.amounts.stageGst,
+    input.amounts.stageInc,
+    input.depositStatus,
+    "Stage 1 — Rough-in (on completion of waterproofing)",
+    "30%",
+    input.amounts.stageEx,
+    input.amounts.stageGst,
+    input.amounts.stageInc,
+    input.stage1Status,
+    "Stage 2 — Fit-off (on completion of tiling & fit-off)",
+    "30%",
+    input.amounts.stageEx,
+    input.amounts.stageGst,
+    input.amounts.stageInc,
+    input.stage2Status,
+    "Final — On practical completion",
+    "10%",
+    input.amounts.finalEx,
+    input.amounts.finalGst,
+    input.amounts.finalInc,
+    "Pending",
+    "TOTAL",
+    "100%",
+    input.amounts.projectEx,
+    input.amounts.projectGst,
+    input.amounts.projectInc,
+    "AMOUNT DUE THIS STAGE",
+    input.dueNow,
+  ].join("\n");
+}
+
+const EMORO_STAGE_AMOUNTS = {
+  projectEx: "$10,450.00",
+  projectGst: "$1,045.00",
+  projectInc: "$11,495.00",
+  stageEx: "$3,135.00",
+  stageGst: "$313.50",
+  stageInc: "$3,448.50",
+  finalEx: "$1,045.00",
+  finalGst: "$104.50",
+  finalInc: "$1,149.50",
+};
+
+const EMPORO_STAGE_AMOUNTS = {
+  projectEx: "$8,200.00",
+  projectGst: "$820.00",
+  projectInc: "$9,020.00",
+  stageEx: "$2,460.00",
+  stageGst: "$246.00",
+  stageInc: "$2,706.00",
+  finalEx: "$820.00",
+  finalGst: "$82.00",
+  finalInc: "$902.00",
+};
+
+const DESIGN_A_STAGE1 = stageSchedule({
+  businessLine: "Account Name: Emoro Building Pty Ltd",
+  invoiceNumber: "SYNTH-EMB-ST1-004",
+  depositStatus: "Paid",
+  stage1Status: "Due Now",
+  stage2Status: "Pending",
+  amounts: EMORO_STAGE_AMOUNTS,
+  dueNow: "$3,448.50",
+});
 
 const DESIGN_A_FINAL = [
   "Account Name: Emoro Building Pty Ltd",
   "SYNTH-EMB-FIN-002",
-  "Subtotal",
+  "Subtotal (excl. GST)",
   "$10,450.00",
-  "GST (10%)",
+  "Less: Previous claims paid (excl. GST)",
+  "-$9,405.00",
+  "Balance due (excl. GST)",
   "$1,045.00",
-  "Project total (incl. GST)",
-  "$11,495.00",
-  "AMOUNT DUE",
-  "$8,046.50",
+  "GST on balance (10%)",
+  "$104.50",
+  "AMOUNT DUE NOW",
+  "$1,149.50",
 ].join("\n");
 
 test("Design A general Doc and PDF parse Account Name, ZWSP, and next-line AMOUNT DUE", () => {
@@ -192,17 +265,181 @@ test("Design A deposit requires AMOUNT DUE NOW on the following line", () => {
 
 test("Design A stage and final next-line payable fields parse", () => {
   const stage = parseA9StructuredInvoiceContent(DESIGN_A_STAGE1, "stage1");
-  assert.equal(stage.business, "emporo");
+  assert.equal(stage.business, "emoro");
   assert.equal(stage.payableIncGstCents, 344850);
+  assert.equal(stage.gstCents, 31350);
   assert.equal(stage.amountIncGstCents, 1149500);
-  const stage2 = parseA9StructuredInvoiceContent(
-    DESIGN_A_STAGE1.replace("SYNTH-EMP-ST1-004", "SYNTH-EMP-ST2-005").replace("AMOUNT DUE NOW", "AMOUNT DUE"),
-    "stage2",
-  );
+  const stage2 = parseA9StructuredInvoiceContent(stageSchedule({
+    businessLine: "Account Name: Emoro Building Pty Ltd",
+    invoiceNumber: "SYNTH-EMB-ST2-005",
+    depositStatus: "Paid",
+    stage1Status: "Paid",
+    stage2Status: "Due Now",
+    amounts: EMORO_STAGE_AMOUNTS,
+    dueNow: "$3,448.50",
+  }), "stage2");
   assert.equal(stage2.payableIncGstCents, 344850);
   const finalInvoice = parseA9StructuredInvoiceContent(DESIGN_A_FINAL, "final");
-  assert.equal(finalInvoice.payableIncGstCents, 804650);
+  assert.equal(finalInvoice.payableIncGstCents, 114950);
+  assert.equal(finalInvoice.gstCents, 10450);
   assert.equal(finalInvoice.amountExGstCents, 1045000);
+});
+
+test("Design A Final, Stage 1, and Stage 2 parse for Emoro and Emporo", () => {
+  const cases = [
+    {
+      business: "emoro" as const,
+      kind: "final" as const,
+      invoiceNumber: "SYNTH-EMB-FIN-002",
+      amountExGstCents: 1045000,
+      amountIncGstCents: 1149500,
+      text: DESIGN_A_FINAL,
+      payable: 114950,
+      gst: 10450,
+    },
+    {
+      business: "emporo" as const,
+      kind: "final" as const,
+      invoiceNumber: "SYNTH-EMP-FIN-002",
+      amountExGstCents: 820000,
+      amountIncGstCents: 902000,
+      text: [
+        "Account Name: Emporo Plumbing Pty Ltd",
+        "SYNTH-EMP-FIN-002",
+        "Subtotal (excl. GST)",
+        "$8,200.00",
+        "Less: Previous claims paid (excl. GST)",
+        "-$7,380.00",
+        "Balance due (excl. GST)",
+        "$820.00",
+        "GST on balance (10%)",
+        "$82.00",
+        "AMOUNT DUE NOW",
+        "$902.00",
+      ].join("\n"),
+      payable: 90200,
+      gst: 8200,
+    },
+    {
+      business: "emoro" as const,
+      kind: "stage1" as const,
+      invoiceNumber: "SYNTH-EMB-ST1-004",
+      amountExGstCents: 1045000,
+      amountIncGstCents: 1149500,
+      text: DESIGN_A_STAGE1,
+      payable: 344850,
+      gst: 31350,
+    },
+    {
+      business: "emporo" as const,
+      kind: "stage1" as const,
+      invoiceNumber: "SYNTH-EMP-ST1-004",
+      amountExGstCents: 820000,
+      amountIncGstCents: 902000,
+      text: stageSchedule({
+        businessLine: "Account Name: Emporo Plumbing Pty Ltd",
+        invoiceNumber: "SYNTH-EMP-ST1-004",
+        depositStatus: "Paid",
+        stage1Status: "Due Now",
+        stage2Status: "Pending",
+        amounts: EMPORO_STAGE_AMOUNTS,
+        dueNow: "$2,706.00",
+      }),
+      payable: 270600,
+      gst: 24600,
+    },
+    {
+      business: "emoro" as const,
+      kind: "stage2" as const,
+      invoiceNumber: "SYNTH-EMB-ST2-005",
+      amountExGstCents: 1045000,
+      amountIncGstCents: 1149500,
+      text: stageSchedule({
+        businessLine: "Account Name: Emoro Building Pty Ltd",
+        invoiceNumber: "SYNTH-EMB-ST2-005",
+        depositStatus: "Paid",
+        stage1Status: "Paid",
+        stage2Status: "Due Now",
+        amounts: EMORO_STAGE_AMOUNTS,
+        dueNow: "$3,448.50",
+      }),
+      payable: 344850,
+      gst: 31350,
+    },
+    {
+      business: "emporo" as const,
+      kind: "stage2" as const,
+      invoiceNumber: "SYNTH-EMP-ST2-005",
+      amountExGstCents: 820000,
+      amountIncGstCents: 902000,
+      text: stageSchedule({
+        businessLine: "Account Name: Emporo Plumbing Pty Ltd",
+        invoiceNumber: "SYNTH-EMP-ST2-005",
+        depositStatus: "Paid",
+        stage1Status: "Paid",
+        stage2Status: "Due Now",
+        amounts: EMPORO_STAGE_AMOUNTS,
+        dueNow: "$2,706.00",
+      }),
+      payable: 270600,
+      gst: 24600,
+    },
+  ];
+  for (const item of cases) {
+    const matched = assertA9ContentMatchesConfirmation({
+      documentText: item.text,
+      pdfText: item.text,
+      business: item.business,
+      kind: item.kind,
+      invoiceNumber: item.invoiceNumber,
+      amountExGstCents: item.amountExGstCents,
+      amountIncGstCents: item.amountIncGstCents,
+    });
+    assert.equal(matched.document.payableIncGstCents, item.payable);
+    assert.equal(matched.pdf.gstCents, item.gst);
+  }
+});
+
+test("Design A Final and Stage negatives fail closed", () => {
+  assert.throws(() => assertA9ContentMatchesConfirmation({
+    documentText: DESIGN_A_FINAL.replace("$104.50", "$1,045.00"),
+    pdfText: DESIGN_A_FINAL,
+    business: "emoro",
+    kind: "final",
+    invoiceNumber: "SYNTH-EMB-FIN-002",
+    amountExGstCents: 1045000,
+    amountIncGstCents: 1149500,
+  }), /GST on balance|Final amount due now|Doc labeled|Final invoice/);
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    DESIGN_A_FINAL.replace("-$9,405.00", "-$3,135.00"),
+    "final",
+  ), /previous claims|balance due/);
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    DESIGN_A_STAGE1.replace("Due Now", "Pending"),
+    "stage1",
+  ), /status does not match|payable fields are missing|Stage schedule/);
+  assert.throws(() => assertA9ContentMatchesConfirmation({
+    documentText: DESIGN_A_STAGE1,
+    pdfText: DESIGN_A_STAGE1.replace("$313.50\n$3,448.50\nDue Now", "$1,045.00\n$3,448.50\nDue Now"),
+    business: "emoro",
+    kind: "stage1",
+    invoiceNumber: "SYNTH-EMB-ST1-004",
+    amountExGstCents: 1045000,
+    amountIncGstCents: 1149500,
+  }), /PDF labeled|stage amount due|GST/);
+  assert.throws(() => parseA9StructuredInvoiceContent(
+    `${DESIGN_A_FINAL}\nGST on balance (10%)\n$999.00`,
+    "final",
+  ), /Duplicate conflicting/);
+  assert.throws(() => assertA9ContentMatchesConfirmation({
+    documentText: DESIGN_A_FINAL.replace("Emoro Building Pty Ltd", "Emporo Plumbing Pty Ltd"),
+    pdfText: DESIGN_A_FINAL,
+    business: "emoro",
+    kind: "final",
+    invoiceNumber: "SYNTH-EMB-FIN-002",
+    amountExGstCents: 1045000,
+    amountIncGstCents: 1149500,
+  }), /Doc business/);
 });
 
 test("Design A wrong amount on Doc or PDF still fails closed", () => {
