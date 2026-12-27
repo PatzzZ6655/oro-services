@@ -21,6 +21,16 @@ export {
 } from "@/lib/platform/outbox/state";
 export { cancelEmailOutbox, claimDueEmailOutbox, readEmailOutbox } from "@/lib/platform/outbox/store";
 export {
+  INVOICE_A8_OUTBOX_FLAG,
+  cancelInvoiceOutbox,
+  claimAndDispatchInvoiceOutbox,
+  dualInvoicePdfAttachments,
+  enqueueInvoiceOutbox,
+  invoiceA8OutboxEnabled,
+  invoiceOutboxBlindRetryAllowed,
+  reconcileInvoiceOutboxNeverFabricatesSent,
+} from "@/lib/platform/billing/invoice-outbox";
+export {
   DEFAULT_ORG_ID,
   EMAIL_OUTBOX_REF_HEADER,
   UNDO_SEND_WINDOW_MS,

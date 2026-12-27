@@ -11,6 +11,7 @@ import {
 } from "@/lib/platform/invoices/native-doc-v4";
 import { taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
 import { invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
+import { FENCE_TEMPLATE_ID } from "@/lib/platform/invoices/native-v4-ids";
 import type { InvoiceBusiness, InvoiceKind } from "@/lib/platform/invoices/tokens";
 
 const fixtureUri = "https://example.invalid/fixture-qr.png";
@@ -81,6 +82,7 @@ test("copy migration is revision-locked and rejects the source document", () => 
   for (const row of Object.values(invoiceTemplates)) for (const id of Object.values(row)) {
     assert.throws(() => nativeV4CopyBatch("wrong-source-id", { ...d, documentId: id }, []), /separate invoice test copy/);
   }
+  assert.throws(() => nativeV4CopyBatch("wrong-source-id", { ...d, documentId: FENCE_TEMPLATE_ID }, []), /separate invoice test copy/);
   assert.deepEqual(nativeV4CopyBatch("source", d, [{ updateTextStyle: {} }]), {
     documentId: "test-copy", requests: [{ updateTextStyle: {} }], writeControl: { requiredRevisionId: "test-revision" },
   });

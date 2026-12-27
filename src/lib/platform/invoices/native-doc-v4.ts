@@ -6,8 +6,8 @@
  * issued invoices, or a customer-facing document. The existing invoice copy,
  * fill, review and PDF export paths are intentionally unchanged.
  */
-import { invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
 import { invoiceShowsPriceListQr, type TaxInvoiceQrPlan } from "./invoice-qr";
+import { assertNativeV4WriteTarget, originalInvoiceTemplateIdSet, type NativeV4WriteGate } from "./native-v4-ids";
 import type { InvoiceBusiness, InvoiceKind } from "./tokens";
 
 type Request = Record<string, unknown>;
@@ -90,11 +90,24 @@ function cellStyle(doc: NativeInvoiceSnapshot, index: number, rowIndex: number, 
 }
 
 /** Revision-locked batch descriptor for an explicitly designated disposable copy. */
-export function nativeV4CopyBatch(sourceDocumentId: string, copy: NativeInvoiceSnapshot, requests: readonly Request[]) {
-  const activeTemplateIds = new Set<string>(Object.values(invoiceTemplates).flatMap(row => Object.values(row)));
+export function nativeV4CopyBatch(
+  sourceDocumentId: string,
+  copy: NativeInvoiceSnapshot,
+  requests: readonly Request[],
+  gate?: NativeV4WriteGate,
+) {
+  const originals = originalInvoiceTemplateIdSet();
   if (!sourceDocumentId || !copy.documentId || sourceDocumentId === copy.documentId ||
-      activeTemplateIds.has(copy.documentId) || !copy.revisionId) {
+      originals.has(copy.documentId) || !copy.revisionId) {
     throw new Error("A separate invoice test copy and fresh revision are required.");
+  }
+  if (gate) {
+    assertNativeV4WriteTarget({
+      sourceDocumentId,
+      copyDocumentId: copy.documentId,
+      revisionId: copy.revisionId,
+      gate,
+    });
   }
   return { documentId: copy.documentId, requests, writeControl: { requiredRevisionId: copy.revisionId } };
 }
