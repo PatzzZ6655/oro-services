@@ -38,16 +38,20 @@ export {
   PRICE_LIST_TOKEN_MAX_LENGTH,
   PRICE_LIST_TOKEN_MIN_LENGTH,
   PRICE_LIST_TOKEN_PREVIOUS_ENV,
+  PRICE_LIST_PREVIOUS_TOKENS_ENV,
   configuredPriceListTokens,
   currentPriceListUrl,
   isPriceListTokenShape,
+  priceListAccessDecision,
   priceListPath,
   priceListTokenAccepted,
   priceListTokensEqual,
   priceListUrl,
   primaryPriceListToken,
+  redactPriceListSecrets,
+  redactPriceListUnknown,
 } from "@/lib/platform/service-catalogue/price-list-token";
-export type { PriceListTokenEnv } from "@/lib/platform/service-catalogue/price-list-token";
+export type { PriceListAccessDecision, PriceListTokenEnv } from "@/lib/platform/service-catalogue/price-list-token";
 export type {
   BillingUnit,
   CatalogueFilter,
