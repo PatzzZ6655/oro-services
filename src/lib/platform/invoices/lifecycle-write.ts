@@ -77,6 +77,12 @@ export function preserveVerifiedAmount(
   return incoming;
 }
 
+/** A2 never invents an amount. NULL stays NULL and is never coerced to 0. */
+export function assertAmountNotInvented(value: string | number | null | undefined): string | number | null {
+  if (value === null || value === undefined || value === "") return null;
+  return value;
+}
+
 export function decideInvoiceLifecycleWrite(
   current: CurrentInvoiceLifecycle | null,
   incoming: IncomingInvoiceWrite,
