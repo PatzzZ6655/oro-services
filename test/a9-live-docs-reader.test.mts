@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
 import {
   A9_ISOLATED_FOLDER_ID,
@@ -16,6 +17,7 @@ import {
   type A9DriveFetch,
 } from "@/lib/platform/invoices/a9-live-docs-reader";
 import { exportA9RevisionBoundPdf } from "@/lib/platform/invoices/a9-revision-bound-export";
+import { extractA9PdfText } from "@/lib/platform/invoices/a9-document-content";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { defaultNativeV4Modules, renderNativeV4InvoicePdf } from "@/lib/platform/invoices/native-v4-pdf";
 import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
@@ -379,6 +381,170 @@ test("same-source companion PDF is rejected even when bytes or SHA differ", asyn
     kind: "general",
     confirmation: { ...confirmation, companionSha256: confirmation.pdfSha256 },
   }), /distinct|cannot equal/);
+});
+
+async function renderTextPdf(text: string): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const lines = text.split("\n");
+  let page = doc.addPage([595.28, 841.89]);
+  let y = 800;
+  for (const line of lines) {
+    if (y < 40) {
+      page = doc.addPage([595.28, 841.89]);
+      y = 800;
+    }
+    page.drawText(line.slice(0, 110), { x: 36, y, size: 9, font });
+    y -= 12;
+  }
+  return doc.save();
+}
+
+function fullPageStageInvoice(input: {
+  business: InvoiceBusiness;
+  kind: "stage1" | "stage2";
+  invoiceNumber: string;
+}): string {
+  const legalName = input.business === "emoro" ? "Emoro Building Pty Ltd" : "Emporo Plumbing Pty Ltd";
+  const title = input.kind === "stage1" ? "STAGE 1 TAX INVOICE" : "STAGE 2 TAX INVOICE";
+  const amounts = input.business === "emoro"
+    ? { projectEx: "$10,450.00", projectGst: "$1,045.00", projectInc: "$11,495.00", stageEx: "$3,135.00", stageGst: "$313.50", stageInc: "$3,448.50", finalEx: "$1,045.00", finalGst: "$104.50", finalInc: "$1,149.50", dueNow: "$3,448.50" }
+    : { projectEx: "$8,200.00", projectGst: "$820.00", projectInc: "$9,020.00", stageEx: "$2,460.00", stageGst: "$246.00", stageInc: "$2,706.00", finalEx: "$820.00", finalGst: "$82.00", finalInc: "$902.00", dueNow: "$2,706.00" };
+  const stage1Status = input.kind === "stage1" ? "Due Now" : "Paid";
+  const stage2Status = input.kind === "stage2" ? "Due Now" : "Pending";
+  return [
+    title,
+    `Account Name: ${legalName}`,
+    input.invoiceNumber,
+    "Project scope",
+    "Stage 1 rough-in follows waterproofing. Stage 2 fit-off follows tiling. Deposit is collected on acceptance. Final is due on practical completion.",
+    "STAGE / MILESTONE",
+    "%",
+    "EXCL. GST",
+    "GST (10%)",
+    "INCL. GST",
+    "STATUS",
+    "Deposit - On acceptance, before commencement",
+    "30%",
+    amounts.stageEx,
+    amounts.stageGst,
+    amounts.stageInc,
+    "Paid",
+    "Stage 1 - Rough-in (on completion of waterproofing)",
+    "30%",
+    amounts.stageEx,
+    amounts.stageGst,
+    amounts.stageInc,
+    stage1Status,
+    "Stage 2 - Fit-off (on completion of tiling and fit-off)",
+    "30%",
+    amounts.stageEx,
+    amounts.stageGst,
+    amounts.stageInc,
+    stage2Status,
+    "Final - On practical completion",
+    "10%",
+    amounts.finalEx,
+    amounts.finalGst,
+    amounts.finalInc,
+    "Pending",
+    "TOTAL",
+    "100%",
+    amounts.projectEx,
+    amounts.projectGst,
+    amounts.projectInc,
+    "AMOUNT DUE THIS STAGE",
+    amounts.dueNow,
+    "Payment terms",
+    "7 days from invoice date",
+  ].join("\n");
+}
+
+async function stageExportFixture(kind: "stage1" | "stage2") {
+  const business = "emoro" as const;
+  const invoiceNumber = kind === "stage1" ? "SYNTH-EMB-ST1-004" : "SYNTH-EMB-ST2-005";
+  const documentText = fullPageStageInvoice({ business, kind, invoiceNumber });
+  const pdf = await renderTextPdf(documentText);
+  const extracted = await extractA9PdfText(pdf);
+  assert.match(extracted, /STAGE \/ MILESTONE/);
+  assert.match(extracted, kind === "stage1" ? /STAGE 1 TAX INVOICE/ : /STAGE 2 TAX INVOICE/);
+  const rendered = await renderPair(business, kind, invoiceNumber);
+  const file: DriveFile = {
+    id: A9_V4_COPY_MAPPING[business][kind],
+    parents: [A9_ISOLATED_FOLDER_ID],
+    shared: false,
+    revisionId: "rev-live-1",
+    version: "17",
+    modifiedTime: "2026-12-27T01:00:00.000Z",
+    mimeType: A9_NATIVE_DOC_MIME,
+    pdf,
+    documentText,
+  };
+  const files = new Map<string, DriveFile>([[file.id, file]]);
+  const companions = new Map<string, Uint8Array>([[A9_COMPANION_SOURCES[business][kind], rendered.companionPdf]]);
+  return {
+    business,
+    kind,
+    invoiceNumber,
+    file,
+    files,
+    companions,
+    confirmation: {
+      business,
+      invoiceNumber,
+      amountExGstCents: 1045000,
+      amountIncGstCents: 1149500,
+      liveRevisionId: file.revisionId,
+      pdfSha256: sha256PdfBytes(pdf),
+      companionSha256: sha256PdfBytes(rendered.companionPdf),
+    },
+  };
+}
+
+test("Stage 1 and Stage 2 revision-bound export validates pre and post Docs separately", async () => {
+  for (const kind of ["stage1", "stage2"] as const) {
+    const fixture = await stageExportFixture(kind);
+    const { adapter } = adapterFor(fixture.files, fixture.companions);
+    const bound = await exportA9RevisionBoundPdf({
+      adapter,
+      business: fixture.business,
+      kind,
+      confirmation: fixture.confirmation,
+    });
+    assert.equal(bound.invoiceNumber, fixture.invoiceNumber);
+    assert.equal(bound.kind, kind);
+    assert.equal(bound.pdfSha256, fixture.confirmation.pdfSha256);
+    assert.equal(bound.artifactProvenance, "live_export");
+  }
+});
+
+test("revision-bound export fails closed on a duplicated Stage header or pre/post text drift", async () => {
+  const duplicated = await stageExportFixture("stage1");
+  const duplicatedText = duplicated.file.documentText.replace(
+    "STATUS\nDeposit - On acceptance, before commencement",
+    "STATUS\nSTAGE / MILESTONE\n%\nEXCL. GST\nGST (10%)\nINCL. GST\nSTATUS\nDeposit - On acceptance, before commencement",
+  );
+  duplicated.file.documentText = duplicatedText;
+  duplicated.file.pdf = await renderTextPdf(duplicatedText);
+  duplicated.confirmation.pdfSha256 = sha256PdfBytes(duplicated.file.pdf);
+  await assert.rejects(() => exportA9RevisionBoundPdf({
+    adapter: adapterFor(duplicated.files, duplicated.companions).adapter,
+    business: duplicated.business,
+    kind: duplicated.kind,
+    confirmation: duplicated.confirmation,
+  }), /table header is duplicated/);
+
+  const drifted = await stageExportFixture("stage2");
+  await assert.rejects(() => exportA9RevisionBoundPdf({
+    adapter: adapterFor(drifted.files, drifted.companions, {
+      onExport: (file) => {
+        file.documentText = `${file.documentText}\nPost-export drift`;
+      },
+    }).adapter,
+    business: drifted.business,
+    kind: drifted.kind,
+    confirmation: drifted.confirmation,
+  }), /document text changed between pre-export and post-export/);
 });
 
 test("synthetic companion IDs are never sent to Drive files.get", async () => {

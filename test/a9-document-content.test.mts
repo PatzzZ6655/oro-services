@@ -745,6 +745,20 @@ test("Design A wrong amount on Doc or PDF still fails closed", () => {
   }), /Doc deposit amount due now|Doc labeled/);
 });
 
+test("extractA9DocsText collects each Google Docs text run once", () => {
+  const extracted = extractA9DocsText({
+    body: {
+      content: [{
+        paragraph: {
+          elements: [{ textRun: { content: "STAGE / MILESTONE\nSTATUS\nDeposit" } }],
+        },
+      }],
+    },
+  });
+  assert.equal(extracted, "STAGE / MILESTONE\nSTATUS\nDeposit");
+  assert.equal(extracted.split("STAGE / MILESTONE").length - 1, 1);
+});
+
 test("Google Docs Shift+Enter vertical tabs split Payment details identity lines", () => {
   const softBreakDoc = [
     "SYNTH-EMB-GEN-001",

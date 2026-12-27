@@ -28,10 +28,14 @@ type StageScheduleRow = {
 function collectDocsText(node: unknown, out: string[]): void {
   if (!node || typeof node !== "object") return;
   const row = node as Record<string, unknown>;
-  if (typeof row.content === "string") out.push(row.content);
   const textRun = row.textRun as { content?: unknown } | undefined;
-  if (textRun && typeof textRun.content === "string") out.push(textRun.content);
-  for (const value of Object.values(row)) {
+  if (textRun && typeof textRun.content === "string") {
+    out.push(textRun.content);
+  } else if (typeof row.content === "string") {
+    out.push(row.content);
+  }
+  for (const [key, value] of Object.entries(row)) {
+    if (key === "textRun") continue;
     if (Array.isArray(value)) {
       for (const item of value) collectDocsText(item, out);
     } else if (value && typeof value === "object") {
@@ -42,6 +46,10 @@ function collectDocsText(node: unknown, out: string[]): void {
 
 function normalizeExtractedText(text: string): string {
   return text.replace(/\u200b/g, "").replace(/[\r\n\u000b\u000c\u2028\u2029]+/g, "\n");
+}
+
+export function normalizeA9ExtractedText(text: string): string {
+  return normalizeExtractedText(text);
 }
 
 export function extractA9DocsText(document: unknown): string {

@@ -10,6 +10,7 @@ import {
 import {
   assertA9ContentMatchesConfirmation,
   extractA9PdfText,
+  normalizeA9ExtractedText,
 } from "@/lib/platform/invoices/a9-document-content";
 import {
   rejectA9CallerRegistryOverride,
@@ -155,16 +156,21 @@ export async function exportA9RevisionBoundPdf(input: {
     throw new Error("Companion PDF content cannot equal Tax Invoice content.");
   }
 
+  if (normalizeA9ExtractedText(pre.documentText) !== normalizeA9ExtractedText(post.documentText)) {
+    throw new Error("Live document text changed between pre-export and post-export reads.");
+  }
   const pdfText = await extractA9PdfText(taxInvoicePdf);
-  assertA9ContentMatchesConfirmation({
-    documentText: `${pre.documentText}\n${post.documentText}`,
-    pdfText,
-    business: trusted.business,
-    kind: trusted.kind,
-    invoiceNumber,
-    amountExGstCents: amounts.ex,
-    amountIncGstCents: amounts.inc,
-  });
+  for (const documentText of [pre.documentText, post.documentText]) {
+    assertA9ContentMatchesConfirmation({
+      documentText,
+      pdfText,
+      business: trusted.business,
+      kind: trusted.kind,
+      invoiceNumber,
+      amountExGstCents: amounts.ex,
+      amountIncGstCents: amounts.inc,
+    });
+  }
 
   const snapshot = snapshotFromA9Metadata(post);
   readTrustedLiveRevision(createA9CachedLiveRevisionReader([snapshot]), {
