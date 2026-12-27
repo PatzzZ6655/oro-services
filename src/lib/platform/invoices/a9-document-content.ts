@@ -37,7 +37,9 @@ export function extractA9DocsText(document: unknown): string {
 
 export async function extractA9PdfText(bytes: Uint8Array): Promise<string> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true });
+  // pdfjs transfers/detaches the ArrayBuffer it is given. Always pass a copy.
+  const copy = Uint8Array.from(bytes);
+  const task = pdfjs.getDocument({ data: copy, isEvalSupported: false, useSystemFonts: true });
   const pdf = await task.promise;
   const pages: string[] = [];
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
@@ -49,8 +51,12 @@ export async function extractA9PdfText(bytes: Uint8Array): Promise<string> {
   return pages.join("\n");
 }
 
+function normalizeExtractedText(text: string): string {
+  return text.replace(/\u200b/g, "");
+}
+
 function linesOf(text: string): string[] {
-  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return normalizeExtractedText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
 function parseDollarToCents(raw: string): number | null {
@@ -63,14 +69,33 @@ function parseDollarToCents(raw: string): number | null {
   }
 }
 
+function escapeLabel(label: string): string {
+  return label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function amountOnLine(line: string): number | null {
+  const match = /^\$?\s*([0-9,]+(?:\.\d{1,2})?)$/.exec(line);
+  if (!match) return null;
+  return parseDollarToCents(match[1] ?? "");
+}
+
 function labeledCents(text: string, labels: readonly string[]): number | null {
   const lines = linesOf(text);
-  for (const line of lines) {
-    for (const label of labels) {
-      const pattern = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:\\s*\\$?([0-9,]+(?:\\.\\d{1,2})?)$`, "i");
-      const match = pattern.exec(line);
-      if (!match) continue;
-      const cents = parseDollarToCents(match[1] ?? "");
+  for (const label of labels) {
+    const escaped = escapeLabel(label);
+    const sameLine = new RegExp(`^${escaped}(?:\\s*:\\s*|\\s+|\\$)\\$?\\s*([0-9,]+(?:\\.\\d{1,2})?)$`, "i");
+    const labelOnly = new RegExp(`^${escaped}\\s*:?$`, "i");
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]!;
+      const sameMatch = sameLine.exec(line);
+      if (sameMatch) {
+        const cents = parseDollarToCents(sameMatch[1] ?? "");
+        if (cents !== null) return cents;
+      }
+      if (!labelOnly.test(line)) continue;
+      const next = lines[index + 1];
+      if (!next) continue;
+      const cents = amountOnLine(next);
       if (cents !== null) return cents;
     }
   }
@@ -90,8 +115,23 @@ function businessFromText(text: string): InvoiceBusiness | null {
   const emoro = invoiceEditorEntity("emoro");
   const emporo = invoiceEditorEntity("emporo");
   const lines = linesOf(text);
-  const hasEmoro = lines.some((line) => line === emoro.legalName || line === emoro.tradingName);
-  const hasEmporo = lines.some((line) => line === emporo.legalName || line === emporo.tradingName);
+  const namesFor = (entity: { legalName: string; tradingName: string }) =>
+    new Set([entity.legalName, entity.tradingName]);
+  const emoroNames = namesFor(emoro);
+  const emporoNames = namesFor(emporo);
+  const identityValues: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const account = /^Account Name:\s*(.*)$/i.exec(line);
+    if (account) {
+      const sameLine = (account[1] ?? "").trim();
+      identityValues.push(sameLine || (lines[index + 1] ?? ""));
+      continue;
+    }
+    identityValues.push(line);
+  }
+  const hasEmoro = identityValues.some((value) => emoroNames.has(value));
+  const hasEmporo = identityValues.some((value) => emporoNames.has(value));
   if (hasEmoro && !hasEmporo) return "emoro";
   if (hasEmporo && !hasEmoro) return "emporo";
   return null;
@@ -104,9 +144,9 @@ export function parseA9StructuredInvoiceContent(text: string, kind: InvoiceKind)
   if (!business) throw new Error("Structured business identity was not found.");
 
   if (kind === "general") {
-    const ex = labeledCents(text, ["Subtotal (excl. GST)", "Subtotal (Excl. GST)"]);
+    const ex = labeledCents(text, ["Subtotal (excl. GST)", "Subtotal (Excl. GST)", "Subtotal"]);
     const gst = labeledCents(text, ["GST (10%)"]);
-    const inc = labeledCents(text, ["Total (incl. GST)", "Total (Incl. GST)", "Amount due"]);
+    const inc = labeledCents(text, ["AMOUNT DUE", "Total (incl. GST)", "Total (Incl. GST)", "Amount due"]);
     if (ex === null || gst === null || inc === null) {
       throw new Error("General invoice labeled payable fields are missing.");
     }
@@ -114,10 +154,10 @@ export function parseA9StructuredInvoiceContent(text: string, kind: InvoiceKind)
   }
 
   if (kind === "deposit") {
-    const projectEx = labeledCents(text, ["Project Total (Excl. GST)"]);
-    const depositEx = labeledCents(text, ["Deposit (Excl. GST)"]);
-    const gst = labeledCents(text, ["GST (10%)"]);
-    const depositInc = labeledCents(text, ["Deposit (Incl. GST)"]);
+    const projectEx = labeledCents(text, ["Project total (excl. GST)", "Project Total (Excl. GST)"]);
+    const depositEx = labeledCents(text, ["Deposit subtotal (excl. GST)", "Deposit (Excl. GST)"]);
+    const gst = labeledCents(text, ["GST on deposit (10%)", "GST (10%)"]);
+    const depositInc = labeledCents(text, ["AMOUNT DUE NOW", "Deposit (Incl. GST)"]);
     if (projectEx === null || depositEx === null || gst === null || depositInc === null) {
       throw new Error("Deposit invoice labeled payable fields are missing.");
     }
@@ -133,10 +173,10 @@ export function parseA9StructuredInvoiceContent(text: string, kind: InvoiceKind)
   }
 
   if (kind === "stage1" || kind === "stage2") {
-    const projectEx = labeledCents(text, ["Project Total (Excl. GST)"]);
+    const projectEx = labeledCents(text, ["Project total (excl. GST)", "Project Total (Excl. GST)"]);
     const gst = labeledCents(text, ["GST (10%)"]);
-    const projectInc = labeledCents(text, ["Total (Incl. GST)"]);
-    const dueNow = labeledCents(text, ["Amount due now"]);
+    const projectInc = labeledCents(text, ["Project total (incl. GST)", "Total (Incl. GST)"]);
+    const dueNow = labeledCents(text, ["AMOUNT DUE NOW", "AMOUNT DUE", "Amount due now"]);
     if (projectEx === null || gst === null || projectInc === null || dueNow === null) {
       throw new Error("Stage invoice labeled payable fields are missing.");
     }
@@ -151,10 +191,10 @@ export function parseA9StructuredInvoiceContent(text: string, kind: InvoiceKind)
     };
   }
 
-  const ex = labeledCents(text, ["Subtotal (excl. GST)"]);
+  const ex = labeledCents(text, ["Subtotal (excl. GST)", "Project total (excl. GST)", "Subtotal", "Balance subtotal (excl. GST)", "Final balance"]);
   const gst = labeledCents(text, ["GST (10%)"]);
-  const inc = labeledCents(text, ["Total (incl. GST)"]);
-  const balance = labeledCents(text, ["Balance due"]);
+  const inc = labeledCents(text, ["Total (incl. GST)", "Project total (incl. GST)"]);
+  const balance = labeledCents(text, ["AMOUNT DUE NOW", "AMOUNT DUE", "Final balance due", "Balance due"]);
   if (ex === null || gst === null || inc === null || balance === null) {
     throw new Error("Final invoice labeled payable fields are missing.");
   }

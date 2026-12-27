@@ -248,6 +248,8 @@ test("pre/post export binding uses native Docs revisionId and verifies document 
   const drive = createMockGoogle(files, companions);
   const adapter = createA9ReadOnlyDocsAdapter({ accessToken: TOKEN, fetchImpl: drive.fetchImpl });
   const confirmation = await confirmationFor(file, companions, "emoro", "general");
+  const originalLength = file.pdf.byteLength;
+  const originalSha256 = sha256PdfBytes(file.pdf);
   const bound = await exportA9RevisionBoundPdf({
     adapter,
     business: "emoro",
@@ -262,6 +264,12 @@ test("pre/post export binding uses native Docs revisionId and verifies document 
   assert.equal(bound.invoiceNumber, INVOICE);
   assert.equal(bound.amountExGstCents, 12345);
   assert.equal(bound.amountIncGstCents, 13580);
+  assert.equal(file.pdf.byteLength, originalLength);
+  assert.equal(sha256PdfBytes(file.pdf), originalSha256);
+  assert.equal(bound.taxInvoicePdf.byteLength, originalLength);
+  assert.equal(sha256PdfBytes(bound.taxInvoicePdf), originalSha256);
+  assert.equal(bound.pdfBytes.byteLength, originalLength);
+  assert.equal(sha256PdfBytes(bound.pdfBytes), originalSha256);
 });
 
 test("revision drift, missing pins, wrong amount, wrong invoice number, and forged SHA fail closed", async () => {
