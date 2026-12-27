@@ -3,11 +3,13 @@ import test from "node:test";
 import type { Query } from "@/lib/jobs/queries";
 import { runInvoiceReminders } from "@/lib/platform/billing/invoice-reminder-run";
 
+function isSchemaCatalogSql(sql: string): boolean {
+  return sql.includes("information_schema") || sql.includes("pg_catalog") || sql.includes("pg_proc");
+}
+
 function cleanLegacyProbe(sql: string): void {
-  if (
-    sql.includes("WHERE false")
-    || sql.includes("pg_proc")
-  ) {
+  if (isSchemaCatalogSql(sql)) return;
+  if (sql.includes("WHERE false")) {
     throw Object.assign(new Error("column document_status does not exist"), { code: "42703" });
   }
 }
@@ -335,4 +337,35 @@ test("a stage invoice already 14 days overdue before the cutoff is skipped, and 
   assert.equal(sent[0]?.cc, "");
   assert.equal(sent[0]?.text.includes("This reminder is for the Stage 1 payment."), true);
   assert.equal(summary.invoices.find((item) => item.number === "EMB_INV_0401")?.result, "sent");
+});
+
+test("a matched invoice whose number or link changes after listing is rejected with zero sends", async () => {
+  const sent: string[] = [];
+  const query = (async (sql: string) => {
+    cleanLegacyProbe(sql);
+    if (isSchemaCatalogSql(sql)) return [];
+    if (sql.includes("FROM platform.billing_docs d")) {
+      return [{
+        ...row({ id: "11111111-1111-1111-1111-111111111111", number: "TEST_INV_S001", business: "emoro", test: true, due: "2026-11-01" }),
+        invoice_notion_id: "matched-invoice",
+        notion_status: "Sent (Final Tax Invoice)",
+      }];
+    }
+    if (sql.includes("FROM platform.invoices")) return [];
+    if (sql.includes("UPDATE") && sql.includes("reminderSentAt")) return [{ id: "11111111-1111-1111-1111-111111111111" }];
+    return [];
+  }) as Query;
+  const summary = await runInvoiceReminders({
+    query,
+    env: {},
+    today: "2026-12-20",
+    dryRun: false,
+    loadPm: async () => "",
+    send: async (message) => {
+      sent.push(message.to);
+      return true;
+    },
+  });
+  assert.equal(sent.length, 0);
+  assert.equal(summary.sent, 0);
 });

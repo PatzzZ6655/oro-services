@@ -85,14 +85,14 @@ export async function writeOwnedInvoiceStatus(input: {
     paidDate: input.paidDate,
     source: input.paidDate ? "manual_paid" : "manual_status",
     mode: "status_only",
-    legacyWrite: async () => {
-      const updated = await input.query<{ notion_id: string }>(
+    legacyWrite: async (resolvedNotionId) => {
+      const updated = await input.query<{ notion_id: string; business: string | null }>(
         `UPDATE platform.invoices
          SET status = $3, paid_date = $4
          WHERE business = $2
            AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
-         RETURNING notion_id`,
-        [input.notionId, input.business, input.status, input.paidDate],
+         RETURNING notion_id, business`,
+        [resolvedNotionId, input.business, input.status, input.paidDate],
       );
       if (updated.length === 0) throw new Error("missing invoice");
     },

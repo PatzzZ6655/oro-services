@@ -172,7 +172,10 @@ async function writeDocuments(query: Query, business: Business, parentKind: "quo
     await query(
       `INSERT INTO platform.documents (id, business, parent_kind, parent_id, label, external_id, url)
        VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''))
-       ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()`,
+       ON CONFLICT (id) DO UPDATE SET external_id = EXCLUDED.external_id, url = EXCLUDED.url, copied_at = now()
+       WHERE platform.documents.business = EXCLUDED.business
+         AND platform.documents.parent_kind = EXCLUDED.parent_kind
+         AND platform.documents.parent_id = EXCLUDED.parent_id`,
       [document.id, business, parentKind, parentId, document.label, document.externalId, document.url],
     );
   }
@@ -193,7 +196,7 @@ export async function writeSyncedInvoice(query: Query, business: Business, page:
     jobId: mapped.jobId,
     invoiceType: mapped.invoiceType,
     issueDate: mapped.issueDate,
-    legacyWrite: async () => {
+    legacyWrite: async (resolvedNotionId) => {
       await query(
         `INSERT INTO platform.invoices (
            notion_id, business, invoice_number, job_id, status, invoice_type, issue_date, paid_date, amount_ex_gst, inactive
@@ -222,8 +225,10 @@ export async function writeSyncedInvoice(query: Query, business: Business, page:
              WHEN lower(coalesce(platform.invoices.status, '')) LIKE 'paid%' AND lower(coalesce(EXCLUDED.status, '')) NOT LIKE 'paid%' THEN platform.invoices.status
              ELSE EXCLUDED.status
            END,
-           copied_at = now()`,
-        [mapped.notionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, amount, pageIsInactive(page)],
+           copied_at = now()
+         WHERE coalesce(platform.invoices.business, '') = '' OR platform.invoices.business = EXCLUDED.business
+         RETURNING notion_id, business`,
+        [resolvedNotionId, business, mapped.invoiceNumber, mapped.jobId, mapped.status, mapped.invoiceType, mapped.issueDate, mapped.paidDate, amount, pageIsInactive(page)],
       );
     },
   });
@@ -232,12 +237,12 @@ export async function writeSyncedInvoice(query: Query, business: Business, page:
     `UPDATE platform.invoices SET inactive = $3
      WHERE business = $2
        AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
-    [mapped.notionId, business, pageIsInactive(page)],
+    [written.notionId, business, pageIsInactive(page)],
   ).catch((error: unknown) => {
     const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
     if (code !== "42703") throw error;
   });
-  await writeDocuments(query, business, "invoice", mapped.notionId, mapped.documents);
+  await writeDocuments(query, business, "invoice", written.notionId, mapped.documents);
 }
 
 async function writeQuote(query: Query, business: Business, page: NotionPage): Promise<void> {

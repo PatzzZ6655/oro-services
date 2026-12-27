@@ -147,7 +147,7 @@ export async function writeNotionInvoiceSent(input: {
         invoiceType: input.type,
         issueDate: input.issueDate,
         mode: "upsert",
-        legacyWrite: async () => {
+        legacyWrite: async (resolvedNotionId) => {
           await opened.query(
             `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, issue_date)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -165,8 +165,10 @@ export async function writeNotionInvoiceSent(input: {
                invoice_type = CASE
                  WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.invoice_type
                  ELSE EXCLUDED.invoice_type
-               END`,
-            [pageId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
+               END
+             WHERE coalesce(platform.invoices.business, '') = '' OR platform.invoices.business = EXCLUDED.business
+             RETURNING notion_id, business`,
+            [resolvedNotionId, input.business, input.number, input.jobId, status, input.type, input.issueDate],
           );
         },
       });

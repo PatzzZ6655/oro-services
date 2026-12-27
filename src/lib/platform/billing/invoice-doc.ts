@@ -336,7 +336,7 @@ export async function loadInvoicePayment(input: { query: Query; jobId: string; n
   };
 }
 
-export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null }[]> {
+export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null; invoice_notion_id?: string | null }[]> {
   const sql = `SELECT d.id::text AS id, d.number, d.business, d.job_id, d.is_test, d.property_address, d.sections, d.issue_date::text AS issue_date,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent,
       (SELECT max(e.at) FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent_at,

@@ -2,6 +2,7 @@ import { notionPaidStatus } from "@/lib/platform/billing/invoice-paid";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { notionSentInvoiceStatus } from "@/lib/platform/invoices/sent-status";
+import type { Query } from "@/lib/jobs/queries";
 import { invoiceReminderMarkAllowed, writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
 const notionVersion = "2025-09-03";
@@ -56,6 +57,42 @@ export function notionReminderSentProperties(overdue: boolean): Record<string, u
   return properties;
 }
 
+/** Marks reminder_send for an owned invoice. A failed re-check only undoes a mark this run created. */
+export async function markOwnedInvoiceReminder(query: Query, notionId: string, business: string): Promise<boolean> {
+  if (!(await invoiceReminderMarkAllowed(query, notionId, business))) return false;
+  if (!(await invoiceReminderMarkAllowed(query, notionId, business))) return false;
+  const before = await query<{ reminder_send: boolean | null }>(
+    `SELECT reminder_send FROM platform.invoices
+     WHERE business = $2
+       AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
+    [notionId, business],
+  );
+  const alreadyMarked = before[0]?.reminder_send === true;
+  const marked = await query<{ notion_id: string }>(
+    `UPDATE platform.invoices SET reminder_send = true
+     WHERE business = $2
+       AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+       AND lower(coalesce(status, '')) NOT LIKE 'paid%'
+       AND coalesce(paid_date, '') = ''
+     RETURNING notion_id`,
+    [notionId, business],
+  );
+  if (marked.length !== 1) return false;
+  if (!(await invoiceReminderMarkAllowed(query, notionId, business))) {
+    if (!alreadyMarked) {
+      await query(
+        `UPDATE platform.invoices SET reminder_send = false
+         WHERE business = $2
+           AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
+           AND reminder_send IS TRUE`,
+        [notionId, business],
+      );
+    }
+    return false;
+  }
+  return true;
+}
+
 /** Ticks reminder send, and sets Overdue for a final payment reminder. A missing page is left alone. */
 export async function tickNotionReminder(input: {
   business: InvoiceBusiness;
@@ -83,26 +120,7 @@ export async function tickNotionReminder(input: {
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return false;
-    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) return false;
-    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) return false;
-    const marked = await opened.query<{ notion_id: string }>(
-      `UPDATE platform.invoices SET reminder_send = true
-       WHERE business = $2
-         AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
-         AND lower(coalesce(status, '')) NOT LIKE 'paid%'
-         AND coalesce(paid_date, '') = ''
-       RETURNING notion_id`,
-      [page.pageId, input.business],
-    );
-    if (marked.length !== 1) return false;
-    if (!(await invoiceReminderMarkAllowed(opened.query, page.pageId, input.business))) {
-      await opened.query(
-        `UPDATE platform.invoices SET reminder_send = false
-         WHERE business = $2 AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))`,
-        [page.pageId, input.business],
-      );
-      return false;
-    }
+    if (!(await markOwnedInvoiceReminder(opened.query, page.pageId, input.business))) return false;
     await enqueueNotionBackup({
       kind: "invoice",
       business: input.business,
@@ -177,14 +195,16 @@ async function patchInvoicePage(input: {
         source: /^paid\b/i.test(status) ? "manual_paid" : "manual_status",
         reminderSend: "Reminder Send" in input.properties || "reminder send" in input.properties,
         mode: "status_only",
-        legacyWrite: async () => {
+        legacyWrite: async (resolvedNotionId) => {
           await opened.query(
             `UPDATE platform.invoices SET
                status = CASE WHEN $3 <> '' THEN $3 ELSE status END,
                paid_date = CASE WHEN $4::text IS NULL THEN paid_date ELSE NULLIF($4, '') END,
                reminder_send = CASE WHEN $5 THEN true ELSE reminder_send END
-             WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', '')`,
-            [page.pageId, page.pageId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties],
+             WHERE business = $6
+               AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($2, '-', ''))
+             RETURNING notion_id, business`,
+            [resolvedNotionId, resolvedNotionId, status, paidDate, "Reminder Send" in input.properties || "reminder send" in input.properties, input.business],
           );
         },
       });

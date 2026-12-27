@@ -75,7 +75,7 @@ export type InvoiceLifecycleWriteInput = IncomingInvoiceWrite & {
   pmEmail?: string | null;
   createdAt?: string | null;
   mode?: "upsert" | "status_only";
-  legacyWrite?: () => Promise<void>;
+  legacyWrite?: (resolvedNotionId: string) => Promise<void>;
 };
 
 function sourcePriority(source: string | null | undefined): number {
@@ -87,6 +87,45 @@ function paidLike(status: string | null | undefined, paymentStatus: string | nul
   if (paymentStatus === "paid" || paymentStatus === "part_paid") return true;
   if ((paidDate ?? "").trim()) return true;
   return /^paid\b/i.test((status ?? "").trim());
+}
+
+function incomingPaidEvidence(status: string | null | undefined, paymentStatus: string | null | undefined, paidDate?: string | null): boolean {
+  if (paymentStatus === "paid" || paymentStatus === "part_paid") return true;
+  const trimmed = (status ?? "").trim();
+  if (/^paid\b/i.test(trimmed)) return true;
+  return Boolean((paidDate ?? "").trim()) && (trimmed === "" || /^paid\b/i.test(trimmed));
+}
+
+function normalizeInvoiceId(value: string): string {
+  return value.replace(/-/g, "").toLowerCase();
+}
+
+async function loadInvoiceIdentityRows(query: Query, notionId: string, resolvedNotionId = notionId): Promise<{ notion_id: string; business: string | null }[]> {
+  try {
+    return await query<{ notion_id: string; business: string | null }>(
+      `SELECT notion_id, business FROM platform.invoices
+       WHERE notion_id = $1
+          OR notion_id = $2
+          OR replace(notion_id, '-', '') = replace($1, '-', '')
+          OR replace(notion_id, '-', '') = replace($2, '-', '')`,
+      [notionId, resolvedNotionId],
+    );
+  } catch {
+    const rows = await query<{ notion_id: string; business: string | null }>(
+      `SELECT notion_id, business FROM platform.invoices`,
+    );
+    const wanted = new Set([normalizeInvoiceId(notionId), normalizeInvoiceId(resolvedNotionId)]);
+    return rows.filter((row) => wanted.has(normalizeInvoiceId(row.notion_id)));
+  }
+}
+
+function invoiceLockKey(notionId: string): number {
+  const normalized = normalizeInvoiceId(notionId);
+  let hash = 0;
+  for (let index = 0; index < normalized.length; index += 1) {
+    hash = Math.imul(hash, 31) + normalized.charCodeAt(index) | 0;
+  }
+  return hash;
 }
 
 function eventTime(value: string | null | undefined): number | null {
@@ -173,9 +212,19 @@ export function decideInvoiceLifecycleWrite(
   if (
     sendLike(incoming.source)
     && paidLike(current.status, current.paymentStatus, current.paidDate)
-    && !paidLike(incoming.status, mapping.paymentStatus, incoming.paidDate)
+    && !incomingPaidEvidence(incoming.status, mapping.paymentStatus, incoming.paidDate)
   ) {
     return { action: "keep", reason: "stale_sync_cannot_unpay" };
+  }
+
+  if (
+    sendLike(incoming.source)
+    && paidLike(current.status, current.paymentStatus, current.paidDate)
+    && (incoming.status ?? "").trim() !== ""
+    && !/^paid\b/i.test((incoming.status ?? "").trim())
+    && (incoming.paidDate ?? "").trim() !== ""
+  ) {
+    return { action: "keep", reason: "contradictory_paid_date" };
   }
 
   if (
@@ -194,7 +243,7 @@ export function decideInvoiceLifecycleWrite(
     return { action: "keep", reason: "lower_priority_sync" };
   }
 
-  if (current.reviewState === "pending_manual_review" && lowTrust(incoming.source)) {
+  if (current.reviewState === "pending_manual_review" && sendLike(incoming.source)) {
     return { action: "keep", reason: "pending_protected" };
   }
 
@@ -214,35 +263,124 @@ export function decideInvoiceLifecycleWrite(
 
 export type InvoiceSchemaCapability = "full_lifecycle" | "clean_legacy" | "partial_or_invalid";
 
-async function probeSchemaObject(query: Query, sql: string, emptyRequired = false): Promise<"present" | "absent" | "invalid"> {
+const LIFECYCLE_TABLES = [
+  "email_outbox",
+  "invoice_lifecycle_backfill_audit",
+  "invoice_lifecycle_review",
+] as const;
+
+const LIFECYCLE_COLUMNS: { table: string; column: string }[] = [
+  { table: "invoices", column: "document_status" },
+  { table: "invoices", column: "delivery_status" },
+  { table: "invoices", column: "payment_status" },
+  { table: "invoices", column: "voided_at" },
+  { table: "invoices", column: "void_reason" },
+  { table: "invoices", column: "superseded_by_invoice_id" },
+  { table: "invoices", column: "credit_note_ref" },
+  { table: "invoices", column: "paid_at" },
+  { table: "invoices", column: "paid_amount_cents" },
+  { table: "invoices", column: "paid_source" },
+  { table: "email_outbox", column: "id" },
+  { table: "email_outbox", column: "org_id" },
+  { table: "email_outbox", column: "business" },
+  { table: "email_outbox", column: "job_id" },
+  { table: "email_outbox", column: "invoice_id" },
+  { table: "email_outbox", column: "channel" },
+  { table: "email_outbox", column: "idempotency_key" },
+  { table: "email_outbox", column: "status" },
+  { table: "email_outbox", column: "scheduled_send_at" },
+  { table: "email_outbox", column: "canceled_at" },
+  { table: "email_outbox", column: "claimed_at" },
+  { table: "email_outbox", column: "claim_token" },
+  { table: "email_outbox", column: "sent_at" },
+  { table: "email_outbox", column: "smtp_message_id" },
+  { table: "email_outbox", column: "reconciliation_ref" },
+  { table: "email_outbox", column: "attempt_count" },
+  { table: "email_outbox", column: "last_error" },
+  { table: "email_outbox", column: "payload" },
+  { table: "email_outbox", column: "created_at" },
+  { table: "email_outbox", column: "updated_at" },
+  { table: "invoice_lifecycle_backfill_audit", column: "id" },
+  { table: "invoice_lifecycle_backfill_audit", column: "notion_id" },
+  { table: "invoice_lifecycle_backfill_audit", column: "business" },
+  { table: "invoice_lifecycle_backfill_audit", column: "legacy_status" },
+  { table: "invoice_lifecycle_backfill_audit", column: "legacy_paid_date" },
+  { table: "invoice_lifecycle_backfill_audit", column: "legacy_amount_ex_gst" },
+  { table: "invoice_lifecycle_backfill_audit", column: "document_status" },
+  { table: "invoice_lifecycle_backfill_audit", column: "delivery_status" },
+  { table: "invoice_lifecycle_backfill_audit", column: "payment_status" },
+  { table: "invoice_lifecycle_backfill_audit", column: "review_state" },
+  { table: "invoice_lifecycle_backfill_audit", column: "mapping_rule" },
+  { table: "invoice_lifecycle_backfill_audit", column: "paid_date_precision" },
+  { table: "invoice_lifecycle_backfill_audit", column: "adjudicated_by" },
+  { table: "invoice_lifecycle_backfill_audit", column: "adjudicated_at" },
+  { table: "invoice_lifecycle_backfill_audit", column: "batch_id" },
+  { table: "invoice_lifecycle_backfill_audit", column: "write_source" },
+  { table: "invoice_lifecycle_backfill_audit", column: "lifecycle_version" },
+  { table: "invoice_lifecycle_backfill_audit", column: "created_at" },
+  { table: "invoice_lifecycle_review", column: "notion_id" },
+  { table: "invoice_lifecycle_review", column: "review_state" },
+  { table: "invoice_lifecycle_review", column: "lifecycle_version" },
+  { table: "invoice_lifecycle_review", column: "legacy_status_seen" },
+  { table: "invoice_lifecycle_review", column: "legacy_paid_date_seen" },
+  { table: "invoice_lifecycle_review", column: "last_write_source" },
+  { table: "invoice_lifecycle_review", column: "last_event_at" },
+  { table: "invoice_lifecycle_review", column: "updated_at" },
+];
+
+const LIFECYCLE_FUNCTIONS = [
+  "invoice_lifecycle_audit_reject_mutation",
+  "invoice_valid_calendar_date",
+  "write_invoice_lifecycle",
+] as const;
+
+async function catalogRows<T extends Record<string, unknown>>(query: Query, sql: string): Promise<T[] | null> {
   try {
-    const rows = await query(sql);
-    if (emptyRequired && rows.length !== 0) return "invalid";
-    if (!emptyRequired && rows.length === 0) return "absent";
-    return "present";
-  } catch (error) {
-    if (isMissingLifecycleSchemaError(error)) return "absent";
-    const message = error instanceof Error ? error.message : String(error ?? "");
-    if (/pg_proc|does not exist|pg-mem/i.test(message)) return "absent";
-    return "invalid";
+    const rows = await query<T>(sql);
+    if (!Array.isArray(rows)) return null;
+    return rows;
+  } catch {
+    return null;
   }
 }
 
 export async function detectInvoiceSchemaCapability(query: Query): Promise<InvoiceSchemaCapability> {
-  const columns = await probeSchemaObject(
+  const tables = await catalogRows<{ table_name?: unknown }>(
     query,
-    `SELECT document_status, delivery_status, payment_status, paid_at FROM platform.invoices WHERE false`,
-    true,
+    `SELECT table_name
+     FROM information_schema.tables
+     WHERE table_schema = 'platform'
+       AND table_name IN ('email_outbox', 'invoice_lifecycle_backfill_audit', 'invoice_lifecycle_review')`,
   );
-  const review = await probeSchemaObject(query, `SELECT review_state FROM platform.invoice_lifecycle_review WHERE false`, true);
-  const audit = await probeSchemaObject(query, `SELECT notion_id FROM platform.invoice_lifecycle_backfill_audit WHERE false`, true);
-  const outbox = await probeSchemaObject(query, `SELECT id FROM platform.email_outbox WHERE false`, true);
-  const writer = await probeSchemaObject(
+  const columns = await catalogRows<{ table_name?: unknown; column_name?: unknown }>(
     query,
-    `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'platform' AND p.proname = 'write_invoice_lifecycle'`,
+    `SELECT table_name, column_name
+     FROM information_schema.columns
+     WHERE table_schema = 'platform'
+       AND table_name IN ('invoices', 'email_outbox', 'invoice_lifecycle_backfill_audit', 'invoice_lifecycle_review')`,
   );
-  const states = [columns, review, audit, outbox, writer];
-  if (states.includes("invalid")) return "partial_or_invalid";
+  const functions = await catalogRows<{ proname?: unknown }>(
+    query,
+    `SELECT p.proname
+     FROM pg_catalog.pg_proc p
+     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'platform'
+       AND p.proname IN ('invoice_lifecycle_audit_reject_mutation', 'invoice_valid_calendar_date', 'write_invoice_lifecycle')`,
+  );
+  if (!tables || !columns || !functions) return "partial_or_invalid";
+  if (tables.some((row) => typeof row.table_name !== "string")) return "partial_or_invalid";
+  if (columns.some((row) => typeof row.table_name !== "string" || typeof row.column_name !== "string")) return "partial_or_invalid";
+  if (functions.some((row) => typeof row.proname !== "string")) return "partial_or_invalid";
+
+  const tableNames = new Set(tables.map((row) => String(row.table_name)));
+  const columnNames = new Set(columns.map((row) => `${row.table_name}.${row.column_name}`));
+  const functionNames = new Set(functions.map((row) => String(row.proname)));
+
+  const states: Array<"present" | "absent"> = [];
+  for (const table of LIFECYCLE_TABLES) states.push(tableNames.has(table) ? "present" : "absent");
+  for (const column of LIFECYCLE_COLUMNS) states.push(columnNames.has(`${column.table}.${column.column}`) ? "present" : "absent");
+  for (const fn of LIFECYCLE_FUNCTIONS) states.push(functionNames.has(fn) ? "present" : "absent");
+
   if (states.every((state) => state === "present")) return "full_lifecycle";
   if (states.every((state) => state === "absent")) return "clean_legacy";
   return "partial_or_invalid";
@@ -262,56 +400,80 @@ export async function writeInvoiceWithLifecycle(input: InvoiceLifecycleWriteInpu
     if (!input.legacyWrite) {
       throw new Error("Legacy invoice write is required when lifecycle schema is absent.");
     }
-    const existing = await input.query<{ notion_id: string; business: string | null }>(
-      `SELECT notion_id, business FROM platform.invoices WHERE notion_id = $1`,
-      [input.notionId],
-    );
-    if (existing.length === 0) {
-      const normalized = await input.query<{ notion_id: string; business: string | null }>(
-        `SELECT notion_id, business FROM platform.invoices`,
-      ).catch(() => []);
-      const match = normalized.filter((row) => row.notion_id.replace(/-/g, "") === input.notionId.replace(/-/g, ""));
-      existing.push(...match);
+    const lockKey = invoiceLockKey(input.notionId);
+    let locked = false;
+    try {
+      await input.query(`SELECT pg_advisory_lock($1)`, [lockKey]);
+      locked = true;
+    } catch {
+      locked = false;
     }
-    if (existing.length > 1) {
+    try {
+      const existing = await loadInvoiceIdentityRows(input.query, input.notionId);
+      if (existing.length > 1) {
+        return {
+          ok: false,
+          action: "keep",
+          reason: "entity_conflict",
+          notionId: input.notionId,
+          lifecycleVersion: 0,
+          schema: "legacy",
+        };
+      }
+      if (existing[0] && input.business && existing[0].business && existing[0].business !== input.business) {
+        return {
+          ok: false,
+          action: "keep",
+          reason: "entity_conflict",
+          notionId: existing[0].notion_id,
+          lifecycleVersion: 0,
+          schema: "legacy",
+        };
+      }
+      if (input.mode === "status_only" && existing.length === 0) {
+        return {
+          ok: false,
+          action: "keep",
+          reason: "invoice_not_found",
+          notionId: input.notionId,
+          lifecycleVersion: 0,
+          schema: "legacy",
+        };
+      }
+      const resolvedNotionId = existing[0]?.notion_id ?? input.notionId;
+      await input.legacyWrite(resolvedNotionId);
+      const owned = await loadInvoiceIdentityRows(input.query, input.notionId, resolvedNotionId);
+      if (owned.length !== 1) {
+        return {
+          ok: false,
+          action: "keep",
+          reason: owned.length === 0 ? "invoice_not_found" : "entity_conflict",
+          notionId: input.notionId,
+          lifecycleVersion: 0,
+          schema: "legacy",
+        };
+      }
+      if (input.business && owned[0]?.business && owned[0].business !== input.business) {
+        return {
+          ok: false,
+          action: "keep",
+          reason: "entity_conflict",
+          notionId: owned[0].notion_id,
+          lifecycleVersion: 0,
+          schema: "legacy",
+        };
+      }
       return {
-        ok: false,
-        action: "keep",
-        reason: "entity_conflict",
-        notionId: input.notionId,
+        ok: true,
+        action: "apply",
+        reason: "legacy_schema",
+        notionId: owned[0]?.notion_id ?? resolvedNotionId,
         lifecycleVersion: 0,
         schema: "legacy",
       };
+    } finally {
+      if (locked) await input.query(`SELECT pg_advisory_unlock($1)`, [lockKey]).catch(() => undefined);
     }
-    if (existing[0] && input.business && existing[0].business && existing[0].business !== input.business) {
-      return {
-        ok: false,
-        action: "keep",
-        reason: "entity_conflict",
-        notionId: existing[0].notion_id,
-        lifecycleVersion: 0,
-        schema: "legacy",
-      };
-    }
-    if (input.mode === "status_only" && existing.length === 0) {
-      return {
-        ok: false,
-        action: "keep",
-        reason: "invoice_not_found",
-        notionId: input.notionId,
-        lifecycleVersion: 0,
-        schema: "legacy",
-      };
-    }
-    await input.legacyWrite();
-    return {
-      ok: true,
-      action: "apply",
-      reason: "legacy_schema",
-      notionId: input.notionId,
-      lifecycleVersion: 0,
-      schema: "legacy",
-    };
   }
 
   const payload = {

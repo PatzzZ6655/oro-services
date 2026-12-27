@@ -280,7 +280,9 @@ test("F14 schema capability distinguishes clean legacy, full lifecycle, partial,
   const anomalous = await openIsolatedPg();
   try {
     const capability = await detectInvoiceSchemaCapability((async (text, params = []) => {
-      if (text.includes("WHERE false")) return [{ document_status: "draft" }];
+      if (text.includes("information_schema") || text.includes("pg_catalog") || text.includes("pg_proc")) {
+        throw Object.assign(new Error("permission denied for catalog"), { code: "42501" });
+      }
       return anomalous.query(text, params);
     }) as typeof anomalous.query);
     assert.equal(capability, "partial_or_invalid");

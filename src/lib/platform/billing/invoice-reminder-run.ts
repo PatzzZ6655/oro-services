@@ -184,11 +184,12 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     const notion = candidate.source === "notion";
+    const matchedInvoiceId = textOf((raw as { invoice_notion_id?: unknown }).invoice_notion_id);
     const chaseInput = {
       business,
-      notionId: notion ? candidate.id : undefined,
+      notionId: notion ? candidate.id : (matchedInvoiceId || undefined),
       number,
-      unmatchedOk: !notion,
+      unmatchedOk: !notion && !matchedInvoiceId,
     };
     if (!(await invoiceChaseStillAllowed(input.query, chaseInput))) {
       summary.skipped += 1;

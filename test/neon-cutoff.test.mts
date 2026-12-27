@@ -829,7 +829,8 @@ test("Notion copy does not overwrite existing post-cutoff quotes, invoices, or v
       const olderQuery: Query = async (text) => {
         olderSql.push(text);
         if (text.includes("FROM platform.jobs") && text.includes("notion_created_at")) return [{ notion_created_at: null }] as never[];
-        if (text.includes("WHERE false") || text.includes("pg_proc")) throw Object.assign(new Error("column document_status does not exist"), { code: "42703" });
+        if (text.includes("information_schema") || text.includes("pg_catalog") || text.includes("pg_proc")) return [] as never[];
+        if (text.includes("WHERE false")) throw Object.assign(new Error("column document_status does not exist"), { code: "42703" });
         if (text.startsWith("SELECT")) return [{ notion_id: "existing" }] as never[];
         return [];
       };

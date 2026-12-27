@@ -176,7 +176,7 @@ export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<v
     reminderSend: row.reminderSend,
     pmEmail: empty(row.pmEmail),
     createdAt: empty(row.createdAt),
-    legacyWrite: async () => {
+    legacyWrite: async (resolvedNotionId) => {
       await query(
         `INSERT INTO platform.invoices (
            notion_id, business, invoice_number, job_id, property_id, customer_id, status, invoice_type,
@@ -208,9 +208,11 @@ export async function upsertInvoice(query: Query, row: MappedInvoice): Promise<v
            reminder_send = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.reminder_send ELSE EXCLUDED.reminder_send END,
            pm_email = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.pm_email ELSE EXCLUDED.pm_email END,
            notion_created_at = CASE WHEN coalesce(platform.invoices.business, '') <> coalesce(EXCLUDED.business, '') THEN platform.invoices.notion_created_at ELSE EXCLUDED.notion_created_at END,
-           copied_at = now()`,
+           copied_at = now()
+         WHERE coalesce(platform.invoices.business, '') = '' OR platform.invoices.business = EXCLUDED.business
+         RETURNING notion_id, business`,
         [
-          row.notionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
+          resolvedNotionId, row.business, row.invoiceNumber, empty(row.jobId), empty(row.propertyId), empty(row.customerId),
           empty(row.status), empty(row.invoiceType), day(row.issueDate), day(row.paidDate), amount,
           row.reminderSend, empty(row.pmEmail), empty(row.createdAt),
         ],

@@ -83,6 +83,8 @@ BEGIN
     RAISE EXCEPTION 'invoice notion_id is required';
   END IF;
 
+  PERFORM pg_advisory_xact_lock(hashtext(replace(v_id, '-', '')));
+
   SELECT * INTO current_row
   FROM platform.invoices
   WHERE platform.invoices.notion_id = v_id
@@ -170,7 +172,13 @@ BEGIN
     OR coalesce(current_row.status, '') ~* '^paid\M'
     OR coalesce(current_row.paid_date, '') <> ''
   );
-  v_paid_incoming := v_payment = 'paid' OR v_status_trim ~* '^paid\M' OR coalesce(v_paid_date, '') <> '';
+  -- paid_date alone is not payment evidence when status contradicts it (for example Sent + an old paid_date).
+  v_paid_incoming := v_payment IN ('paid', 'part_paid')
+    OR v_status_trim ~* '^paid\M'
+    OR (
+      coalesce(v_paid_date, '') <> ''
+      AND (v_status_trim = '' OR v_status_trim ~* '^paid\M')
+    );
   v_current_priority := CASE coalesce(review_row.last_write_source, '')
     WHEN 'manual_adjudication' THEN 50
     WHEN 'manual_status' THEN 40
@@ -192,11 +200,13 @@ BEGIN
       v_keep_reason := 'manual_adjudication_protected';
     ELSIF (v_low_trust OR v_source = 'native_sent') AND v_paid_now AND NOT v_paid_incoming THEN
       v_keep_reason := 'stale_sync_cannot_unpay';
+    ELSIF (v_low_trust OR v_source = 'native_sent') AND v_paid_now AND v_status_trim <> '' AND v_status_trim !~* '^paid\M' AND coalesce(v_paid_date, '') <> '' THEN
+      v_keep_reason := 'contradictory_paid_date';
     ELSIF (v_low_trust OR v_source = 'native_sent') AND v_paid_now AND coalesce(v_paid_date, '') = '' AND coalesce(current_row.paid_date, '') <> '' THEN
       v_keep_reason := 'stale_sync_cannot_clear_paid_date';
     ELSIF (v_low_trust OR v_source = 'native_sent') AND v_current_priority > v_priority THEN
       v_keep_reason := 'lower_priority_sync';
-    ELSIF review_row.review_state = 'pending_manual_review' AND v_low_trust THEN
+    ELSIF review_row.review_state = 'pending_manual_review' AND (v_low_trust OR v_source = 'native_sent') THEN
       v_keep_reason := 'pending_protected';
     END IF;
   END IF;
