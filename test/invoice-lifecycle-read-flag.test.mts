@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   invoiceLifecycleReadEnabled,
+  loadInvoiceReviewState,
   readInvoiceLifecycleView,
 } from "@/lib/platform/invoices/lifecycle-read";
+import type { Query } from "@/lib/jobs/queries";
 
 const readSource = readFileSync(new URL("../src/lib/platform/invoices/lifecycle-read.ts", import.meta.url), "utf8");
 
@@ -47,4 +49,10 @@ test("flag on still refuses to treat pending review defaults as real lifecycle s
   assert.equal(view.chaseExcluded, true);
   assert.equal(view.status, "Paid (Stage 1)");
   assert.equal(view.paymentStatus, null);
+});
+
+test("review load stays fail-closed when the 3D read flag is off", async () => {
+  const missing = (async () => []) as Query;
+  const loaded = await loadInvoiceReviewState(missing, "inv-missing");
+  assert.equal(loaded.ok, false);
 });

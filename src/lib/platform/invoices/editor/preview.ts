@@ -17,6 +17,9 @@ export function invoiceEditorQrIndicator(
 ): InvoiceEditorQrIndicator {
   const eligible = invoiceShowsPriceListQr(kind);
   const plan = taxInvoiceQrPlan(kind, env);
+  if (plan.termsUrl !== "https://www.orosvc.com/terms") {
+    throw new Error("Canonical Terms URL is required.");
+  }
   let label = "Price List QR is omitted on Deposit and Stage invoices.";
   if (eligible && plan.showPriceListQr) {
     label = "Price List QR is included on this General or Final invoice.";

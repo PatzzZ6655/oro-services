@@ -20,6 +20,8 @@ export async function deliverInvoiceEmail(input: {
   pdf?: Uint8Array;
   filename: string;
   send: (message: InvoiceDelivery) => Promise<boolean>;
+  companionPdf?: Uint8Array;
+  companionFilename?: string;
 }): Promise<{ sent: boolean; message: string; to: string }> {
   const who = invoiceSendTarget({ testJob: input.testJob, live: input.live === true, pmEmail: input.pmEmail ?? "" });
   if ("blocked" in who) return { sent: false, message: who.blocked, to: "" };
@@ -27,17 +29,31 @@ export async function deliverInvoiceEmail(input: {
   if (!input.confirm) return { sent: false, message: "Confirm the send. Nothing was sent.", to: "" };
   if (input.alreadySent) return { sent: false, message: "This invoice was already sent. Nothing was sent again.", to: "" };
   if (!input.pdf || input.pdf.byteLength < 4) return { sent: false, message: "The invoice PDF is not ready. Nothing was sent.", to: "" };
+  const attachments = [{ filename: input.filename, content: Buffer.from(input.pdf), contentType: "application/pdf" }];
+  if (input.companionPdf && input.companionFilename) {
+    attachments.push({ filename: input.companionFilename, content: Buffer.from(input.companionPdf), contentType: "application/pdf" });
+  }
   const sent = await input.send({
     to: who.to,
     cc: who.cc,
     subject: input.subject,
     text: input.text,
-    attachments: [{ filename: input.filename, content: Buffer.from(input.pdf), contentType: "application/pdf" }],
+    attachments,
   });
   const message = input.testJob
     ? "Sent to the test inbox only. The customer was not emailed."
     : `Sent to ${who.to}.`;
   return { sent, message: sent ? message : "The email was not sent.", to: who.to };
+}
+
+/** Isolated A8 send never calls a real transport. Production deliverInvoiceEmail stays unchanged. */
+export async function deliverIsolatedA8InvoiceEmail(input: {
+  enabled: boolean;
+  send: (message: InvoiceDelivery) => Promise<boolean>;
+}): Promise<{ sent: false; mocked: boolean; message: string }> {
+  if (!input.enabled) return { sent: false, mocked: false, message: "Isolated A8 send is off. Nothing was sent." };
+  void input.send;
+  return { sent: false, mocked: true, message: "Mock transport only. Nothing was emailed." };
 }
 
 export function invoicePdfFileId(url: string): string {

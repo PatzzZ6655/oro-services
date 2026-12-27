@@ -73,7 +73,15 @@ export function readInvoiceLifecycleView(
   };
 }
 
-export async function loadInvoiceReviewState(query: Query, notionId: string): Promise<string | null> {
+export type InvoiceReviewLoadResult =
+  | { ok: true; reviewState: string }
+  | { ok: false; reason: "query_error" | "missing_row" };
+
+/**
+ * Fail-closed review load for the A8 send path.
+ * Query errors and missing rows are not treated as an allow.
+ */
+export async function loadInvoiceReviewState(query: Query, notionId: string): Promise<InvoiceReviewLoadResult> {
   try {
     const rows = await query<{ review_state: string | null }>(
       `SELECT review_state FROM platform.invoice_lifecycle_review
@@ -81,9 +89,11 @@ export async function loadInvoiceReviewState(query: Query, notionId: string): Pr
        LIMIT 1`,
       [notionId],
     );
-    return rows[0]?.review_state ?? null;
+    const reviewState = rows[0]?.review_state?.trim() ?? "";
+    if (!reviewState) return { ok: false, reason: "missing_row" };
+    return { ok: true, reviewState };
   } catch {
-    return null;
+    return { ok: false, reason: "query_error" };
   }
 }
 

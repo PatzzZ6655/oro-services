@@ -6,7 +6,7 @@ export const DEFAULT_ORG_ID = "oro";
 /** Standard outbound mail waits 10 minutes so the sender can undo. Not 3 minutes. */
 export const UNDO_SEND_WINDOW_MS = 10 * 60 * 1000;
 
-export const emailOutboxStatuses = ["queued", "canceled", "sending", "sent", "unknown", "failed"] as const;
+export const emailOutboxStatuses = ["queued", "canceled", "sending", "sent", "unknown", "failed", "mock_delivered"] as const;
 export type EmailOutboxStatus = (typeof emailOutboxStatuses)[number];
 
 export const immediateEmailChannels = ["immediate", "otp", "urgent"] as const;

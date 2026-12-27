@@ -14,6 +14,16 @@ import { undoWindowOpen } from "@/lib/platform/outbox/schedule";
 import { UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
 import { buildInvoiceEditorPreview } from "@/lib/platform/invoices/editor/preview";
 import type { InvoiceEditorDraft, InvoiceEditorStagingState } from "@/lib/platform/invoices/editor/types";
+import { invoiceA8OutboxEnabled } from "@/lib/platform/billing/invoice-outbox";
+import { enqueueIsolatedA8InvoiceSend } from "@/lib/platform/invoices/a8-isolated-send";
+import type { IsolatedExportedPdfArtifact } from "@/lib/platform/invoices/native-v4-exported-pdf";
+import type { NativeV4WriteGate } from "@/lib/platform/invoices/native-v4-ids";
+import type {
+  IsolatedLiveRevisionReader,
+  TrustedIsolatedExportRegistry,
+} from "@/lib/platform/invoices/native-v4-export-registry";
+import type { Query } from "@/lib/jobs/queries";
+import { centsToDollarString } from "@/lib/platform/service-catalogue/money";
 
 export type InvoiceEditorStagingResult = {
   ok: boolean;
@@ -130,6 +140,57 @@ export function stageInvoiceEditorSend(
     "Undo-send preview queued for 10 minutes. Nothing was emailed.",
     now,
   );
+}
+
+/**
+ * Isolated A8 staging. Enqueues only. Default production behaviour stays
+ * draft-only unless INVOICE_A8_OUTBOX_ENABLED is exactly 1, preview.ok is
+ * true, and the caller supplies explicit human confirmation plus exported PDFs.
+ */
+export async function stageInvoiceEditorSendIsolated(
+  draft: InvoiceEditorDraft,
+  staging: InvoiceEditorStagingState,
+  options: {
+    query?: Query | null;
+    env?: Record<string, string | undefined>;
+    notionId: string;
+    confirmed?: boolean;
+    liveRevisionId: string;
+    artifact: IsolatedExportedPdfArtifact;
+    registry: TrustedIsolatedExportRegistry;
+    liveReader: IsolatedLiveRevisionReader;
+    gate?: NativeV4WriteGate | null;
+    now?: Date;
+  },
+): Promise<InvoiceEditorStagingResult> {
+  const preview = stageInvoiceEditorSend(draft, staging, options.now);
+  if (preview.ok !== true) return preview;
+  if (options.confirmed !== true) {
+    return { ...preview, ok: false, message: "Explicit human confirmation is required before isolated enqueue." };
+  }
+  if (!invoiceA8OutboxEnabled(options.env ?? process.env) || !options.query) return preview;
+  const priced = buildInvoiceEditorPreview(draft);
+  const amountExGst = priced.pricing ? centsToDollarString(priced.pricing.subtotalExGstCents) : "";
+  if (options.artifact.invoiceNumber !== draft.invoiceNumber || options.artifact.amountExGst !== amountExGst) {
+    return { ...preview, ok: false, message: "Exported PDF identity does not match the staged invoice." };
+  }
+  const isolated = await enqueueIsolatedA8InvoiceSend({
+    query: options.query,
+    env: options.env,
+    gate: options.gate,
+    artifact: options.artifact,
+    registry: options.registry,
+    liveReader: options.liveReader,
+    notionId: options.notionId,
+    recipient: draft.recipientEmail,
+    liveRevisionId: options.liveRevisionId,
+    now: options.now,
+  });
+  return {
+    ...preview,
+    ok: isolated.ok,
+    message: isolated.ok ? "Isolated mock outbox queued. Nothing was emailed." : isolated.reason,
+  };
 }
 
 export function undoInvoiceEditorSend(

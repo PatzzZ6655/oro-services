@@ -6,8 +6,14 @@
  * issued invoices, or a customer-facing document. The existing invoice copy,
  * fill, review and PDF export paths are intentionally unchanged.
  */
-import { invoiceTemplates } from "@/lib/platform/billing/invoice-copy";
 import { invoiceShowsPriceListQr, type TaxInvoiceQrPlan } from "./invoice-qr";
+import { assertNativeV4WriteTarget, originalInvoiceTemplateIdSet, type NativeV4WriteGate } from "./native-v4-ids";
+import {
+  NATIVE_V4_QR_LABEL_PRICE_LIST,
+  NATIVE_V4_QR_LABEL_TERMS,
+  NATIVE_V4_QR_PDF_POINTS,
+  nativeV4AccentRgb,
+} from "./native-v4-spec";
 import type { InvoiceBusiness, InvoiceKind } from "./tokens";
 
 type Request = Record<string, unknown>;
@@ -30,6 +36,9 @@ export type NativeInvoiceSnapshot = {
   revisionId: string;
   tabId: string;
   content: readonly Element[];
+  parentFolderId?: string;
+  logoBytes?: Uint8Array;
+  accentHex?: string;
 };
 type Side = "borderTop" | "borderBottom" | "borderLeft" | "borderRight";
 
@@ -37,8 +46,8 @@ const black = { red: 0, green: 0, blue: 0 };
 const white = { red: 1, green: 1, blue: 1 };
 const gray = { red: .83, green: .83, blue: .83 };
 const accent: Record<InvoiceBusiness, Color> = {
-  emoro: { red: 130 / 255, green: 98 / 255, blue: 54 / 255 },
-  emporo: { red: 69 / 255, green: 105 / 255, blue: 125 / 255 },
+  emoro: nativeV4AccentRgb("emoro"),
+  emporo: nativeV4AccentRgb("emporo"),
 };
 const sides: readonly Side[] = ["borderTop", "borderBottom", "borderLeft", "borderRight"];
 const pt = (magnitude: number) => ({ magnitude, unit: "PT" });
@@ -90,12 +99,20 @@ function cellStyle(doc: NativeInvoiceSnapshot, index: number, rowIndex: number, 
 }
 
 /** Revision-locked batch descriptor for an explicitly designated disposable copy. */
-export function nativeV4CopyBatch(sourceDocumentId: string, copy: NativeInvoiceSnapshot, requests: readonly Request[]) {
-  const activeTemplateIds = new Set<string>(Object.values(invoiceTemplates).flatMap(row => Object.values(row)));
-  if (!sourceDocumentId || !copy.documentId || sourceDocumentId === copy.documentId ||
-      activeTemplateIds.has(copy.documentId) || !copy.revisionId) {
-    throw new Error("A separate invoice test copy and fresh revision are required.");
-  }
+export function nativeV4CopyBatch(
+  sourceDocumentId: string,
+  copy: NativeInvoiceSnapshot,
+  requests: readonly Request[],
+  gate: NativeV4WriteGate,
+) {
+  if (!gate) throw new Error("V4 writes require a mandatory write gate.");
+  assertNativeV4WriteTarget({
+    sourceDocumentId,
+    copyDocumentId: copy.documentId,
+    revisionId: copy.revisionId,
+    liveParentFolderId: copy.parentFolderId ?? "",
+    gate: { ...gate, copyParentFolderId: copy.parentFolderId ?? gate.copyParentFolderId },
+  });
   return { documentId: copy.documentId, requests, writeControl: { requiredRevisionId: copy.revisionId } };
 }
 
@@ -147,7 +164,7 @@ export function planNativeV4BankColumns(doc: NativeInvoiceSnapshot, business: In
 
 function qrImage(doc: NativeInvoiceSnapshot, at: number, imageUri: string): Request {
   if (!imageUri) throw new Error("A verified QR image is required.");
-  return { insertInlineImage: { location: location(doc, at), uri: imageUri, objectSize: { width: pt(38), height: pt(38) } } };
+  return { insertInlineImage: { location: location(doc, at), uri: imageUri, objectSize: { width: pt(NATIVE_V4_QR_PDF_POINTS), height: pt(NATIVE_V4_QR_PDF_POINTS) } } };
 }
 function qrStyle(doc: NativeInvoiceSnapshot, at: number, label: string): Request[] {
   const labelAt = at + 2;
@@ -175,7 +192,7 @@ export function planNativeV4TermsQr(doc: NativeInvoiceSnapshot, business: Invoic
     return [
       { updateParagraphStyle: { range: range(doc, account.startIndex, account.endIndex - 1),
         paragraphStyle: { spaceAbove: pt(4), spaceBelow: pt(4) }, fields: "spaceAbove,spaceBelow" } },
-      ...emptyQr(doc, cells[1].content[0].startIndex, "Terms", imageUri),
+      ...emptyQr(doc, cells[1].content[0].startIndex, NATIVE_V4_QR_LABEL_TERMS, imageUri),
     ];
   }
   const candidates = nestedTables([bank]).flatMap(e => e.table.tableRows.flatMap(r => r.tableCells)).filter(c => {
@@ -188,10 +205,10 @@ export function planNativeV4TermsQr(doc: NativeInvoiceSnapshot, business: Invoic
   if (label.startIndex !== at + 2) throw new Error("Unexpected Terms QR paragraph boundaries.");
   return [
     { deleteContentRange: { range: range(doc, label.startIndex, url.endIndex - 1) } },
-    { insertText: { location: location(doc, label.startIndex), text: "Terms" } },
+    { insertText: { location: location(doc, label.startIndex), text: NATIVE_V4_QR_LABEL_TERMS } },
     { deleteContentRange: { range: range(doc, at, at + 1) } },
     qrImage(doc, at, imageUri),
-    ...qrStyle(doc, at, "Terms"),
+    ...qrStyle(doc, at, NATIVE_V4_QR_LABEL_TERMS),
   ];
 }
 
@@ -209,8 +226,8 @@ export function planNativeV4PriceListQr(doc: NativeInvoiceSnapshot, business: In
   const cells = payment[0].table.tableRows[0]?.tableCells;
   const optional = cells?.[2];
   if (!optional?.content.length || !optional.content.every(blank) ||
-      !cells[3]?.content.some(e => paraText(e).trim() === "Terms")) throw new Error("Unexpected optional QR cell.");
-  return emptyQr(doc, optional.content[0].startIndex, "Price List", imageUri);
+      !cells[3]?.content.some(e => paraText(e).trim() === NATIVE_V4_QR_LABEL_TERMS)) throw new Error("Unexpected optional QR cell.");
+  return emptyQr(doc, optional.content[0].startIndex, NATIVE_V4_QR_LABEL_PRICE_LIST, imageUri);
 }
 
 /** Compress only spacer paragraphs. Do not reduce invoice body text size. */

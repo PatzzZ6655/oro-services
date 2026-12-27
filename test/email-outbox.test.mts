@@ -176,6 +176,7 @@ test("claim SQL uses FOR UPDATE SKIP LOCKED on due queued rows", () => {
   assert.match(CLAIM_DUE_EMAIL_OUTBOX_SQL, /FOR UPDATE SKIP LOCKED/);
   assert.match(CLAIM_DUE_EMAIL_OUTBOX_SQL, /status = 'queued'/);
   assert.match(CLAIM_DUE_EMAIL_OUTBOX_SQL, /scheduled_send_at <= \$1/);
+  assert.match(CLAIM_DUE_EMAIL_OUTBOX_SQL, /isolatedMock/);
 });
 
 test("the outbox migration is additive, 10-minute ready, and never auto-runs on production", () => {

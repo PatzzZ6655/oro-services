@@ -6,6 +6,7 @@ WITH due AS (
   WHERE status = 'queued'
     AND scheduled_send_at <= $1
     AND canceled_at IS NULL
+    AND (payload->>'isolatedMock' IS NULL OR payload->>'isolatedMock' <> 'true')
   ORDER BY scheduled_send_at, created_at
   FOR UPDATE SKIP LOCKED
   LIMIT $2
