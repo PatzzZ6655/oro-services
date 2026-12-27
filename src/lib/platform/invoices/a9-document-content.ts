@@ -179,9 +179,12 @@ function moneyTokens(line: string): number[] {
   return found;
 }
 
-function statusToken(line: string): string | null {
-  const match = /\b(Paid|Due Now|Pending)\b/i.exec(line);
-  return match?.[1] ? match[1].replace(/\s+/g, " ") : null;
+function statusTokens(line: string): string[] {
+  return [...line.matchAll(/\b(Paid|Due Now|Pending)\b/gi)].map((match) => (match[1] ?? "").replace(/\s+/g, " "));
+}
+
+function isScheduleBoundary(line: string): boolean {
+  return rowName(line) !== null || /^AMOUNT DUE THIS STAGE\b/i.test(line);
 }
 
 function parseStageSchedule(text: string): StageScheduleRow[] | null {
@@ -190,18 +193,23 @@ function parseStageSchedule(text: string): StageScheduleRow[] | null {
   for (let index = 0; index < lines.length; index += 1) {
     const name = rowName(lines[index]!);
     if (!name) continue;
-    const window = [lines[index]!, lines[index + 1] ?? "", lines[index + 2] ?? "", lines[index + 3] ?? "", lines[index + 4] ?? "", lines[index + 5] ?? ""];
-    const joined = window.join(" ");
+    let end = index + 1;
+    while (end < lines.length && !isScheduleBoundary(lines[end]!)) end += 1;
+    const joined = lines.slice(index, end).join(" ");
     const amounts = moneyTokens(joined);
-    if (amounts.length < 3) continue;
-    const status = name === "total" ? "total" : (statusToken(joined) ?? "");
-    if (name !== "total" && !status) continue;
+    if (amounts.length !== 3) {
+      throw new Error(`Stage schedule ${name} must contain exactly three labeled amounts.`);
+    }
+    const statuses = [...new Set(statusTokens(joined).map((status) => status.toLowerCase()))];
+    if (name !== "total" && statuses.length !== 1) {
+      throw new Error(`Stage schedule ${name} status is missing or conflicting.`);
+    }
     rows.push({
       name,
       ex: amounts[0]!,
       gst: amounts[1]!,
       inc: amounts[2]!,
-      status,
+      status: name === "total" ? "total" : statuses[0]!,
     });
   }
   const names = rows.map((row) => row.name);
