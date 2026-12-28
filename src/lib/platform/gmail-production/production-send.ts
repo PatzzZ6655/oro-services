@@ -310,13 +310,13 @@ export async function enqueueProductionGmailSend(input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? await readDbClock(input.query);
   if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
     return empty("client_payload_rejected", "blocked");
   }
   if (!invoiceGmailProductionSendEnabled(env)) return empty("production_send_off", "disabled", "disabled");
   if (!(await detectA9B2SchemaReady(input.query))) return empty("schema_067_required", "blocked");
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required", "blocked");
+  const now = input.now ?? await readDbClock(input.query);
   const approval = await readInvoiceSendApproval(input.query, input.approvalId);
   if (!approval) return empty("approval_missing", "blocked");
   if (approval.authorizedBy !== input.actorEmail.trim().toLowerCase() && approval.authorizedBy !== input.actorEmail.trim().toLowerCase()) {
@@ -842,7 +842,6 @@ export async function dispatchProductionGmailSend(input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? await readDbClock(input.query);
   if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
     return empty("client_payload_rejected", "blocked");
   }
@@ -853,6 +852,7 @@ export async function dispatchProductionGmailSend(input: {
   }
   if (!(await detectA9B2SchemaReady(input.query))) return empty("schema_067_required", "blocked");
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required", "blocked");
+  const now = input.now ?? await readDbClock(input.query);
 
   let current = input.outboxId ? await readEmailOutbox(input.query, input.outboxId) : null;
   if (!current && input.approvalId) {
