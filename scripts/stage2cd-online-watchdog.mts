@@ -2,6 +2,8 @@
  * Online auto-lockback watchdog CLI. Default OFF.
  * Database URL is read only from STAGE2_WATCHDOG_DATABASE_URL.
  * This PR keeps the CLI isolated-local only. Live cron activation is UNAPPROVED.
+ * `--backup-close-only` is independent of INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED
+ * and can only lock both brands. Regular ticks stay default-OFF without `--run`.
  * scripts/stage2-gate-watchdog.mts remains the local-only Stage 2A watchdog.
  */
 import pg from "pg";

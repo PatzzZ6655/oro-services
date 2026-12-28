@@ -113,6 +113,8 @@ const CLOSED_REASONS = new Set([
   "migration_checksum_mismatch",
   "migration_file_missing",
   "migration_068_unrecorded",
+  "migration_ledger_incomplete",
+  "migration_ledger_unexpected",
   "migration_ledger_unavailable",
   "approval_plan_sha256_mismatch",
   "org_mismatch",
@@ -222,6 +224,20 @@ const SECRET_LEAK = /postgres(?:ql)?:\/\/|password|secret|refresh_token|client_s
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const FULL_CODE_SHA = /^[a-f0-9]{40}$/;
 export const STAGE1_PRODUCTION_GMAIL_MIGRATION_ID = "068_phase9b2_stage1_production_gmail.sql";
+/**
+ * Exact production `platform.schema_migrations` whitelist. Stage 2C isolated
+ * rehearsal applies these seven files; production mode fails closed unless the
+ * recorded ledger is this set and only this set.
+ */
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
+  "056_email_outbox_invoice_lifecycle.sql",
+  "063_schema_migration_ledger.sql",
+  "064_invoice_lifecycle_backfill_audit.sql",
+  "065_invoice_lifecycle_backfill.sql",
+  "066_invoice_lifecycle_atomic_write.sql",
+  "067_a9b2_gmail_anti_duplication.sql",
+  "068_phase9b2_stage1_production_gmail.sql",
+] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
 export function sha256Hex(bytes: Uint8Array | string): string {
@@ -513,6 +529,20 @@ export async function assertMigrationChecksumIntegrity(input: {
   if (recordedIds.has(STAGE1_PRODUCTION_GMAIL_MIGRATION_ID)) {
     const filePath = join(directory, STAGE1_PRODUCTION_GMAIL_MIGRATION_ID);
     if (!existsSync(filePath)) return { ok: false, reason: "migration_file_missing" };
+  }
+  if (input.mode === "production") {
+    const expected = new Set<string>(PRODUCTION_SCHEMA_MIGRATION_WHITELIST);
+    if (PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 7) {
+      return { ok: false, reason: "migration_ledger_incomplete" };
+    }
+    for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST) {
+      if (!existsSync(join(directory, migrationId))) return { ok: false, reason: "migration_file_missing" };
+      if (!recordedIds.has(migrationId)) return { ok: false, reason: "migration_ledger_incomplete" };
+    }
+    for (const migrationId of recordedIds) {
+      if (!expected.has(migrationId)) return { ok: false, reason: "migration_ledger_unexpected" };
+    }
+    if (recordedIds.size !== expected.size) return { ok: false, reason: "migration_ledger_incomplete" };
   }
   return { ok: true };
 }

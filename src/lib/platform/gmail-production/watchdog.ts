@@ -25,6 +25,11 @@ export const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
  * commit fit inside this TTL. Past the TTL the attempt is stranded.
  */
 export const SENDING_LEASE_TTL_MS = 90 * 1000;
+/**
+ * Tiny bounded tolerance for `claimed_at` slightly ahead of the DB clock.
+ * A timestamp further in the future is treated as a stranded lease.
+ */
+export const MAX_FUTURE_CLOCK_SKEW_MS = 5_000;
 
 export type WatchdogAlertMetadata = {
   required: boolean;
@@ -114,20 +119,37 @@ export function gateRequiresLockback(input: {
   return false;
 }
 
+export function sendingLeaseInvalidReason(input: {
+  status: string;
+  claimedAt: string | Date | null | undefined;
+  claimToken: string | null | undefined;
+  now: Date;
+  leaseTtlMs?: number;
+  maxFutureSkewMs?: number;
+}): "future_claimed_at_skew" | "stranded_sending_lease" | null {
+  if (input.status !== "sending") return "stranded_sending_lease";
+  const token = (input.claimToken ?? "").trim();
+  if (!token) return "stranded_sending_lease";
+  const claimedAt = parseClock(input.claimedAt ?? null);
+  if (!claimedAt) return "stranded_sending_lease";
+  const claimedAtMs = claimedAt.getTime();
+  const nowMs = input.now.getTime();
+  const maxFutureSkewMs = input.maxFutureSkewMs ?? MAX_FUTURE_CLOCK_SKEW_MS;
+  if (claimedAtMs > nowMs + maxFutureSkewMs) return "future_claimed_at_skew";
+  const ttl = input.leaseTtlMs ?? SENDING_LEASE_TTL_MS;
+  if (!(claimedAtMs + ttl > nowMs)) return "stranded_sending_lease";
+  return null;
+}
+
 export function sendingLeaseIsValid(input: {
   status: string;
   claimedAt: string | Date | null | undefined;
   claimToken: string | null | undefined;
   now: Date;
   leaseTtlMs?: number;
+  maxFutureSkewMs?: number;
 }): boolean {
-  if (input.status !== "sending") return false;
-  const token = (input.claimToken ?? "").trim();
-  if (!token) return false;
-  const claimedAt = parseClock(input.claimedAt ?? null);
-  if (!claimedAt) return false;
-  const ttl = input.leaseTtlMs ?? SENDING_LEASE_TTL_MS;
-  return claimedAt.getTime() + ttl > input.now.getTime();
+  return sendingLeaseInvalidReason(input) === null;
 }
 
 export type DualBrandLockbackResult =
@@ -257,13 +279,14 @@ async function sessionHasUnknownOrFatalSend(query: Query, now: Date): Promise<Fa
   for (const row of outbox) {
     if (row.status === "unknown") return { fatal: true, reason: "unknown_send_freeze" };
     if (row.status === "sending") {
-      if (!sendingLeaseIsValid({
+      const leaseReason = sendingLeaseInvalidReason({
         status: row.status,
         claimedAt: row.claimed_at,
         claimToken: row.claim_token,
         now,
-      })) {
-        return { fatal: true, reason: "stranded_sending_lease" };
+      });
+      if (leaseReason) {
+        return { fatal: true, reason: leaseReason };
       }
     }
   }
@@ -422,7 +445,8 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   backupCloseOnly?: boolean;
 }): Promise<Response> {
   const env = input.env ?? process.env;
-  if (!invoiceGmailProductionWatchdogEnabled(env)) {
+  const backupCloseOnly = input.backupCloseOnly === true;
+  if (!backupCloseOnly && !invoiceGmailProductionWatchdogEnabled(env)) {
     return drawingsJson({
       ok: false,
       skipped: true,
@@ -451,7 +475,7 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
       fatalLockbackFailed: false,
     }, auth.status);
   }
-  const result = input.backupCloseOnly === true
+  const result = backupCloseOnly
     ? await runBackupCloseOnlyLockback({ query: input.query, enabled: true, updatedBy: auth.actor })
     : await runOnlineAutoLockbackWatchdog({ query: input.query, enabled: true });
   if (!result.ok) return drawingsJson({ ...result, actor: auth.actor }, 409);

@@ -10,10 +10,12 @@ import type { Query } from "@/lib/jobs/queries";
 import { writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
 import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import {
+  assertMigrationChecksumIntegrity,
   fingerprintProductionTables,
   planSha256ForFixtures,
   PRODUCTION_SAFE_ENTRY_KIND,
   PRODUCTION_SAFE_ENTRY_TABLES,
+  PRODUCTION_SCHEMA_MIGRATION_WHITELIST,
   readExecutingCodeSha,
   readLiveDatabaseIdentity,
   receiptContainsSecrets,
@@ -772,7 +774,9 @@ test("backup close-only path locks both brands atomically and stays default-OFF"
       backupCloseOnly: true,
       env: {},
     });
-    assert.equal(handlerOff.status, 403);
+    assert.equal(handlerOff.status, 200);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
 
     await db.query(`UPDATE platform.invoice_gmail_send_gate SET send_enabled = true, revoked = false, updated_by = $1`, [
       `pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`,
@@ -792,6 +796,113 @@ test("backup close-only path locks both brands atomically and stays default-OFF"
     assert.equal(body.fatalLockbackFailed, false);
     gates = await gateState(db);
     assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("future claimed_at fails closed and atomically locks both brands", async () => {
+  const db = await openPg();
+  try {
+    await openBothGates(db);
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at,
+         claimed_at, claim_token, payload
+       ) VALUES (
+         'oro', 'emoro', 'inv-future-lease', 'invoice', 'fam-future-lease', 'sending', clock_timestamp(),
+         clock_timestamp() + interval '5 minutes', 'lease-future-token', '{}'::jsonb
+       )`,
+    );
+    const future = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(future.ok, true);
+    if (future.ok) {
+      assert.equal(future.alertRequired, true);
+      assert.equal(future.backupCloseOnlyRequired, true);
+      assert.equal(future.alert.reason, "future_claimed_at_skew");
+    }
+    let gates = await gateState(db);
+    assert.equal(gates.length, 2);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    await db.query(`DELETE FROM platform.email_outbox WHERE idempotency_key = 'fam-future-lease'`);
+    await openBothGates(db);
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at,
+         claimed_at, claim_token, payload
+       ) VALUES (
+         'oro', 'emporo', 'inv-future-hour', 'invoice', 'fam-future-hour', 'sending', clock_timestamp(),
+         clock_timestamp() + interval '1 hour', 'lease-future-hour', '{}'::jsonb
+       )`,
+    );
+    const hour = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(hour.ok, true);
+    if (hour.ok) assert.equal(hour.alert.reason, "future_claimed_at_skew");
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("backup close-only ignores the watchdog flag and still requires auth", async () => {
+  const db = await openPg();
+  try {
+    process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+    await openBothGates(db);
+    const previous = process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+    delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+
+    const regularGet = await GET(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog", {
+      headers: { authorization: "Bearer internal-cron-secret" },
+    }));
+    const regularPost = await POST(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog", { method: "POST" }));
+    assert.equal(regularGet.status, 403);
+    assert.equal(regularPost.status, 403);
+    let gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === true && row.revoked === false), true);
+
+    const unauth = await handleInvoiceGmailWatchdogRequest({
+      session: null,
+      query: db.query,
+      backupCloseOnly: true,
+      env: {},
+    });
+    assert.equal(unauth.status, 401);
+    const routeUnauth = await POST(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true", {
+      method: "POST",
+    }));
+    assert.equal(routeUnauth.status, 401);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === true && row.revoked === false), true);
+
+    const owner = await handleInvoiceGmailWatchdogRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: db.query,
+      method: "POST",
+      backupCloseOnly: true,
+      env: {},
+    });
+    assert.equal(owner.status, 200);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    await openBothGates(db);
+    const bearer = await handleInvoiceGmailWatchdogRequest({
+      session: null,
+      authorizationHeader: "Bearer internal-cron-secret",
+      query: db.query,
+      method: "GET",
+      backupCloseOnly: true,
+      env: { CRON_SECRET: "internal-cron-secret" },
+    });
+    assert.equal(bearer.status, 200);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    if (previous === undefined) delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+    else process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = previous;
   } finally {
     await db.close();
   }
@@ -850,6 +961,64 @@ test("watchdog GET/POST auth and default-OFF preserve alert flags with zero writ
     else process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = previous;
     if (previousCron === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = previousCron;
+  } finally {
+    await db.close();
+  }
+});
+
+test("production migration ledger whitelist fails closed on isolated PG", async () => {
+  const db = await openPg();
+  try {
+    const rows = PRODUCTION_SCHEMA_MIGRATION_WHITELIST.map((migrationId) => ({
+      migrationId,
+      checksum: computeMigrationChecksum(readFileSync(new URL(`../db/migrations/${migrationId}`, import.meta.url))),
+    }));
+    for (const row of rows) {
+      await db.query(
+        `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+         VALUES ($1, $2, 'isolated-test', 'whitelist')`,
+        [row.migrationId, row.checksum],
+      );
+    }
+    const exact = await assertMigrationChecksumIntegrity({ query: db.query, mode: "production" });
+    assert.equal(exact.ok, true);
+
+    const dbMissing = await openPg();
+    try {
+      for (const row of rows.slice(1)) {
+        await dbMissing.query(
+          `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+           VALUES ($1, $2, 'isolated-test', 'missing')`,
+          [row.migrationId, row.checksum],
+        );
+      }
+      const missing = await assertMigrationChecksumIntegrity({ query: dbMissing.query, mode: "production" });
+      assert.equal(missing.ok, false);
+      if (!missing.ok) assert.equal(missing.reason, "migration_ledger_incomplete");
+    } finally {
+      await dbMissing.close();
+    }
+
+    const dbExtra = await openPg();
+    try {
+      for (const row of rows) {
+        await dbExtra.query(
+          `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+           VALUES ($1, $2, 'isolated-test', 'extra')`,
+          [row.migrationId, row.checksum],
+        );
+      }
+      await dbExtra.query(
+        `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+         VALUES ('001_jobs.sql', $1, 'isolated-test', 'unexpected')`,
+        [computeMigrationChecksum(readFileSync(new URL("../db/migrations/001_jobs.sql", import.meta.url)))],
+      );
+      const extra = await assertMigrationChecksumIntegrity({ query: dbExtra.query, mode: "production" });
+      assert.equal(extra.ok, false);
+      if (!extra.ok) assert.equal(extra.reason, "migration_ledger_unexpected");
+    } finally {
+      await dbExtra.close();
+    }
   } finally {
     await db.close();
   }
@@ -1026,6 +1195,11 @@ test("sequential dual-brand 2-PDF send succeeds while watchdog ticks during vali
       );
       assert.equal(sending[0]?.status, "sending");
       assert.equal(Boolean(sending[0]?.claim_token), true);
+      // Dispatch uses an injected undo-window `now`; watchdog lease checks use DB clock_timestamp().
+      await db.query(
+        `UPDATE platform.email_outbox SET claimed_at = clock_timestamp() WHERE id = $1::uuid AND status = 'sending'`,
+        [queuedBody.row?.id],
+      );
       const tick = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
       assert.equal(tick.ok, true, tick.ok ? "" : tick.reason);
       if (tick.ok) assert.equal(tick.locked, 0);
