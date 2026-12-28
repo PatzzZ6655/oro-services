@@ -9,9 +9,11 @@ export const maxDuration = 30;
 
 /**
  * Default-OFF online auto-lockback watchdog.
+ * GET is reserved for a later approved Vercel Cron bearer tick.
+ * POST is the owner/internal trigger.
  * UNAPPROVED — offline ready only. Not registered in vercel.json or OpenClaw cron.
  */
-export async function POST(request: Request): Promise<Response> {
+async function runWatchdogRoute(request: Request): Promise<Response> {
   if (!invoiceGmailProductionWatchdogEnabled()) {
     return drawingsJson({
       ok: false,
@@ -32,4 +34,12 @@ export async function POST(request: Request): Promise<Response> {
     authorizationHeader,
     query: opened.query,
   });
+}
+
+export async function GET(request: Request): Promise<Response> {
+  return runWatchdogRoute(request);
+}
+
+export async function POST(request: Request): Promise<Response> {
+  return runWatchdogRoute(request);
 }

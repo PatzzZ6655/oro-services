@@ -48,6 +48,7 @@ import {
   type DurableAttachmentStore,
 } from "@/lib/platform/gmail-production/attachment-store";
 import { assertLiveSendGateOpen } from "@/lib/platform/gmail-production/send-gate";
+import { closeBothBrandsOnFatalSend } from "@/lib/platform/gmail-production/watchdog";
 import { bodySha256, buildProductionMime, type ProductionMimeAttachment } from "@/lib/platform/gmail-production/mime";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 import {
@@ -1032,6 +1033,7 @@ export async function dispatchProductionGmailSend(input: {
         lastError: delivered.error,
         now,
       });
+      await closeBothBrandsOnFatalSend({ query: input.query, updatedBy: "stage2-unknown-lockback" });
       return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
     }
     const started = await input.query<{ http_post_started_at: string | Date | null }>(
@@ -1051,6 +1053,7 @@ export async function dispatchProductionGmailSend(input: {
         now,
       });
       await markOutbox(input.query, outbox.id, claimToken, "unknown", delivered.error, { deliveryState: "unknown" }, now);
+      await closeBothBrandsOnFatalSend({ query: input.query, updatedBy: "stage2-unknown-lockback" });
       return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
     }
     try {
@@ -1106,6 +1109,7 @@ export async function dispatchProductionGmailSend(input: {
       lastError: "post_send_commit_failed",
       now,
     }).catch(() => null);
+    await closeBothBrandsOnFatalSend({ query: input.query, updatedBy: "stage2-fatal-lockback" });
     return {
       ok: false,
       sent: false,

@@ -8,18 +8,29 @@ import type { Query } from "@/lib/jobs/queries";
 import { publishAuthoritativeInvoicePdfs, sourceStoreKey } from "@/lib/platform/gmail-production/source-record";
 import { buildStage2cFixtures, type Stage2cFixture } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
-import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
+import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
+import { queryTransactionRunner, runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import {
   STAGE2C_ORG_ID,
   STAGE2C_PINNED_FIXTURES,
   STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
-  STAGE2C_SYNTHETIC_JOB_IDS,
-  STAGE2C_SYNTHETIC_NOTION_IDS,
+  STAGE2_PROBE_RECIPIENT,
 } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const FORBIDDEN_NEON_BRANCH_ID = "br-dry-field-a79cq56f";
 export const PRODUCTION_SAFE_ENTRY_LOCK = "stage2c-production-safe-entry";
 export const PRODUCTION_SAFE_ENTRY_KIND = "stage2c-production-safe-entry-approval";
+export const STAGE2_SAFE_ENTRY_DATABASE_URL_ENV = "STAGE2_SAFE_ENTRY_DATABASE_URL";
+export const STAGE2_SAFE_ENTRY_CODE_SHA_ENV = "STAGE2_SAFE_ENTRY_CODE_SHA";
+
+export const PRODUCTION_SAFE_ENTRY_TARGET = {
+  project: "holy-heart-67062063",
+  branch: "br-soft-paper-a7pdzxfd",
+  endpoint: "ep-floral-hill-a7fyjkwf",
+  database: "neondb",
+  role: "neondb_owner",
+} as const;
 
 export const PRODUCTION_SAFE_ENTRY_TABLES = [
   "jobs",
@@ -35,6 +46,96 @@ export const PRODUCTION_SAFE_ENTRY_TABLES = [
   "invoice_gmail_send_gate",
   "billing_events",
 ] as const;
+
+export const PRODUCTION_SAFE_ENTRY_SCHEMA_OBJECTS = [
+  "email_outbox",
+  "schema_migrations",
+  "invoice_lifecycle_review",
+  "invoice_send_family_barrier",
+  "invoice_gmail_send_gate",
+  "invoice_published_pdf",
+  "invoice_send_attachment",
+] as const;
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+const FORBIDDEN_QUERY_KEYS = [
+  "host",
+  "hostaddr",
+  "service",
+  "passfile",
+  "sslrootcert",
+  "sslcert",
+  "sslkey",
+  "target_session_attrs",
+  "options",
+  "endpoint",
+  "dbname",
+  "port",
+];
+const CLOSED_REASONS = new Set([
+  "cli_authorization_required",
+  "approval_file_required",
+  "approval_sha256_required",
+  "approval_file_unreadable",
+  "approval_sha256_mismatch",
+  "approval_manifest_invalid",
+  "approval_kind_mismatch",
+  "approval_target_required",
+  "approval_target_incomplete",
+  "approval_fixtures_required",
+  "approval_fixture_not_pinned",
+  "approval_fixture_identity_mismatch",
+  "approval_fixture_hash_malformed",
+  "approval_window_required",
+  "approval_window_malformed",
+  "approval_window_not_open",
+  "approval_window_expired",
+  "approval_code_sha_required",
+  "approval_code_sha_mismatch",
+  "approval_plan_sha256_mismatch",
+  "org_mismatch",
+  "database_url_required",
+  "database_url_invalid",
+  "database_url_query_override_refused",
+  "database_url_host_override_refused",
+  "argv_database_url_forbidden",
+  "isolated_test_mode_required",
+  "production_mode_required",
+  "local_postgres_required",
+  "production_target_mismatch",
+  "forbidden_branch_rejected",
+  "forbidden_endpoint_rejected",
+  "empty_production_metadata_rejected",
+  "database_identity_mismatch",
+  "database_identity_unavailable",
+  "stage1_schema_absent",
+  "jobs_inactive_column_absent",
+  "schema_fingerprint_missing",
+  "fixture_not_pinned",
+  "fixture_hash_mismatch",
+  "partial_or_conflicting_record",
+  "real_record_collision",
+  "pinned_field_mismatch",
+  "attachment_bytes_mismatch",
+  "lifecycle_mismatch",
+  "billing_docs_job_conflict",
+  "published_pdf_mismatch",
+  "synthetic_isolation_failed",
+  "preflight_fingerprint_raced",
+  "real_row_fingerprint_drift",
+  "real_row_count_drift",
+  "fingerprint_missing",
+  "injected_seed_fault",
+  "billing_doc_insert_failed",
+  "published_hash_mismatch",
+  "receipt_secret_leak",
+  "commit_unknown",
+  "db_clock_unavailable",
+  "seed_failed",
+  "transaction_timeout",
+]);
+
+export type SafeEntryMode = "production" | "isolated";
 
 export type ProductionSafeEntryTarget = {
   project: string;
@@ -59,6 +160,8 @@ export type ProductionSafeEntryApproval = {
   window_start: string;
   window_end: string;
   org_id: string;
+  code_sha: string;
+  plan_sha256: string;
   target: ProductionSafeEntryTarget;
   fixtures: ProductionSafeEntryFixturePin[];
 };
@@ -69,7 +172,8 @@ export type LiveDatabaseIdentity = ProductionSafeEntryTarget & {
 
 export type ProductionSafeEntryReceipt = {
   ok: boolean;
-  wrote: boolean;
+  status: "ok" | "rejected" | "unknown";
+  wrote: boolean | null;
   idempotent: boolean;
   reason: string;
   approvalSha256: string;
@@ -83,11 +187,14 @@ export type ProductionSafeEntryReceipt = {
     idempotent: boolean;
   }>;
   fingerprints: { before: Record<string, string>; after: Record<string, string> } | null;
+  rowCounts: { before: Record<string, number>; after: Record<string, number> } | null;
+  schemaFingerprint: string | null;
   note: string;
 };
 
 const SECRET_LEAK = /postgres(?:ql)?:\/\/|password|secret|refresh_token|client_secret|Bearer\s+[A-Za-z0-9._-]+/i;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
+const CODE_SHA = /^[a-f0-9]{7,64}$/i;
 
 export function sha256Hex(bytes: Uint8Array | string): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -104,10 +211,22 @@ export function receiptContainsSecrets(receipt: unknown): boolean {
   return SECRET_LEAK.test(JSON.stringify(receipt));
 }
 
-function emptyReceipt(reason: string, approvalSha256 = ""): ProductionSafeEntryReceipt {
+export function closedSafeEntryReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : "";
+  if (CLOSED_REASONS.has(raw)) return raw;
+  if (/timeout|canceling statement/i.test(raw)) return "transaction_timeout";
+  return "seed_failed";
+}
+
+export function planSha256ForFixtures(fixtures: Array<{ invoiceNumber: string; taxSha256: string; companionSha256: string }>): string {
+  return sha256Hex(fixtures.map((fixture) => `${fixture.invoiceNumber}|${fixture.taxSha256}|${fixture.companionSha256}`).sort().join("\n"));
+}
+
+function emptyReceipt(reason: string, approvalSha256 = "", status: "rejected" | "unknown" = "rejected"): ProductionSafeEntryReceipt {
   return {
     ok: false,
-    wrote: false,
+    status,
+    wrote: status === "unknown" ? null : false,
     idempotent: false,
     reason,
     approvalSha256,
@@ -115,6 +234,8 @@ function emptyReceipt(reason: string, approvalSha256 = ""): ProductionSafeEntryR
     target: null,
     fixtures: [],
     fingerprints: null,
+    rowCounts: null,
+    schemaFingerprint: null,
     note: "UNAPPROVED — offline ready only",
   };
 }
@@ -127,7 +248,10 @@ function requiredText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export function parseProductionSafeEntryApproval(raw: unknown): { ok: true; approval: ProductionSafeEntryApproval } | { ok: false; reason: string } {
+export function parseProductionSafeEntryApproval(
+  raw: unknown,
+  mode: SafeEntryMode,
+): { ok: true; approval: ProductionSafeEntryApproval } | { ok: false; reason: string } {
   const root = asRecord(raw);
   if (!root) return { ok: false, reason: "approval_manifest_invalid" };
   const targetRaw = asRecord(root.target);
@@ -153,6 +277,8 @@ export function parseProductionSafeEntryApproval(raw: unknown): { ok: true; appr
     window_start: requiredText(root.window_start),
     window_end: requiredText(root.window_end),
     org_id: requiredText(root.org_id),
+    code_sha: requiredText(root.code_sha).toLowerCase(),
+    plan_sha256: requiredText(root.plan_sha256).toLowerCase(),
     target: {
       project: requiredText(targetRaw.project),
       branch: requiredText(targetRaw.branch),
@@ -171,13 +297,25 @@ export function parseProductionSafeEntryApproval(raw: unknown): { ok: true; appr
   if (Date.parse(approval.window_end) <= Date.parse(approval.window_start)) {
     return { ok: false, reason: "approval_window_malformed" };
   }
-  if (typeof targetRaw.project !== "string" || typeof targetRaw.branch !== "string") {
-    return { ok: false, reason: "approval_target_incomplete" };
-  }
-  for (const key of ["endpoint", "database", "role"] as const) {
-    if (!approval.target[key]) return { ok: false, reason: "approval_target_incomplete" };
+  if (!CODE_SHA.test(approval.code_sha)) return { ok: false, reason: "approval_code_sha_required" };
+  if (!SHA256_HEX.test(approval.plan_sha256)) return { ok: false, reason: "approval_plan_sha256_mismatch" };
+  for (const key of ["project", "branch", "endpoint", "database", "role"] as const) {
+    if (!approval.target[key]) {
+      return { ok: false, reason: mode === "production" ? "empty_production_metadata_rejected" : "approval_target_incomplete" };
+    }
   }
   if (approval.target.branch === FORBIDDEN_NEON_BRANCH_ID) return { ok: false, reason: "forbidden_branch_rejected" };
+  if (mode === "production") {
+    if (
+      approval.target.project !== PRODUCTION_SAFE_ENTRY_TARGET.project
+      || approval.target.branch !== PRODUCTION_SAFE_ENTRY_TARGET.branch
+      || approval.target.endpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint
+      || approval.target.database !== PRODUCTION_SAFE_ENTRY_TARGET.database
+      || approval.target.role !== PRODUCTION_SAFE_ENTRY_TARGET.role
+    ) {
+      return { ok: false, reason: "production_target_mismatch" };
+    }
+  }
   const pinned = new Map(STAGE2C_PINNED_FIXTURES.map((fixture) => [fixture.invoiceNumber, fixture]));
   for (const fixture of fixtures) {
     const expected = pinned.get(fixture.invoice_number as typeof STAGE2C_SYNTHETIC_INVOICE_NUMBERS[number]);
@@ -198,6 +336,7 @@ export function parseProductionSafeEntryApproval(raw: unknown): { ok: true; appr
 export function verifyApprovalManifestBytes(input: {
   bytes: Uint8Array;
   expectedSha256: string;
+  mode: SafeEntryMode;
 }): { ok: true; sha256: string; approval: ProductionSafeEntryApproval } | { ok: false; reason: string; sha256: string } {
   const sha256 = sha256Hex(input.bytes);
   if (!sha256Equal(sha256, input.expectedSha256)) {
@@ -209,9 +348,90 @@ export function verifyApprovalManifestBytes(input: {
   } catch {
     return { ok: false, reason: "approval_manifest_invalid", sha256 };
   }
-  const approval = parseProductionSafeEntryApproval(parsed);
+  const approval = parseProductionSafeEntryApproval(parsed, input.mode);
   if (!approval.ok) return { ok: false, reason: approval.reason, sha256 };
   return { ok: true, sha256, approval: approval.approval };
+}
+
+export function parseSafeEntryDatabaseUrl(databaseUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  const raw = databaseUrl.trim();
+  if (!raw) return { ok: false, reason: "database_url_required" };
+  if (raw.includes(",") || /hostaddr=/i.test(raw) || /(?:\?|&)host=/i.test(raw) || /(?:\?|&)options=/i.test(raw) || /(?:\?|&)endpoint=/i.test(raw)) {
+    return { ok: false, reason: "database_url_query_override_refused" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, reason: "database_url_invalid" };
+  }
+  if (parsed.hostname.includes(",")) return { ok: false, reason: "database_url_host_override_refused" };
+  for (const key of parsed.searchParams.keys()) {
+    if (FORBIDDEN_QUERY_KEYS.includes(key.trim().toLowerCase())) {
+      return { ok: false, reason: "database_url_query_override_refused" };
+    }
+  }
+  const lowered = raw.toLowerCase();
+  if (lowered.includes(FORBIDDEN_NEON_BRANCH_ID)) return { ok: false, reason: "forbidden_branch_rejected" };
+  return { ok: true, url: parsed };
+}
+
+export function endpointFromHostname(hostname: string): string {
+  const host = hostname.trim().toLowerCase();
+  const first = host.split(".")[0] ?? "";
+  return first.startsWith("ep-") ? first.replace(/-pooler$/, "") : host;
+}
+
+export function assertControlPlaneMapping(input: {
+  url: URL;
+  approved: ProductionSafeEntryTarget;
+  mode: SafeEntryMode;
+}): { ok: true } | { ok: false; reason: string } {
+  const mappedEndpoint = endpointFromHostname(input.url.hostname);
+  if (mappedEndpoint.includes(FORBIDDEN_NEON_BRANCH_ID) || input.approved.endpoint === FORBIDDEN_NEON_BRANCH_ID) {
+    return { ok: false, reason: "forbidden_endpoint_rejected" };
+  }
+  if (input.mode === "isolated") {
+    if (!LOCAL_HOSTS.has(input.url.hostname)) return { ok: false, reason: "local_postgres_required" };
+    if (input.url.hostname.includes("neon")) return { ok: false, reason: "local_postgres_required" };
+    return { ok: true };
+  }
+  if (mappedEndpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) return { ok: false, reason: "forbidden_endpoint_rejected" };
+  if (input.approved.endpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) return { ok: false, reason: "production_target_mismatch" };
+  if (input.url.pathname.replace(/^\//, "") !== PRODUCTION_SAFE_ENTRY_TARGET.database) {
+    return { ok: false, reason: "production_target_mismatch" };
+  }
+  return { ok: true };
+}
+
+export function prepareSafeEntryConnect(input: {
+  approvalBytes: Uint8Array;
+  approvalSha256: string;
+  databaseUrl: string;
+  mode: SafeEntryMode;
+  expectedCodeSha: string;
+  now?: Date;
+}): { ok: true; sha256: string; approval: ProductionSafeEntryApproval; url: URL } | { ok: false; reason: string; sha256: string } {
+  const verified = verifyApprovalManifestBytes({
+    bytes: input.approvalBytes,
+    expectedSha256: input.approvalSha256,
+    mode: input.mode,
+  });
+  if (!verified.ok) return verified;
+  if (!input.expectedCodeSha.trim() || verified.approval.code_sha !== input.expectedCodeSha.trim().toLowerCase()) {
+    return { ok: false, reason: "approval_code_sha_mismatch", sha256: verified.sha256 };
+  }
+  const window = assertApprovalWindowOpen({
+    now: input.now ?? new Date(),
+    windowStart: verified.approval.window_start,
+    windowEnd: verified.approval.window_end,
+  });
+  if (!window.ok) return { ok: false, reason: window.reason, sha256: verified.sha256 };
+  const parsed = parseSafeEntryDatabaseUrl(input.databaseUrl);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason, sha256: verified.sha256 };
+  const mapped = assertControlPlaneMapping({ url: parsed.url, approved: verified.approval.target, mode: input.mode });
+  if (!mapped.ok) return { ok: false, reason: mapped.reason, sha256: verified.sha256 };
+  return { ok: true, sha256: verified.sha256, approval: verified.approval, url: parsed.url };
 }
 
 export async function readLiveDatabaseIdentity(query: Query): Promise<LiveDatabaseIdentity> {
@@ -247,15 +467,37 @@ export async function readLiveDatabaseIdentity(query: Query): Promise<LiveDataba
 export function assertApprovedDatabaseIdentity(input: {
   live: LiveDatabaseIdentity;
   approved: ProductionSafeEntryTarget;
+  mode: SafeEntryMode;
+  mappedEndpoint: string;
 }): { ok: true } | { ok: false; reason: string } {
   if (input.live.branch === FORBIDDEN_NEON_BRANCH_ID || input.approved.branch === FORBIDDEN_NEON_BRANCH_ID) {
     return { ok: false, reason: "forbidden_branch_rejected" };
   }
-  if (input.live.project !== input.approved.project) return { ok: false, reason: "database_identity_mismatch" };
-  if (input.live.branch !== input.approved.branch) return { ok: false, reason: "database_identity_mismatch" };
-  if (input.live.endpoint !== input.approved.endpoint) return { ok: false, reason: "database_identity_mismatch" };
+  if (input.mode === "production") {
+    if (!input.live.project || !input.live.branch || !input.live.endpoint) {
+      return { ok: false, reason: "empty_production_metadata_rejected" };
+    }
+    if (input.mappedEndpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) {
+      return { ok: false, reason: "forbidden_endpoint_rejected" };
+    }
+  }
   if (input.live.database !== input.approved.database) return { ok: false, reason: "database_identity_mismatch" };
   if (input.live.role !== input.approved.role) return { ok: false, reason: "database_identity_mismatch" };
+  if (input.mode === "production") {
+    if (input.live.project !== input.approved.project) return { ok: false, reason: "database_identity_mismatch" };
+    if (input.live.branch !== input.approved.branch) return { ok: false, reason: "database_identity_mismatch" };
+    if (input.live.endpoint !== input.approved.endpoint && input.mappedEndpoint !== input.approved.endpoint) {
+      return { ok: false, reason: "database_identity_mismatch" };
+    }
+  } else {
+    if (input.live.project && input.live.project !== input.approved.project) return { ok: false, reason: "database_identity_mismatch" };
+    if (input.live.branch && input.live.branch !== input.approved.branch) return { ok: false, reason: "database_identity_mismatch" };
+    if (input.approved.project !== (input.live.project || input.approved.project)) return { ok: false, reason: "database_identity_mismatch" };
+    if (input.approved.branch !== (input.live.branch || input.approved.branch)) return { ok: false, reason: "database_identity_mismatch" };
+    if (input.live.endpoint !== input.approved.endpoint && input.mappedEndpoint !== input.approved.endpoint) {
+      return { ok: false, reason: "database_identity_mismatch" };
+    }
+  }
   return { ok: true };
 }
 
@@ -282,23 +524,28 @@ export function assertApprovalWindowOpen(input: {
 }
 
 function tableExcludeSql(table: string): string {
+  const pins = STAGE2C_PINNED_FIXTURES;
   if (table === "jobs") {
-    return `WHERE notion_id NOT IN ('${STAGE2C_SYNTHETIC_JOB_IDS.join("','")}')`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")}`;
   }
   if (table === "invoices") {
-    return `WHERE invoice_number NOT IN ('${STAGE2C_SYNTHETIC_INVOICE_NUMBERS.join("','")}')`;
+    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")})`;
   }
   if (table === "billing_docs") {
-    return `WHERE coalesce(number, '') NOT IN ('${STAGE2C_SYNTHETIC_INVOICE_NUMBERS.join("','")}')`;
+    return `WHERE NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")})`;
   }
   if (table === "invoice_lifecycle_review") {
-    return `WHERE notion_id NOT IN ('${STAGE2C_SYNTHETIC_NOTION_IDS.join("','")}')`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")}`;
   }
   if (table === "invoice_published_pdf") {
-    return `WHERE invoice_number NOT IN ('${STAGE2C_SYNTHETIC_INVOICE_NUMBERS.join("','")}')`;
+    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")})`;
   }
   if (table === "invoice_send_attachment") {
-    return `WHERE store_key NOT IN (SELECT 'source:' || id::text FROM platform.billing_docs WHERE number IN ('${STAGE2C_SYNTHETIC_INVOICE_NUMBERS.join("','")}'))`;
+    return `WHERE store_key IS NULL OR store_key NOT IN (
+      SELECT 'source:' || id::text FROM platform.billing_docs
+       WHERE (number IS NOT DISTINCT FROM 'TEST_INV_S901' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emoro' AND is_test IS TRUE)
+          OR (number IS NOT DISTINCT FROM 'TEST_INV_S902' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emporo' AND is_test IS TRUE)
+    )`;
   }
   return "";
 }
@@ -306,17 +553,53 @@ function tableExcludeSql(table: string): string {
 export async function fingerprintProductionTables(query: Query): Promise<Record<string, string>> {
   const fingerprints: Record<string, string> = {};
   for (const table of PRODUCTION_SAFE_ENTRY_TABLES) {
-    const rows = await query<{ fp: string }>(
+    const rows = await query<{ fp: string | null }>(
       `SELECT md5(coalesce(string_agg(md5(to_jsonb(t)::text), '' ORDER BY md5(to_jsonb(t)::text)), '')) AS fp
          FROM platform.${table} t ${tableExcludeSql(table)}`,
     );
-    fingerprints[table] = rows[0]?.fp ?? "";
+    const fp = rows[0]?.fp ?? "";
+    if (!fp) throw new Error("fingerprint_missing");
+    fingerprints[table] = fp;
   }
   return fingerprints;
 }
 
+export async function countRealProductionRows(query: Query): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const table of PRODUCTION_SAFE_ENTRY_TABLES) {
+    const rows = await query<{ n: string | number }>(
+      `SELECT count(*)::int AS n FROM platform.${table} t ${tableExcludeSql(table)}`,
+    );
+    counts[table] = Number(rows[0]?.n ?? -1);
+    if (!Number.isInteger(counts[table]) || counts[table]! < 0) throw new Error("fingerprint_missing");
+  }
+  return counts;
+}
+
+export async function fingerprintSafeEntrySchema(query: Query): Promise<string> {
+  const present = await query<{ n: string | number }>(
+    `SELECT count(*)::int AS n
+       FROM unnest($1::text[]) AS expected(name)
+      WHERE to_regclass('platform.' || expected.name) IS NOT NULL`,
+    [[...PRODUCTION_SAFE_ENTRY_SCHEMA_OBJECTS]],
+  );
+  if (Number(present[0]?.n ?? 0) !== PRODUCTION_SAFE_ENTRY_SCHEMA_OBJECTS.length) {
+    throw new Error("schema_fingerprint_missing");
+  }
+  const rows = await query<{ fp: string | null }>(
+    `SELECT md5(coalesce(string_agg(table_name || '.' || column_name || ':' || data_type, ',' ORDER BY table_name, column_name), '')) AS fp
+       FROM information_schema.columns
+      WHERE table_schema = 'platform'
+        AND table_name = ANY($1::text[])`,
+    [[...PRODUCTION_SAFE_ENTRY_TABLES, "schema_migrations"]],
+  );
+  const fp = rows[0]?.fp ?? "";
+  if (!fp) throw new Error("schema_fingerprint_missing");
+  return fp;
+}
+
 export function fingerprintsMatch(before: Record<string, string>, after: Record<string, string>): boolean {
-  return PRODUCTION_SAFE_ENTRY_TABLES.every((table) => before[table] === after[table] && Boolean(before[table]));
+  return PRODUCTION_SAFE_ENTRY_TABLES.every((table) => Boolean(before[table]) && before[table] === after[table]);
 }
 
 async function jobsInactiveColumnPresent(query: Query): Promise<boolean> {
@@ -335,41 +618,71 @@ type ExistingFixtureState = {
   reason: string;
 };
 
+function asBuffer(value: Buffer | Uint8Array | string | null | undefined): Buffer {
+  if (!value) return Buffer.alloc(0);
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  return Buffer.from(value);
+}
+
 async function inspectExistingFixture(query: Query, fixture: Stage2cFixture, pin: ProductionSafeEntryFixturePin): Promise<ExistingFixtureState> {
   const jobs = await query<{ notion_id: string; business: string; inactive: boolean | null; status: string | null }>(
     `SELECT notion_id, business, inactive, status FROM platform.jobs WHERE notion_id = $1`,
     [fixture.jobId],
   );
-  const invoices = await query<{ notion_id: string; inactive: boolean | null; business: string; job_id: string; invoice_number: string }>(
+  const invoices = await query<{ notion_id: string; inactive: boolean | null; business: string; job_id: string; invoice_number: string | null }>(
     `SELECT notion_id, inactive, business, job_id, invoice_number FROM platform.invoices WHERE invoice_number = $1 OR notion_id = $2`,
     [fixture.invoiceNumber, fixture.notionId],
   );
   const docs = await query<{ id: string; is_test: unknown; job_id: string; business: string; revision: number | string | null; number: string | null }>(
-    `SELECT id::text AS id, is_test, job_id, business, revision, number FROM platform.billing_docs WHERE number = $1 OR job_id = $2`,
-    [fixture.invoiceNumber, fixture.jobId],
+    `SELECT id::text AS id, is_test, job_id, business, revision, number FROM platform.billing_docs WHERE job_id = $1 OR number = $2`,
+    [fixture.jobId, fixture.invoiceNumber],
   );
-  const anyPresent = jobs.length > 0 || invoices.length > 0 || docs.length > 0;
+  const lifecycle = await query<{ notion_id: string; review_state: string; lifecycle_version: number | string }>(
+    `SELECT notion_id, review_state, lifecycle_version FROM platform.invoice_lifecycle_review WHERE notion_id = $1`,
+    [fixture.notionId],
+  );
+  const anyPresent = jobs.length > 0 || invoices.length > 0 || docs.length > 0 || lifecycle.length > 0;
   if (!anyPresent) return { complete: false, conflict: false, reason: "" };
 
+  if (docs.length !== 1) return { complete: false, conflict: true, reason: "billing_docs_job_conflict" };
   const job = jobs[0];
-  const invoice = invoices.find((row) => row.invoice_number === fixture.invoiceNumber);
-  const doc = docs.find((row) => row.number === fixture.invoiceNumber);
-  if (jobs.length !== 1 || !invoice || !doc || invoices.length !== 1 || docs.filter((row) => row.number === fixture.invoiceNumber).length !== 1) {
+  const invoice = invoices[0];
+  const doc = docs[0];
+  if (jobs.length !== 1 || invoices.length !== 1 || !invoice || !doc) {
     return { complete: false, conflict: true, reason: "partial_or_conflicting_record" };
   }
   if (invoice.inactive !== true || doc.is_test !== true) {
     return { complete: false, conflict: true, reason: "real_record_collision" };
   }
-  const published = await query<{ live_version: string; tax_pdf_sha256: string; companion_pdf_sha256: string; business: string }>(
-    `SELECT live_version, tax_pdf_sha256, companion_pdf_sha256, business FROM platform.invoice_published_pdf WHERE invoice_id = $1`,
-    [doc.id],
+  if (lifecycle.length !== 1 || lifecycle[0]?.review_state !== "auto_mapped" || Number(lifecycle[0]?.lifecycle_version) !== 1) {
+    return { complete: false, conflict: true, reason: "lifecycle_mismatch" };
+  }
+  const published = await query<{ invoice_id: string; invoice_number: string; live_version: string; tax_pdf_sha256: string; companion_pdf_sha256: string; business: string }>(
+    `SELECT invoice_id, invoice_number, live_version, tax_pdf_sha256, companion_pdf_sha256, business
+       FROM platform.invoice_published_pdf
+      WHERE invoice_id = $1 OR invoice_number = $2`,
+    [doc.id, fixture.invoiceNumber],
   );
-  const attachments = await query<{ kind: string; sha256: string }>(
-    `SELECT kind, sha256 FROM platform.invoice_send_attachment WHERE store_key = $1`,
+  if (published.length !== 1 || published[0]?.invoice_id !== doc.id || published[0]?.invoice_number !== fixture.invoiceNumber) {
+    return { complete: false, conflict: true, reason: "published_pdf_mismatch" };
+  }
+  const attachments = await query<{ business: string; kind: string; sha256: string; content: Buffer | Uint8Array }>(
+    `SELECT business, kind, sha256, content FROM platform.invoice_send_attachment WHERE store_key = $1`,
     [sourceStoreKey(doc.id)],
   );
+  if (attachments.length !== 2) return { complete: false, conflict: true, reason: "pinned_field_mismatch" };
   const tax = attachments.find((row) => row.kind === "tax_invoice");
   const companion = attachments.find((row) => row.kind === "companion");
+  if (!tax || !companion || tax.business !== fixture.business || companion.business !== fixture.business) {
+    return { complete: false, conflict: true, reason: "pinned_field_mismatch" };
+  }
+  const taxBytesSha = sha256PdfBytes(asBuffer(tax.content));
+  const companionBytesSha = sha256PdfBytes(asBuffer(companion.content));
+  if (taxBytesSha !== pin.tax_sha256 || companionBytesSha !== pin.companion_sha256) {
+    return { complete: false, conflict: true, reason: "attachment_bytes_mismatch" };
+  }
+  const sendAs = productionSendAs(fixture.business);
   const revision = Number(doc.revision);
   const matches = job?.business === fixture.business
     && job?.inactive === true
@@ -380,46 +693,40 @@ async function inspectExistingFixture(query: Query, fixture: Stage2cFixture, pin
     && invoice.invoice_number === fixture.invoiceNumber
     && doc.business === fixture.business
     && doc.job_id === fixture.jobId
+    && doc.number === fixture.invoiceNumber
     && revision === 1
     && published[0]?.business === fixture.business
     && published[0]?.live_version === "1"
     && published[0]?.tax_pdf_sha256 === pin.tax_sha256
     && published[0]?.companion_pdf_sha256 === pin.companion_sha256
-    && tax?.sha256 === pin.tax_sha256
-    && companion?.sha256 === pin.companion_sha256
+    && tax.sha256 === pin.tax_sha256
+    && companion.sha256 === pin.companion_sha256
     && fixture.taxSha256 === pin.tax_sha256
-    && fixture.companionSha256 === pin.companion_sha256;
+    && fixture.companionSha256 === pin.companion_sha256
+    && sendAs.orgId === STAGE2C_ORG_ID
+    && STAGE2_PROBE_RECIPIENT === "zhuyubskl@gmail.com";
   if (!matches) return { complete: false, conflict: true, reason: "pinned_field_mismatch" };
   return { complete: true, conflict: false, reason: "" };
 }
 
 async function assertSyntheticIsolation(query: Query): Promise<{ ok: true } | { ok: false; reason: string }> {
-  for (const pin of STAGE2C_PINNED_FIXTURES) {
-    const jobs = await query<{ inactive: boolean | null; status: string | null; business: string }>(
-      `SELECT inactive, status, business FROM platform.jobs WHERE notion_id = $1`,
-      [pin.jobId],
-    );
-    const invoices = await query<{ inactive: boolean | null; business: string; job_id: string; notion_id: string }>(
-      `SELECT inactive, business, job_id, notion_id FROM platform.invoices WHERE invoice_number = $1`,
-      [pin.invoiceNumber],
-    );
-    const docs = await query<{ is_test: unknown; business: string; job_id: string; revision: number | string | null }>(
-      `SELECT is_test, business, job_id, revision FROM platform.billing_docs WHERE number = $1`,
-      [pin.invoiceNumber],
-    );
-    if (jobs.length !== 1 || invoices.length !== 1 || docs.length !== 1) {
-      return { ok: false, reason: "synthetic_isolation_failed" };
-    }
-    if (jobs[0]?.inactive !== true || jobs[0]?.status !== "Cancelled" || jobs[0]?.business !== pin.business) {
-      return { ok: false, reason: "synthetic_isolation_failed" };
-    }
-    if (invoices[0]?.inactive !== true || invoices[0]?.business !== pin.business || invoices[0]?.job_id !== pin.jobId || invoices[0]?.notion_id !== pin.notionId) {
-      return { ok: false, reason: "synthetic_isolation_failed" };
-    }
-    if (docs[0]?.is_test !== true || docs[0]?.business !== pin.business || docs[0]?.job_id !== pin.jobId || Number(docs[0]?.revision) !== 1) {
-      return { ok: false, reason: "synthetic_isolation_failed" };
-    }
+  let attachmentCount = 0;
+  for (const fixturePin of STAGE2C_PINNED_FIXTURES) {
+    const built = (await buildStage2cFixtures()).find((item) => item.invoiceNumber === fixturePin.invoiceNumber);
+    if (!built) return { ok: false, reason: "synthetic_isolation_failed" };
+    const inspected = await inspectExistingFixture(query, built, {
+      invoice_number: fixturePin.invoiceNumber,
+      business: fixturePin.business,
+      job_id: fixturePin.jobId,
+      notion_id: fixturePin.notionId,
+      org_id: fixturePin.orgId,
+      tax_sha256: built.taxSha256,
+      companion_sha256: built.companionSha256,
+    });
+    if (!inspected.complete) return { ok: false, reason: inspected.reason || "synthetic_isolation_failed" };
+    attachmentCount += 2;
   }
+  if (attachmentCount !== 4) return { ok: false, reason: "synthetic_isolation_failed" };
   return { ok: true };
 }
 
@@ -465,21 +772,48 @@ async function insertFixture(query: Query, fixture: Stage2cFixture): Promise<voi
   }
 }
 
+async function assertIdentityFirst(query: Query, input: {
+  approval: ProductionSafeEntryApproval;
+  mode: SafeEntryMode;
+  mappedEndpoint: string;
+}): Promise<LiveDatabaseIdentity> {
+  const live = await readLiveDatabaseIdentity(query);
+  const identity = assertApprovedDatabaseIdentity({
+    live,
+    approved: input.approval.target,
+    mode: input.mode,
+    mappedEndpoint: input.mappedEndpoint,
+  });
+  if (!identity.ok) throw new Error(identity.reason);
+  return live;
+}
+
 export async function runProductionSafeEntrySeed(input: {
   query: Query;
   approvalBytes: Uint8Array;
   approvalSha256: string;
   authorized: boolean;
+  mode?: SafeEntryMode;
+  expectedCodeSha?: string;
+  mappedEndpoint?: string;
   faultAfterFirstWrite?: boolean;
+  now?: Date;
 }): Promise<ProductionSafeEntryReceipt> {
   if (input.authorized !== true) return emptyReceipt("cli_authorization_required");
+  const mode = input.mode ?? "isolated";
   const verified = verifyApprovalManifestBytes({
     bytes: input.approvalBytes,
     expectedSha256: input.approvalSha256,
+    mode,
   });
   if (!verified.ok) return emptyReceipt(verified.reason, verified.sha256);
+  if (input.expectedCodeSha && verified.approval.code_sha !== input.expectedCodeSha.trim().toLowerCase()) {
+    return emptyReceipt("approval_code_sha_mismatch", verified.sha256);
+  }
 
   const fixtures = await buildStage2cFixtures();
+  const plan = planSha256ForFixtures(fixtures);
+  if (verified.approval.plan_sha256 !== plan) return emptyReceipt("approval_plan_sha256_mismatch", verified.sha256);
   for (const pin of verified.approval.fixtures) {
     const built = fixtures.find((fixture) => fixture.invoiceNumber === pin.invoice_number);
     if (!built) return emptyReceipt("fixture_not_pinned", verified.sha256);
@@ -488,17 +822,22 @@ export async function runProductionSafeEntrySeed(input: {
     }
   }
 
+  const mappedEndpoint = input.mappedEndpoint ?? verified.approval.target.endpoint;
+  try {
+    await assertIdentityFirst(input.query, { approval: verified.approval, mode, mappedEndpoint });
+  } catch (error) {
+    return emptyReceipt(closedSafeEntryReason(error), verified.sha256);
+  }
+
   if (!(await detectStage1SchemaReady(input.query))) return emptyReceipt("stage1_schema_absent", verified.sha256);
   if (!(await jobsInactiveColumnPresent(input.query))) return emptyReceipt("jobs_inactive_column_absent", verified.sha256);
 
-  let live: LiveDatabaseIdentity;
+  let schemaFingerprint: string;
   try {
-    live = await readLiveDatabaseIdentity(input.query);
-  } catch {
-    return emptyReceipt("database_identity_unavailable", verified.sha256);
+    schemaFingerprint = await fingerprintSafeEntrySchema(input.query);
+  } catch (error) {
+    return emptyReceipt(closedSafeEntryReason(error), verified.sha256);
   }
-  const identity = assertApprovedDatabaseIdentity({ live, approved: verified.approval.target });
-  if (!identity.ok) return emptyReceipt(identity.reason, verified.sha256);
 
   let now: Date;
   try {
@@ -513,14 +852,22 @@ export async function runProductionSafeEntrySeed(input: {
   });
   if (!window.ok) return emptyReceipt(window.reason, verified.sha256);
 
-  const beforePreflight = await fingerprintProductionTables(input.query);
+  let beforePreflight: Record<string, string>;
+  let countsPreflight: Record<string, number>;
+  try {
+    beforePreflight = await fingerprintProductionTables(input.query);
+    countsPreflight = await countRealProductionRows(input.query);
+  } catch (error) {
+    return emptyReceipt(closedSafeEntryReason(error), verified.sha256);
+  }
 
+  if (!queryTransactionRunner(input.query)) return emptyReceipt("seed_failed", verified.sha256);
+
+  let commitStarted = false;
   try {
     const result = await runQueryTransaction(input.query, async (tx) => {
       await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [PRODUCTION_SAFE_ENTRY_LOCK]);
-      const lockedLive = await readLiveDatabaseIdentity(tx);
-      const lockedIdentity = assertApprovedDatabaseIdentity({ live: lockedLive, approved: verified.approval.target });
-      if (!lockedIdentity.ok) throw new Error(lockedIdentity.reason);
+      await assertIdentityFirst(tx, { approval: verified.approval, mode, mappedEndpoint });
       const lockedNow = await readDbClock(tx);
       const lockedWindow = assertApprovalWindowOpen({
         now: lockedNow,
@@ -530,9 +877,15 @@ export async function runProductionSafeEntrySeed(input: {
       if (!lockedWindow.ok) throw new Error(lockedWindow.reason);
 
       const before = await fingerprintProductionTables(tx);
+      const countsBefore = await countRealProductionRows(tx);
       if (PRODUCTION_SAFE_ENTRY_TABLES.some((table) => beforePreflight[table] !== before[table])) {
         throw new Error("preflight_fingerprint_raced");
       }
+      if (PRODUCTION_SAFE_ENTRY_TABLES.some((table) => countsPreflight[table] !== countsBefore[table])) {
+        throw new Error("real_row_count_drift");
+      }
+      const lockedSchema = await fingerprintSafeEntrySchema(tx);
+      if (lockedSchema !== schemaFingerprint) throw new Error("schema_fingerprint_missing");
 
       const inspections = [];
       for (const fixture of fixtures) {
@@ -573,28 +926,43 @@ export async function runProductionSafeEntrySeed(input: {
       const isolation = await assertSyntheticIsolation(tx);
       if (!isolation.ok) throw new Error(isolation.reason);
       const after = await fingerprintProductionTables(tx);
+      const countsAfter = await countRealProductionRows(tx);
       if (!PRODUCTION_SAFE_ENTRY_TABLES.every((table) => before[table] === after[table])) {
         throw new Error("real_row_fingerprint_drift");
       }
-      return { before, after, written, idempotent: completeCount === 2 };
-    });
+      if (!PRODUCTION_SAFE_ENTRY_TABLES.every((table) => countsBefore[table] === countsAfter[table])) {
+        throw new Error("real_row_count_drift");
+      }
+      const preCommitNow = await readDbClock(tx);
+      const preCommitWindow = assertApprovalWindowOpen({
+        now: preCommitNow,
+        windowStart: verified.approval.window_start,
+        windowEnd: verified.approval.window_end,
+      });
+      if (!preCommitWindow.ok) throw new Error(preCommitWindow.reason);
 
-    const receipt: ProductionSafeEntryReceipt = {
-      ok: true,
-      wrote: result.idempotent ? false : true,
-      idempotent: result.idempotent,
-      reason: "",
-      approvalSha256: verified.sha256,
-      window: { start: verified.approval.window_start, end: verified.approval.window_end },
-      target: { ...verified.approval.target },
-      fixtures: result.written,
-      fingerprints: { before: result.before, after: result.after },
-      note: "UNAPPROVED — offline ready only",
-    };
-    if (receiptContainsSecrets(receipt)) return emptyReceipt("receipt_secret_leak", verified.sha256);
-    return receipt;
+      const receipt: ProductionSafeEntryReceipt = {
+        ok: true,
+        status: "ok",
+        wrote: completeCount === 2 ? false : true,
+        idempotent: completeCount === 2,
+        reason: "",
+        approvalSha256: verified.sha256,
+        window: { start: verified.approval.window_start, end: verified.approval.window_end },
+        target: { ...verified.approval.target },
+        fixtures: written,
+        fingerprints: { before, after },
+        rowCounts: { before: countsBefore, after: countsAfter },
+        schemaFingerprint,
+        note: "UNAPPROVED — offline ready only",
+      };
+      if (receiptContainsSecrets(receipt)) throw new Error("receipt_secret_leak");
+      commitStarted = true;
+      return receipt;
+    });
+    return result;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : "seed_failed";
-    return emptyReceipt(reason, verified.sha256);
+    if (commitStarted) return emptyReceipt("commit_unknown", verified.sha256, "unknown");
+    return emptyReceipt(closedSafeEntryReason(error), verified.sha256);
   }
 }

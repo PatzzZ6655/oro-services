@@ -133,10 +133,18 @@ CLI 播种器：`scripts/seed-stage2c-synthetic-fixtures.mts`。无 HTTP 路由�
 ## Stage 2C+D 离线实现（live / cron 仍 HOLD / UNAPPROVED）
 
 - 生产安全入口：见上文 CLI 与 7 条硬约束。隔离 PostgreSQL 18 测试覆盖批准清单 SHA 不匹配、窗口未开/过期、错误库、禁止分支、PDF 哈希不匹配、故障回滚、严格幂等、12 表指纹不变、回执无密钥。
-- 线上自动回锁 watchdog：`src/lib/platform/gmail-production/watchdog.ts`，默认 OFF 路由 `POST /internal/api/platform/invoice-gmail/watchdog`，开关 `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED`。事务内 `FOR UPDATE` + `clock_timestamp()`。对已过期、缺失/畸形、剩余不足 90 秒或超过 15 分钟上限的开放 gate 一律 `send_enabled=false` 且 `revoked=true`，即使零发送请求。不重开、不重放 `unknown`、不碰真票。并发 tick 幂等。陈旧实例不能绕过截止或重开已撤销 gate。
+- 线上自动回锁 watchdog：`src/lib/platform/gmail-production/watchdog.ts`，默认 OFF 路由 `GET`/`POST /internal/api/platform/invoice-gmail/watchdog`，开关 `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED`。事务内 `FOR UPDATE` + `clock_timestamp()`。对已过期、缺失/畸形、剩余不足 90 秒、超过 15 分钟上限、或 `revoked=true` 但仍开放的 gate 一律 `send_enabled=false` 且 `revoked=true`，即使零发送请求。不重开、不重放 `unknown`、不碰真票。并发 tick 幂等。陈旧实例不能绕过截止或重开已撤销 gate。unknown/fatal 发送立即双品牌 close-only。
 - **不**把该路由写入 `vercel.json` 或 OpenClaw cron。Cron 激活保持 **HOLD / UNAPPROVED**，直至 Pat 单独批准 Stage 2C+D。
 
 2A/2C+D 离线验收与未来 live 准备分开。生产安全入口 live 执行与 watchdog cron 激活仍需单独批准的目标库、精确夹具哈希、原子事务/幂等、只读检查、零真实业务跨库影响、预排恢复、硬截止自动关闭、陈旧部署不可绕过、以及禁止重放。
+
+## F63–F67
+
+- F63：连接前校验批准清单 SHA、窗口、code SHA、URL 覆盖与生产 5 元组；`--isolated-test-mode` 与生产模式分离；连接后先做只读身份检查。
+- F64：数据库 URL 只来自环境变量；错误码封闭；回执在 COMMIT 前检查；不确定 COMMIT 报告 `unknown`。
+- F65：幂等重入核验 lifecycle、job 上 billing_docs 精确计数、published PDF，并对存储 PDF 字节重算 SHA-256。
+- F66：指纹排除 NULL-safe，且只排除已完整核验的钉扎合成行；提交前再次读取 `clock_timestamp()`。12 表对比不是外部并发冻结。
+- F67：`send_enabled=true AND revoked=true` 必须回锁；路由支持 GET+POST 且保持默认 OFF；不写入 cron。
 
 ## 明确不在本 PR 做的事
 

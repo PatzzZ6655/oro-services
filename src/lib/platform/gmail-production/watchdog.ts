@@ -7,9 +7,10 @@ import type { Query } from "@/lib/jobs/queries";
 import type { StaffSession } from "@/lib/auth/session";
 import { staffRole, tokensMatch } from "@/lib/auth/session";
 import { drawingsJson } from "@/lib/draw/http";
-import { parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
+import { closeLiveSendGate, parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
 import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
 import { invoiceGmailProductionWatchdogEnabled } from "@/lib/platform/gmail-production/flags";
+import { closedSafeEntryReason } from "@/lib/platform/gmail-production/production-safe-entry";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 
@@ -45,12 +46,30 @@ export function gateRequiresLockback(input: {
   now: Date;
 }): boolean {
   if (input.sendEnabled !== true) return false;
+  if (input.revoked === true) return true;
   const deadline = parseSessionDeadline(input.updatedBy);
   if (!deadline) return true;
   if (deadline.getTime() <= input.now.getTime()) return true;
   if (deadline.getTime() - input.now.getTime() < REMAINING_WINDOW_SAFETY_MS) return true;
   if (deadline.getTime() - input.now.getTime() > SESSION_DEADLINE_CEILING_MS) return true;
   return false;
+}
+
+export async function closeBothBrandsOnFatalSend(input: {
+  query: Query;
+  updatedBy: string;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const actor = input.updatedBy.trim() || "stage2-fatal-lockback";
+  for (const business of ["emoro", "emporo"] as const) {
+    const closed = await closeLiveSendGate({
+      query: input.query,
+      orgId: DEFAULT_ORG_ID,
+      business,
+      updatedBy: actor,
+    });
+    if (!closed.ok) return closed;
+  }
+  return { ok: true };
 }
 
 export async function runOnlineAutoLockbackWatchdog(input: {
@@ -113,7 +132,7 @@ export async function runOnlineAutoLockbackWatchdog(input: {
   } catch (error) {
     return {
       ok: false,
-      reason: error instanceof Error ? error.message : "watchdog_failed",
+      reason: closedSafeEntryReason(error) === "seed_failed" ? "watchdog_failed" : closedSafeEntryReason(error),
       locked: 0,
       skipped: false,
       replayedUnknown: false,

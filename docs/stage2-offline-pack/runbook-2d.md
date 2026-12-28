@@ -13,22 +13,31 @@
 ## Online auto-lockback watchdog (implemented offline, cron HOLD / UNAPPROVED)
 
 Library: `src/lib/platform/gmail-production/watchdog.ts`  
-Default-OFF route: `POST /internal/api/platform/invoice-gmail/watchdog`  
+Default-OFF route: `GET` and `POST /internal/api/platform/invoice-gmail/watchdog`  
 Flag: `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED` (only the exact string `true` enables it)  
-CLI: `scripts/stage2cd-online-watchdog.mts` (default OFF; this PR keeps `--run` isolated-local only)  
+CLI: `scripts/stage2cd-online-watchdog.mts` (default OFF; DB URL only from `STAGE2_WATCHDOG_DATABASE_URL`; this PR keeps `--run` isolated-local only)  
 Local Stage 2A CLI remains `scripts/stage2-gate-watchdog.mts`
 
 The watchdog:
 
 - Uses real-time `clock_timestamp()` inside a transaction with `FOR UPDATE` row locks.
-- Scans `platform.invoice_gmail_send_gate` for any open gate (`send_enabled = true`) whose `session_deadline` has passed, is missing/malformed, is inside the 90 second remaining-window floor, or exceeds the 15 minute authorized ceiling.
+- Scans `platform.invoice_gmail_send_gate` for any open gate (`send_enabled = true`) whose `session_deadline` has passed, is missing/malformed, is inside the 90 second remaining-window floor, exceeds the 15 minute authorized ceiling, or is inconsistently `revoked = true` while still open.
 - Unconditionally locks back (`send_enabled = false`, `revoked = true`) even with zero incoming send requests, preserving existing `updated_by` audit metadata.
 - Never reopens a gate, never replays `unknown` sends, never touches real invoices.
-- Is idempotent across concurrent watchdog ticks and stale serverless instances.
+- Is idempotent across concurrent watchdog ticks on independent connections and stale serverless instances.
+- Fatal or unknown live send outcomes immediately close both brands. Close-only permission can never reopen.
 
-Owner session or internal `Authorization: Bearer $CRON_SECRET` is required after the flag is on. Auth failure is rejected. Default-OFF rejects before any database write.
+`GET` is reserved for a later approved Vercel Cron `Authorization: Bearer $CRON_SECRET` tick. `POST` is the owner/internal trigger. Default-OFF returns `403` with 0 DB writes.
 
 **Do not add this route to `vercel.json` cron or OpenClaw cron in this PR.** Cron activation stays **HOLD / UNAPPROVED** until Pat separately approves Stage 2C+D.
+
+## Proposed schedule (HOLD / UNAPPROVED — not activated)
+
+- Cadence: every 1 minute during an approved Stage 2C window only.
+- Timeout: 30 seconds (`maxDuration = 30`).
+- Missed tick: the next successful tick still locks any open expired/malformed/revoked-open gate. No send replay.
+- Failure alert: a non-200 watchdog response is an incident. Do not retry sends. Run owner close-only for both brands.
+- Backup close-only protocol: owner `mode: "gate"` with explicit `org_id` + `business` + `enabled: false` for `emoro` and `emporo`. This path cannot enable sending.
 
 ## Steps (future, not this PR) — HOLD / UNAPPROVED
 

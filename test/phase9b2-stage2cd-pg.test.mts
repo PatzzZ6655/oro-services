@@ -11,6 +11,7 @@ import { writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
 import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import {
   fingerprintProductionTables,
+  planSha256ForFixtures,
   PRODUCTION_SAFE_ENTRY_KIND,
   PRODUCTION_SAFE_ENTRY_TABLES,
   readLiveDatabaseIdentity,
@@ -19,11 +20,14 @@ import {
   sha256Hex,
 } from "@/lib/platform/gmail-production/production-safe-entry";
 import {
+  closeBothBrandsOnFatalSend,
   handleInvoiceGmailWatchdogRequest,
   runOnlineAutoLockbackWatchdog,
 } from "@/lib/platform/gmail-production/watchdog";
 import { openIsolatedPg } from "./isolated-pg";
 import { applyA8MockOutboxFixture } from "./a8-pg-fixture";
+
+const CODE_SHA = "31b0908af98ed8f0bdcd42aef5ddce3f71c999cc";
 
 function migrationSql(name: string): string {
   return readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
@@ -47,6 +51,10 @@ async function seedRealRows(db: Awaited<ReturnType<typeof openPg>>) {
     `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
      VALUES ('invoice', 'emoro', 'job-real', false, false, 'EMB_INV_0001', '', 1, 'issued', 'final', false, 'real', 'EMB_INV_0001', '{}'::jsonb)`,
   );
+  await db.query(
+    `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
+     VALUES ('invoice', 'emoro', 'job-real', false, false, NULL, '', 2, 'draft', 'general', false, 'real', 'null-number', '{}'::jsonb)`,
+  );
 }
 
 async function buildApproval(db: Awaited<ReturnType<typeof openPg>>, extras: {
@@ -63,9 +71,11 @@ async function buildApproval(db: Awaited<ReturnType<typeof openPg>>, extras: {
     window_start: extras.windowStart ?? new Date(now - 60_000).toISOString(),
     window_end: extras.windowEnd ?? new Date(now + 30 * 60_000).toISOString(),
     org_id: "oro",
+    code_sha: CODE_SHA,
+    plan_sha256: planSha256ForFixtures(fixtures),
     target: {
-      project: extras.target?.project ?? live.project,
-      branch: extras.target?.branch ?? live.branch,
+      project: extras.target?.project ?? (live.project || "isolated-local"),
+      branch: extras.target?.branch ?? (live.branch || "isolated-rehearsal"),
       endpoint: extras.target?.endpoint ?? live.endpoint,
       database: extras.target?.database ?? live.database,
       role: extras.target?.role ?? live.role,
@@ -82,6 +92,19 @@ async function buildApproval(db: Awaited<ReturnType<typeof openPg>>, extras: {
   };
   const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   return { bytes, sha256: sha256Hex(bytes), manifest, live };
+}
+
+function seedInput(db: Awaited<ReturnType<typeof openPg>>, approval: { bytes: Buffer; sha256: string }, extras: Record<string, unknown> = {}) {
+  return {
+    query: db.query,
+    approvalBytes: approval.bytes,
+    approvalSha256: approval.sha256,
+    authorized: true,
+    mode: "isolated" as const,
+    expectedCodeSha: CODE_SHA,
+    mappedEndpoint: undefined as string | undefined,
+    ...extras,
+  };
 }
 
 test("isolated PostgreSQL major version is at least 16", async () => {
@@ -101,19 +124,15 @@ test("safe-entry rejects approval SHA mismatch, closed windows, wrong DB, hash m
     await seedRealRows(db);
     const approval = await buildApproval(db);
     const unauthorized = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: approval.bytes,
-      approvalSha256: approval.sha256,
+      ...seedInput(db, approval),
       authorized: false,
     });
     assert.equal(unauthorized.ok, false);
     assert.equal(unauthorized.reason, "cli_authorization_required");
 
     const mismatch = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: approval.bytes,
+      ...seedInput(db, approval),
       approvalSha256: "f".repeat(64),
-      authorized: true,
     });
     assert.equal(mismatch.reason, "approval_sha256_mismatch");
 
@@ -121,42 +140,34 @@ test("safe-entry rejects approval SHA mismatch, closed windows, wrong DB, hash m
       windowStart: "2020-01-01T00:00:00.000Z",
       windowEnd: "2020-01-01T01:00:00.000Z",
     });
-    const expiredRun = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: expired.bytes,
-      approvalSha256: expired.sha256,
-      authorized: true,
-    });
+    const expiredRun = await runProductionSafeEntrySeed(seedInput(db, expired));
     assert.equal(expiredRun.reason, "approval_window_expired");
 
     const future = await buildApproval(db, {
       windowStart: "2099-01-01T00:00:00.000Z",
       windowEnd: "2099-01-01T01:00:00.000Z",
     });
-    const futureRun = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: future.bytes,
-      approvalSha256: future.sha256,
-      authorized: true,
-    });
+    const futureRun = await runProductionSafeEntrySeed(seedInput(db, future));
     assert.equal(futureRun.reason, "approval_window_not_open");
 
     const wrongDb = await buildApproval(db, { target: { database: "not-the-live-database" } });
+    const seen: string[] = [];
+    const wrapped = (async (text: string, params?: unknown[]) => {
+      seen.push(text);
+      return db.query(text, params);
+    }) as Query;
+    const { attachQueryTransaction: attach } = await import("@/lib/platform/invoices/query-transaction");
+    attach(wrapped, async (fn) => fn(wrapped));
     const wrongDbRun = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: wrongDb.bytes,
-      approvalSha256: wrongDb.sha256,
-      authorized: true,
+      ...seedInput(db, wrongDb),
+      query: wrapped,
     });
     assert.equal(wrongDbRun.reason, "database_identity_mismatch");
+    assert.equal(seen.some((sql) => /platform\.(invoices|billing_docs|jobs)/i.test(sql)), false);
+    assert.match(seen[0] ?? "", /current_database\(\)/);
 
     const badHash = await buildApproval(db, { mutateHashes: true });
-    const badHashRun = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: badHash.bytes,
-      approvalSha256: badHash.sha256,
-      authorized: true,
-    });
+    const badHashRun = await runProductionSafeEntrySeed(seedInput(db, badHash));
     assert.equal(badHashRun.reason, "fixture_hash_mismatch");
 
     const leftover = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform.invoices WHERE invoice_number LIKE 'TEST_INV_S90%'`);
@@ -184,8 +195,10 @@ test("safe-entry rejects live forbidden branch metadata and never infers identit
       window_start: new Date(Date.now() - 60_000).toISOString(),
       window_end: new Date(Date.now() + 30 * 60_000).toISOString(),
       org_id: "oro",
+      code_sha: CODE_SHA,
+      plan_sha256: planSha256ForFixtures(fixtures),
       target: {
-        project: live.project,
+        project: live.project || "isolated-local",
         branch: "approved-looking-branch",
         endpoint: live.endpoint,
         database: live.database,
@@ -207,6 +220,8 @@ test("safe-entry rejects live forbidden branch metadata and never infers identit
       approvalBytes: bytes,
       approvalSha256: sha256Hex(bytes),
       authorized: true,
+      mode: "isolated",
+      expectedCodeSha: CODE_SHA,
     });
     assert.equal(result.ok, false);
     assert.equal(result.reason, "forbidden_branch_rejected");
@@ -224,10 +239,7 @@ test("safe-entry seeds atomically, rolls back on fault, re-enters only on exact 
     const approval = await buildApproval(db);
 
     const fault = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: approval.bytes,
-      approvalSha256: approval.sha256,
-      authorized: true,
+      ...seedInput(db, approval),
       faultAfterFirstWrite: true,
     });
     assert.equal(fault.ok, false);
@@ -237,43 +249,94 @@ test("safe-entry seeds atomically, rolls back on fault, re-enters only on exact 
     const afterFaultFp = await fingerprintProductionTables(db.query);
     for (const table of PRODUCTION_SAFE_ENTRY_TABLES) assert.equal(afterFaultFp[table], before[table], table);
 
-    const first = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: approval.bytes,
-      approvalSha256: approval.sha256,
-      authorized: true,
-    });
+    const first = await runProductionSafeEntrySeed(seedInput(db, approval));
     assert.equal(first.ok, true, first.reason);
     assert.equal(first.wrote, true);
     assert.equal(first.idempotent, false);
+    assert.equal(first.status, "ok");
     assert.equal(receiptContainsSecrets(first), false);
     assert.equal(JSON.stringify(first).includes(db.url), false);
     assert.equal(JSON.stringify(first).includes("oro_test:oro_test"), false);
     for (const table of PRODUCTION_SAFE_ENTRY_TABLES) {
       assert.equal(first.fingerprints?.before[table], first.fingerprints?.after[table], table);
       assert.equal(first.fingerprints?.after[table], before[table], table);
+      assert.equal(first.rowCounts?.before[table], first.rowCounts?.after[table], table);
     }
 
-    const second = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: approval.bytes,
-      approvalSha256: approval.sha256,
-      authorized: true,
-    });
+    const second = await runProductionSafeEntrySeed(seedInput(db, approval));
     assert.equal(second.ok, true, second.reason);
     assert.equal(second.idempotent, true);
     assert.equal(second.wrote, false);
 
     await db.query(`UPDATE platform.jobs SET status = 'In Progress' WHERE notion_id = 'stage2c-synthetic-emoro'`);
-    const conflict = await runProductionSafeEntrySeed({
-      query: db.query,
-      approvalBytes: approval.bytes,
-      approvalSha256: approval.sha256,
-      authorized: true,
-    });
+    const conflict = await runProductionSafeEntrySeed(seedInput(db, approval));
     assert.equal(conflict.ok, false);
     assert.equal(conflict.reason, "pinned_field_mismatch");
   } finally {
+    await db.close();
+  }
+});
+
+test("F65 re-entry fails closed on tampered bytes, missing lifecycle, extra billing_docs, and metadata mismatch", async () => {
+  const db = await openPg();
+  try {
+    await seedRealRows(db);
+    const approval = await buildApproval(db);
+    const seeded = await runProductionSafeEntrySeed(seedInput(db, approval));
+    assert.equal(seeded.ok, true, seeded.reason);
+
+    await db.query(
+      `UPDATE platform.invoice_send_attachment
+          SET content = $1
+        WHERE kind = 'tax_invoice'
+          AND store_key IN (SELECT 'source:' || id::text FROM platform.billing_docs WHERE number = 'TEST_INV_S901')`,
+      [Buffer.from("%PDF-tampered-bytes")],
+    );
+    const tampered = await runProductionSafeEntrySeed(seedInput(db, approval));
+    assert.equal(tampered.ok, false);
+    assert.equal(tampered.reason, "attachment_bytes_mismatch");
+
+    await db.query(`DELETE FROM platform.invoice_lifecycle_review WHERE notion_id = 'stage2c-notion-s902'`);
+    const missingLifecycle = await runProductionSafeEntrySeed(seedInput(db, approval));
+    assert.equal(missingLifecycle.ok, false);
+    assert.equal(["lifecycle_mismatch", "partial_or_conflicting_record", "attachment_bytes_mismatch"].includes(missingLifecycle.reason), true);
+
+    await db.query(
+      `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
+       VALUES ('invoice', 'emoro', 'stage2c-synthetic-emoro', true, false, 'TEST_INV_S901-EXTRA', '', 2, 'issued', 'general', false, 'extra', 'extra', '{}'::jsonb)`,
+    );
+    const extra = await runProductionSafeEntrySeed(seedInput(db, approval));
+    assert.equal(extra.ok, false);
+    assert.equal(extra.reason, "billing_docs_job_conflict");
+  } finally {
+    await db.close();
+  }
+});
+
+test("F66 NULL billing_docs numbers stay in fingerprints and lock-wait window crossing rolls back", async () => {
+  const db = await openPg();
+  const holder = new pg.Client({ connectionString: db.url });
+  await holder.connect();
+  try {
+    await seedRealRows(db);
+    const before = await fingerprintProductionTables(db.query);
+    assert.equal(Boolean(before.billing_docs), true);
+    const approval = await buildApproval(db, {
+      windowStart: new Date(Date.now() - 1_000).toISOString(),
+      windowEnd: new Date(Date.now() + 1_500).toISOString(),
+    });
+    await holder.query("BEGIN");
+    await holder.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, ["stage2c-production-safe-entry"]);
+    const pending = runProductionSafeEntrySeed(seedInput(db, approval));
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await holder.query("COMMIT");
+    const crossed = await pending;
+    assert.equal(crossed.ok, false);
+    assert.equal(crossed.reason, "approval_window_expired");
+    const leftover = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform.invoices WHERE invoice_number IN ('TEST_INV_S901','TEST_INV_S902')`);
+    assert.equal(leftover[0]?.n, "0");
+  } finally {
+    await holder.end().catch(() => undefined);
     await db.close();
   }
 });
@@ -288,6 +351,19 @@ test("safe-entry CLI stays default-OFF and local seeder remains local-only", () 
   ], { encoding: "utf8" });
   assert.equal(cli.status, 2);
   assert.match(cli.stderr, /cli_authorization_required/);
+
+  const argvUrl = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+    "--experimental-strip-types",
+    "--import",
+    "./test/register.mjs",
+    "scripts/stage2c-production-safe-entry-seed.mts",
+    "--authorize-stage2c-production-safe-entry",
+    "--database-url",
+    "postgres://oro_test:oro_test@127.0.0.1:5432/oro_a2_test",
+  ], { encoding: "utf8" });
+  assert.equal(argvUrl.status, 2);
+  assert.match(argvUrl.stderr, /argv_database_url_forbidden/);
 
   const local = spawnSync(process.execPath, [
     "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
@@ -338,10 +414,24 @@ test("online watchdog default-OFF, expired/malformed lockback, idempotent concur
     });
     assert.equal(disabledHandler.status, 403);
 
+    const clientA = new pg.Client({ connectionString: db.url });
+    const clientB = new pg.Client({ connectionString: db.url });
+    await clientA.connect();
+    await clientB.connect();
+    const queryA: Query = attachQueryTransaction(
+      async (text, params = []) => (await clientA.query(text, params)).rows as never[],
+      async (fn) => withPgClientTransaction(clientA, fn),
+    );
+    const queryB: Query = attachQueryTransaction(
+      async (text, params = []) => (await clientB.query(text, params)).rows as never[],
+      async (fn) => withPgClientTransaction(clientB, fn),
+    );
     const [first, second] = await Promise.all([
-      runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true }),
-      runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true }),
+      runOnlineAutoLockbackWatchdog({ query: queryA, enabled: true }),
+      runOnlineAutoLockbackWatchdog({ query: queryB, enabled: true }),
     ]);
+    await clientA.end();
+    await clientB.end();
     assert.equal(first.ok, true);
     assert.equal(second.ok, true);
     const locked = await db.query<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(
@@ -371,15 +461,23 @@ test("online watchdog default-OFF, expired/malformed lockback, idempotent concur
 
     await db.query(
       `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
-       VALUES ('oro', 'emporo', true, false, clock_timestamp(), 'malformed-no-deadline')`,
+       VALUES ('oro', 'emporo', true, true, clock_timestamp(), $1)`,
+      [`pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`],
     );
-    const malformed = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
-    assert.equal(malformed.ok, true);
+    const revokedOpen = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(revokedOpen.ok, true);
     const emporo = await db.query<{ send_enabled: boolean; revoked: boolean }>(
       `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE business='emporo'`,
     );
     assert.equal(emporo[0]?.send_enabled, false);
     assert.equal(emporo[0]?.revoked, true);
+
+    const closed = await closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "fatal-test" });
+    assert.equal(closed.ok, true);
+    const both = await db.query<{ send_enabled: boolean; revoked: boolean }>(
+      `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id='oro'`,
+    );
+    assert.equal(both.every((row) => row.send_enabled === false && row.revoked === true), true);
 
     const again = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
     assert.equal(again.ok, true);
@@ -401,7 +499,7 @@ test("watchdog CLI stays default-OFF", () => {
   assert.match(cli.stdout, /default_off/);
 });
 
-test("safe-entry CLI writes a secret-free receipt on isolated PG 18", async () => {
+test("safe-entry CLI writes a secret-free receipt on isolated PG", async () => {
   const db = await openPg();
   try {
     await seedRealRows(db);
@@ -416,13 +514,17 @@ test("safe-entry CLI writes a secret-free receipt on isolated PG 18", async () =
       "./test/register.mjs",
       "scripts/stage2c-production-safe-entry-seed.mts",
       "--authorize-stage2c-production-safe-entry",
+      "--isolated-test-mode",
       "--approval-file",
       file,
       "--approval-sha256",
       approval.sha256,
-      "--database-url",
-      db.url,
-    ], { encoding: "utf8" });
+      "--code-sha",
+      CODE_SHA,
+    ], {
+      encoding: "utf8",
+      env: { ...process.env, STAGE2_SAFE_ENTRY_DATABASE_URL: db.url },
+    });
     assert.equal(cli.status, 0, cli.stderr || cli.stdout);
     assert.equal(cli.stdout.includes(db.url), false);
     assert.equal(/postgres(?:ql)?:\/\//i.test(cli.stdout), false);
