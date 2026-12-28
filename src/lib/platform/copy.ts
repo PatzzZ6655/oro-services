@@ -207,7 +207,7 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
         [business],
       ),
       query<{ notion_id: string; invoice_number: string; status: string | null; invoice_type: string | null; issue_date: unknown; amount_ex_gst: unknown; reminder_send: boolean | null; pm_email: string | null }>(
-        `SELECT notion_id, invoice_number, status, invoice_type, issue_date, amount_ex_gst, reminder_send, pm_email FROM platform.invoices WHERE business = $1`,
+        `SELECT notion_id, invoice_number, status, invoice_type, issue_date, amount_ex_gst, reminder_send, pm_email FROM platform.invoices WHERE business = $1 AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%'`,
         [business],
       ),
       query<{ notion_id: string; warranty_number: string; status: string | null; aftercare_stage: string | null; start_date: unknown }>(

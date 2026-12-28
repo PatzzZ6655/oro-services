@@ -53,27 +53,31 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
     `SELECT j.notion_id AS id, j.business, COALESCE(j.address, '') AS address, COALESCE(j.status, '') AS status,
         COALESCE(j.scheduled_at, '') AS scheduled_at, COALESCE(j.completed_at, '') AS completed_at,
         COALESCE(j.notion_created_at::text, '') AS created_at,
-        EXISTS (SELECT 1 FROM platform.invoices i WHERE i.job_id = j.notion_id) AS has_invoice,
+        EXISTS (SELECT 1 FROM platform.invoices i WHERE i.job_id = j.notion_id AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%') AS has_invoice,
         COALESCE((SELECT i.issue_date FROM platform.invoices i
           WHERE i.job_id = j.notion_id
+            AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%'
             AND COALESCE(i.paid_date, '') = ''
             AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
             AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
           ORDER BY i.issue_date LIMIT 1), '') AS issue_date,
         COALESCE((SELECT i.status FROM platform.invoices i
           WHERE i.job_id = j.notion_id
+            AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%'
             AND COALESCE(i.paid_date, '') = ''
             AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
             AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
           ORDER BY i.issue_date LIMIT 1), '') AS invoice_status,
         COALESCE((SELECT i.notion_id FROM platform.invoices i
           WHERE i.job_id = j.notion_id
+            AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%'
             AND COALESCE(i.paid_date, '') = ''
             AND lower(COALESCE(i.status, '')) NOT LIKE 'paid%'
             AND lower(COALESCE(i.status, '')) NOT LIKE '%bad debt%'
           ORDER BY i.issue_date LIMIT 1), '') AS invoice_id,
         EXISTS (SELECT 1 FROM platform.invoices i
           WHERE i.job_id = j.notion_id
+            AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%'
             AND (COALESCE(i.paid_date, '') <> '' OR lower(COALESCE(i.status, '')) LIKE 'paid%')) AS paid,
         COALESCE((SELECT v.visit_date FROM platform.job_visits v
           WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> ''

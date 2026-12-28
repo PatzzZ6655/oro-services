@@ -83,13 +83,21 @@ export function productionGmailCredentialsPresent(
   return true;
 }
 
+/** Stage 2 recipient lock. Hotmail is intentionally excluded. */
 export const PAT_PRIVATE_TEST_INBOXES = [
   "zhuyubskl@gmail.com",
-  "zhuyubskl@hotmail.com",
 ] as const;
 
 export function isPatPrivateTestInbox(value: string): boolean {
   return (PAT_PRIVATE_TEST_INBOXES as readonly string[]).includes(value.trim().toLowerCase());
+}
+
+export function invoiceGmailProductionStage2bProbeOnly(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return invoiceGmailProductionStage2ProbeEnabled(env)
+    && !invoiceGmailProductionSendEnabled(env)
+    && !invoiceGmailProductionReconcileEnabled(env);
 }
 
 export function productionGmailSendReady(

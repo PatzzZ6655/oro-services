@@ -78,8 +78,8 @@ async function seedInvoice(db: Awaited<ReturnType<typeof openStage1Pg>>, invoice
   );
   const invoiceId = inserted[0]!.id;
   await db.query(
-    `INSERT INTO platform.invoices (notion_id, business, invoice_number, status, invoice_type, amount_ex_gst, document_status, delivery_status)
-     VALUES ($1, $2, $3, 'Draft', 'general', 100.00, 'draft', $4)`,
+    `INSERT INTO platform.invoices (notion_id, business, invoice_number, status, invoice_type, amount_ex_gst, document_status, delivery_status, inactive)
+     VALUES ($1, $2, $3, 'Draft', 'general', 100.00, 'draft', $4, true)`,
     [notionId, business, invoiceNumber, extras.sent ? "sent" : "not_sent"],
   );
   await db.query(
@@ -949,7 +949,7 @@ test("F37 revoke during getProfile aborts with 0 POSTs and beforePost CAS has on
       },
       fetchImpl: async (url) => {
         if (String(url).includes("oauth2.googleapis.com/token")) {
-          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata" }), { status: 200 });
         }
         if (String(url).includes("/profile")) {
           return new Response(JSON.stringify({ emailAddress: "pat.z@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
@@ -1136,7 +1136,7 @@ test("F37 real transport revokes during getProfile with 0 POSTs and CAS race has
       now: afterUndo(ready.queuedAt),
       fetchImpl: async (url) => {
         if (String(url).includes("oauth2.googleapis.com/token")) {
-          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata" }), { status: 200 });
         }
         if (String(url).includes("/profile")) {
           await revokeInvoiceSendApproval({ query: db.query, approvalId: ready.approval.id });
@@ -1335,7 +1335,7 @@ test("F40 clean pre-POST failure releases the barrier and a fresh approval can r
       now: afterUndo(profileReady.queuedAt),
       fetchImpl: async (url) => {
         if (String(url).includes("oauth2.googleapis.com/token")) {
-          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata" }), { status: 200 });
         }
         return new Response(JSON.stringify({ emailAddress: "other@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
       },

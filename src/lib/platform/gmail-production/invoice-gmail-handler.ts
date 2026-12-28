@@ -8,6 +8,7 @@ import {
   invoiceGmailProductionReconcileEnabled,
   invoiceGmailProductionSendEnabled,
   invoiceGmailProductionStage2ProbeEnabled,
+  invoiceGmailProductionStage2bProbeOnly,
 } from "@/lib/platform/gmail-production/flags";
 import { bodySha256 } from "@/lib/platform/gmail-production/mime";
 import {
@@ -19,10 +20,14 @@ import {
   type ProductionSendTransport,
 } from "@/lib/platform/gmail-production/production-send";
 import { createProductionGmailReconcileClient } from "@/lib/platform/gmail-production/reconcile-client";
-import { writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
+import { createProductionGmailStage2ProbeClient } from "@/lib/platform/gmail-production/stage2-probe-client";
+import { closeLiveSendGate, writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
 import { loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource } from "@/lib/platform/gmail-production/source-record";
 import { readEmailOutbox } from "@/lib/platform/outbox/store";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
+import { APPROVAL_WINDOW_MS, assertStage2SyntheticAuthorizationBudget } from "@/lib/platform/gmail-production/send-window";
+import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
+import { staffRole } from "@/lib/auth/session";
 
 function disabled(mode: string): Response {
   return drawingsJson({ ok: false, mode, sent: false, reason: "disabled", message: "Production Gmail is off. Nothing was sent." }, 403);
@@ -39,6 +44,19 @@ function clientPayloadPresent(input: Record<string, unknown>): boolean {
     || input.taxPdfSha256 !== undefined;
 }
 
+function explicitOrgId(body: Record<string, unknown>): string {
+  return typeof body.orgId === "string" ? body.orgId.trim() : typeof body.org_id === "string" ? body.org_id.trim() : "";
+}
+
+function explicitBusiness(body: Record<string, unknown>): string {
+  return typeof body.business === "string" ? body.business.trim() : "";
+}
+
+function closeOnlyRequested(body: Record<string, unknown>): boolean {
+  if (body.sendEnabled === true || body.enabled === true) return false;
+  return body.sendEnabled === false || body.enabled === false || body.closeOnly === true;
+}
+
 export async function handleInvoiceGmailRequest(input: {
   session: StaffSession;
   body: Record<string, unknown>;
@@ -53,6 +71,7 @@ export async function handleInvoiceGmailRequest(input: {
   const mode = typeof body.mode === "string" ? body.mode : "";
   const jobId = typeof body.jobId === "string" ? body.jobId.trim() : "";
   const invoiceNumber = typeof body.invoiceNumber === "string" ? body.invoiceNumber.trim() : "";
+  const stage2bOnly = invoiceGmailProductionStage2bProbeOnly(env);
 
   if (mode === "probe") {
     if (!invoiceGmailProductionStage2ProbeEnabled(env)) return disabled(mode);
@@ -71,11 +90,76 @@ export async function handleInvoiceGmailRequest(input: {
     if (!owner.ok) return drawingsJson({ ok: false, message: "This request is not authorized." }, owner.status);
     const probed = await probeProductionGmailReadiness({
       query: input.query,
-      gmail: input.gmail ?? createProductionGmailReconcileClient({}),
+      gmail: input.gmail ?? createProductionGmailStage2ProbeClient({ env }),
       probeMessageId: typeof body.probeMessageId === "string" ? body.probeMessageId : "",
       env,
     });
     return drawingsJson(probed, probed.overallOk ? 200 : 403);
+  }
+
+  if (mode === "gate") {
+    if (!input.session?.email || staffRole(input.session.email) !== "owner") {
+      return drawingsJson({ ok: false, message: "This request is not authorized." }, input.session?.email ? 403 : 401);
+    }
+    const orgId = explicitOrgId(body);
+    const business = explicitBusiness(body);
+    if (!orgId || !business) {
+      return drawingsJson({ ok: false, reason: "org_business_required", message: "Explicit org_id and business are required." }, 400);
+    }
+    if (orgId !== DEFAULT_ORG_ID) {
+      return drawingsJson({ ok: false, reason: "org_mismatch" }, 403);
+    }
+    if (business !== "emoro" && business !== "emporo") {
+      return drawingsJson({ ok: false, reason: "brand_mismatch" }, 403);
+    }
+    if (closeOnlyRequested(body)) {
+      const closed = await closeLiveSendGate({
+        query: input.query,
+        orgId,
+        business,
+        updatedBy: input.session.email,
+      });
+      return drawingsJson({ ok: closed.ok, sendEnabled: false, revoked: false, closeOnly: true, reason: closed.ok ? "" : closed.reason }, closed.ok ? 200 : 409);
+    }
+    if (stage2bOnly || !invoiceGmailProductionSendEnabled(env)) return disabled(mode);
+    if (body.sendEnabled !== true && body.enabled !== true) {
+      return drawingsJson({ ok: false, reason: "gate_enable_rejected" }, 403);
+    }
+    if (!jobId || !invoiceNumber) {
+      return drawingsJson({ ok: false, message: "Choose the job and invoice." }, 400);
+    }
+    const loadedGate = await loadAuthoritativeInvoiceRecord({ query: input.query, jobId, invoiceNumber });
+    if (!loadedGate.ok) {
+      const status = loadedGate.reason === "ambiguous_invoice_lookup" ? 409 : 404;
+      return drawingsJson({ ok: false, reason: loadedGate.reason, message: "The invoice record could not be read." }, status);
+    }
+    const boundGate = bindOwnerActor({
+      session: input.session,
+      record: loadedGate.record,
+      clientOrgId: orgId,
+      clientBusiness: business,
+      clientApproved: body.approved,
+    });
+    if (!boundGate.ok) return drawingsJson({ ok: false, message: "This request is not authorized." }, boundGate.status);
+    await writeLiveSendGate({
+      query: input.query,
+      orgId: boundGate.actor.orgId,
+      business: boundGate.record.business,
+      sendEnabled: true,
+      revoked: body.revoked === true,
+      updatedBy: boundGate.actor.email,
+    });
+    return drawingsJson({ ok: true, sendEnabled: true, revoked: body.revoked === true });
+  }
+
+  if (stage2bOnly) {
+    return drawingsJson({
+      ok: false,
+      mode,
+      sent: false,
+      reason: "stage2b_probe_only",
+      message: "Stage 2B is read-only. Nothing was sent.",
+    }, 403);
   }
 
   if (!jobId || !invoiceNumber) {
@@ -107,6 +191,13 @@ export async function handleInvoiceGmailRequest(input: {
       env,
     });
     if (!source.ok) return drawingsJson({ ok: false, reason: source.reason }, 409);
+    const budget = await assertStage2SyntheticAuthorizationBudget({
+      query: input.query,
+      invoiceNumber: source.source.invoiceNumber,
+      taxPdfSha256: source.source.taxSha256,
+      companionPdfSha256: source.source.companionSha256,
+    });
+    if (!budget.ok) return drawingsJson({ ok: false, reason: budget.reason }, 409);
     const created = await createInvoiceSendApproval({
       query: input.query,
       orgId: bound.actor.orgId,
@@ -124,7 +215,7 @@ export async function handleInvoiceGmailRequest(input: {
       bodyText: source.source.bodyText,
       sendMode: source.source.sendMode,
       notionId: source.source.notionId,
-      expiresAt: new Date((input.now ?? new Date()).getTime() + 15 * 60 * 1000),
+      expiresAt: new Date((input.now ?? new Date()).getTime() + APPROVAL_WINDOW_MS),
       authorizedBy: bound.actor.email,
     });
     return drawingsJson({ ok: created.ok, approvalId: created.ok ? created.approval.id : "", reason: created.ok ? "" : created.reason }, created.ok ? 200 : 409);
@@ -175,18 +266,6 @@ export async function handleInvoiceGmailRequest(input: {
     return drawingsJson({ ok: revoked, revoked }, revoked ? 200 : 409);
   }
 
-  if (mode === "gate") {
-    if (!invoiceGmailProductionSendEnabled(env)) return disabled(mode);
-    await writeLiveSendGate({
-      query: input.query,
-      business: bound.record.business,
-      sendEnabled: body.sendEnabled === true,
-      revoked: body.revoked === true,
-      updatedBy: bound.actor.email,
-    });
-    return drawingsJson({ ok: true, sendEnabled: body.sendEnabled === true, revoked: body.revoked === true });
-  }
-
   if (mode === "send" || mode === "dispatch") {
     if (!invoiceGmailProductionSendEnabled(env)) return disabled(mode);
     if (clientPayloadPresent(body)) return drawingsJson({ ok: false, reason: "client_payload_rejected" }, 400);
@@ -220,7 +299,7 @@ export async function handleInvoiceGmailRequest(input: {
     const recovered = await recoverUnknownProductionSend({
       query: input.query,
       outboxId,
-      gmail: input.gmail ?? createProductionGmailReconcileClient({}),
+      gmail: input.gmail ?? createProductionGmailReconcileClient({ env }),
       actorEmail: bound.actor.email,
       business: bound.record.business,
       invoiceId: bound.record.invoiceId,

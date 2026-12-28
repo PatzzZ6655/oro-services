@@ -387,7 +387,8 @@ async function listOwnedInvoicesForJob(input: { business: InvoiceBusiness; jobId
   }>(
     `SELECT notion_id, invoice_number, status, invoice_type, paid_date
      FROM platform.invoices
-     WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
+     WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')
+       AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%'`,
     [input.business, input.jobId],
   ).catch(() => []);
   const wanted = input.type.trim().toLowerCase();

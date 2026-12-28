@@ -149,7 +149,7 @@ async function loadActivity(query: Query): Promise<Omit<WorkbenchActivityEvent, 
 
   if (await tableExists(query, "platform.invoices")) {
     const invoices = await query<{ notion_id: string; business: string; job_id: string | null; invoice_number: string | null; status: string | null; copied_at: string | Date | null }>(
-      `SELECT notion_id, business, job_id, invoice_number, status, copied_at FROM platform.invoices ORDER BY copied_at DESC NULLS LAST LIMIT 40`,
+      `SELECT notion_id, business, job_id, invoice_number, status, copied_at FROM platform.invoices WHERE coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%' ORDER BY copied_at DESC NULLS LAST LIMIT 40`,
     ).catch(() => []);
     for (const row of invoices) {
       const business = asBusiness(row.business);

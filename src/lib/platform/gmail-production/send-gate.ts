@@ -52,6 +52,34 @@ export async function writeLiveSendGate(input: {
   );
 }
 
+/** Emergency close-only. Never enables sending. Missing row stays closed. */
+export async function closeLiveSendGate(input: {
+  query: Query;
+  orgId: string;
+  business: string;
+  updatedBy: string;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const orgId = input.orgId.trim();
+  const business = input.business.trim();
+  if (orgId !== DEFAULT_ORG_ID) return { ok: false, reason: "org_mismatch" };
+  if (business !== "emoro" && business !== "emporo") return { ok: false, reason: "brand_mismatch" };
+  if (!input.updatedBy.trim()) return { ok: false, reason: "actor_required" };
+  await writeLiveSendGate({
+    query: input.query,
+    orgId,
+    business,
+    sendEnabled: false,
+    revoked: false,
+    updatedBy: input.updatedBy,
+  });
+  const rows = await input.query<{ send_enabled: boolean; revoked: boolean }>(
+    `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id = $1 AND business = $2`,
+    [orgId, business],
+  );
+  if (rows.length !== 1 || rows[0]?.send_enabled === true) return { ok: false, reason: "gate_close_failed" };
+  return { ok: true };
+}
+
 export async function assertLiveSendGateOpen(input: {
   query: Query;
   orgId?: string;

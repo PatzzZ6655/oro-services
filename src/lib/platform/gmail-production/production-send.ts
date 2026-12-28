@@ -12,6 +12,13 @@ import {
 } from "@/lib/platform/outbox/gmail-reconcile";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
+import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
+import { isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
+import {
+  assertApprovalWindowOpen,
+  assertStage2SyntheticAuthorizationBudget,
+  lockBackExpiredSendGate,
+} from "@/lib/platform/gmail-production/send-window";
 import type { Business } from "@/lib/jobs-app/types";
 import {
   invoiceGmailProductionReconcileEnabled,
@@ -169,7 +176,64 @@ async function assertApprovalLive(query: Query, approvalId: string, now: Date): 
   const approval = await readInvoiceSendApproval(query, approvalId);
   if (!approval) return { ok: false, reason: "approval_missing" };
   if (approval.revokedAt) return { ok: false, reason: "approval_revoked" };
-  if (Date.parse(approval.expiresAt) <= now.getTime()) return { ok: false, reason: "approval_expired" };
+  const window = await assertApprovalWindowOpen({ query, expiresAt: approval.expiresAt, now });
+  if (!window.ok) {
+    if (window.reason === "approval_expired" || window.reason === "remaining_window_insufficient") {
+      await lockBackExpiredSendGate({
+        query,
+        orgId: approval.orgId,
+        business: approval.business,
+        updatedBy: "stage2-auto-lock-back",
+      }).catch(() => undefined);
+    }
+    return window;
+  }
+  return { ok: true };
+}
+
+async function assertApprovalSendGuard(input: {
+  query: Query;
+  approval: { sendMode: string; notionId: string; business: string; invoiceNumber: string; invoiceId: string; invoiceVersion: string };
+  jobId: string;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!input.approval.notionId) return { ok: true };
+  if (input.approval.sendMode === "synthetic_probe") {
+    const docs = await input.query<{ is_test: unknown; job_id: string }>(
+      `SELECT is_test, job_id FROM platform.billing_docs WHERE id = $1::uuid`,
+      [input.approval.invoiceId],
+    );
+    const invoices = await input.query<{ inactive: unknown }>(
+      `SELECT inactive FROM platform.invoices WHERE invoice_number = $1`,
+      [input.approval.invoiceNumber],
+    );
+    if (docs.length !== 1 || invoices.length !== 1) return { ok: false, reason: "synthetic_record_required" };
+    if (!isUnifiedSyntheticRecord({
+      isTest: docs[0]!.is_test,
+      inactive: invoices[0]!.inactive,
+      invoiceNumber: input.approval.invoiceNumber,
+      jobId: docs[0]!.job_id,
+    })) {
+      return { ok: false, reason: "synthetic_record_required" };
+    }
+    const synthetic = await assertSyntheticInvoiceSendAllowed(input.query, {
+      notionId: input.approval.notionId,
+      business: input.approval.business as Business,
+      invoiceNumber: input.approval.invoiceNumber,
+      invoiceId: input.approval.invoiceId,
+      jobId: input.jobId || docs[0]!.job_id,
+      isTest: docs[0]!.is_test,
+      inactive: invoices[0]!.inactive,
+    });
+    if (!synthetic.ok) return synthetic;
+    return { ok: true };
+  }
+  const guard = await assertInvoiceSendAllowed(input.query, {
+    notionId: input.approval.notionId,
+    business: input.approval.business as Business,
+    invoiceNumber: input.approval.invoiceNumber,
+    lifecycleVersion: Number(input.approval.invoiceVersion) || undefined,
+  });
+  if (!guard.ok) return guard;
   return { ok: true };
 }
 
@@ -207,15 +271,17 @@ export async function enqueueProductionGmailSend(input: {
     invoiceNumber: approval.invoiceNumber,
   });
   if (history.blocked) return empty(history.reason, "blocked");
-  if (approval.notionId) {
-    const guard = await assertInvoiceSendAllowed(input.query, {
-      notionId: approval.notionId,
-      business: approval.business as Business,
-      invoiceNumber: approval.invoiceNumber,
-      lifecycleVersion: Number(approval.invoiceVersion) || undefined,
-    });
-    if (!guard.ok) return empty(guard.reason, "blocked");
-  }
+  const live = await assertApprovalLive(input.query, approval.id, now);
+  if (!live.ok) return empty(live.reason, "blocked");
+  const guarded = await assertApprovalSendGuard({ query: input.query, approval, jobId: input.jobId });
+  if (!guarded.ok) return empty(guarded.reason, "blocked");
+  const budget = await assertStage2SyntheticAuthorizationBudget({
+    query: input.query,
+    invoiceNumber: approval.invoiceNumber,
+    taxPdfSha256: approval.taxPdfSha256,
+    companionPdfSha256: approval.companionPdfSha256,
+  });
+  if (!budget.ok) return empty(budget.reason, "blocked");
   const store = input.store ?? createPostgresDurableAttachmentStore(input.query);
   const source = await readVerifiedDualAttachments({
     store,
@@ -443,11 +509,16 @@ export async function atomicBeforePost(input: {
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     return await runQueryTransaction(input.query, async (tx) => {
+      const clock = await tx<{ now: string | Date }>(`SELECT NOW() AS now`);
+      const dbNow = clock[0]?.now instanceof Date ? clock[0].now : new Date(String(clock[0]?.now ?? ""));
+      if (!Number.isFinite(dbNow.getTime())) return { ok: false as const, reason: "db_clock_unavailable" };
       const gate = await tx<{ send_enabled: boolean; revoked: boolean }>(
-        `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE business = $1 FOR UPDATE`,
-        [input.business],
+        `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id = $1 AND business = $2 FOR UPDATE`,
+        [input.orgId, input.business],
       );
-      if (!gate[0] || gate[0].revoked || !gate[0].send_enabled) return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
+      if (gate.length !== 1 || !gate[0] || gate[0].revoked || !gate[0].send_enabled) {
+        return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
+      }
       const approval = await tx<{ org_id: string; business: string; revoked_at: string | Date | null; expires_at: string | Date; send_mode: string; to_header: string }>(
         `SELECT org_id, business, revoked_at, expires_at, send_mode, to_header FROM platform.invoice_send_approval WHERE id = $1::uuid FOR UPDATE`,
         [input.approvalId],
@@ -457,7 +528,15 @@ export async function atomicBeforePost(input: {
         return { ok: false as const, reason: "ownership_mismatch" };
       }
       if (approval[0].revoked_at) return { ok: false as const, reason: "approval_revoked" };
-      if (new Date(approval[0].expires_at).getTime() <= input.now.getTime()) return { ok: false as const, reason: "approval_expired" };
+      const remaining = new Date(approval[0].expires_at).getTime() - dbNow.getTime();
+      if (remaining <= 0) {
+        await tx(
+          `UPDATE platform.invoice_gmail_send_gate SET send_enabled = false, updated_at = NOW(), updated_by = $3 WHERE org_id = $1 AND business = $2`,
+          [input.orgId, input.business, "stage2-auto-lock-back"],
+        );
+        return { ok: false as const, reason: "approval_expired" };
+      }
+      if (remaining < 90_000) return { ok: false as const, reason: "remaining_window_insufficient" };
       const mode = approval[0].send_mode === "customer" ? "customer" : "synthetic_probe";
       if (mode === "synthetic_probe") {
         if (!invoiceGmailProductionSyntheticProbeEnabled(input.env)) return { ok: false as const, reason: "synthetic_probe_off" };
@@ -611,15 +690,8 @@ export async function dispatchProductionGmailSend(input: {
     });
     if (history.blocked) return empty(history.reason, "blocked");
   }
-  if (approval.notionId) {
-    const guard = await assertInvoiceSendAllowed(input.query, {
-      notionId: approval.notionId,
-      business: approval.business as Business,
-      invoiceNumber: approval.invoiceNumber,
-      lifecycleVersion: Number(approval.invoiceVersion) || undefined,
-    });
-    if (!guard.ok) return empty(guard.reason, "blocked");
-  }
+  const guarded = await assertApprovalSendGuard({ query: input.query, approval, jobId: input.jobId ?? "" });
+  if (!guarded.ok) return empty(guarded.reason, "blocked");
 
   const claimToken = crypto.randomUUID();
   let outbox: EmailOutboxRow | null = null;

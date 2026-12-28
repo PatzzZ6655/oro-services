@@ -267,7 +267,7 @@ test("F24 production reconcile client requests exact fields and metadata allowli
     },
     fetchImpl: async (url) => {
       if (String(url).includes("oauth2.googleapis.com/token")) {
-        return new Response(JSON.stringify({ access_token: "token", token_type: "Bearer", expires_in: 3600 }), { status: 200, headers: { "content-type": "application/json" } });
+        return new Response(JSON.stringify({ access_token: "token", token_type: "Bearer", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata" }), { status: 200, headers: { "content-type": "application/json" } });
       }
       return new Response("   ", { status: 200, headers: { "content-type": "application/json" } });
     },
@@ -290,7 +290,7 @@ test("F33 OAuth cache is credential-scoped and profile mismatch aborts", async (
   const fetchImpl: typeof fetch = async (url) => {
     if (String(url).includes("oauth2.googleapis.com/token")) {
       refreshes += 1;
-      return new Response(JSON.stringify({ access_token: `tok-${refreshes}`, token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+      return new Response(JSON.stringify({ access_token: `tok-${refreshes}`, token_type: "Bearer", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata" }), { status: 200 });
     }
     return new Response(JSON.stringify({ emailAddress: "other@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
   };
