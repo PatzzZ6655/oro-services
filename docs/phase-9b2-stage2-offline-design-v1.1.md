@@ -2,7 +2,7 @@
 
 状态：**UNAPPROVED — 仅离线就绪**。本文件不授权 Stage 2B/2C/2D 实跑，不打开任何生产开关，不连接 live Neon，不改 Vercel / OAuth / cron，不发送真实或测试邮件。
 
-F52–F58 实现提交：`8446886056fd2b2302bb51b2535b5df7748a09f5`。PR #410 的精确 Head SHA 以该分支推送后的 tip 为准。
+F52–F58 实现提交：`8446886056fd2b2302bb51b2535b5df7748a09f5`。F59–F62 实现提交：`be8251c75bcb89cd0f69b16a1ba1a68b66f94c89`。PR #410 的精确 Head SHA 以该分支推送后的 tip 为准。
 
 基线：`main` @ `f2c42951aedd34a2a70b73d6cc34aff304f1a052`（#409，`schema-ready.ts` 已改为无缓存、失败关闭）。
 
