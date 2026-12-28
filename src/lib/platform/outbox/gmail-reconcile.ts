@@ -128,7 +128,7 @@ export function buildGmailSentListRequest(input: {
   const claimedMs = Date.parse(input.claimedAt);
   if (!Number.isFinite(claimedMs)) return fail("claimed_at_required");
   if (input.mode === "gmail_metadata_bounded") {
-    if (input.scope && input.scope !== GMAIL_METADATA_SCOPE && input.scope !== GMAIL_READONLY_SCOPE) {
+    if (input.scope !== GMAIL_METADATA_SCOPE && input.scope !== GMAIL_READONLY_SCOPE) {
       return fail("unsupported_gmail_scope");
     }
     const request: GmailListRequest = {
@@ -174,9 +174,19 @@ function headerValues(headers: readonly GmailHeader[] | null | undefined, name: 
     .map((header) => (header.value ?? "").trim());
 }
 
-function extractEmail(value: string): string {
-  const angled = value.match(/<([^>]+)>/);
-  return (angled?.[1] ?? value).trim().toLowerCase();
+function parseSingleAddress(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/[,;]/.test(trimmed)) return null;
+  const angles = [...trimmed.matchAll(/<([^>]*)>/g)];
+  if (angles.length > 1) return null;
+  if (angles.length === 1) {
+    const email = (angles[0]?.[1] ?? "").trim().toLowerCase();
+    if (!email || !email.includes("@") || /\s/.test(email) || /[,;<>]/.test(email)) return null;
+    return email;
+  }
+  if (/\s/.test(trimmed) || !trimmed.includes("@") || /[<>]/.test(trimmed)) return null;
+  return trimmed.toLowerCase();
 }
 
 function parseInternalDateMs(value: string | number | null | undefined): number | null {
@@ -212,7 +222,8 @@ type ParsedCandidate = {
 function parseCandidate(message: GmailMetadataMessage): { ok: true; candidate: ParsedCandidate } | GmailReconcileFailure {
   const id = (message.id ?? "").trim();
   if (!id) return fail("gmail_message_id_missing");
-  const headers = message.payload?.headers ?? [];
+  if (!message.payload || !Array.isArray(message.payload.headers)) return fail("gmail_metadata_missing");
+  const headers = message.payload.headers;
   const refs = headerValues(headers, EMAIL_OUTBOX_REF_HEADER);
   if (refs.length > 1) return fail("duplicate_correlation_header");
   if (refs.length === 1 && !refs[0]) return fail("malformed_correlation_header");
@@ -221,8 +232,8 @@ function parseCandidate(message: GmailMetadataMessage): { ok: true; candidate: P
   const subject = headerValues(headers, "Subject");
   const rfc = headerValues(headers, "Message-ID");
   if (refs.length === 1) {
-    if (from.length !== 1 || !from[0]) return fail("from_header_invalid");
-    if (to.length !== 1 || !to[0] || to[0]!.includes(",")) return fail("to_header_invalid");
+    if (from.length !== 1 || !parseSingleAddress(from[0] ?? "")) return fail("from_header_invalid");
+    if (to.length !== 1 || !parseSingleAddress(to[0] ?? "")) return fail("to_header_invalid");
     if (subject.length !== 1 || !subject[0]) return fail("subject_header_invalid");
   }
   return {
@@ -241,8 +252,12 @@ function parseCandidate(message: GmailMetadataMessage): { ok: true; candidate: P
 
 function candidateMatches(candidate: ParsedCandidate, target: GmailReconcileTarget): boolean {
   if (!candidate.reconciliationRef || candidate.reconciliationRef !== target.reconciliationRef.trim()) return false;
-  if (extractEmail(candidate.from) !== extractEmail(target.from)) return false;
-  if (extractEmail(candidate.to) !== extractEmail(target.to)) return false;
+  const from = parseSingleAddress(candidate.from);
+  const to = parseSingleAddress(candidate.to);
+  const expectedFrom = parseSingleAddress(target.from);
+  const expectedTo = parseSingleAddress(target.to);
+  if (!from || !to || !expectedFrom || !expectedTo) return false;
+  if (from !== expectedFrom || to !== expectedTo) return false;
   if (candidate.subject !== target.subject) return false;
   if (!candidate.labels.includes("SENT")) return false;
   return true;
@@ -298,11 +313,13 @@ export async function reconcileGmailSentByOutboxRef(input: {
         seenIds.add(id);
         const message = await input.client.getMessage(gmailGetMetadataRequest(id));
         if ((message.id ?? "").trim() !== id) return fail("gmail_message_id_mismatch");
-        if (input.mode === "gmail_metadata_bounded" && !inClaimWindow(message.internalDate, input.target.claimedAt)) {
-          continue;
-        }
+        if (parseInternalDateMs(message.internalDate) == null) return fail("internal_date_missing");
         const candidate = parseCandidate(message);
         if (!candidate.ok) return candidate;
+        if (!inClaimWindow(message.internalDate, input.target.claimedAt)) {
+          if (candidate.candidate.reconciliationRef === storedRef) return fail("internal_date_outside_window");
+          continue;
+        }
         parsed.push(candidate.candidate);
       }
       const next = (listed.nextPageToken ?? "").trim();
@@ -320,6 +337,8 @@ export async function reconcileGmailSentByOutboxRef(input: {
 
   if (!complete) return fail("pagination_truncated");
 
+  const refHits = parsed.filter((candidate) => candidate.reconciliationRef === storedRef);
+  if (refHits.length > 1) return fail("duplicate_correlation_ref");
   const matches = parsed.filter((candidate) => candidateMatches(candidate, input.target));
   if (matches.length !== 1) return fail(matches.length === 0 ? "zero_matches" : "multiple_matches");
   const match = matches[0]!;
@@ -328,7 +347,7 @@ export async function reconcileGmailSentByOutboxRef(input: {
   return {
     ok: true,
     providerMessageId: match.id,
-    deliveredRfcMessageId: match.rfcMessageId,
+    deliveredRfcMessageId: match.rfcMessageId.trim(),
     mode: input.mode,
   };
 }

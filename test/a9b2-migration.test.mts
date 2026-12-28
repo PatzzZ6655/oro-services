@@ -53,6 +53,20 @@ test("local isolated PostgreSQL applies 067, rolls it back, and re-applies clean
     }
     assert.equal(await tableExists(db, "email_send_attempt_ledger"), true);
     assert.equal(await tableExists(db, "email_send_revision_auth"), true);
+    const revisionColumns = await db.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'platform' AND table_name = 'email_send_revision_auth'`,
+    );
+    for (const column of [
+      "approved_live_revision_id",
+      "approved_tax_pdf_sha256",
+      "approved_companion_pdf_sha256",
+      "approved_recipient",
+      "consumed_at",
+      "consumed_by_outbox_id",
+    ]) {
+      assert.equal(revisionColumns.some((row) => row.column_name === column), true, column);
+    }
 
     await db.query(down);
     const rolled = await columnNames(db);

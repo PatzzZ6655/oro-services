@@ -14,6 +14,18 @@ ALTER TABLE platform.email_outbox ADD COLUMN IF NOT EXISTS transport text NOT NU
 ALTER TABLE platform.email_outbox ADD COLUMN IF NOT EXISTS revision_key text NOT NULL DEFAULT '';
 
 UPDATE platform.email_outbox
+   SET logical_send_key = lower(org_id) || ':' || business || ':tax_invoice:'
+     || replace(lower(coalesce(invoice_id, '')), '-', '') || ':'
+     || lower(coalesce(payload->>'invoiceNumber', '')) || ':a9b-send'
+     || CASE
+          WHEN coalesce(revision_key, '') <> '' THEN ':rev:' || lower(revision_key)
+          ELSE ''
+        END
+ WHERE payload->>'a9bControlledTest' = 'true'
+   AND coalesce(invoice_id, '') <> ''
+   AND coalesce(payload->>'invoiceNumber', '') <> '';
+
+UPDATE platform.email_outbox
    SET logical_send_key = idempotency_key
  WHERE logical_send_key = ''
    AND idempotency_key <> '';
@@ -21,7 +33,11 @@ UPDATE platform.email_outbox
 CREATE UNIQUE INDEX IF NOT EXISTS email_outbox_logical_send_active
   ON platform.email_outbox (org_id, business, logical_send_key)
   WHERE logical_send_key <> ''
-    AND status IN ('queued', 'sending', 'unknown', 'sent');
+    AND NOT (
+      status = 'canceled'
+      AND claimed_at IS NULL
+      AND claim_token IS NULL
+    );
 
 CREATE UNIQUE INDEX IF NOT EXISTS email_outbox_reconciliation_ref_unique
   ON platform.email_outbox (org_id, reconciliation_ref)
@@ -140,12 +156,22 @@ CREATE TABLE IF NOT EXISTS platform.email_send_revision_auth (
   business text NOT NULL CHECK (business IN ('emoro', 'emporo')),
   logical_send_key text NOT NULL,
   revision_key text NOT NULL,
+  approved_live_revision_id text NOT NULL,
+  approved_tax_pdf_sha256 text NOT NULL,
+  approved_companion_pdf_sha256 text NOT NULL DEFAULT '',
+  approved_recipient text NOT NULL,
   authorized_by text NOT NULL,
-  reason text NOT NULL DEFAULT '',
+  reason text NOT NULL,
+  consumed_at timestamptz,
+  consumed_by_outbox_id uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT email_send_revision_auth_logical_send_key_present CHECK (logical_send_key <> ''),
   CONSTRAINT email_send_revision_auth_revision_key_present CHECK (revision_key <> ''),
-  CONSTRAINT email_send_revision_auth_authorized_by_present CHECK (authorized_by <> '')
+  CONSTRAINT email_send_revision_auth_live_revision_present CHECK (approved_live_revision_id <> ''),
+  CONSTRAINT email_send_revision_auth_tax_hash_present CHECK (approved_tax_pdf_sha256 <> ''),
+  CONSTRAINT email_send_revision_auth_recipient_present CHECK (approved_recipient <> ''),
+  CONSTRAINT email_send_revision_auth_authorized_by_present CHECK (authorized_by <> ''),
+  CONSTRAINT email_send_revision_auth_reason_present CHECK (btrim(reason) <> '')
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS email_send_revision_auth_key

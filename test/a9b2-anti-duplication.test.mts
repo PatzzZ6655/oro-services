@@ -44,7 +44,7 @@ async function openA9Pg() {
   return db;
 }
 
-async function artifactFor(invoiceNumber: string): Promise<A9TrustedRevisionBoundExport> {
+async function artifactFor(invoiceNumber: string, liveRevisionId = "rev-live-1"): Promise<A9TrustedRevisionBoundExport> {
   const rendered = await renderNativeV4InvoicePdf({
     business: "emoro",
     kind: "general",
@@ -60,7 +60,7 @@ async function artifactFor(invoiceNumber: string): Promise<A9TrustedRevisionBoun
     dueDays: 14,
   });
   return issueA9RegisteredSyntheticFixture({
-    liveRevisionId: "rev-live-1",
+    liveRevisionId,
     version: "17",
     modifiedTime: "2026-12-27T01:00:00.000Z",
     pdfSha256: sha256PdfBytes(rendered.taxInvoicePdf),
@@ -389,7 +389,7 @@ test("failed attempt after claim stays in cap accounting", async () => {
     const queuedAt = new Date("2026-12-27T09:20:00.000Z");
     const due = new Date(queuedAt.getTime() + UNDO_SEND_WINDOW_MS);
     const queued = await enqueueOne(db, "fail-1", queuedAt);
-    const transport = mockTransport(async () => ({ ok: false, timeout: false, error: "mailbox rejected" }));
+    const transport = mockTransport(async () => ({ ok: false, timeout: false, error: "mailbox rejected", preAcceptRejected: true, httpStatus: 400 }));
     const failed = await dispatchA9BControlledSend({
       query: db.query,
       outboxId: queued.row!.id,
@@ -408,7 +408,7 @@ test("failed attempt after claim stays in cap accounting", async () => {
     assert.equal(sum[0]?.attempts, 0);
     for (let index = 0; index < 3; index += 1) {
       const extra = await enqueueOne(db, `fail-extra-${index}`, queuedAt);
-      const extraTransport = mockTransport(async () => ({ ok: false, timeout: false, error: "mailbox rejected" }));
+      const extraTransport = mockTransport(async () => ({ ok: false, timeout: false, error: "mailbox rejected", preAcceptRejected: true, httpStatus: 400 }));
       const extraFailed = await dispatchA9BControlledSend({
         query: db.query,
         outboxId: extra.row!.id,
@@ -537,6 +537,25 @@ test("revised resend requires an explicit authorized revision key", async () => 
     const now = new Date("2026-12-27T10:20:00.000Z");
     const first = await enqueueOne(db, "rev-1", now);
     assert.equal(first.ok, true);
+    const blockedQueued = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: await artifactFor("TEST_INV_rev-1"),
+      invoice: invoiceFor("rev-1", "TEST_INV_rev-1"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: "run-rev",
+      now,
+      revisionKey: "rev-2",
+    });
+    assert.equal(blockedQueued.reason, "prior_send_unresolved");
+    const { cancelA9BControlledSend } = await import("@/lib/platform/billing/a9b-controlled-send");
+    const canceled = await cancelA9BControlledSend({
+      query: db.query,
+      outboxId: first.row!.id,
+      scope: scopeFor("rev-1"),
+      now,
+    });
+    assert.equal(canceled.status, "canceled");
     const denied = await enqueueA9BControlledSend({
       query: db.query,
       env: ENABLED,
@@ -548,6 +567,46 @@ test("revised resend requires an explicit authorized revision key", async () => 
       revisionKey: "rev-2",
     });
     assert.equal(denied.reason, "revision_authorization_required");
+    const emptyReason = await authorizeA9BResend({
+      query: db.query,
+      business: "emoro",
+      invoiceId: "rev-1",
+      invoiceNumber: "TEST_INV_rev-1",
+      revisionKey: "rev-2",
+      authorizedBy: "pat",
+      reason: "   ",
+      approvedLiveRevisionId: "rev-live-2",
+      approvedTaxPdfSha256: "a".repeat(64),
+      approvedCompanionPdfSha256: "b".repeat(64),
+      approvedRecipient: "zhuyubskl@gmail.com",
+    });
+    assert.equal(emptyReason.reason, "revision_reason_required");
+    const revised = await artifactFor("TEST_INV_rev-1", "rev-live-2");
+    const mismatchAuth = await authorizeA9BResend({
+      query: db.query,
+      business: "emoro",
+      invoiceId: "rev-1",
+      invoiceNumber: "TEST_INV_rev-1",
+      revisionKey: "rev-mismatch",
+      authorizedBy: "pat",
+      reason: "explicit revised send",
+      approvedLiveRevisionId: "rev-live-2",
+      approvedTaxPdfSha256: revised.pdfSha256,
+      approvedCompanionPdfSha256: revised.companionSha256,
+      approvedRecipient: "zhuyubskl@gmail.com",
+    });
+    assert.equal(mismatchAuth.ok, true);
+    const sameArtifact = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: await artifactFor("TEST_INV_rev-1"),
+      invoice: invoiceFor("rev-1", "TEST_INV_rev-1"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: "run-rev",
+      now,
+      revisionKey: "rev-mismatch",
+    });
+    assert.equal(sameArtifact.reason, "revision_authorization_mismatch");
     const auth = await authorizeA9BResend({
       query: db.query,
       business: "emoro",
@@ -556,12 +615,16 @@ test("revised resend requires an explicit authorized revision key", async () => 
       revisionKey: "rev-2",
       authorizedBy: "pat",
       reason: "explicit revised send",
+      approvedLiveRevisionId: revised.liveRevisionId,
+      approvedTaxPdfSha256: revised.pdfSha256,
+      approvedCompanionPdfSha256: revised.companionSha256,
+      approvedRecipient: "zhuyubskl@gmail.com",
     });
     assert.equal(auth.ok, true);
     const allowed = await enqueueA9BControlledSend({
       query: db.query,
       env: ENABLED,
-      artifact: await artifactFor("TEST_INV_rev-1"),
+      artifact: revised,
       invoice: invoiceFor("rev-1", "TEST_INV_rev-1"),
       recipient: "zhuyubskl@gmail.com",
       testRunId: "run-rev",
@@ -569,6 +632,78 @@ test("revised resend requires an explicit authorized revision key", async () => 
       revisionKey: "rev-2",
     });
     assert.equal(allowed.ok, true);
+    const replay = await enqueueA9BControlledSend({
+      query: db.query,
+      env: ENABLED,
+      artifact: revised,
+      invoice: invoiceFor("rev-1", "TEST_INV_rev-1"),
+      recipient: "zhuyubskl@gmail.com",
+      testRunId: "run-rev-2",
+      now,
+      revisionKey: "rev-2",
+    });
+    assert.equal(replay.ok, false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("claimed failed rows block re-enqueue across testRunId and transport without revision auth", async () => {
+  resetA9BRunScopedSendAttempts();
+  const db = await openA9Pg();
+  try {
+    const queuedAt = new Date("2026-12-27T10:50:00.000Z");
+    const due = new Date(queuedAt.getTime() + UNDO_SEND_WINDOW_MS);
+    const queued = await enqueueOne(db, "claimed-fail-1", queuedAt, "run-a", "smtp_465");
+    const failed = await dispatchA9BControlledSend({
+      query: db.query,
+      outboxId: queued.row!.id,
+      scope: scopeFor("claimed-fail-1"),
+      transport: mockTransport(async () => ({ ok: false, timeout: false, error: "rejected", preAcceptRejected: true, httpStatus: 422 }), "smtp_465"),
+      env: ENABLED,
+      now: due,
+    });
+    assert.equal(failed.status, "failed");
+    const retry = await enqueueOne(db, "claimed-fail-1", queuedAt, "run-b", "gmail_api_https");
+    assert.equal(retry.ok, false);
+    assert.equal(retry.reason, "logical_send_exists");
+  } finally {
+    await db.close();
+  }
+});
+
+test("ambiguous transport failure stays unknown and blocks cross-transport re-enqueue", async () => {
+  resetA9BRunScopedSendAttempts();
+  const db = await openA9Pg();
+  try {
+    const queuedAt = new Date("2026-12-27T10:40:00.000Z");
+    const due = new Date(queuedAt.getTime() + UNDO_SEND_WINDOW_MS);
+    const queued = await enqueueOne(db, "amb-1", queuedAt, "run-a", "smtp_465");
+    const first = mockTransport(async () => ({ ok: false, timeout: false, error: "connection reset" }), "smtp_465");
+    const unknown = await dispatchA9BControlledSend({
+      query: db.query,
+      outboxId: queued.row!.id,
+      scope: scopeFor("amb-1"),
+      transport: first,
+      env: ENABLED,
+      now: due,
+    });
+    assert.equal(unknown.status, "unknown");
+    const retry = await enqueueOne(db, "amb-1", queuedAt, "run-b", "gmail_api_https");
+    assert.equal(retry.ok, false);
+    const second = mockTransport(undefined, "gmail_api_https");
+    if (retry.row) {
+      await dispatchA9BControlledSend({
+        query: db.query,
+        outboxId: retry.row.id,
+        scope: scopeFor("amb-1", "run-b"),
+        transport: second,
+        env: ENABLED,
+        now: due,
+      });
+    }
+    assert.equal(second.calls, 0);
+    assert.equal(first.calls, 1);
   } finally {
     await db.close();
   }

@@ -1,6 +1,7 @@
 export { enqueueEmailOutbox, planEmailOutboxEnqueue } from "@/lib/platform/outbox/enqueue";
 export { emailOutboxIdempotencyKey, emailReconciliationRef } from "@/lib/platform/outbox/idempotency";
 export { a9bLogicalSendKey, emailLogicalSendKey } from "@/lib/platform/outbox/logical-send-key";
+export { detectA9B2SchemaReady } from "@/lib/platform/outbox/schema-ready";
 export {
   buildGmailSentListRequest,
   gmailMetadataScopeSupportsQuery,
@@ -14,6 +15,7 @@ export { isImmediateEmailChannel, scheduledSendAt, undoWindowOpen } from "@/lib/
 export {
   CLAIM_DUE_EMAIL_OUTBOX_SQL,
   CANCEL_QUEUED_EMAIL_OUTBOX_SQL,
+  EMAIL_OUTBOX_COLUMNS_056,
   INSERT_EMAIL_OUTBOX_SQL,
   SELECT_EMAIL_OUTBOX_BY_KEY_SQL,
 } from "@/lib/platform/outbox/sql";

@@ -39,7 +39,7 @@ function message(id: string, patch: Partial<GmailMetadataMessage> & { headerPatc
   return {
     id,
     labelIds: patch.labelIds ?? ["SENT"],
-    internalDate: patch.internalDate ?? String(Date.parse(CLAIMED_AT)),
+    internalDate: Object.prototype.hasOwnProperty.call(patch, "internalDate") ? patch.internalDate : String(Date.parse(CLAIMED_AT)),
     payload: { headers: headers(patch.headerPatch) },
   };
 }
@@ -91,6 +91,12 @@ const target = {
 
 test("gmail.metadata never supports q and bounded mode lists SENT without a query", () => {
   assert.equal(gmailMetadataScopeSupportsQuery(), false);
+  const emptyScope = buildGmailSentListRequest({
+    mode: "gmail_metadata_bounded",
+    scope: "",
+    claimedAt: CLAIMED_AT,
+  });
+  assert.equal(emptyScope.ok, false);
   const built = buildGmailSentListRequest({
     mode: "gmail_metadata_bounded",
     scope: GMAIL_METADATA_SCOPE,
@@ -229,6 +235,62 @@ test("truncated pagination, permission errors, and API errors stay manual", asyn
     scope: GMAIL_METADATA_SCOPE,
   });
   assert.equal(mailbox.ok, false);
+});
+
+test("F22 rejects multi-address envelopes, missing dates, and duplicate refs with different envelopes", async () => {
+  const multiFrom = await reconcileGmailSentByOutboxRef({
+    client: mockClient({ messages: [message("gmail-from", { headerPatch: { From: "Emoro Building <info.emoro@orosvc.com>, Other <other@orosvc.com>" } })] }),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+  });
+  assert.equal(multiFrom.ok, false);
+
+  const spaceTo = await reconcileGmailSentByOutboxRef({
+    client: mockClient({ messages: [message("gmail-to", { headerPatch: { To: "zhuyubskl@gmail.com other@gmail.com" } })] }),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+  });
+  assert.equal(spaceTo.ok, false);
+
+  const missingDate = await reconcileGmailSentByOutboxRef({
+    client: mockClient({ messages: [message("gmail-date", { internalDate: null })] }),
+    target,
+    mode: "gmail_readonly_query",
+    scope: GMAIL_READONLY_SCOPE,
+  });
+  assert.equal(missingDate.ok, false);
+
+  const outside = await reconcileGmailSentByOutboxRef({
+    client: mockClient({ messages: [message("gmail-old", { internalDate: String(Date.parse(CLAIMED_AT) - 60 * 60 * 1000) })] }),
+    target,
+    mode: "gmail_readonly_query",
+    scope: GMAIL_READONLY_SCOPE,
+  });
+  assert.equal(outside.ok, false);
+
+  const duplicateRef = await reconcileGmailSentByOutboxRef({
+    client: mockClient({
+      messages: [
+        message("gmail-1"),
+        message("gmail-2", { headerPatch: { From: "Other <other@orosvc.com>", Subject: "[A9-TEST] Other" } }),
+      ],
+    }),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+  });
+  assert.equal(duplicateRef.ok, false);
+
+  const unverified = await reconcileGmailSentByOutboxRef({
+    client: mockClient({ messages: [message("gmail-norfc", { headerPatch: { "Message-ID": "" } })] }),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+  });
+  assert.equal(unverified.ok, true);
+  if (unverified.ok) assert.equal(unverified.deliveredRfcMessageId, "");
 });
 
 test("subject-only or historical Message-ID never counts as a unique match", async () => {

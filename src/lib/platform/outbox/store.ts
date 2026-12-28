@@ -1,11 +1,18 @@
 import type { Query } from "@/lib/jobs/queries";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { cancelQueuedEmail } from "@/lib/platform/outbox/state";
-import { CANCEL_QUEUED_EMAIL_OUTBOX_SQL, CLAIM_DUE_EMAIL_OUTBOX_SQL, SELECT_EMAIL_OUTBOX_BY_ID_SQL } from "@/lib/platform/outbox/sql";
+import { detectA9B2SchemaReady } from "@/lib/platform/outbox/schema-ready";
+import {
+  CANCEL_QUEUED_EMAIL_OUTBOX_SQL,
+  CLAIM_DUE_EMAIL_OUTBOX_SQL,
+  SELECT_EMAIL_OUTBOX_BY_ID_067_SQL,
+  SELECT_EMAIL_OUTBOX_BY_ID_SQL,
+} from "@/lib/platform/outbox/sql";
 import type { EmailOutboxConflict, EmailOutboxRow, EmailOutboxSuccess } from "@/lib/platform/outbox/types";
 
 export async function readEmailOutbox(query: Query, id: string): Promise<EmailOutboxRow | null> {
-  const rows = await query<Parameters<typeof asEmailOutboxRow>[0]>(SELECT_EMAIL_OUTBOX_BY_ID_SQL, [id]);
+  const sql = (await detectA9B2SchemaReady(query)) ? SELECT_EMAIL_OUTBOX_BY_ID_067_SQL : SELECT_EMAIL_OUTBOX_BY_ID_SQL;
+  const rows = await query<Parameters<typeof asEmailOutboxRow>[0]>(sql, [id]);
   return rows[0] ? asEmailOutboxRow(rows[0]) : null;
 }
 
