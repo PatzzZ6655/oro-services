@@ -7,7 +7,7 @@ import type { Query } from "@/lib/jobs/queries";
 import type { StaffSession } from "@/lib/auth/session";
 import { staffRole, tokensMatch } from "@/lib/auth/session";
 import { drawingsJson } from "@/lib/draw/http";
-import { closeLiveSendGate, parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
+import { parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
 import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
 import { invoiceGmailProductionWatchdogEnabled } from "@/lib/platform/gmail-production/flags";
 import { closedSafeEntryReason } from "@/lib/platform/gmail-production/production-safe-entry";
@@ -55,21 +55,81 @@ export function gateRequiresLockback(input: {
   return false;
 }
 
+export type DualBrandLockbackResult =
+  | { ok: true; alertRequired: false; backupCloseOnlyRequired: false }
+  | { ok: false; reason: string; alertRequired: true; backupCloseOnlyRequired: true };
+
+async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLockbackResult> {
+  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ONLINE_WATCHDOG_LOCK]);
+  await tx(
+    `SELECT org_id, business, send_enabled, revoked
+       FROM platform.invoice_gmail_send_gate
+      WHERE org_id = $1 AND business IN ('emoro', 'emporo')
+      ORDER BY business
+      FOR UPDATE`,
+    [DEFAULT_ORG_ID],
+  );
+  for (const business of ["emoro", "emporo"] as const) {
+    await tx(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
+       VALUES ($1, $2, false, true, clock_timestamp(), $3)
+       ON CONFLICT (org_id, business) DO UPDATE
+         SET send_enabled = false,
+             revoked = true,
+             updated_at = clock_timestamp()`,
+      [DEFAULT_ORG_ID, business, actor],
+    );
+  }
+  const rows = await tx<{ business: string; send_enabled: boolean; revoked: boolean }>(
+    `SELECT business, send_enabled, revoked
+       FROM platform.invoice_gmail_send_gate
+      WHERE org_id = $1 AND business IN ('emoro', 'emporo')
+      ORDER BY business`,
+    [DEFAULT_ORG_ID],
+  );
+  if (
+    rows.length !== 2
+    || rows.some((row) => row.send_enabled === true || row.revoked !== true)
+  ) {
+    throw new Error("dual_brand_lockback_failed");
+  }
+  return { ok: true, alertRequired: false, backupCloseOnlyRequired: false };
+}
+
 export async function closeBothBrandsOnFatalSend(input: {
   query: Query;
   updatedBy: string;
-}): Promise<{ ok: true } | { ok: false; reason: string }> {
+}): Promise<DualBrandLockbackResult> {
   const actor = input.updatedBy.trim() || "stage2-fatal-lockback";
-  for (const business of ["emoro", "emporo"] as const) {
-    const closed = await closeLiveSendGate({
-      query: input.query,
-      orgId: DEFAULT_ORG_ID,
-      business,
-      updatedBy: actor,
-    });
-    if (!closed.ok) return closed;
+  try {
+    return await runQueryTransaction(input.query, async (tx) => lockBothBrandsOnTx(tx, actor));
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "dual_brand_lockback_failed",
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+    };
   }
-  return { ok: true };
+}
+
+async function sessionHasUnknownOrFatalSend(query: Query): Promise<boolean> {
+  const outbox = await query<{ n: string | number }>(
+    `SELECT count(*)::int AS n
+       FROM platform.email_outbox
+      WHERE org_id = $1
+        AND status IN ('unknown', 'sending')`,
+    [DEFAULT_ORG_ID],
+  );
+  if (Number(outbox[0]?.n ?? 0) > 0) return true;
+  const barrier = await query<{ n: string | number }>(
+    `SELECT count(*)::int AS n
+       FROM platform.invoice_send_family_barrier
+      WHERE org_id = $1
+        AND state IN ('unknown', 'stranded', 'post_send_db_failed', 'accepted_unverified')`,
+    [DEFAULT_ORG_ID],
+  );
+  return Number(barrier[0]?.n ?? 0) > 0;
 }
 
 export async function runOnlineAutoLockbackWatchdog(input: {
@@ -101,6 +161,12 @@ export async function runOnlineAutoLockbackWatchdog(input: {
       const now = parseClock(clock[0]?.now);
       if (!now) {
         throw new Error("db_clock_unavailable");
+      }
+      const fatalSession = await sessionHasUnknownOrFatalSend(tx);
+      if (fatalSession) {
+        const closed = await lockBothBrandsOnTx(tx, "stage2-watchdog-unknown");
+        if (!closed.ok) throw new Error(closed.reason);
+        return { ok: true as const, locked: 2, skipped: false, scanned: rows.length, replayedUnknown: false as const };
       }
       let locked = 0;
       for (const row of rows) {

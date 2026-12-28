@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  assertApprovedDatabaseIdentity,
   FORBIDDEN_NEON_BRANCH_ID,
   PRODUCTION_SAFE_ENTRY_TARGET,
   parseProductionSafeEntryApproval,
   parseSafeEntryDatabaseUrl,
   planSha256ForFixtures,
   prepareSafeEntryConnect,
+  readExecutingCodeSha,
   receiptContainsSecrets,
   sha256Hex,
   verifyApprovalManifestBytes,
@@ -23,7 +26,8 @@ import { invoiceGmailProductionWatchdogEnabled as flagFromFlags } from "@/lib/pl
 import { encodeGateUpdatedBy } from "@/lib/platform/gmail-production/send-gate";
 import type { Query } from "@/lib/jobs/queries";
 
-const CODE_SHA = "31b0908af98ed8f0bdcd42aef5ddce3f71c999cc";
+const CODE_SHA = readExecutingCodeSha() || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
+const PRODUCTION_URL = "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=require";
 const FIXTURES = [
   {
     invoice_number: "TEST_INV_S901",
@@ -110,7 +114,7 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
   const badHash = prepareSafeEntryConnect({
     approvalBytes: bytes,
     approvalSha256: "f".repeat(64),
-    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech/neondb",
+    databaseUrl: PRODUCTION_URL,
     mode: "production",
     expectedCodeSha: CODE_SHA,
   });
@@ -120,7 +124,7 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
   const forbiddenEndpoint = prepareSafeEntryConnect({
     approvalBytes: bytes,
     approvalSha256: sha,
-    databaseUrl: "postgres://neondb_owner:secret@ep-old-branch-a79cq56f.ap-southeast-2.aws.neon.tech/neondb",
+    databaseUrl: "postgres://neondb_owner:secret@ep-old-branch-a79cq56f.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=require",
     mode: "production",
     expectedCodeSha: CODE_SHA,
   });
@@ -136,7 +140,7 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
   const emptyMeta = prepareSafeEntryConnect({
     approvalBytes: emptyBytes,
     approvalSha256: sha256Hex(emptyBytes),
-    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech/neondb",
+    databaseUrl: PRODUCTION_URL,
     mode: "production",
     expectedCodeSha: CODE_SHA,
   });
@@ -146,6 +150,100 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
   const override = parseSafeEntryDatabaseUrl("postgres://oro_test:oro_test@127.0.0.1:5432/oro_a2_test?host=evil.example&options=endpoint%3Dfoo");
   assert.equal(override.ok, false);
   if (!override.ok) assert.equal(override.reason, "database_url_query_override_refused");
+});
+
+test("F68 production identity, hostname, TLS, and actual code SHA fail closed", () => {
+  const mismatch = assertApprovedDatabaseIdentity({
+    live: {
+      project: PRODUCTION_SAFE_ENTRY_TARGET.project,
+      branch: PRODUCTION_SAFE_ENTRY_TARGET.branch,
+      endpoint: "ep-other",
+      endpointId: "ep-other",
+      database: PRODUCTION_SAFE_ENTRY_TARGET.database,
+      role: PRODUCTION_SAFE_ENTRY_TARGET.role,
+      serverAddr: "10.0.0.1",
+    },
+    approved: { ...PRODUCTION_SAFE_ENTRY_TARGET },
+    mode: "production",
+    mappedEndpoint: PRODUCTION_SAFE_ENTRY_TARGET.endpoint,
+  });
+  assert.equal(mismatch.ok, false);
+
+  const missingEndpoint = assertApprovedDatabaseIdentity({
+    live: {
+      project: PRODUCTION_SAFE_ENTRY_TARGET.project,
+      branch: PRODUCTION_SAFE_ENTRY_TARGET.branch,
+      endpoint: "10.0.0.1",
+      endpointId: "",
+      database: PRODUCTION_SAFE_ENTRY_TARGET.database,
+      role: PRODUCTION_SAFE_ENTRY_TARGET.role,
+      serverAddr: "10.0.0.1",
+    },
+    approved: { ...PRODUCTION_SAFE_ENTRY_TARGET },
+    mode: "production",
+    mappedEndpoint: PRODUCTION_SAFE_ENTRY_TARGET.endpoint,
+  });
+  assert.equal(missingEndpoint.ok, false);
+  if (!missingEndpoint.ok) assert.equal(missingEndpoint.reason, "missing_endpoint_id");
+
+  const approval = sampleApproval({
+    window_start: new Date(Date.now() - 60_000).toISOString(),
+    window_end: new Date(Date.now() + 30 * 60_000).toISOString(),
+    target: { ...PRODUCTION_SAFE_ENTRY_TARGET },
+  });
+  const bytes = Buffer.from(JSON.stringify(approval), "utf8");
+  const sha = sha256Hex(bytes);
+  const samePrefix = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.evil.example:5432/neondb?sslmode=require",
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+  });
+  assert.equal(samePrefix.ok, false);
+  if (!samePrefix.ok) assert.equal(samePrefix.reason, "forbidden_endpoint_rejected");
+
+  const noTls = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb",
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+  });
+  assert.equal(noTls.ok, false);
+  if (!noTls.ok) assert.equal(noTls.reason, "production_tls_required");
+
+  const badPort = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:6543/neondb?sslmode=require",
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+  });
+  assert.equal(badPort.ok, false);
+  if (!badPort.ok) assert.equal(badPort.reason, "production_port_rejected");
+
+  const badRole = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: "postgres://wrong_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=require",
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+  });
+  assert.equal(badRole.ok, false);
+  if (!badRole.ok) assert.equal(badRole.reason, "production_role_rejected");
+
+  const badShaApproval = { ...approval, code_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+  const badShaBytes = Buffer.from(JSON.stringify(badShaApproval), "utf8");
+  const badSha = prepareSafeEntryConnect({
+    approvalBytes: badShaBytes,
+    approvalSha256: sha256Hex(badShaBytes),
+    databaseUrl: PRODUCTION_URL,
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+  });
+  assert.equal(badSha.ok, false);
+  if (!badSha.ok) assert.equal(badSha.reason, "approval_code_sha_mismatch");
 });
 
 test("watchdog lockback is fail-closed for missing, expired, remaining, ceiling, and revoked-open gates", () => {

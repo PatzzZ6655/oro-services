@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import {
   planSha256ForFixtures,
   PRODUCTION_SAFE_ENTRY_KIND,
   PRODUCTION_SAFE_ENTRY_TABLES,
+  readExecutingCodeSha,
   readLiveDatabaseIdentity,
   receiptContainsSecrets,
   runProductionSafeEntrySeed,
@@ -27,7 +28,7 @@ import {
 import { openIsolatedPg } from "./isolated-pg";
 import { applyA8MockOutboxFixture } from "./a8-pg-fixture";
 
-const CODE_SHA = "31b0908af98ed8f0bdcd42aef5ddce3f71c999cc";
+const CODE_SHA = readExecutingCodeSha() || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
 
 function migrationSql(name: string): string {
   return readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
@@ -460,8 +461,9 @@ test("online watchdog default-OFF, expired/malformed lockback, idempotent concur
     assert.equal(stays[0]?.revoked, true);
 
     await db.query(
-      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
-       VALUES ('oro', 'emporo', true, true, clock_timestamp(), $1)`,
+      `UPDATE platform.invoice_gmail_send_gate
+          SET send_enabled = true, revoked = true, updated_at = clock_timestamp(), updated_by = $1
+        WHERE org_id = 'oro' AND business = 'emporo'`,
       [`pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`],
     );
     const revokedOpen = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
@@ -481,7 +483,88 @@ test("online watchdog default-OFF, expired/malformed lockback, idempotent concur
 
     const again = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
     assert.equal(again.ok, true);
-    if (again.ok) assert.equal(again.locked, 0);
+    const stillClosed = await db.query<{ send_enabled: boolean; revoked: boolean }>(
+      `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id='oro'`,
+    );
+    assert.equal(stillClosed.every((row) => row.send_enabled === false && row.revoked === true), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("F69 dual-brand lockback is atomic and unknown sessions lock both brands immediately", async () => {
+  const db = await openPg();
+  try {
+    await db.query(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
+       VALUES ('oro', 'emoro', true, false, clock_timestamp(), $1),
+              ('oro', 'emporo', true, false, clock_timestamp(), $1)`,
+      [`pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`],
+    );
+
+    const failBrand = async (brand: "emoro" | "emporo") => {
+      const client = new pg.Client({ connectionString: db.url });
+      await client.connect();
+      const original = client.query.bind(client);
+      client.query = ((text: string, params?: unknown[]) => {
+        if (/INSERT INTO platform.invoice_gmail_send_gate/i.test(String(text)) && params?.[1] === brand) {
+          return Promise.reject(new Error("gate_close_failed"));
+        }
+        return original(text, params);
+      }) as typeof client.query;
+      const query: Query = attachQueryTransaction(
+        async (text, params = []) => (await client.query(text, params)).rows as never[],
+        async (fn) => withPgClientTransaction(client, fn),
+      );
+      return { client, query };
+    };
+
+    const brand1Client = await failBrand("emoro");
+    const brand1 = await closeBothBrandsOnFatalSend({ query: brand1Client.query, updatedBy: "fail-emoro" });
+    await brand1Client.client.end();
+    assert.equal(brand1.ok, false);
+    if (!brand1.ok) {
+      assert.equal(brand1.alertRequired, true);
+      assert.equal(brand1.backupCloseOnlyRequired, true);
+    }
+    let gates = await db.query<{ business: string; send_enabled: boolean; revoked: boolean }>(
+      `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id='oro' ORDER BY business`,
+    );
+    assert.equal(gates.every((row) => row.send_enabled === true && row.revoked === false), true);
+
+    const brand2Client = await failBrand("emporo");
+    const brand2 = await closeBothBrandsOnFatalSend({ query: brand2Client.query, updatedBy: "fail-emporo" });
+    await brand2Client.client.end();
+    assert.equal(brand2.ok, false);
+    gates = await db.query(
+      `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id='oro' ORDER BY business`,
+    );
+    assert.equal(gates.every((row) => row.send_enabled === true && row.revoked === false), true);
+
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at, payload
+       ) VALUES (
+         'oro', 'emoro', 'inv-unknown-f69', 'invoice', 'fam-unknown-f69', 'unknown', clock_timestamp(), '{}'::jsonb
+       )`,
+    );
+    const watchdog = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(watchdog.ok, true);
+    gates = await db.query(
+      `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id='oro' ORDER BY business`,
+    );
+    assert.equal(gates.length, 2);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    const holder = new pg.Client({ connectionString: db.url });
+    await holder.connect();
+    await holder.query("BEGIN");
+    await holder.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, ["stage2-online-auto-lockback-watchdog"]);
+    const pending = closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "contention" });
+    await holder.query("COMMIT");
+    await holder.end();
+    const contended = await pending;
+    assert.equal(contended.ok, true);
   } finally {
     await db.close();
   }

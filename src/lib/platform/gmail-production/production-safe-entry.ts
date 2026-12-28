@@ -3,6 +3,7 @@
  * CLI-only. Zero HTTP write route. Default-OFF. UNAPPROVED — offline ready only.
  * Never infers target identity from a URL substring. Never alters 068.
  */
+import { execFileSync } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { publishAuthoritativeInvoicePdfs, sourceStoreKey } from "@/lib/platform/gmail-production/source-record";
@@ -92,6 +93,11 @@ const CLOSED_REASONS = new Set([
   "approval_window_expired",
   "approval_code_sha_required",
   "approval_code_sha_mismatch",
+  "production_tls_required",
+  "production_port_rejected",
+  "production_role_rejected",
+  "production_protocol_rejected",
+  "missing_endpoint_id",
   "approval_plan_sha256_mismatch",
   "org_mismatch",
   "database_url_required",
@@ -168,7 +174,11 @@ export type ProductionSafeEntryApproval = {
 
 export type LiveDatabaseIdentity = ProductionSafeEntryTarget & {
   serverAddr: string;
+  endpointId: string;
 };
+
+export const PRODUCTION_NEON_HOST = "ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech";
+export const PRODUCTION_NEON_POOLER_HOST = "ep-floral-hill-a7fyjkwf-pooler.ap-southeast-2.aws.neon.tech";
 
 export type ProductionSafeEntryReceipt = {
   ok: boolean;
@@ -378,8 +388,22 @@ export function parseSafeEntryDatabaseUrl(databaseUrl: string): { ok: true; url:
 
 export function endpointFromHostname(hostname: string): string {
   const host = hostname.trim().toLowerCase();
-  const first = host.split(".")[0] ?? "";
-  return first.startsWith("ep-") ? first.replace(/-pooler$/, "") : host;
+  if (host === PRODUCTION_NEON_HOST || host === PRODUCTION_NEON_POOLER_HOST) {
+    return PRODUCTION_SAFE_ENTRY_TARGET.endpoint;
+  }
+  return host;
+}
+
+export function readExecutingCodeSha(): string {
+  const fromEnv = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.STAGE2_SAFE_ENTRY_TREE_SHA || "").trim().toLowerCase();
+  try {
+    const gitSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
+    if (/^[a-f0-9]{40}$/.test(gitSha)) return gitSha;
+  } catch {
+    // Fall through to build metadata only when git is unavailable.
+  }
+  if (/^[a-f0-9]{40}$/.test(fromEnv)) return fromEnv;
+  return "";
 }
 
 export function assertControlPlaneMapping(input: {
@@ -387,19 +411,33 @@ export function assertControlPlaneMapping(input: {
   approved: ProductionSafeEntryTarget;
   mode: SafeEntryMode;
 }): { ok: true } | { ok: false; reason: string } {
-  const mappedEndpoint = endpointFromHostname(input.url.hostname);
-  if (mappedEndpoint.includes(FORBIDDEN_NEON_BRANCH_ID) || input.approved.endpoint === FORBIDDEN_NEON_BRANCH_ID) {
+  const host = input.url.hostname.trim().toLowerCase();
+  if (host.includes(FORBIDDEN_NEON_BRANCH_ID) || input.approved.endpoint === FORBIDDEN_NEON_BRANCH_ID) {
     return { ok: false, reason: "forbidden_endpoint_rejected" };
   }
   if (input.mode === "isolated") {
-    if (!LOCAL_HOSTS.has(input.url.hostname)) return { ok: false, reason: "local_postgres_required" };
-    if (input.url.hostname.includes("neon")) return { ok: false, reason: "local_postgres_required" };
+    if (!LOCAL_HOSTS.has(host)) return { ok: false, reason: "local_postgres_required" };
+    if (host.includes("neon")) return { ok: false, reason: "local_postgres_required" };
     return { ok: true };
   }
-  if (mappedEndpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) return { ok: false, reason: "forbidden_endpoint_rejected" };
+  if (input.url.protocol !== "postgres:" && input.url.protocol !== "postgresql:") {
+    return { ok: false, reason: "production_protocol_rejected" };
+  }
+  if (host !== PRODUCTION_NEON_HOST && host !== PRODUCTION_NEON_POOLER_HOST) {
+    return { ok: false, reason: "forbidden_endpoint_rejected" };
+  }
   if (input.approved.endpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) return { ok: false, reason: "production_target_mismatch" };
   if (input.url.pathname.replace(/^\//, "") !== PRODUCTION_SAFE_ENTRY_TARGET.database) {
     return { ok: false, reason: "production_target_mismatch" };
+  }
+  const port = input.url.port || "5432";
+  if (port !== "5432") return { ok: false, reason: "production_port_rejected" };
+  if (decodeURIComponent(input.url.username) !== PRODUCTION_SAFE_ENTRY_TARGET.role) {
+    return { ok: false, reason: "production_role_rejected" };
+  }
+  const sslmode = (input.url.searchParams.get("sslmode") ?? "").trim().toLowerCase();
+  if (sslmode !== "require" && sslmode !== "verify-full") {
+    return { ok: false, reason: "production_tls_required" };
   }
   return { ok: true };
 }
@@ -418,7 +456,12 @@ export function prepareSafeEntryConnect(input: {
     mode: input.mode,
   });
   if (!verified.ok) return verified;
-  if (!input.expectedCodeSha.trim() || verified.approval.code_sha !== input.expectedCodeSha.trim().toLowerCase()) {
+  const actualSha = readExecutingCodeSha();
+  if (!actualSha) return { ok: false, reason: "approval_code_sha_required", sha256: verified.sha256 };
+  if (verified.approval.code_sha !== actualSha) {
+    return { ok: false, reason: "approval_code_sha_mismatch", sha256: verified.sha256 };
+  }
+  if (input.expectedCodeSha.trim() && input.expectedCodeSha.trim().toLowerCase() !== actualSha) {
     return { ok: false, reason: "approval_code_sha_mismatch", sha256: verified.sha256 };
   }
   const window = assertApprovalWindowOpen({
@@ -461,6 +504,7 @@ export async function readLiveDatabaseIdentity(query: Query): Promise<LiveDataba
     database: (row.database ?? "").trim(),
     role: (row.role ?? "").trim(),
     serverAddr,
+    endpointId,
   };
 }
 
@@ -474,8 +518,8 @@ export function assertApprovedDatabaseIdentity(input: {
     return { ok: false, reason: "forbidden_branch_rejected" };
   }
   if (input.mode === "production") {
-    if (!input.live.project || !input.live.branch || !input.live.endpoint) {
-      return { ok: false, reason: "empty_production_metadata_rejected" };
+    if (!input.live.project || !input.live.branch || !input.live.endpointId) {
+      return { ok: false, reason: input.live.endpointId ? "empty_production_metadata_rejected" : "missing_endpoint_id" };
     }
     if (input.mappedEndpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) {
       return { ok: false, reason: "forbidden_endpoint_rejected" };
@@ -486,7 +530,7 @@ export function assertApprovedDatabaseIdentity(input: {
   if (input.mode === "production") {
     if (input.live.project !== input.approved.project) return { ok: false, reason: "database_identity_mismatch" };
     if (input.live.branch !== input.approved.branch) return { ok: false, reason: "database_identity_mismatch" };
-    if (input.live.endpoint !== input.approved.endpoint && input.mappedEndpoint !== input.approved.endpoint) {
+    if (input.live.endpointId !== input.approved.endpoint || input.mappedEndpoint !== input.approved.endpoint) {
       return { ok: false, reason: "database_identity_mismatch" };
     }
   } else {
@@ -807,7 +851,11 @@ export async function runProductionSafeEntrySeed(input: {
     mode,
   });
   if (!verified.ok) return emptyReceipt(verified.reason, verified.sha256);
-  if (input.expectedCodeSha && verified.approval.code_sha !== input.expectedCodeSha.trim().toLowerCase()) {
+  const actualSha = readExecutingCodeSha();
+  if (!actualSha || verified.approval.code_sha !== actualSha) {
+    return emptyReceipt(actualSha ? "approval_code_sha_mismatch" : "approval_code_sha_required", verified.sha256);
+  }
+  if (input.expectedCodeSha && input.expectedCodeSha.trim().toLowerCase() !== actualSha) {
     return emptyReceipt("approval_code_sha_mismatch", verified.sha256);
   }
 
