@@ -2,6 +2,8 @@
 
 UNAPPROVED — offline ready only. Mock OAuth, mock Gmail, isolated PostgreSQL. No live Neon, Vercel, or email.
 
+F52–F58 implementation commit: `8446886056fd2b2302bb51b2535b5df7748a09f5`.
+
 | Step | Result | Detail |
 | --- | --- | --- |
 | 2B read-only probe | PASS | 200 |
