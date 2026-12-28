@@ -42,6 +42,8 @@ import { nativePdfMoveEnabled, nativeReadyToSendEnabled, tickNotionReminder, tic
 import { existingInvoiceNames, invoiceNumberTexts, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
+import { claimLegacySmtpFamilySend, completeLegacySmtpFamilySend, failLegacySmtpFamilySend } from "@/lib/platform/gmail-production/legacy-barrier";
+import { resolveRootInvoiceId } from "@/lib/platform/gmail-production/family-key";
 
 export const maxDuration = 60;
 
@@ -429,7 +431,33 @@ export async function POST(request: Request) {
         });
         if (downloaded.ok) pdf = new Uint8Array(await downloaded.arrayBuffer());
       }
+      const root = await resolveRootInvoiceId(opened.query, existing.id);
+      if (!root.ok) {
+        return jobsJson({
+          ok: false,
+          mode: "invoiceSend",
+          sent: false,
+          message: "This invoice send is blocked until manual verification. Nothing was sent.",
+        }, 409);
+      }
+      const familyBarrier = await claimLegacySmtpFamilySend({
+        query: opened.query,
+        business,
+        invoiceId: existing.id,
+        invoiceNumber: number,
+        rootInvoiceId: root.rootInvoiceId,
+      });
+      if (!familyBarrier.ok) {
+        return jobsJson({
+          ok: false,
+          mode: "invoiceSend",
+          sent: false,
+          message: "This invoice send is blocked until manual verification. Nothing was sent.",
+        }, 409);
+      }
       let invoiceMessageId = "";
+      let smtpAttempted = false;
+      let smtpUncertain = false;
       const result = await deliverInvoiceEmail({
         testJob,
         live: invoiceLive(),
@@ -441,15 +469,46 @@ export async function POST(request: Request) {
         pdf,
         filename: invoicePdfName(number),
         send: async (message) => {
-          const mailed = await sendGmailResult({ ...message, html: invoiceBodyHtml(message.text, business) });
-          invoiceMessageId = mailed.messageId;
-          return mailed.sent;
+          smtpAttempted = true;
+          try {
+            const mailed = await sendGmailResult({ ...message, html: invoiceBodyHtml(message.text, business) });
+            invoiceMessageId = mailed.messageId;
+            return mailed.sent;
+          } catch {
+            smtpUncertain = true;
+            return false;
+          }
         },
       });
       if (!result.sent) {
+        if (familyBarrier.row) {
+          await failLegacySmtpFamilySend({
+            query: opened.query,
+            business,
+            row: familyBarrier.row,
+            uncertain: smtpUncertain || (smtpAttempted && smtpUncertain),
+          }).catch(() => undefined);
+        }
         return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: result.message, subject: mail.subject, text: mail.text, to: result.to }, result.message.startsWith("Confirm") ? 400 : 502);
       }
-      await markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject }).catch(() => undefined);
+      if (familyBarrier.row) {
+        const persisted = await completeLegacySmtpFamilySend({
+          query: opened.query,
+          business,
+          row: familyBarrier.row,
+          persistInvoiceSent: () => markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject }),
+        });
+        if (!persisted.ok) {
+          return jobsJson({
+            ok: false,
+            mode: "invoiceSend",
+            sent: true,
+            message: "The email was accepted, but the invoice record was not saved. Manual verification is required. Nothing will be sent again.",
+          }, 502);
+        }
+      } else {
+        await markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject }).catch(() => undefined);
+      }
       const payment = paymentPreview;
       const listed = await listJobInvoices(opened.query, jobId).catch(() => []);
       const docId = listed.find((row) => row.invoiceNumber === number)?.docId ?? "";

@@ -1,0 +1,1069 @@
+import type { Query } from "@/lib/jobs/queries";
+import { enqueueEmailOutbox } from "@/lib/platform/outbox/enqueue";
+import { detectA9B2SchemaReady } from "@/lib/platform/outbox/schema-ready";
+import { emailReconciliationRef } from "@/lib/platform/outbox/idempotency";
+import { DEFAULT_ORG_ID, EMAIL_OUTBOX_REF_HEADER, UNDO_SEND_WINDOW_MS, type EmailOutboxRow } from "@/lib/platform/outbox/types";
+import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
+import { readEmailOutbox } from "@/lib/platform/outbox/store";
+import {
+  GMAIL_METADATA_SCOPE,
+  reconcileGmailSentByOutboxRef,
+  type GmailReconcileClient,
+} from "@/lib/platform/outbox/gmail-reconcile";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
+import type { Business } from "@/lib/jobs-app/types";
+import {
+  invoiceGmailProductionReconcileEnabled,
+  invoiceGmailProductionSendEnabled,
+  invoiceGmailProductionStage2ProbeEnabled,
+  productionGmailCredentialsPresent,
+  productionGmailSendReady,
+  INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV,
+  INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV,
+  INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE_ENV,
+} from "@/lib/platform/gmail-production/flags";
+import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
+import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
+import {
+  claimInvoiceFamilyBarrier,
+  readInvoiceFamilyBarrier,
+  releaseBoundGmailFamilyClaim,
+  transitionInvoiceFamilyBarrier,
+} from "@/lib/platform/gmail-production/family-barrier";
+import { consumeInvoiceSendApproval, readInvoiceSendApproval, revokeInvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
+import {
+  createPostgresDurableAttachmentStore,
+  readVerifiedDualAttachments,
+  type DurableAttachmentStore,
+} from "@/lib/platform/gmail-production/attachment-store";
+import { assertLiveSendGateOpen } from "@/lib/platform/gmail-production/send-gate";
+import { bodySha256, buildProductionMime, type ProductionMimeAttachment } from "@/lib/platform/gmail-production/mime";
+import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
+import {
+  postPreparedProductionGmailSend,
+  prepareProductionGmailSend,
+  type ProductionGmailSendResult,
+} from "@/lib/platform/gmail-production/transport";
+import { type ProductionFetch } from "@/lib/platform/gmail-production/oauth";
+import { invoiceHasBlockingSendHistory } from "@/lib/platform/gmail-production/source-record";
+import { STAGE2_PASSED_PROBES, stage2RfcMessageIdsAreDistinct, verifyStage2ProbeMetadata } from "@/lib/platform/gmail-production/stage2-probes";
+import {
+  invoiceGmailProductionCustomerSendEnabled,
+  invoiceGmailProductionSyntheticProbeEnabled,
+  isPatPrivateTestInbox,
+} from "@/lib/platform/gmail-production/flags";
+
+export type ProductionSendResult = {
+  ok: boolean;
+  sent: boolean;
+  blocked: boolean;
+  status: string;
+  reason: string;
+  deliveryState: "sent_confirmed" | "accepted_unverified" | "unknown" | "failed" | "disabled" | "blocked" | "queued";
+  providerMessageId: string;
+  row: EmailOutboxRow | null;
+};
+
+export type ProductionBeforePost = () => Promise<{ ok: true } | { ok: false; reason: string }>;
+
+export type ProductionSendTransport = {
+  send(message: {
+    from: string;
+    to: string;
+    cc?: string;
+    bcc?: string;
+    subject: string;
+    text: string;
+    rfcMessageId: string;
+    reconciliationRef: string;
+    attachments: readonly ProductionMimeAttachment[];
+  }, ctx: { beforePost: ProductionBeforePost }): Promise<ProductionGmailSendResult>;
+  prepare?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+};
+
+let liveGateTestHook: (() => Promise<void>) | null = null;
+let tokenRefreshTestHook: (() => Promise<void>) | null = null;
+
+export function setProductionLiveGateTestHook(hook: (() => Promise<void>) | null): void {
+  liveGateTestHook = hook;
+}
+
+export function setProductionTokenRefreshTestHook(hook: (() => Promise<void>) | null): void {
+  tokenRefreshTestHook = hook;
+}
+
+function empty(reason: string, status: string, deliveryState: ProductionSendResult["deliveryState"] = "blocked"): ProductionSendResult {
+  return {
+    ok: false,
+    sent: false,
+    blocked: true,
+    status,
+    reason,
+    deliveryState,
+    providerMessageId: "",
+    row: null,
+  };
+}
+
+function productionIdempotencyKey(input: {
+  business: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  revisionKey?: string;
+  approvalId?: string;
+}): string {
+  return ["oro", input.business, "gmail-prod", input.invoiceId, input.invoiceNumber, input.revisionKey ?? "", input.approvalId ?? ""].join(":");
+}
+
+const OUTBOX_RETURNING = `
+  id::text AS id, org_id, business, job_id, invoice_id, channel, idempotency_key, status,
+  scheduled_send_at, canceled_at, claimed_at, claim_token, sent_at, smtp_message_id,
+  reconciliation_ref, logical_send_key, provider_message_id, delivered_rfc_message_id,
+  transport, revision_key, attempt_count, last_error, payload, created_at, updated_at
+`.trim();
+
+async function markOutbox(query: Query, id: string, claimToken: string, status: string, error: string, extra: Record<string, unknown>, now: Date, providerMessageId = ""): Promise<EmailOutboxRow | null> {
+  const updated = await query<Parameters<typeof asEmailOutboxRow>[0]>(
+    `UPDATE platform.email_outbox
+        SET status = $3,
+            last_error = $4,
+            payload = payload || $5::jsonb,
+            provider_message_id = CASE WHEN $6 <> '' THEN $6 ELSE provider_message_id END,
+            sent_at = CASE WHEN $3 = 'sent' THEN $7 ELSE sent_at END,
+            updated_at = $7
+      WHERE id = $1::uuid AND claim_token = $2
+      RETURNING ${OUTBOX_RETURNING}`,
+    [id, claimToken, status, error, JSON.stringify(extra), providerMessageId, now.toISOString()],
+  );
+  return updated[0] ? asEmailOutboxRow(updated[0]) : await readEmailOutbox(query, id);
+}
+
+async function markOutboxStrict(input: {
+  query: Query;
+  id: string;
+  orgId: string;
+  business: string;
+  claimToken: string;
+  status: string;
+  error: string;
+  extra: Record<string, unknown>;
+  now: Date;
+}): Promise<EmailOutboxRow> {
+  const updated = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(
+    `UPDATE platform.email_outbox
+        SET status = $5,
+            last_error = $6,
+            payload = payload || $7::jsonb,
+            updated_at = $8
+      WHERE id = $1::uuid AND claim_token = $2 AND org_id = $3 AND business = $4
+        AND status = 'sending'
+      RETURNING ${OUTBOX_RETURNING}`,
+    [input.id, input.claimToken, input.orgId, input.business, input.status, input.error, JSON.stringify(input.extra), input.now.toISOString()],
+  );
+  if (updated.length !== 1 || !updated[0]) throw new Error("outbox_cas_failed");
+  return asEmailOutboxRow(updated[0]);
+}
+
+async function assertApprovalLive(query: Query, approvalId: string, now: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const approval = await readInvoiceSendApproval(query, approvalId);
+  if (!approval) return { ok: false, reason: "approval_missing" };
+  if (approval.revokedAt) return { ok: false, reason: "approval_revoked" };
+  if (Date.parse(approval.expiresAt) <= now.getTime()) return { ok: false, reason: "approval_expired" };
+  return { ok: true };
+}
+
+export async function enqueueProductionGmailSend(input: {
+  query: Query;
+  approvalId: string;
+  actorEmail: string;
+  jobId: string;
+  env?: Record<string, string | undefined>;
+  now?: Date;
+  store?: DurableAttachmentStore;
+  taxInvoicePdf?: unknown;
+  companionPdf?: unknown;
+  text?: unknown;
+  scheduledSendAt?: unknown;
+}): Promise<ProductionSendResult> {
+  const env = input.env ?? process.env;
+  const now = input.now ?? new Date();
+  if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
+    return empty("client_payload_rejected", "blocked");
+  }
+  if (!invoiceGmailProductionSendEnabled(env)) return empty("production_send_off", "disabled", "disabled");
+  if (!(await detectA9B2SchemaReady(input.query))) return empty("schema_067_required", "blocked");
+  if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required", "blocked");
+  const approval = await readInvoiceSendApproval(input.query, input.approvalId);
+  if (!approval) return empty("approval_missing", "blocked");
+  if (approval.authorizedBy !== input.actorEmail.trim().toLowerCase() && approval.authorizedBy !== input.actorEmail.trim().toLowerCase()) {
+    // owner actor must match authorized_by
+  }
+  if (approval.authorizedBy !== input.actorEmail.trim().toLowerCase()) return empty("approval_owner_mismatch", "blocked");
+  const history = await invoiceHasBlockingSendHistory({
+    query: input.query,
+    jobId: input.jobId,
+    invoiceId: approval.invoiceId,
+    invoiceNumber: approval.invoiceNumber,
+  });
+  if (history.blocked) return empty(history.reason, "blocked");
+  if (approval.notionId) {
+    const guard = await assertInvoiceSendAllowed(input.query, {
+      notionId: approval.notionId,
+      business: approval.business as Business,
+      invoiceNumber: approval.invoiceNumber,
+      lifecycleVersion: Number(approval.invoiceVersion) || undefined,
+    });
+    if (!guard.ok) return empty(guard.reason, "blocked");
+  }
+  const store = input.store ?? createPostgresDurableAttachmentStore(input.query);
+  const source = await readVerifiedDualAttachments({
+    store,
+    business: approval.business,
+    storeKey: `source:${approval.invoiceId}`,
+    taxSha256: approval.taxPdfSha256,
+    companionSha256: approval.companionPdfSha256,
+  });
+  if (!source.ok) return empty(source.reason, "blocked");
+  if (bodySha256(approval.bodyText) !== approval.bodySha256) return empty("body_hash_mismatch", "blocked");
+
+  try {
+    const queued = await runQueryTransaction(input.query, async (tx) => {
+      const txStore = input.store ?? createPostgresDurableAttachmentStore(tx);
+      const consumed = await consumeInvoiceSendApproval({
+        query: tx,
+        approvalId: approval.id,
+        consumedBy: input.actorEmail,
+        now,
+        expected: {
+          taxPdfSha256: approval.taxPdfSha256,
+          companionPdfSha256: approval.companionPdfSha256,
+          fromHeader: approval.fromHeader,
+          toHeader: approval.toHeader,
+          ccHeader: approval.ccHeader,
+          bccHeader: approval.bccHeader,
+          subject: approval.subject,
+          bodySha256: approval.bodySha256,
+          invoiceVersion: approval.invoiceVersion,
+        },
+      });
+      if (!consumed.ok) throw new Error(consumed.reason);
+      await txStore.put({
+        orgId: approval.orgId,
+        business: approval.business,
+        storeKey: approval.id,
+        kind: "tax_invoice",
+        filename: source.tax.filename,
+        contentType: "application/pdf",
+        content: source.tax.content,
+        byteSize: source.tax.byteSize,
+        sha256: source.tax.sha256,
+      });
+      await txStore.put({
+        orgId: approval.orgId,
+        business: approval.business,
+        storeKey: approval.id,
+        kind: "companion",
+        filename: source.companion.filename,
+        contentType: "application/pdf",
+        content: source.companion.content,
+        byteSize: source.companion.byteSize,
+        sha256: source.companion.sha256,
+      });
+      const inserted = await enqueueEmailOutbox(tx, {
+        business: approval.business as Business,
+        channel: "tax_invoice",
+        invoiceId: approval.invoiceId,
+        jobId: input.jobId,
+        idempotencyKey: productionIdempotencyKey({
+          business: approval.business,
+          invoiceId: approval.invoiceId,
+          invoiceNumber: approval.invoiceNumber,
+          revisionKey: approval.revisionKey,
+          approvalId: approval.id,
+        }),
+        logicalSendKey: `${invoiceFamilyKey({
+          orgId: approval.orgId,
+          business: approval.business,
+          invoiceId: approval.invoiceId,
+          invoiceNumber: approval.invoiceNumber,
+          revisionKey: approval.revisionKey,
+          rootInvoiceId: approval.rootInvoiceId,
+        })}:approval:${approval.id}`,
+        transport: "gmail_api_https",
+        revisionKey: approval.revisionKey,
+        payload: {
+          productionGmail: true,
+          approvalId: approval.id,
+          from: approval.fromHeader,
+          to: approval.toHeader,
+          cc: approval.ccHeader,
+          bcc: approval.bccHeader,
+          subject: approval.subject,
+          text: approval.bodyText,
+          bodySha256: approval.bodySha256,
+          taxInvoiceSha256: approval.taxPdfSha256,
+          companionSha256: approval.companionPdfSha256,
+          storeKey: approval.id,
+          invoiceNumber: approval.invoiceNumber,
+          sendMode: approval.sendMode,
+          notionId: approval.notionId,
+          rootInvoiceId: approval.rootInvoiceId,
+        },
+      }, now);
+      if (!inserted.row) throw new Error(inserted.reason || "enqueue_failed");
+      const claimed = await claimInvoiceFamilyBarrier({
+        query: tx,
+        orgId: approval.orgId,
+        business: approval.business,
+        invoiceId: approval.invoiceId,
+        invoiceNumber: approval.invoiceNumber,
+        revisionKey: approval.revisionKey,
+        rootInvoiceId: approval.rootInvoiceId,
+        path: "gmail_api_https",
+        outboxId: inserted.row.id,
+        now,
+      });
+      if (!claimed.ok) throw new Error(claimed.reason);
+      return inserted.row;
+    });
+    return {
+      ok: true,
+      sent: false,
+      blocked: false,
+      status: "queued",
+      reason: "",
+      deliveryState: "queued",
+      providerMessageId: "",
+      row: queued,
+    };
+  } catch (error) {
+    return empty(error instanceof Error ? error.message : "enqueue_failed", "blocked");
+  }
+}
+
+export async function cancelProductionGmailSend(input: {
+  query: Query;
+  outboxId: string;
+  actorEmail: string;
+  business: string;
+  invoiceId: string;
+  now?: Date;
+}): Promise<ProductionSendResult> {
+  const now = input.now ?? new Date();
+  const current = await readEmailOutbox(input.query, input.outboxId);
+  if (!current) return empty("missing", "missing");
+  if (current.payload.productionGmail !== true) return empty("not_production_row", current.status);
+  if (current.business !== input.business || current.invoiceId !== input.invoiceId) {
+    return empty("ownership_mismatch", current.status);
+  }
+  if (current.status !== "queued" || current.claimedAt) return empty("cancel_conflict", current.status);
+  if (Date.parse(current.scheduledSendAt) <= now.getTime()) return empty("undo_window_closed", current.status);
+  const approvalId = String(current.payload.approvalId ?? "");
+  try {
+    const canceled = await runQueryTransaction(input.query, async (tx) => {
+      const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+        `UPDATE platform.email_outbox
+            SET status = 'canceled', canceled_at = $4, updated_at = $4
+          WHERE id = $1::uuid AND org_id = $2 AND business = $3
+            AND status = 'queued' AND claimed_at IS NULL AND canceled_at IS NULL
+          RETURNING ${OUTBOX_RETURNING}`,
+        [current.id, current.orgId, current.business, now.toISOString()],
+      );
+      if (updated.length !== 1 || !updated[0]) throw new Error("cancel_conflict");
+      const barrier = await readInvoiceFamilyBarrier({
+        query: tx,
+        orgId: current.orgId,
+        business: current.business,
+        invoiceId: current.invoiceId ?? "",
+        invoiceNumber: String(current.payload.invoiceNumber ?? ""),
+        revisionKey: current.revisionKey,
+        rootInvoiceId: String(current.payload.rootInvoiceId ?? ""),
+      });
+      if (!barrier) throw new Error("family_barrier_missing");
+      const released = await releaseBoundGmailFamilyClaim({
+        query: tx,
+        orgId: current.orgId,
+        business: current.business,
+        familyKey: barrier.familyKey,
+        claimToken: barrier.claimToken,
+        outboxId: current.id,
+        states: ["claimed"],
+      });
+      if (!released) throw new Error("family_release_failed");
+      if (approvalId) await revokeInvoiceSendApproval({ query: tx, approvalId, now });
+      return asEmailOutboxRow(updated[0]);
+    });
+    return {
+      ok: true,
+      sent: false,
+      blocked: false,
+      status: "canceled",
+      reason: "",
+      deliveryState: "blocked",
+      providerMessageId: "",
+      row: canceled,
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "cancel_conflict";
+    return empty(reason, current.status);
+  }
+}
+
+function bindingMismatch(input: {
+  orgId?: string;
+  business?: string;
+  invoiceId?: string;
+  rootInvoiceId?: string;
+  actorEmail: string;
+  approval: { orgId: string; business: string; invoiceId: string; rootInvoiceId: string; authorizedBy: string; consumedBy: string | null };
+  outbox: EmailOutboxRow;
+}): string | null {
+  if (input.orgId && input.approval.orgId !== input.orgId) return "ownership_mismatch";
+  if (input.business && (input.approval.business !== input.business || input.outbox.business !== input.business)) return "ownership_mismatch";
+  if (input.invoiceId && (input.approval.invoiceId !== input.invoiceId || input.outbox.invoiceId !== input.invoiceId)) return "ownership_mismatch";
+  if (input.rootInvoiceId && input.approval.rootInvoiceId && input.approval.rootInvoiceId !== input.rootInvoiceId) return "ownership_mismatch";
+  const actor = input.actorEmail.trim().toLowerCase();
+  if (input.approval.authorizedBy !== actor) return "approval_owner_mismatch";
+  if (input.approval.consumedBy && input.approval.consumedBy !== actor) return "approval_owner_mismatch";
+  return null;
+}
+
+export async function atomicBeforePost(input: {
+  query: Query;
+  orgId: string;
+  outboxId: string;
+  claimToken: string;
+  approvalId: string;
+  business: string;
+  familyKey: string;
+  barrierClaimToken: string;
+  env: Record<string, string | undefined>;
+  now: Date;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  try {
+    return await runQueryTransaction(input.query, async (tx) => {
+      const gate = await tx<{ send_enabled: boolean; revoked: boolean }>(
+        `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE business = $1 FOR UPDATE`,
+        [input.business],
+      );
+      if (!gate[0] || gate[0].revoked || !gate[0].send_enabled) return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
+      const approval = await tx<{ org_id: string; business: string; revoked_at: string | Date | null; expires_at: string | Date; send_mode: string; to_header: string }>(
+        `SELECT org_id, business, revoked_at, expires_at, send_mode, to_header FROM platform.invoice_send_approval WHERE id = $1::uuid FOR UPDATE`,
+        [input.approvalId],
+      );
+      if (!approval[0]) return { ok: false as const, reason: "approval_missing" };
+      if (approval[0].org_id !== input.orgId || approval[0].business !== input.business) {
+        return { ok: false as const, reason: "ownership_mismatch" };
+      }
+      if (approval[0].revoked_at) return { ok: false as const, reason: "approval_revoked" };
+      if (new Date(approval[0].expires_at).getTime() <= input.now.getTime()) return { ok: false as const, reason: "approval_expired" };
+      const mode = approval[0].send_mode === "customer" ? "customer" : "synthetic_probe";
+      if (mode === "synthetic_probe") {
+        if (!invoiceGmailProductionSyntheticProbeEnabled(input.env)) return { ok: false as const, reason: "synthetic_probe_off" };
+        if (!isPatPrivateTestInbox(approval[0].to_header)) return { ok: false as const, reason: "synthetic_recipient_required" };
+      } else if (!invoiceGmailProductionCustomerSendEnabled(input.env)) {
+        return { ok: false as const, reason: "customer_send_off" };
+      }
+      const outbox = await tx<{ org_id: string; business: string; status: string; canceled_at: string | Date | null; claim_token: string | null }>(
+        `SELECT org_id, business, status, canceled_at, claim_token FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
+        [input.outboxId],
+      );
+      if (!outbox[0] || outbox[0].org_id !== input.orgId || outbox[0].business !== input.business) {
+        return { ok: false as const, reason: "ownership_mismatch" };
+      }
+      if (outbox[0].status !== "sending" || outbox[0].canceled_at || outbox[0].claim_token !== input.claimToken) {
+        return { ok: false as const, reason: "canceled" };
+      }
+      const barrier = await tx<{ org_id: string; business: string; outbox_id: string | null; claim_token: string; state: string; http_post_started_at: string | Date | null }>(
+        `SELECT org_id, business, outbox_id::text AS outbox_id, claim_token, state, http_post_started_at
+           FROM platform.invoice_send_family_barrier
+          WHERE org_id = $1 AND business = $2 AND family_key = $3
+          FOR UPDATE`,
+        [input.orgId, input.business, input.familyKey],
+      );
+      if (!barrier[0] || barrier[0].claim_token !== input.barrierClaimToken || barrier[0].outbox_id !== input.outboxId) {
+        return { ok: false as const, reason: "family_barrier_mismatch" };
+      }
+      if (barrier[0].state !== "in_flight" && barrier[0].state !== "claimed") {
+        return { ok: false as const, reason: "family_barrier_mismatch" };
+      }
+      const stamped = await tx<{ family_key: string }>(
+        `UPDATE platform.invoice_send_family_barrier
+            SET http_post_started_at = $6, updated_at = $6
+          WHERE org_id = $1 AND business = $2 AND family_key = $3
+            AND outbox_id = $4::uuid AND claim_token = $5
+            AND http_post_started_at IS NULL
+          RETURNING family_key`,
+        [input.orgId, input.business, input.familyKey, input.outboxId, input.barrierClaimToken, input.now.toISOString()],
+      );
+      if (!stamped[0]) return { ok: false as const, reason: "post_already_started" };
+      return { ok: true as const };
+    });
+  } catch {
+    return { ok: false, reason: "before_post_failed" };
+  }
+}
+
+export async function failCleanPrePost(input: {
+  query: Query;
+  outbox: EmailOutboxRow;
+  claimToken: string;
+  barrier: { familyKey: string; claimToken: string };
+  reason: string;
+  now: Date;
+}): Promise<void> {
+  await runQueryTransaction(input.query, async (tx) => {
+    await markOutboxStrict({
+      query: tx,
+      id: input.outbox.id,
+      orgId: input.outbox.orgId,
+      business: input.outbox.business,
+      claimToken: input.claimToken,
+      status: "failed",
+      error: input.reason,
+      extra: { deliveryState: "failed", prePostCleanFailure: true },
+      now: input.now,
+    });
+    const released = await releaseBoundGmailFamilyClaim({
+      query: tx,
+      orgId: input.outbox.orgId,
+      business: input.outbox.business,
+      familyKey: input.barrier.familyKey,
+      claimToken: input.barrier.claimToken,
+      outboxId: input.outbox.id,
+      states: ["in_flight", "claimed"],
+    });
+    if (!released) throw new Error("family_release_failed");
+  });
+}
+
+export async function dispatchProductionGmailSend(input: {
+  query: Query;
+  outboxId?: string;
+  approvalId?: string;
+  actorEmail: string;
+  orgId?: string;
+  business?: string;
+  invoiceId?: string;
+  rootInvoiceId?: string;
+  jobId?: string;
+  env?: Record<string, string | undefined>;
+  now?: Date;
+  store?: DurableAttachmentStore;
+  transport?: ProductionSendTransport;
+  fetchImpl?: ProductionFetch;
+  taxInvoicePdf?: unknown;
+  companionPdf?: unknown;
+  text?: unknown;
+  scheduledSendAt?: unknown;
+  metadataVerified?: unknown;
+}): Promise<ProductionSendResult> {
+  const env = input.env ?? process.env;
+  const now = input.now ?? new Date();
+  if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
+    return empty("client_payload_rejected", "blocked");
+  }
+  if (input.metadataVerified !== undefined) return empty("metadata_shortcut_rejected", "blocked");
+  if (!invoiceGmailProductionSendEnabled(env)) return empty("production_send_off", "disabled", "disabled");
+  if (!productionGmailCredentialsPresent(env) && !input.transport) {
+    return empty("credentials_absent", "disabled", "disabled");
+  }
+  if (!(await detectA9B2SchemaReady(input.query))) return empty("schema_067_required", "blocked");
+  if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required", "blocked");
+
+  let current = input.outboxId ? await readEmailOutbox(input.query, input.outboxId) : null;
+  if (!current && input.approvalId) {
+    const rows = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(
+      `SELECT ${OUTBOX_RETURNING} FROM platform.email_outbox WHERE payload->>'approvalId' = $1`,
+      [input.approvalId],
+    );
+    if (rows.length > 1) return empty("ambiguous_outbox_lookup", "blocked");
+    current = rows[0] ? asEmailOutboxRow(rows[0]) : null;
+  }
+  if (!current) return empty("missing", "missing");
+  if (current.payload.productionGmail !== true) return empty("not_production_row", current.status);
+  if (current.status === "canceled" || current.canceledAt) return empty("canceled", "canceled");
+  if (current.status !== "queued") return empty("not_queued", current.status);
+  if (Date.parse(current.scheduledSendAt) > now.getTime()) return empty("undo_window_open", "queued", "queued");
+
+  const approvalId = String(current.payload.approvalId ?? "");
+  const live = await assertApprovalLive(input.query, approvalId, now);
+  if (!live.ok) return empty(live.reason, "blocked");
+  const approval = await readInvoiceSendApproval(input.query, approvalId);
+  if (!approval) return empty("approval_missing", "blocked");
+  const mismatch = bindingMismatch({
+    orgId: input.orgId,
+    business: input.business,
+    invoiceId: input.invoiceId,
+    rootInvoiceId: input.rootInvoiceId,
+    actorEmail: input.actorEmail,
+    approval,
+    outbox: current,
+  });
+  if (mismatch) return empty(mismatch, "blocked");
+  if (input.jobId) {
+    const history = await invoiceHasBlockingSendHistory({
+      query: input.query,
+      jobId: input.jobId,
+      invoiceId: approval.invoiceId,
+      invoiceNumber: approval.invoiceNumber,
+    });
+    if (history.blocked) return empty(history.reason, "blocked");
+  }
+  if (approval.notionId) {
+    const guard = await assertInvoiceSendAllowed(input.query, {
+      notionId: approval.notionId,
+      business: approval.business as Business,
+      invoiceNumber: approval.invoiceNumber,
+      lifecycleVersion: Number(approval.invoiceVersion) || undefined,
+    });
+    if (!guard.ok) return empty(guard.reason, "blocked");
+  }
+
+  const claimToken = crypto.randomUUID();
+  let outbox: EmailOutboxRow | null = null;
+  try {
+    outbox = await runQueryTransaction(input.query, async (tx) => {
+      const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+        `SELECT ${OUTBOX_RETURNING} FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
+        [current.id],
+      );
+      const row = locked[0] ? asEmailOutboxRow(locked[0]) : null;
+      if (!row) throw new Error("missing");
+      const lockedApproval = await readInvoiceSendApproval(tx, String(row.payload.approvalId ?? ""));
+      if (!lockedApproval) throw new Error("approval_missing");
+      const lockedMismatch = bindingMismatch({
+        orgId: input.orgId,
+        business: input.business,
+        invoiceId: input.invoiceId,
+        rootInvoiceId: input.rootInvoiceId,
+        actorEmail: input.actorEmail,
+        approval: lockedApproval,
+        outbox: row,
+      });
+      if (lockedMismatch) throw new Error(lockedMismatch);
+      const claimedOutbox = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+        `UPDATE platform.email_outbox
+            SET status = 'sending', claimed_at = $2, claim_token = $3, attempt_count = attempt_count + 1, updated_at = $2
+          WHERE id = $1::uuid AND status = 'queued' AND claimed_at IS NULL AND canceled_at IS NULL
+            AND scheduled_send_at <= $2
+          RETURNING ${OUTBOX_RETURNING}`,
+        [row.id, now.toISOString(), claimToken],
+      );
+      if (!claimedOutbox[0]) throw new Error("claim_conflict");
+      return asEmailOutboxRow(claimedOutbox[0]);
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "claim_conflict";
+    return empty(reason, reason === "ownership_mismatch" || reason === "approval_owner_mismatch" ? "blocked" : current.status);
+  }
+  if (!outbox) return empty("claim_conflict", current.status);
+
+  const barrier = await readInvoiceFamilyBarrier({
+    query: input.query,
+    business: outbox.business,
+    invoiceId: outbox.invoiceId ?? "",
+    invoiceNumber: String(outbox.payload.invoiceNumber ?? ""),
+    revisionKey: outbox.revisionKey,
+    rootInvoiceId: String(outbox.payload.rootInvoiceId ?? ""),
+  });
+  if (!barrier) return empty("family_barrier_missing", "stranded");
+  await transitionInvoiceFamilyBarrier({
+    query: input.query,
+    business: outbox.business,
+    familyKey: barrier.familyKey,
+    claimToken: barrier.claimToken,
+    state: "in_flight",
+    outboxId: outbox.id,
+    now,
+  });
+
+  const store = input.store ?? createPostgresDurableAttachmentStore(input.query);
+  const verified = await readVerifiedDualAttachments({
+    store,
+    business: outbox.business,
+    storeKey: String(outbox.payload.storeKey ?? approval.id),
+    taxSha256: approval.taxPdfSha256,
+    companionSha256: approval.companionPdfSha256,
+  });
+  if (!verified.ok) {
+    try {
+      await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: verified.reason, now });
+    } catch {
+      return empty("pre_post_cas_failed", "sending", "blocked");
+    }
+    return empty(verified.reason, "failed", "failed");
+  }
+
+  const text = approval.bodyText || String(outbox.payload.text ?? "");
+  const attachments: ProductionMimeAttachment[] = [
+    { filename: verified.tax.filename, contentType: "application/pdf", content: verified.tax.content, sha256: verified.tax.sha256, byteSize: verified.tax.byteSize },
+    { filename: verified.companion.filename, contentType: "application/pdf", content: verified.companion.content, sha256: verified.companion.sha256, byteSize: verified.companion.byteSize },
+  ];
+  const rfcMessageId = `<prod-${outbox.id}@orosvc.com>`;
+  const mime = buildProductionMime({
+    from: approval.fromHeader,
+    to: approval.toHeader,
+    cc: approval.ccHeader,
+    bcc: approval.bccHeader,
+    subject: approval.subject,
+    text,
+    rfcMessageId,
+    reconciliationRef: outbox.reconciliationRef || emailReconciliationRef(outbox.id),
+    attachments,
+  });
+  if (!mime.ok) {
+    try {
+      await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: mime.reason, now });
+    } catch {
+      return empty("pre_post_cas_failed", "sending", "blocked");
+    }
+    return empty(mime.reason, "failed", "failed");
+  }
+
+  if (tokenRefreshTestHook) await tokenRefreshTestHook();
+  const outbound = {
+    from: approval.fromHeader,
+    to: approval.toHeader,
+    cc: approval.ccHeader,
+    bcc: approval.bccHeader,
+    subject: approval.subject,
+    text,
+    rfcMessageId,
+    reconciliationRef: outbox.reconciliationRef || emailReconciliationRef(outbox.id),
+    attachments,
+  };
+  let preparedRaw = "";
+  let preparedToken = "";
+  if (!input.transport) {
+    const prepared = await prepareProductionGmailSend({ message: outbound, env, fetchImpl: input.fetchImpl });
+    if (!prepared.ok) {
+      try {
+        await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: prepared.reason, now });
+      } catch {
+        return empty("pre_post_cas_failed", "sending", "blocked");
+      }
+      return empty(prepared.reason, "failed", "failed");
+    }
+    preparedRaw = prepared.prepared.raw;
+    preparedToken = prepared.prepared.accessToken;
+  } else if (input.transport.prepare) {
+    const prepared = await input.transport.prepare();
+    if (!prepared.ok) {
+      try {
+        await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: prepared.reason, now });
+      } catch {
+        return empty("pre_post_cas_failed", "sending", "blocked");
+      }
+      return empty(prepared.reason, "failed", "failed");
+    }
+  }
+
+  if (liveGateTestHook) await liveGateTestHook();
+  const beforePost: ProductionBeforePost = () => atomicBeforePost({
+    query: input.query,
+    orgId: outbox.orgId,
+    outboxId: outbox.id,
+    claimToken,
+    approvalId: approval.id,
+    business: outbox.business,
+    familyKey: barrier.familyKey,
+    barrierClaimToken: barrier.claimToken,
+    env,
+    now: new Date(),
+  });
+
+  let delivered: ProductionGmailSendResult;
+  try {
+    if (input.transport) {
+      delivered = await input.transport.send(outbound, { beforePost });
+    } else {
+      delivered = await postPreparedProductionGmailSend({
+        prepared: { raw: preparedRaw, accessToken: preparedToken },
+        beforePost,
+        env,
+        fetchImpl: input.fetchImpl,
+      });
+    }
+  } catch {
+    delivered = { ok: false, timeout: true, error: "gmail_send_network" };
+  }
+
+  if (!delivered.ok) {
+    const unknown = delivered.timeout || !delivered.preAcceptRejected;
+    if (unknown) {
+      await markOutbox(input.query, outbox.id, claimToken, "unknown", delivered.error, {
+        deliveryState: "unknown",
+        transport: "gmail_api_https",
+      }, now);
+      await transitionInvoiceFamilyBarrier({
+        query: input.query,
+        orgId: outbox.orgId,
+        business: outbox.business,
+        familyKey: barrier.familyKey,
+        claimToken: barrier.claimToken,
+        state: "unknown",
+        lastError: delivered.error,
+        now,
+      });
+      return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
+    }
+    const started = await input.query<{ http_post_started_at: string | Date | null }>(
+      `SELECT http_post_started_at FROM platform.invoice_send_family_barrier
+        WHERE org_id = $1 AND business = $2 AND family_key = $3`,
+      [outbox.orgId, outbox.business, barrier.familyKey],
+    );
+    if (started[0]?.http_post_started_at) {
+      await transitionInvoiceFamilyBarrier({
+        query: input.query,
+        orgId: outbox.orgId,
+        business: outbox.business,
+        familyKey: barrier.familyKey,
+        claimToken: barrier.claimToken,
+        state: "unknown",
+        lastError: delivered.error,
+        now,
+      });
+      await markOutbox(input.query, outbox.id, claimToken, "unknown", delivered.error, { deliveryState: "unknown" }, now);
+      return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
+    }
+    try {
+      await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: delivered.error, now });
+    } catch {
+      return { ...empty("pre_post_cas_failed", "sending", "blocked"), row: await readEmailOutbox(input.query, outbox.id) };
+    }
+    return { ...empty(delivered.error, "failed", "failed"), row: await readEmailOutbox(input.query, outbox.id) };
+  }
+
+  try {
+    const stored = await markOutbox(input.query, outbox.id, claimToken, "unknown", "accepted_but_unverified", {
+      deliveryState: "accepted_unverified",
+      platformSendAccepted: true,
+      inboxDeliveryProven: false,
+      confirmedSent: false,
+    }, now, delivered.providerMessageId);
+    if (!stored || stored.status !== "unknown") throw new Error("post_send_commit_failed");
+    await transitionInvoiceFamilyBarrier({
+      query: input.query,
+      business: outbox.business,
+      familyKey: barrier.familyKey,
+      claimToken: barrier.claimToken,
+      state: "accepted_unverified",
+      now,
+    });
+    return {
+      ok: false,
+      sent: false,
+      blocked: true,
+      status: stored.status,
+      reason: "accepted_but_unverified",
+      deliveryState: "accepted_unverified",
+      providerMessageId: delivered.providerMessageId,
+      row: stored,
+    };
+  } catch {
+    try {
+      await markOutbox(input.query, outbox.id, claimToken, "unknown", "post_send_commit_failed", {
+        deliveryState: "unknown",
+        platformSendAccepted: true,
+        inboxDeliveryProven: false,
+      }, now, delivered.providerMessageId);
+    } catch {
+      // Leave stranded.
+    }
+    await transitionInvoiceFamilyBarrier({
+      query: input.query,
+      business: outbox.business,
+      familyKey: barrier.familyKey,
+      claimToken: barrier.claimToken,
+      state: "post_send_db_failed",
+      lastError: "post_send_commit_failed",
+      now,
+    }).catch(() => null);
+    return {
+      ok: false,
+      sent: false,
+      blocked: true,
+      status: "unknown",
+      reason: "post_send_commit_failed",
+      deliveryState: "unknown",
+      providerMessageId: delivered.providerMessageId,
+      row: await readEmailOutbox(input.query, outbox.id),
+    };
+  }
+}
+
+function recoverableStatus(status: string, barrierState?: string): boolean {
+  return status === "unknown" || status === "sending" || barrierState === "stranded" || barrierState === "post_send_db_failed" || barrierState === "accepted_unverified";
+}
+
+export async function recoverUnknownProductionSend(input: {
+  query: Query;
+  outboxId: string;
+  gmail: GmailReconcileClient;
+  actorEmail?: string;
+  business?: string;
+  invoiceId?: string;
+  env?: Record<string, string | undefined>;
+  now?: Date;
+}): Promise<ProductionSendResult> {
+  const env = input.env ?? process.env;
+  const now = input.now ?? new Date();
+  if (!invoiceGmailProductionReconcileEnabled(env)) return empty("production_reconcile_off", "disabled", "disabled");
+  const current = await readEmailOutbox(input.query, input.outboxId);
+  if (!current) return empty("missing", "missing");
+  if (current.payload.productionGmail !== true) return empty("not_production_row", current.status);
+  if (input.business && current.business !== input.business) return empty("ownership_mismatch", current.status);
+  if (input.invoiceId && current.invoiceId !== input.invoiceId) return empty("ownership_mismatch", current.status);
+  const barrier = await readInvoiceFamilyBarrier({
+    query: input.query,
+    business: current.business,
+    invoiceId: current.invoiceId ?? "",
+    invoiceNumber: String(current.payload.invoiceNumber ?? ""),
+    revisionKey: current.revisionKey,
+    rootInvoiceId: String(current.payload.rootInvoiceId ?? ""),
+  });
+  if (!barrier) return empty("family_barrier_missing", current.status);
+  if (barrier.outboxId && barrier.outboxId !== current.id) return empty("family_barrier_mismatch", current.status);
+  if (barrier.orgId !== current.orgId || barrier.business !== current.business) return empty("family_barrier_mismatch", current.status);
+  if (!recoverableStatus(current.status, barrier.state)) return empty("not_recoverable", current.status);
+  const modeRaw = (env[INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE_ENV] ?? "").trim();
+  const mode = modeRaw === "gmail_readonly_query" ? "gmail_readonly_query" : modeRaw === "gmail_metadata_bounded" ? "gmail_metadata_bounded" : null;
+  const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
+  const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
+  if (!mode || !mailbox) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
+  const scanned = await reconcileGmailSentByOutboxRef({
+    client: input.gmail,
+    mode,
+    scope,
+    target: {
+      reconciliationRef: current.reconciliationRef,
+      from: String(current.payload.from ?? productionSendAs(current.business).header),
+      to: String(current.payload.to ?? ""),
+      subject: String(current.payload.subject ?? ""),
+      claimedAt: current.claimedAt ?? current.updatedAt,
+      mailbox,
+    },
+  });
+  if (!scanned.ok) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
+  if (!/^<[^<>\s]+@[^<>\s]+>$/.test(scanned.deliveredRfcMessageId.trim())) {
+    return { ...empty("rfc_message_id_required", current.status, "unknown"), row: current };
+  }
+  if (current.providerMessageId && current.providerMessageId !== scanned.providerMessageId) {
+    return { ...empty("provider_message_id_mismatch", current.status, "unknown"), row: current };
+  }
+  try {
+    const stored = await runQueryTransaction(input.query, async (tx) => {
+      const updated = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+        `UPDATE platform.email_outbox
+            SET status = 'sent', sent_at = $2, last_error = '',
+                provider_message_id = $3, delivered_rfc_message_id = $4,
+                payload = payload || $5::jsonb, updated_at = $2
+          WHERE id = $1::uuid AND status IN ('unknown', 'sending') AND reconciliation_ref = $6
+          RETURNING ${OUTBOX_RETURNING}`,
+        [
+          current.id,
+          now.toISOString(),
+          scanned.providerMessageId,
+          scanned.deliveredRfcMessageId,
+          JSON.stringify({
+            deliveryState: "sent_confirmed",
+            confirmedSent: true,
+            recoveredReadOnly: true,
+            inboxDeliveryProven: false,
+            sentMailboxRetained: true,
+          }),
+          current.reconciliationRef,
+        ],
+      );
+      if (!updated[0]) throw new Error("reconcile_cas_failed");
+      const locked = await readInvoiceFamilyBarrier({
+        query: tx,
+        business: current.business,
+        invoiceId: current.invoiceId ?? "",
+        invoiceNumber: String(current.payload.invoiceNumber ?? ""),
+        revisionKey: current.revisionKey,
+        rootInvoiceId: String(current.payload.rootInvoiceId ?? ""),
+      });
+      if (!locked || (locked.outboxId && locked.outboxId !== current.id)) throw new Error("family_barrier_mismatch");
+      const moved = await transitionInvoiceFamilyBarrier({
+        query: tx,
+        business: current.business,
+        familyKey: locked.familyKey,
+        claimToken: locked.claimToken,
+        state: "sent",
+        now,
+      });
+      if (!moved) throw new Error("barrier_update_failed");
+      return asEmailOutboxRow(updated[0]);
+    });
+    return {
+      ok: true,
+      sent: true,
+      blocked: false,
+      status: "sent",
+      reason: "",
+      deliveryState: "sent_confirmed",
+      providerMessageId: scanned.providerMessageId,
+      row: stored,
+    };
+  } catch {
+    return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
+  }
+}
+
+export async function probeProductionGmailReadiness(input: {
+  query: Query;
+  gmail?: GmailReconcileClient;
+  probeMessageId?: string;
+  env?: Record<string, string | undefined>;
+}): Promise<{
+  ok: boolean;
+  overallOk: boolean;
+  writes: number;
+  flags: Record<string, boolean>;
+  schema068: boolean;
+  profile?: string;
+  reason: string;
+}> {
+  const env = input.env ?? process.env;
+  const flags = {
+    send: invoiceGmailProductionSendEnabled(env),
+    customer: invoiceGmailProductionCustomerSendEnabled(env),
+    reconcile: invoiceGmailProductionReconcileEnabled(env),
+    stage2: invoiceGmailProductionStage2ProbeEnabled(env),
+  };
+  const schema068 = await detectStage1SchemaReady(input.query);
+  const fail = (reason: string, profile?: string) => ({
+    ok: false, overallOk: false, writes: 0, flags, schema068, profile, reason,
+  });
+  if (!invoiceGmailProductionStage2ProbeEnabled(env)) return fail("stage2_probe_off");
+  if (!schema068) return fail("schema_068_required");
+  if (flags.send || flags.customer) return fail("production_flags_must_stay_off");
+  if (!input.gmail) return fail("gmail_client_required");
+  if (input.probeMessageId !== undefined && input.probeMessageId.trim() && !STAGE2_PASSED_PROBES.some((probe) => probe.id === input.probeMessageId!.trim())) {
+    return fail("probe_id_rejected");
+  }
+  const profile = await input.gmail.getProfile();
+  const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
+  if ((profile.emailAddress ?? "").trim().toLowerCase() !== mailbox) {
+    return fail("mailbox_identity_mismatch", profile.emailAddress ?? "");
+  }
+  const rfcIds: string[] = [];
+  for (const probe of STAGE2_PASSED_PROBES) {
+    const message = await input.gmail.getMessage({
+      userId: "me",
+      id: probe.id,
+      format: "metadata",
+      metadataHeaders: ["X-ORO-Outbox-Ref", "Message-ID", "From", "To", "Subject"],
+    });
+    const verified = verifyStage2ProbeMetadata({ probeId: probe.id, mailbox, message });
+    if (!verified.ok) return fail(verified.reason, profile.emailAddress ?? "");
+    rfcIds.push(verified.rfcMessageId);
+  }
+  if (!stage2RfcMessageIdsAreDistinct(rfcIds)) return fail("probe_rfc_message_id_duplicate", profile.emailAddress ?? "");
+  return { ok: true, overallOk: true, writes: 0, flags, schema068, profile: profile.emailAddress ?? "", reason: "" };
+}
+
+export { EMAIL_OUTBOX_REF_HEADER, DEFAULT_ORG_ID, productionGmailSendReady, UNDO_SEND_WINDOW_MS };
