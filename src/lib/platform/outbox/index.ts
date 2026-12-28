@@ -1,5 +1,12 @@
 export { enqueueEmailOutbox, planEmailOutboxEnqueue } from "@/lib/platform/outbox/enqueue";
 export { emailOutboxIdempotencyKey, emailReconciliationRef } from "@/lib/platform/outbox/idempotency";
+export { a9bLogicalSendKey, emailLogicalSendKey } from "@/lib/platform/outbox/logical-send-key";
+export {
+  buildGmailSentListRequest,
+  gmailMetadataScopeSupportsQuery,
+  invoiceA9BGmailUnknownReconcileEnabled,
+  reconcileGmailSentByOutboxRef,
+} from "@/lib/platform/outbox/gmail-reconcile";
 export { findOutboxByReconcileEvidence, reconcileOutboxEmail } from "@/lib/platform/outbox/reconcile";
 export type { EmailReconcileEvidence, EmailReconcileMatch } from "@/lib/platform/outbox/reconcile";
 export { asEmailOutboxRow } from "@/lib/platform/outbox/row";

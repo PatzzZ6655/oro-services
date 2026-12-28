@@ -2,7 +2,11 @@ import type { Query } from "@/lib/jobs/queries";
 import { emailReconciliationRef } from "@/lib/platform/outbox/idempotency";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { scheduledSendAt } from "@/lib/platform/outbox/schedule";
-import { INSERT_EMAIL_OUTBOX_SQL, SELECT_EMAIL_OUTBOX_BY_KEY_SQL } from "@/lib/platform/outbox/sql";
+import {
+  INSERT_EMAIL_OUTBOX_SQL,
+  SELECT_ACTIVE_EMAIL_OUTBOX_BY_LOGICAL_KEY_SQL,
+  SELECT_EMAIL_OUTBOX_BY_KEY_SQL,
+} from "@/lib/platform/outbox/sql";
 import { DEFAULT_ORG_ID, type EmailOutboxEnqueueInput, type EmailOutboxRow } from "@/lib/platform/outbox/types";
 
 export function planEmailOutboxEnqueue(input: EmailOutboxEnqueueInput, now: Date, id: string): EmailOutboxRow {
@@ -24,6 +28,11 @@ export function planEmailOutboxEnqueue(input: EmailOutboxEnqueueInput, now: Date
     sentAt: null,
     smtpMessageId: "",
     reconciliationRef: input.reconciliationRef?.trim() || emailReconciliationRef(id),
+    logicalSendKey: input.logicalSendKey?.trim() || input.idempotencyKey.trim(),
+    providerMessageId: "",
+    deliveredRfcMessageId: "",
+    transport: input.transport?.trim() || "",
+    revisionKey: input.revisionKey?.trim() || "",
     attemptCount: 0,
     lastError: "",
     payload: input.payload ?? {},
@@ -55,9 +64,25 @@ export async function enqueueEmailOutbox(
     planned.reconciliationRef,
     JSON.stringify(planned.payload),
     planned.createdAt,
+    planned.logicalSendKey,
+    planned.transport,
+    planned.revisionKey,
   ]);
   if (inserted[0]) return { queued: true, idempotent: false, row: asEmailOutboxRow(inserted[0]), reason: "" };
   const existing = await query<Parameters<typeof asEmailOutboxRow>[0]>(SELECT_EMAIL_OUTBOX_BY_KEY_SQL, [key]);
   if (existing[0]) return { queued: false, idempotent: true, row: asEmailOutboxRow(existing[0]), reason: "This email is already queued." };
+  const logical = await query<Parameters<typeof asEmailOutboxRow>[0]>(SELECT_ACTIVE_EMAIL_OUTBOX_BY_LOGICAL_KEY_SQL, [
+    planned.orgId,
+    planned.business,
+    planned.logicalSendKey,
+  ]);
+  if (logical[0]) {
+    return {
+      queued: false,
+      idempotent: false,
+      row: asEmailOutboxRow(logical[0]),
+      reason: "logical_send_exists",
+    };
+  }
   return { queued: false, idempotent: false, row: null, reason: "The email was not queued." };
 }

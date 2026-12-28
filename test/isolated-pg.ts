@@ -67,6 +67,7 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
       "064_invoice_lifecycle_backfill_audit.sql",
       "066_invoice_lifecycle_atomic_write.sql",
       "065_invoice_lifecycle_backfill.sql",
+      "067_a9b2_gmail_anti_duplication.sql",
     );
   }
   for (const file of files) {
