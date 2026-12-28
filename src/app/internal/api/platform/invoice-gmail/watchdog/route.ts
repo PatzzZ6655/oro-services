@@ -1,6 +1,7 @@
 import { drawingsJson, requireDrawingUser } from "@/lib/draw/http";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import {
+  authorizeWatchdogCaller,
   handleInvoiceGmailWatchdogRequest,
   invoiceGmailProductionWatchdogEnabled,
 } from "@/lib/platform/gmail-production/watchdog";
@@ -13,33 +14,68 @@ export const maxDuration = 30;
  * POST is the owner/internal trigger.
  * UNAPPROVED — offline ready only. Not registered in vercel.json or OpenClaw cron.
  */
-async function runWatchdogRoute(request: Request): Promise<Response> {
+async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promise<Response> {
   if (!invoiceGmailProductionWatchdogEnabled()) {
     return drawingsJson({
       ok: false,
       skipped: true,
       reason: "disabled",
       locked: 0,
+      alertRequired: false,
+      backupCloseOnlyRequired: false,
+      fatalLockbackFailed: false,
       note: "UNAPPROVED — offline ready only. Watchdog stays default-OFF.",
     }, 403);
   }
   const authorizationHeader = request.headers.get("authorization");
+  const url = new URL(request.url);
+  const backupCloseOnly = url.searchParams.get("backupCloseOnly") === "true"
+    || url.searchParams.get("backup_close_only") === "true";
+  if (method === "GET") {
+    const auth = authorizeWatchdogCaller({
+      session: null,
+      authorizationHeader,
+      cronSecret: process.env.CRON_SECRET,
+      requireBearer: true,
+    });
+    if (!auth.ok) {
+      return drawingsJson({
+        ok: false,
+        reason: auth.reason,
+        locked: 0,
+        alertRequired: false,
+        backupCloseOnlyRequired: false,
+        fatalLockbackFailed: false,
+      }, auth.status);
+    }
+  }
   const internal = Boolean(authorizationHeader);
-  const user = internal ? null : await requireDrawingUser(request);
+  const user = method === "GET" || internal ? null : await requireDrawingUser(request);
   if (user instanceof Response) return user;
   const opened = await openBillingQuery();
-  if (!opened) return drawingsJson({ ok: false, message: "The invoice record could not be read.", locked: 0 }, 503);
+  if (!opened) {
+    return drawingsJson({
+      ok: false,
+      message: "The invoice record could not be read.",
+      locked: 0,
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+      fatalLockbackFailed: true,
+    }, 503);
+  }
   return handleInvoiceGmailWatchdogRequest({
     session: user,
     authorizationHeader,
     query: opened.query,
+    method,
+    backupCloseOnly,
   });
 }
 
 export async function GET(request: Request): Promise<Response> {
-  return runWatchdogRoute(request);
+  return runWatchdogRoute(request, "GET");
 }
 
 export async function POST(request: Request): Promise<Response> {
-  return runWatchdogRoute(request);
+  return runWatchdogRoute(request, "POST");
 }

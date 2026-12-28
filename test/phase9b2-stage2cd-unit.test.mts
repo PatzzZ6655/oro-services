@@ -4,12 +4,17 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   assertApprovedDatabaseIdentity,
+  assertCleanGitCheckout,
+  assertMigrationChecksumIntegrity,
   FORBIDDEN_NEON_BRANCH_ID,
+  inspectExecutingCodeTree,
+  PRODUCTION_NEON_POOLER_HOST,
   PRODUCTION_SAFE_ENTRY_TARGET,
   parseProductionSafeEntryApproval,
   parseSafeEntryDatabaseUrl,
   planSha256ForFixtures,
   prepareSafeEntryConnect,
+  productionTlsModeAllowed,
   readExecutingCodeSha,
   receiptContainsSecrets,
   sha256Hex,
@@ -20,6 +25,8 @@ import {
   gateRequiresLockback,
   handleInvoiceGmailWatchdogRequest,
   invoiceGmailProductionWatchdogEnabled,
+  sendingLeaseIsValid,
+  SENDING_LEASE_TTL_MS,
 } from "@/lib/platform/gmail-production/watchdog";
 import { GET, POST } from "@/app/internal/api/platform/invoice-gmail/watchdog/route";
 import { invoiceGmailProductionWatchdogEnabled as flagFromFlags } from "@/lib/platform/gmail-production/flags";
@@ -27,7 +34,12 @@ import { encodeGateUpdatedBy } from "@/lib/platform/gmail-production/send-gate";
 import type { Query } from "@/lib/jobs/queries";
 
 const CODE_SHA = readExecutingCodeSha() || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
-const PRODUCTION_URL = "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=require";
+const PRODUCTION_URL = "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=verify-full";
+const CLEAN_GIT = {
+  readHeadSha: () => CODE_SHA,
+  readPorcelain: () => "",
+  env: {},
+};
 const FIXTURES = [
   {
     invoice_number: "TEST_INV_S901",
@@ -117,6 +129,7 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
     databaseUrl: PRODUCTION_URL,
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(badHash.ok, false);
   if (!badHash.ok) assert.equal(badHash.reason, "approval_sha256_mismatch");
@@ -124,9 +137,10 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
   const forbiddenEndpoint = prepareSafeEntryConnect({
     approvalBytes: bytes,
     approvalSha256: sha,
-    databaseUrl: "postgres://neondb_owner:secret@ep-old-branch-a79cq56f.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=require",
+    databaseUrl: "postgres://neondb_owner:secret@ep-old-branch-a79cq56f.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=verify-full",
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(forbiddenEndpoint.ok, false);
   if (!forbiddenEndpoint.ok) assert.equal(forbiddenEndpoint.reason, "forbidden_endpoint_rejected");
@@ -143,6 +157,7 @@ test("F63 pre-connect gate rejects bad hash, forbidden endpoint, empty metadata,
     databaseUrl: PRODUCTION_URL,
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(emptyMeta.ok, false);
   if (!emptyMeta.ok) assert.equal(emptyMeta.reason, "empty_production_metadata_rejected");
@@ -196,9 +211,10 @@ test("F68 production identity, hostname, TLS, and actual code SHA fail closed", 
   const samePrefix = prepareSafeEntryConnect({
     approvalBytes: bytes,
     approvalSha256: sha,
-    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.evil.example:5432/neondb?sslmode=require",
+    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.evil.example:5432/neondb?sslmode=verify-full",
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(samePrefix.ok, false);
   if (!samePrefix.ok) assert.equal(samePrefix.reason, "forbidden_endpoint_rejected");
@@ -209,6 +225,7 @@ test("F68 production identity, hostname, TLS, and actual code SHA fail closed", 
     databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb",
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(noTls.ok, false);
   if (!noTls.ok) assert.equal(noTls.reason, "production_tls_required");
@@ -216,9 +233,10 @@ test("F68 production identity, hostname, TLS, and actual code SHA fail closed", 
   const badPort = prepareSafeEntryConnect({
     approvalBytes: bytes,
     approvalSha256: sha,
-    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:6543/neondb?sslmode=require",
+    databaseUrl: "postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:6543/neondb?sslmode=verify-full",
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(badPort.ok, false);
   if (!badPort.ok) assert.equal(badPort.reason, "production_port_rejected");
@@ -226,9 +244,10 @@ test("F68 production identity, hostname, TLS, and actual code SHA fail closed", 
   const badRole = prepareSafeEntryConnect({
     approvalBytes: bytes,
     approvalSha256: sha,
-    databaseUrl: "postgres://wrong_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=require",
+    databaseUrl: "postgres://wrong_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=verify-full",
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(badRole.ok, false);
   if (!badRole.ok) assert.equal(badRole.reason, "production_role_rejected");
@@ -241,6 +260,7 @@ test("F68 production identity, hostname, TLS, and actual code SHA fail closed", 
     databaseUrl: PRODUCTION_URL,
     mode: "production",
     expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
   });
   assert.equal(badSha.ok, false);
   if (!badSha.ok) assert.equal(badSha.reason, "approval_code_sha_mismatch");
@@ -358,10 +378,185 @@ test("local seeder guard and vercel cron stay unchanged", () => {
   const seeder = readFileSync(new URL("../scripts/stage2c-production-safe-entry-seed.mts", import.meta.url), "utf8");
   assert.equal(seeder.includes('arg("--database-url")'), false);
   assert.match(seeder, /STAGE2_SAFE_ENTRY_DATABASE_URL/);
+  assert.match(seeder, /--expected-approval-sha256/);
   const online = readFileSync(new URL("../scripts/stage2cd-online-watchdog.mts", import.meta.url), "utf8");
   assert.equal(online.includes('arg("--database-url")'), false);
+  assert.match(online, /--backup-close-only/);
   const vercel = readFileSync(new URL("../vercel.json", import.meta.url), "utf8");
   assert.equal(vercel.includes("invoice-gmail/watchdog"), false);
+  const approvalPack = readFileSync(new URL("../docs/stage2-offline-pack/stage2b-approval-pack.md", import.meta.url), "utf8");
+  assert.match(approvalPack, /INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE=https:\/\/www\.googleapis\.com\/auth\/gmail\.metadata/);
+  assert.equal(approvalPack.includes("INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE=https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata"), false);
   const migration = readFileSync(new URL("../db/migrations/068_phase9b2_stage1_production_gmail.sql", import.meta.url), "utf8");
   assert.match(migration, /invoice_gmail_send_gate/);
+});
+
+test("watchdog treats a valid unexpired sending lease as healthy in-flight", () => {
+  const now = new Date("2026-12-28T00:10:00.000Z");
+  assert.equal(sendingLeaseIsValid({
+    status: "sending",
+    claimedAt: new Date(now.getTime() - 5_000),
+    claimToken: "lease-token",
+    now,
+  }), true);
+  assert.equal(sendingLeaseIsValid({
+    status: "sending",
+    claimedAt: new Date(now.getTime() - SENDING_LEASE_TTL_MS - 1),
+    claimToken: "lease-token",
+    now,
+  }), false);
+  assert.equal(sendingLeaseIsValid({
+    status: "sending",
+    claimedAt: null,
+    claimToken: "lease-token",
+    now,
+  }), false);
+  assert.equal(sendingLeaseIsValid({
+    status: "sending",
+    claimedAt: now,
+    claimToken: "",
+    now,
+  }), false);
+});
+
+test("watchdog GET requires exact bearer and preserves alert flags on auth failure", async () => {
+  const writes: string[] = [];
+  const query = (async (sql: string) => {
+    if (/^\s*(INSERT|UPDATE|DELETE|TRUNCATE)/i.test(sql)) writes.push(sql);
+    return [];
+  }) as Query;
+  const missing = await handleInvoiceGmailWatchdogRequest({
+    session: { email: "pat.z@orosvc.com", name: "Pat" },
+    query,
+    method: "GET",
+    env: { INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: "true", CRON_SECRET: "internal-cron-secret" },
+  });
+  assert.equal(missing.status, 401);
+  const missingBody = await missing.json() as { alertRequired?: boolean; backupCloseOnlyRequired?: boolean };
+  assert.equal(missingBody.alertRequired, false);
+  const wrong = await handleInvoiceGmailWatchdogRequest({
+    session: null,
+    authorizationHeader: "Bearer wrong-secret-value",
+    query,
+    method: "GET",
+    env: { INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: "true", CRON_SECRET: "internal-cron-secret" },
+  });
+  assert.equal(wrong.status, 401);
+  const postWrong = await handleInvoiceGmailWatchdogRequest({
+    session: null,
+    authorizationHeader: "Bearer wrong-secret-value",
+    query,
+    method: "POST",
+    env: { INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: "true", CRON_SECRET: "internal-cron-secret" },
+  });
+  assert.equal(postWrong.status, 401);
+  assert.equal(writes.length, 0);
+});
+
+test("safe-entry rejects dirty worktree, env SHA spoof, pooler host, and non-verify-full TLS", () => {
+  assert.equal(assertCleanGitCheckout(" M src/lib/example.ts").ok, false);
+  const dirty = inspectExecutingCodeTree({
+    mode: "production",
+    deps: { readHeadSha: () => CODE_SHA, readPorcelain: () => "?? untracked.txt", env: {} },
+  });
+  assert.equal(dirty.ok, false);
+  if (!dirty.ok) assert.equal(dirty.reason, "dirty_worktree_rejected");
+
+  const approval = sampleApproval({
+    window_start: new Date(Date.now() - 60_000).toISOString(),
+    window_end: new Date(Date.now() + 30 * 60_000).toISOString(),
+    target: { ...PRODUCTION_SAFE_ENTRY_TARGET },
+  });
+  const bytes = Buffer.from(JSON.stringify(approval), "utf8");
+  const sha = sha256Hex(bytes);
+
+  const dirtyConnect = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: PRODUCTION_URL,
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+    git: { readHeadSha: () => CODE_SHA, readPorcelain: () => "M dirty", env: {} },
+  });
+  assert.equal(dirtyConnect.ok, false);
+  if (!dirtyConnect.ok) assert.equal(dirtyConnect.reason, "dirty_worktree_rejected");
+
+  const spoof = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: PRODUCTION_URL,
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+    git: {
+      readHeadSha: () => CODE_SHA,
+      readPorcelain: () => "",
+      env: { VERCEL_GIT_COMMIT_SHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    },
+  });
+  assert.equal(spoof.ok, false);
+  if (!spoof.ok) assert.equal(spoof.reason, "env_code_sha_spoof_rejected");
+
+  const missingHash = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: "",
+    databaseUrl: PRODUCTION_URL,
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
+  });
+  assert.equal(missingHash.ok, false);
+  if (!missingHash.ok) assert.equal(missingHash.reason, "approval_sha256_mismatch");
+
+  const pooler = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: `postgres://neondb_owner:secret@${PRODUCTION_NEON_POOLER_HOST}:5432/neondb?sslmode=verify-full`,
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
+  });
+  assert.equal(pooler.ok, false);
+  if (!pooler.ok) assert.equal(pooler.reason, "production_pooler_host_rejected");
+
+  for (const sslmode of ["disable", "allow", "prefer", "require", "verify-ca"]) {
+    const rejected = prepareSafeEntryConnect({
+      approvalBytes: bytes,
+      approvalSha256: sha,
+      databaseUrl: `postgres://neondb_owner:secret@ep-floral-hill-a7fyjkwf.ap-southeast-2.aws.neon.tech:5432/neondb?sslmode=${sslmode}`,
+      mode: "production",
+      expectedCodeSha: CODE_SHA,
+      git: CLEAN_GIT,
+    });
+    assert.equal(rejected.ok, false, sslmode);
+    if (!rejected.ok) assert.equal(rejected.reason, "production_tls_verification_required", sslmode);
+  }
+  assert.equal(productionTlsModeAllowed("verify-full"), true);
+  assert.equal(productionTlsModeAllowed("require"), false);
+
+  const noVerify = prepareSafeEntryConnect({
+    approvalBytes: bytes,
+    approvalSha256: sha,
+    databaseUrl: `${PRODUCTION_URL}&rejectUnauthorized=false`,
+    mode: "production",
+    expectedCodeSha: CODE_SHA,
+    git: CLEAN_GIT,
+  });
+  assert.equal(noVerify.ok, false);
+  if (!noVerify.ok) assert.equal(noVerify.reason, "production_tls_verification_required");
+});
+
+test("migration checksum helper fails closed on mismatch or missing file", async () => {
+  const mismatch = await assertMigrationChecksumIntegrity({
+    query: (async () => [{ migration_id: "068_phase9b2_stage1_production_gmail.sql", checksum: "0".repeat(64) }]) as Query,
+    mode: "isolated",
+  });
+  assert.equal(mismatch.ok, false);
+  if (!mismatch.ok) assert.equal(mismatch.reason, "migration_checksum_mismatch");
+
+  const missing = await assertMigrationChecksumIntegrity({
+    query: (async () => [{ migration_id: "999_does_not_exist.sql", checksum: "a".repeat(64) }]) as Query,
+    mode: "isolated",
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.reason, "migration_file_missing");
 });

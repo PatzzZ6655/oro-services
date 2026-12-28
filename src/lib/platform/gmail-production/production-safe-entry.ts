@@ -5,6 +5,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Query } from "@/lib/jobs/queries";
 import { publishAuthoritativeInvoicePdfs, sourceStoreKey } from "@/lib/platform/gmail-production/source-record";
 import { buildStage2cFixtures, type Stage2cFixture } from "@/lib/platform/gmail-production/synthetic-fixtures";
@@ -12,6 +14,11 @@ import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { queryTransactionRunner, runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import {
+  computeMigrationChecksum,
+  defaultMigrationsDirectory,
+  isMigrationId,
+} from "@/lib/platform/migrations/ledger";
 import {
   STAGE2C_ORG_ID,
   STAGE2C_PINNED_FIXTURES,
@@ -94,10 +101,19 @@ const CLOSED_REASONS = new Set([
   "approval_code_sha_required",
   "approval_code_sha_mismatch",
   "production_tls_required",
+  "production_tls_verification_required",
+  "production_pooler_host_rejected",
   "production_port_rejected",
   "production_role_rejected",
   "production_protocol_rejected",
   "missing_endpoint_id",
+  "dirty_worktree_rejected",
+  "git_checkout_unavailable",
+  "env_code_sha_spoof_rejected",
+  "migration_checksum_mismatch",
+  "migration_file_missing",
+  "migration_068_unrecorded",
+  "migration_ledger_unavailable",
   "approval_plan_sha256_mismatch",
   "org_mismatch",
   "database_url_required",
@@ -204,7 +220,9 @@ export type ProductionSafeEntryReceipt = {
 
 const SECRET_LEAK = /postgres(?:ql)?:\/\/|password|secret|refresh_token|client_secret|Bearer\s+[A-Za-z0-9._-]+/i;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
-const CODE_SHA = /^[a-f0-9]{7,64}$/i;
+const FULL_CODE_SHA = /^[a-f0-9]{40}$/;
+export const STAGE1_PRODUCTION_GMAIL_MIGRATION_ID = "068_phase9b2_stage1_production_gmail.sql";
+const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
 export function sha256Hex(bytes: Uint8Array | string): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -307,7 +325,7 @@ export function parseProductionSafeEntryApproval(
   if (Date.parse(approval.window_end) <= Date.parse(approval.window_start)) {
     return { ok: false, reason: "approval_window_malformed" };
   }
-  if (!CODE_SHA.test(approval.code_sha)) return { ok: false, reason: "approval_code_sha_required" };
+  if (!FULL_CODE_SHA.test(approval.code_sha)) return { ok: false, reason: "approval_code_sha_required" };
   if (!SHA256_HEX.test(approval.plan_sha256)) return { ok: false, reason: "approval_plan_sha256_mismatch" };
   for (const key of ["project", "branch", "endpoint", "database", "role"] as const) {
     if (!approval.target[key]) {
@@ -388,22 +406,115 @@ export function parseSafeEntryDatabaseUrl(databaseUrl: string): { ok: true; url:
 
 export function endpointFromHostname(hostname: string): string {
   const host = hostname.trim().toLowerCase();
-  if (host === PRODUCTION_NEON_HOST || host === PRODUCTION_NEON_POOLER_HOST) {
+  if (host === PRODUCTION_NEON_HOST) {
     return PRODUCTION_SAFE_ENTRY_TARGET.endpoint;
   }
   return host;
 }
 
-export function readExecutingCodeSha(): string {
-  const fromEnv = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.STAGE2_SAFE_ENTRY_TREE_SHA || "").trim().toLowerCase();
+export type SafeEntryGitDeps = {
+  readHeadSha?: () => string;
+  readPorcelain?: () => string;
+  env?: Record<string, string | undefined>;
+};
+
+function defaultReadHeadSha(): string {
+  return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
+}
+
+function defaultReadPorcelain(): string {
+  return execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" });
+}
+
+export function readGitWorktreePorcelain(deps: SafeEntryGitDeps = {}): string {
+  if (typeof deps.readPorcelain === "function") return deps.readPorcelain();
+  return defaultReadPorcelain();
+}
+
+export function assertCleanGitCheckout(porcelain: string): { ok: true } | { ok: false; reason: string } {
+  if (porcelain.trim() !== "") return { ok: false, reason: "dirty_worktree_rejected" };
+  return { ok: true };
+}
+
+export function readExecutingCodeSha(deps: SafeEntryGitDeps = {}): string {
   try {
-    const gitSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim().toLowerCase();
-    if (/^[a-f0-9]{40}$/.test(gitSha)) return gitSha;
+    const gitSha = (deps.readHeadSha ? deps.readHeadSha() : defaultReadHeadSha()).trim().toLowerCase();
+    if (FULL_CODE_SHA.test(gitSha)) return gitSha;
   } catch {
-    // Fall through to build metadata only when git is unavailable.
+    return "";
   }
-  if (/^[a-f0-9]{40}$/.test(fromEnv)) return fromEnv;
   return "";
+}
+
+export function inspectExecutingCodeTree(input: {
+  mode: SafeEntryMode;
+  deps?: SafeEntryGitDeps;
+}): { ok: true; sha: string } | { ok: false; reason: string } {
+  const deps = input.deps ?? {};
+  let porcelain = "";
+  try {
+    porcelain = readGitWorktreePorcelain(deps);
+  } catch {
+    return { ok: false, reason: "git_checkout_unavailable" };
+  }
+  const clean = assertCleanGitCheckout(porcelain);
+  if (!clean.ok) return clean;
+  const sha = readExecutingCodeSha(deps);
+  if (!sha) return { ok: false, reason: "git_checkout_unavailable" };
+  return { ok: true, sha };
+}
+
+export function productionTlsModeAllowed(sslmode: string): boolean {
+  return sslmode.trim().toLowerCase() === "verify-full";
+}
+
+export function productionSafeEntryPgSsl(): { rejectUnauthorized: true } {
+  return { rejectUnauthorized: true };
+}
+
+export async function assertMigrationChecksumIntegrity(input: {
+  query: Query;
+  mode: SafeEntryMode;
+  migrationsDirectory?: string;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const directory = input.migrationsDirectory ?? defaultMigrationsDirectory();
+  let recorded: Array<{ migration_id: string; checksum: string }>;
+  try {
+    recorded = await input.query<{ migration_id: string; checksum: string }>(
+      `SELECT migration_id, checksum FROM platform.schema_migrations ORDER BY migration_id`,
+    );
+  } catch {
+    return { ok: false, reason: input.mode === "production" ? "migration_ledger_unavailable" : "migration_ledger_unavailable" };
+  }
+  if (input.mode === "production" && recorded.length === 0) {
+    return { ok: false, reason: "migration_068_unrecorded" };
+  }
+  if (input.mode === "isolated" && recorded.length === 0) {
+    return { ok: true };
+  }
+  const recordedIds = new Set(recorded.map((row) => row.migration_id));
+  if (input.mode === "production" && !recordedIds.has(STAGE1_PRODUCTION_GMAIL_MIGRATION_ID)) {
+    return { ok: false, reason: "migration_068_unrecorded" };
+  }
+  for (const row of recorded) {
+    const migrationId = (row.migration_id ?? "").trim();
+    const recordedChecksum = (row.checksum ?? "").trim().toLowerCase();
+    if (!isMigrationId(migrationId)) return { ok: false, reason: "migration_checksum_mismatch" };
+    const filePath = join(directory, migrationId);
+    if (!existsSync(filePath)) return { ok: false, reason: "migration_file_missing" };
+    let fileChecksum = "";
+    try {
+      fileChecksum = computeMigrationChecksum(readFileSync(filePath));
+    } catch {
+      return { ok: false, reason: "migration_file_missing" };
+    }
+    if (recordedChecksum !== fileChecksum) return { ok: false, reason: "migration_checksum_mismatch" };
+  }
+  if (recordedIds.has(STAGE1_PRODUCTION_GMAIL_MIGRATION_ID)) {
+    const filePath = join(directory, STAGE1_PRODUCTION_GMAIL_MIGRATION_ID);
+    if (!existsSync(filePath)) return { ok: false, reason: "migration_file_missing" };
+  }
+  return { ok: true };
 }
 
 export function assertControlPlaneMapping(input: {
@@ -423,7 +534,10 @@ export function assertControlPlaneMapping(input: {
   if (input.url.protocol !== "postgres:" && input.url.protocol !== "postgresql:") {
     return { ok: false, reason: "production_protocol_rejected" };
   }
-  if (host !== PRODUCTION_NEON_HOST && host !== PRODUCTION_NEON_POOLER_HOST) {
+  if (host === PRODUCTION_NEON_POOLER_HOST || host.includes("-pooler.")) {
+    return { ok: false, reason: "production_pooler_host_rejected" };
+  }
+  if (host !== PRODUCTION_NEON_HOST) {
     return { ok: false, reason: "forbidden_endpoint_rejected" };
   }
   if (input.approved.endpoint !== PRODUCTION_SAFE_ENTRY_TARGET.endpoint) return { ok: false, reason: "production_target_mismatch" };
@@ -436,8 +550,17 @@ export function assertControlPlaneMapping(input: {
     return { ok: false, reason: "production_role_rejected" };
   }
   const sslmode = (input.url.searchParams.get("sslmode") ?? "").trim().toLowerCase();
-  if (sslmode !== "require" && sslmode !== "verify-full") {
-    return { ok: false, reason: "production_tls_required" };
+  const ssl = (input.url.searchParams.get("ssl") ?? "").trim().toLowerCase();
+  const rejectUnauthorized = (input.url.searchParams.get("rejectUnauthorized") ?? input.url.searchParams.get("rejectunauthorized") ?? "").trim().toLowerCase();
+  if (!sslmode) return { ok: false, reason: "production_tls_required" };
+  if (REJECTED_TLS_MODES.has(sslmode) || sslmode === "no-verify" || ssl === "no-verify") {
+    return { ok: false, reason: "production_tls_verification_required" };
+  }
+  if (rejectUnauthorized === "false" || rejectUnauthorized === "0") {
+    return { ok: false, reason: "production_tls_verification_required" };
+  }
+  if (!productionTlsModeAllowed(sslmode)) {
+    return { ok: false, reason: "production_tls_verification_required" };
   }
   return { ok: true };
 }
@@ -449,20 +572,38 @@ export function prepareSafeEntryConnect(input: {
   mode: SafeEntryMode;
   expectedCodeSha: string;
   now?: Date;
+  git?: SafeEntryGitDeps;
 }): { ok: true; sha256: string; approval: ProductionSafeEntryApproval; url: URL } | { ok: false; reason: string; sha256: string } {
+  const sha256 = sha256Hex(input.approvalBytes);
+  if (!sha256Equal(sha256, input.approvalSha256)) {
+    return { ok: false, reason: "approval_sha256_mismatch", sha256 };
+  }
+  const tree = inspectExecutingCodeTree({ mode: input.mode, deps: input.git });
+  if (!tree.ok) return { ok: false, reason: tree.reason, sha256 };
   const verified = verifyApprovalManifestBytes({
     bytes: input.approvalBytes,
     expectedSha256: input.approvalSha256,
     mode: input.mode,
   });
   if (!verified.ok) return verified;
-  const actualSha = readExecutingCodeSha();
-  if (!actualSha) return { ok: false, reason: "approval_code_sha_required", sha256: verified.sha256 };
-  if (verified.approval.code_sha !== actualSha) {
+  const actualSha = tree.sha;
+  if (!FULL_CODE_SHA.test(verified.approval.code_sha) || verified.approval.code_sha !== actualSha) {
     return { ok: false, reason: "approval_code_sha_mismatch", sha256: verified.sha256 };
   }
   if (input.expectedCodeSha.trim() && input.expectedCodeSha.trim().toLowerCase() !== actualSha) {
     return { ok: false, reason: "approval_code_sha_mismatch", sha256: verified.sha256 };
+  }
+  if (input.mode === "production") {
+    const env = input.git?.env ?? process.env;
+    const envSha = (
+      env.VERCEL_GIT_COMMIT_SHA
+      || env.STAGE2_SAFE_ENTRY_TREE_SHA
+      || env.STAGE2_SAFE_ENTRY_CODE_SHA
+      || ""
+    ).trim().toLowerCase();
+    if (envSha && envSha !== actualSha) {
+      return { ok: false, reason: "env_code_sha_spoof_rejected", sha256: verified.sha256 };
+    }
   }
   const window = assertApprovalWindowOpen({
     now: input.now ?? new Date(),
@@ -842,21 +983,39 @@ export async function runProductionSafeEntrySeed(input: {
   mappedEndpoint?: string;
   faultAfterFirstWrite?: boolean;
   now?: Date;
+  git?: SafeEntryGitDeps;
+  migrationsDirectory?: string;
 }): Promise<ProductionSafeEntryReceipt> {
   if (input.authorized !== true) return emptyReceipt("cli_authorization_required");
   const mode = input.mode ?? "isolated";
+  const rawSha256 = sha256Hex(input.approvalBytes);
+  if (!sha256Equal(rawSha256, input.approvalSha256)) return emptyReceipt("approval_sha256_mismatch", rawSha256);
+  const tree = inspectExecutingCodeTree({ mode, deps: input.git });
+  if (!tree.ok) return emptyReceipt(tree.reason, rawSha256);
   const verified = verifyApprovalManifestBytes({
     bytes: input.approvalBytes,
     expectedSha256: input.approvalSha256,
     mode,
   });
   if (!verified.ok) return emptyReceipt(verified.reason, verified.sha256);
-  const actualSha = readExecutingCodeSha();
+  const actualSha = tree.sha;
   if (!actualSha || verified.approval.code_sha !== actualSha) {
     return emptyReceipt(actualSha ? "approval_code_sha_mismatch" : "approval_code_sha_required", verified.sha256);
   }
   if (input.expectedCodeSha && input.expectedCodeSha.trim().toLowerCase() !== actualSha) {
     return emptyReceipt("approval_code_sha_mismatch", verified.sha256);
+  }
+  if (mode === "production") {
+    const env = input.git?.env ?? process.env;
+    const envSha = (
+      env.VERCEL_GIT_COMMIT_SHA
+      || env.STAGE2_SAFE_ENTRY_TREE_SHA
+      || env.STAGE2_SAFE_ENTRY_CODE_SHA
+      || ""
+    ).trim().toLowerCase();
+    if (envSha && envSha !== actualSha) {
+      return emptyReceipt("env_code_sha_spoof_rejected", verified.sha256);
+    }
   }
 
   const fixtures = await buildStage2cFixtures();
@@ -879,6 +1038,12 @@ export async function runProductionSafeEntrySeed(input: {
 
   if (!(await detectStage1SchemaReady(input.query))) return emptyReceipt("stage1_schema_absent", verified.sha256);
   if (!(await jobsInactiveColumnPresent(input.query))) return emptyReceipt("jobs_inactive_column_absent", verified.sha256);
+  const migrations = await assertMigrationChecksumIntegrity({
+    query: input.query,
+    mode,
+    migrationsDirectory: input.migrationsDirectory,
+  });
+  if (!migrations.ok) return emptyReceipt(migrations.reason, verified.sha256);
 
   let schemaFingerprint: string;
   try {
@@ -934,6 +1099,12 @@ export async function runProductionSafeEntrySeed(input: {
       }
       const lockedSchema = await fingerprintSafeEntrySchema(tx);
       if (lockedSchema !== schemaFingerprint) throw new Error("schema_fingerprint_missing");
+      const lockedMigrations = await assertMigrationChecksumIntegrity({
+        query: tx,
+        mode,
+        migrationsDirectory: input.migrationsDirectory,
+      });
+      if (!lockedMigrations.ok) throw new Error(lockedMigrations.reason);
 
       const inspections = [];
       for (const fixture of fixtures) {

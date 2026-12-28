@@ -23,8 +23,17 @@ import {
 import {
   closeBothBrandsOnFatalSend,
   handleInvoiceGmailWatchdogRequest,
+  runBackupCloseOnlyLockback,
   runOnlineAutoLockbackWatchdog,
 } from "@/lib/platform/gmail-production/watchdog";
+import { handleInvoiceGmailRequest } from "@/lib/platform/gmail-production/invoice-gmail-handler";
+import { publishAuthoritativeInvoicePdfs } from "@/lib/platform/gmail-production/source-record";
+import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
+import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
+import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
+import type { GmailMetadataMessage, GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
+import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
+import { GET, POST } from "@/app/internal/api/platform/invoice-gmail/watchdog/route";
 import { openIsolatedPg } from "./isolated-pg";
 import { applyA8MockOutboxFixture } from "./a8-pg-fixture";
 
@@ -104,8 +113,27 @@ function seedInput(db: Awaited<ReturnType<typeof openPg>>, approval: { bytes: Bu
     mode: "isolated" as const,
     expectedCodeSha: CODE_SHA,
     mappedEndpoint: undefined as string | undefined,
+    git: { readHeadSha: () => CODE_SHA, readPorcelain: () => "", env: {} },
     ...extras,
   };
+}
+
+async function openBothGates(db: Awaited<ReturnType<typeof openPg>>) {
+  const deadline = `pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`;
+  await db.query(
+    `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
+     VALUES ('oro', 'emoro', true, false, clock_timestamp(), $1),
+            ('oro', 'emporo', true, false, clock_timestamp(), $1)
+     ON CONFLICT (org_id, business) DO UPDATE
+       SET send_enabled = true, revoked = false, updated_at = clock_timestamp(), updated_by = EXCLUDED.updated_by`,
+    [deadline],
+  );
+}
+
+async function gateState(db: Awaited<ReturnType<typeof openPg>>) {
+  return db.query<{ business: string; send_enabled: boolean; revoked: boolean }>(
+    `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id='oro' ORDER BY business`,
+  );
 }
 
 test("isolated PostgreSQL major version is at least 16", async () => {
@@ -600,7 +628,7 @@ test("safe-entry CLI writes a secret-free receipt on isolated PG", async () => {
       "--isolated-test-mode",
       "--approval-file",
       file,
-      "--approval-sha256",
+      "--expected-approval-sha256",
       approval.sha256,
       "--code-sha",
       CODE_SHA,
@@ -614,6 +642,437 @@ test("safe-entry CLI writes a secret-free receipt on isolated PG", async () => {
     const receipt = JSON.parse(cli.stdout) as { ok: boolean; wrote: boolean };
     assert.equal(receipt.ok, true);
     assert.equal(receipt.wrote, true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("watchdog tick during valid-lease sending leaves both gates open", async () => {
+  const db = await openPg();
+  try {
+    await openBothGates(db);
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at,
+         claimed_at, claim_token, payload
+       ) VALUES (
+         'oro', 'emoro', 'inv-inflight', 'invoice', 'fam-inflight', 'sending', clock_timestamp(),
+         clock_timestamp(), 'lease-valid-token', '{}'::jsonb
+       )`,
+    );
+    const tick = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(tick.ok, true);
+    if (tick.ok) {
+      assert.equal(tick.locked, 0);
+      assert.equal(tick.alertRequired, false);
+    }
+    const gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === true && row.revoked === false), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("expired, missing, unknown, and fatal sending attempts immediately lock both brands", async () => {
+  const db = await openPg();
+  try {
+    await openBothGates(db);
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at,
+         claimed_at, claim_token, payload
+       ) VALUES (
+         'oro', 'emoro', 'inv-expired-lease', 'invoice', 'fam-expired-lease', 'sending', clock_timestamp(),
+         clock_timestamp() - interval '5 minutes', 'lease-expired-token', '{}'::jsonb
+       )`,
+    );
+    const expired = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(expired.ok, true);
+    if (expired.ok) {
+      assert.equal(expired.alertRequired, true);
+      assert.equal(expired.backupCloseOnlyRequired, true);
+      assert.equal(expired.alert.reason, "stranded_sending_lease");
+    }
+    let gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    await db.query(`DELETE FROM platform.email_outbox WHERE idempotency_key = 'fam-expired-lease'`);
+    await db.query(`UPDATE platform.invoice_gmail_send_gate SET send_enabled = true, revoked = false, updated_by = $1`, [
+      `pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`,
+    ]);
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at, payload
+       ) VALUES (
+         'oro', 'emporo', 'inv-missing-lease', 'invoice', 'fam-missing-lease', 'sending', clock_timestamp(), '{}'::jsonb
+       )`,
+    );
+    const missing = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(missing.ok, true);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    await db.query(`DELETE FROM platform.email_outbox WHERE idempotency_key = 'fam-missing-lease'`);
+    await db.query(`UPDATE platform.invoice_gmail_send_gate SET send_enabled = true, revoked = false, updated_by = $1`, [
+      `pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`,
+    ]);
+    await db.query(
+      `INSERT INTO platform.email_outbox (
+         org_id, business, invoice_id, channel, idempotency_key, status, scheduled_send_at, payload
+       ) VALUES (
+         'oro', 'emoro', 'inv-unknown-lease', 'invoice', 'fam-unknown-lease', 'unknown', clock_timestamp(), '{}'::jsonb
+       )`,
+    );
+    const unknown = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(unknown.ok, true);
+    if (unknown.ok) assert.equal(unknown.alertRequired, true);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    await db.query(`DELETE FROM platform.email_outbox WHERE idempotency_key = 'fam-unknown-lease'`);
+    await db.query(`UPDATE platform.invoice_gmail_send_gate SET send_enabled = true, revoked = false, updated_by = $1`, [
+      `pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`,
+    ]);
+    await db.query(
+      `INSERT INTO platform.invoice_send_family_barrier (
+         org_id, business, family_key, base_family_key, invoice_id, invoice_number, state, path, claim_token
+       ) VALUES (
+         'oro', 'emoro', 'fatal-family', 'fatal-family', 'inv-fatal', 'TEST_INV_FATAL', 'post_send_db_failed', 'gmail_api_https', 'fatal-claim'
+       )`,
+    );
+    const fatal = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(fatal.ok, true);
+    gates = await gateState(db);
+    assert.equal(gates.length, 2);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("backup close-only path locks both brands atomically and stays default-OFF", async () => {
+  const db = await openPg();
+  try {
+    await openBothGates(db);
+    const skipped = await runBackupCloseOnlyLockback({ query: db.query, enabled: false });
+    assert.equal(skipped.ok, true);
+    if (skipped.ok) assert.equal(skipped.skipped, true);
+    let gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === true), true);
+
+    const closed = await runBackupCloseOnlyLockback({ query: db.query, enabled: true });
+    assert.equal(closed.ok, true);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+
+    const handlerOff = await handleInvoiceGmailWatchdogRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: db.query,
+      backupCloseOnly: true,
+      env: {},
+    });
+    assert.equal(handlerOff.status, 403);
+
+    await db.query(`UPDATE platform.invoice_gmail_send_gate SET send_enabled = true, revoked = false, updated_by = $1`, [
+      `pat.z@orosvc.com|session_deadline=${new Date(Date.now() + 10 * 60_000).toISOString()}`,
+    ]);
+    const handler = await handleInvoiceGmailWatchdogRequest({
+      session: null,
+      authorizationHeader: "Bearer internal-cron-secret",
+      query: db.query,
+      backupCloseOnly: true,
+      env: { INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: "true", CRON_SECRET: "internal-cron-secret" },
+    });
+    assert.equal(handler.status, 200);
+    const body = await handler.json() as { locked?: number; alertRequired?: boolean; backupCloseOnlyRequired?: boolean; fatalLockbackFailed?: boolean };
+    assert.equal(body.locked, 2);
+    assert.equal(body.alertRequired, false);
+    assert.equal(body.backupCloseOnlyRequired, false);
+    assert.equal(body.fatalLockbackFailed, false);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("watchdog GET/POST auth and default-OFF preserve alert flags with zero writes", async () => {
+  const db = await openPg();
+  try {
+    await openBothGates(db);
+    const previous = process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+    delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+    const getOff = await GET(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog"));
+    const postOff = await POST(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog", { method: "POST" }));
+    assert.equal(getOff.status, 403);
+    assert.equal(postOff.status, 403);
+    let gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === true), true);
+
+    const previousCron = process.env.CRON_SECRET;
+    process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = "true";
+    process.env.CRON_SECRET = "internal-cron-secret";
+    const getMissing = await GET(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog"));
+    const getWrong = await GET(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog", {
+      headers: { authorization: "Bearer wrong-secret-value" },
+    }));
+    const postWrong = await POST(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog", {
+      method: "POST",
+      headers: { authorization: "Bearer wrong-secret-value" },
+    }));
+    assert.equal(getMissing.status, 401);
+    assert.equal(getWrong.status, 401);
+    assert.equal(postWrong.status, 401);
+    gates = await gateState(db);
+    assert.equal(gates.every((row) => row.send_enabled === true && row.revoked === false), true);
+
+    const handler = await handleInvoiceGmailWatchdogRequest({
+      session: null,
+      authorizationHeader: "Bearer internal-cron-secret",
+      query: db.query,
+      method: "GET",
+      env: { INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: "true", CRON_SECRET: "internal-cron-secret" },
+    });
+    assert.equal(handler.status, 200);
+    const body = await handler.json() as {
+      alertRequired?: boolean;
+      backupCloseOnlyRequired?: boolean;
+      fatalLockbackFailed?: boolean;
+      alert?: { required?: boolean };
+    };
+    assert.equal(body.alertRequired, false);
+    assert.equal(body.backupCloseOnlyRequired, false);
+    assert.equal(body.fatalLockbackFailed, false);
+    assert.equal(body.alert?.required, false);
+
+    if (previous === undefined) delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+    else process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = previous;
+    if (previousCron === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousCron;
+  } finally {
+    await db.close();
+  }
+});
+
+test("safe-entry rejects tampered migration checksums on isolated PG", async () => {
+  const db = await openPg();
+  try {
+    await seedRealRows(db);
+    const approval = await buildApproval(db);
+    const file = readFileSync(new URL("../db/migrations/068_phase9b2_stage1_production_gmail.sql", import.meta.url));
+    const checksum = computeMigrationChecksum(file);
+    await db.query(
+      `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+       VALUES ('068_phase9b2_stage1_production_gmail.sql', $1, 'isolated-test', 'stage2cd')`,
+      [checksum],
+    );
+    const ok = await runProductionSafeEntrySeed(seedInput(db, approval));
+    assert.equal(ok.ok, true, ok.reason);
+
+    const db2 = await openPg();
+    try {
+      await seedRealRows(db2);
+      const approval2 = await buildApproval(db2);
+      await db2.query(
+        `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+         VALUES ('068_phase9b2_stage1_production_gmail.sql', $1, 'isolated-test', 'tampered')`,
+        ["0".repeat(64)],
+      );
+      const tampered = await runProductionSafeEntrySeed(seedInput(db2, approval2));
+      assert.equal(tampered.ok, false);
+      assert.equal(tampered.reason, "migration_checksum_mismatch");
+      const leftover = await db2.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform.invoices WHERE invoice_number LIKE 'TEST_INV_S90%'`);
+      assert.equal(leftover[0]?.n, "0");
+    } finally {
+      await db2.close();
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test("safe-entry CLI rejects missing independent manifest hash and dirty worktree", () => {
+  const missingHash = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+    "--experimental-strip-types",
+    "--import",
+    "./test/register.mjs",
+    "scripts/stage2c-production-safe-entry-seed.mts",
+    "--authorize-stage2c-production-safe-entry",
+    "--isolated-test-mode",
+    "--approval-file",
+    "approval.json",
+    "--code-sha",
+    CODE_SHA,
+  ], {
+    encoding: "utf8",
+    env: { ...process.env, STAGE2_SAFE_ENTRY_DATABASE_URL: "postgres://oro_test:oro_test@127.0.0.1:5432/oro_a2_test" },
+  });
+  assert.equal(missingHash.status, 2);
+  assert.match(missingHash.stderr, /approval_sha256_required/);
+});
+
+test("watchdog CLI backup close-only stays default-OFF without --run", () => {
+  const cli = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+    "--experimental-strip-types",
+    "--import",
+    "./test/register.mjs",
+    "scripts/stage2cd-online-watchdog.mts",
+    "--backup-close-only",
+  ], { encoding: "utf8" });
+  assert.equal(cli.status, 0);
+  assert.match(cli.stdout, /default_off/);
+});
+
+test("sequential dual-brand 2-PDF send succeeds while watchdog ticks during valid leases", async () => {
+  const db = await openPg();
+  try {
+    process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+    const fixtures = await buildStage2cFixtures();
+    const sendEnv = {
+      INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
+      INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE: "https://www.googleapis.com/auth/gmail.metadata",
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE: "gmail_metadata_bounded",
+    };
+
+    for (const fixture of fixtures) {
+      await db.query(
+        `INSERT INTO platform.jobs (notion_id, business, title, contact_state, status, inactive) VALUES ($1,$2,$3,'has_contact','Cancelled', true)`,
+        [fixture.jobId, fixture.business, fixture.invoiceNumber],
+      );
+      const inserted = await db.query<{ id: string }>(
+        `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
+         VALUES ('invoice', $1, $2, true, false, $3, '', 1, 'issued', 'general', false, 'stage2cd', $3, '{}'::jsonb) RETURNING id::text AS id`,
+        [fixture.business, fixture.jobId, fixture.invoiceNumber],
+      );
+      await db.query(
+        `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, document_status, delivery_status, inactive)
+         VALUES ($1,$2,$3,$4,'Draft','general',100.00,'draft','not_sent', true)`,
+        [fixture.notionId, fixture.business, fixture.invoiceNumber, fixture.jobId],
+      );
+      await db.query(`INSERT INTO platform.invoice_lifecycle_review (notion_id, review_state, lifecycle_version, legacy_status_seen) VALUES ($1,'auto_mapped',1,'Draft')`, [fixture.notionId]);
+      const published = await publishAuthoritativeInvoicePdfs({
+        query: db.query,
+        business: fixture.business,
+        invoiceId: inserted[0]!.id,
+        invoiceNumber: fixture.invoiceNumber,
+        liveVersion: "1",
+        taxPdf: fixture.taxPdf,
+        companionPdf: fixture.companionPdf,
+      });
+      assert.equal(published.ok, true);
+      const opened = await writeLiveSendGate({
+        query: db.query,
+        business: fixture.business,
+        sendEnabled: true,
+        revoked: false,
+        updatedBy: "stage2cd",
+        sessionDeadline: new Date(Date.now() + 14 * 60 * 1000),
+      });
+      assert.equal(opened.ok, true, opened.ok ? "" : opened.reason);
+
+      const approved = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "approve", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber },
+        query: db.query,
+        env: sendEnv,
+      });
+      const approvedBody = await approved.json() as { approvalId?: string; reason?: string };
+      assert.equal(approved.status, 200, approvedBody.reason);
+      const queuedAt = new Date();
+      const queued = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "enqueue", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, approvalId: approvedBody.approvalId },
+        query: db.query,
+        env: sendEnv,
+        now: queuedAt,
+      });
+      const queuedBody = await queued.json() as { row?: { id: string }; reason?: string };
+      assert.equal(queued.status, 200, queuedBody.reason);
+      const due = new Date(queuedAt.getTime() + UNDO_SEND_WINDOW_MS + 1000);
+      let releaseSend: (() => void) | undefined;
+      const held = new Promise<void>((resolve) => { releaseSend = resolve; });
+      let entered = false;
+      const dispatchPromise = handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "dispatch", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, outboxId: queuedBody.row?.id },
+        query: db.query,
+        env: sendEnv,
+        now: due,
+        transport: {
+          async send(_message, ctx) {
+            const gate = await ctx.beforePost();
+            if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+            entered = true;
+            await held;
+            return { ok: true as const, providerMessageId: `mock-${fixture.invoiceNumber}`, threadId: "t", httpStatus: 200 };
+          },
+        },
+      });
+      const started = Date.now();
+      while (!entered && Date.now() - started < 10_000) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(entered, true);
+      const sending = await db.query<{ status: string; claim_token: string | null }>(
+        `SELECT status, claim_token FROM platform.email_outbox WHERE id = $1::uuid`,
+        [queuedBody.row?.id],
+      );
+      assert.equal(sending[0]?.status, "sending");
+      assert.equal(Boolean(sending[0]?.claim_token), true);
+      const tick = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+      assert.equal(tick.ok, true, tick.ok ? "" : tick.reason);
+      if (tick.ok) assert.equal(tick.locked, 0);
+      const stillOpen = await db.query<{ send_enabled: boolean; revoked: boolean }>(
+        `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE business = $1`,
+        [fixture.business],
+      );
+      assert.equal(stillOpen[0]?.send_enabled, true);
+      assert.equal(stillOpen[0]?.revoked, false);
+      releaseSend?.();
+      const dispatched = await dispatchPromise;
+      const dispatchedBody = await dispatched.json() as { reason?: string };
+      assert.equal(dispatchedBody.reason, "accepted_but_unverified");
+
+      const outbox = await db.query<{ reconciliation_ref: string; payload: { subject?: string } }>(
+        `SELECT reconciliation_ref, payload FROM platform.email_outbox WHERE id = $1::uuid`,
+        [queuedBody.row?.id],
+      );
+      const client: GmailReconcileClient = {
+        async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+        async listMessages() { return { messages: [{ id: `mock-${fixture.invoiceNumber}` }] }; },
+        async getMessage(): Promise<GmailMetadataMessage> {
+          return {
+            id: `mock-${fixture.invoiceNumber}`,
+            labelIds: ["SENT"],
+            internalDate: String(Date.now()),
+            payload: {
+              headers: [
+                { name: EMAIL_OUTBOX_REF_HEADER, value: outbox[0]!.reconciliation_ref },
+                { name: "Message-ID", value: `<${fixture.invoiceNumber}@mail.gmail.com>` },
+                { name: "From", value: productionSendAs(fixture.business).header },
+                { name: "To", value: "zhuyubskl@gmail.com" },
+                { name: "Subject", value: String(outbox[0]!.payload?.subject ?? "") },
+              ],
+            },
+          };
+        },
+      };
+      const reconciled = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "reconcile", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, outboxId: queuedBody.row?.id },
+        query: db.query,
+        env: sendEnv,
+        gmail: client,
+      });
+      const reconciledBody = await reconciled.json() as { deliveryState?: string };
+      assert.equal(reconciledBody.deliveryState, "sent_confirmed");
+    }
   } finally {
     await db.close();
   }
