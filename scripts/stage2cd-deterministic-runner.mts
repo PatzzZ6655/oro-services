@@ -6,6 +6,7 @@
  */
 import { argvContainsSecret, runDeterministicStage2cdSession, STAGE2CD_BASE_URL_ENV, STAGE2CD_OWNER_SESSION_COOKIE_ENV } from "@/lib/platform/gmail-production/deterministic-runner";
 import { SESSION_COOKIE } from "@/lib/auth/session";
+import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
 
 function arg(name: string): string {
   const index = process.argv.indexOf(name);
@@ -36,34 +37,66 @@ if (!baseUrl) refuse("base_url_required");
 const cookie = (process.env[STAGE2CD_OWNER_SESSION_COOKIE_ENV] ?? "").trim();
 if (!cookie) refuse("owner_cookie_env_required");
 
+const allowedArgs = new Set(["--run", "--authorize-stage2cd-deterministic-runner", "--session-id", "--run-id", "--brands"]);
+for (let i = 2; i < process.argv.length; i += 1) {
+  const token = process.argv[i]!;
+  if (token.startsWith("--") && !allowedArgs.has(token)) refuse("argv_not_allowlisted");
+}
 const sessionId = arg("--session-id");
-const sessionDeadline = arg("--session-deadline");
+const runId = arg("--run-id");
 const brands = (arg("--brands") || "emoro,emporo").split(",").map((value) => value.trim()).filter(Boolean);
-if (!sessionId || !sessionDeadline) refuse("session_required");
+if (!sessionId || !runId) refuse("session_required");
+try {
+  const parsed = new URL(baseUrl);
+  if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") refuse("https_required");
+  if (parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "www.orosvc.com" && parsed.hostname !== "orosvc.com") {
+    refuse("host_not_allowlisted");
+  }
+} catch {
+  refuse("base_url_invalid");
+}
 
 const plans = brands.map((business) => {
-  if (business === "emoro") {
-    return {
-      business: "emoro" as const,
-      jobId: "stage2cd-session-emoro",
-      invoiceNumber: "TEST_INV_S921",
-      orgId: "oro",
-      sessionId,
-      sessionDeadline,
-    };
-  }
-  if (business === "emporo") {
-    return {
-      business: "emporo" as const,
-      jobId: "stage2cd-session-emporo",
-      invoiceNumber: "TEST_INV_S922",
-      orgId: "oro",
-      sessionId,
-      sessionDeadline,
-    };
-  }
-  refuse("brand_mismatch");
+  if (business !== "emoro" && business !== "emporo") refuse("brand_mismatch");
+  const pin = runScopedSessionFixtureIdentity(runId, business);
+  return {
+    business: business as "emoro" | "emporo",
+    jobId: pin.jobId,
+    invoiceNumber: pin.invoiceNumber,
+    orgId: "oro",
+    sessionId,
+  };
 });
+
+async function postBackupCloseOnly(): Promise<boolean> {
+  try {
+    const response = await fetch(`${baseUrl}/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true`, {
+      method: "POST",
+      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+    });
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const verified = response.status === 200 && body.ok === true && Number(body.locked) >= 2 && body.fatalLockbackFailed !== true;
+    if (!verified) {
+      console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", status: response.status, locked: body.locked ?? null }));
+    }
+    return verified;
+  } catch (error) {
+    console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
+    return false;
+  }
+}
+
+let interrupted = false;
+async function onInterrupt(signal: string): Promise<void> {
+  if (interrupted) return;
+  interrupted = true;
+  console.error(JSON.stringify({ ok: false, reason: "process_interrupted", signal }));
+  const verified = await postBackupCloseOnly();
+  process.exit(verified ? 1 : 2);
+}
+process.once("SIGINT", () => { void onInterrupt("SIGINT"); });
+process.once("SIGTERM", () => { void onInterrupt("SIGTERM"); });
+process.once("unhandledRejection", () => { void onInterrupt("unhandledRejection"); });
 
 const receipt = await runDeterministicStage2cdSession({
   env: process.env,
@@ -72,18 +105,29 @@ const receipt = await runDeterministicStage2cdSession({
   deps: {
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    log: (line) => console.log(line),
+    log: (line) => console.error(line),
     fetchJson: async ({ method, path, body, cookie: ownerCookie }) => {
-      const response = await fetch(`${baseUrl}${path}`, {
-        method,
-        headers: {
-          "content-type": "application/json",
-          cookie: `${SESSION_COOKIE}=${ownerCookie}`,
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      const json = await response.json().catch(() => ({})) as Record<string, unknown>;
-      return { status: response.status, body: json };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response = await fetch(`${baseUrl}${path}`, {
+          method,
+          redirect: "error",
+          headers: {
+            "content-type": "application/json",
+            cookie: `${SESSION_COOKIE}=${ownerCookie}`,
+          },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: controller.signal,
+        });
+        const json = await response.json().catch(() => ({})) as Record<string, unknown>;
+        return { status: response.status, body: json };
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw new Error("fetch_timeout");
+        throw error instanceof Error ? error : new Error("network_error");
+      } finally {
+        clearTimeout(timer);
+      }
     },
   },
 });

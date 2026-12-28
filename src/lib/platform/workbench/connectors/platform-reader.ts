@@ -247,7 +247,7 @@ export async function readPlatformWorkbench(input: {
          SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
        ) t ON true
        WHERE coalesce(j.inactive, false) = false
-         AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo', 'stage2cd-session-emoro', 'stage2cd-session-emporo')
+         AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%'
        ORDER BY j.edited_at DESC NULLS LAST
        LIMIT 300`,
     ).catch(async () => query<JobRow>(

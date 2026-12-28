@@ -80,7 +80,7 @@ export async function runReminderCheck(input: {
             EXISTS (SELECT 1 FROM platform.tenant_chases c WHERE c.job_id = j.notion_id AND c.flow IN ('vacant', 'collect', 'landlord')) AS asked
      FROM platform.jobs j
      WHERE j.contact_state = 'vacant_key_pickup'
-       AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo', 'stage2cd-session-emoro', 'stage2cd-session-emporo')`,
+       AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%'`,
   );
   for (const job of vacant) {
     if (isMappedNativeCopy(job.id, backupPages)) continue;
@@ -105,7 +105,7 @@ export async function runReminderCheck(input: {
             EXISTS (SELECT 1 FROM platform.tenant_chases c WHERE c.job_id = j.notion_id AND c.flow = 'return') AS asked
      FROM platform.jobs j
      WHERE j.contact_state = 'vacant_key_pickup'
-       AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo', 'stage2cd-session-emoro', 'stage2cd-session-emporo')`,
+       AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%'`,
   );
   for (const job of finished) {
     if (isMappedNativeCopy(job.id, backupPages)) continue;

@@ -4,8 +4,12 @@
  */
 import type { Query } from "@/lib/jobs/queries";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
-import { detectStage1SchemaReady, detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-production/schema-ready";
-import { isControlledSyntheticNumber, isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
+import { detectStage1SchemaReady, detectStage2cdRecoverySchemaStatus } from "@/lib/platform/gmail-production/schema-ready";
+import {
+  isUnifiedSyntheticRecord,
+  LEGACY_ABORTED_S901_APPROVAL_ID,
+  LEGACY_ABORTED_S901_OUTBOX_ID,
+} from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { readInvoiceFamilyBarrier } from "@/lib/platform/gmail-production/family-barrier";
@@ -72,17 +76,30 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
   authorized: boolean;
   reason?: string;
   now?: Date;
+  invoiceNumber?: string;
+  jobId?: string;
+  business?: string;
 }): Promise<LegacyQueuedVoidResult> {
   if (input.authorized !== true) return empty("cli_authorization_required");
+  if (input.outboxId.trim() !== LEGACY_ABORTED_S901_OUTBOX_ID) return empty("void_outbox_not_pinned");
   const actor = input.actor.trim().toLowerCase();
   if (!actor) return empty("actor_required");
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required");
-  if (!(await detectStage2cdRecoverySchemaReady(input.query))) return empty("schema_069_required");
+  const recoverySchema = await detectStage2cdRecoverySchemaStatus(input.query);
+  if (recoverySchema !== "ready") return empty(recoverySchema === "absent" ? "schema_069_required" : "schema_069_partial");
   const now = input.now ?? new Date();
   const reason = (input.reason ?? LEGACY_QUEUED_VOID_REASON).trim() || LEGACY_QUEUED_VOID_REASON;
 
   try {
     return await runQueryTransaction(input.query, async (tx) => {
+      await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, ["stage2-online-auto-lockback-watchdog"]);
+      const gates = await tx<{ business: string; send_enabled: boolean; revoked: boolean }>(
+        `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate
+          WHERE org_id = $1 AND business IN ('emoro', 'emporo')
+          ORDER BY business
+          FOR UPDATE`,
+        [DEFAULT_ORG_ID],
+      );
       const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
         `SELECT ${OUTBOX_RETURNING} FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
         [input.outboxId],
@@ -90,12 +107,30 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
       const current = locked[0] ? asEmailOutboxRow(locked[0]) : null;
       if (!current) return empty("missing");
       const invoiceNumber = String(current.payload.invoiceNumber ?? "").trim();
+      if (input.invoiceNumber && input.invoiceNumber.trim() !== invoiceNumber) {
+        return empty("invoice_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if (input.jobId && (current.jobId ?? "") !== input.jobId.trim()) {
+        return empty("job_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if (input.business && current.business !== input.business.trim()) {
+        return empty("brand_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
       if (current.orgId !== DEFAULT_ORG_ID) return empty("org_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      if (gates.length !== 2 || gates.some((row) => row.revoked !== true || row.send_enabled === true)) {
+        return empty("legacy_gate_not_revoked", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
       if (current.payload.productionGmail !== true) {
         return empty("not_production_row", { outboxId: current.id, invoiceNumber, status: current.status });
       }
-      if (!isControlledSyntheticNumber(invoiceNumber)) {
-        return empty("synthetic_fixture_not_pinned", { outboxId: current.id, invoiceNumber, status: current.status });
+      if (invoiceNumber !== "TEST_INV_S901" || current.business !== "emoro") {
+        return empty("void_legacy_s901_required", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if (String(current.payload.approvalId ?? "") !== LEGACY_ABORTED_S901_APPROVAL_ID) {
+        return empty("void_approval_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if ((current.claimToken ?? "").trim() || (current.smtpMessageId ?? "").trim() || (current.deliveredRfcMessageId ?? "").trim()) {
+        return empty("void_send_evidence_present", { outboxId: current.id, invoiceNumber, status: current.status });
       }
       const invoices = await tx<{ inactive: unknown; notion_id: string; business: string; job_id: string }>(
         `SELECT inactive, notion_id, business, job_id FROM platform.invoices WHERE invoice_number = $1 FOR UPDATE`,
@@ -118,6 +153,15 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
         orgId: current.orgId,
       })) {
         return empty("synthetic_record_required", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if (docs[0]!.job_id !== (current.jobId ?? "") || invoices[0]!.job_id !== docs[0]!.job_id) {
+        return empty("job_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if (docs[0]!.business !== current.business || invoices[0]!.business !== current.business) {
+        return empty("brand_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      if ((docs[0]!.number ?? "").trim() !== invoiceNumber) {
+        return empty("invoice_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
       }
       if (current.status === "canceled" && current.canceledAt) {
         const audit = await tx<{ id: string }>(
@@ -163,8 +207,16 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
       if (barrier.state !== "claimed") {
         return empty("void_barrier_state_rejected", { outboxId: current.id, invoiceNumber, status: current.status });
       }
-      if (barrier.outboxId && barrier.outboxId !== current.id) {
+      if (!barrier.outboxId || barrier.outboxId !== current.id || barrier.outboxId !== LEGACY_ABORTED_S901_OUTBOX_ID) {
         return empty("family_barrier_mismatch", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
+      const ledger = await tx<{ n: string | number }>(
+        `SELECT count(*)::int AS n FROM platform.invoice_gmail_send_attempt_ledger
+          WHERE org_id = $1 AND business = $2 AND family_key = $3`,
+        [current.orgId, current.business, barrier.familyKey],
+      );
+      if (Number(ledger[0]?.n ?? 0) !== 1) {
+        return empty("void_attempt_ledger_unclear", { outboxId: current.id, invoiceNumber, status: current.status });
       }
       const started = await tx<{ http_post_started_at: string | Date | null }>(
         `SELECT http_post_started_at FROM platform.invoice_send_family_barrier
@@ -251,13 +303,12 @@ export async function leftoverNeverAcceptedQueuedSynthetic(query: Query): Promis
     `SELECT count(*)::int AS n
        FROM platform.email_outbox
       WHERE org_id = $1
-        AND status = 'queued'
-        AND attempt_count = 0
-        AND coalesce(provider_message_id, '') = ''
-        AND sent_at IS NULL
-        AND claimed_at IS NULL
         AND payload->>'productionGmail' = 'true'
-        AND payload->>'invoiceNumber' IN ('TEST_INV_S901', 'TEST_INV_S902', 'TEST_INV_S921', 'TEST_INV_S922')`,
+        AND (
+          payload->>'invoiceNumber' IN ('TEST_INV_S901', 'TEST_INV_S902')
+          OR payload->>'invoiceNumber' LIKE 'TEST_INV_R%'
+        )
+        AND status IN ('queued', 'sending', 'unknown')`,
     [DEFAULT_ORG_ID],
   );
   return Number(rows[0]?.n ?? 0) > 0;

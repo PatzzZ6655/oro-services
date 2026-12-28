@@ -6,7 +6,6 @@ import {
   isStage2cSyntheticNumber,
   isStage2cdSessionSyntheticNumber,
   STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
-  STAGE2CD_SESSION_INVOICE_NUMBERS,
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-production/schema-ready";
 import { readSessionIdForInvoice } from "@/lib/platform/gmail-production/session-gate";
@@ -112,7 +111,14 @@ async function checkBudgetOnTx(tx: Query, input: {
   } else if (!isStage2cSyntheticNumber(number)) {
     return { ok: false, reason: "synthetic_fixture_not_pinned" };
   }
-  const budgetNumbers = sessionScoped ? STAGE2CD_SESSION_INVOICE_NUMBERS : STAGE2C_SYNTHETIC_INVOICE_NUMBERS;
+  const sessionNumbers = sessionScoped
+    ? (await tx<{ invoice_number: string }>(
+      `SELECT invoice_number FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid`,
+      [await readSessionIdForInvoice(tx, number)],
+    )).map((row) => row.invoice_number)
+    : [];
+  const budgetNumbers = sessionScoped ? sessionNumbers : [...STAGE2C_SYNTHETIC_INVOICE_NUMBERS];
+  if (sessionScoped && budgetNumbers.length !== 2) return { ok: false, reason: "session_fixture_missing" };
   await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [sessionScoped ? STAGE2CD_SESSION_BUDGET_LOCK : STAGE2C_BUDGET_LOCK]);
   const existing = await tx<{ invoice_number: string }>(
     `SELECT invoice_number FROM platform.invoice_send_approval

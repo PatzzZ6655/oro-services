@@ -10,6 +10,7 @@ import {
   invoiceGmailProductionStage2ProbeEnabled,
   invoiceGmailProductionStage2ProbeFlagsClean,
   invoiceGmailProductionStage2bProbeOnly,
+  invoiceGmailProductionLegacyVoidEnabled,
 } from "@/lib/platform/gmail-production/flags";
 import { bodySha256 } from "@/lib/platform/gmail-production/mime";
 import {
@@ -23,7 +24,7 @@ import {
 import { createProductionGmailReconcileClient } from "@/lib/platform/gmail-production/reconcile-client";
 import { createProductionGmailStage2ProbeClient } from "@/lib/platform/gmail-production/stage2-probe-client";
 import { closeLiveSendGate, writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
-import { closeSessionSendGate, writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
+import { closeSessionSendGate, finalizeControlledSession, readSessionIdForInvoice, writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
 import { isStage2cdSessionSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
 import { voidNeverAcceptedQueuedOutbox } from "@/lib/platform/gmail-production/legacy-queued-void";
 import { loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource } from "@/lib/platform/gmail-production/source-record";
@@ -131,6 +132,21 @@ export async function handleInvoiceGmailRequest(input: {
           business,
           updatedBy: input.session.email,
         });
+        if (closedSession.ok) {
+          const remaining = await input.query<{ n: string | number }>(
+            `SELECT count(*)::int AS n FROM platform.invoice_gmail_session_gate
+              WHERE session_id = $1::uuid AND (revoked IS NOT TRUE OR send_enabled IS TRUE)`,
+            [sessionId],
+          );
+          if (Number(remaining[0]?.n ?? 1) === 0) {
+            await finalizeControlledSession({
+              query: input.query,
+              sessionId,
+              status: "closed",
+              reason: "brand_gates_closed",
+            });
+          }
+        }
         return drawingsJson({
           ok: closedSession.ok,
           sendEnabled: false,
@@ -139,6 +155,8 @@ export async function handleInvoiceGmailRequest(input: {
           sessionId,
           orgId,
           business,
+          jobId: jobId || undefined,
+          invoiceNumber: invoiceNumber || undefined,
           reason: closedSession.ok ? "" : closedSession.reason,
         }, closedSession.ok ? 200 : 409);
       }
@@ -189,6 +207,10 @@ export async function handleInvoiceGmailRequest(input: {
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : typeof body.session_id === "string" ? body.session_id.trim() : "";
     if (isStage2cdSessionSyntheticNumber(loadedGate.record.invoiceNumber)) {
       if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+      const boundSession = await readSessionIdForInvoice(input.query, loadedGate.record.invoiceNumber);
+      if (!boundSession || boundSession !== sessionId) {
+        return drawingsJson({ ok: false, reason: "session_id_mismatch" }, 409);
+      }
       const openedSession = await writeSessionSendGate({
         query: input.query,
         sessionId,
@@ -260,6 +282,14 @@ export async function handleInvoiceGmailRequest(input: {
     clientApproved: body.approved,
   });
   if (!bound.ok) return drawingsJson({ ok: false, message: "This request is not authorized." }, bound.status);
+  if (isStage2cdSessionSyntheticNumber(loaded.record.invoiceNumber)) {
+    const requestedSession = typeof body.sessionId === "string" ? body.sessionId.trim() : typeof body.session_id === "string" ? body.session_id.trim() : "";
+    const boundSession = await readSessionIdForInvoice(input.query, loaded.record.invoiceNumber);
+    if (!requestedSession) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    if (!boundSession || boundSession !== requestedSession) {
+      return drawingsJson({ ok: false, reason: "session_id_mismatch" }, 409);
+    }
+  }
 
   if (mode === "approve") {
     if (!invoiceGmailProductionApprovalEnabled(env)) return disabled(mode);
@@ -326,10 +356,31 @@ export async function handleInvoiceGmailRequest(input: {
       env,
       now: input.now,
     });
-    return drawingsJson(queued, queued.ok ? 200 : 409);
+    return drawingsJson({
+      ...queued,
+      orgId: bound.actor.orgId,
+      business: bound.record.business,
+      jobId,
+      invoiceNumber,
+      approvalId: approval.id,
+      outboxId: queued.row?.id ?? "",
+    }, queued.ok ? 200 : 409);
+  }
+
+  if (mode === "session_close") {
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const closed = await finalizeControlledSession({
+      query: input.query,
+      sessionId,
+      status: "closed",
+      reason: "runner_session_close",
+    });
+    return drawingsJson({ ok: closed.ok, sessionId, status: closed.ok ? "closed" : "", reason: closed.ok ? "" : closed.reason }, closed.ok ? 200 : 409);
   }
 
   if (mode === "void_legacy_queued") {
+    if (!invoiceGmailProductionLegacyVoidEnabled(env)) return disabled(mode);
     const outboxId = typeof body.outboxId === "string" ? body.outboxId : "";
     const voided = await voidNeverAcceptedQueuedOutbox({
       query: input.query,
@@ -338,6 +389,9 @@ export async function handleInvoiceGmailRequest(input: {
       authorized: body.authorized === true,
       reason: typeof body.reason === "string" ? body.reason : undefined,
       now: input.now,
+      invoiceNumber,
+      jobId,
+      business: bound.record.business,
     });
     return drawingsJson(voided, voided.ok ? 200 : 409);
   }
@@ -389,7 +443,15 @@ export async function handleInvoiceGmailRequest(input: {
     if (sent.reason === "ownership_mismatch" || sent.reason === "approval_owner_mismatch") {
       return drawingsJson({ ok: false, reason: sent.reason }, 403);
     }
-    return drawingsJson(sent, sent.ok ? 200 : 409);
+    return drawingsJson({
+      ...sent,
+      orgId: bound.actor.orgId,
+      business: bound.record.business,
+      jobId,
+      invoiceNumber,
+      outboxId: sent.row?.id ?? (typeof body.outboxId === "string" ? body.outboxId : ""),
+      approvalId: typeof body.approvalId === "string" ? body.approvalId : "",
+    }, sent.ok ? 200 : 409);
   }
 
   if (mode === "reconcile") {
@@ -409,7 +471,14 @@ export async function handleInvoiceGmailRequest(input: {
       env,
       now: input.now,
     });
-    return drawingsJson(recovered, recovered.ok ? 200 : 409);
+    return drawingsJson({
+      ...recovered,
+      orgId: bound.actor.orgId,
+      business: bound.record.business,
+      jobId,
+      invoiceNumber,
+      outboxId,
+    }, recovered.ok ? 200 : 409);
   }
 
   return drawingsJson({ ok: false, message: "That request was not valid." }, 400);

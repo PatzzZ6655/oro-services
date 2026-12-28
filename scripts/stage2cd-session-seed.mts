@@ -1,14 +1,24 @@
 /**
  * New controlled synthetic session seeder. Default-OFF. CLI-only.
- * Isolated from TEST_INV_S901/S902. Never sends email. Live execution HOLD.
+ * Requires an independently approved raw manifest and --expected-approval-sha256.
+ * Isolated and production modes mirror Stage 2C safe-entry connect guards.
+ * Never sends email. Live execution HOLD. Does not apply migration 069.
  */
 import pg from "pg";
 import { attachQueryTransaction, withPgClientTransaction } from "@/lib/platform/invoices/query-transaction";
 import type { Query } from "@/lib/jobs/queries";
 import { buildStage2cdSessionFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { planSha256ForSessionFixtures, runControlledSessionSeed } from "@/lib/platform/gmail-production/session-recovery";
-import { assertExactDatabaseIdentity, assertLocalDatabaseUrl } from "@/lib/platform/gmail-production/local-db-url";
-import { createHash } from "node:crypto";
+import {
+  assertRecoveryDatabaseReady,
+  endpointFromHostname,
+  prepareRecoveryConnect,
+  readApprovalFileBytes,
+  STAGE2CD_RECOVERY_DATABASE_URL_ENV,
+  STAGE2CD_SESSION_SEED_KIND,
+} from "@/lib/platform/gmail-production/recovery-connect";
+import { receiptContainsSecrets } from "@/lib/platform/gmail-production/production-safe-entry";
+import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
 
 function arg(name: string): string {
   const index = process.argv.indexOf(name);
@@ -27,37 +37,85 @@ if (!process.argv.includes("--run")) {
 }
 if (process.argv.includes("--database-url")) refuse("argv_database_url_forbidden");
 if (!process.argv.includes("--authorize-stage2cd-session-seed")) refuse("cli_authorization_required");
-if (!process.argv.includes("--isolated-local")) refuse("isolated_local_required");
+if (process.argv.includes("--production-mode")) refuse("production_mode_unapproved");
+if (!process.argv.includes("--isolated-test-mode") && !process.argv.includes("--isolated-local")) refuse("isolated_local_required");
+const mode = "isolated" as const;
 
-const databaseUrl = process.env.STAGE2CD_RECOVERY_DATABASE_URL?.trim() || process.env.A2_TEST_DATABASE_URL?.trim() || "";
-if (!databaseUrl) refuse("database_url_required");
-assertLocalDatabaseUrl(databaseUrl);
-const expectedDb = arg("--expected-db");
+const approvalFile = arg("--approval-file");
+const approvalSha256 = arg("--expected-approval-sha256");
+const expectedCodeSha = arg("--code-sha").trim().toLowerCase();
 const runId = arg("--run-id");
 const actor = arg("--actor") || "pat.z@orosvc.com";
-const approvalSha256 = arg("--expected-approval-sha256") || createHash("sha256").update(`stage2cd-session:${runId}`).digest("hex");
-if (!expectedDb) refuse("expected_db_required");
+if (!approvalFile) refuse("approval_file_required");
+if (!approvalSha256) refuse("approval_sha256_required");
+if (!expectedCodeSha) refuse("approval_code_sha_required");
 if (!runId) refuse("run_id_required");
 
-const fixtures = await buildStage2cdSessionFixtures();
-const client = new pg.Client({ connectionString: databaseUrl, statement_timeout: 15_000 });
+const approvalBytes = readApprovalFileBytes(approvalFile);
+if (!approvalBytes.ok) refuse(approvalBytes.reason);
+const databaseUrl = (process.env[STAGE2CD_RECOVERY_DATABASE_URL_ENV] ?? "").trim();
+if (!databaseUrl) refuse("database_url_required");
+
+const prepared = prepareRecoveryConnect({
+  approvalBytes: approvalBytes.bytes,
+  approvalSha256,
+  databaseUrl,
+  mode,
+  expectedCodeSha,
+  expectedKind: STAGE2CD_SESSION_SEED_KIND,
+});
+if (!prepared.ok) refuse(prepared.reason);
+
+const fixtures = await buildStage2cdSessionFixtures(runId);
+const plan = planSha256ForSessionFixtures(fixtures);
+if (prepared.approval.plan_sha256 !== plan) refuse("approval_plan_sha256_mismatch");
+const manifest = prepared.raw as { fixtures?: Array<Record<string, string>>; run_id?: string };
+if ((manifest.run_id ?? "").trim() !== runId) refuse("run_id_mismatch");
+if (!Array.isArray(manifest.fixtures) || manifest.fixtures.length !== 2) refuse("approval_fixtures_required");
+for (const business of ["emoro", "emporo"] as const) {
+  const pin = runScopedSessionFixtureIdentity(runId, business);
+  const row = manifest.fixtures.find((item) => item.invoice_number === pin.invoiceNumber);
+  const built = fixtures.find((item) => item.invoiceNumber === pin.invoiceNumber);
+  if (!row || !built) refuse("approval_fixture_not_pinned");
+  if (row.business !== pin.business || row.job_id !== pin.jobId || row.notion_id !== pin.notionId) refuse("approval_fixture_identity_mismatch");
+  if (row.tax_sha256 !== built.taxSha256 || row.companion_sha256 !== built.companionSha256) refuse("fixture_hash_mismatch");
+}
+
+const client = new pg.Client({
+  connectionString: databaseUrl,
+  statement_timeout: 30_000,
+  ssl: undefined,
+});
 await client.connect();
 const query: Query = attachQueryTransaction(
   async (text, params = []) => (await client.query(text, params)).rows as never[],
   async (fn) => withPgClientTransaction(client, fn),
 );
 try {
-  const identity = await query<{ current_database: string }>(`SELECT current_database()`);
-  assertExactDatabaseIdentity(identity[0]?.current_database ?? "", expectedDb);
+  const ready = await assertRecoveryDatabaseReady({
+    query,
+    approval: prepared.approval,
+    mode,
+    mappedEndpoint: endpointFromHostname(prepared.url.hostname),
+  });
+  if (!ready.ok) refuse(ready.reason);
   const result = await runControlledSessionSeed({
     query,
     authorized: true,
     runId,
     actor,
-    approvalSha256,
-    expectedPlanSha256: planSha256ForSessionFixtures(fixtures),
+    approvalSha256: prepared.sha256,
+    expectedPlanSha256: prepared.approval.plan_sha256,
+    approvalBytes: approvalBytes.bytes,
   });
-  console.log(JSON.stringify(result, null, 2));
+  const receipt = {
+    ...result,
+    fingerprints: ready.fingerprints,
+    rowCounts: ready.counts,
+    schemaFingerprint: ready.schemaFingerprint,
+  };
+  if (receiptContainsSecrets(receipt)) refuse("receipt_secret_leak");
+  console.log(JSON.stringify(receipt, null, 2));
   process.exit(result.ok ? 0 : 1);
 } finally {
   await client.end().catch(() => undefined);

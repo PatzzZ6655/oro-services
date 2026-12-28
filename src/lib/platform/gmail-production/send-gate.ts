@@ -114,8 +114,18 @@ export async function closeLiveSendGate(input: {
      ON CONFLICT (org_id, business) DO UPDATE
        SET send_enabled = false,
            revoked = true,
-           updated_at = clock_timestamp(),
-           updated_by = EXCLUDED.updated_by`,
+           updated_at = CASE
+             WHEN platform.invoice_gmail_send_gate.send_enabled = false
+              AND platform.invoice_gmail_send_gate.revoked = true
+             THEN platform.invoice_gmail_send_gate.updated_at
+             ELSE clock_timestamp()
+           END,
+           updated_by = CASE
+             WHEN platform.invoice_gmail_send_gate.send_enabled = false
+              AND platform.invoice_gmail_send_gate.revoked = true
+             THEN platform.invoice_gmail_send_gate.updated_by
+             ELSE EXCLUDED.updated_by
+           END`,
     [orgId, business, encodeGateUpdatedBy(input.updatedBy)],
   );
   const rows = await input.query<{ send_enabled: boolean; revoked: boolean }>(

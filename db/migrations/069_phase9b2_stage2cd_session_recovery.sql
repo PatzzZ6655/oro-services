@@ -31,8 +31,12 @@ CREATE TABLE IF NOT EXISTS platform.invoice_gmail_controlled_session (
   closed_at timestamptz,
   lockback_reason text NOT NULL DEFAULT '',
   CONSTRAINT invoice_gmail_controlled_session_run_id_present CHECK (run_id <> ''),
-  CONSTRAINT invoice_gmail_controlled_session_created_by_present CHECK (created_by <> '')
+  CONSTRAINT invoice_gmail_controlled_session_created_by_present CHECK (created_by <> ''),
+  CONSTRAINT invoice_gmail_controlled_session_approval_sha256_format CHECK (approval_sha256 ~ '^[a-f0-9]{64}$')
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS invoice_gmail_controlled_session_approval_sha256
+  ON platform.invoice_gmail_controlled_session (approval_sha256);
 
 CREATE UNIQUE INDEX IF NOT EXISTS invoice_gmail_controlled_session_run_id
   ON platform.invoice_gmail_controlled_session (run_id);
@@ -88,3 +92,95 @@ CREATE TABLE IF NOT EXISTS platform.invoice_gmail_void_audit (
 
 CREATE UNIQUE INDEX IF NOT EXISTS invoice_gmail_void_audit_outbox
   ON platform.invoice_gmail_void_audit (outbox_id);
+
+CREATE OR REPLACE FUNCTION platform.invoice_gmail_void_audit_reject_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $fn$
+BEGIN
+  RAISE EXCEPTION 'platform.invoice_gmail_void_audit is append-only and rejects %', TG_OP
+    USING ERRCODE = 'integrity_constraint_violation';
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS invoice_gmail_void_audit_append_only ON platform.invoice_gmail_void_audit;
+CREATE TRIGGER invoice_gmail_void_audit_append_only
+  BEFORE UPDATE OR DELETE ON platform.invoice_gmail_void_audit
+  FOR EACH ROW
+  EXECUTE PROCEDURE platform.invoice_gmail_void_audit_reject_mutation();
+
+CREATE OR REPLACE FUNCTION platform.invoice_gmail_controlled_session_reject_reopen()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $fn$
+BEGIN
+  IF OLD.status IN ('closed', 'revoked') THEN
+    IF NEW.status IS DISTINCT FROM OLD.status
+       OR NEW.run_id IS DISTINCT FROM OLD.run_id
+       OR NEW.org_id IS DISTINCT FROM OLD.org_id
+       OR NEW.approval_sha256 IS DISTINCT FROM OLD.approval_sha256
+       OR NEW.created_by IS DISTINCT FROM OLD.created_by THEN
+      RAISE EXCEPTION 'platform.invoice_gmail_controlled_session terminal rows are immutable'
+        USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+  END IF;
+  IF OLD.status IN ('closed', 'revoked') AND NEW.status IN ('seeded', 'open') THEN
+    RAISE EXCEPTION 'platform.invoice_gmail_controlled_session cannot reopen a terminal session'
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS invoice_gmail_controlled_session_immutable ON platform.invoice_gmail_controlled_session;
+CREATE TRIGGER invoice_gmail_controlled_session_immutable
+  BEFORE UPDATE ON platform.invoice_gmail_controlled_session
+  FOR EACH ROW
+  EXECUTE PROCEDURE platform.invoice_gmail_controlled_session_reject_reopen();
+
+CREATE OR REPLACE FUNCTION platform.invoice_gmail_session_gate_reject_reopen()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $fn$
+BEGIN
+  IF OLD.revoked IS TRUE AND (NEW.revoked IS NOT TRUE OR NEW.send_enabled IS TRUE) THEN
+    RAISE EXCEPTION 'platform.invoice_gmail_session_gate cannot reopen a revoked session gate'
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS invoice_gmail_session_gate_immutable ON platform.invoice_gmail_session_gate;
+CREATE TRIGGER invoice_gmail_session_gate_immutable
+  BEFORE UPDATE ON platform.invoice_gmail_session_gate
+  FOR EACH ROW
+  EXECUTE PROCEDURE platform.invoice_gmail_session_gate_reject_reopen();
+
+CREATE OR REPLACE FUNCTION platform.email_outbox_reject_voided_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $fn$
+BEGIN
+  IF coalesce(OLD.payload->>'voided', '') = 'true' OR coalesce(OLD.last_error, '') LIKE 'stage2cd_legacy_queued%' THEN
+    IF NEW.status IS DISTINCT FROM 'canceled'
+       OR NEW.canceled_at IS NULL
+       OR coalesce(NEW.payload->>'voided', '') <> 'true'
+       OR coalesce(NEW.payload->>'retryable', '') <> 'false'
+       OR NEW.attempt_count IS DISTINCT FROM OLD.attempt_count
+       OR NEW.provider_message_id IS DISTINCT FROM OLD.provider_message_id
+       OR NEW.sent_at IS DISTINCT FROM OLD.sent_at
+       OR NEW.claimed_at IS DISTINCT FROM OLD.claimed_at THEN
+      RAISE EXCEPTION 'voided never-accepted outbox rows are immutable'
+        USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS email_outbox_voided_immutable ON platform.email_outbox;
+CREATE TRIGGER email_outbox_voided_immutable
+  BEFORE UPDATE ON platform.email_outbox
+  FOR EACH ROW
+  EXECUTE PROCEDURE platform.email_outbox_reject_voided_mutation();

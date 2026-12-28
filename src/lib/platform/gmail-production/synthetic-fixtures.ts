@@ -4,17 +4,14 @@ import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import {
   STAGE2C_ORG_ID,
   STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
-  STAGE2CD_SESSION_INVOICE_NUMBERS,
-  STAGE2_CONTROLLED_SYNTHETIC_INVOICE_NUMBERS,
   STAGE2_PROBE_RECIPIENT,
+  runScopedSessionFixtureIdentity,
 } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const STAGE2C_FIXTURE_ALLOWLIST = STAGE2C_SYNTHETIC_INVOICE_NUMBERS;
-export const STAGE2CD_SESSION_FIXTURE_ALLOWLIST = STAGE2CD_SESSION_INVOICE_NUMBERS;
-export const STAGE2_CONTROLLED_FIXTURE_ALLOWLIST = STAGE2_CONTROLLED_SYNTHETIC_INVOICE_NUMBERS;
 
 export type Stage2cFixture = {
-  invoiceNumber: (typeof STAGE2_CONTROLLED_SYNTHETIC_INVOICE_NUMBERS)[number];
+  invoiceNumber: string;
   business: "emoro" | "emporo";
   jobId: string;
   notionId: string;
@@ -75,15 +72,15 @@ export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
   ]);
 }
 
-export async function buildStage2cdSessionFixtures(): Promise<Stage2cFixture[]> {
+export async function buildStage2cdSessionFixtures(runId = "recovery-run-1"): Promise<Stage2cFixture[]> {
   return buildFixtures([
-    { invoiceNumber: "TEST_INV_S921", business: "emoro", jobId: "stage2cd-session-emoro", notionId: "stage2cd-notion-s921" },
-    { invoiceNumber: "TEST_INV_S922", business: "emporo", jobId: "stage2cd-session-emporo", notionId: "stage2cd-notion-s922" },
+    runScopedSessionFixtureIdentity(runId, "emoro"),
+    runScopedSessionFixtureIdentity(runId, "emporo"),
   ]);
 }
 
-export async function buildControlledSyntheticFixtures(): Promise<Stage2cFixture[]> {
-  return [...await buildStage2cFixtures(), ...await buildStage2cdSessionFixtures()];
+export async function buildControlledSyntheticFixtures(runId = "recovery-run-1"): Promise<Stage2cFixture[]> {
+  return [...await buildStage2cFixtures(), ...await buildStage2cdSessionFixtures(runId)];
 }
 
 export function fixtureFingerprint(fixture: Stage2cFixture): string {

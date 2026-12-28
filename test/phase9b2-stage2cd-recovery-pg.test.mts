@@ -12,10 +12,13 @@ import { voidNeverAcceptedQueuedOutbox } from "@/lib/platform/gmail-production/l
 import { planSha256ForSessionFixtures, runControlledSessionSeed } from "@/lib/platform/gmail-production/session-recovery";
 import { writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
+import { LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
+import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
+import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
+import { bodySha256 } from "@/lib/platform/gmail-production/mime";
 import { closeBothBrandsOnFatalSend } from "@/lib/platform/gmail-production/watchdog";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
-import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 
 const ENABLED = {
   INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true",
@@ -38,6 +41,74 @@ async function openPg(with069: boolean) {
   if (with069) await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
+}
+
+async function seedPinnedAbort(db: Awaited<ReturnType<typeof openPg>>) {
+  await seedLegacy(db);
+  const emoro = (await buildStage2cFixtures()).find((item) => item.invoiceNumber === "TEST_INV_S901")!;
+  const docs = await db.query<{ id: string }>(`SELECT id::text AS id FROM platform.billing_docs WHERE number = 'TEST_INV_S901'`);
+  const invoiceId = docs[0]!.id;
+  const familyKey = invoiceFamilyKey({
+    orgId: "oro",
+    business: "emoro",
+    invoiceId,
+    invoiceNumber: "TEST_INV_S901",
+    rootInvoiceId: invoiceId,
+  });
+  await db.query(
+    `INSERT INTO platform.invoice_send_approval (
+       id, org_id, business, family_key, invoice_id, invoice_number, invoice_version, revision_key,
+       tax_pdf_sha256, companion_pdf_sha256, from_header, to_header, subject, body_sha256, expires_at,
+       consumed_at, consumed_by, authorized_by, body_text, send_mode, notion_id, root_invoice_id
+     ) VALUES ($1::uuid, 'oro', 'emoro', $2, $3, 'TEST_INV_S901', '1', '', $4, $5, $6, 'zhuyubskl@gmail.com',
+       '[SYNTHETIC PROBE] Tax Invoice TEST_INV_S901', $7, clock_timestamp() - interval '1 hour',
+       clock_timestamp() - interval '50 minutes', 'pat.z@orosvc.com', 'pat.z@orosvc.com',
+       'Synthetic supervised production probe for TEST_INV_S901.', 'synthetic_probe', $8, $3)`,
+    [
+      LEGACY_ABORTED_S901_APPROVAL_ID,
+      familyKey,
+      invoiceId,
+      emoro.taxSha256,
+      emoro.companionSha256,
+      productionSendAs("emoro").header,
+      bodySha256("Synthetic supervised production probe for TEST_INV_S901."),
+      emoro.notionId,
+    ],
+  );
+  await db.query(
+    `INSERT INTO platform.email_outbox (
+       id, org_id, business, job_id, invoice_id, channel, idempotency_key, status, scheduled_send_at,
+       attempt_count, payload, transport
+     ) VALUES ($1::uuid, 'oro', 'emoro', $2, $3, 'tax_invoice', $4, 'queued', clock_timestamp() - interval '20 minutes',
+       0, $5::jsonb, 'gmail_api_https')`,
+    [
+      LEGACY_ABORTED_S901_OUTBOX_ID,
+      emoro.jobId,
+      invoiceId,
+      `oro:emoro:gmail-prod:${invoiceId}:TEST_INV_S901::${LEGACY_ABORTED_S901_APPROVAL_ID}`,
+      JSON.stringify({
+        productionGmail: true,
+        approvalId: LEGACY_ABORTED_S901_APPROVAL_ID,
+        invoiceNumber: "TEST_INV_S901",
+        rootInvoiceId: invoiceId,
+      }),
+    ],
+  );
+  await db.query(
+    `INSERT INTO platform.invoice_send_family_barrier (
+       org_id, business, family_key, base_family_key, invoice_id, invoice_number, root_invoice_id, revision_key,
+       state, path, claim_token, claimed_at, outbox_id, last_error
+     ) VALUES ('oro', 'emoro', $1, $1, $2, 'TEST_INV_S901', $2, '', 'claimed', 'gmail_api_https', $3, clock_timestamp(), $4::uuid, '')`,
+    [familyKey, invoiceId, "claim-s901-abort", LEGACY_ABORTED_S901_OUTBOX_ID],
+  );
+  await db.query(
+    `INSERT INTO platform.invoice_gmail_send_attempt_ledger (
+       org_id, business, family_key, outbox_id, claim_token, attempt_no, path
+     ) VALUES ('oro', 'emoro', $1, $2::uuid, $3, 1, 'gmail_api_https')`,
+    [familyKey, LEGACY_ABORTED_S901_OUTBOX_ID, "claim-s901-abort"],
+  );
+  await closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "stage2-backup-close-only" });
+  return { emoro, invoiceId };
 }
 
 async function seedLegacy(db: Awaited<ReturnType<typeof openPg>>) {
@@ -80,7 +151,8 @@ function mockTransport() {
   };
 }
 
-function reconcileClient(row: { id: string; reconciliationRef: string }): GmailReconcileClient {
+function reconcileClient(row: { id: string; reconciliationRef: string; invoiceNumber?: string; business?: "emoro" | "emporo" }): GmailReconcileClient {
+  const business = row.business ?? "emoro";
   return {
     async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
     async listMessages() { return { messages: [{ id: "gmail-session-1" }], nextPageToken: null, resultSizeEstimate: 1 }; },
@@ -94,9 +166,9 @@ function reconcileClient(row: { id: string; reconciliationRef: string }): GmailR
           headers: [
             { name: EMAIL_OUTBOX_REF_HEADER, value: row.reconciliationRef },
             { name: "Message-ID", value: "<prod-session@orosvc.com>" },
-            { name: "From", value: productionSendAs("emoro").header },
+            { name: "From", value: productionSendAs(business).header },
             { name: "To", value: "zhuyubskl@gmail.com" },
-            { name: "Subject", value: "[SYNTHETIC PROBE] Tax Invoice TEST_INV_S921" },
+            { name: "Subject", value: `[SYNTHETIC PROBE] Tax Invoice ${row.invoiceNumber ?? ""}` },
           ],
         },
       };
@@ -109,31 +181,12 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
   const previous = process.env.INTERNAL_ALLOWED_EMAILS;
   process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
   try {
-    await seedLegacy(db);
-    const emoro = (await buildStage2cFixtures()).find((item) => item.invoiceNumber === "TEST_INV_S901")!;
-    const deadline = new Date(Date.now() + 14 * 60_000);
-    assert.equal((await writeLiveSendGate({
-      query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: deadline,
-    })).ok, true);
+    const { emoro } = await seedPinnedAbort(db);
     const session = { email: "pat.z@orosvc.com", name: "Pat" };
-    const approved = await handleInvoiceGmailRequest({
-      session, query: db.query, env: ENABLED, body: { mode: "approve", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber },
-    });
-    assert.equal(approved.status, 200);
-    const approvalBody = await approved.json() as { approvalId: string };
     const docs = await db.query<{ id: string }>(`SELECT id::text AS id FROM platform.billing_docs WHERE number = 'TEST_INV_S901'`);
-    const queued = await enqueueProductionGmailSend({
-      query: db.query,
-      approvalId: approvalBody.approvalId,
-      actorEmail: "pat.z@orosvc.com",
-      jobId: emoro.jobId,
-      env: ENABLED,
-    });
-    assert.equal(queued.ok, true, queued.reason);
-    await closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "stage2-backup-close-only" });
     const aborted = await db.query<{ status: string; attempt_count: number; provider_message_id: string }>(
       `SELECT status, attempt_count, provider_message_id FROM platform.email_outbox WHERE id = $1::uuid`,
-      [queued.row!.id],
+      [LEGACY_ABORTED_S901_OUTBOX_ID],
     );
     assert.equal(aborted[0]?.status, "queued");
     assert.equal(aborted[0]?.attempt_count, 0);
@@ -151,14 +204,14 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
 
     const rejected = await voidNeverAcceptedQueuedOutbox({
       query: db.query,
-      outboxId: queued.row!.id,
+      outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
       actor: "pat.z@orosvc.com",
       authorized: true,
     });
     assert.equal(rejected.ok, true, rejected.reason);
     const preserved = await db.query<{ status: string; last_error: string }>(
       `SELECT status, last_error FROM platform.email_outbox WHERE id = $1::uuid`,
-      [queued.row!.id],
+      [LEGACY_ABORTED_S901_OUTBOX_ID],
     );
     assert.equal(preserved[0]?.status, "canceled");
     const barrier = await db.query<{ state: string }>(
@@ -172,15 +225,17 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
     const approvals = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform.invoice_send_approval WHERE invoice_number = 'TEST_INV_S901'`);
     assert.equal(approvals[0]?.n, "1");
 
-    await db.query(`UPDATE platform.email_outbox SET status = 'unknown', attempt_count = 1 WHERE id = $1::uuid`, [queued.row!.id]);
+    await assert.rejects(
+      () => db.query(`UPDATE platform.email_outbox SET status = 'unknown', attempt_count = 1 WHERE id = $1::uuid`, [LEGACY_ABORTED_S901_OUTBOX_ID]),
+    );
     const failClosed = await voidNeverAcceptedQueuedOutbox({
       query: db.query,
-      outboxId: queued.row!.id,
+      outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
       actor: "pat.z@orosvc.com",
       authorized: true,
     });
-    assert.equal(failClosed.ok, false);
-    await db.query(`UPDATE platform.email_outbox SET status = 'canceled', attempt_count = 0 WHERE id = $1::uuid`, [queued.row!.id]);
+    assert.equal(failClosed.ok, true);
+    assert.equal(failClosed.idempotent, true);
 
     const seeded = await runControlledSessionSeed({
       query: db.query,
@@ -191,7 +246,7 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures()),
     });
     assert.equal(seeded.ok, true, seeded.reason);
-    const sessionFixture = (await buildStage2cdSessionFixtures()).find((item) => item.invoiceNumber === "TEST_INV_S921")!;
+    const sessionFixture = (await buildStage2cdSessionFixtures("recovery-run-1")).find((item) => item.business === "emoro")!;
     const opened = await writeSessionSendGate({
       query: db.query,
       sessionId: seeded.sessionId,
@@ -232,15 +287,83 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
     const recovered = await recoverUnknownProductionSend({
       query: db.query,
       outboxId: sessionQueued.row!.id,
-      gmail: reconcileClient(sessionQueued.row!),
+      gmail: reconcileClient({ ...sessionQueued.row!, invoiceNumber: sessionFixture.invoiceNumber }),
       actorEmail: "pat.z@orosvc.com",
       business: "emoro",
       env: ENABLED,
     });
     assert.equal(recovered.ok, true, recovered.reason);
     assert.equal(recovered.deliveryState, "sent_confirmed");
+    const emoroClosed = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emoro",
+      sendEnabled: false,
+      revoked: true,
+      updatedBy: "pat.z@orosvc.com",
+    });
+    assert.equal(emoroClosed.ok, true, emoroClosed.ok ? "" : emoroClosed.reason);
+    const emporoFixture = (await buildStage2cdSessionFixtures("recovery-run-1")).find((item) => item.business === "emporo")!;
+    const emporoOpened = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emporo",
+      sendEnabled: true,
+      revoked: false,
+      updatedBy: "pat.z@orosvc.com",
+      sessionDeadline: new Date(Date.now() + 14 * 60_000),
+    });
+    assert.equal(emporoOpened.ok, true, emporoOpened.ok ? "" : emporoOpened.reason);
+    const emporoApprove = await handleInvoiceGmailRequest({
+      session, query: db.query, env: ENABLED,
+      body: { mode: "approve", jobId: emporoFixture.jobId, invoiceNumber: emporoFixture.invoiceNumber, sessionId: seeded.sessionId },
+    });
+    assert.equal(emporoApprove.status, 200, JSON.stringify(await emporoApprove.clone().json()));
+    const emporoApproval = await emporoApprove.json() as { approvalId: string };
+    const emporoQueued = await enqueueProductionGmailSend({
+      query: db.query,
+      approvalId: emporoApproval.approvalId,
+      actorEmail: "pat.z@orosvc.com",
+      jobId: emporoFixture.jobId,
+      env: ENABLED,
+    });
+    assert.equal(emporoQueued.ok, true, emporoQueued.reason);
+    const emporoSent = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: emporoQueued.row!.id,
+      approvalId: emporoApproval.approvalId,
+      actorEmail: "pat.z@orosvc.com",
+      orgId: "oro",
+      business: "emporo",
+      jobId: emporoFixture.jobId,
+      env: ENABLED,
+      now: new Date(Date.now() + UNDO_SEND_WINDOW_MS + 1000),
+      transport: mockTransport(),
+    });
+    assert.equal(emporoSent.reason, "accepted_but_unverified", emporoSent.reason);
+    const emporoRecovered = await recoverUnknownProductionSend({
+      query: db.query,
+      outboxId: emporoQueued.row!.id,
+      gmail: reconcileClient({ ...emporoQueued.row!, invoiceNumber: emporoFixture.invoiceNumber, business: "emporo" }),
+      actorEmail: "pat.z@orosvc.com",
+      business: "emporo",
+      env: ENABLED,
+    });
+    assert.equal(emporoRecovered.ok, true, emporoRecovered.reason);
+    const legacyBefore = await db.query<{ updated_at: string }>(
+      `SELECT updated_at::text AS updated_at FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`,
+    );
     const closed = await closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "session-lockback" });
     assert.equal(closed.ok, true);
+    const legacyAfter = await db.query<{ updated_at: string }>(
+      `SELECT updated_at::text AS updated_at FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`,
+    );
+    assert.equal(legacyAfter[0]?.updated_at, legacyBefore[0]?.updated_at);
+    const sessionRow = await db.query<{ status: string }>(
+      `SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    );
+    assert.equal(sessionRow[0]?.status === "closed" || sessionRow[0]?.status === "revoked", true);
     const sessionGate = await db.query<{ revoked: boolean; send_enabled: boolean }>(
       `SELECT revoked, send_enabled FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid AND business = 'emoro'`,
       [seeded.sessionId],
@@ -294,6 +417,62 @@ test("customer send path stays isolated while CUSTOMER_SEND remains off", async 
     assert.equal(denied.status === 409 || denied.status === 403, true, `${denied.status} ${deniedBody.reason}`);
     if (previous === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
     else process.env.INTERNAL_ALLOWED_EMAILS = previous;
+  } finally {
+    await db.close();
+  }
+});
+
+test("void fails closed unless both legacy gates are already revoked", async () => {
+  const db = await openPg(true);
+  try {
+    await seedPinnedAbort(db);
+    await db.query(`UPDATE platform.invoice_gmail_send_gate SET send_enabled = true, revoked = false WHERE business = 'emoro'`);
+    const emoro = (await buildStage2cFixtures()).find((item) => item.invoiceNumber === "TEST_INV_S901")!;
+    const denied = await voidNeverAcceptedQueuedOutbox({
+      query: db.query, outboxId: LEGACY_ABORTED_S901_OUTBOX_ID, actor: "pat.z@orosvc.com", authorized: true,
+      invoiceNumber: emoro.invoiceNumber, jobId: emoro.jobId, business: "emoro",
+    });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.reason, "legacy_gate_not_revoked");
+  } finally {
+    await db.close();
+  }
+});
+
+test("void rejects any outbox other than the pinned aborted S901 row", async () => {
+  const db = await openPg(true);
+  try {
+    await seedPinnedAbort(db);
+    const denied = await voidNeverAcceptedQueuedOutbox({
+      query: db.query,
+      outboxId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      actor: "pat.z@orosvc.com",
+      authorized: true,
+    });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.reason, "void_outbox_not_pinned");
+    const stillQueued = await db.query<{ status: string }>(
+      `SELECT status FROM platform.email_outbox WHERE id = $1::uuid`,
+      [LEGACY_ABORTED_S901_OUTBOX_ID],
+    );
+    assert.equal(stillQueued[0]?.status, "queued");
+  } finally {
+    await db.close();
+  }
+});
+
+test("HTTP void stays default-OFF behind its dedicated flag", async () => {
+  const db = await openPg(true);
+  try {
+    await seedLegacy(db);
+    process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+    const denied = await handleInvoiceGmailRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: db.query,
+      env: ENABLED,
+      body: { mode: "void_legacy_queued", jobId: "stage2c-synthetic-emoro", invoiceNumber: "TEST_INV_S901", outboxId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", authorized: true },
+    });
+    assert.equal(denied.status, 403);
   } finally {
     await db.close();
   }

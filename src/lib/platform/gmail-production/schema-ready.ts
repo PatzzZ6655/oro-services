@@ -58,15 +58,23 @@ const STAGE2CD_RECOVERY_TABLES = [
   "invoice_gmail_void_audit",
 ] as const;
 
-export async function detectStage2cdRecoverySchemaReady(query: Query): Promise<boolean> {
+export async function detectStage2cdRecoverySchemaStatus(query: Query): Promise<Stage1SchemaStatus> {
   try {
     const rows: unknown = await query<{ present: unknown }>(STAGE1_SCHEMA_SQL, [[...STAGE2CD_RECOVERY_TABLES]]);
-    if (!Array.isArray(rows) || rows.length !== 1) return false;
+    if (!Array.isArray(rows) || rows.length !== 1) return "error";
     const row = rows[0];
-    if (row == null || typeof row !== "object") return false;
+    if (row == null || typeof row !== "object") return "error";
     const present = parsePresentCount((row as { present?: unknown }).present);
-    return present === STAGE2CD_RECOVERY_TABLES.length;
+    if (present === null) return "error";
+    if (present === 0) return "absent";
+    if (present === STAGE2CD_RECOVERY_TABLES.length) return "ready";
+    if (present > 0 && present < STAGE2CD_RECOVERY_TABLES.length) return "partial";
+    return "error";
   } catch {
-    return false;
+    return "error";
   }
+}
+
+export async function detectStage2cdRecoverySchemaReady(query: Query): Promise<boolean> {
+  return (await detectStage2cdRecoverySchemaStatus(query)) === "ready";
 }

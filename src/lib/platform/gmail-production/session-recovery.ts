@@ -7,12 +7,11 @@ import { createHash } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { publishAuthoritativeInvoicePdfs } from "@/lib/platform/gmail-production/source-record";
 import { buildStage2cdSessionFixtures, type Stage2cFixture } from "@/lib/platform/gmail-production/synthetic-fixtures";
-import { detectStage1SchemaReady, detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-production/schema-ready";
+import { detectStage1SchemaReady, detectStage2cdRecoverySchemaStatus } from "@/lib/platform/gmail-production/schema-ready";
 import { leftoverNeverAcceptedQueuedSynthetic } from "@/lib/platform/gmail-production/legacy-queued-void";
 import { queryTransactionRunner, runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import {
   STAGE2C_ORG_ID,
-  STAGE2CD_SESSION_PINNED_FIXTURES,
   STAGE2_PROBE_RECIPIENT,
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
@@ -105,7 +104,12 @@ export async function runControlledSessionSeed(input: {
   approvalSha256: string;
   expectedPlanSha256: string;
   sessionId?: string;
+  approvalBytes?: Uint8Array;
 }): Promise<SessionSeedReceipt> {
+  if (input.approvalBytes) {
+    const rawSha = createHash("sha256").update(input.approvalBytes).digest("hex");
+    if (rawSha !== input.approvalSha256.trim().toLowerCase()) return empty("approval_sha256_mismatch");
+  }
   if (input.authorized !== true) return empty("cli_authorization_required");
   const runId = input.runId.trim();
   const actor = input.actor.trim().toLowerCase();
@@ -113,10 +117,11 @@ export async function runControlledSessionSeed(input: {
   if (!actor) return empty("actor_required");
   if (!/^[a-f0-9]{64}$/.test(input.approvalSha256.trim().toLowerCase())) return empty("approval_sha256_required");
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required");
-  if (!(await detectStage2cdRecoverySchemaReady(input.query))) return empty("schema_069_required");
+  const recoverySchema = await detectStage2cdRecoverySchemaStatus(input.query);
+  if (recoverySchema !== "ready") return empty(recoverySchema === "absent" ? "schema_069_required" : "schema_069_partial");
   if (!queryTransactionRunner(input.query)) return empty("seed_failed");
 
-  const fixtures = await buildStage2cdSessionFixtures();
+  const fixtures = await buildStage2cdSessionFixtures(runId);
   const plan = planSha256ForSessionFixtures(fixtures);
   if (plan !== input.expectedPlanSha256.trim().toLowerCase()) return empty("approval_plan_sha256_mismatch");
 
@@ -125,7 +130,9 @@ export async function runControlledSessionSeed(input: {
       WHERE org_id = $1 AND business IN ('emoro', 'emporo')`,
     [DEFAULT_ORG_ID],
   );
-  if (legacyGates.some((row) => row.send_enabled === true)) return empty("legacy_gate_still_open");
+  if (legacyGates.length !== 2 || legacyGates.some((row) => row.send_enabled === true || row.revoked !== true)) {
+    return empty("legacy_gate_not_revoked");
+  }
 
   try {
     return await runQueryTransaction(input.query, async (tx) => {
@@ -183,8 +190,9 @@ export async function runControlledSessionSeed(input: {
       }
 
       for (const fixture of fixtures) {
-        const pin = STAGE2CD_SESSION_PINNED_FIXTURES.find((item) => item.invoiceNumber === fixture.invoiceNumber);
-        if (!pin) throw new Error("fixture_not_pinned");
+        if (!fixture.invoiceNumber.startsWith("TEST_INV_R") || !fixture.jobId.startsWith("stage2cd-")) {
+          throw new Error("fixture_not_pinned");
+        }
         const collision = await tx<{ n: string | number }>(
           `SELECT count(*)::int AS n FROM platform.invoices WHERE invoice_number = $1 OR notion_id = $2`,
           [fixture.invoiceNumber, fixture.notionId],

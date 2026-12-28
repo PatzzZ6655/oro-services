@@ -613,13 +613,14 @@ export async function atomicBeforePost(input: {
       );
       const lockBack = async () => {
         if (sessionScoped && sessionId) {
-          await closeSessionSendGate({
+          const closed = await closeSessionSendGate({
             query: tx,
             sessionId,
             orgId: input.orgId,
             business: input.business,
             updatedBy: "stage2-auto-lock-back",
           });
+          if (!closed.ok) throw new Error(closed.reason);
           return;
         }
         await tx(
@@ -693,7 +694,11 @@ export async function atomicBeforePost(input: {
             return { ok: false as const, reason: "fixture_hash_mismatch" };
           }
           const budgetNumbers = isStage2cdSessionSyntheticNumber(approval[0]!.invoice_number)
-            ? ["TEST_INV_S921", "TEST_INV_S922"]
+            ? (await tx<{ invoice_number: string }>(
+              `SELECT invoice_number FROM platform.invoice_gmail_session_fixture
+                WHERE session_id = (SELECT session_id FROM platform.invoice_gmail_session_fixture WHERE invoice_number = $1)`,
+              [approval[0]!.invoice_number],
+            )).map((row) => row.invoice_number)
             : ["TEST_INV_S901", "TEST_INV_S902"];
           const budgetCount = await tx<{ n: string | number }>(
             `SELECT count(*)::int AS n FROM platform.invoice_send_approval

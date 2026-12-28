@@ -175,7 +175,12 @@ async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLo
        ON CONFLICT (org_id, business) DO UPDATE
          SET send_enabled = false,
              revoked = true,
-             updated_at = clock_timestamp()`,
+             updated_at = CASE
+               WHEN platform.invoice_gmail_send_gate.send_enabled = false
+                AND platform.invoice_gmail_send_gate.revoked = true
+               THEN platform.invoice_gmail_send_gate.updated_at
+               ELSE clock_timestamp()
+             END`,
       [DEFAULT_ORG_ID, business, actor],
     );
   }
