@@ -176,10 +176,33 @@ export function sendPayload(plan: RunnerBrandPlan, approvalId: string, outboxId:
 }
 
 export function backupCloseOnlyVerified(response: RunnerHttpResponse): boolean {
+  if (response.status !== 200 || response.body.ok !== true) return false;
+  if (Number(response.body.locked) < 2 || response.body.fatalLockbackFailed === true) return false;
+  if (response.body.sessionTerminal !== true) return false;
+  const gates = Array.isArray(response.body.gates) ? response.body.gates as Array<Record<string, unknown>> : [];
+  if (gates.length !== 2) return false;
+  const brands = new Set(gates.map((row) => text(row.business)));
+  if (!brands.has("emoro") || !brands.has("emporo")) return false;
+  return gates.every((row) => row.sendEnabled === false && row.revoked === true);
+}
+
+function readDbNowMs(body: Record<string, unknown>): number | null {
+  const raw = text(body.dbNow);
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function watchdogHealthy(response: RunnerHttpResponse): boolean {
   return response.status === 200
     && response.body.ok === true
-    && Number(response.body.locked) >= 2
-    && response.body.fatalLockbackFailed !== true;
+    && !flag(response.body.alertRequired)
+    && !flag(response.body.backupCloseOnlyRequired)
+    && !flag(response.body.fatalLockbackFailed);
+}
+
+function terminalSentConfirmed(body: Record<string, unknown>): boolean {
+  const status = text(body.status) || text((body.row as Record<string, unknown> | undefined)?.status);
+  return text(body.deliveryState) === "sent_confirmed" && status === "sent";
 }
 
 export function sanitizeBrandReceipt(input: Record<string, unknown>): Record<string, unknown> {
@@ -254,6 +277,8 @@ export async function runDeterministicStage2cdSession(input: {
   if (!isUuid(sessionId) || input.brands.some((brand) => brand.sessionId !== sessionId || !isUuid(brand.sessionId))) {
     return empty("session_id_invalid");
   }
+  const brandNames = input.brands.map((brand) => brand.business);
+  if (new Set(brandNames).size !== brandNames.length) return empty("brand_duplicate");
 
   const fail = async (reason: string, extra: Record<string, unknown> = {}): Promise<RunnerReceipt> => {
     const closed = await backupCloseOnly(input.deps, cookie);
@@ -270,7 +295,17 @@ export async function runDeterministicStage2cdSession(input: {
       if (plan.business !== "emoro" && plan.business !== "emporo") {
         return fail("brand_mismatch", { business: plan.business });
       }
-      const sessionDeadline = brandSessionDeadline(input.deps.now());
+      const clockTick = await input.deps.fetchJson({
+        method: "POST",
+        path: "/internal/api/platform/invoice-gmail/watchdog",
+        cookie,
+      });
+      if (!watchdogHealthy(clockTick)) {
+        return fail(text(clockTick.body.reason) || "db_clock_unavailable", { business: plan.business });
+      }
+      const dbNow = readDbNowMs(clockTick.body);
+      if (dbNow == null) return fail("db_clock_unavailable", { business: plan.business });
+      const sessionDeadline = brandSessionDeadline(dbNow);
       const gate = await input.deps.fetchJson({
         method: "POST",
         path: "/internal/api/platform/invoice-gmail",
@@ -345,8 +380,9 @@ export async function runDeterministicStage2cdSession(input: {
         });
       }
 
-      while (input.deps.now() < scheduled) {
-        if (remainingSafetyDeadlineMs(approveFields.expiresAt, openedDeadline) - input.deps.now() < 0) {
+      let observedDbNow = readDbNowMs(enqueued.body) ?? dbNow;
+      while (observedDbNow < scheduled || input.deps.now() < scheduled) {
+        if (remainingSafetyDeadlineMs(approveFields.expiresAt, openedDeadline) - Math.max(observedDbNow, input.deps.now()) < 0) {
           return fail("sending_window_insufficient", { business: plan.business });
         }
         const tick = await input.deps.fetchJson({
@@ -354,10 +390,13 @@ export async function runDeterministicStage2cdSession(input: {
           path: "/internal/api/platform/invoice-gmail/watchdog",
           cookie,
         });
-        if (tick.status !== 200 || tick.body.ok !== true || flag(tick.body.alertRequired) || flag(tick.body.backupCloseOnlyRequired) || flag(tick.body.fatalLockbackFailed)) {
+        if (!watchdogHealthy(tick)) {
           return fail(text(tick.body.reason) || "queued_watchdog_failed", { business: plan.business });
         }
-        const wait = Math.min(15_000, Math.max(250, scheduled - input.deps.now()));
+        const tickDbNow = readDbNowMs(tick.body);
+        if (tickDbNow == null) return fail("db_clock_unavailable", { business: plan.business });
+        observedDbNow = tickDbNow;
+        const wait = Math.min(15_000, Math.max(250, scheduled - Math.min(observedDbNow, input.deps.now())));
         const before = input.deps.now();
         await input.deps.sleep(wait);
         if (input.deps.now() <= before) {
@@ -366,7 +405,7 @@ export async function runDeterministicStage2cdSession(input: {
       }
 
       const payload = sendPayload(plan, approveFields.approvalId, enqueueFields.outboxId);
-      if (input.deps.now() > remainingSafetyDeadlineMs(approveFields.expiresAt, openedDeadline)) {
+      if (Math.max(observedDbNow, input.deps.now()) > remainingSafetyDeadlineMs(approveFields.expiresAt, openedDeadline)) {
         return fail("sending_window_insufficient", { business: plan.business });
       }
 
@@ -378,11 +417,22 @@ export async function runDeterministicStage2cdSession(input: {
       });
 
       let providerMessageId = text(sent.body.providerMessageId);
-      if (sent.status === 200 && sent.body.ok === true && text(sent.body.deliveryState) === "sent_confirmed") {
-        const sendIdentity = requireMatch(sent.body, plan, ["orgId", "business", "jobId", "invoiceNumber"]);
+      if (sent.status === 200 && sent.body.ok === true && terminalSentConfirmed(sent.body)) {
+        const sendIdentity = requireMatch(sent.body, plan, ["orgId", "business", "jobId", "invoiceNumber", "sessionId"]);
         if (!sendIdentity.ok) return fail(sendIdentity.reason, { business: plan.business });
+        if (text(sent.body.outboxId) !== enqueueFields.outboxId) {
+          return fail("outbox_id_mismatch", { business: plan.business });
+        }
+        if (text(sent.body.approvalId) && text(sent.body.approvalId) !== approveFields.approvalId) {
+          return fail("approval_mismatch", { business: plan.business });
+        }
         providerMessageId = providerMessageId || text((sent.body.row as Record<string, unknown> | undefined)?.providerMessageId);
+        if (!providerMessageId) return fail("provider_message_id_missing", { business: plan.business });
+        if (flag(sent.body.alertRequired) || flag(sent.body.backupCloseOnlyRequired) || flag(sent.body.fatalLockbackFailed)) {
+          return fail("send_fatal_flag", { business: plan.business });
+        }
       } else if (isAcceptedUnverified409(sent, { ...plan, outboxId: enqueueFields.outboxId })) {
+        const sendProviderId = text(sent.body.providerMessageId);
         const reconciled = await input.deps.fetchJson({
           method: "POST",
           path: "/internal/api/platform/invoice-gmail",
@@ -397,26 +447,31 @@ export async function runDeterministicStage2cdSession(input: {
             sessionId: plan.sessionId,
           },
         });
-        if (reconciled.status !== 200 || reconciled.body.ok !== true || text(reconciled.body.deliveryState) !== "sent_confirmed") {
+        if (reconciled.status !== 200 || reconciled.body.ok !== true || !terminalSentConfirmed(reconciled.body)) {
           return fail(text(reconciled.body.reason) || "reconcile_unconfirmed", { business: plan.business });
         }
-        const reconcileIdentity = requireMatch(reconciled.body, plan, ["orgId", "business", "jobId", "invoiceNumber"]);
+        const reconcileIdentity = requireMatch(reconciled.body, plan, ["orgId", "business", "jobId", "invoiceNumber", "sessionId"]);
         if (!reconcileIdentity.ok) return fail(reconcileIdentity.reason, { business: plan.business });
         if (text(reconciled.body.outboxId) !== enqueueFields.outboxId) {
           return fail("outbox_id_mismatch", { business: plan.business });
         }
-        providerMessageId = text(reconciled.body.providerMessageId) || providerMessageId;
-        if (!providerMessageId) return fail("provider_message_id_missing", { business: plan.business });
-        const confirmedTick = await input.deps.fetchJson({
-          method: "POST",
-          path: "/internal/api/platform/invoice-gmail/watchdog",
-          cookie,
-        });
-        if (confirmedTick.status !== 200 || confirmedTick.body.ok !== true || flag(confirmedTick.body.alertRequired)) {
-          return fail(text(confirmedTick.body.reason) || "sent_confirmed_watchdog_failed", { business: plan.business });
+        const reconcileProviderId = text(reconciled.body.providerMessageId);
+        if (!sendProviderId || !reconcileProviderId) return fail("provider_message_id_missing", { business: plan.business });
+        if (reconcileProviderId !== sendProviderId) {
+          return fail("provider_message_id_mismatch", { business: plan.business });
         }
+        providerMessageId = reconcileProviderId;
       } else {
         return fail(text(sent.body.reason) || "send_failed", { business: plan.business });
+      }
+
+      const confirmedTick = await input.deps.fetchJson({
+        method: "POST",
+        path: "/internal/api/platform/invoice-gmail/watchdog",
+        cookie,
+      });
+      if (!watchdogHealthy(confirmedTick)) {
+        return fail(text(confirmedTick.body.reason) || "sent_confirmed_watchdog_failed", { business: plan.business });
       }
 
       const closed = await input.deps.fetchJson({

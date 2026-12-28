@@ -980,6 +980,7 @@ test("production migration ledger whitelist fails closed on isolated PG", async 
         [row.migrationId, row.checksum],
       );
     }
+    await db.query(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url), "utf8"));
     const exact = await assertMigrationChecksumIntegrity({ query: db.query, mode: "production" });
     assert.equal(exact.ok, true);
 

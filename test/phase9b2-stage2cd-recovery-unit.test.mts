@@ -137,9 +137,23 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
   return async ({ path, body }: { path: string; body?: Record<string, unknown> }) => {
     if (extras.throwOn && path.includes(extras.throwOn)) throw new Error("network_error");
     if (path.includes("backupCloseOnly=true")) {
-      return extras.backup ?? { status: 200, body: { ok: true, locked: 2, fatalLockbackFailed: false } };
+      return extras.backup ?? {
+        status: 200,
+        body: {
+          ok: true,
+          locked: 2,
+          fatalLockbackFailed: false,
+          sessionTerminal: true,
+          gates: [
+            { business: "emoro", sendEnabled: false, revoked: true },
+            { business: "emporo", sendEnabled: false, revoked: true },
+          ],
+        },
+      };
     }
-    if (path.includes("/watchdog")) return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false } };
+    if (path.includes("/watchdog")) {
+      return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString() } };
+    }
     if (body?.mode === "gate" && body.sendEnabled === true) {
       return { status: 200, body: { ok: true, sessionDeadline: brandSessionDeadline(now()), ...identity(plan) } };
     }
@@ -153,6 +167,7 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
           ok: true,
           ...identity(plan),
           outboxId,
+          dbNow: new Date(now()).toISOString(),
           row: {
             id: outboxId,
             scheduledSendAt: scheduled(),
@@ -273,6 +288,9 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
       sleep: async () => undefined,
       log: () => undefined,
       fetchJson: async ({ path }) => {
+        if (path.includes("/watchdog") && !path.includes("backupCloseOnly=true")) {
+          return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now).toISOString() } };
+        }
         if (path.includes("backupCloseOnly=true")) return { status: 409, body: { ok: false, locked: 0, fatalLockbackFailed: true } };
         return { status: 409, body: { ok: false, reason: "gate_open_failed" } };
       },
@@ -282,8 +300,58 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
     brands: [PLAN],
   });
   assert.equal(forced.reason, "backup_close_only_failed");
-  assert.equal(backupCloseOnlyVerified({ status: 200, body: { ok: true, locked: 2, fatalLockbackFailed: false } }), true);
+  assert.equal(backupCloseOnlyVerified({
+    status: 200,
+    body: {
+      ok: true,
+      locked: 2,
+      fatalLockbackFailed: false,
+      sessionTerminal: true,
+      gates: [
+        { business: "emoro", sendEnabled: false, revoked: true },
+        { business: "emporo", sendEnabled: false, revoked: true },
+      ],
+    },
+  }), true);
+  assert.equal(backupCloseOnlyVerified({ status: 200, body: { ok: true, locked: 2, fatalLockbackFailed: false } }), false);
   assert.equal(sendPayload(PLAN, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").mode, "send");
   assert.equal(remainingSafetyDeadlineMs(new Date(now + 120_000).toISOString(), new Date(now + 180_000).toISOString()) > now, true);
   void failedClose;
+});
+
+test("runner rejects duplicate brands and provider id mismatch", async () => {
+  let now = Date.now();
+  const duplicate = await runDeterministicStage2cdSession({
+    deps: {
+      now: () => now,
+      sleep: async (ms: number) => { now += ms; },
+      log: () => undefined,
+      fetchJson: successFetch(PLAN, () => now),
+    },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    argv: ["node", "runner"],
+    brands: [PLAN, PLAN],
+  });
+  assert.equal(duplicate.reason, "brand_duplicate");
+
+  const mismatch = await runDeterministicStage2cdSession({
+    deps: {
+      now: () => now,
+      sleep: async (ms: number) => { now += ms; },
+      log: () => undefined,
+      fetchJson: async (input) => {
+        const response = await successFetch(PLAN, () => now)(input);
+        if (input.body?.mode === "reconcile") {
+          return { status: 200, body: { ...response.body, providerMessageId: "gmail-other" } };
+        }
+        return response;
+      },
+    },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    argv: ["node", "runner"],
+    brands: [PLAN],
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.reason, "provider_message_id_mismatch");
+  assert.equal(mismatch.backupCloseOnly, true);
 });

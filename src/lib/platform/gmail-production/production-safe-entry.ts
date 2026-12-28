@@ -550,6 +550,15 @@ export async function assertMigrationChecksumIntegrity(input: {
       if (!expected.has(migrationId)) return { ok: false, reason: "migration_ledger_unexpected" };
     }
     if (recordedIds.size !== expected.size) return { ok: false, reason: "migration_ledger_incomplete" };
+    const { detectStage2cdRecoverySchemaStatus, detectStage2cdRecoveryTriggersReady } = await import("@/lib/platform/gmail-production/schema-ready");
+    const schema = await detectStage2cdRecoverySchemaStatus(input.query);
+    if (post069) {
+      if (schema !== "ready" || !(await detectStage2cdRecoveryTriggersReady(input.query))) {
+        return { ok: false, reason: "schema_069_incomplete" };
+      }
+    } else if (schema !== "absent") {
+      return { ok: false, reason: "schema_069_ledger_mismatch" };
+    }
   }
   return { ok: true };
 }

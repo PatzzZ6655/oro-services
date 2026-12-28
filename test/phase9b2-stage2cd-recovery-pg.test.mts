@@ -16,7 +16,9 @@ import { LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 import { bodySha256 } from "@/lib/platform/gmail-production/mime";
-import { closeBothBrandsOnFatalSend } from "@/lib/platform/gmail-production/watchdog";
+import { closeBothBrandsOnFatalSend, runBackupCloseOnlyLockback, runOnlineAutoLockbackWatchdog } from "@/lib/platform/gmail-production/watchdog";
+import { assertMigrationChecksumIntegrity, PRODUCTION_SCHEMA_MIGRATION_WHITELIST } from "@/lib/platform/gmail-production/production-safe-entry";
+import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
 
@@ -197,7 +199,7 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       runId: "recovery-run-1",
       actor: "pat.z@orosvc.com",
       approvalSha256: "a".repeat(64),
-      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures()),
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("recovery-run-1")),
     });
     assert.equal(blockedSeed.ok, false);
     assert.equal(blockedSeed.reason, "legacy_queued_void_required");
@@ -243,7 +245,7 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       runId: "recovery-run-1",
       actor: "pat.z@orosvc.com",
       approvalSha256: "a".repeat(64),
-      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures()),
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("recovery-run-1")),
     });
     assert.equal(seeded.ok, true, seeded.reason);
     const sessionFixture = (await buildStage2cdSessionFixtures("recovery-run-1")).find((item) => item.business === "emoro")!;
@@ -490,6 +492,37 @@ test("069 applies cleanly on post-068 aborted schema without rewriting 068", asy
     assert.equal(tables[0]?.n, "3");
     const sql068 = readFileSync(new URL("../db/migrations/068_phase9b2_stage1_production_gmail.sql", import.meta.url), "utf8");
     assert.equal(sql068.includes("invoice_gmail_controlled_session"), false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("partial 069 schema fails watchdog and backup close-only closed", async () => {
+  const db = await openPg(false);
+  try {
+    await db.query(`CREATE TABLE platform.invoice_gmail_controlled_session (session_id uuid PRIMARY KEY)`);
+    const watchdog = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
+    assert.equal(watchdog.ok, false);
+    if (!watchdog.ok) assert.equal(watchdog.reason, "schema_069_partial");
+    const closed = await runBackupCloseOnlyLockback({ query: db.query, enabled: true });
+    assert.equal(closed.ok, false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("ledger and 069 schema must agree", async () => {
+  const db = await openPg(true);
+  try {
+    for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST.slice(0, 7)) {
+      await db.query(
+        `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes) VALUES ($1, $2, 'isolated-test', 'pre')`,
+        [migrationId, computeMigrationChecksum(readFileSync(new URL(`../db/migrations/${migrationId}`, import.meta.url)))],
+      );
+    }
+    const mismatch = await assertMigrationChecksumIntegrity({ query: db.query, mode: "production" });
+    assert.equal(mismatch.ok, false);
+    if (!mismatch.ok) assert.equal(mismatch.reason, "schema_069_ledger_mismatch");
   } finally {
     await db.close();
   }

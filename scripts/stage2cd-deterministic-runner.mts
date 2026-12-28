@@ -45,6 +45,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
 const sessionId = arg("--session-id");
 const runId = arg("--run-id");
 const brands = (arg("--brands") || "emoro,emporo").split(",").map((value) => value.trim()).filter(Boolean);
+if (new Set(brands).size !== brands.length) refuse("brand_duplicate");
 if (!sessionId || !runId) refuse("session_required");
 try {
   const parsed = new URL(baseUrl);
@@ -70,12 +71,24 @@ const plans = brands.map((business) => {
 
 async function postBackupCloseOnly(): Promise<boolean> {
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
     const response = await fetch(`${baseUrl}/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true`, {
       method: "POST",
+      redirect: "error",
       headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+      signal: controller.signal,
     });
+    clearTimeout(timer);
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
-    const verified = response.status === 200 && body.ok === true && Number(body.locked) >= 2 && body.fatalLockbackFailed !== true;
+    const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
+    const verified = response.status === 200
+      && body.ok === true
+      && Number(body.locked) >= 2
+      && body.fatalLockbackFailed !== true
+      && body.sessionTerminal === true
+      && gates.length === 2
+      && gates.every((row) => row.sendEnabled === false && row.revoked === true);
     if (!verified) {
       console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", status: response.status, locked: body.locked ?? null }));
     }

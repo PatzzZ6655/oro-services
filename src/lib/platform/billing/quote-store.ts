@@ -9,10 +9,25 @@ import { shadowDisplay } from "@/lib/platform/billing/list";
 import type { BillingBusiness, BillingJob } from "@/lib/platform/billing/types";
 import type { EmailQuote } from "@/lib/platform/billing/quote-flow";
 
+function localPostgresUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.trim().toLowerCase();
+    return host === "localhost" || host === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 export async function openBillingQuery(): Promise<{ query: Query; branch: string } | null> {
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
   if (platformDatabaseDecision(url) !== "check") return null;
   try {
+    if (localPostgresUrl(url)) {
+      const { createLocalPgQuery } = await import("@/lib/platform/local-pg-query");
+      const query = createLocalPgQuery(url);
+      await query(`SELECT 1`);
+      return { query, branch: "local-isolated" };
+    }
     const query = createNeonQuery(databaseConnectionString(url));
     const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
     return { query, branch: found[0]?.branch ?? "" };

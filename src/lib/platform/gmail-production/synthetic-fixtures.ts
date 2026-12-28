@@ -72,15 +72,33 @@ export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
   ]);
 }
 
-export async function buildStage2cdSessionFixtures(runId = "recovery-run-1"): Promise<Stage2cFixture[]> {
+export async function buildStage2cdSessionFixtures(runId: string): Promise<Stage2cFixture[]> {
+  const trimmed = runId.trim();
+  if (!trimmed) throw new Error("run_id_required");
   return buildFixtures([
-    runScopedSessionFixtureIdentity(runId, "emoro"),
-    runScopedSessionFixtureIdentity(runId, "emporo"),
+    runScopedSessionFixtureIdentity(trimmed, "emoro"),
+    runScopedSessionFixtureIdentity(trimmed, "emporo"),
   ]);
 }
 
-export async function buildControlledSyntheticFixtures(runId = "recovery-run-1"): Promise<Stage2cFixture[]> {
+export async function buildControlledSyntheticFixtures(runId: string): Promise<Stage2cFixture[]> {
   return [...await buildStage2cFixtures(), ...await buildStage2cdSessionFixtures(runId)];
+}
+
+export async function resolveControlledSyntheticFixtures(input: {
+  query: import("@/lib/jobs/queries").Query;
+  invoiceNumber: string;
+}): Promise<Stage2cFixture[]> {
+  const invoiceNumber = input.invoiceNumber.trim();
+  if (invoiceNumber === "TEST_INV_S901" || invoiceNumber === "TEST_INV_S902") {
+    return buildStage2cFixtures();
+  }
+  const { readSessionIdForInvoice, readControlledSession } = await import("@/lib/platform/gmail-production/session-gate");
+  const sessionId = await readSessionIdForInvoice(input.query, invoiceNumber);
+  if (!sessionId) return [];
+  const session = await readControlledSession(input.query, sessionId);
+  if (!session?.runId) return [];
+  return buildStage2cdSessionFixtures(session.runId);
 }
 
 export function fixtureFingerprint(fixture: Stage2cFixture): string {

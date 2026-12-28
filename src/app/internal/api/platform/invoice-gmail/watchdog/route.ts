@@ -5,6 +5,7 @@ import {
   handleInvoiceGmailWatchdogRequest,
   invoiceGmailProductionWatchdogEnabled,
 } from "@/lib/platform/gmail-production/watchdog";
+import { readGmailRouteTestHooks } from "@/lib/platform/gmail-production/route-test-hooks";
 
 export const maxDuration = 30;
 
@@ -53,7 +54,8 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
   }
   const user = method === "GET" || authorizationHeader ? null : await requireDrawingUser(request);
   if (user instanceof Response) return user;
-  const opened = await openBillingQuery();
+  const hooks = readGmailRouteTestHooks();
+  const opened = hooks?.query ? { query: hooks.query, branch: "local-isolated" } : await openBillingQuery();
   if (!opened) {
     return drawingsJson({
       ok: false,
@@ -70,6 +72,7 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
     query: opened.query,
     method,
     backupCloseOnly,
+    now: hooks?.now,
   });
 }
 

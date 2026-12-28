@@ -31,7 +31,8 @@ import { loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource } from "
 import { readEmailOutbox } from "@/lib/platform/outbox/store";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { APPROVAL_WINDOW_MS, createStage2SyntheticApprovalAtomically } from "@/lib/platform/gmail-production/send-window";
-import { buildControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { resolveControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { readDbClock } from "@/lib/platform/gmail-production/send-window";
 import { isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { staffRole } from "@/lib/auth/session";
@@ -220,6 +221,7 @@ export async function handleInvoiceGmailRequest(input: {
         revoked: false,
         updatedBy: boundGate.actor.email,
         sessionDeadline,
+        now: input.now,
       });
       if (!openedSession.ok) return drawingsJson({ ok: false, reason: openedSession.reason }, 409);
       return drawingsJson({
@@ -232,6 +234,7 @@ export async function handleInvoiceGmailRequest(input: {
         jobId,
         invoiceNumber,
         sessionDeadline: sessionDeadline.toISOString(),
+        dbNow: (await readDbClock(input.query)).toISOString(),
       });
     }
     const opened = await writeLiveSendGate({
@@ -253,6 +256,7 @@ export async function handleInvoiceGmailRequest(input: {
       jobId,
       invoiceNumber,
       sessionDeadline: sessionDeadline.toISOString(),
+      dbNow: (await readDbClock(input.query)).toISOString(),
     });
   }
 
@@ -303,10 +307,14 @@ export async function handleInvoiceGmailRequest(input: {
       env,
     });
     if (!source.ok) return drawingsJson({ ok: false, reason: source.reason }, 409);
-    const fixtures = await buildControlledSyntheticFixtures();
+    const fixtures = await resolveControlledSyntheticFixtures({
+      query: input.query,
+      invoiceNumber: source.source.invoiceNumber,
+    });
     const pinned = fixtures.find((fixture) => fixture.invoiceNumber === source.source.invoiceNumber);
     if (!pinned) return drawingsJson({ ok: false, reason: "synthetic_fixture_not_pinned" }, 409);
-    const expiresAt = new Date((input.now ?? new Date()).getTime() + APPROVAL_WINDOW_MS);
+    const dbNow = input.now ?? await readDbClock(input.query);
+    const expiresAt = new Date(dbNow.getTime() + APPROVAL_WINDOW_MS);
     const created = await createStage2SyntheticApprovalAtomically({
       query: input.query,
       orgId: bound.actor.orgId,
@@ -337,6 +345,8 @@ export async function handleInvoiceGmailRequest(input: {
       business: source.source.business,
       jobId,
       invoiceNumber,
+      sessionId: typeof body.sessionId === "string" ? body.sessionId.trim() : "",
+      dbNow: dbNow.toISOString(),
       reason: created.ok ? "" : created.reason,
     }, created.ok ? 200 : 409);
   }
@@ -364,6 +374,8 @@ export async function handleInvoiceGmailRequest(input: {
       invoiceNumber,
       approvalId: approval.id,
       outboxId: queued.row?.id ?? "",
+      sessionId: typeof body.sessionId === "string" ? body.sessionId.trim() : "",
+      dbNow: (input.now ?? await readDbClock(input.query)).toISOString(),
     }, queued.ok ? 200 : 409);
   }
 
@@ -451,6 +463,8 @@ export async function handleInvoiceGmailRequest(input: {
       invoiceNumber,
       outboxId: sent.row?.id ?? (typeof body.outboxId === "string" ? body.outboxId : ""),
       approvalId: typeof body.approvalId === "string" ? body.approvalId : "",
+      sessionId: typeof body.sessionId === "string" ? body.sessionId.trim() : "",
+      dbNow: (input.now ?? await readDbClock(input.query)).toISOString(),
     }, sent.ok ? 200 : 409);
   }
 
@@ -478,6 +492,8 @@ export async function handleInvoiceGmailRequest(input: {
       jobId,
       invoiceNumber,
       outboxId,
+      sessionId: typeof body.sessionId === "string" ? body.sessionId.trim() : "",
+      dbNow: (input.now ?? await readDbClock(input.query)).toISOString(),
     }, recovered.ok ? 200 : 409);
   }
 

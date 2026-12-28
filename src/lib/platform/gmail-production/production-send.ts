@@ -14,7 +14,8 @@ import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
 import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
 import { isStage1IsolatedSyntheticRecord, isUnifiedSyntheticRecord, isControlledSyntheticNumber, isStage2cdSessionSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
-import { buildControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { resolveControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { readDbClock } from "@/lib/platform/gmail-production/send-window";
 import { parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
 import {
   assertSessionSendGateOpen,
@@ -309,7 +310,7 @@ export async function enqueueProductionGmailSend(input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? new Date();
+  const now = input.now ?? await readDbClock(input.query);
   if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
     return empty("client_payload_rejected", "blocked");
   }
@@ -338,7 +339,9 @@ export async function enqueueProductionGmailSend(input: {
     allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
   });
   if (!guarded.ok) return empty(guarded.reason, "blocked");
-  const fixtures = isControlledSyntheticNumber(approval.invoiceNumber) ? await buildControlledSyntheticFixtures() : [];
+  const fixtures = isControlledSyntheticNumber(approval.invoiceNumber)
+    ? await resolveControlledSyntheticFixtures({ query: input.query, invoiceNumber: approval.invoiceNumber })
+    : [];
   const pinned = fixtures.find((fixture) => fixture.invoiceNumber === approval.invoiceNumber);
   const budget = await assertStage2SyntheticAuthorizationBudget({
     query: input.query,
@@ -488,7 +491,7 @@ export async function cancelProductionGmailSend(input: {
   invoiceId: string;
   now?: Date;
 }): Promise<ProductionSendResult> {
-  const now = input.now ?? new Date();
+  const now = input.now ?? await readDbClock(input.query);
   const current = await readEmailOutbox(input.query, input.outboxId);
   if (!current) return empty("missing", "missing");
   if (current.payload.productionGmail !== true) return empty("not_production_row", current.status);
@@ -688,7 +691,10 @@ export async function atomicBeforePost(input: {
         });
         if (!pinned && !stage1Mock) return { ok: false as const, reason: "synthetic_record_required" };
         if (pinned) {
-          const fixtures = await buildControlledSyntheticFixtures();
+          const fixtures = await resolveControlledSyntheticFixtures({
+            query: tx,
+            invoiceNumber: approval[0]!.invoice_number,
+          });
           const fixture = fixtures.find((item) => item.invoiceNumber === approval[0]!.invoice_number);
           if (!fixture || fixture.taxSha256 !== approval[0].tax_pdf_sha256 || fixture.companionSha256 !== approval[0].companion_pdf_sha256) {
             return { ok: false as const, reason: "fixture_hash_mismatch" };
@@ -836,7 +842,7 @@ export async function dispatchProductionGmailSend(input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? new Date();
+  const now = input.now ?? await readDbClock(input.query);
   if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
     return empty("client_payload_rejected", "blocked");
   }
@@ -1203,7 +1209,7 @@ export async function recoverUnknownProductionSend(input: {
   now?: Date;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? new Date();
+  const now = input.now ?? await readDbClock(input.query);
   if (!invoiceGmailProductionReconcileEnabled(env)) return empty("production_reconcile_off", "disabled", "disabled");
   const current = await readEmailOutbox(input.query, input.outboxId);
   if (!current) return empty("missing", "missing");

@@ -108,6 +108,7 @@ export async function writeSessionSendGate(input: {
   revoked: boolean;
   updatedBy: string;
   sessionDeadline?: Date | null;
+  now?: Date;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   const schema = await detectStage2cdRecoverySchemaStatus(input.query);
   if (schema !== "ready") return { ok: false, reason: schema === "absent" ? "schema_069_required" : "schema_069_partial" };
@@ -131,7 +132,9 @@ export async function writeSessionSendGate(input: {
     if (!input.sessionDeadline || !Number.isFinite(input.sessionDeadline.getTime())) {
       return { ok: false, reason: "session_deadline_required" };
     }
-    const clock = await tx<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
+    const clock = input.now
+      ? [{ now: input.now }]
+      : await tx<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
     const now = clock[0]?.now instanceof Date ? clock[0].now : new Date(String(clock[0]?.now ?? ""));
     if (!Number.isFinite(now.getTime())) return { ok: false, reason: "db_clock_unavailable" };
     const remaining = input.sessionDeadline.getTime() - now.getTime();
