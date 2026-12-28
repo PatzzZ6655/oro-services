@@ -102,7 +102,7 @@ test("malformed query results fail closed as error and never as absent", async (
     [{ present: " 0" }],
     [{ present: "0 " }],
     [{ present: true }],
-    [{ present: 0n }],
+    [{ present: BigInt(0) }],
     [{ present: [] }],
     [{ count: 0 }],
   ];
