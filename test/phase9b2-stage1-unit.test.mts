@@ -25,6 +25,7 @@ import { assertProductionSendAs, productionSendAs } from "@/lib/platform/gmail-p
 import { sendProductionGmailMessage } from "@/lib/platform/gmail-production/transport";
 import { invoiceA9BGmailUnknownReconcileEnabled } from "@/lib/platform/outbox/gmail-reconcile";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
+import { STAGE2_PASSED_PROBES, stage2RfcMessageIdsAreDistinct, verifyStage2ProbeMetadata } from "@/lib/platform/gmail-production/stage2-probes";
 
 const TAX = Buffer.from("%PDF-tax-invoice-bytes");
 const COMPANION = Buffer.from("%PDF-work-summary-bytes");
@@ -320,4 +321,54 @@ test("F33 OAuth cache is credential-scoped and profile mismatch aborts", async (
   });
   assert.equal(scope.ok, false);
   if (!scope.ok) assert.equal(scope.reason, "token_scope_mismatch");
+});
+
+function probeMessage(probe: (typeof STAGE2_PASSED_PROBES)[number], patch: { subject?: string; rfc?: string } = {}) {
+  return {
+    id: probe.id,
+    labelIds: ["SENT"],
+    payload: {
+      headers: [
+        { name: "X-ORO-Outbox-Ref", value: probe.expectedRef },
+        { name: "Message-ID", value: patch.rfc ?? probe.expectedRfcMessageId },
+        { name: "From", value: probe.expectedFrom },
+        { name: "To", value: probe.expectedTo },
+        { name: "Subject", value: patch.subject ?? probe.expectedSubject },
+      ],
+    },
+  };
+}
+
+test("F41 Stage 2 rejects wrong RFC Message-ID, duplicate RFC IDs, and altered Subject", () => {
+  const primary = STAGE2_PASSED_PROBES[0]!;
+  const valid = verifyStage2ProbeMetadata({
+    probeId: primary.id,
+    mailbox: "pat.z@orosvc.com",
+    message: probeMessage(primary),
+  });
+  assert.equal(valid.ok, true);
+  const wrongRfc = verifyStage2ProbeMetadata({
+    probeId: primary.id,
+    mailbox: "pat.z@orosvc.com",
+    message: probeMessage(primary, { rfc: "<wrong-but-valid@mail.gmail.com>" }),
+  });
+  assert.equal(wrongRfc.ok, false);
+  if (!wrongRfc.ok) assert.equal(wrongRfc.reason, "probe_rfc_message_id_mismatch");
+  const altered = verifyStage2ProbeMetadata({
+    probeId: primary.id,
+    mailbox: "pat.z@orosvc.com",
+    message: probeMessage(primary, { subject: "[ORO-9B2-HEADER-PROBE] Altered Subject" }),
+  });
+  assert.equal(altered.ok, false);
+  if (!altered.ok) assert.equal(altered.reason, "probe_subject_mismatch");
+  assert.equal(stage2RfcMessageIdsAreDistinct([
+    primary.expectedRfcMessageId,
+    STAGE2_PASSED_PROBES[1]!.expectedRfcMessageId,
+    STAGE2_PASSED_PROBES[2]!.expectedRfcMessageId,
+  ]), true);
+  assert.equal(stage2RfcMessageIdsAreDistinct([
+    primary.expectedRfcMessageId,
+    primary.expectedRfcMessageId,
+    STAGE2_PASSED_PROBES[2]!.expectedRfcMessageId,
+  ]), false);
 });

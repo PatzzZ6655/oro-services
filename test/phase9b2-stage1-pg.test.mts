@@ -12,6 +12,7 @@ import {
   cancelProductionGmailSend,
   dispatchProductionGmailSend,
   enqueueProductionGmailSend,
+  failCleanPrePost,
   probeProductionGmailReadiness,
   recoverUnknownProductionSend,
   setProductionLiveGateTestHook,
@@ -755,10 +756,10 @@ test("F34 stranded recovery, RFC Message-ID, provider id mismatch, and Stage 2 p
       INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: undefined,
       INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED: undefined,
     };
-    const probeMeta: Record<string, { ref: string; from: string }> = {
-      "1a2bb3357f73c450": { ref: "oro-probe-9b2-20261228T055032Z-1c09b9d98e7c4a6d", from: "pat.z@orosvc.com" },
-      "1a2bb577c4291bf1": { ref: "oro-probe-9b2-emoro-20261228T063001Z-1ebffa0874a439de", from: "Emoro Building <info.emoro@orosvc.com>" },
-      "1a2bb578627b89b2": { ref: "oro-probe-9b2-emporo-20261228T063004Z-699b747ca536dd4c", from: "Emporo Plumbing <info.emporo@orosvc.com>" },
+    const probeMeta: Record<string, { ref: string; from: string; subject: string; rfc: string }> = {
+      "1a2bb3357f73c450": { ref: "oro-probe-9b2-20261228T055032Z-1c09b9d98e7c4a6d", from: "pat.z@orosvc.com", subject: "[ORO-9B2-HEADER-PROBE] Synthetic Header Retention Check", rfc: "<CAKFJc1YnLd12GDP1ebrKNPWirHAsaiTxX-qpOGePdmM_jp6ibQ@mail.gmail.com>" },
+      "1a2bb577c4291bf1": { ref: "oro-probe-9b2-emoro-20261228T063001Z-1ebffa0874a439de", from: "Emoro Building <info.emoro@orosvc.com>", subject: "[ORO-9B2-BIZ-PROBE][EMORO] Synthetic Dual-PDF Send-As Check", rfc: "<CAKFJc1aH5N_V946vfJyEueq26W3n_91KHwq=5cJXnDo79_JL_g@mail.gmail.com>" },
+      "1a2bb578627b89b2": { ref: "oro-probe-9b2-emporo-20261228T063004Z-699b747ca536dd4c", from: "Emporo Plumbing <info.emporo@orosvc.com>", subject: "[ORO-9B2-BIZ-PROBE][EMPORO] Synthetic Dual-PDF Send-As Check", rfc: "<CAKFJc1an2ME6zY0yamweV2KjxxgRMBVnSUtsXrv7tHyMrO+Wqg@mail.gmail.com>" },
     };
     const probeClient: GmailReconcileClient = {
       async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
@@ -772,10 +773,10 @@ test("F34 stranded recovery, RFC Message-ID, provider id mismatch, and Stage 2 p
           payload: {
             headers: [
               { name: EMAIL_OUTBOX_REF_HEADER, value: meta?.ref ?? "" },
-              { name: "Message-ID", value: `<${input.id}@mail.gmail.com>` },
+              { name: "Message-ID", value: meta?.rfc ?? "" },
               { name: "From", value: meta?.from ?? "" },
               { name: "To", value: "zhuyubskl@gmail.com" },
-              { name: "Subject", value: "ORO 9B-2 probe" },
+              { name: "Subject", value: meta?.subject ?? "" },
             ],
           },
         };
@@ -1457,10 +1458,10 @@ test("F41 Stage 2 requires all three fixed probes and atomic liveVersion PDF bin
           payload: {
             headers: [
               { name: EMAIL_OUTBOX_REF_HEADER, value: input.id === "1a2bb3357f73c450" ? "oro-probe-9b2-20261228T055032Z-1c09b9d98e7c4a6d" : "" },
-              { name: "Message-ID", value: `<${input.id}@mail.gmail.com>` },
+              { name: "Message-ID", value: "<CAKFJc1YnLd12GDP1ebrKNPWirHAsaiTxX-qpOGePdmM_jp6ibQ@mail.gmail.com>" },
               { name: "From", value: "pat.z@orosvc.com" },
               { name: "To", value: "zhuyubskl@gmail.com" },
-              { name: "Subject", value: "ORO 9B-2 probe" },
+              { name: "Subject", value: "[ORO-9B2-HEADER-PROBE] Synthetic Header Retention Check" },
             ],
           },
         };
@@ -1503,6 +1504,112 @@ test("F41 Stage 2 requires all three fixed probes and atomic liveVersion PDF bin
     });
     assert.equal(source.ok, true);
     if (source.ok) assert.equal(source.source.liveVersion, "2");
+  } finally {
+    await db.close();
+  }
+});
+
+test("F40 mismatched clean-failure CAS rolls back and stamped barriers cannot be released", async () => {
+  const db = await openStage1Pg();
+  try {
+    const ready = await enqueueAndReady(db, "TEST_INV_S1046");
+    const claimToken = "claim-f40-mismatch";
+    await db.query(
+      `UPDATE platform.email_outbox
+          SET status = 'sending', claimed_at = now(), claim_token = $2
+        WHERE id = $1::uuid`,
+      [ready.queued.row!.id, claimToken],
+    );
+    const barrier = await readInvoiceFamilyBarrier({
+      query: db.query,
+      business: "emoro",
+      invoiceId: ready.seeded.invoiceId,
+      invoiceNumber: ready.seeded.invoiceNumber,
+      rootInvoiceId: ready.seeded.invoiceId,
+    });
+    assert.ok(barrier);
+    await db.query(
+      `UPDATE platform.invoice_send_family_barrier
+          SET state = 'in_flight', outbox_id = $2::uuid
+        WHERE family_key = $1`,
+      [barrier!.familyKey, ready.queued.row!.id],
+    );
+    await assert.rejects(() => failCleanPrePost({
+      query: db.query,
+      outbox: { ...ready.queued.row!, orgId: "oro", business: "emoro", status: "sending" },
+      claimToken: "wrong-claim",
+      barrier: { familyKey: barrier!.familyKey, claimToken: barrier!.claimToken },
+      reason: "mime_failed",
+      now: new Date(),
+    }));
+    const stillSending = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [ready.queued.row!.id]);
+    assert.equal(stillSending[0]?.status, "sending");
+    const blocked = await readInvoiceFamilyBarrier({
+      query: db.query,
+      business: "emoro",
+      invoiceId: ready.seeded.invoiceId,
+      invoiceNumber: ready.seeded.invoiceNumber,
+      rootInvoiceId: ready.seeded.invoiceId,
+    });
+    assert.equal(blocked?.state, "in_flight");
+
+    await db.query(
+      `UPDATE platform.invoice_send_family_barrier SET http_post_started_at = now() WHERE family_key = $1`,
+      [barrier!.familyKey],
+    );
+    await assert.rejects(() => failCleanPrePost({
+      query: db.query,
+      outbox: { ...ready.queued.row!, orgId: "oro", business: "emoro", status: "sending" },
+      claimToken,
+      barrier: { familyKey: barrier!.familyKey, claimToken: barrier!.claimToken },
+      reason: "mime_failed",
+      now: new Date(),
+    }));
+    const stamped = await readInvoiceFamilyBarrier({
+      query: db.query,
+      business: "emoro",
+      invoiceId: ready.seeded.invoiceId,
+      invoiceNumber: ready.seeded.invoiceNumber,
+      rootInvoiceId: ready.seeded.invoiceId,
+    });
+    assert.ok(stamped);
+    const stampRow = await db.query<{ http_post_started_at: string | null }>(
+      `SELECT http_post_started_at FROM platform.invoice_send_family_barrier WHERE family_key = $1`,
+      [barrier!.familyKey],
+    );
+    assert.ok(stampRow[0]?.http_post_started_at);
+
+    const queued = await enqueueAndReady(db, "TEST_INV_S1047");
+    const queuedBarrier = await readInvoiceFamilyBarrier({
+      query: db.query,
+      business: "emoro",
+      invoiceId: queued.seeded.invoiceId,
+      invoiceNumber: queued.seeded.invoiceNumber,
+      rootInvoiceId: queued.seeded.invoiceId,
+    });
+    await db.query(
+      `UPDATE platform.invoice_send_family_barrier SET http_post_started_at = now() WHERE family_key = $1`,
+      [queuedBarrier!.familyKey],
+    );
+    const canceled = await cancelProductionGmailSend({
+      query: db.query,
+      outboxId: queued.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      business: "emoro",
+      invoiceId: queued.seeded.invoiceId,
+      now: queued.queuedAt,
+    });
+    assert.equal(canceled.ok, false);
+    const stillQueued = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [queued.queued.row!.id]);
+    assert.equal(stillQueued[0]?.status, "queued");
+    const stillBlocked = await readInvoiceFamilyBarrier({
+      query: db.query,
+      business: "emoro",
+      invoiceId: queued.seeded.invoiceId,
+      invoiceNumber: queued.seeded.invoiceNumber,
+      rootInvoiceId: queued.seeded.invoiceId,
+    });
+    assert.ok(stillBlocked);
   } finally {
     await db.close();
   }

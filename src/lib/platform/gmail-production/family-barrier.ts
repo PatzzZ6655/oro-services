@@ -271,12 +271,42 @@ export async function releaseCleanFailedFamilyClaim(input: {
     `DELETE FROM platform.invoice_send_family_barrier
       WHERE org_id = $1 AND business = $2 AND family_key = $3 AND claim_token = $4
         AND state IN ('claimed', 'in_flight')
+        AND http_post_started_at IS NULL
       RETURNING family_key`,
     [
       (input.orgId ?? DEFAULT_ORG_ID).trim() || DEFAULT_ORG_ID,
       input.business,
       input.familyKey,
       input.claimToken,
+    ],
+  );
+  return deleted.length === 1;
+}
+
+/** Gmail-path release. Requires exact org/business/outbox/claim binding and an unstamped barrier. */
+export async function releaseBoundGmailFamilyClaim(input: {
+  query: Query;
+  orgId: string;
+  business: string;
+  familyKey: string;
+  claimToken: string;
+  outboxId: string;
+  states?: readonly string[];
+}): Promise<boolean> {
+  const deleted = await input.query<{ family_key: string }>(
+    `DELETE FROM platform.invoice_send_family_barrier
+      WHERE org_id = $1 AND business = $2 AND family_key = $3 AND claim_token = $4
+        AND outbox_id = $5::uuid
+        AND state = ANY($6::text[])
+        AND http_post_started_at IS NULL
+      RETURNING family_key`,
+    [
+      input.orgId,
+      input.business,
+      input.familyKey,
+      input.claimToken,
+      input.outboxId,
+      input.states ?? ["claimed", "in_flight"],
     ],
   );
   return deleted.length === 1;
