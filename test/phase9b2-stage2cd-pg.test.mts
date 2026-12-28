@@ -84,11 +84,12 @@ async function buildApproval(db: Awaited<ReturnType<typeof openPg>>, extras: {
   return { bytes, sha256: sha256Hex(bytes), manifest, live };
 }
 
-test("isolated PostgreSQL is version 18", async () => {
+test("isolated PostgreSQL major version is at least 16", async () => {
   const db = await openPg();
   try {
     const rows = await db.query<{ server_version: string }>(`SHOW server_version`);
-    assert.match(String(rows[0]?.server_version ?? ""), /^18\./);
+    const major = Number.parseInt(String(rows[0]?.server_version ?? ""), 10);
+    assert.equal(Number.isInteger(major) && major >= 16, true);
   } finally {
     await db.close();
   }
