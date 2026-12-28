@@ -6,6 +6,7 @@ import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { createPostgresDurableAttachmentStore, readVerifiedDualAttachments } from "@/lib/platform/gmail-production/attachment-store";
 import { resolveRootInvoiceId } from "@/lib/platform/gmail-production/family-key";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 import { bodySha256 } from "@/lib/platform/gmail-production/mime";
 import {
@@ -50,41 +51,43 @@ export async function publishAuthoritativeInvoicePdfs(input: {
   if (tax.byteLength < 4 || companion.byteLength < 4 || taxSha256 === companionSha256) {
     return { ok: false, reason: "authoritative_pdf_missing" };
   }
-  const store = createPostgresDurableAttachmentStore(input.query);
   try {
-    await store.put({
-      business: input.business,
-      storeKey: sourceStoreKey(input.invoiceId),
-      kind: "tax_invoice",
-      filename: `${input.invoiceNumber}_Tax-Invoice.pdf`,
-      contentType: "application/pdf",
-      content: tax,
-      byteSize: tax.byteLength,
-      sha256: taxSha256,
+    await runQueryTransaction(input.query, async (tx) => {
+      const store = createPostgresDurableAttachmentStore(tx);
+      await store.put({
+        business: input.business,
+        storeKey: sourceStoreKey(input.invoiceId),
+        kind: "tax_invoice",
+        filename: `${input.invoiceNumber}_Tax-Invoice.pdf`,
+        contentType: "application/pdf",
+        content: tax,
+        byteSize: tax.byteLength,
+        sha256: taxSha256,
+      });
+      await store.put({
+        business: input.business,
+        storeKey: sourceStoreKey(input.invoiceId),
+        kind: "companion",
+        filename: `${input.invoiceNumber}_Work-Summary.pdf`,
+        contentType: "application/pdf",
+        content: companion,
+        byteSize: companion.byteLength,
+        sha256: companionSha256,
+      });
+      await tx(
+        `INSERT INTO platform.invoice_published_pdf (
+           invoice_id, business, invoice_number, live_version, tax_pdf_sha256, companion_pdf_sha256, published_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (invoice_id) DO UPDATE
+           SET business = EXCLUDED.business,
+               invoice_number = EXCLUDED.invoice_number,
+               live_version = EXCLUDED.live_version,
+               tax_pdf_sha256 = EXCLUDED.tax_pdf_sha256,
+               companion_pdf_sha256 = EXCLUDED.companion_pdf_sha256,
+               published_at = now()`,
+        [input.invoiceId, input.business, input.invoiceNumber, input.liveVersion, taxSha256, companionSha256],
+      );
     });
-    await store.put({
-      business: input.business,
-      storeKey: sourceStoreKey(input.invoiceId),
-      kind: "companion",
-      filename: `${input.invoiceNumber}_Work-Summary.pdf`,
-      contentType: "application/pdf",
-      content: companion,
-      byteSize: companion.byteLength,
-      sha256: companionSha256,
-    });
-    await input.query(
-      `INSERT INTO platform.invoice_published_pdf (
-         invoice_id, business, invoice_number, live_version, tax_pdf_sha256, companion_pdf_sha256, published_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, now())
-       ON CONFLICT (invoice_id) DO UPDATE
-         SET business = EXCLUDED.business,
-             invoice_number = EXCLUDED.invoice_number,
-             live_version = EXCLUDED.live_version,
-             tax_pdf_sha256 = EXCLUDED.tax_pdf_sha256,
-             companion_pdf_sha256 = EXCLUDED.companion_pdf_sha256,
-             published_at = now()`,
-      [input.invoiceId, input.business, input.invoiceNumber, input.liveVersion, taxSha256, companionSha256],
-    );
     return { ok: true, taxSha256, companionSha256 };
   } catch {
     return { ok: false, reason: "publish_failed" };
@@ -182,29 +185,43 @@ export async function loadAuthoritativeInvoiceSource(input: {
   if (loaded.record.revision !== guard.lifecycleVersion) {
     return { ok: false, reason: "version_mismatch" };
   }
-  let published: { live_version: string; tax_pdf_sha256: string; companion_pdf_sha256: string }[];
+  let published: { live_version: string; tax_pdf_sha256: string; companion_pdf_sha256: string };
+  let verified: Awaited<ReturnType<typeof readVerifiedDualAttachments>>;
   try {
-    published = await input.query(
-      `SELECT live_version, tax_pdf_sha256, companion_pdf_sha256
-         FROM platform.invoice_published_pdf
-        WHERE invoice_id = $1 AND business = $2`,
-      [loaded.record.invoiceId, loaded.record.business],
-    );
-  } catch {
-    return { ok: false, reason: "published_pdf_lookup_failed" };
+    const bound = await runQueryTransaction(input.query, async (tx) => {
+      const lifecycle = await tx<{ lifecycle_version: number | string }>(
+        `SELECT lifecycle_version FROM platform.invoice_lifecycle_review WHERE notion_id = $1 FOR UPDATE`,
+        [loaded.record.notionId],
+      );
+      if (lifecycle.length !== 1 || Number(lifecycle[0]!.lifecycle_version) !== guard.lifecycleVersion) {
+        throw new Error("version_mismatch");
+      }
+      const rows = await tx<{ live_version: string; tax_pdf_sha256: string; companion_pdf_sha256: string }>(
+        `SELECT live_version, tax_pdf_sha256, companion_pdf_sha256
+           FROM platform.invoice_published_pdf
+          WHERE invoice_id = $1 AND business = $2
+          FOR UPDATE`,
+        [loaded.record.invoiceId, loaded.record.business],
+      );
+      if (rows.length !== 1) throw new Error("authoritative_pdf_missing");
+      if (rows[0]!.live_version !== String(guard.lifecycleVersion)) throw new Error("version_mismatch");
+      const store = createPostgresDurableAttachmentStore(tx);
+      const attachments = await readVerifiedDualAttachments({
+        store,
+        business: loaded.record.business,
+        storeKey: sourceStoreKey(loaded.record.invoiceId),
+        taxSha256: rows[0]!.tax_pdf_sha256,
+        companionSha256: rows[0]!.companion_pdf_sha256,
+      });
+      if (!attachments.ok) throw new Error(attachments.reason);
+      return { published: rows[0]!, verified: attachments };
+    });
+    published = bound.published;
+    verified = bound.verified;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "published_pdf_lookup_failed";
+    return { ok: false, reason };
   }
-  if (published.length !== 1) return { ok: false, reason: "authoritative_pdf_missing" };
-  if (published[0]!.live_version !== String(guard.lifecycleVersion)) {
-    return { ok: false, reason: "version_mismatch" };
-  }
-  const store = createPostgresDurableAttachmentStore(input.query);
-  const verified = await readVerifiedDualAttachments({
-    store,
-    business: loaded.record.business,
-    storeKey: sourceStoreKey(loaded.record.invoiceId),
-    taxSha256: published[0]!.tax_pdf_sha256,
-    companionSha256: published[0]!.companion_pdf_sha256,
-  });
   if (!verified.ok) return verified;
 
   const syntheticRequired = invoiceGmailProductionSyntheticProbeEnabled(env) || !invoiceGmailProductionCustomerSendEnabled(env);
@@ -226,8 +243,8 @@ export async function loadAuthoritativeInvoiceSource(input: {
         bodyText,
         taxPdf: verified.tax.content,
         companionPdf: verified.companion.content,
-        taxSha256: published[0]!.tax_pdf_sha256,
-        companionSha256: published[0]!.companion_pdf_sha256,
+        taxSha256: published.tax_pdf_sha256,
+        companionSha256: published.companion_pdf_sha256,
         sendMode: "synthetic_probe",
       },
     };

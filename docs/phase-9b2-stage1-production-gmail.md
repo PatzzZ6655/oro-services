@@ -82,3 +82,19 @@ When `068` is confirmed absent and production Gmail send is not active, the lega
 - Emporo Plumbing `<info.emporo@orosvc.com>`
 
 Brand mixing is rejected.
+
+## Stage 1 authoritative PDF publication boundary
+
+Stage 1 authoritative PDF publication is scoped to the isolated Stage 1 synthetic/trusted fixture boundary. `publishAuthoritativeInvoicePdfs` writes the tax invoice PDF, companion PDF, published SHA-256 hashes, and `liveVersion` in one PostgreSQL transaction. `loadAuthoritativeInvoiceSource` re-reads lifecycle version, published hashes, and attachment bytes in one transaction.
+
+This pull request does **not** wire the real production invoice export path to that publisher. Direct fixture writes prove the isolated Stage 1 boundary only. They do not prove end-to-end customer invoice-entry wiring. Real production invoice export wiring remains a separate follow-up. Production customer Gmail sending stays strictly OFF.
+
+## Clean pre-POST failure and unknown outcomes
+
+Proven pre-POST failures (PDF verification, MIME assembly, token/profile prepare, or mock prepare) mark the outbox `failed` and release the `in_flight` family barrier in one transaction, but only while `http_post_started_at` is still null. The failed outbox row and consumed approval stay immutable. A fresh explicit manual approval uses a new approval-scoped logical send key, so the failed audit row does not deadlock re-entry. `sent`, `in_flight`, and `unknown` rows still block both Gmail and legacy SMTP.
+
+Unknown HTTP or DB outcomes keep both barriers locked across restarts. Recovery is manual reconciliation only. `beforePost` verifies `org_id`, `business`, `outbox_id`, and claim/barrier binding and stamps `http_post_started_at` in the same transaction.
+
+## Stage 2 read-only probe verification
+
+Stage 2 readiness verifies all three already-passed fixed probes. It never re-sends email. `overallOk` is true only when every probe matches its exact Gmail ID, `X-ORO-Outbox-Ref`, From alias, `To: zhuyubskl@gmail.com`, non-empty ORO probe Subject convention, `SENT` label, and a unique RFC 5322 `Message-ID`. A single client-chosen historical ID cannot produce `overallOk: true`.

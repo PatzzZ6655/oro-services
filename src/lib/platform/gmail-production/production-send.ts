@@ -111,8 +111,9 @@ function productionIdempotencyKey(input: {
   invoiceId: string;
   invoiceNumber: string;
   revisionKey?: string;
+  approvalId?: string;
 }): string {
-  return ["oro", input.business, "gmail-prod", input.invoiceId, input.invoiceNumber, input.revisionKey ?? ""].join(":");
+  return ["oro", input.business, "gmail-prod", input.invoiceId, input.invoiceNumber, input.revisionKey ?? "", input.approvalId ?? ""].join(":");
 }
 
 const OUTBOX_RETURNING = `
@@ -253,15 +254,16 @@ export async function enqueueProductionGmailSend(input: {
           invoiceId: approval.invoiceId,
           invoiceNumber: approval.invoiceNumber,
           revisionKey: approval.revisionKey,
+          approvalId: approval.id,
         }),
-        logicalSendKey: invoiceFamilyKey({
+        logicalSendKey: `${invoiceFamilyKey({
           orgId: approval.orgId,
           business: approval.business,
           invoiceId: approval.invoiceId,
           invoiceNumber: approval.invoiceNumber,
           revisionKey: approval.revisionKey,
           rootInvoiceId: approval.rootInvoiceId,
-        }),
+        })}:approval:${approval.id}`,
         transport: "gmail_api_https",
         revisionKey: approval.revisionKey,
         payload: {
@@ -391,13 +393,15 @@ function bindingMismatch(input: {
   return null;
 }
 
-async function atomicBeforePost(input: {
+export async function atomicBeforePost(input: {
   query: Query;
+  orgId: string;
   outboxId: string;
   claimToken: string;
   approvalId: string;
   business: string;
   familyKey: string;
+  barrierClaimToken: string;
   env: Record<string, string | undefined>;
   now: Date;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -408,11 +412,14 @@ async function atomicBeforePost(input: {
         [input.business],
       );
       if (!gate[0] || gate[0].revoked || !gate[0].send_enabled) return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
-      const approval = await tx<{ revoked_at: string | Date | null; expires_at: string | Date; send_mode: string; to_header: string }>(
-        `SELECT revoked_at, expires_at, send_mode, to_header FROM platform.invoice_send_approval WHERE id = $1::uuid FOR UPDATE`,
+      const approval = await tx<{ org_id: string; business: string; revoked_at: string | Date | null; expires_at: string | Date; send_mode: string; to_header: string }>(
+        `SELECT org_id, business, revoked_at, expires_at, send_mode, to_header FROM platform.invoice_send_approval WHERE id = $1::uuid FOR UPDATE`,
         [input.approvalId],
       );
       if (!approval[0]) return { ok: false as const, reason: "approval_missing" };
+      if (approval[0].org_id !== input.orgId || approval[0].business !== input.business) {
+        return { ok: false as const, reason: "ownership_mismatch" };
+      }
       if (approval[0].revoked_at) return { ok: false as const, reason: "approval_revoked" };
       if (new Date(approval[0].expires_at).getTime() <= input.now.getTime()) return { ok: false as const, reason: "approval_expired" };
       const mode = approval[0].send_mode === "customer" ? "customer" : "synthetic_probe";
@@ -422,19 +429,37 @@ async function atomicBeforePost(input: {
       } else if (!invoiceGmailProductionCustomerSendEnabled(input.env)) {
         return { ok: false as const, reason: "customer_send_off" };
       }
-      const outbox = await tx<{ status: string; canceled_at: string | Date | null; claim_token: string | null }>(
-        `SELECT status, canceled_at, claim_token FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
+      const outbox = await tx<{ org_id: string; business: string; status: string; canceled_at: string | Date | null; claim_token: string | null }>(
+        `SELECT org_id, business, status, canceled_at, claim_token FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
         [input.outboxId],
       );
-      if (!outbox[0] || outbox[0].status !== "sending" || outbox[0].canceled_at || outbox[0].claim_token !== input.claimToken) {
+      if (!outbox[0] || outbox[0].org_id !== input.orgId || outbox[0].business !== input.business) {
+        return { ok: false as const, reason: "ownership_mismatch" };
+      }
+      if (outbox[0].status !== "sending" || outbox[0].canceled_at || outbox[0].claim_token !== input.claimToken) {
         return { ok: false as const, reason: "canceled" };
+      }
+      const barrier = await tx<{ org_id: string; business: string; outbox_id: string | null; claim_token: string; state: string; http_post_started_at: string | Date | null }>(
+        `SELECT org_id, business, outbox_id::text AS outbox_id, claim_token, state, http_post_started_at
+           FROM platform.invoice_send_family_barrier
+          WHERE org_id = $1 AND business = $2 AND family_key = $3
+          FOR UPDATE`,
+        [input.orgId, input.business, input.familyKey],
+      );
+      if (!barrier[0] || barrier[0].claim_token !== input.barrierClaimToken || barrier[0].outbox_id !== input.outboxId) {
+        return { ok: false as const, reason: "family_barrier_mismatch" };
+      }
+      if (barrier[0].state !== "in_flight" && barrier[0].state !== "claimed") {
+        return { ok: false as const, reason: "family_barrier_mismatch" };
       }
       const stamped = await tx<{ family_key: string }>(
         `UPDATE platform.invoice_send_family_barrier
-            SET http_post_started_at = $3, updated_at = $3
-          WHERE business = $1 AND family_key = $2 AND http_post_started_at IS NULL
+            SET http_post_started_at = $6, updated_at = $6
+          WHERE org_id = $1 AND business = $2 AND family_key = $3
+            AND outbox_id = $4::uuid AND claim_token = $5
+            AND http_post_started_at IS NULL
           RETURNING family_key`,
-        [input.business, input.familyKey, input.now.toISOString()],
+        [input.orgId, input.business, input.familyKey, input.outboxId, input.barrierClaimToken, input.now.toISOString()],
       );
       if (!stamped[0]) return { ok: false as const, reason: "post_already_started" };
       return { ok: true as const };
@@ -442,6 +467,35 @@ async function atomicBeforePost(input: {
   } catch {
     return { ok: false, reason: "before_post_failed" };
   }
+}
+
+async function failCleanPrePost(input: {
+  query: Query;
+  outbox: EmailOutboxRow;
+  claimToken: string;
+  barrier: { familyKey: string; claimToken: string };
+  reason: string;
+  now: Date;
+}): Promise<void> {
+  await runQueryTransaction(input.query, async (tx) => {
+    const stamped = await tx<{ http_post_started_at: string | Date | null }>(
+      `SELECT http_post_started_at
+         FROM platform.invoice_send_family_barrier
+        WHERE org_id = $1 AND business = $2 AND family_key = $3
+        FOR UPDATE`,
+      [input.outbox.orgId, input.outbox.business, input.barrier.familyKey],
+    );
+    if (stamped[0]?.http_post_started_at) throw new Error("post_already_started");
+    await markOutbox(tx, input.outbox.id, input.claimToken, "failed", input.reason, { deliveryState: "failed", prePostCleanFailure: true }, input.now);
+    const released = await releaseCleanFailedFamilyClaim({
+      query: tx,
+      orgId: input.outbox.orgId,
+      business: input.outbox.business,
+      familyKey: input.barrier.familyKey,
+      claimToken: input.barrier.claimToken,
+    });
+    if (!released) throw new Error("family_release_failed");
+  });
 }
 
 export async function dispatchProductionGmailSend(input: {
@@ -594,13 +648,7 @@ export async function dispatchProductionGmailSend(input: {
     companionSha256: approval.companionPdfSha256,
   });
   if (!verified.ok) {
-    await markOutbox(input.query, outbox.id, claimToken, "failed", verified.reason, { deliveryState: "failed" }, now);
-    await releaseCleanFailedFamilyClaim({
-      query: input.query,
-      business: outbox.business,
-      familyKey: barrier.familyKey,
-      claimToken: barrier.claimToken,
-    });
+    await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: verified.reason, now });
     return empty(verified.reason, "failed", "failed");
   }
 
@@ -622,7 +670,7 @@ export async function dispatchProductionGmailSend(input: {
     attachments,
   });
   if (!mime.ok) {
-    await markOutbox(input.query, outbox.id, claimToken, "failed", mime.reason, { deliveryState: "failed" }, now);
+    await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: mime.reason, now });
     return empty(mime.reason, "failed", "failed");
   }
 
@@ -643,7 +691,7 @@ export async function dispatchProductionGmailSend(input: {
   if (!input.transport) {
     const prepared = await prepareProductionGmailSend({ message: outbound, env, fetchImpl: input.fetchImpl });
     if (!prepared.ok) {
-      await markOutbox(input.query, outbox.id, claimToken, "failed", prepared.reason, { deliveryState: "failed" }, now);
+      await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: prepared.reason, now });
       return empty(prepared.reason, "failed", "failed");
     }
     preparedRaw = prepared.prepared.raw;
@@ -651,7 +699,7 @@ export async function dispatchProductionGmailSend(input: {
   } else if (input.transport.prepare) {
     const prepared = await input.transport.prepare();
     if (!prepared.ok) {
-      await markOutbox(input.query, outbox.id, claimToken, "failed", prepared.reason, { deliveryState: "failed" }, now);
+      await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: prepared.reason, now });
       return empty(prepared.reason, "failed", "failed");
     }
   }
@@ -659,11 +707,13 @@ export async function dispatchProductionGmailSend(input: {
   if (liveGateTestHook) await liveGateTestHook();
   const beforePost: ProductionBeforePost = () => atomicBeforePost({
     query: input.query,
+    orgId: outbox.orgId,
     outboxId: outbox.id,
     claimToken,
     approvalId: approval.id,
     business: outbox.business,
     familyKey: barrier.familyKey,
+    barrierClaimToken: barrier.claimToken,
     env,
     now: new Date(),
   });
@@ -694,6 +744,7 @@ export async function dispatchProductionGmailSend(input: {
     if (unknown) {
       await transitionInvoiceFamilyBarrier({
         query: input.query,
+        orgId: outbox.orgId,
         business: outbox.business,
         familyKey: barrier.familyKey,
         claimToken: barrier.claimToken,
@@ -703,12 +754,26 @@ export async function dispatchProductionGmailSend(input: {
       });
       return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
     }
-    await releaseCleanFailedFamilyClaim({
-      query: input.query,
-      business: outbox.business,
-      familyKey: barrier.familyKey,
-      claimToken: barrier.claimToken,
-    });
+    const started = await input.query<{ http_post_started_at: string | Date | null }>(
+      `SELECT http_post_started_at FROM platform.invoice_send_family_barrier
+        WHERE org_id = $1 AND business = $2 AND family_key = $3`,
+      [outbox.orgId, outbox.business, barrier.familyKey],
+    );
+    if (started[0]?.http_post_started_at) {
+      await transitionInvoiceFamilyBarrier({
+        query: input.query,
+        orgId: outbox.orgId,
+        business: outbox.business,
+        familyKey: barrier.familyKey,
+        claimToken: barrier.claimToken,
+        state: "unknown",
+        lastError: delivered.error,
+        now,
+      });
+      await markOutbox(input.query, outbox.id, claimToken, "unknown", delivered.error, { deliveryState: "unknown" }, now);
+      return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
+    }
+    await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: delivered.error, now });
     return { ...empty(delivered.error, "failed", "failed"), row: await readEmailOutbox(input.query, outbox.id) };
   }
 
@@ -918,22 +983,24 @@ export async function probeProductionGmailReadiness(input: {
   if (!schema068) return fail("schema_068_required");
   if (flags.send || flags.customer) return fail("production_flags_must_stay_off");
   if (!input.gmail) return fail("gmail_client_required");
-  const probeId = (input.probeMessageId ?? "").trim();
-  if (!probeId) return fail("probe_id_required");
-  if (!STAGE2_PASSED_PROBES.some((probe) => probe.id === probeId)) return fail("probe_id_rejected");
+  if (input.probeMessageId !== undefined && input.probeMessageId.trim() && !STAGE2_PASSED_PROBES.some((probe) => probe.id === input.probeMessageId!.trim())) {
+    return fail("probe_id_rejected");
+  }
   const profile = await input.gmail.getProfile();
   const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
   if ((profile.emailAddress ?? "").trim().toLowerCase() !== mailbox) {
     return fail("mailbox_identity_mismatch", profile.emailAddress ?? "");
   }
-  const message = await input.gmail.getMessage({
-    userId: "me",
-    id: probeId,
-    format: "metadata",
-    metadataHeaders: ["X-ORO-Outbox-Ref", "Message-ID", "From", "To", "Subject"],
-  });
-  const verified = verifyStage2ProbeMetadata({ probeId, mailbox, message });
-  if (!verified.ok) return fail(verified.reason, profile.emailAddress ?? "");
+  for (const probe of STAGE2_PASSED_PROBES) {
+    const message = await input.gmail.getMessage({
+      userId: "me",
+      id: probe.id,
+      format: "metadata",
+      metadataHeaders: ["X-ORO-Outbox-Ref", "Message-ID", "From", "To", "Subject"],
+    });
+    const verified = verifyStage2ProbeMetadata({ probeId: probe.id, mailbox, message });
+    if (!verified.ok) return fail(verified.reason, profile.emailAddress ?? "");
+  }
   return { ok: true, overallOk: true, writes: 0, flags, schema068, profile: profile.emailAddress ?? "", reason: "" };
 }
 
