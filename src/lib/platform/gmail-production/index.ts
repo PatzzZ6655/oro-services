@@ -21,8 +21,14 @@ export { claimInvoiceFamilyBarrier, readInvoiceFamilyBarrier } from "@/lib/platf
 export { createInvoiceSendApproval, consumeInvoiceSendApproval, revokeInvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
 export { createPostgresDurableAttachmentStore, createMemoryDurableAttachmentStore } from "@/lib/platform/gmail-production/attachment-store";
 export { assertLiveSendGateOpen, readLiveSendGate, writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
-export { bindServerActor } from "@/lib/platform/gmail-production/auth";
-export { dispatchProductionGmailSend, recoverUnknownProductionSend } from "@/lib/platform/gmail-production/production-send";
+export { bindOwnerActor, bindServerActor } from "@/lib/platform/gmail-production/auth";
+export {
+  cancelProductionGmailSend,
+  dispatchProductionGmailSend,
+  enqueueProductionGmailSend,
+  probeProductionGmailReadiness,
+  recoverUnknownProductionSend,
+} from "@/lib/platform/gmail-production/production-send";
 export {
   claimLegacySmtpFamilySend,
   completeLegacySmtpFamilySend,

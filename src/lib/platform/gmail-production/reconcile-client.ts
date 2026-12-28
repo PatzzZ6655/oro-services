@@ -70,13 +70,11 @@ async function gmailGet(input: {
 export function createProductionGmailReconcileClient(input: {
   env?: Record<string, string | undefined>;
   fetchImpl?: ProductionFetch;
-  accessToken?: string;
 }): GmailReconcileClient {
   const env = input.env ?? process.env;
   const fetchImpl = input.fetchImpl ?? fetch;
 
   async function token(): Promise<string> {
-    if (input.accessToken?.trim()) return input.accessToken.trim();
     if (!invoiceGmailProductionReconcileEnabled(env) || !productionGmailCredentialsPresent(env)) {
       throw new Error("production_gmail_reconcile_disabled");
     }

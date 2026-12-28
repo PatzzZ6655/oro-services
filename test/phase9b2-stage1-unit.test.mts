@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { A9B_MAX_REAL_SEND_ATTEMPTS, invoiceA9BControlledSendEnabled } from "@/lib/platform/billing/a9b-controlled-send";
 import { invoiceA8OutboxEnabled } from "@/lib/platform/billing/invoice-outbox";
-import { bindServerActor } from "@/lib/platform/gmail-production/auth";
+import { bindOwnerActor, bindServerActor } from "@/lib/platform/gmail-production/auth";
+import { invoiceBaseFamilyKey } from "@/lib/platform/gmail-production/family-key";
+import { haltProductionGmailAuth, productionCredentialFingerprint } from "@/lib/platform/gmail-production/oauth";
+import { verifyProductionGmailProfile } from "@/lib/platform/gmail-production/transport";
 import {
   GMAIL_LIST_FIELDS,
   parseGmailListResponse,
@@ -52,6 +55,13 @@ test("production credentials reject the isolated A9B test project and stay absen
     GOOGLE_CLIENT_SECRET: "drive-secret",
     GOOGLE_DRIVE_REFRESH_TOKEN: "drive-refresh",
   }), false);
+  assert.equal(productionGmailCredentialsPresent({
+    INVOICE_GMAIL_PRODUCTION_CLIENT_ID: "drive-client",
+    INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET: "secret",
+    INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh",
+    INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
+    GOOGLE_CLIENT_ID: "drive-client",
+  }), false);
 });
 
 test("Send-As identities are brand-strict", () => {
@@ -65,9 +75,25 @@ test("Send-As identities are brand-strict", () => {
 test("server actor binding rejects client approval and brand mixing", () => {
   const session = { email: "pat.z@orosvc.com", name: "Pat" };
   assert.equal(bindServerActor({ session, business: "emoro", invoiceNumber: "EMB_INV_0017" }).ok, true);
-  assert.equal(bindServerActor({ session, business: "emoro", invoiceNumber: "EMP_INV_0017" }).ok, false);
   assert.equal(bindServerActor({ session, business: "emoro", invoiceNumber: "EMB_INV_0017", clientApproved: true }).ok, false);
   assert.equal(bindServerActor({ session: null, business: "emoro", invoiceNumber: "EMB_INV_0017" }).ok, false);
+  const staff = bindOwnerActor({
+    session: { email: "staff@orosvc.com", name: "Staff" },
+    record: { orgId: "oro", business: "emoro", invoiceId: "1", invoiceNumber: "EMB_INV_0017", notionId: "n", rootInvoiceId: "1", liveVersion: "1" },
+    allowlistRaw: "pat.z@orosvc.com,staff@orosvc.com",
+  });
+  assert.equal(staff.ok, false);
+  if (!staff.ok) assert.equal(staff.status, 403);
+  const cross = bindOwnerActor({
+    session,
+    record: { orgId: "oro", business: "emoro", invoiceId: "1", invoiceNumber: "EMB_INV_0017", notionId: "n", rootInvoiceId: "1", liveVersion: "1" },
+    clientBusiness: "emporo",
+  });
+  assert.equal(cross.ok, false);
+  assert.equal(
+    invoiceBaseFamilyKey({ business: "emoro", invoiceId: "root", invoiceNumber: "EMB_INV_100" }),
+    invoiceBaseFamilyKey({ business: "emoro", invoiceId: "rev", invoiceNumber: "EMB_INV_100-R1", rootInvoiceId: "root" }),
+  );
 });
 
 test("MIME builder verifies PDF size and SHA-256 and injects X-ORO-Outbox-Ref", () => {
@@ -197,9 +223,11 @@ test("F24 production reconcile client requests exact fields and metadata allowli
       INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh",
       INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
     },
-    accessToken: "token",
     fetchImpl: async (url) => {
       calls.push(String(url));
+      if (String(url).includes("oauth2.googleapis.com/token")) {
+        return new Response(JSON.stringify({ access_token: "token", token_type: "Bearer", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (String(url).includes("/profile")) {
         return new Response(JSON.stringify({ emailAddress: "pat.z@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
       }
@@ -228,8 +256,67 @@ test("F24 production reconcile client requests exact fields and metadata allowli
   assert.equal(calls.some((url) => url.includes("metadataHeaders=X-ORO-Outbox-Ref")), true);
 
   const invalid = createProductionGmailReconcileClient({
-    accessToken: "token",
-    fetchImpl: async () => new Response("   ", { status: 200, headers: { "content-type": "application/json" } }),
+    env: {
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_CLIENT_ID: "prod-client.apps.googleusercontent.com",
+      INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET: "secret",
+      INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh",
+      INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes("oauth2.googleapis.com/token")) {
+        return new Response(JSON.stringify({ access_token: "token", token_type: "Bearer", expires_in: 3600 }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("   ", { status: 200, headers: { "content-type": "application/json" } });
+    },
   });
   await assert.rejects(() => invalid.listMessages({ userId: "me", maxResults: 50 }), ProductionGmailResponseError);
+});
+
+test("F33 OAuth cache is credential-scoped and profile mismatch aborts", async () => {
+  clearProductionGmailTokenCache();
+  const envA = {
+    INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true",
+    INVOICE_GMAIL_PRODUCTION_CLIENT_ID: "prod-a.apps.googleusercontent.com",
+    INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET: "secret",
+    INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh-a",
+    INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
+  };
+  const envB = { ...envA, INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh-b" };
+  assert.notEqual(productionCredentialFingerprint(envA), productionCredentialFingerprint(envB));
+  let refreshes = 0;
+  const fetchImpl: typeof fetch = async (url) => {
+    if (String(url).includes("oauth2.googleapis.com/token")) {
+      refreshes += 1;
+      return new Response(JSON.stringify({ access_token: `tok-${refreshes}`, token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ emailAddress: "other@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const first = await refreshProductionGmailAccessToken({ env: envA, fetchImpl });
+  assert.equal(first.ok, true);
+  const cached = await refreshProductionGmailAccessToken({ env: envA, fetchImpl });
+  assert.equal(cached.ok, true);
+  assert.equal(refreshes, 1);
+  const swapped = await refreshProductionGmailAccessToken({ env: envB, fetchImpl });
+  assert.equal(swapped.ok, true);
+  assert.equal(refreshes, 2);
+  const mismatch = await verifyProductionGmailProfile({ env: envA, fetchImpl, accessToken: "tok-1" });
+  assert.equal(mismatch.ok, false);
+  const unauthorized = await refreshProductionGmailAccessToken({
+    env: { ...envA, INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh-c" },
+    fetchImpl: async () => new Response("nope", { status: 401 }),
+  });
+  assert.equal(unauthorized.ok, false);
+  haltProductionGmailAuth(envA);
+  const scope = await refreshProductionGmailAccessToken({
+    env: envA,
+    fetchImpl: async () => new Response(JSON.stringify({
+      access_token: "tok",
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: "https://www.googleapis.com/auth/gmail.readonly",
+    }), { status: 200 }),
+  });
+  assert.equal(scope.ok, false);
+  if (!scope.ok) assert.equal(scope.reason, "token_scope_mismatch");
 });

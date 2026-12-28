@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS platform.invoice_send_family_barrier (
   base_family_key text NOT NULL,
   invoice_id text NOT NULL,
   invoice_number text NOT NULL,
+  root_invoice_id text NOT NULL DEFAULT '',
   revision_key text NOT NULL DEFAULT '',
+  http_post_started_at timestamptz,
   state text NOT NULL CHECK (state IN (
     'claimed',
     'in_flight',
@@ -127,6 +129,10 @@ CREATE TABLE IF NOT EXISTS platform.invoice_send_approval (
   consumed_at timestamptz,
   consumed_by text,
   authorized_by text NOT NULL,
+  body_text text NOT NULL DEFAULT '',
+  send_mode text NOT NULL DEFAULT 'synthetic_probe' CHECK (send_mode IN ('synthetic_probe', 'customer')),
+  notion_id text NOT NULL DEFAULT '',
+  root_invoice_id text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT invoice_send_approval_family_key_present CHECK (family_key <> ''),
   CONSTRAINT invoice_send_approval_invoice_id_present CHECK (invoice_id <> ''),
@@ -165,6 +171,13 @@ CREATE TABLE IF NOT EXISTS platform.invoice_send_attachment (
 
 CREATE UNIQUE INDEX IF NOT EXISTS invoice_send_attachment_store_kind
   ON platform.invoice_send_attachment (org_id, business, store_key, kind);
+
+ALTER TABLE platform.invoice_send_approval ADD COLUMN IF NOT EXISTS body_text text NOT NULL DEFAULT '';
+ALTER TABLE platform.invoice_send_approval ADD COLUMN IF NOT EXISTS send_mode text NOT NULL DEFAULT 'synthetic_probe';
+ALTER TABLE platform.invoice_send_approval ADD COLUMN IF NOT EXISTS notion_id text NOT NULL DEFAULT '';
+ALTER TABLE platform.invoice_send_approval ADD COLUMN IF NOT EXISTS root_invoice_id text NOT NULL DEFAULT '';
+ALTER TABLE platform.invoice_send_family_barrier ADD COLUMN IF NOT EXISTS root_invoice_id text NOT NULL DEFAULT '';
+ALTER TABLE platform.invoice_send_family_barrier ADD COLUMN IF NOT EXISTS http_post_started_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS platform.invoice_gmail_send_gate (
   org_id text NOT NULL DEFAULT 'oro',

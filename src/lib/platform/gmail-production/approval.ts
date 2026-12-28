@@ -27,12 +27,16 @@ export type InvoiceSendApproval = {
   consumedAt: string | null;
   consumedBy: string | null;
   authorizedBy: string;
+  bodyText: string;
+  sendMode: "synthetic_probe" | "customer";
+  notionId: string;
+  rootInvoiceId: string;
 };
 
 const SELECT_APPROVAL_SQL = `
 SELECT id::text AS id, org_id, business, family_key, invoice_id, invoice_number, invoice_version, revision_key,
        tax_pdf_sha256, companion_pdf_sha256, from_header, to_header, cc_header, bcc_header, subject, body_sha256,
-       expires_at, revoked_at, consumed_at, consumed_by, authorized_by
+       expires_at, revoked_at, consumed_at, consumed_by, authorized_by, body_text, send_mode, notion_id, root_invoice_id
   FROM platform.invoice_send_approval
  WHERE id = $1::uuid
  FOR UPDATE
@@ -66,6 +70,10 @@ function asApproval(row: {
   consumed_at: string | Date | null;
   consumed_by: string | null;
   authorized_by: string;
+  body_text?: string | null;
+  send_mode?: string | null;
+  notion_id?: string | null;
+  root_invoice_id?: string | null;
 }): InvoiceSendApproval {
   return {
     id: row.id,
@@ -89,6 +97,10 @@ function asApproval(row: {
     consumedAt: stamp(row.consumed_at),
     consumedBy: row.consumed_by,
     authorizedBy: row.authorized_by,
+    bodyText: row.body_text ?? "",
+    sendMode: row.send_mode === "customer" ? "customer" : "synthetic_probe",
+    notionId: row.notion_id ?? "",
+    rootInvoiceId: row.root_invoice_id ?? "",
   };
 }
 
@@ -110,6 +122,11 @@ export async function createInvoiceSendApproval(input: {
   bodySha256: string;
   expiresAt: Date;
   authorizedBy: string;
+  bodyText?: string;
+  sendMode?: "synthetic_probe" | "customer";
+  notionId?: string;
+  rootInvoiceId?: string;
+  parentInvoiceId?: string;
 }): Promise<{ ok: true; approval: InvoiceSendApproval } | { ok: false; reason: string }> {
   if (!(await detectStage1SchemaReady(input.query))) return { ok: false, reason: "schema_068_required" };
   const sendAs = assertProductionSendAs({ orgId: input.orgId, business: input.business, fromHeader: input.fromHeader });
@@ -122,17 +139,19 @@ export async function createInvoiceSendApproval(input: {
     invoiceId: input.invoiceId,
     invoiceNumber: input.invoiceNumber,
     revisionKey: input.revisionKey,
+    rootInvoiceId: input.rootInvoiceId,
+    parentInvoiceId: input.parentInvoiceId,
   });
   try {
     const inserted = await input.query<Parameters<typeof asApproval>[0]>(
       `INSERT INTO platform.invoice_send_approval (
          org_id, business, family_key, invoice_id, invoice_number, invoice_version, revision_key,
          tax_pdf_sha256, companion_pdf_sha256, from_header, to_header, cc_header, bcc_header,
-         subject, body_sha256, expires_at, authorized_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         subject, body_sha256, expires_at, authorized_by, body_text, send_mode, notion_id, root_invoice_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
        RETURNING id::text AS id, org_id, business, family_key, invoice_id, invoice_number, invoice_version, revision_key,
                  tax_pdf_sha256, companion_pdf_sha256, from_header, to_header, cc_header, bcc_header, subject, body_sha256,
-                 expires_at, revoked_at, consumed_at, consumed_by, authorized_by`,
+                 expires_at, revoked_at, consumed_at, consumed_by, authorized_by, body_text, send_mode, notion_id, root_invoice_id`,
       [
         (input.orgId ?? DEFAULT_ORG_ID).trim() || DEFAULT_ORG_ID,
         input.business,
@@ -151,6 +170,10 @@ export async function createInvoiceSendApproval(input: {
         input.bodySha256,
         input.expiresAt.toISOString(),
         input.authorizedBy.trim().toLowerCase(),
+        input.bodyText ?? "",
+        input.sendMode ?? "synthetic_probe",
+        input.notionId ?? "",
+        (input.rootInvoiceId ?? input.invoiceId).trim(),
       ],
     );
     if (!inserted[0]) return { ok: false, reason: "approval_conflict" };
@@ -168,7 +191,7 @@ export async function revokeInvoiceSendApproval(input: {
   const updated = await input.query<{ id: string }>(
     `UPDATE platform.invoice_send_approval
         SET revoked_at = $2
-      WHERE id = $1::uuid AND consumed_at IS NULL AND revoked_at IS NULL
+      WHERE id = $1::uuid AND revoked_at IS NULL
       RETURNING id::text AS id`,
     [input.approvalId, (input.now ?? new Date()).toISOString()],
   );
@@ -232,7 +255,7 @@ export async function consumeInvoiceSendApproval(input: {
           WHERE id = $1::uuid AND consumed_at IS NULL AND revoked_at IS NULL
           RETURNING id::text AS id, org_id, business, family_key, invoice_id, invoice_number, invoice_version, revision_key,
                     tax_pdf_sha256, companion_pdf_sha256, from_header, to_header, cc_header, bcc_header, subject, body_sha256,
-                    expires_at, revoked_at, consumed_at, consumed_by, authorized_by`,
+                    expires_at, revoked_at, consumed_at, consumed_by, authorized_by, body_text, send_mode, notion_id, root_invoice_id`,
         [input.approvalId, now.toISOString(), input.consumedBy],
       );
       if (!consumed[0]) throw new Error("approval_consumed");
@@ -248,7 +271,7 @@ export async function readInvoiceSendApproval(query: Query, approvalId: string):
   const rows = await query<Parameters<typeof asApproval>[0]>(
     `SELECT id::text AS id, org_id, business, family_key, invoice_id, invoice_number, invoice_version, revision_key,
             tax_pdf_sha256, companion_pdf_sha256, from_header, to_header, cc_header, bcc_header, subject, body_sha256,
-            expires_at, revoked_at, consumed_at, consumed_by, authorized_by
+            expires_at, revoked_at, consumed_at, consumed_by, authorized_by, body_text, send_mode, notion_id, root_invoice_id
        FROM platform.invoice_send_approval
       WHERE id = $1::uuid`,
     [approvalId],

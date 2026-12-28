@@ -28,6 +28,9 @@ Do not apply `068` to Neon from this pull request.
 | `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED` | unset / not `true` | Read-only unknown recovery |
 | `INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED` | unset / not `true` | Persistent one-time approval |
 | `INVOICE_GMAIL_PRODUCTION_FAMILY_BARRIER_ENABLED` | unset / not `true` | Shared SMTP/Gmail family claim. Also turns on when production send is `true`. |
+| `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED` | unset / not `true` | Customer/PM recipient sending. First probe stays synthetic-only. |
+| `INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED` | unset / not `true` | Supervised first probe to Pat's private test inbox. |
+| `INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED` | unset / not `true` | Independent Stage 2 read-only profile/metadata probe. |
 | `INVOICE_A8_OUTBOX_ENABLED` | existing | Unchanged A8 mock outbox |
 | `INVOICE_A9B_CONTROLLED_SEND_ENABLED` | existing | Unchanged A9B synthetic send |
 | `INVOICE_A9B_GMAIL_UNKNOWN_RECONCILE_ENABLED` | existing | Unchanged A9B synthetic reconcile |
@@ -56,7 +59,7 @@ A cached `false` from before the migration would otherwise keep the new path fai
 
 ## Instant kill switch and rollback
 
-1. Set `platform.invoice_gmail_send_gate.send_enabled = false` or `revoked = true` for the brand. The send path re-reads this row immediately before the final Gmail POST. No redeploy is required.
+1. Set `platform.invoice_gmail_send_gate.send_enabled = false` or `revoked = true` for the brand. Dispatch completes MIME assembly, PDF SHA-256 verification, OAuth refresh, and `getProfile` first, then re-reads the live DB gate, approval revocation, approval expiry, and outbox cancel state as the last step immediately before the `messages.send` HTTP POST. This stops sends up to the instant before HTTP POST and cannot abort an already-in-flight network packet. No redeploy is required.
 2. Set `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED` to anything other than `true` and redeploy/recycle. Env flags alone are not the instant switch.
 3. Leave `INVOICE_GMAIL_PRODUCTION_FAMILY_BARRIER_ENABLED=true` until in-flight SMTP/Gmail claims are verified, so a rollback cannot reopen a double-send window.
 4. Unknown, `accepted_unverified`, stranded, and `post_send_db_failed` rows stay blocked. Recovery is read-only unique-match on `X-ORO-Outbox-Ref`. Never auto-resend.
@@ -69,7 +72,7 @@ Enable the family barrier **before** production Gmail send. During enablement:
 - After the barrier is on, both SMTP and Gmail claim `platform.invoice_send_family_barrier` keyed by org/brand/invoice, never by transport.
 - If SMTP accepted the message but `markInvoiceSent` failed, the barrier stays `post_send_db_failed` and the other path cannot send.
 
-When every new flag is OFF, the legacy invoice route keeps its previous behaviour, including swallowing `markInvoiceSent` errors.
+When `068` is not applied, the legacy invoice route keeps its previous behaviour, including swallowing `markInvoiceSent` errors. After `068` exists, legacy SMTP always claims the shared family barrier even if `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED` is turned OFF, so a rollback cannot re-send an invoice already sent or unknown via Gmail. SMTP exceptions or lost responses retain an uncertain barrier and are never released as a clean failure.
 
 ## Send-As identities
 

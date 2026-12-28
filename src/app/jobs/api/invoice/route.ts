@@ -42,7 +42,6 @@ import { nativePdfMoveEnabled, nativeReadyToSendEnabled, tickNotionReminder, tic
 import { existingInvoiceNames, invoiceNumberTexts, invoiceScanFailure } from "@/lib/platform/invoices/live-numbers";
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
-import { invoiceGmailFamilyBarrierEnabled } from "@/lib/platform/gmail-production/flags";
 import { claimLegacySmtpFamilySend, completeLegacySmtpFamilySend, failLegacySmtpFamilySend } from "@/lib/platform/gmail-production/legacy-barrier";
 
 export const maxDuration = 60;
@@ -431,14 +430,12 @@ export async function POST(request: Request) {
         });
         if (downloaded.ok) pdf = new Uint8Array(await downloaded.arrayBuffer());
       }
-      const familyBarrier = invoiceGmailFamilyBarrierEnabled()
-        ? await claimLegacySmtpFamilySend({
-          query: opened.query,
-          business,
-          invoiceId: existing.id,
-          invoiceNumber: number,
-        })
-        : { ok: true as const, skipped: true, row: null };
+      const familyBarrier = await claimLegacySmtpFamilySend({
+        query: opened.query,
+        business,
+        invoiceId: existing.id,
+        invoiceNumber: number,
+      });
       if (!familyBarrier.ok) {
         return jobsJson({
           ok: false,
@@ -448,6 +445,8 @@ export async function POST(request: Request) {
         }, 409);
       }
       let invoiceMessageId = "";
+      let smtpAttempted = false;
+      let smtpUncertain = false;
       const result = await deliverInvoiceEmail({
         testJob,
         live: invoiceLive(),
@@ -459,14 +458,25 @@ export async function POST(request: Request) {
         pdf,
         filename: invoicePdfName(number),
         send: async (message) => {
-          const mailed = await sendGmailResult({ ...message, html: invoiceBodyHtml(message.text, business) });
-          invoiceMessageId = mailed.messageId;
-          return mailed.sent;
+          smtpAttempted = true;
+          try {
+            const mailed = await sendGmailResult({ ...message, html: invoiceBodyHtml(message.text, business) });
+            invoiceMessageId = mailed.messageId;
+            return mailed.sent;
+          } catch {
+            smtpUncertain = true;
+            return false;
+          }
         },
       });
       if (!result.sent) {
         if (familyBarrier.row) {
-          await failLegacySmtpFamilySend({ query: opened.query, business, row: familyBarrier.row }).catch(() => undefined);
+          await failLegacySmtpFamilySend({
+            query: opened.query,
+            business,
+            row: familyBarrier.row,
+            uncertain: smtpUncertain || (smtpAttempted && smtpUncertain),
+          }).catch(() => undefined);
         }
         return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: result.message, subject: mail.subject, text: mail.text, to: result.to }, result.message.startsWith("Confirm") ? 400 : 502);
       }

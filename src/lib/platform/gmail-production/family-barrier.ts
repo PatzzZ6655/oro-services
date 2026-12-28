@@ -111,18 +111,17 @@ function asRow(row: {
   };
 }
 
-function relatedBlocks(existing: FamilyBarrierRow, familyKey: string, revisionKey: string): string | null {
+function relatedBlocks(
+  existing: FamilyBarrierRow,
+  familyKey: string,
+  revisionKey: string,
+  revisionAuthorized: boolean,
+): string | null {
   if (existing.familyKey === familyKey) return `family_${existing.state}`;
-  if (!revisionKey && existing.state !== "sent" && existing.state !== "legacy_sent") {
-    return `family_${existing.state}`;
-  }
-  if (revisionKey && existing.familyKey === existing.baseFamilyKey) {
-    if (existing.state !== "sent" && existing.state !== "legacy_sent") return `family_${existing.state}`;
-    return null;
-  }
-  if (revisionKey && existing.revisionKey && existing.familyKey !== familyKey) {
-    if (existing.state !== "sent" && existing.state !== "legacy_sent") return `family_${existing.state}`;
-  }
+  const unresolved = existing.state !== "sent" && existing.state !== "legacy_sent";
+  if (unresolved) return `family_${existing.state}`;
+  if (!revisionKey) return `family_${existing.state}`;
+  if (revisionKey && !revisionAuthorized) return "revision_authorization_required";
   return null;
 }
 
@@ -133,6 +132,9 @@ export async function claimInvoiceFamilyBarrier(input: {
   invoiceId: string;
   invoiceNumber: string;
   revisionKey?: string;
+  rootInvoiceId?: string;
+  parentInvoiceId?: string;
+  revisionAuthorized?: boolean;
   path: FamilyBarrierPath;
   outboxId?: string | null;
   now?: Date;
@@ -148,12 +150,16 @@ export async function claimInvoiceFamilyBarrier(input: {
     invoiceId: input.invoiceId,
     invoiceNumber: input.invoiceNumber,
     revisionKey,
+    rootInvoiceId: input.rootInvoiceId,
+    parentInvoiceId: input.parentInvoiceId,
   });
   const baseFamilyKey = invoiceBaseFamilyKey({
     orgId,
     business: input.business,
     invoiceId: input.invoiceId,
     invoiceNumber: input.invoiceNumber,
+    rootInvoiceId: input.rootInvoiceId,
+    parentInvoiceId: input.parentInvoiceId,
   });
   const now = input.now ?? new Date();
   const claimToken = crypto.randomUUID();
@@ -162,7 +168,7 @@ export async function claimInvoiceFamilyBarrier(input: {
       await tx("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [baseFamilyKey]);
       const related = await tx<Parameters<typeof asRow>[0]>(SELECT_RELATED_SQL, [orgId, input.business, baseFamilyKey]);
       for (const item of related) {
-        const blocked = relatedBlocks(asRow(item), familyKey, revisionKey);
+        const blocked = relatedBlocks(asRow(item), familyKey, revisionKey, input.revisionAuthorized === true);
         if (blocked) throw Object.assign(new Error(blocked), { row: asRow(item) });
       }
       const inserted = await tx<Parameters<typeof asRow>[0]>(INSERT_BARRIER_SQL, [
@@ -231,6 +237,8 @@ export async function readInvoiceFamilyBarrier(input: {
   invoiceId: string;
   invoiceNumber: string;
   revisionKey?: string;
+  rootInvoiceId?: string;
+  parentInvoiceId?: string;
 }): Promise<FamilyBarrierRow | null> {
   if (!(await detectStage1SchemaReady(input.query))) return null;
   const familyKey = invoiceFamilyKey({
@@ -239,6 +247,8 @@ export async function readInvoiceFamilyBarrier(input: {
     invoiceId: input.invoiceId,
     invoiceNumber: input.invoiceNumber,
     revisionKey: input.revisionKey,
+    rootInvoiceId: input.rootInvoiceId,
+    parentInvoiceId: input.parentInvoiceId,
   });
   const rows = await input.query<Parameters<typeof asRow>[0]>(
     `SELECT org_id, business, family_key, base_family_key, invoice_id, invoice_number, revision_key,

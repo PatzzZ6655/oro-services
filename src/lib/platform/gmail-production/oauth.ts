@@ -1,25 +1,52 @@
+import { createHash } from "node:crypto";
 import {
   INVOICE_GMAIL_PRODUCTION_CLIENT_ID_ENV,
   INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET_ENV,
+  INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV,
+  INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV,
   INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN_ENV,
   productionGmailCredentialsPresent,
 } from "@/lib/platform/gmail-production/flags";
 
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS = 10_000;
+export const PRODUCTION_GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const PRODUCTION_GMAIL_METADATA_SCOPE = "https://www.googleapis.com/auth/gmail.metadata";
 
-type CachedToken = { accessToken: string; expiresAtMs: number };
+type CachedToken = { accessToken: string; expiresAtMs: number; fingerprint: string };
 
-let memoryToken: CachedToken | null = null;
+const memoryTokens = new Map<string, CachedToken>();
 
 export function clearProductionGmailTokenCache(): void {
-  memoryToken = null;
+  memoryTokens.clear();
 }
 
 export type ProductionFetch = typeof fetch;
 
-function redact(value: string): string {
-  return value ? "[redacted]" : "";
+export function productionCredentialFingerprint(env: Record<string, string | undefined>): string {
+  const material = [
+    (env[INVOICE_GMAIL_PRODUCTION_CLIENT_ID_ENV] ?? "").trim(),
+    (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase(),
+    createHash("sha256").update((env[INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN_ENV] ?? "").trim()).digest("hex"),
+  ].join("|");
+  return createHash("sha256").update(material).digest("hex");
+}
+
+function requiredScopes(env: Record<string, string | undefined>): string[] {
+  const configured = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? "").trim();
+  const scopes = [PRODUCTION_GMAIL_SEND_SCOPE, PRODUCTION_GMAIL_METADATA_SCOPE];
+  if (configured && !scopes.includes(configured)) scopes.push(configured);
+  return scopes;
+}
+
+function scopesSatisfied(returned: string, env: Record<string, string | undefined>): boolean {
+  if (!returned.trim()) return true;
+  const granted = new Set(returned.split(/\s+/).map((item) => item.trim()).filter(Boolean));
+  return requiredScopes(env).every((scope) => granted.has(scope) || granted.has("https://mail.google.com/"));
+}
+
+export function haltProductionGmailAuth(env: Record<string, string | undefined> = process.env): void {
+  memoryTokens.delete(productionCredentialFingerprint(env));
 }
 
 export async function refreshProductionGmailAccessToken(input: {
@@ -32,8 +59,10 @@ export async function refreshProductionGmailAccessToken(input: {
     return { ok: false, reason: "credentials_absent" };
   }
   const now = input.now ?? new Date();
-  if (memoryToken && memoryToken.expiresAtMs - 30_000 > now.getTime()) {
-    return { ok: true, accessToken: memoryToken.accessToken };
+  const fingerprint = productionCredentialFingerprint(env);
+  const cached = memoryTokens.get(fingerprint);
+  if (cached && cached.expiresAtMs - 30_000 > now.getTime()) {
+    return { ok: true, accessToken: cached.accessToken };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
   const body = new URLSearchParams({
@@ -54,6 +83,10 @@ export async function refreshProductionGmailAccessToken(input: {
   } catch {
     return { ok: false, reason: "token_refresh_failed" };
   }
+  if (response.status === 401 || response.status === 403) {
+    haltProductionGmailAuth(env);
+    return { ok: false, reason: "token_refresh_unauthorized" };
+  }
   const text = await response.text().catch(() => "");
   if (!response.ok) return { ok: false, reason: "token_refresh_rejected" };
   let parsed: unknown;
@@ -66,14 +99,23 @@ export async function refreshProductionGmailAccessToken(input: {
   const accessToken = typeof (parsed as { access_token?: unknown }).access_token === "string"
     ? (parsed as { access_token: string }).access_token.trim()
     : "";
+  const tokenType = typeof (parsed as { token_type?: unknown }).token_type === "string"
+    ? (parsed as { token_type: string }).token_type.trim()
+    : "";
   const expiresIn = typeof (parsed as { expires_in?: unknown }).expires_in === "number"
     ? (parsed as { expires_in: number }).expires_in
     : 0;
-  if (!accessToken) return { ok: false, reason: "token_response_invalid" };
-  memoryToken = {
+  const scope = typeof (parsed as { scope?: unknown }).scope === "string"
+    ? (parsed as { scope: string }).scope
+    : "";
+  if (!accessToken || tokenType !== "Bearer" || !(expiresIn > 0)) {
+    return { ok: false, reason: "token_response_invalid" };
+  }
+  if (!scopesSatisfied(scope, env)) return { ok: false, reason: "token_scope_mismatch" };
+  memoryTokens.set(fingerprint, {
     accessToken,
-    expiresAtMs: now.getTime() + Math.max(60, expiresIn || 300) * 1000,
-  };
-  void redact(accessToken);
+    expiresAtMs: now.getTime() + expiresIn * 1000,
+    fingerprint,
+  });
   return { ok: true, accessToken };
 }

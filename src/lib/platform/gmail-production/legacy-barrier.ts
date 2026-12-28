@@ -1,5 +1,4 @@
 import type { Query } from "@/lib/jobs/queries";
-import { invoiceGmailFamilyBarrierEnabled } from "@/lib/platform/gmail-production/flags";
 import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
 import {
   claimInvoiceFamilyBarrier,
@@ -8,22 +7,23 @@ import {
   type FamilyBarrierRow,
 } from "@/lib/platform/gmail-production/family-barrier";
 
+/** When 068 exists, legacy SMTP always claims the shared barrier, even if Gmail send is OFF. */
 export async function claimLegacySmtpFamilySend(input: {
   query: Query;
   business: string;
   invoiceId: string;
   invoiceNumber: string;
+  rootInvoiceId?: string;
   env?: Record<string, string | undefined>;
   now?: Date;
 }): Promise<{ ok: true; skipped: boolean; row: FamilyBarrierRow | null } | { ok: false; reason: string }> {
-  const env = input.env ?? process.env;
-  if (!invoiceGmailFamilyBarrierEnabled(env)) return { ok: true, skipped: true, row: null };
-  if (!(await detectStage1SchemaReady(input.query))) return { ok: false, reason: "schema_068_required" };
+  if (!(await detectStage1SchemaReady(input.query))) return { ok: true, skipped: true, row: null };
   const claimed = await claimInvoiceFamilyBarrier({
     query: input.query,
     business: input.business,
     invoiceId: input.invoiceId,
     invoiceNumber: input.invoiceNumber,
+    rootInvoiceId: input.rootInvoiceId,
     path: "legacy_smtp",
     now: input.now,
   });
@@ -87,7 +87,21 @@ export async function failLegacySmtpFamilySend(input: {
   query: Query;
   business: string;
   row: FamilyBarrierRow;
+  uncertain?: boolean;
+  now?: Date;
 }): Promise<void> {
+  if (input.uncertain) {
+    await transitionInvoiceFamilyBarrier({
+      query: input.query,
+      business: input.business,
+      familyKey: input.row.familyKey,
+      claimToken: input.row.claimToken,
+      state: "unknown",
+      lastError: "smtp_uncertain",
+      now: input.now,
+    });
+    return;
+  }
   await releaseCleanFailedFamilyClaim({
     query: input.query,
     business: input.business,
