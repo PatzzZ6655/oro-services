@@ -40,9 +40,19 @@ import {
 import { assertLiveSendGateOpen } from "@/lib/platform/gmail-production/send-gate";
 import { bodySha256, buildProductionMime, type ProductionMimeAttachment } from "@/lib/platform/gmail-production/mime";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
-import { sendProductionGmailMessage, verifyProductionGmailProfile, type ProductionGmailSendResult } from "@/lib/platform/gmail-production/transport";
-import { refreshProductionGmailAccessToken, type ProductionFetch } from "@/lib/platform/gmail-production/oauth";
+import {
+  postPreparedProductionGmailSend,
+  prepareProductionGmailSend,
+  type ProductionGmailSendResult,
+} from "@/lib/platform/gmail-production/transport";
+import { type ProductionFetch } from "@/lib/platform/gmail-production/oauth";
 import { invoiceHasBlockingSendHistory } from "@/lib/platform/gmail-production/source-record";
+import { STAGE2_PASSED_PROBES, verifyStage2ProbeMetadata } from "@/lib/platform/gmail-production/stage2-probes";
+import {
+  invoiceGmailProductionCustomerSendEnabled,
+  invoiceGmailProductionSyntheticProbeEnabled,
+  isPatPrivateTestInbox,
+} from "@/lib/platform/gmail-production/flags";
 
 export type ProductionSendResult = {
   ok: boolean;
@@ -55,6 +65,8 @@ export type ProductionSendResult = {
   row: EmailOutboxRow | null;
 };
 
+export type ProductionBeforePost = () => Promise<{ ok: true } | { ok: false; reason: string }>;
+
 export type ProductionSendTransport = {
   send(message: {
     from: string;
@@ -66,7 +78,7 @@ export type ProductionSendTransport = {
     rfcMessageId: string;
     reconciliationRef: string;
     attachments: readonly ProductionMimeAttachment[];
-  }): Promise<ProductionGmailSendResult>;
+  }, ctx: { beforePost: ProductionBeforePost }): Promise<ProductionGmailSendResult>;
   prepare?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
 };
 
@@ -360,11 +372,88 @@ export async function cancelProductionGmailSend(input: {
   };
 }
 
+function bindingMismatch(input: {
+  orgId?: string;
+  business?: string;
+  invoiceId?: string;
+  rootInvoiceId?: string;
+  actorEmail: string;
+  approval: { orgId: string; business: string; invoiceId: string; rootInvoiceId: string; authorizedBy: string; consumedBy: string | null };
+  outbox: EmailOutboxRow;
+}): string | null {
+  if (input.orgId && input.approval.orgId !== input.orgId) return "ownership_mismatch";
+  if (input.business && (input.approval.business !== input.business || input.outbox.business !== input.business)) return "ownership_mismatch";
+  if (input.invoiceId && (input.approval.invoiceId !== input.invoiceId || input.outbox.invoiceId !== input.invoiceId)) return "ownership_mismatch";
+  if (input.rootInvoiceId && input.approval.rootInvoiceId && input.approval.rootInvoiceId !== input.rootInvoiceId) return "ownership_mismatch";
+  const actor = input.actorEmail.trim().toLowerCase();
+  if (input.approval.authorizedBy !== actor) return "approval_owner_mismatch";
+  if (input.approval.consumedBy && input.approval.consumedBy !== actor) return "approval_owner_mismatch";
+  return null;
+}
+
+async function atomicBeforePost(input: {
+  query: Query;
+  outboxId: string;
+  claimToken: string;
+  approvalId: string;
+  business: string;
+  familyKey: string;
+  env: Record<string, string | undefined>;
+  now: Date;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  try {
+    return await runQueryTransaction(input.query, async (tx) => {
+      const gate = await tx<{ send_enabled: boolean; revoked: boolean }>(
+        `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE business = $1 FOR UPDATE`,
+        [input.business],
+      );
+      if (!gate[0] || gate[0].revoked || !gate[0].send_enabled) return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
+      const approval = await tx<{ revoked_at: string | Date | null; expires_at: string | Date; send_mode: string; to_header: string }>(
+        `SELECT revoked_at, expires_at, send_mode, to_header FROM platform.invoice_send_approval WHERE id = $1::uuid FOR UPDATE`,
+        [input.approvalId],
+      );
+      if (!approval[0]) return { ok: false as const, reason: "approval_missing" };
+      if (approval[0].revoked_at) return { ok: false as const, reason: "approval_revoked" };
+      if (new Date(approval[0].expires_at).getTime() <= input.now.getTime()) return { ok: false as const, reason: "approval_expired" };
+      const mode = approval[0].send_mode === "customer" ? "customer" : "synthetic_probe";
+      if (mode === "synthetic_probe") {
+        if (!invoiceGmailProductionSyntheticProbeEnabled(input.env)) return { ok: false as const, reason: "synthetic_probe_off" };
+        if (!isPatPrivateTestInbox(approval[0].to_header)) return { ok: false as const, reason: "synthetic_recipient_required" };
+      } else if (!invoiceGmailProductionCustomerSendEnabled(input.env)) {
+        return { ok: false as const, reason: "customer_send_off" };
+      }
+      const outbox = await tx<{ status: string; canceled_at: string | Date | null; claim_token: string | null }>(
+        `SELECT status, canceled_at, claim_token FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
+        [input.outboxId],
+      );
+      if (!outbox[0] || outbox[0].status !== "sending" || outbox[0].canceled_at || outbox[0].claim_token !== input.claimToken) {
+        return { ok: false as const, reason: "canceled" };
+      }
+      const stamped = await tx<{ family_key: string }>(
+        `UPDATE platform.invoice_send_family_barrier
+            SET http_post_started_at = $3, updated_at = $3
+          WHERE business = $1 AND family_key = $2 AND http_post_started_at IS NULL
+          RETURNING family_key`,
+        [input.business, input.familyKey, input.now.toISOString()],
+      );
+      if (!stamped[0]) return { ok: false as const, reason: "post_already_started" };
+      return { ok: true as const };
+    });
+  } catch {
+    return { ok: false, reason: "before_post_failed" };
+  }
+}
+
 export async function dispatchProductionGmailSend(input: {
   query: Query;
   outboxId?: string;
   approvalId?: string;
   actorEmail: string;
+  orgId?: string;
+  business?: string;
+  invoiceId?: string;
+  rootInvoiceId?: string;
+  jobId?: string;
   env?: Record<string, string | undefined>;
   now?: Date;
   store?: DurableAttachmentStore;
@@ -392,9 +481,10 @@ export async function dispatchProductionGmailSend(input: {
   let current = input.outboxId ? await readEmailOutbox(input.query, input.outboxId) : null;
   if (!current && input.approvalId) {
     const rows = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(
-      `SELECT ${OUTBOX_RETURNING} FROM platform.email_outbox WHERE payload->>'approvalId' = $1 LIMIT 1`,
+      `SELECT ${OUTBOX_RETURNING} FROM platform.email_outbox WHERE payload->>'approvalId' = $1`,
       [input.approvalId],
     );
+    if (rows.length > 1) return empty("ambiguous_outbox_lookup", "blocked");
     current = rows[0] ? asEmailOutboxRow(rows[0]) : null;
   }
   if (!current) return empty("missing", "missing");
@@ -408,6 +498,25 @@ export async function dispatchProductionGmailSend(input: {
   if (!live.ok) return empty(live.reason, "blocked");
   const approval = await readInvoiceSendApproval(input.query, approvalId);
   if (!approval) return empty("approval_missing", "blocked");
+  const mismatch = bindingMismatch({
+    orgId: input.orgId,
+    business: input.business,
+    invoiceId: input.invoiceId,
+    rootInvoiceId: input.rootInvoiceId,
+    actorEmail: input.actorEmail,
+    approval,
+    outbox: current,
+  });
+  if (mismatch) return empty(mismatch, "blocked");
+  if (input.jobId) {
+    const history = await invoiceHasBlockingSendHistory({
+      query: input.query,
+      jobId: input.jobId,
+      invoiceId: approval.invoiceId,
+      invoiceNumber: approval.invoiceNumber,
+    });
+    if (history.blocked) return empty(history.reason, "blocked");
+  }
   if (approval.notionId) {
     const guard = await assertInvoiceSendAllowed(input.query, {
       notionId: approval.notionId,
@@ -419,15 +528,42 @@ export async function dispatchProductionGmailSend(input: {
   }
 
   const claimToken = crypto.randomUUID();
-  const claimedOutbox = await input.query<Parameters<typeof asEmailOutboxRow>[0]>(
-    `UPDATE platform.email_outbox
-        SET status = 'sending', claimed_at = $2, claim_token = $3, attempt_count = attempt_count + 1, updated_at = $2
-      WHERE id = $1::uuid AND status = 'queued' AND claimed_at IS NULL AND canceled_at IS NULL
-        AND scheduled_send_at <= $2
-      RETURNING ${OUTBOX_RETURNING}`,
-    [current.id, now.toISOString(), claimToken],
-  );
-  const outbox = claimedOutbox[0] ? asEmailOutboxRow(claimedOutbox[0]) : null;
+  let outbox: EmailOutboxRow | null = null;
+  try {
+    outbox = await runQueryTransaction(input.query, async (tx) => {
+      const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+        `SELECT ${OUTBOX_RETURNING} FROM platform.email_outbox WHERE id = $1::uuid FOR UPDATE`,
+        [current.id],
+      );
+      const row = locked[0] ? asEmailOutboxRow(locked[0]) : null;
+      if (!row) throw new Error("missing");
+      const lockedApproval = await readInvoiceSendApproval(tx, String(row.payload.approvalId ?? ""));
+      if (!lockedApproval) throw new Error("approval_missing");
+      const lockedMismatch = bindingMismatch({
+        orgId: input.orgId,
+        business: input.business,
+        invoiceId: input.invoiceId,
+        rootInvoiceId: input.rootInvoiceId,
+        actorEmail: input.actorEmail,
+        approval: lockedApproval,
+        outbox: row,
+      });
+      if (lockedMismatch) throw new Error(lockedMismatch);
+      const claimedOutbox = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
+        `UPDATE platform.email_outbox
+            SET status = 'sending', claimed_at = $2, claim_token = $3, attempt_count = attempt_count + 1, updated_at = $2
+          WHERE id = $1::uuid AND status = 'queued' AND claimed_at IS NULL AND canceled_at IS NULL
+            AND scheduled_send_at <= $2
+          RETURNING ${OUTBOX_RETURNING}`,
+        [row.id, now.toISOString(), claimToken],
+      );
+      if (!claimedOutbox[0]) throw new Error("claim_conflict");
+      return asEmailOutboxRow(claimedOutbox[0]);
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "claim_conflict";
+    return empty(reason, reason === "ownership_mismatch" || reason === "approval_owner_mismatch" ? "blocked" : current.status);
+  }
   if (!outbox) return empty("claim_conflict", current.status);
 
   const barrier = await readInvoiceFamilyBarrier({
@@ -491,17 +627,27 @@ export async function dispatchProductionGmailSend(input: {
   }
 
   if (tokenRefreshTestHook) await tokenRefreshTestHook();
+  const outbound = {
+    from: approval.fromHeader,
+    to: approval.toHeader,
+    cc: approval.ccHeader,
+    bcc: approval.bccHeader,
+    subject: approval.subject,
+    text,
+    rfcMessageId,
+    reconciliationRef: outbox.reconciliationRef || emailReconciliationRef(outbox.id),
+    attachments,
+  };
+  let preparedRaw = "";
+  let preparedToken = "";
   if (!input.transport) {
-    const refreshed = await refreshProductionGmailAccessToken({ env, fetchImpl: input.fetchImpl, now });
-    if (!refreshed.ok) {
-      await markOutbox(input.query, outbox.id, claimToken, "failed", refreshed.reason, { deliveryState: "failed" }, now);
-      return empty(refreshed.reason, "failed", "failed");
+    const prepared = await prepareProductionGmailSend({ message: outbound, env, fetchImpl: input.fetchImpl });
+    if (!prepared.ok) {
+      await markOutbox(input.query, outbox.id, claimToken, "failed", prepared.reason, { deliveryState: "failed" }, now);
+      return empty(prepared.reason, "failed", "failed");
     }
-    const profile = await verifyProductionGmailProfile({ env, fetchImpl: input.fetchImpl, accessToken: refreshed.accessToken });
-    if (!profile.ok) {
-      await markOutbox(input.query, outbox.id, claimToken, "failed", profile.reason, { deliveryState: "failed" }, now);
-      return empty(profile.reason, "failed", "failed");
-    }
+    preparedRaw = prepared.prepared.raw;
+    preparedToken = prepared.prepared.accessToken;
   } else if (input.transport.prepare) {
     const prepared = await input.transport.prepare();
     if (!prepared.ok) {
@@ -511,60 +657,29 @@ export async function dispatchProductionGmailSend(input: {
   }
 
   if (liveGateTestHook) await liveGateTestHook();
-  const recheck = await assertApprovalLive(input.query, approval.id, new Date());
-  if (!recheck.ok) {
-    await markOutbox(input.query, outbox.id, claimToken, "failed", recheck.reason, { deliveryState: "failed" }, now);
-    await releaseCleanFailedFamilyClaim({
-      query: input.query,
-      business: outbox.business,
-      familyKey: barrier.familyKey,
-      claimToken: barrier.claimToken,
-    });
-    return empty(recheck.reason, "failed", "failed");
-  }
-  const gate = await assertLiveSendGateOpen({ query: input.query, business: outbox.business });
-  if (!gate.ok) {
-    await markOutbox(input.query, outbox.id, claimToken, "failed", gate.reason, { deliveryState: "failed" }, now);
-    await releaseCleanFailedFamilyClaim({
-      query: input.query,
-      business: outbox.business,
-      familyKey: barrier.familyKey,
-      claimToken: barrier.claimToken,
-    });
-    return empty(gate.reason, "failed", "failed");
-  }
-  const latest = await readEmailOutbox(input.query, outbox.id);
-  if (!latest || latest.status !== "sending" || latest.canceledAt) {
-    return empty("canceled", latest?.status ?? "canceled");
-  }
-
-  await input.query(
-    `UPDATE platform.invoice_send_family_barrier SET http_post_started_at = $4, updated_at = $4
-      WHERE org_id = $1 AND business = $2 AND family_key = $3`,
-    [outbox.orgId, outbox.business, barrier.familyKey, now.toISOString()],
-  );
-
-  const transport = input.transport ?? {
-    send: (message) => sendProductionGmailMessage({
-      message,
-      env,
-      fetchImpl: input.fetchImpl,
-    }),
-  };
+  const beforePost: ProductionBeforePost = () => atomicBeforePost({
+    query: input.query,
+    outboxId: outbox.id,
+    claimToken,
+    approvalId: approval.id,
+    business: outbox.business,
+    familyKey: barrier.familyKey,
+    env,
+    now: new Date(),
+  });
 
   let delivered: ProductionGmailSendResult;
   try {
-    delivered = await transport.send({
-      from: approval.fromHeader,
-      to: approval.toHeader,
-      cc: approval.ccHeader,
-      bcc: approval.bccHeader,
-      subject: approval.subject,
-      text,
-      rfcMessageId,
-      reconciliationRef: outbox.reconciliationRef || emailReconciliationRef(outbox.id),
-      attachments,
-    });
+    if (input.transport) {
+      delivered = await input.transport.send(outbound, { beforePost });
+    } else {
+      delivered = await postPreparedProductionGmailSend({
+        prepared: { raw: preparedRaw, accessToken: preparedToken },
+        beforePost,
+        env,
+        fetchImpl: input.fetchImpl,
+      });
+    }
   } catch {
     delivered = { ok: false, timeout: true, error: "gmail_send_network" };
   }
@@ -685,7 +800,10 @@ export async function recoverUnknownProductionSend(input: {
     revisionKey: current.revisionKey,
     rootInvoiceId: String(current.payload.rootInvoiceId ?? ""),
   });
-  if (!recoverableStatus(current.status, barrier?.state)) return empty("not_recoverable", current.status);
+  if (!barrier) return empty("family_barrier_missing", current.status);
+  if (barrier.outboxId && barrier.outboxId !== current.id) return empty("family_barrier_mismatch", current.status);
+  if (barrier.orgId !== current.orgId || barrier.business !== current.business) return empty("family_barrier_mismatch", current.status);
+  if (!recoverableStatus(current.status, barrier.state)) return empty("not_recoverable", current.status);
   const modeRaw = (env[INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE_ENV] ?? "").trim();
   const mode = modeRaw === "gmail_readonly_query" ? "gmail_readonly_query" : modeRaw === "gmail_metadata_bounded" ? "gmail_metadata_bounded" : null;
   const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
@@ -705,7 +823,9 @@ export async function recoverUnknownProductionSend(input: {
     },
   });
   if (!scanned.ok) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
-  if (!scanned.deliveredRfcMessageId.trim()) return { ...empty("rfc_message_id_required", current.status, "unknown"), row: current };
+  if (!/^<[^<>\s]+@[^<>\s]+>$/.test(scanned.deliveredRfcMessageId.trim())) {
+    return { ...empty("rfc_message_id_required", current.status, "unknown"), row: current };
+  }
   if (current.providerMessageId && current.providerMessageId !== scanned.providerMessageId) {
     return { ...empty("provider_message_id_mismatch", current.status, "unknown"), row: current };
   }
@@ -734,17 +854,24 @@ export async function recoverUnknownProductionSend(input: {
         ],
       );
       if (!updated[0]) throw new Error("reconcile_cas_failed");
-      if (barrier) {
-        const moved = await transitionInvoiceFamilyBarrier({
-          query: tx,
-          business: current.business,
-          familyKey: barrier.familyKey,
-          claimToken: barrier.claimToken,
-          state: "sent",
-          now,
-        });
-        if (!moved) throw new Error("barrier_update_failed");
-      }
+      const locked = await readInvoiceFamilyBarrier({
+        query: tx,
+        business: current.business,
+        invoiceId: current.invoiceId ?? "",
+        invoiceNumber: String(current.payload.invoiceNumber ?? ""),
+        revisionKey: current.revisionKey,
+        rootInvoiceId: String(current.payload.rootInvoiceId ?? ""),
+      });
+      if (!locked || (locked.outboxId && locked.outboxId !== current.id)) throw new Error("family_barrier_mismatch");
+      const moved = await transitionInvoiceFamilyBarrier({
+        query: tx,
+        business: current.business,
+        familyKey: locked.familyKey,
+        claimToken: locked.claimToken,
+        state: "sent",
+        now,
+      });
+      if (!moved) throw new Error("barrier_update_failed");
       return asEmailOutboxRow(updated[0]);
     });
     return {
@@ -769,6 +896,7 @@ export async function probeProductionGmailReadiness(input: {
   env?: Record<string, string | undefined>;
 }): Promise<{
   ok: boolean;
+  overallOk: boolean;
   writes: number;
   flags: Record<string, boolean>;
   schema068: boolean;
@@ -778,28 +906,35 @@ export async function probeProductionGmailReadiness(input: {
   const env = input.env ?? process.env;
   const flags = {
     send: invoiceGmailProductionSendEnabled(env),
+    customer: invoiceGmailProductionCustomerSendEnabled(env),
     reconcile: invoiceGmailProductionReconcileEnabled(env),
     stage2: invoiceGmailProductionStage2ProbeEnabled(env),
   };
   const schema068 = await detectStage1SchemaReady(input.query);
-  if (!invoiceGmailProductionStage2ProbeEnabled(env)) {
-    return { ok: false, writes: 0, flags, schema068, reason: "stage2_probe_off" };
-  }
-  if (!input.gmail) return { ok: false, writes: 0, flags, schema068, reason: "gmail_client_required" };
+  const fail = (reason: string, profile?: string) => ({
+    ok: false, overallOk: false, writes: 0, flags, schema068, profile, reason,
+  });
+  if (!invoiceGmailProductionStage2ProbeEnabled(env)) return fail("stage2_probe_off");
+  if (!schema068) return fail("schema_068_required");
+  if (flags.send || flags.customer) return fail("production_flags_must_stay_off");
+  if (!input.gmail) return fail("gmail_client_required");
+  const probeId = (input.probeMessageId ?? "").trim();
+  if (!probeId) return fail("probe_id_required");
+  if (!STAGE2_PASSED_PROBES.some((probe) => probe.id === probeId)) return fail("probe_id_rejected");
   const profile = await input.gmail.getProfile();
   const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
   if ((profile.emailAddress ?? "").trim().toLowerCase() !== mailbox) {
-    return { ok: false, writes: 0, flags, schema068, profile: profile.emailAddress ?? "", reason: "mailbox_identity_mismatch" };
+    return fail("mailbox_identity_mismatch", profile.emailAddress ?? "");
   }
-  if (input.probeMessageId) {
-    await input.gmail.getMessage({
-      userId: "me",
-      id: input.probeMessageId,
-      format: "metadata",
-      metadataHeaders: ["X-ORO-Outbox-Ref", "Message-ID", "From", "To", "Subject"],
-    });
-  }
-  return { ok: true, writes: 0, flags, schema068, profile: profile.emailAddress ?? "", reason: "" };
+  const message = await input.gmail.getMessage({
+    userId: "me",
+    id: probeId,
+    format: "metadata",
+    metadataHeaders: ["X-ORO-Outbox-Ref", "Message-ID", "From", "To", "Subject"],
+  });
+  const verified = verifyStage2ProbeMetadata({ probeId, mailbox, message });
+  if (!verified.ok) return fail(verified.reason, profile.emailAddress ?? "");
+  return { ok: true, overallOk: true, writes: 0, flags, schema068, profile: profile.emailAddress ?? "", reason: "" };
 }
 
 export { EMAIL_OUTBOX_REF_HEADER, DEFAULT_ORG_ID, productionGmailSendReady, UNDO_SEND_WINDOW_MS };

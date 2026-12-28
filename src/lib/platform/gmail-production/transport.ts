@@ -20,6 +20,11 @@ export type ProductionGmailSendResult =
   | { ok: false; timeout: true; error: string }
   | { ok: false; timeout: false; error: string; httpStatus?: number; preAcceptRejected?: boolean; diagnostics?: GmailResponseDiagnostics };
 
+export type PreparedProductionGmailSend = {
+  raw: string;
+  accessToken: string;
+};
+
 function provablePreAccept(status: number): boolean {
   return status === 400 || status === 401 || status === 403 || status === 422;
 }
@@ -60,36 +65,42 @@ export async function verifyProductionGmailProfile(input: {
   return { ok: true, emailAddress };
 }
 
-export async function sendProductionGmailMessage(input: {
+export async function prepareProductionGmailSend(input: {
   message: ProductionMimeMessage;
   env?: Record<string, string | undefined>;
   fetchImpl?: ProductionFetch;
-  beforePost?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
-}): Promise<ProductionGmailSendResult> {
+}): Promise<{ ok: true; prepared: PreparedProductionGmailSend } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
-  if (!productionGmailSendReady(env)) {
-    return { ok: false, timeout: false, error: "production_gmail_disabled", preAcceptRejected: true };
-  }
+  if (!productionGmailSendReady(env)) return { ok: false, reason: "production_gmail_disabled" };
   const mime = buildProductionMime(input.message);
-  if (!mime.ok) return { ok: false, timeout: false, error: mime.reason, preAcceptRejected: true };
+  if (!mime.ok) return mime;
   const fetchImpl = input.fetchImpl ?? fetch;
   const refreshed = await refreshProductionGmailAccessToken({ env, fetchImpl });
-  if (!refreshed.ok) return { ok: false, timeout: false, error: refreshed.reason, preAcceptRejected: true };
+  if (!refreshed.ok) return refreshed;
   const profile = await verifyProductionGmailProfile({ env, fetchImpl, accessToken: refreshed.accessToken });
-  if (!profile.ok) return { ok: false, timeout: false, error: profile.reason, preAcceptRejected: true };
-  if (input.beforePost) {
-    const gate = await input.beforePost();
-    if (!gate.ok) return { ok: false, timeout: false, error: gate.reason, preAcceptRejected: true };
-  }
+  if (!profile.ok) return profile;
+  return { ok: true, prepared: { raw: mime.raw, accessToken: refreshed.accessToken } };
+}
+
+export async function postPreparedProductionGmailSend(input: {
+  prepared: PreparedProductionGmailSend;
+  beforePost: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: ProductionFetch;
+}): Promise<ProductionGmailSendResult> {
+  const env = input.env ?? process.env;
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const gate = await input.beforePost();
+  if (!gate.ok) return { ok: false, timeout: false, error: gate.reason, preAcceptRejected: true };
   let response: Response;
   try {
     response = await fetchImpl(GMAIL_SEND_URL, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${refreshed.accessToken}`,
+        authorization: `Bearer ${input.prepared.accessToken}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ raw: mime.raw }),
+      body: JSON.stringify({ raw: input.prepared.raw }),
       redirect: "error",
       signal: AbortSignal.timeout(PRODUCTION_GMAIL_SEND_TIMEOUT_MS),
     });
@@ -122,12 +133,18 @@ export async function sendProductionGmailMessage(input: {
   return { ok: true, providerMessageId: parsed.id, threadId: parsed.threadId, httpStatus: response.status };
 }
 
-export function productionGmailHttpsTransport(input: {
+export async function sendProductionGmailMessage(input: {
+  message: ProductionMimeMessage;
   env?: Record<string, string | undefined>;
   fetchImpl?: ProductionFetch;
-} = {}) {
-  return {
-    kind: "gmail_api_https" as const,
-    send: (message: ProductionMimeMessage) => sendProductionGmailMessage({ ...input, message }),
-  };
+  beforePost: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+}): Promise<ProductionGmailSendResult> {
+  const prepared = await prepareProductionGmailSend(input);
+  if (!prepared.ok) return { ok: false, timeout: false, error: prepared.reason, preAcceptRejected: true };
+  return postPreparedProductionGmailSend({
+    prepared: prepared.prepared,
+    beforePost: input.beforePost,
+    env: input.env,
+    fetchImpl: input.fetchImpl,
+  });
 }

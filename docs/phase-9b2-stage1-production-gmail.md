@@ -57,6 +57,8 @@ After applying `067` or `068` on a live process:
 
 A cached `false` from before the migration would otherwise keep the new path fail-closed until refresh.
 
+`detectStage1SchemaStatus` distinguishes confirmed pre-`068` absence (`to_regclass` null or PostgreSQL `42P01`) from query errors and partial schema. Transient DB errors are never cached as "068 not deployed". Legacy SMTP may skip the barrier only when `068` is confirmed absent and production Gmail send is not active. Query errors, partial `068`, or a switched-on production send fail closed and never return `skipped`.
+
 ## Instant kill switch and rollback
 
 1. Set `platform.invoice_gmail_send_gate.send_enabled = false` or `revoked = true` for the brand. Dispatch completes MIME assembly, PDF SHA-256 verification, OAuth refresh, and `getProfile` first, then re-reads the live DB gate, approval revocation, approval expiry, and outbox cancel state as the last step immediately before the `messages.send` HTTP POST. This stops sends up to the instant before HTTP POST and cannot abort an already-in-flight network packet. No redeploy is required.
@@ -68,11 +70,11 @@ A cached `false` from before the migration would otherwise keep the new path fai
 
 Enable the family barrier **before** production Gmail send. During enablement:
 
-- A legacy send that already passed `existing.sent` on old instances can still complete on the old code path. Drain or pause invoice send, then enable the barrier.
+- Drain or pause invoice send first. No old deployment instance may still be in-flight on SMTP during the switch. A legacy send that already passed `existing.sent` on old instances can still complete on the old code path.
 - After the barrier is on, both SMTP and Gmail claim `platform.invoice_send_family_barrier` keyed by org/brand/invoice, never by transport.
 - If SMTP accepted the message but `markInvoiceSent` failed, the barrier stays `post_send_db_failed` and the other path cannot send.
 
-When `068` is not applied, the legacy invoice route keeps its previous behaviour, including swallowing `markInvoiceSent` errors. After `068` exists, legacy SMTP always claims the shared family barrier even if `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED` is turned OFF, so a rollback cannot re-send an invoice already sent or unknown via Gmail. SMTP exceptions or lost responses retain an uncertain barrier and are never released as a clean failure.
+When `068` is confirmed absent and production Gmail send is not active, the legacy invoice route keeps its previous behaviour, including swallowing `markInvoiceSent` errors. After `068` exists, legacy SMTP always claims the shared family barrier even if `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED` is turned OFF, so a rollback cannot re-send an invoice already sent or unknown via Gmail. The legacy route resolves the full `supersedes_id` root chain and passes that `rootInvoiceId` into the shared family key. SMTP exceptions or lost responses retain an uncertain barrier and are never released as a clean failure.
 
 ## Send-As identities
 

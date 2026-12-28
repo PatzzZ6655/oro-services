@@ -2,6 +2,7 @@
 -- Local isolated PostgreSQL only. Never run against Neon or production.
 
 DROP TABLE IF EXISTS platform.invoice_gmail_send_gate;
+DROP TABLE IF EXISTS platform.invoice_published_pdf;
 DROP TABLE IF EXISTS platform.invoice_send_attachment;
 DROP TABLE IF EXISTS platform.invoice_send_approval;
 DROP TRIGGER IF EXISTS invoice_gmail_send_attempt_ledger_append_only_truncate ON platform.invoice_gmail_send_attempt_ledger;

@@ -1,3 +1,4 @@
+import type { Query } from "@/lib/jobs/queries";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 
 function compact(value: string | null | undefined): string {
@@ -8,11 +9,6 @@ function compactId(value: string | null | undefined): string {
   return compact(value).replace(/-/g, "");
 }
 
-/** Strip revision suffixes so INV-100 and INV-100-R1 share one original family. */
-export function normalizeOriginalInvoiceNumber(invoiceNumber: string): string {
-  return compact(invoiceNumber).replace(/[-_]r\d+$/i, "");
-}
-
 export function canonicalRootInvoiceId(input: {
   invoiceId: string;
   rootInvoiceId?: string | null;
@@ -21,11 +17,35 @@ export function canonicalRootInvoiceId(input: {
   return compactId(input.rootInvoiceId) || compactId(input.parentInvoiceId) || compactId(input.invoiceId);
 }
 
-/**
- * Canonical original invoice family. Revisions with different invoiceId or
- * invoiceNumber still map here through rootInvoiceId / parentInvoiceId and
- * normalized invoice numbers. Never includes transport.
- */
+/** Walk supersedes_id to the original root. Cycles and dangling links fail closed. */
+export async function resolveRootInvoiceId(query: Query, invoiceId: string): Promise<{ ok: true; rootInvoiceId: string } | { ok: false; reason: string }> {
+  const seen = new Set<string>();
+  let current = invoiceId.trim();
+  if (!current) return { ok: false, reason: "invoice_record_required" };
+  while (current) {
+    const key = compactId(current);
+    if (seen.has(key)) return { ok: false, reason: "revision_cycle" };
+    seen.add(key);
+    let rows: { id: string; supersedes_id: string | null }[];
+    try {
+      rows = await query<{ id: string; supersedes_id: string | null }>(
+        `SELECT id::text AS id, supersedes_id::text AS supersedes_id
+           FROM platform.billing_docs
+          WHERE id = $1::uuid
+          LIMIT 2`,
+        [current],
+      );
+    } catch {
+      return { ok: false, reason: "root_lookup_failed" };
+    }
+    if (rows.length !== 1) return { ok: false, reason: rows.length === 0 ? "dangling_revision_link" : "ambiguous_invoice_lookup" };
+    const parent = (rows[0]!.supersedes_id ?? "").trim();
+    if (!parent) return { ok: true, rootInvoiceId: rows[0]!.id };
+    current = parent;
+  }
+  return { ok: false, reason: "dangling_revision_link" };
+}
+
 export function invoiceBaseFamilyKey(input: {
   orgId?: string;
   business: string;
@@ -38,7 +58,6 @@ export function invoiceBaseFamilyKey(input: {
     compact(input.orgId) || DEFAULT_ORG_ID,
     compact(input.business),
     canonicalRootInvoiceId(input),
-    normalizeOriginalInvoiceNumber(input.invoiceNumber),
   ].join(":");
 }
 

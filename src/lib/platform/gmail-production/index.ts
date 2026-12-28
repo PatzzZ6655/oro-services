@@ -14,7 +14,10 @@ export { invoiceBaseFamilyKey, invoiceFamilyKey } from "@/lib/platform/gmail-pro
 export { PRODUCTION_SEND_AS, assertProductionSendAs, productionSendAs } from "@/lib/platform/gmail-production/send-as";
 export { parseGmailListResponse, parseGmailSendResponse, GMAIL_LIST_FIELDS } from "@/lib/platform/gmail-production/f24-parse";
 export { buildProductionMime, bodySha256 } from "@/lib/platform/gmail-production/mime";
-export { sendProductionGmailMessage, productionGmailHttpsTransport } from "@/lib/platform/gmail-production/transport";
+export { sendProductionGmailMessage, prepareProductionGmailSend, postPreparedProductionGmailSend } from "@/lib/platform/gmail-production/transport";
+export { publishAuthoritativeInvoicePdfs } from "@/lib/platform/gmail-production/source-record";
+export { resolveRootInvoiceId } from "@/lib/platform/gmail-production/family-key";
+export { detectStage1SchemaStatus } from "@/lib/platform/gmail-production/schema-ready";
 export { createProductionGmailReconcileClient } from "@/lib/platform/gmail-production/reconcile-client";
 export { detectStage1SchemaReady, clearStage1SchemaReadyCache } from "@/lib/platform/gmail-production/schema-ready";
 export { claimInvoiceFamilyBarrier, readInvoiceFamilyBarrier } from "@/lib/platform/gmail-production/family-barrier";

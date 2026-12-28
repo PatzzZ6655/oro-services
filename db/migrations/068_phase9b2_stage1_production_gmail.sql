@@ -179,6 +179,20 @@ ALTER TABLE platform.invoice_send_approval ADD COLUMN IF NOT EXISTS root_invoice
 ALTER TABLE platform.invoice_send_family_barrier ADD COLUMN IF NOT EXISTS root_invoice_id text NOT NULL DEFAULT '';
 ALTER TABLE platform.invoice_send_family_barrier ADD COLUMN IF NOT EXISTS http_post_started_at timestamptz;
 
+CREATE TABLE IF NOT EXISTS platform.invoice_published_pdf (
+  invoice_id text PRIMARY KEY,
+  business text NOT NULL CHECK (business IN ('emoro', 'emporo')),
+  invoice_number text NOT NULL,
+  live_version text NOT NULL,
+  tax_pdf_sha256 text NOT NULL,
+  companion_pdf_sha256 text NOT NULL,
+  published_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT invoice_published_pdf_invoice_id_present CHECK (invoice_id <> ''),
+  CONSTRAINT invoice_published_pdf_version_present CHECK (live_version <> ''),
+  CONSTRAINT invoice_published_pdf_tax_hash_present CHECK (tax_pdf_sha256 <> ''),
+  CONSTRAINT invoice_published_pdf_companion_hash_present CHECK (companion_pdf_sha256 <> '')
+);
+
 CREATE TABLE IF NOT EXISTS platform.invoice_gmail_send_gate (
   org_id text NOT NULL DEFAULT 'oro',
   business text NOT NULL CHECK (business IN ('emoro', 'emporo')),

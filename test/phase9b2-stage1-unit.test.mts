@@ -194,6 +194,7 @@ test("production transport and OAuth stay disabled without flags or credentials"
     fetchImpl: async () => {
       throw new Error("live network forbidden");
     },
+    beforePost: async () => ({ ok: true }),
     message: {
       from: productionSendAs("emoro").header,
       to: "pm@example.com",

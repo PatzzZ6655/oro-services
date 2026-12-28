@@ -21,11 +21,16 @@ import { claimLegacySmtpFamilySend, completeLegacySmtpFamilySend, failLegacySmtp
 import { clearStage1SchemaReadyCache, detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 import { writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
-import { invoiceHasBlockingSendHistory, loadAuthoritativeInvoiceSource, sourceStoreKey } from "@/lib/platform/gmail-production/source-record";
+import { invoiceHasBlockingSendHistory, loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource, publishAuthoritativeInvoicePdfs, sourceStoreKey } from "@/lib/platform/gmail-production/source-record";
+import { resolveRootInvoiceId } from "@/lib/platform/gmail-production/family-key";
+import { detectStage1SchemaStatus } from "@/lib/platform/gmail-production/schema-ready";
+import { sendProductionGmailMessage } from "@/lib/platform/gmail-production/transport";
+import { clearProductionGmailTokenCache } from "@/lib/platform/gmail-production/oauth";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import type { GmailMetadataMessage, GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
+import { handleInvoiceGmailRequest } from "@/lib/platform/gmail-production/invoice-gmail-handler";
 import { openIsolatedPg } from "./isolated-pg";
 import { applyA8MockOutboxFixture } from "./a8-pg-fixture";
 
@@ -81,27 +86,16 @@ async function seedInvoice(db: Awaited<ReturnType<typeof openStage1Pg>>, invoice
      VALUES ($1, 'auto_mapped', 1, 'Draft')`,
     [notionId],
   );
-  const store = createPostgresDurableAttachmentStore(db.query);
-  await store.put({
+  const published = await publishAuthoritativeInvoicePdfs({
+    query: db.query,
     business,
-    storeKey: sourceStoreKey(invoiceId),
-    kind: "tax_invoice",
-    filename: `${invoiceNumber}_Tax-Invoice.pdf`,
-    contentType: "application/pdf",
-    content: TAX,
-    byteSize: TAX.byteLength,
-    sha256: sha256PdfBytes(TAX),
+    invoiceId,
+    invoiceNumber,
+    liveVersion: "1",
+    taxPdf: TAX,
+    companionPdf: COMPANION,
   });
-  await store.put({
-    business,
-    storeKey: sourceStoreKey(invoiceId),
-    kind: "companion",
-    filename: `${invoiceNumber}_Work-Summary.pdf`,
-    contentType: "application/pdf",
-    content: COMPANION,
-    byteSize: COMPANION.byteLength,
-    sha256: sha256PdfBytes(COMPANION),
-  });
+  assert.equal(published.ok, true);
   if (extras.sent) {
     await db.query(
       `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
@@ -141,7 +135,9 @@ function mockTransport(impl?: () => Promise<{ ok: true; providerMessageId: strin
   return {
     sends: () => sends,
     transport: {
-      async send() {
+      async send(_message: unknown, ctx: { beforePost: () => Promise<{ ok: true } | { ok: false; reason: string }> }) {
+        const gate = await ctx.beforePost();
+        if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
         sends += 1;
         if (impl) return impl();
         return { ok: true as const, providerMessageId: `gmail-${sends}`, threadId: "t1", httpStatus: 200 };
@@ -224,8 +220,6 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
       pmEmail: "pm@example.com",
-      subject: "Tax Invoice",
-      bodyText: TEXT,
     });
     assert.equal(source.ok, true);
     if (source.ok) {
@@ -238,8 +232,6 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
-      subject: "Tax Invoice",
-      bodyText: TEXT,
     });
     assert.equal(stale.ok, false);
     if (!stale.ok) assert.equal(stale.reason, "version_mismatch");
@@ -249,8 +241,6 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
-      subject: "Tax Invoice",
-      bodyText: TEXT,
     });
     assert.equal(blocked.ok, false);
     if (!blocked.ok) assert.equal(blocked.reason, "pending_manual_review");
@@ -373,7 +363,7 @@ test("legacy SMTP route vs new Gmail path concurrent race", async () => {
   const db = await openStage1Pg();
   try {
     const [legacy, gmail] = await Promise.all([
-      claimLegacySmtpFamilySend({ query: db.query, business: "emoro", invoiceId: "inv-cross", invoiceNumber: "EMB_INV_1003" }),
+      claimLegacySmtpFamilySend({ query: db.query, business: "emoro", invoiceId: "inv-cross", invoiceNumber: "EMB_INV_1003", rootInvoiceId: "inv-cross" }),
       claimInvoiceFamilyBarrier({ query: db.query, business: "emoro", invoiceId: "inv-cross", invoiceNumber: "EMB_INV_1003", path: "gmail_api_https" }),
     ]);
     assert.equal([legacy.ok, gmail.ok].filter(Boolean).length, 1);
@@ -444,6 +434,7 @@ test("F32 historical legacy sent, canonical revision family, rollback barrier, S
       business: "emoro",
       invoiceId: "inv-roll",
       invoiceNumber: "EMB_INV_1041",
+      rootInvoiceId: "inv-roll",
       env: {},
     });
     assert.equal(rollbackLegacy.ok, false);
@@ -453,6 +444,7 @@ test("F32 historical legacy sent, canonical revision family, rollback barrier, S
       business: "emoro",
       invoiceId: "inv-smtp",
       invoiceNumber: "EMB_INV_1042",
+      rootInvoiceId: "inv-smtp",
     });
     assert.equal(claimed.ok, true);
     if (claimed.ok && claimed.row) {
@@ -537,6 +529,7 @@ test("post-send DB write failure keeps a barrier across restart", async () => {
       business: "emoro",
       invoiceId: "inv-persist",
       invoiceNumber: "EMB_INV_1005",
+      rootInvoiceId: "inv-persist",
     });
     assert.equal(claimed.ok, true);
     if (!claimed.ok || !claimed.row) return;
@@ -757,16 +750,511 @@ test("F34 stranded recovery, RFC Message-ID, provider id mismatch, and Stage 2 p
     assert.equal(mismatch.reason, "provider_message_id_mismatch");
 
     const before = await db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM platform.email_outbox`);
+    const probeEnv = {
+      ...ENABLED,
+      INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: undefined,
+      INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED: undefined,
+    };
+    const probeClient: GmailReconcileClient = {
+      async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+      async listMessages() { return { messages: [] }; },
+      async getMessage() {
+        return {
+          id: "1a2bb3357f73c450",
+          labelIds: ["SENT"],
+          internalDate: String(Date.now()),
+          payload: {
+            headers: [
+              { name: EMAIL_OUTBOX_REF_HEADER, value: "oro-probe-9b2-20261228T055032Z-1c09b9d98e7c4a6d" },
+              { name: "Message-ID", value: "<probe@mail.gmail.com>" },
+              { name: "From", value: "pat.z@orosvc.com" },
+              { name: "To", value: "zhuyubskl@gmail.com" },
+              { name: "Subject", value: "probe" },
+            ],
+          },
+        };
+      },
+    };
+    const omitted = await probeProductionGmailReadiness({ query: db.query, env: probeEnv, gmail: probeClient });
+    assert.equal(omitted.overallOk, false);
+    const arbitrary = await probeProductionGmailReadiness({ query: db.query, env: probeEnv, probeMessageId: "gmail-1", gmail: probeClient });
+    assert.equal(arbitrary.reason, "probe_id_rejected");
     const probe = await probeProductionGmailReadiness({
       query: db.query,
-      env: ENABLED,
-      probeMessageId: "gmail-1",
-      gmail: mismatchClient,
+      env: probeEnv,
+      probeMessageId: "1a2bb3357f73c450",
+      gmail: probeClient,
     });
     const after = await db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM platform.email_outbox`);
+    assert.equal(probe.overallOk, true);
     assert.equal(probe.writes, 0);
     assert.equal(after[0]?.n, before[0]?.n);
   } finally {
     await db.close();
   }
 });
+
+test("F35 mismatched dispatch binding returns ownership_mismatch with 0 sends", async () => {
+  const db = await openStage1Pg();
+  try {
+    const ready = await enqueueAndReady(db, "TEST_INV_S1035");
+    const other = await seedInvoice(db, "TEST_INV_S1036");
+    const transport = mockTransport();
+    const mismatched = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      orgId: "oro",
+      business: "emoro",
+      invoiceId: other.invoiceId,
+      rootInvoiceId: other.invoiceId,
+      jobId: other.jobId,
+      env: ENABLED,
+      now: afterUndo(ready.queuedAt),
+      transport: transport.transport,
+    });
+    assert.equal(mismatched.reason, "ownership_mismatch");
+    assert.equal(transport.sends(), 0);
+    const claimed = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [ready.queued.row!.id]);
+    assert.equal(claimed[0]?.status, "queued");
+    await db.query(
+      `INSERT INTO platform.billing_docs (
+         kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type,
+         make_hook_used, created_by, note, sections
+       ) VALUES ('invoice', 'emoro', $1, true, false, $2, '', 2, 'draft', 'general', false, 'stage1', $2, '{}'::jsonb)`,
+      [ready.seeded.jobId, ready.seeded.invoiceNumber],
+    );
+    const ambiguous = await loadAuthoritativeInvoiceRecord({
+      query: db.query,
+      jobId: ready.seeded.jobId,
+      invoiceNumber: ready.seeded.invoiceNumber,
+    });
+    assert.equal(ambiguous.ok, false);
+    if (!ambiguous.ok) assert.equal(ambiguous.reason, "ambiguous_invoice_lookup");
+  } finally {
+    await db.close();
+  }
+});
+
+test("F36 history query failure, multi-generation roots, and schema-ready errors fail closed", async () => {
+  const db = await openStage1Pg();
+  try {
+    const failing = Object.assign(async () => {
+      throw new Error("db down");
+    }, {}) as typeof db.query;
+    const history = await invoiceHasBlockingSendHistory({
+      query: failing,
+      jobId: "job",
+      invoiceId: "inv",
+      invoiceNumber: "TEST_INV_S1",
+    });
+    assert.equal(history.blocked, true);
+
+    const r0 = await seedInvoice(db, "TEST_INV_S2000");
+    const r1 = await seedInvoice(db, "TEST_INV_S2001", "emoro", { revision: 2, supersedesId: r0.invoiceId });
+    const r2 = await seedInvoice(db, "TEST_INV_S2002", "emoro", { revision: 3, supersedesId: r1.invoiceId });
+    const root = await resolveRootInvoiceId(db.query, r2.invoiceId);
+    assert.equal(root.ok, true);
+    if (root.ok) assert.equal(root.rootInvoiceId, r0.invoiceId);
+    const legacy = await claimLegacySmtpFamilySend({
+      query: db.query,
+      business: "emoro",
+      invoiceId: r2.invoiceId,
+      invoiceNumber: r2.invoiceNumber,
+      rootInvoiceId: r0.invoiceId,
+    });
+    assert.equal(legacy.ok, true);
+    const gmail = await claimInvoiceFamilyBarrier({
+      query: db.query,
+      business: "emoro",
+      invoiceId: r0.invoiceId,
+      invoiceNumber: r0.invoiceNumber,
+      rootInvoiceId: r0.invoiceId,
+      path: "gmail_api_https",
+    });
+    assert.equal(gmail.ok, false);
+
+    await db.query(`UPDATE platform.billing_docs SET supersedes_id = $1::uuid WHERE id = $2::uuid`, [r2.invoiceId, r0.invoiceId]);
+    const cycle = await resolveRootInvoiceId(db.query, r2.invoiceId);
+    assert.equal(cycle.ok, false);
+
+    const errorQuery = Object.assign(async () => {
+      throw Object.assign(new Error("connection lost"), { code: "57P01" });
+    }, {}) as typeof db.query;
+    assert.equal(await detectStage1SchemaStatus(errorQuery), "error");
+    const blocked = await claimLegacySmtpFamilySend({
+      query: errorQuery,
+      business: "emoro",
+      invoiceId: r0.invoiceId,
+      invoiceNumber: r0.invoiceNumber,
+      rootInvoiceId: r0.invoiceId,
+    });
+    assert.equal(blocked.ok, false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("F37 revoke during getProfile aborts with 0 POSTs and beforePost CAS has one winner", async () => {
+  const db = await openStage1Pg();
+  try {
+    const ready = await enqueueAndReady(db, "TEST_INV_S1037");
+    await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      env: ENABLED,
+      now: afterUndo(ready.queuedAt),
+      transport: {
+        async prepare() {
+          await revokeInvoiceSendApproval({ query: db.query, approvalId: ready.approval.id });
+          return { ok: true as const };
+        },
+        async send(_message, ctx) {
+          const gate = await ctx.beforePost();
+          if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+          throw new Error("post_should_not_run");
+        },
+      },
+    }).then((result) => {
+      assert.equal(result.reason, "approval_revoked");
+    });
+    const stamped = await db.query<{ http_post_started_at: string | null }>(
+      `SELECT http_post_started_at FROM platform.invoice_send_family_barrier WHERE invoice_id = $1`,
+      [ready.seeded.invoiceId],
+    );
+    assert.equal(stamped[0]?.http_post_started_at ?? null, null);
+
+    clearProductionGmailTokenCache();
+    let posts = 0;
+    const real = await sendProductionGmailMessage({
+      env: ENABLED,
+      message: {
+        from: productionSendAs("emoro").header,
+        to: "zhuyubskl@gmail.com",
+        subject: "probe",
+        text: "body",
+        rfcMessageId: "<prod-1@orosvc.com>",
+        reconciliationRef: "oro-outbox:1",
+        attachments: [
+          { filename: "a.pdf", contentType: "application/pdf", content: TAX, sha256: sha256PdfBytes(TAX), byteSize: TAX.byteLength },
+        ],
+      },
+      fetchImpl: async (url) => {
+        if (String(url).includes("oauth2.googleapis.com/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+        }
+        if (String(url).includes("/profile")) {
+          return new Response(JSON.stringify({ emailAddress: "pat.z@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        posts += 1;
+        return new Response(JSON.stringify({ id: "x" }), { status: 200, headers: { "content-type": "application/json" } });
+      },
+      beforePost: async () => ({ ok: false, reason: "approval_revoked" }),
+    });
+    assert.equal(real.ok, false);
+    assert.equal(posts, 0);
+  } finally {
+    await db.close();
+  }
+});
+
+test("F38 malformed RFC Message-ID and missing barrier cannot confirm sent", async () => {
+  const db = await openStage1Pg();
+  try {
+    const ready = await enqueueAndReady(db, "TEST_INV_S1038");
+    const sent = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      env: ENABLED,
+      now: afterUndo(ready.queuedAt),
+      transport: mockTransport().transport,
+    });
+    const badRfc: GmailReconcileClient = {
+      async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+      async listMessages() { return { messages: [{ id: "gmail-bad" }] }; },
+      async getMessage() {
+        return {
+          id: "gmail-bad",
+          labelIds: ["SENT"],
+          internalDate: String(Date.now()),
+          payload: {
+            headers: [
+              { name: EMAIL_OUTBOX_REF_HEADER, value: sent.row!.reconciliationRef },
+              { name: "Message-ID", value: "not-an-rfc-id" },
+              { name: "From", value: productionSendAs("emoro").header },
+              { name: "To", value: "zhuyubskl@gmail.com" },
+              { name: "Subject", value: `Tax Invoice ${ready.seeded.invoiceNumber}` },
+            ],
+          },
+        };
+      },
+    };
+    const rejected = await recoverUnknownProductionSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      gmail: badRfc,
+      env: ENABLED,
+    });
+    assert.equal(rejected.ok, false);
+    await db.query(`DELETE FROM platform.invoice_send_family_barrier WHERE invoice_id = $1`, [ready.seeded.invoiceId]);
+    const missingBarrier = await recoverUnknownProductionSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      gmail: badRfc,
+      env: ENABLED,
+    });
+    assert.equal(missingBarrier.reason, "family_barrier_missing");
+    const noSchema = await openIsolatedPg();
+    try {
+      const readiness = await probeProductionGmailReadiness({
+        query: noSchema.query,
+        env: { ...ENABLED, INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: undefined },
+        probeMessageId: "1a2bb3357f73c450",
+        gmail: badRfc,
+      });
+      assert.equal(readiness.overallOk, false);
+    } finally {
+      await noSchema.close();
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test("F39 TEST_INV name without is_test is rejected and dispatch rechecks recipient flags", async () => {
+  const db = await openStage1Pg();
+  try {
+    const seeded = await seedInvoice(db, "TEST_INV_999");
+    await db.query(`UPDATE platform.billing_docs SET is_test = false WHERE id = $1::uuid`, [seeded.invoiceId]);
+    const source = await loadAuthoritativeInvoiceSource({
+      query: db.query,
+      jobId: seeded.jobId,
+      invoiceNumber: seeded.invoiceNumber,
+      env: ENABLED,
+    });
+    assert.equal(source.ok, false);
+    if (!source.ok) assert.equal(source.reason, "synthetic_record_required");
+
+    const ready = await enqueueAndReady(db, "TEST_INV_S1039");
+    await db.query(`UPDATE platform.invoice_send_approval SET to_header = 'pm@example.com' WHERE id = $1::uuid`, [ready.approval.id]);
+    const transport = mockTransport();
+    const mutated = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      env: ENABLED,
+      now: afterUndo(ready.queuedAt),
+      transport: transport.transport,
+    });
+    assert.equal(mutated.ok, false);
+    assert.equal(transport.sends(), 0);
+
+    const flow = await enqueueAndReady(db, "TEST_INV_S1049");
+    const canceled = await cancelProductionGmailSend({
+      query: db.query,
+      outboxId: flow.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      business: "emoro",
+      invoiceId: flow.seeded.invoiceId,
+      now: flow.queuedAt,
+    });
+    assert.equal(canceled.ok, true);
+    const due = await enqueueAndReady(db, "TEST_INV_S1050");
+    const dispatched = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: due.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      env: ENABLED,
+      now: afterUndo(due.queuedAt),
+      transport: mockTransport().transport,
+    });
+    assert.equal(dispatched.deliveryState, "accepted_unverified");
+  } finally {
+    await db.close();
+  }
+});
+
+test("F35 route rejects mismatched outbox binding with 0 sends and 0 claims", async () => {
+  const db = await openStage1Pg();
+  const previousAllow = process.env.INTERNAL_ALLOWED_EMAILS;
+  process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+  try {
+    const ready = await enqueueAndReady(db, "TEST_INV_S1051");
+    const other = await seedInvoice(db, "TEST_INV_S1052");
+    const transport = mockTransport();
+    const response = await handleInvoiceGmailRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: db.query,
+      env: ENABLED,
+      now: afterUndo(ready.queuedAt),
+      transport: transport.transport,
+      body: {
+        mode: "dispatch",
+        jobId: other.jobId,
+        invoiceNumber: other.invoiceNumber,
+        outboxId: ready.queued.row!.id,
+        approvalId: ready.approval.id,
+      },
+    });
+    assert.equal(response.status, 403);
+    const payload = await response.json() as { reason?: string };
+    assert.equal(payload.reason, "ownership_mismatch");
+    assert.equal(transport.sends(), 0);
+    const claimed = await db.query<{ status: string; claimed_at: string | null }>(
+      `SELECT status, claimed_at FROM platform.email_outbox WHERE id = $1::uuid`,
+      [ready.queued.row!.id],
+    );
+    assert.equal(claimed[0]?.status, "queued");
+    assert.equal(claimed[0]?.claimed_at, null);
+  } finally {
+    if (previousAllow === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
+    else process.env.INTERNAL_ALLOWED_EMAILS = previousAllow;
+    await db.close();
+  }
+});
+
+test("F37 real transport revokes during getProfile with 0 POSTs and CAS race has one winner", async () => {
+  const db = await openStage1Pg();
+  try {
+    const ready = await enqueueAndReady(db, "TEST_INV_S1053");
+    clearProductionGmailTokenCache();
+    let posts = 0;
+    const revoked = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: ready.queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      env: ENABLED,
+      now: afterUndo(ready.queuedAt),
+      fetchImpl: async (url) => {
+        if (String(url).includes("oauth2.googleapis.com/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+        }
+        if (String(url).includes("/profile")) {
+          await revokeInvoiceSendApproval({ query: db.query, approvalId: ready.approval.id });
+          return new Response(JSON.stringify({ emailAddress: "pat.z@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        posts += 1;
+        return new Response(JSON.stringify({ id: "should-not-post", threadId: "t" }), { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+    assert.equal(revoked.reason, "approval_revoked");
+    assert.equal(posts, 0);
+    const stamped = await db.query<{ http_post_started_at: string | null }>(
+      `SELECT http_post_started_at FROM platform.invoice_send_family_barrier WHERE invoice_id = $1`,
+      [ready.seeded.invoiceId],
+    );
+    assert.equal(stamped[0]?.http_post_started_at ?? null, null);
+
+    const race = await enqueueAndReady(db, "TEST_INV_S1054");
+    const transport = mockTransport();
+    const [dispatchResult, revokeResult] = await Promise.all([
+      dispatchProductionGmailSend({
+        query: db.query,
+        outboxId: race.queued.row!.id,
+        actorEmail: "pat.z@orosvc.com",
+        env: ENABLED,
+        now: afterUndo(race.queuedAt),
+        transport: {
+          async prepare() { return { ok: true as const }; },
+          async send(message, ctx) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return transport.transport.send(message, ctx);
+          },
+        },
+      }),
+      (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return revokeInvoiceSendApproval({ query: db.query, approvalId: race.approval.id });
+      })(),
+    ]);
+    const raceStamp = await db.query<{ http_post_started_at: string | null }>(
+      `SELECT http_post_started_at FROM platform.invoice_send_family_barrier WHERE invoice_id = $1`,
+      [race.seeded.invoiceId],
+    );
+    const started = Boolean(raceStamp[0]?.http_post_started_at);
+    if (started) {
+      assert.equal(transport.sends(), 1);
+    } else {
+      assert.equal(transport.sends(), 0);
+      assert.equal(dispatchResult.ok, false);
+      assert.equal(revokeResult, true);
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test("F39 route publish approve enqueue undo cancel and due dispatch", async () => {
+  const db = await openStage1Pg();
+  const previousAllow = process.env.INTERNAL_ALLOWED_EMAILS;
+  process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+  try {
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+    const seeded = await seedInvoice(db, "TEST_INV_S1055");
+    const session = { email: "pat.z@orosvc.com", name: "Pat" };
+    const approved = await handleInvoiceGmailRequest({
+      session,
+      query: db.query,
+      env: ENABLED,
+      body: { mode: "approve", jobId: seeded.jobId, invoiceNumber: seeded.invoiceNumber },
+    });
+    assert.equal(approved.status, 200);
+    const approvalBody = await approved.json() as { approvalId: string };
+    const queuedAt = new Date();
+    const queued = await handleInvoiceGmailRequest({
+      session,
+      query: db.query,
+      env: ENABLED,
+      now: queuedAt,
+      body: { mode: "enqueue", jobId: seeded.jobId, invoiceNumber: seeded.invoiceNumber, approvalId: approvalBody.approvalId },
+    });
+    assert.equal(queued.status, 200);
+    const queuedBody = await queued.json() as { row?: { id: string } };
+    const canceled = await handleInvoiceGmailRequest({
+      session,
+      query: db.query,
+      env: ENABLED,
+      now: queuedAt,
+      body: { mode: "cancel", jobId: seeded.jobId, invoiceNumber: seeded.invoiceNumber, outboxId: queuedBody.row?.id },
+    });
+    assert.equal(canceled.status, 200);
+
+    const dueSeed = await seedInvoice(db, "TEST_INV_S1056");
+    const dueApprove = await handleInvoiceGmailRequest({
+      session,
+      query: db.query,
+      env: ENABLED,
+      body: { mode: "approve", jobId: dueSeed.jobId, invoiceNumber: dueSeed.invoiceNumber },
+    });
+    const dueApproval = await dueApprove.json() as { approvalId: string };
+    const dueQueuedAt = new Date();
+    const dueQueued = await handleInvoiceGmailRequest({
+      session,
+      query: db.query,
+      env: ENABLED,
+      now: dueQueuedAt,
+      body: { mode: "enqueue", jobId: dueSeed.jobId, invoiceNumber: dueSeed.invoiceNumber, approvalId: dueApproval.approvalId },
+    });
+    const dueBody = await dueQueued.json() as { row?: { id: string } };
+    const transport = mockTransport();
+    const dispatched = await handleInvoiceGmailRequest({
+      session,
+      query: db.query,
+      env: ENABLED,
+      now: afterUndo(dueQueuedAt),
+      transport: transport.transport,
+      body: { mode: "dispatch", jobId: dueSeed.jobId, invoiceNumber: dueSeed.invoiceNumber, outboxId: dueBody.row?.id },
+    });
+    const dispatchedBody = await dispatched.json() as { deliveryState?: string };
+    assert.equal(dispatchedBody.deliveryState, "accepted_unverified");
+    assert.equal(transport.sends(), 1);
+  } finally {
+    if (previousAllow === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
+    else process.env.INTERNAL_ALLOWED_EMAILS = previousAllow;
+    await db.close();
+  }
+});
+
+

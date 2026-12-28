@@ -43,6 +43,7 @@ import { existingInvoiceNames, invoiceNumberTexts, invoiceScanFailure } from "@/
 import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-pdf";
 import { testOnlyJobs } from "@/lib/platform/test-job";
 import { claimLegacySmtpFamilySend, completeLegacySmtpFamilySend, failLegacySmtpFamilySend } from "@/lib/platform/gmail-production/legacy-barrier";
+import { resolveRootInvoiceId } from "@/lib/platform/gmail-production/family-key";
 
 export const maxDuration = 60;
 
@@ -430,11 +431,21 @@ export async function POST(request: Request) {
         });
         if (downloaded.ok) pdf = new Uint8Array(await downloaded.arrayBuffer());
       }
+      const root = await resolveRootInvoiceId(opened.query, existing.id);
+      if (!root.ok) {
+        return jobsJson({
+          ok: false,
+          mode: "invoiceSend",
+          sent: false,
+          message: "This invoice send is blocked until manual verification. Nothing was sent.",
+        }, 409);
+      }
       const familyBarrier = await claimLegacySmtpFamilySend({
         query: opened.query,
         business,
         invoiceId: existing.id,
         invoiceNumber: number,
+        rootInvoiceId: root.rootInvoiceId,
       });
       if (!familyBarrier.ok) {
         return jobsJson({

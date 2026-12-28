@@ -1,5 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
-import { detectStage1SchemaReady } from "@/lib/platform/gmail-production/schema-ready";
+import { invoiceGmailProductionSendEnabled } from "@/lib/platform/gmail-production/flags";
+import { detectStage1SchemaStatus } from "@/lib/platform/gmail-production/schema-ready";
 import {
   claimInvoiceFamilyBarrier,
   releaseCleanFailedFamilyClaim,
@@ -7,7 +8,6 @@ import {
   type FamilyBarrierRow,
 } from "@/lib/platform/gmail-production/family-barrier";
 
-/** When 068 exists, legacy SMTP always claims the shared barrier, even if Gmail send is OFF. */
 export async function claimLegacySmtpFamilySend(input: {
   query: Query;
   business: string;
@@ -17,7 +17,13 @@ export async function claimLegacySmtpFamilySend(input: {
   env?: Record<string, string | undefined>;
   now?: Date;
 }): Promise<{ ok: true; skipped: boolean; row: FamilyBarrierRow | null } | { ok: false; reason: string }> {
-  if (!(await detectStage1SchemaReady(input.query))) return { ok: true, skipped: true, row: null };
+  const env = input.env ?? process.env;
+  const status = await detectStage1SchemaStatus(input.query);
+  if (status === "absent" && !invoiceGmailProductionSendEnabled(env)) {
+    return { ok: true, skipped: true, row: null };
+  }
+  if (status !== "ready") return { ok: false, reason: status === "absent" ? "schema_068_required" : `schema_068_${status}` };
+  if (!input.rootInvoiceId?.trim()) return { ok: false, reason: "root_invoice_required" };
   const claimed = await claimInvoiceFamilyBarrier({
     query: input.query,
     business: input.business,
@@ -107,23 +113,5 @@ export async function failLegacySmtpFamilySend(input: {
     business: input.business,
     familyKey: input.row.familyKey,
     claimToken: input.row.claimToken,
-  });
-}
-
-export async function markLegacySmtpUnknown(input: {
-  query: Query;
-  business: string;
-  row: FamilyBarrierRow;
-  error: string;
-  now?: Date;
-}): Promise<void> {
-  await transitionInvoiceFamilyBarrier({
-    query: input.query,
-    business: input.business,
-    familyKey: input.row.familyKey,
-    claimToken: input.row.claimToken,
-    state: "unknown",
-    lastError: input.error,
-    now: input.now,
   });
 }
