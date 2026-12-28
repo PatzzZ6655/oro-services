@@ -6,6 +6,7 @@ import pg from "pg";
 import { attachQueryTransaction, withPgClientTransaction } from "@/lib/platform/invoices/query-transaction";
 import type { Query } from "@/lib/jobs/queries";
 import { runStage2GateWatchdog } from "@/lib/platform/gmail-production/send-window";
+import { assertExactDatabaseIdentity, assertLocalDatabaseUrl } from "@/lib/platform/gmail-production/local-db-url";
 
 function arg(name: string): string {
   const index = process.argv.indexOf(name);
@@ -29,15 +30,15 @@ if (!databaseUrl) {
   console.error(JSON.stringify({ ok: false, reason: "database_url_required" }));
   process.exit(2);
 }
-let parsed: URL;
 try {
-  parsed = new URL(databaseUrl);
-} catch {
-  console.error(JSON.stringify({ ok: false, reason: "database_url_invalid" }));
+  assertLocalDatabaseUrl(databaseUrl);
+} catch (error) {
+  console.error(JSON.stringify({ ok: false, reason: error instanceof Error ? error.message : "database_url_invalid" }));
   process.exit(2);
 }
-if (!["localhost", "127.0.0.1", "::1"].includes(parsed.hostname)) {
-  console.error(JSON.stringify({ ok: false, reason: "local_postgres_required" }));
+const expectedDb = arg("--expected-db");
+if (!expectedDb) {
+  console.error(JSON.stringify({ ok: false, reason: "expected_db_required" }));
   process.exit(2);
 }
 
@@ -48,6 +49,8 @@ const query: Query = attachQueryTransaction(
   async (fn) => withPgClientTransaction(client, fn),
 );
 try {
+  const identity = await query<{ current_database: string }>(`SELECT current_database()`);
+  assertExactDatabaseIdentity(identity[0]?.current_database ?? "", expectedDb);
   const result = await runStage2GateWatchdog({ query, enabled: true });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);

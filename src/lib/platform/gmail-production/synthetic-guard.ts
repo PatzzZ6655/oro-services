@@ -1,6 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
-import { flagTrue, isSyntheticSendRecord } from "@/lib/platform/invoices/synthetic-isolation";
+import { flagTrue, isStage1IsolatedSyntheticRecord, isSyntheticSendRecord } from "@/lib/platform/invoices/synthetic-isolation";
 
 export type SyntheticSendGuardOk = {
   ok: true;
@@ -26,16 +26,24 @@ export async function assertSyntheticInvoiceSendAllowed(
     jobId: string;
     isTest: unknown;
     inactive: unknown;
+    allowStage1MockSynthetic?: boolean;
   },
 ): Promise<SyntheticSendGuardOk | SyntheticSendGuardFail> {
-  if (!isSyntheticSendRecord({
+  const pinned = isSyntheticSendRecord({
     isTest: input.isTest,
     inactive: input.inactive,
     invoiceNumber: input.invoiceNumber,
     jobId: input.jobId,
     notionId: input.notionId,
     business: input.business,
-  })) {
+    orgId: "oro",
+  });
+  const stage1Mock = input.allowStage1MockSynthetic === true && isStage1IsolatedSyntheticRecord({
+    isTest: input.isTest,
+    inactive: input.inactive,
+    invoiceNumber: input.invoiceNumber,
+  });
+  if (!pinned && !stage1Mock) {
     return { ok: false, reason: "synthetic_record_required" };
   }
   let invoices: { notion_id: string; business: string | null; invoice_number: string | null; inactive: unknown; amount_ex_gst: string | number | null }[];

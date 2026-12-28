@@ -2,6 +2,24 @@
 
 **UNAPPROVED — offline ready only.** Do not seed live Neon or send mail until Pat gives a later explicit approval.
 
+## 2A offline acceptance vs future live preparation
+
+Stage 2A acceptance is offline only: isolated PostgreSQL, mock transport, default-OFF flags, and this runbook. Future live preparation is a separate HOLD / UNAPPROVED step. It is not wired to production in this PR.
+
+## Production safe-entry design (HOLD / UNAPPROVED)
+
+This design is documentation only. It is not implemented as a live entry point.
+
+1. Separately approved target database identity, never inferred from a URL substring.
+2. Exact fixture hashes for `TEST_INV_S901` and `TEST_INV_S902` recorded before any write.
+3. Atomic seed transaction with idempotent re-entry only when every pinned field matches.
+4. Read-only preflight that proves zero real-business cross-database impact.
+5. Pre-scheduled recovery and hard-deadline auto-shutdown designed, but not deployed.
+6. Stale deployments or instances cannot bypass the deadline or reopen a revoked gate.
+7. Unknown outcomes are never replayed.
+
+`scripts/stage2-gate-watchdog.mts` is local-only today. A live watchdog and production safe-entry require separate formal approval.
+
 ## Inputs checklist
 
 - [ ] Only `TEST_INV_S901` (emoro) and `TEST_INV_S902` (emporo)

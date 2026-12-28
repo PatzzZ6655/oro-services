@@ -129,7 +129,8 @@ test("missing invoice_send_family_barrier with other 068 tables present is parti
       actorEmail: "pat.z@orosvc.com",
       jobId: "job-partial",
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(gmail.ok, false);
     assert.equal(gmail.sent, false);
     assert.equal(gmail.reason, "schema_068_required");
@@ -242,7 +243,8 @@ test("legacy SMTP barrier activates on ready, blocks on partial/error, and falls
       actorEmail: "pat.z@orosvc.com",
       jobId: "job-cross",
       env: {},
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(gmailOffAbsent.reason, "production_send_off");
     assert.equal(gmailOffAbsent.sent, false);
 
@@ -269,7 +271,8 @@ test("legacy SMTP barrier activates on ready, blocks on partial/error, and falls
       actorEmail: "pat.z@orosvc.com",
       jobId: "job-cross",
       env: {},
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(gmailOffReady.reason, "production_send_off");
     assert.equal(gmailOffReady.sent, false);
 
@@ -292,7 +295,8 @@ test("legacy SMTP barrier activates on ready, blocks on partial/error, and falls
       actorEmail: "pat.z@orosvc.com",
       jobId: "job-cross",
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(gmailPartial.ok, false);
     assert.equal(gmailPartial.sent, false);
     assert.equal(gmailPartial.reason, "schema_068_required");

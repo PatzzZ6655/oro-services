@@ -1,4 +1,4 @@
-# F43–F58 evidence table
+# F43–F62 evidence table
 
 F52–F58 implementation commit: `8446886056fd2b2302bb51b2535b5df7748a09f5`. The pull-request head is the branch tip on PR #410 after this documentation update. Line numbers refer to the Stage 2A tree.
 
@@ -20,3 +20,7 @@ F52–F58 implementation commit: `8446886056fd2b2302bb51b2535b5df7748a09f5`. The
 | F56 jobs isolation + 12-table fingerprints | jobs list/calendar/aftercare/reminders filters, `test/phase9b2-stage2a-compat-pg.test.mts` | `F43/F56 compatibility: 12 existing-table fingerprints stay identical after Stage 2C fixtures` |
 | F57 exclusive probe mode | `flags.ts`, `invoice-gmail-handler.ts` | `F57 exclusive probe mode rejects writes even if SEND is accidentally on` |
 | F58 dual-brand handler rehearsal | `test/phase9b2-stage2a-rehearsal.test.mts` | `isolated mock rehearsal covers Stage 2B/2C/2D positive and negative flows` |
+| F59 atomic budget + approval insert | `send-window.ts` `createStage2SyntheticApprovalAtomically`, `invoice-gmail-handler.ts` approve | `F59 concurrent handler approve keeps max 2 authorizations and never restores budget` |
+| F60 pinned-only production synthetic path | `synthetic-isolation.ts`, `production-send.ts`, `atomicBeforePost` | `F60 handler rejects unpinned synthetic numbers and real transport blocks direct helper` |
+| F61 explicit session deadline and final clock | `send-gate.ts` `writeLiveSendGate`, `invoice-gmail-handler.ts` gate-enable, `atomicBeforePost` | `F61 gate enable requires explicit deadline and rejects reopen or extend`, `F61 long lock wait crossing session deadline locks back before stamp` |
+| F62 URL hardening and safe-entry docs | `local-db-url.ts`, `runbook-2c.md`, `runbook-2d.md`, V1.1 | `F62 local DB URL rejects query overrides and multi-host disguises` |

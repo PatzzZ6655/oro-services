@@ -8,7 +8,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { publishAuthoritativeInvoicePdfs } from "@/lib/platform/gmail-production/source-record";
 import { buildStage2cFixtures, STAGE2C_FIXTURE_ALLOWLIST } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { STAGE2C_ORG_ID } from "@/lib/platform/invoices/synthetic-isolation";
-import { assertLocalDatabaseUrl } from "@/lib/platform/gmail-production/local-db-url";
+import { assertExactDatabaseIdentity, assertLocalDatabaseUrl } from "@/lib/platform/gmail-production/local-db-url";
 
 function arg(name: string): string {
   const index = process.argv.indexOf(name);
@@ -48,7 +48,11 @@ async function main(): Promise<void> {
   try {
     const identity = await query<{ current_database: string }>(`SELECT current_database()`);
     const dbName = identity[0]?.current_database ?? "";
-    if (dbName !== expectedDb) refuse("database_name_mismatch");
+    try {
+      assertExactDatabaseIdentity(dbName, expectedDb);
+    } catch {
+      refuse("database_name_mismatch");
+    }
     if (/neon|prod|production/i.test(dbName)) refuse("database_name_refused");
 
     await client.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);

@@ -118,7 +118,8 @@ test("F48 Stage 2 recipient stays on the Gmail inbox only", () => {
 });
 
 test("F43 unified synthetic predicate requires is_test, inactive, and TEST_INV_S", () => {
-  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro", notionId: "stage2c-notion-s901", business: "emoro" }), true);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro", notionId: "stage2c-notion-s901", business: "emoro", orgId: "oro" }), true);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro", notionId: "stage2c-notion-s901", business: "emoro" }), false);
   assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901" }), false);
   assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S903", jobId: "stage2c-synthetic-emoro" }), false);
   assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: false, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro" }), false);

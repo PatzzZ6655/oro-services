@@ -16,7 +16,9 @@
 2. Confirm `send_enabled=false` and `revoked=true` for that `(org_id, business)` only.
 3. Confirm expiry uses `clock_timestamp()` after row locks and lock-back needs no human click.
 4. Confirm enable is impossible on the decoupled close-only path.
-5. If zero requests arrive after the session deadline, the watchdog still locks the gate.
+5. If zero requests arrive after the session deadline, the local-only watchdog can lock the gate on an isolated database.
+6. Gate enable requires an explicit absolute `sessionDeadline`. Duplicate open, extend, or reopen after revoke is rejected.
+7. `scripts/stage2-gate-watchdog.mts` is local-only today. Live independent shutdown is not deployed and needs separate formal approval.
 
 ## Evidence template
 

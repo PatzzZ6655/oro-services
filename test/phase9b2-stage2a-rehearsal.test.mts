@@ -127,7 +127,7 @@ test("isolated mock rehearsal covers Stage 2B/2C/2D positive and negative flows"
         assert.equal(published.companionSha256, fixture.companionSha256);
         assert.equal(sha256PdfBytes(fixture.taxPdf), fixture.taxSha256);
       }
-      await writeLiveSendGate({ query: db.query, business: fixture.business, sendEnabled: true, revoked: false, updatedBy: "rehearsal" });
+      await writeLiveSendGate({ query: db.query, business: fixture.business, sendEnabled: true, revoked: false, updatedBy: "rehearsal", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
       const approved = await handleInvoiceGmailRequest({
         session: { email: "pat.z@orosvc.com", name: "Pat" },
         body: { mode: "approve", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber },
@@ -201,14 +201,12 @@ test("isolated mock rehearsal covers Stage 2B/2C/2D positive and negative flows"
     }
 
     for (const business of ["emoro", "emporo"] as const) {
-      await writeLiveSendGate({
-        query: db.query,
-        business,
-        sendEnabled: true,
-        revoked: false,
-        updatedBy: "rehearsal",
-        sessionDeadline: new Date(Date.now() - 1000),
-      });
+      await db.query(
+        `UPDATE platform.invoice_gmail_send_gate
+            SET send_enabled = true, revoked = false, updated_by = $2
+          WHERE business = $1`,
+        [business, `rehearsal|session_deadline=${new Date(Date.now() - 1000).toISOString()}`],
+      );
     }
     const watched = await runStage2GateWatchdog({ query: db.query, enabled: true });
     const gates = await db.query<{ business: string; send_enabled: boolean; revoked: boolean }>(

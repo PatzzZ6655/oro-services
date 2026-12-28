@@ -13,7 +13,7 @@ import {
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
 import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
-import { isSyntheticSendRecord, isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
+import { isStage1IsolatedSyntheticRecord, isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
 import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { isStage2cSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
 import { parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
@@ -198,6 +198,7 @@ async function assertApprovalSendGuard(input: {
   query: Query;
   approval: { sendMode: string; notionId: string; business: string; invoiceNumber: string; invoiceId: string; invoiceVersion: string };
   jobId: string;
+  allowStage1MockSynthetic?: boolean;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!input.approval.notionId) return { ok: true };
   if (input.approval.sendMode === "synthetic_probe") {
@@ -212,21 +213,21 @@ async function assertApprovalSendGuard(input: {
     if (docs.length !== 1 || invoices.length !== 1) return { ok: false, reason: "synthetic_record_required" };
     if ((docs[0]!.number ?? "").trim() !== input.approval.invoiceNumber) return { ok: false, reason: "invoice_mismatch" };
     if (input.jobId && docs[0]!.job_id !== input.jobId) return { ok: false, reason: "job_mismatch" };
-    if (!isUnifiedSyntheticRecord({
+    const pinned = isUnifiedSyntheticRecord({
       isTest: docs[0]!.is_test,
       inactive: invoices[0]!.inactive,
       invoiceNumber: input.approval.invoiceNumber,
       jobId: docs[0]!.job_id,
       notionId: invoices[0]!.notion_id,
       business: invoices[0]!.business,
-    }) && !isSyntheticSendRecord({
+      orgId: "oro",
+    });
+    const stage1Mock = input.allowStage1MockSynthetic === true && isStage1IsolatedSyntheticRecord({
       isTest: docs[0]!.is_test,
       inactive: invoices[0]!.inactive,
       invoiceNumber: input.approval.invoiceNumber,
-      jobId: docs[0]!.job_id,
-      notionId: invoices[0]!.notion_id,
-      business: invoices[0]!.business,
-    })) {
+    });
+    if (!pinned && !stage1Mock) {
       return { ok: false, reason: "synthetic_record_required" };
     }
     const synthetic = await assertSyntheticInvoiceSendAllowed(input.query, {
@@ -237,6 +238,7 @@ async function assertApprovalSendGuard(input: {
       jobId: input.jobId || docs[0]!.job_id,
       isTest: docs[0]!.is_test,
       inactive: invoices[0]!.inactive,
+      allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
     });
     if (!synthetic.ok) return synthetic;
     if (String(synthetic.lifecycleVersion) !== String(input.approval.invoiceVersion)) {
@@ -285,6 +287,7 @@ export async function enqueueProductionGmailSend(input: {
   companionPdf?: unknown;
   text?: unknown;
   scheduledSendAt?: unknown;
+  allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
   const now = input.now ?? new Date();
@@ -309,7 +312,12 @@ export async function enqueueProductionGmailSend(input: {
   if (history.blocked) return empty(history.reason, "blocked");
   const live = await assertApprovalLive(input.query, approval.id, now);
   if (!live.ok) return empty(live.reason, "blocked");
-  const guarded = await assertApprovalSendGuard({ query: input.query, approval, jobId: input.jobId });
+  const guarded = await assertApprovalSendGuard({
+    query: input.query,
+    approval,
+    jobId: input.jobId,
+    allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
+  });
   if (!guarded.ok) return empty(guarded.reason, "blocked");
   const fixtures = isStage2cSyntheticNumber(approval.invoiceNumber) ? await buildStage2cFixtures() : [];
   const pinned = fixtures.find((fixture) => fixture.invoiceNumber === approval.invoiceNumber);
@@ -321,6 +329,7 @@ export async function enqueueProductionGmailSend(input: {
     expectedTaxSha256: pinned?.taxSha256,
     expectedCompanionSha256: pinned?.companionSha256,
     phase: "enqueue",
+    allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
   });
   if (!budget.ok) return empty(budget.reason, "blocked");
   const store = input.store ?? createPostgresDurableAttachmentStore(input.query);
@@ -547,6 +556,8 @@ export async function atomicBeforePost(input: {
   barrierClaimToken: string;
   env: Record<string, string | undefined>;
   now: Date;
+  mime?: { from: string; to: string; cc?: string; bcc?: string };
+  allowStage1MockSynthetic?: boolean;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     return await runQueryTransaction(input.query, async (tx) => {
@@ -556,17 +567,14 @@ export async function atomicBeforePost(input: {
       );
       const approval = await tx<{
         org_id: string; business: string; revoked_at: string | Date | null; expires_at: string | Date; send_mode: string;
-        to_header: string; cc_header: string; bcc_header: string; invoice_id: string; invoice_number: string;
+        from_header: string; to_header: string; cc_header: string; bcc_header: string; invoice_id: string; invoice_number: string;
         invoice_version: string; tax_pdf_sha256: string; companion_pdf_sha256: string; notion_id: string;
       }>(
-        `SELECT org_id, business, revoked_at, expires_at, send_mode, to_header, cc_header, bcc_header,
+        `SELECT org_id, business, revoked_at, expires_at, send_mode, from_header, to_header, cc_header, bcc_header,
                 invoice_id, invoice_number, invoice_version, tax_pdf_sha256, companion_pdf_sha256, notion_id
            FROM platform.invoice_send_approval WHERE id = $1::uuid FOR UPDATE`,
         [input.approvalId],
       );
-      const clock = await tx<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
-      const dbNow = clock[0]?.now instanceof Date ? clock[0].now : new Date(String(clock[0]?.now ?? ""));
-      if (!Number.isFinite(dbNow.getTime())) return { ok: false as const, reason: "db_clock_unavailable" };
       const lockBack = async () => {
         await tx(
           `UPDATE platform.invoice_gmail_send_gate
@@ -578,27 +586,25 @@ export async function atomicBeforePost(input: {
       if (gate.length !== 1 || !gate[0] || gate[0].revoked || !gate[0].send_enabled) {
         return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
       }
-      const sessionDeadline = parseSessionDeadline(gate[0].updated_by);
-      if (!sessionDeadline || sessionDeadline.getTime() <= dbNow.getTime() || sessionDeadline.getTime() - dbNow.getTime() < 90_000) {
-        await lockBack();
-        return { ok: false as const, reason: "session_deadline_expired" };
-      }
       if (!approval[0]) return { ok: false as const, reason: "approval_missing" };
       if (approval[0].org_id !== input.orgId || approval[0].business !== input.business) {
         return { ok: false as const, reason: "ownership_mismatch" };
       }
       if (approval[0].revoked_at) return { ok: false as const, reason: "approval_revoked" };
-      const remaining = new Date(approval[0].expires_at).getTime() - dbNow.getTime();
-      if (remaining <= 0 || remaining < 90_000) {
-        await lockBack();
-        return { ok: false as const, reason: remaining <= 0 ? "approval_expired" : "remaining_window_insufficient" };
-      }
       const mode = approval[0].send_mode === "customer" ? "customer" : "synthetic_probe";
       if (mode === "synthetic_probe") {
         if (!invoiceGmailProductionSyntheticProbeEnabled(input.env)) return { ok: false as const, reason: "synthetic_probe_off" };
         if (!isPatPrivateTestInbox(approval[0].to_header)) return { ok: false as const, reason: "synthetic_recipient_required" };
         if ((approval[0].cc_header ?? "").trim() || (approval[0].bcc_header ?? "").trim()) {
           return { ok: false as const, reason: "synthetic_cc_bcc_rejected" };
+        }
+        const mime = input.mime;
+        if (!mime
+          || mime.from !== approval[0].from_header
+          || mime.to !== approval[0].to_header
+          || (mime.cc ?? "") !== (approval[0].cc_header ?? "")
+          || (mime.bcc ?? "") !== (approval[0].bcc_header ?? "")) {
+          return { ok: false as const, reason: "mime_header_mismatch" };
         }
         const docs = await tx<{ is_test: unknown; job_id: string; number: string | null; revision: number | string | null }>(
           `SELECT is_test, job_id, number, revision FROM platform.billing_docs WHERE id = $1::uuid FOR UPDATE`,
@@ -618,6 +624,34 @@ export async function atomicBeforePost(input: {
         );
         if (docs.length !== 1 || invoices.length !== 1 || reviews.length !== 1 || published.length !== 1) {
           return { ok: false as const, reason: "pre_post_cas_mismatch" };
+        }
+        const pinned = isUnifiedSyntheticRecord({
+          isTest: docs[0]!.is_test,
+          inactive: invoices[0]!.inactive,
+          invoiceNumber: approval[0].invoice_number,
+          jobId: docs[0]!.job_id,
+          notionId: invoices[0]!.notion_id,
+          business: invoices[0]!.business,
+          orgId: approval[0].org_id,
+        });
+        const stage1Mock = input.allowStage1MockSynthetic === true && isStage1IsolatedSyntheticRecord({
+          isTest: docs[0]!.is_test,
+          inactive: invoices[0]!.inactive,
+          invoiceNumber: approval[0].invoice_number,
+        });
+        if (!pinned && !stage1Mock) return { ok: false as const, reason: "synthetic_record_required" };
+        if (pinned) {
+          const fixtures = await buildStage2cFixtures();
+          const fixture = fixtures.find((item) => item.invoiceNumber === approval[0]!.invoice_number);
+          if (!fixture || fixture.taxSha256 !== approval[0].tax_pdf_sha256 || fixture.companionSha256 !== approval[0].companion_pdf_sha256) {
+            return { ok: false as const, reason: "fixture_hash_mismatch" };
+          }
+          const budgetCount = await tx<{ n: string | number }>(
+            `SELECT count(*)::int AS n FROM platform.invoice_send_approval
+              WHERE send_mode = 'synthetic_probe' AND invoice_number = ANY($1::text[])`,
+            [["TEST_INV_S901", "TEST_INV_S902"]],
+          );
+          if (Number(budgetCount[0]?.n ?? 0) > 2) return { ok: false as const, reason: "synthetic_authorization_limit" };
         }
         if (String(Number(docs[0]!.revision) || 1) !== approval[0].invoice_version) return { ok: false as const, reason: "version_mismatch" };
         if (String(reviews[0]!.lifecycle_version) !== approval[0].invoice_version) return { ok: false as const, reason: "version_mismatch" };
@@ -661,6 +695,19 @@ export async function atomicBeforePost(input: {
       }
       if (barrier[0].state !== "in_flight" && barrier[0].state !== "claimed") {
         return { ok: false as const, reason: "family_barrier_mismatch" };
+      }
+      const clock = await tx<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
+      const dbNow = clock[0]?.now instanceof Date ? clock[0].now : new Date(String(clock[0]?.now ?? ""));
+      if (!Number.isFinite(dbNow.getTime())) return { ok: false as const, reason: "db_clock_unavailable" };
+      const sessionDeadline = parseSessionDeadline(gate[0].updated_by);
+      if (!sessionDeadline || sessionDeadline.getTime() <= dbNow.getTime() || sessionDeadline.getTime() - dbNow.getTime() < 90_000) {
+        await lockBack();
+        return { ok: false as const, reason: "session_deadline_expired" };
+      }
+      const remaining = new Date(approval[0].expires_at).getTime() - dbNow.getTime();
+      if (remaining <= 0 || remaining < 90_000) {
+        await lockBack();
+        return { ok: false as const, reason: remaining <= 0 ? "approval_expired" : "remaining_window_insufficient" };
       }
       const stamped = await tx<{ family_key: string }>(
         `UPDATE platform.invoice_send_family_barrier
@@ -732,6 +779,7 @@ export async function dispatchProductionGmailSend(input: {
   text?: unknown;
   scheduledSendAt?: unknown;
   metadataVerified?: unknown;
+  allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
   const now = input.now ?? new Date();
@@ -785,7 +833,15 @@ export async function dispatchProductionGmailSend(input: {
     });
     if (history.blocked) return empty(history.reason, "blocked");
   }
-  const guarded = await assertApprovalSendGuard({ query: input.query, approval, jobId: input.jobId ?? "" });
+  if (!input.transport && !isStage2cSyntheticNumber(approval.invoiceNumber)) {
+    return empty("synthetic_fixture_not_pinned", "blocked");
+  }
+  const guarded = await assertApprovalSendGuard({
+    query: input.query,
+    approval,
+    jobId: input.jobId ?? "",
+    allowStage1MockSynthetic: input.allowStage1MockSynthetic === true && Boolean(input.transport),
+  });
   if (!guarded.ok) return empty(guarded.reason, "blocked");
 
   const claimToken = crypto.randomUUID();
@@ -939,6 +995,8 @@ export async function dispatchProductionGmailSend(input: {
     barrierClaimToken: barrier.claimToken,
     env,
     now: new Date(),
+    mime: { from: outbound.from, to: outbound.to, cc: outbound.cc, bcc: outbound.bcc },
+    allowStage1MockSynthetic: input.allowStage1MockSynthetic === true && Boolean(input.transport),
   });
 
   let delivered: ProductionGmailSendResult;

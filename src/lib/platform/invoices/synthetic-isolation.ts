@@ -43,7 +43,7 @@ export function pinnedStage2cFixture(invoiceNumber: string | null | undefined) {
   return STAGE2C_PINNED_FIXTURES.find((fixture) => fixture.invoiceNumber === (invoiceNumber ?? "").trim()) ?? null;
 }
 
-/** Stage 2C send binding. Arbitrary TEST_INV_S* or missing job/notion IDs never qualify. */
+/** Stage 2C send binding. Every pinned identity field is required. */
 export function isUnifiedSyntheticRecord(input: {
   isTest?: unknown;
   inactive?: unknown;
@@ -57,9 +57,9 @@ export function isUnifiedSyntheticRecord(input: {
   const fixture = pinnedStage2cFixture(input.invoiceNumber);
   if (!fixture) return false;
   if ((input.jobId ?? "").trim() !== fixture.jobId) return false;
-  if (input.notionId != null && input.notionId !== "" && input.notionId.trim() !== fixture.notionId) return false;
-  if (input.business != null && input.business !== "" && input.business !== fixture.business) return false;
-  if (input.orgId != null && input.orgId !== "" && input.orgId !== fixture.orgId) return false;
+  if ((input.notionId ?? "").trim() !== fixture.notionId) return false;
+  if ((input.business ?? "").trim() !== fixture.business) return false;
+  if ((input.orgId ?? "").trim() !== fixture.orgId) return false;
   return true;
 }
 
@@ -72,6 +72,7 @@ export function isStage1IsolatedSyntheticRecord(input: {
   return flagTrue(input.isTest) && flagTrue(input.inactive) && isTestInvoiceNumber(input.invoiceNumber);
 }
 
+/** Production, handler, and real-transport synthetic sends accept only the two pinned fixtures. */
 export function isSyntheticSendRecord(input: {
   isTest?: unknown;
   inactive?: unknown;
@@ -81,10 +82,7 @@ export function isSyntheticSendRecord(input: {
   business?: string | null;
   orgId?: string | null;
 }): boolean {
-  if (isStage2cSyntheticNumber(input.invoiceNumber) || isStage2cSyntheticJobId(input.jobId)) {
-    return isUnifiedSyntheticRecord(input);
-  }
-  return isStage1IsolatedSyntheticRecord(input);
+  return isUnifiedSyntheticRecord(input);
 }
 
 export const SQL_INVOICE_PRODUCTION_VISIBLE = `coalesce(inactive, false) = false AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%'`;

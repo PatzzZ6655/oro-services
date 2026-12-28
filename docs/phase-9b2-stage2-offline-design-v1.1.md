@@ -120,6 +120,15 @@ CLI 播种器：`scripts/seed-stage2c-synthetic-fixtures.mts`。无 HTTP 路由�
 - F57：`STAGE2_PROBE_ENABLED=true` 为排他模式，即使 SEND/RECONCILE 误开也拒绝全部写模式。
 - F58：双品牌经真实 handler 走完 approve/enqueue/dispatch/reconcile 至 `sent_confirmed`。
 
+## F59–F62
+
+- F59：handler `approve` 在同一事务内取得 `pg_advisory_xact_lock`、检查预算并 `INSERT` 批准行。
+- F60：生产 handler 与真实 Gmail transport 只接受 `TEST_INV_S901` / `TEST_INV_S902` 的完整钉扎身份。Stage 1 mock 测试只能通过显式测试参数加注入 mock transport，handler 与真实 transport 永不打开该回退。
+- F61：打开 gate 必须提供绝对 `sessionDeadline`，禁止默认 +30 分钟，禁止刷新/延长/重开。`atomicBeforePost` 在全部行锁之后、stamp CAS 之前再次读取 `clock_timestamp()`。
+- F62：本地 URL 拒绝 `host` / `hostaddr` 等 query 覆盖和多 host。`scripts/stage2-gate-watchdog.mts` 目前仅本地可用。线上 watchdog 与生产安全入口仍为 **HOLD / UNAPPROVED**，本 PR 不接入生产。
+
+2A 离线验收与未来 live 准备分开。未来生产安全入口需要单独批准的目标库、精确夹具哈希、原子事务/幂等、只读检查、零真实业务跨库影响、预排恢复、硬截止自动关闭、陈旧部署不可绕过、以及禁止重放。
+
 ## 明确不在本 PR 做的事
 
 - 不合并、不推 `main`

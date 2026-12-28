@@ -3,11 +3,13 @@ import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { lockBackSendGate, parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
 import { isStage2cSyntheticNumber, STAGE2C_SYNTHETIC_INVOICE_NUMBERS } from "@/lib/platform/invoices/synthetic-isolation";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import { createInvoiceSendApproval, type InvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
 
 export const APPROVAL_WINDOW_MS = 15 * 60 * 1000;
 export const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
 export const MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS = 2;
 export const STAGE2C_BUDGET_LOCK = "stage2c-synthetic-budget";
+export const SESSION_DEADLINE_CEILING_MS = APPROVAL_WINDOW_MS;
 
 export async function readDbClock(query: Query): Promise<Date> {
   const rows = await query<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
@@ -65,6 +67,55 @@ export async function countStage2SyntheticAuthorizations(query: Query): Promise<
   return Number(rows[0]?.n ?? 0);
 }
 
+async function checkBudgetOnTx(tx: Query, input: {
+  invoiceNumber: string;
+  taxPdfSha256: string;
+  companionPdfSha256: string;
+  expectedTaxSha256?: string;
+  expectedCompanionSha256?: string;
+  phase?: "approve" | "enqueue";
+  allowStage1MockSynthetic?: boolean;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const number = input.invoiceNumber.trim();
+  if (!isStage2cSyntheticNumber(number)) {
+    if (input.allowStage1MockSynthetic === true) return { ok: true };
+    return { ok: false, reason: "synthetic_fixture_not_pinned" };
+  }
+  if (!input.expectedTaxSha256 || !input.expectedCompanionSha256) {
+    return { ok: false, reason: "expected_hash_required" };
+  }
+  if (input.taxPdfSha256 !== input.expectedTaxSha256) return { ok: false, reason: "tax_pdf_hash_mismatch" };
+  if (input.companionPdfSha256 !== input.expectedCompanionSha256) {
+    return { ok: false, reason: "companion_pdf_hash_mismatch" };
+  }
+  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [STAGE2C_BUDGET_LOCK]);
+  const existing = await tx<{ invoice_number: string }>(
+    `SELECT invoice_number FROM platform.invoice_send_approval
+      WHERE send_mode = 'synthetic_probe'
+        AND invoice_number = $1
+      FOR UPDATE`,
+    [number],
+  );
+  if ((input.phase ?? "approve") === "approve" && existing.length > 0) {
+    return { ok: false, reason: "synthetic_authorization_consumed" };
+  }
+  const used = await tx<{ n: string | number }>(
+    `SELECT count(*)::int AS n
+       FROM platform.invoice_send_approval
+      WHERE send_mode = 'synthetic_probe'
+        AND invoice_number = ANY($1::text[])`,
+    [STAGE2C_SYNTHETIC_INVOICE_NUMBERS],
+  );
+  const usedCount = Number(used[0]?.n ?? 0);
+  if ((input.phase ?? "approve") === "approve" && usedCount >= MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {
+    return { ok: false, reason: "synthetic_authorization_limit" };
+  }
+  if ((input.phase ?? "approve") === "enqueue" && usedCount > MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {
+    return { ok: false, reason: "synthetic_authorization_limit" };
+  }
+  return { ok: true };
+}
+
 export async function assertStage2SyntheticAuthorizationBudget(input: {
   query: Query;
   invoiceNumber: string;
@@ -73,47 +124,68 @@ export async function assertStage2SyntheticAuthorizationBudget(input: {
   expectedTaxSha256?: string;
   expectedCompanionSha256?: string;
   phase?: "approve" | "enqueue";
+  allowStage1MockSynthetic?: boolean;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const number = input.invoiceNumber.trim();
-  if (/^TEST_INV_S90\d$/.test(number) && !isStage2cSyntheticNumber(number)) {
-    return { ok: false, reason: "synthetic_fixture_not_pinned" };
+  try {
+    return await runQueryTransaction(input.query, async (tx) => checkBudgetOnTx(tx, input));
+  } catch {
+    return { ok: false, reason: "synthetic_budget_unavailable" };
   }
-  if (!isStage2cSyntheticNumber(number)) return { ok: true };
-  if (!input.expectedTaxSha256 || !input.expectedCompanionSha256) {
-    return { ok: false, reason: "expected_hash_required" };
-  }
-  if (input.taxPdfSha256 !== input.expectedTaxSha256) return { ok: false, reason: "tax_pdf_hash_mismatch" };
-  if (input.companionPdfSha256 !== input.expectedCompanionSha256) {
-    return { ok: false, reason: "companion_pdf_hash_mismatch" };
-  }
+}
+
+export async function createStage2SyntheticApprovalAtomically(input: {
+  query: Query;
+  orgId: string;
+  business: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  invoiceVersion: string;
+  rootInvoiceId: string;
+  taxPdfSha256: string;
+  companionPdfSha256: string;
+  expectedTaxSha256: string;
+  expectedCompanionSha256: string;
+  fromHeader: string;
+  toHeader: string;
+  subject: string;
+  bodySha256: string;
+  bodyText: string;
+  sendMode: "synthetic_probe" | "customer";
+  notionId: string;
+  expiresAt: Date;
+  authorizedBy: string;
+}): Promise<{ ok: true; approval: InvoiceSendApproval } | { ok: false; reason: string }> {
   try {
     return await runQueryTransaction(input.query, async (tx) => {
-      await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [STAGE2C_BUDGET_LOCK]);
-      const existing = await tx<{ invoice_number: string }>(
-        `SELECT invoice_number FROM platform.invoice_send_approval
-          WHERE send_mode = 'synthetic_probe'
-            AND invoice_number = $1
-          FOR UPDATE`,
-        [number],
-      );
-      if ((input.phase ?? "approve") === "approve" && existing.length > 0) {
-        return { ok: false as const, reason: "synthetic_authorization_consumed" };
-      }
-      const used = await tx<{ n: string | number }>(
-        `SELECT count(*)::int AS n
-           FROM platform.invoice_send_approval
-          WHERE send_mode = 'synthetic_probe'
-            AND invoice_number = ANY($1::text[])`,
-        [STAGE2C_SYNTHETIC_INVOICE_NUMBERS],
-      );
-      const usedCount = Number(used[0]?.n ?? 0);
-      if ((input.phase ?? "approve") === "approve" && usedCount >= MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {
-        return { ok: false as const, reason: "synthetic_authorization_limit" };
-      }
-      if ((input.phase ?? "approve") === "enqueue" && usedCount > MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {
-        return { ok: false as const, reason: "synthetic_authorization_limit" };
-      }
-      return { ok: true as const };
+      const budget = await checkBudgetOnTx(tx, {
+        invoiceNumber: input.invoiceNumber,
+        taxPdfSha256: input.taxPdfSha256,
+        companionPdfSha256: input.companionPdfSha256,
+        expectedTaxSha256: input.expectedTaxSha256,
+        expectedCompanionSha256: input.expectedCompanionSha256,
+        phase: "approve",
+      });
+      if (!budget.ok) return budget;
+      return createInvoiceSendApproval({
+        query: tx,
+        orgId: input.orgId,
+        business: input.business,
+        invoiceId: input.invoiceId,
+        invoiceNumber: input.invoiceNumber,
+        invoiceVersion: input.invoiceVersion,
+        rootInvoiceId: input.rootInvoiceId,
+        taxPdfSha256: input.taxPdfSha256,
+        companionPdfSha256: input.companionPdfSha256,
+        fromHeader: input.fromHeader,
+        toHeader: input.toHeader,
+        subject: input.subject,
+        bodySha256: input.bodySha256,
+        bodyText: input.bodyText,
+        sendMode: input.sendMode,
+        notionId: input.notionId,
+        expiresAt: input.expiresAt,
+        authorizedBy: input.authorizedBy,
+      });
     });
   } catch {
     return { ok: false, reason: "synthetic_budget_unavailable" };

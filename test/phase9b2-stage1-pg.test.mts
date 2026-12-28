@@ -32,6 +32,7 @@ import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import type { GmailMetadataMessage, GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
 import { handleInvoiceGmailRequest } from "@/lib/platform/gmail-production/invoice-gmail-handler";
+import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { openIsolatedPg } from "./isolated-pg";
 import { applyA8MockOutboxFixture } from "./a8-pg-fixture";
 
@@ -152,7 +153,10 @@ function afterUndo(now = new Date()): Date {
 }
 
 async function enqueueAndReady(db: Awaited<ReturnType<typeof openStage1Pg>>, invoiceNumber: string) {
-  await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+  const existingGate = await db.query<{ send_enabled: boolean }>(`SELECT send_enabled FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
+  if (existingGate[0]?.send_enabled !== true) {
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
+  }
   const seeded = await seedInvoice(db, invoiceNumber);
   const approval = await approve(db, seeded);
   const queuedAt = new Date();
@@ -163,9 +167,67 @@ async function enqueueAndReady(db: Awaited<ReturnType<typeof openStage1Pg>>, inv
     jobId: seeded.jobId,
     env: ENABLED,
     now: queuedAt,
+    allowStage1MockSynthetic: true,
   });
   assert.equal(queued.ok, true, queued.reason);
   return { seeded, approval, queued, queuedAt };
+}
+
+async function enqueuePinnedEmoro(db: Awaited<ReturnType<typeof openStage1Pg>>) {
+  const fixture = (await buildStage2cFixtures()).find((item) => item.invoiceNumber === "TEST_INV_S901")!;
+  const existingGate = await db.query<{ send_enabled: boolean }>(`SELECT send_enabled FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
+  if (existingGate[0]?.send_enabled !== true) {
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
+  }
+  await db.query(`INSERT INTO platform.jobs (notion_id, business, title, contact_state, status) VALUES ($1,$2,$3,'has_contact','Cancelled') ON CONFLICT (notion_id) DO NOTHING`, [fixture.jobId, fixture.business, fixture.invoiceNumber]);
+  const inserted = await db.query<{ id: string }>(
+    `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
+     VALUES ('invoice',$1,$2,true,false,$3,'',1,'issued','general',false,'stage1',$3,'{}'::jsonb) RETURNING id::text AS id`,
+    [fixture.business, fixture.jobId, fixture.invoiceNumber],
+  );
+  await db.query(
+    `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, document_status, delivery_status, inactive)
+     VALUES ($1,$2,$3,$4,'Draft','general',100.00,'draft','not_sent', true)`,
+    [fixture.notionId, fixture.business, fixture.invoiceNumber, fixture.jobId],
+  );
+  await db.query(`INSERT INTO platform.invoice_lifecycle_review (notion_id, review_state, lifecycle_version, legacy_status_seen) VALUES ($1,'auto_mapped',1,'Draft')`, [fixture.notionId]);
+  const published = await publishAuthoritativeInvoicePdfs({
+    query: db.query, business: fixture.business, invoiceId: inserted[0]!.id, invoiceNumber: fixture.invoiceNumber, liveVersion: "1", taxPdf: fixture.taxPdf, companionPdf: fixture.companionPdf,
+  });
+  assert.equal(published.ok, true);
+  const seeded = { invoiceId: inserted[0]!.id, jobId: fixture.jobId, notionId: fixture.notionId, invoiceNumber: fixture.invoiceNumber, business: fixture.business };
+  const approval = await createInvoiceSendApproval({
+    query: db.query,
+    business: "emoro",
+    invoiceId: seeded.invoiceId,
+    invoiceNumber: seeded.invoiceNumber,
+    invoiceVersion: "1",
+    rootInvoiceId: seeded.invoiceId,
+    notionId: seeded.notionId,
+    taxPdfSha256: fixture.taxSha256,
+    companionPdfSha256: fixture.companionSha256,
+    fromHeader: productionSendAs("emoro").header,
+    toHeader: "zhuyubskl@gmail.com",
+    subject: `Tax Invoice ${seeded.invoiceNumber}`,
+    bodySha256: bodySha256(TEXT),
+    bodyText: TEXT,
+    sendMode: "synthetic_probe",
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    authorizedBy: "pat.z@orosvc.com",
+  });
+  assert.equal(approval.ok, true);
+  if (!approval.ok) throw new Error("approval");
+  const queuedAt = new Date();
+  const queued = await enqueueProductionGmailSend({
+    query: db.query,
+    approvalId: approval.approval.id,
+    actorEmail: "pat.z@orosvc.com",
+    jobId: seeded.jobId,
+    env: ENABLED,
+    now: queuedAt,
+  });
+  assert.equal(queued.ok, true, queued.reason);
+  return { seeded, approval: approval.approval, queued, queuedAt };
 }
 
 test("068 schema is required and 067 alone is not treated as Stage 1 ready", async () => {
@@ -191,7 +253,8 @@ test("flags OFF and missing credentials keep production send disabled", async ()
       actorEmail: "pat.z@orosvc.com",
       jobId: seeded.jobId,
       env: {},
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(disabled.reason, "production_send_off");
   } finally {
     await db.close();
@@ -221,7 +284,8 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
       pmEmail: "pm@example.com",
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(source.ok, true);
     if (source.ok) {
       assert.equal(source.source.recipient, "zhuyubskl@gmail.com");
@@ -233,7 +297,8 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(stale.ok, false);
     if (!stale.ok) assert.equal(stale.reason, "version_mismatch");
     await db.query(`UPDATE platform.invoice_lifecycle_review SET review_state = 'pending_manual_review' WHERE notion_id = $1`, [seeded.notionId]);
@@ -242,7 +307,8 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(blocked.ok, false);
     if (!blocked.ok) assert.equal(blocked.reason, "pending_manual_review");
     const rejected = await enqueueProductionGmailSend({
@@ -253,7 +319,8 @@ test("F30 owner auth, source PDFs, lifecycle, and synthetic recipient isolation"
       env: ENABLED,
       taxInvoicePdf: TAX,
       text: TEXT,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(rejected.reason, "client_payload_rejected");
   } finally {
     await db.close();
@@ -272,7 +339,8 @@ test("F31 10-minute undo window, cancel race, revoke after consume, and expiry",
       env: ENABLED,
       now: ready.queuedAt,
       transport: early.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(skipped.reason, "undo_window_open");
     assert.equal(early.sends(), 0);
     const clientPdf = await dispatchProductionGmailSend({
@@ -283,7 +351,8 @@ test("F31 10-minute undo window, cancel race, revoke after consume, and expiry",
       now: afterUndo(ready.queuedAt),
       transport: early.transport,
       taxInvoicePdf: TAX,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(clientPdf.reason, "client_payload_rejected");
 
     const cancelReady = await enqueueAndReady(db, "TEST_INV_S1032");
@@ -303,7 +372,8 @@ test("F31 10-minute undo window, cancel race, revoke after consume, and expiry",
         env: ENABLED,
         now: afterUndo(cancelReady.queuedAt),
         transport: mockTransport().transport,
-      }),
+        allowStage1MockSynthetic: true,
+}),
     ]);
     assert.equal([canceled.ok, raced.ok || raced.reason === "accepted_but_unverified"].filter(Boolean).length >= 1, true);
     assert.equal(canceled.ok || raced.reason === "canceled" || raced.reason === "not_queued" || raced.reason === "undo_window_open" || raced.reason === "approval_revoked", true);
@@ -318,7 +388,8 @@ test("F31 10-minute undo window, cancel race, revoke after consume, and expiry",
       env: ENABLED,
       now: afterUndo(revokeReady.queuedAt),
       transport: revokedDispatch.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(revoked.reason, "approval_revoked");
     assert.equal(revokedDispatch.sends(), 0);
 
@@ -391,7 +462,8 @@ test("F32 historical legacy sent, canonical revision family, rollback barrier, S
       actorEmail: "pat.z@orosvc.com",
       jobId: sent.jobId,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(blocked.ok, false);
 
     const original = invoiceBaseFamilyKey({ business: "emoro", invoiceId: "root-1", invoiceNumber: "EMB_INV_100" });
@@ -470,7 +542,8 @@ test("lost HTTP response stays unknown and recovery is read-only unique match", 
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: lost.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(sent.status, "unknown");
     assert.equal(lost.sends(), 1);
     const retry = mockTransport();
@@ -481,7 +554,8 @@ test("lost HTTP response stays unknown and recovery is read-only unique match", 
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: retry.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(blocked.ok, false);
     assert.equal(retry.sends(), 0);
     const row = sent.row;
@@ -572,7 +646,8 @@ test("F33 final pre-POST DB gate catches revocation during token refresh", async
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: transport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     setProductionTokenRefreshTestHook(null);
     assert.equal(sent.ok, false);
     assert.equal(transport.sends(), 0);
@@ -598,7 +673,8 @@ test("revocation race immediately before final POST is blocked by the live DB ga
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: transport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     setProductionLiveGateTestHook(null);
     assert.equal(sent.ok, false);
     assert.equal(transport.sends(), 0);
@@ -639,7 +715,8 @@ test("org/brand isolation and one-time approval consumption, expiry, revocation,
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: transport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(ok.deliveryState, "accepted_unverified");
     assert.equal(ok.row?.payload.inboxDeliveryProven, false);
     const shortcut = await dispatchProductionGmailSend({
@@ -649,7 +726,8 @@ test("org/brand isolation and one-time approval consumption, expiry, revocation,
       env: ENABLED,
       metadataVerified: true,
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(shortcut.reason, "metadata_shortcut_rejected");
 
     const store = createPostgresDurableAttachmentStore(db.query);
@@ -691,7 +769,8 @@ test("F34 stranded recovery, RFC Message-ID, provider id mismatch, and Stage 2 p
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(sent.deliveryState, "accepted_unverified");
     await db.query(`UPDATE platform.email_outbox SET status = 'sending' WHERE id = $1::uuid`, [ready.queued.row!.id]);
     const missingRfc: GmailReconcileClient = {
@@ -821,7 +900,8 @@ test("F35 mismatched dispatch binding returns ownership_mismatch with 0 sends", 
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: transport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(mismatched.reason, "ownership_mismatch");
     assert.equal(transport.sends(), 0);
     const claimed = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [ready.queued.row!.id]);
@@ -925,7 +1005,8 @@ test("F37 revoke during getProfile aborts with 0 POSTs and beforePost CAS has on
           throw new Error("post_should_not_run");
         },
       },
-    }).then((result) => {
+      allowStage1MockSynthetic: true,
+}).then((result) => {
       assert.equal(result.reason, "approval_revoked");
     });
     const stamped = await db.query<{ http_post_started_at: string | null }>(
@@ -979,7 +1060,8 @@ test("F38 malformed RFC Message-ID and missing barrier cannot confirm sent", asy
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     const badRfc: GmailReconcileClient = {
       async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
       async listMessages() { return { messages: [{ id: "gmail-bad" }] }; },
@@ -1042,6 +1124,7 @@ test("F39 TEST_INV name without is_test is rejected and dispatch rechecks recipi
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
+      allowStage1MockSynthetic: true,
     });
     assert.equal(source.ok, false);
     if (!source.ok) assert.equal(source.reason, "synthetic_record_required");
@@ -1056,7 +1139,8 @@ test("F39 TEST_INV name without is_test is rejected and dispatch rechecks recipi
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: transport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(mutated.ok, false);
     assert.equal(transport.sends(), 0);
 
@@ -1078,7 +1162,8 @@ test("F39 TEST_INV name without is_test is rejected and dispatch rechecks recipi
       env: ENABLED,
       now: afterUndo(due.queuedAt),
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(dispatched.deliveryState, "accepted_unverified");
   } finally {
     await db.close();
@@ -1127,7 +1212,7 @@ test("F35 route rejects mismatched outbox binding with 0 sends and 0 claims", as
 test("F37 real transport revokes during getProfile with 0 POSTs and CAS race has one winner", async () => {
   const db = await openStage1Pg();
   try {
-    const ready = await enqueueAndReady(db, "TEST_INV_S1053");
+    const ready = await enqueuePinnedEmoro(db);
     clearProductionGmailTokenCache();
     let posts = 0;
     const revoked = await dispatchProductionGmailSend({
@@ -1147,7 +1232,8 @@ test("F37 real transport revokes during getProfile with 0 POSTs and CAS race has
         posts += 1;
         return new Response(JSON.stringify({ id: "should-not-post", threadId: "t" }), { status: 200, headers: { "content-type": "application/json" } });
       },
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(revoked.reason, "approval_revoked");
     assert.equal(posts, 0);
     const stamped = await db.query<{ http_post_started_at: string | null }>(
@@ -1172,7 +1258,8 @@ test("F37 real transport revokes during getProfile with 0 POSTs and CAS race has
             return transport.transport.send(message, ctx);
           },
         },
-      }),
+        allowStage1MockSynthetic: true,
+}),
       (async () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         return revokeInvoiceSendApproval({ query: db.query, approvalId: race.approval.id });
@@ -1200,8 +1287,31 @@ test("F39 route publish approve enqueue undo cancel and due dispatch", async () 
   const previousAllow = process.env.INTERNAL_ALLOWED_EMAILS;
   process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
   try {
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
-    const seeded = await seedInvoice(db, "TEST_INV_S1055");
+    const fixtures = await buildStage2cFixtures();
+    const emoro = fixtures.find((item) => item.invoiceNumber === "TEST_INV_S901")!;
+    const emporo = fixtures.find((item) => item.invoiceNumber === "TEST_INV_S902")!;
+    async function seedPinned(fixture: typeof emoro) {
+      await db.query(`INSERT INTO platform.jobs (notion_id, business, title, contact_state, status) VALUES ($1,$2,$3,'has_contact','Cancelled')`, [fixture.jobId, fixture.business, fixture.invoiceNumber]);
+      const inserted = await db.query<{ id: string }>(
+        `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
+         VALUES ('invoice',$1,$2,true,false,$3,'',1,'issued','general',false,'stage1',$3,'{}'::jsonb) RETURNING id::text AS id`,
+        [fixture.business, fixture.jobId, fixture.invoiceNumber],
+      );
+      await db.query(
+        `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, document_status, delivery_status, inactive)
+         VALUES ($1,$2,$3,$4,'Draft','general',100.00,'draft','not_sent', true)`,
+        [fixture.notionId, fixture.business, fixture.invoiceNumber, fixture.jobId],
+      );
+      await db.query(`INSERT INTO platform.invoice_lifecycle_review (notion_id, review_state, lifecycle_version, legacy_status_seen) VALUES ($1,'auto_mapped',1,'Draft')`, [fixture.notionId]);
+      const published = await publishAuthoritativeInvoicePdfs({
+        query: db.query, business: fixture.business, invoiceId: inserted[0]!.id, invoiceNumber: fixture.invoiceNumber, liveVersion: "1", taxPdf: fixture.taxPdf, companionPdf: fixture.companionPdf,
+      });
+      assert.equal(published.ok, true);
+      return { invoiceId: inserted[0]!.id, jobId: fixture.jobId, notionId: fixture.notionId, invoiceNumber: fixture.invoiceNumber, business: fixture.business };
+    }
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
+    await writeLiveSendGate({ query: db.query, business: "emporo", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
+    const seeded = await seedPinned(emoro);
     const session = { email: "pat.z@orosvc.com", name: "Pat" };
     const approved = await handleInvoiceGmailRequest({
       session,
@@ -1230,7 +1340,7 @@ test("F39 route publish approve enqueue undo cancel and due dispatch", async () 
     });
     assert.equal(canceled.status, 200);
 
-    const dueSeed = await seedInvoice(db, "TEST_INV_S1056");
+    const dueSeed = await seedPinned(emporo);
     const dueApprove = await handleInvoiceGmailRequest({
       session,
       query: db.query,
@@ -1282,7 +1392,8 @@ test("F40 clean pre-POST failure releases the barrier and a fresh approval can r
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(failed.status, "failed");
     const audit = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [ready.queued.row!.id]);
     assert.equal(audit[0]?.status, "failed");
@@ -1316,7 +1427,8 @@ test("F40 clean pre-POST failure releases the barrier and a fresh approval can r
       jobId: ready.seeded.jobId,
       env: ENABLED,
       now: queuedAt,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(queued.ok, true, queued.reason);
     const sent = await dispatchProductionGmailSend({
       query: db.query,
@@ -1325,10 +1437,11 @@ test("F40 clean pre-POST failure releases the barrier and a fresh approval can r
       env: ENABLED,
       now: afterUndo(queuedAt),
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(sent.deliveryState, "accepted_unverified");
 
-    const profileReady = await enqueueAndReady(db, "TEST_INV_S1041");
+    const profileReady = await enqueuePinnedEmoro(db);
     const profileFail = await dispatchProductionGmailSend({
       query: db.query,
       outboxId: profileReady.queued.row!.id,
@@ -1341,7 +1454,8 @@ test("F40 clean pre-POST failure releases the barrier and a fresh approval can r
         }
         return new Response(JSON.stringify({ emailAddress: "other@orosvc.com" }), { status: 200, headers: { "content-type": "application/json" } });
       },
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(profileFail.status, "failed");
     assert.equal(await readInvoiceFamilyBarrier({
       query: db.query,
@@ -1362,7 +1476,8 @@ test("F40 clean pre-POST failure releases the barrier and a fresh approval can r
         async prepare() { return { ok: false as const, reason: "mock_prepare_failed" }; },
         async send() { throw new Error("send_should_not_run"); },
       },
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(prepareFail.reason, "mock_prepare_failed");
     assert.equal(await readInvoiceFamilyBarrier({
       query: db.query,
@@ -1387,7 +1502,8 @@ test("F40 unknown outcomes keep Gmail and legacy SMTP blocked, and beforePost re
       env: ENABLED,
       now: afterUndo(ready.queuedAt),
       transport: mockTransport(async () => ({ ok: false, timeout: true, error: "gmail_send_timeout" })).transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(lost.status, "unknown");
     const restarted = await readInvoiceFamilyBarrier({
       query: db.query,
@@ -1403,7 +1519,8 @@ test("F40 unknown outcomes keep Gmail and legacy SMTP blocked, and beforePost re
       actorEmail: "pat.z@orosvc.com",
       jobId: ready.seeded.jobId,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(gmailRetry.ok, false);
     const legacy = await claimLegacySmtpFamilySend({
       query: db.query,
@@ -1426,7 +1543,8 @@ test("F40 unknown outcomes keep Gmail and legacy SMTP blocked, and beforePost re
       env: ENABLED,
       now: afterUndo(bound.queuedAt),
       transport: transport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     setProductionLiveGateTestHook(null);
     assert.equal(mismatched.ok, false);
     assert.equal(transport.sends(), 0);
@@ -1487,7 +1605,8 @@ test("F41 Stage 2 requires all three fixed probes and atomic liveVersion PDF bin
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(stale.ok, false);
     if (!stale.ok) assert.equal(stale.reason, "version_mismatch");
     const rebound = await publishAuthoritativeInvoicePdfs({
@@ -1505,6 +1624,7 @@ test("F41 Stage 2 requires all three fixed probes and atomic liveVersion PDF bin
       jobId: seeded.jobId,
       invoiceNumber: seeded.invoiceNumber,
       env: ENABLED,
+      allowStage1MockSynthetic: true,
     });
     assert.equal(source.ok, true);
     if (source.ok) assert.equal(source.source.liveVersion, "2");

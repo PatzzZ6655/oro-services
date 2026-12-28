@@ -241,7 +241,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       jobId: seeded.jobId,
       env: ENABLED,
       now: queuedAt,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(queued.ok, true, queued.reason);
 
     const off = mockTransport();
@@ -252,7 +253,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       env: ENABLED,
       now: new Date(queuedAt.getTime() + UNDO_SEND_WINDOW_MS + 1000),
       transport: off.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(gated.ok, false);
     assert.equal(off.sends(), 0);
     const failed = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [queued.row!.id]);
@@ -260,7 +262,7 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
 
     const expiredSeed = await seedInvoice(db, "TEST_INV_S911");
     await db.query(`DELETE FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
     const expiredApproval = await createInvoiceSendApproval({
       query: db.query,
       business: "emoro",
@@ -289,7 +291,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       jobId: expiredSeed.jobId,
       env: ENABLED,
       now: new Date(),
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(expiredQueue.ok, false);
     assert.equal(expiredQueue.reason, "remaining_window_insufficient");
 
@@ -327,14 +330,15 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
     assert.equal(forgedApproval.ok, true);
     if (!forgedApproval.ok) throw new Error("forged");
     await db.query(`DELETE FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
     const forgedQueued = await enqueueProductionGmailSend({
       query: db.query,
       approvalId: forgedApproval.approval.id,
       actorEmail: "pat.z@orosvc.com",
       jobId: forged.jobId,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(forgedQueued.ok, true, forgedQueued.reason);
     await db.query(`UPDATE platform.invoice_send_approval SET to_header = 'pm@example.com', cc_header = 'cc@example.com', bcc_header = 'bcc@example.com' WHERE id = $1::uuid`, [forgedApproval.approval.id]);
     const forgedSend = mockTransport();
@@ -345,12 +349,13 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       env: ENABLED,
       now: new Date(Date.now() + UNDO_SEND_WINDOW_MS + 1000),
       transport: forgedSend.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(forgedResult.ok, false);
     assert.equal(forgedSend.sends(), 0);
 
     await db.query(`DELETE FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
     const race = await seedInvoice(db, "TEST_INV_S914");
     const raceApproval = await createInvoiceSendApproval({
       query: db.query,
@@ -379,14 +384,15 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       actorEmail: "pat.z@orosvc.com",
       jobId: race.jobId,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(raceQueued.ok, true, raceQueued.reason);
     const due = new Date(Date.now() + UNDO_SEND_WINDOW_MS + 1000);
     const t1 = mockTransport();
     const t2 = mockTransport();
     const [a, b] = await Promise.all([
-      dispatchProductionGmailSend({ query: db.query, outboxId: raceQueued.row!.id, actorEmail: "pat.z@orosvc.com", env: ENABLED, now: due, transport: t1.transport }),
-      dispatchProductionGmailSend({ query: db.query, outboxId: raceQueued.row!.id, actorEmail: "pat.z@orosvc.com", env: ENABLED, now: due, transport: t2.transport }),
+      dispatchProductionGmailSend({ query: db.query, outboxId: raceQueued.row!.id, actorEmail: "pat.z@orosvc.com", env: ENABLED, now: due, transport: t1.transport, allowStage1MockSynthetic: true }),
+      dispatchProductionGmailSend({ query: db.query, outboxId: raceQueued.row!.id, actorEmail: "pat.z@orosvc.com", env: ENABLED, now: due, transport: t2.transport, allowStage1MockSynthetic: true }),
     ]);
     assert.equal(t1.sends() + t2.sends() <= 1, true);
     assert.equal(a.ok === true && b.ok === true, false);
@@ -419,7 +425,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       actorEmail: "pat.z@orosvc.com",
       jobId: unknownSeed.jobId,
       env: ENABLED,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(unknownQueued.ok, true, unknownQueued.reason);
     const timeoutTransport = mockTransport(async () => ({ ok: false as const, timeout: true as const, error: "gmail_send_timeout" }));
     const unknown = await dispatchProductionGmailSend({
@@ -429,7 +436,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       env: ENABLED,
       now: new Date(Date.now() + UNDO_SEND_WINDOW_MS + 1000),
       transport: timeoutTransport.transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(unknown.reason, "unknown");
     const retry = await dispatchProductionGmailSend({
       query: db.query,
@@ -438,7 +446,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
       env: ENABLED,
       now: new Date(Date.now() + UNDO_SEND_WINDOW_MS + 2000),
       transport: mockTransport().transport,
-    });
+      allowStage1MockSynthetic: true,
+});
     assert.equal(retry.ok, false);
     assert.equal(retry.reason === "not_queued" || retry.reason === "unknown", true);
 
@@ -452,7 +461,7 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
 test("F46 close-only gate does not require invoice identity or SEND_ENABLED", async () => {
   const db = await openStage2Pg();
   try {
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
     const closed = await handleInvoiceGmailRequest({
       session: { email: "pat.z@orosvc.com", name: "Pat" },
       body: { mode: "gate", org_id: "oro", business: "emoro", enabled: false },

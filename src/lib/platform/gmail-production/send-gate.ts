@@ -57,32 +57,43 @@ export async function writeLiveSendGate(input: {
   revoked: boolean;
   updatedBy: string;
   sessionDeadline?: Date | null;
-}): Promise<void> {
-  const deadline = input.sendEnabled
-    ? (input.sessionDeadline ?? new Date(Date.now() + 30 * 60 * 1000))
-    : input.sessionDeadline ?? null;
-  await input.query(
-    `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
-     VALUES ($1, $2, $3, $4, clock_timestamp(), $5)
-     ON CONFLICT (org_id, business) DO UPDATE
-       SET send_enabled = CASE
-             WHEN platform.invoice_gmail_send_gate.revoked THEN false
-             ELSE EXCLUDED.send_enabled
-           END,
-           revoked = CASE
-             WHEN platform.invoice_gmail_send_gate.revoked OR EXCLUDED.revoked THEN true
-             ELSE EXCLUDED.revoked
-           END,
-           updated_at = clock_timestamp(),
-           updated_by = EXCLUDED.updated_by`,
-    [
-      (input.orgId ?? DEFAULT_ORG_ID).trim() || DEFAULT_ORG_ID,
-      input.business,
-      input.sendEnabled,
-      input.revoked,
-      encodeGateUpdatedBy(input.updatedBy, deadline),
-    ],
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const orgId = (input.orgId ?? DEFAULT_ORG_ID).trim() || DEFAULT_ORG_ID;
+  if (!input.sendEnabled) {
+    await closeLiveSendGate({ query: input.query, orgId, business: input.business, updatedBy: input.updatedBy });
+    return { ok: true };
+  }
+  if (!input.sessionDeadline || !Number.isFinite(input.sessionDeadline.getTime())) {
+    return { ok: false, reason: "session_deadline_required" };
+  }
+  const clock = await input.query<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
+  const now = clock[0]?.now instanceof Date ? clock[0].now : new Date(String(clock[0]?.now ?? ""));
+  if (!Number.isFinite(now.getTime())) return { ok: false, reason: "db_clock_unavailable" };
+  const remaining = input.sessionDeadline.getTime() - now.getTime();
+  if (remaining < 90_000) return { ok: false, reason: "session_deadline_required" };
+  if (remaining > 15 * 60 * 1000) return { ok: false, reason: "session_deadline_exceeds_ceiling" };
+  const existing = await input.query<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(
+    `SELECT send_enabled, revoked, updated_by FROM platform.invoice_gmail_send_gate WHERE org_id = $1 AND business = $2`,
+    [orgId, input.business],
   );
+  if (existing[0]?.revoked || existing[0]?.send_enabled) {
+    return { ok: false, reason: existing[0]?.revoked ? "gate_reopen_rejected" : "gate_already_open" };
+  }
+  const inserted = await input.query<{ business: string }>(
+    `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
+     VALUES ($1, $2, true, false, clock_timestamp(), $3)
+     ON CONFLICT (org_id, business) DO UPDATE
+       SET send_enabled = true,
+           revoked = false,
+           updated_at = clock_timestamp(),
+           updated_by = EXCLUDED.updated_by
+     WHERE platform.invoice_gmail_send_gate.send_enabled = false
+       AND platform.invoice_gmail_send_gate.revoked = false
+     RETURNING business`,
+    [orgId, input.business, encodeGateUpdatedBy(input.updatedBy, input.sessionDeadline)],
+  );
+  if (inserted.length !== 1) return { ok: false, reason: "gate_already_open" };
+  return { ok: true };
 }
 
 /** Emergency close-only. Always latches send_enabled=false and revoked=true. Never reopens. */

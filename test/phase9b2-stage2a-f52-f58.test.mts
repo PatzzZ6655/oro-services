@@ -68,14 +68,11 @@ async function seedPinned(db: Awaited<ReturnType<typeof openPg>>, invoiceNumber:
 test("F52 watchdog locks an expired open gate with zero later requests", async () => {
   const db = await openPg();
   try {
-    await writeLiveSendGate({
-      query: db.query,
-      business: "emoro",
-      sendEnabled: true,
-      revoked: false,
-      updatedBy: "pat.z@orosvc.com",
-      sessionDeadline: new Date(Date.now() - 1000),
-    });
+    await db.query(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
+       VALUES ('oro', 'emoro', true, false, clock_timestamp(), $1)`,
+      [`pat.z@orosvc.com|session_deadline=${new Date(Date.now() - 1000).toISOString()}`],
+    );
     const skipped = await runStage2GateWatchdog({ query: db.query, enabled: false });
     assert.equal(skipped.ok, true);
     if (skipped.ok) assert.equal(skipped.skipped, true);
@@ -164,7 +161,7 @@ test("F54 version drift is rejected at enqueue and prePOST", async () => {
   const db = await openPg();
   try {
     const seeded = await seedPinned(db, "TEST_INV_S901");
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com", sessionDeadline: new Date(Date.now() + 14 * 60 * 1000) });
     const approval = await createInvoiceSendApproval({
       query: db.query,
       business: "emoro",

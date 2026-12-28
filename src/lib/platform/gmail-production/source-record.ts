@@ -184,14 +184,16 @@ export async function loadAuthoritativeInvoiceSource(input: {
   invoiceNumber: string;
   env?: Record<string, string | undefined>;
   pmEmail?: string;
+  allowStage1MockSynthetic?: boolean;
 }): Promise<{ ok: true; source: AuthoritativeInvoiceSource } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
   const loaded = await loadAuthoritativeInvoiceRecord(input);
   if (!loaded.ok) return loaded;
   const syntheticRequired = invoiceGmailProductionSyntheticProbeEnabled(env) || !invoiceGmailProductionCustomerSendEnabled(env);
+  const stage1Mock = input.allowStage1MockSynthetic === true && loaded.record.inactive && loaded.record.invoiceNumber.startsWith("TEST_INV_S");
   if (syntheticRequired) {
     if (!invoiceGmailProductionSyntheticProbeEnabled(env)) return { ok: false, reason: "synthetic_probe_off" };
-    if (loaded.record.isSynthetic !== true) return { ok: false, reason: "synthetic_record_required" };
+    if (loaded.record.isSynthetic !== true && !stage1Mock) return { ok: false, reason: "synthetic_record_required" };
   }
   const guard = syntheticRequired
     ? await assertSyntheticInvoiceSendAllowed(input.query, {
@@ -200,8 +202,9 @@ export async function loadAuthoritativeInvoiceSource(input: {
       invoiceNumber: loaded.record.invoiceNumber,
       invoiceId: loaded.record.invoiceId,
       jobId: loaded.record.jobId,
-      isTest: loaded.record.isSynthetic,
+      isTest: loaded.record.isSynthetic || stage1Mock,
       inactive: loaded.record.inactive,
+      allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
     })
     : await assertInvoiceSendAllowed(input.query, {
       notionId: loaded.record.notionId,

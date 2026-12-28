@@ -2,7 +2,7 @@ import { drawingsJson } from "@/lib/draw/http";
 import type { Query } from "@/lib/jobs/queries";
 import type { StaffSession } from "@/lib/auth/session";
 import { bindOwnerActor } from "@/lib/platform/gmail-production/auth";
-import { createInvoiceSendApproval, readInvoiceSendApproval, revokeInvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
+import { readInvoiceSendApproval, revokeInvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
 import {
   invoiceGmailProductionApprovalEnabled,
   invoiceGmailProductionReconcileEnabled,
@@ -26,9 +26,9 @@ import { closeLiveSendGate, writeLiveSendGate } from "@/lib/platform/gmail-produ
 import { loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource } from "@/lib/platform/gmail-production/source-record";
 import { readEmailOutbox } from "@/lib/platform/outbox/store";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
-import { APPROVAL_WINDOW_MS, assertStage2SyntheticAuthorizationBudget } from "@/lib/platform/gmail-production/send-window";
+import { APPROVAL_WINDOW_MS, createStage2SyntheticApprovalAtomically } from "@/lib/platform/gmail-production/send-window";
 import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
-import { isStage2cSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
+import { isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { staffRole } from "@/lib/auth/session";
 
@@ -147,15 +147,33 @@ export async function handleInvoiceGmailRequest(input: {
       clientApproved: body.approved,
     });
     if (!boundGate.ok) return drawingsJson({ ok: false, message: "This request is not authorized." }, boundGate.status);
-    await writeLiveSendGate({
+    if (!isUnifiedSyntheticRecord({
+      isTest: loadedGate.record.isSynthetic,
+      inactive: loadedGate.record.inactive,
+      invoiceNumber: loadedGate.record.invoiceNumber,
+      jobId: loadedGate.record.jobId,
+      notionId: loadedGate.record.notionId,
+      business: loadedGate.record.business,
+      orgId: boundGate.actor.orgId,
+    })) {
+      return drawingsJson({ ok: false, reason: "synthetic_record_required" }, 409);
+    }
+    const deadlineRaw = typeof body.sessionDeadline === "string" ? body.sessionDeadline : typeof body.session_deadline === "string" ? body.session_deadline : "";
+    const sessionDeadline = deadlineRaw ? new Date(deadlineRaw) : null;
+    if (!sessionDeadline || !Number.isFinite(sessionDeadline.getTime())) {
+      return drawingsJson({ ok: false, reason: "session_deadline_required" }, 400);
+    }
+    const opened = await writeLiveSendGate({
       query: input.query,
       orgId: boundGate.actor.orgId,
       business: boundGate.record.business,
       sendEnabled: true,
-      revoked: body.revoked === true,
+      revoked: false,
       updatedBy: boundGate.actor.email,
+      sessionDeadline,
     });
-    return drawingsJson({ ok: true, sendEnabled: true, revoked: body.revoked === true });
+    if (!opened.ok) return drawingsJson({ ok: false, reason: opened.reason }, 409);
+    return drawingsJson({ ok: true, sendEnabled: true, revoked: false, sessionDeadline: sessionDeadline.toISOString() });
   }
 
   if (stage2bOnly) {
@@ -197,19 +215,10 @@ export async function handleInvoiceGmailRequest(input: {
       env,
     });
     if (!source.ok) return drawingsJson({ ok: false, reason: source.reason }, 409);
-    const fixtures = isStage2cSyntheticNumber(source.source.invoiceNumber) ? await buildStage2cFixtures() : [];
+    const fixtures = await buildStage2cFixtures();
     const pinned = fixtures.find((fixture) => fixture.invoiceNumber === source.source.invoiceNumber);
-    const budget = await assertStage2SyntheticAuthorizationBudget({
-      query: input.query,
-      invoiceNumber: source.source.invoiceNumber,
-      taxPdfSha256: source.source.taxSha256,
-      companionPdfSha256: source.source.companionSha256,
-      expectedTaxSha256: pinned?.taxSha256,
-      expectedCompanionSha256: pinned?.companionSha256,
-      phase: "approve",
-    });
-    if (!budget.ok) return drawingsJson({ ok: false, reason: budget.reason }, 409);
-    const created = await createInvoiceSendApproval({
+    if (!pinned) return drawingsJson({ ok: false, reason: "synthetic_fixture_not_pinned" }, 409);
+    const created = await createStage2SyntheticApprovalAtomically({
       query: input.query,
       orgId: bound.actor.orgId,
       business: source.source.business,
@@ -219,6 +228,8 @@ export async function handleInvoiceGmailRequest(input: {
       rootInvoiceId: source.source.rootInvoiceId,
       taxPdfSha256: source.source.taxSha256,
       companionPdfSha256: source.source.companionSha256,
+      expectedTaxSha256: pinned.taxSha256,
+      expectedCompanionSha256: pinned.companionSha256,
       fromHeader: source.source.fromHeader,
       toHeader: source.source.recipient,
       subject: source.source.subject,
