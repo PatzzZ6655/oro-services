@@ -1,7 +1,15 @@
 import type { Query } from "@/lib/jobs/queries";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { lockBackSendGate, parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
-import { isStage2cSyntheticNumber, STAGE2C_SYNTHETIC_INVOICE_NUMBERS } from "@/lib/platform/invoices/synthetic-isolation";
+import {
+  isControlledSyntheticNumber,
+  isStage2cSyntheticNumber,
+  isStage2cdSessionSyntheticNumber,
+  STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
+  STAGE2CD_SESSION_INVOICE_NUMBERS,
+} from "@/lib/platform/invoices/synthetic-isolation";
+import { detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-production/schema-ready";
+import { readSessionIdForInvoice } from "@/lib/platform/gmail-production/session-gate";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { createInvoiceSendApproval, type InvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
 
@@ -9,6 +17,7 @@ export const APPROVAL_WINDOW_MS = 15 * 60 * 1000;
 export const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
 export const MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS = 2;
 export const STAGE2C_BUDGET_LOCK = "stage2c-synthetic-budget";
+export const STAGE2CD_SESSION_BUDGET_LOCK = "stage2cd-session-budget";
 export const SESSION_DEADLINE_CEILING_MS = APPROVAL_WINDOW_MS;
 
 export async function readDbClock(query: Query): Promise<Date> {
@@ -77,7 +86,7 @@ async function checkBudgetOnTx(tx: Query, input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   const number = input.invoiceNumber.trim();
-  if (!isStage2cSyntheticNumber(number)) {
+  if (!isControlledSyntheticNumber(number)) {
     if (input.allowStage1MockSynthetic === true) return { ok: true };
     return { ok: false, reason: "synthetic_fixture_not_pinned" };
   }
@@ -88,7 +97,23 @@ async function checkBudgetOnTx(tx: Query, input: {
   if (input.companionPdfSha256 !== input.expectedCompanionSha256) {
     return { ok: false, reason: "companion_pdf_hash_mismatch" };
   }
-  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [STAGE2C_BUDGET_LOCK]);
+  const sessionScoped = isStage2cdSessionSyntheticNumber(number);
+  if (sessionScoped) {
+    if (!(await detectStage2cdRecoverySchemaReady(tx))) return { ok: false, reason: "schema_069_required" };
+    const sessionId = await readSessionIdForInvoice(tx, number);
+    if (!sessionId) return { ok: false, reason: "session_missing" };
+    const session = await tx<{ status: string }>(
+      `SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid FOR UPDATE`,
+      [sessionId],
+    );
+    if (!session[0] || session[0].status === "revoked" || session[0].status === "closed") {
+      return { ok: false, reason: "session_lockback_immutable" };
+    }
+  } else if (!isStage2cSyntheticNumber(number)) {
+    return { ok: false, reason: "synthetic_fixture_not_pinned" };
+  }
+  const budgetNumbers = sessionScoped ? STAGE2CD_SESSION_INVOICE_NUMBERS : STAGE2C_SYNTHETIC_INVOICE_NUMBERS;
+  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [sessionScoped ? STAGE2CD_SESSION_BUDGET_LOCK : STAGE2C_BUDGET_LOCK]);
   const existing = await tx<{ invoice_number: string }>(
     `SELECT invoice_number FROM platform.invoice_send_approval
       WHERE send_mode = 'synthetic_probe'
@@ -104,7 +129,7 @@ async function checkBudgetOnTx(tx: Query, input: {
        FROM platform.invoice_send_approval
       WHERE send_mode = 'synthetic_probe'
         AND invoice_number = ANY($1::text[])`,
-    [STAGE2C_SYNTHETIC_INVOICE_NUMBERS],
+    [budgetNumbers],
   );
   const usedCount = Number(used[0]?.n ?? 0);
   if ((input.phase ?? "approve") === "approve" && usedCount >= MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {

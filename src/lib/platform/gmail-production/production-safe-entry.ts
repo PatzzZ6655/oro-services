@@ -229,6 +229,7 @@ export const STAGE1_PRODUCTION_GMAIL_MIGRATION_ID = "068_phase9b2_stage1_product
  * rehearsal applies these seven files; production mode fails closed unless the
  * recorded ledger is this set and only this set.
  */
+export const STAGE2CD_SESSION_RECOVERY_MIGRATION_ID = "069_phase9b2_stage2cd_session_recovery.sql";
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
   "056_email_outbox_invoice_lifecycle.sql",
   "063_schema_migration_ledger.sql",
@@ -237,6 +238,7 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
   "066_invoice_lifecycle_atomic_write.sql",
   "067_a9b2_gmail_anti_duplication.sql",
   "068_phase9b2_stage1_production_gmail.sql",
+  "069_phase9b2_stage2cd_session_recovery.sql",
 ] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
@@ -532,7 +534,7 @@ export async function assertMigrationChecksumIntegrity(input: {
   }
   if (input.mode === "production") {
     const expected = new Set<string>(PRODUCTION_SCHEMA_MIGRATION_WHITELIST);
-    if (PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 7) {
+    if (PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 8) {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
     for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST) {

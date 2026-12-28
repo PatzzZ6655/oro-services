@@ -13,6 +13,8 @@ import { invoiceGmailProductionWatchdogEnabled } from "@/lib/platform/gmail-prod
 import { closedSafeEntryReason } from "@/lib/platform/gmail-production/production-safe-entry";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
+import { detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-production/schema-ready";
+import { lockBackSessionGates } from "@/lib/platform/gmail-production/session-gate";
 
 export { invoiceGmailProductionWatchdogEnabled };
 export const ONLINE_WATCHDOG_LOCK = "stage2-online-auto-lockback-watchdog";
@@ -189,6 +191,14 @@ async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLo
     || rows.some((row) => row.send_enabled === true || row.revoked !== true)
   ) {
     throw new Error("dual_brand_lockback_failed");
+  }
+  if (await detectStage2cdRecoverySchemaReady(tx)) {
+    const sessionLock = await lockBackSessionGates({
+      query: tx,
+      updatedBy: actor,
+      reason: "dual_brand_lockback",
+    });
+    if (!sessionLock.ok) throw new Error(sessionLock.reason);
   }
   return { ok: true, alertRequired: false, backupCloseOnlyRequired: false };
 }
@@ -380,6 +390,39 @@ export async function runOnlineAutoLockbackWatchdog(input: {
           [row.org_id, row.business],
         );
         if (updated.length === 1) locked += 1;
+      }
+      if (await detectStage2cdRecoverySchemaReady(tx)) {
+        const sessionGates = await tx<{
+          session_id: string;
+          org_id: string;
+          business: string;
+          send_enabled: boolean;
+          revoked: boolean;
+          updated_by: string;
+        }>(
+          `SELECT session_id::text AS session_id, org_id, business, send_enabled, revoked, updated_by
+             FROM platform.invoice_gmail_session_gate
+            WHERE send_enabled = true
+            FOR UPDATE`,
+        );
+        for (const row of sessionGates) {
+          if (!gateRequiresLockback({
+            sendEnabled: row.send_enabled === true,
+            revoked: row.revoked === true,
+            updatedBy: row.updated_by ?? "",
+            now,
+          })) {
+            continue;
+          }
+          const sessionLock = await lockBackSessionGates({
+            query: tx,
+            sessionId: row.session_id,
+            updatedBy: "stage2-watchdog",
+            reason: "session_deadline_lockback",
+          });
+          if (!sessionLock.ok) throw new Error(sessionLock.reason);
+          locked += 1;
+        }
       }
       return {
         ok: true as const,

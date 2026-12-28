@@ -53,7 +53,7 @@ const jobSql = `SELECT j.notion_id, j.business, j.address, j.scheduled_at, j.pri
     FROM platform.jobs j
     WHERE substring(COALESCE(j.scheduled_at, '') from 1 for 10) >= $1
       AND substring(COALESCE(j.scheduled_at, '') from 1 for 10) <= $2
-      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
+      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo', 'stage2cd-session-emoro', 'stage2cd-session-emporo')
     ORDER BY j.scheduled_at, j.notion_id
     LIMIT $3 OFFSET $4`;
 

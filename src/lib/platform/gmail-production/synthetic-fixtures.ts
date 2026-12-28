@@ -4,13 +4,17 @@ import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import {
   STAGE2C_ORG_ID,
   STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
+  STAGE2CD_SESSION_INVOICE_NUMBERS,
+  STAGE2_CONTROLLED_SYNTHETIC_INVOICE_NUMBERS,
   STAGE2_PROBE_RECIPIENT,
 } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const STAGE2C_FIXTURE_ALLOWLIST = STAGE2C_SYNTHETIC_INVOICE_NUMBERS;
+export const STAGE2CD_SESSION_FIXTURE_ALLOWLIST = STAGE2CD_SESSION_INVOICE_NUMBERS;
+export const STAGE2_CONTROLLED_FIXTURE_ALLOWLIST = STAGE2_CONTROLLED_SYNTHETIC_INVOICE_NUMBERS;
 
 export type Stage2cFixture = {
-  invoiceNumber: (typeof STAGE2C_SYNTHETIC_INVOICE_NUMBERS)[number];
+  invoiceNumber: (typeof STAGE2_CONTROLLED_SYNTHETIC_INVOICE_NUMBERS)[number];
   business: "emoro" | "emporo";
   jobId: string;
   notionId: string;
@@ -41,11 +45,14 @@ async function watermarkedPdf(label: string): Promise<Buffer> {
   return Buffer.from(await doc.save({ useObjectStreams: false }));
 }
 
-export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
-  const specs = [
-    { invoiceNumber: "TEST_INV_S901" as const, business: "emoro" as const, jobId: "stage2c-synthetic-emoro", notionId: "stage2c-notion-s901" },
-    { invoiceNumber: "TEST_INV_S902" as const, business: "emporo" as const, jobId: "stage2c-synthetic-emporo", notionId: "stage2c-notion-s902" },
-  ];
+async function buildFixtures(
+  specs: Array<{
+    invoiceNumber: Stage2cFixture["invoiceNumber"];
+    business: "emoro" | "emporo";
+    jobId: string;
+    notionId: string;
+  }>,
+): Promise<Stage2cFixture[]> {
   const fixtures: Stage2cFixture[] = [];
   for (const spec of specs) {
     const taxPdf = await watermarkedPdf(`${spec.invoiceNumber} Tax Invoice SYNTHETIC`);
@@ -59,6 +66,24 @@ export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
     });
   }
   return fixtures;
+}
+
+export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
+  return buildFixtures([
+    { invoiceNumber: "TEST_INV_S901", business: "emoro", jobId: "stage2c-synthetic-emoro", notionId: "stage2c-notion-s901" },
+    { invoiceNumber: "TEST_INV_S902", business: "emporo", jobId: "stage2c-synthetic-emporo", notionId: "stage2c-notion-s902" },
+  ]);
+}
+
+export async function buildStage2cdSessionFixtures(): Promise<Stage2cFixture[]> {
+  return buildFixtures([
+    { invoiceNumber: "TEST_INV_S921", business: "emoro", jobId: "stage2cd-session-emoro", notionId: "stage2cd-notion-s921" },
+    { invoiceNumber: "TEST_INV_S922", business: "emporo", jobId: "stage2cd-session-emporo", notionId: "stage2cd-notion-s922" },
+  ]);
+}
+
+export async function buildControlledSyntheticFixtures(): Promise<Stage2cFixture[]> {
+  return [...await buildStage2cFixtures(), ...await buildStage2cdSessionFixtures()];
 }
 
 export function fixtureFingerprint(fixture: Stage2cFixture): string {

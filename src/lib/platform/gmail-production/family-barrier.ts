@@ -13,6 +13,7 @@ export const FAMILY_BARRIER_BLOCKING_STATES = [
   "accepted_unverified",
   "stranded",
   "post_send_db_failed",
+  "canceled",
 ] as const;
 
 export type FamilyBarrierState = (typeof FAMILY_BARRIER_BLOCKING_STATES)[number];

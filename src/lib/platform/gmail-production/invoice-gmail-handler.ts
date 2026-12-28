@@ -23,11 +23,14 @@ import {
 import { createProductionGmailReconcileClient } from "@/lib/platform/gmail-production/reconcile-client";
 import { createProductionGmailStage2ProbeClient } from "@/lib/platform/gmail-production/stage2-probe-client";
 import { closeLiveSendGate, writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
+import { closeSessionSendGate, writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
+import { isStage2cdSessionSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
+import { voidNeverAcceptedQueuedOutbox } from "@/lib/platform/gmail-production/legacy-queued-void";
 import { loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource } from "@/lib/platform/gmail-production/source-record";
 import { readEmailOutbox } from "@/lib/platform/outbox/store";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { APPROVAL_WINDOW_MS, createStage2SyntheticApprovalAtomically } from "@/lib/platform/gmail-production/send-window";
-import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { buildControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { staffRole } from "@/lib/auth/session";
@@ -119,6 +122,26 @@ export async function handleInvoiceGmailRequest(input: {
       return drawingsJson({ ok: false, reason: "brand_mismatch" }, 403);
     }
     if (closeOnlyRequested(body)) {
+      const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : typeof body.session_id === "string" ? body.session_id.trim() : "";
+      if (sessionId) {
+        const closedSession = await closeSessionSendGate({
+          query: input.query,
+          sessionId,
+          orgId,
+          business,
+          updatedBy: input.session.email,
+        });
+        return drawingsJson({
+          ok: closedSession.ok,
+          sendEnabled: false,
+          revoked: true,
+          closeOnly: true,
+          sessionId,
+          orgId,
+          business,
+          reason: closedSession.ok ? "" : closedSession.reason,
+        }, closedSession.ok ? 200 : 409);
+      }
       const closed = await closeLiveSendGate({
         query: input.query,
         orgId,
@@ -163,6 +186,32 @@ export async function handleInvoiceGmailRequest(input: {
     if (!sessionDeadline || !Number.isFinite(sessionDeadline.getTime())) {
       return drawingsJson({ ok: false, reason: "session_deadline_required" }, 400);
     }
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : typeof body.session_id === "string" ? body.session_id.trim() : "";
+    if (isStage2cdSessionSyntheticNumber(loadedGate.record.invoiceNumber)) {
+      if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+      const openedSession = await writeSessionSendGate({
+        query: input.query,
+        sessionId,
+        orgId: boundGate.actor.orgId,
+        business: boundGate.record.business,
+        sendEnabled: true,
+        revoked: false,
+        updatedBy: boundGate.actor.email,
+        sessionDeadline,
+      });
+      if (!openedSession.ok) return drawingsJson({ ok: false, reason: openedSession.reason }, 409);
+      return drawingsJson({
+        ok: true,
+        sendEnabled: true,
+        revoked: false,
+        sessionId,
+        orgId: boundGate.actor.orgId,
+        business: boundGate.record.business,
+        jobId,
+        invoiceNumber,
+        sessionDeadline: sessionDeadline.toISOString(),
+      });
+    }
     const opened = await writeLiveSendGate({
       query: input.query,
       orgId: boundGate.actor.orgId,
@@ -173,7 +222,16 @@ export async function handleInvoiceGmailRequest(input: {
       sessionDeadline,
     });
     if (!opened.ok) return drawingsJson({ ok: false, reason: opened.reason }, 409);
-    return drawingsJson({ ok: true, sendEnabled: true, revoked: false, sessionDeadline: sessionDeadline.toISOString() });
+    return drawingsJson({
+      ok: true,
+      sendEnabled: true,
+      revoked: false,
+      orgId: boundGate.actor.orgId,
+      business: boundGate.record.business,
+      jobId,
+      invoiceNumber,
+      sessionDeadline: sessionDeadline.toISOString(),
+    });
   }
 
   if (stage2bOnly) {
@@ -215,9 +273,10 @@ export async function handleInvoiceGmailRequest(input: {
       env,
     });
     if (!source.ok) return drawingsJson({ ok: false, reason: source.reason }, 409);
-    const fixtures = await buildStage2cFixtures();
+    const fixtures = await buildControlledSyntheticFixtures();
     const pinned = fixtures.find((fixture) => fixture.invoiceNumber === source.source.invoiceNumber);
     if (!pinned) return drawingsJson({ ok: false, reason: "synthetic_fixture_not_pinned" }, 409);
+    const expiresAt = new Date((input.now ?? new Date()).getTime() + APPROVAL_WINDOW_MS);
     const created = await createStage2SyntheticApprovalAtomically({
       query: input.query,
       orgId: bound.actor.orgId,
@@ -237,10 +296,19 @@ export async function handleInvoiceGmailRequest(input: {
       bodyText: source.source.bodyText,
       sendMode: source.source.sendMode,
       notionId: source.source.notionId,
-      expiresAt: new Date((input.now ?? new Date()).getTime() + APPROVAL_WINDOW_MS),
+      expiresAt,
       authorizedBy: bound.actor.email,
     });
-    return drawingsJson({ ok: created.ok, approvalId: created.ok ? created.approval.id : "", reason: created.ok ? "" : created.reason }, created.ok ? 200 : 409);
+    return drawingsJson({
+      ok: created.ok,
+      approvalId: created.ok ? created.approval.id : "",
+      expiresAt: created.ok ? created.approval.expiresAt : "",
+      orgId: bound.actor.orgId,
+      business: source.source.business,
+      jobId,
+      invoiceNumber,
+      reason: created.ok ? "" : created.reason,
+    }, created.ok ? 200 : 409);
   }
 
   if (mode === "enqueue") {
@@ -259,6 +327,19 @@ export async function handleInvoiceGmailRequest(input: {
       now: input.now,
     });
     return drawingsJson(queued, queued.ok ? 200 : 409);
+  }
+
+  if (mode === "void_legacy_queued") {
+    const outboxId = typeof body.outboxId === "string" ? body.outboxId : "";
+    const voided = await voidNeverAcceptedQueuedOutbox({
+      query: input.query,
+      outboxId,
+      actor: bound.actor.email,
+      authorized: body.authorized === true,
+      reason: typeof body.reason === "string" ? body.reason : undefined,
+      now: input.now,
+    });
+    return drawingsJson(voided, voided.ok ? 200 : 409);
   }
 
   if (mode === "cancel" || mode === "revoke") {

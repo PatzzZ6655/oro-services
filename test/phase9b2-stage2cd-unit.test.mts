@@ -597,8 +597,8 @@ function productionLedgerRows(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRATI
   }));
 }
 
-test("production migration ledger requires the exact 7-migration whitelist", async () => {
-  assert.equal(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length, 7);
+test("production migration ledger requires the exact 8-migration whitelist", async () => {
+  assert.equal(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length, 8);
   const exact = await assertMigrationChecksumIntegrity({
     query: (async () => productionLedgerRows()) as Query,
     mode: "production",

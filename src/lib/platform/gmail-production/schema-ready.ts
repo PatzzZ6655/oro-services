@@ -50,3 +50,23 @@ export async function detectStage1SchemaStatus(query: Query): Promise<Stage1Sche
 export async function detectStage1SchemaReady(query: Query): Promise<boolean> {
   return (await detectStage1SchemaStatus(query)) === "ready";
 }
+
+const STAGE2CD_RECOVERY_TABLES = [
+  "invoice_gmail_controlled_session",
+  "invoice_gmail_session_gate",
+  "invoice_gmail_session_fixture",
+  "invoice_gmail_void_audit",
+] as const;
+
+export async function detectStage2cdRecoverySchemaReady(query: Query): Promise<boolean> {
+  try {
+    const rows: unknown = await query<{ present: unknown }>(STAGE1_SCHEMA_SQL, [[...STAGE2CD_RECOVERY_TABLES]]);
+    if (!Array.isArray(rows) || rows.length !== 1) return false;
+    const row = rows[0];
+    if (row == null || typeof row !== "object") return false;
+    const present = parsePresentCount((row as { present?: unknown }).present);
+    return present === STAGE2CD_RECOVERY_TABLES.length;
+  } catch {
+    return false;
+  }
+}
