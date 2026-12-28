@@ -9,47 +9,40 @@ const STAGE1_TABLES = [
   "invoice_published_pdf",
 ] as const;
 
+const STAGE1_SCHEMA_SQL = `SELECT count(*) AS present
+       FROM unnest($1::text[]) AS expected(name)
+      WHERE to_regclass('platform.' || expected.name) IS NOT NULL`;
+
 export type Stage1SchemaStatus = "ready" | "absent" | "partial" | "error";
 
-const cache = new WeakMap<Query, Stage1SchemaStatus>();
+/** Compatibility no-op. Schema readiness is uncached and always reads live database state. */
+export function clearStage1SchemaReadyCache(_query: Query): void {}
 
-export function clearStage1SchemaReadyCache(query: Query): void {
-  cache.delete(query);
+function parsePresentCount(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && Number.isInteger(value) ? value : null;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
 }
 
-function isUndefinedTable(error: unknown): boolean {
-  const code = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return code === "42P01" || /relation .* does not exist/i.test(message);
-}
-
-/** Distinguishes confirmed pre-068 absence from query errors and partial schema. */
+/** Distinguishes confirmed pre-068 absence from query errors and partial schema. Uncached and fail-closed. */
 export async function detectStage1SchemaStatus(query: Query): Promise<Stage1SchemaStatus> {
-  const cached = cache.get(query);
-  if (cached !== undefined) return cached;
   try {
-    const present = await query<{ name: string | null }>(
-      `SELECT to_regclass('platform.invoice_send_family_barrier')::text AS name`,
-    );
-    if (!present[0]?.name) {
-      cache.set(query, "absent");
-      return "absent";
-    }
-    const tables = await query<{ table_name: string }>(
-      `SELECT table_name
-         FROM information_schema.tables
-        WHERE table_schema = 'platform'
-          AND table_name = ANY($1::text[])`,
-      [STAGE1_TABLES],
-    );
-    const status: Stage1SchemaStatus = tables.length === STAGE1_TABLES.length ? "ready" : "partial";
-    cache.set(query, status);
-    return status;
-  } catch (error) {
-    if (isUndefinedTable(error)) {
-      cache.set(query, "absent");
-      return "absent";
-    }
+    const rows: unknown = await query<{ present: unknown }>(STAGE1_SCHEMA_SQL, [[...STAGE1_TABLES]]);
+    if (!Array.isArray(rows) || rows.length !== 1) return "error";
+    const row = rows[0];
+    if (row == null || typeof row !== "object") return "error";
+    const present = parsePresentCount((row as { present?: unknown }).present);
+    if (present === null) return "error";
+    if (present === 0) return "absent";
+    if (present === STAGE1_TABLES.length) return "ready";
+    if (present > 0 && present < STAGE1_TABLES.length) return "partial";
+    return "error";
+  } catch {
     return "error";
   }
 }
