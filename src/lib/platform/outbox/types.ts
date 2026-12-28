@@ -30,6 +30,11 @@ export type EmailOutboxRow = {
   sentAt: string | null;
   smtpMessageId: string;
   reconciliationRef: string;
+  logicalSendKey: string;
+  providerMessageId: string;
+  deliveredRfcMessageId: string;
+  transport: string;
+  revisionKey: string;
   attemptCount: number;
   lastError: string;
   payload: Record<string, unknown>;
@@ -48,6 +53,9 @@ export type EmailOutboxEnqueueInput = {
   /** Explicit bypass of the 10-minute hold. OTP / urgent / immediate channels also bypass. */
   immediate?: boolean;
   reconciliationRef?: string;
+  logicalSendKey?: string;
+  transport?: string;
+  revisionKey?: string;
 };
 
 export type EmailOutboxConflict = {

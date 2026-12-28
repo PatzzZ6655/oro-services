@@ -34,6 +34,7 @@ export const A8_LIFECYCLE_MIGRATIONS = [
   "064_invoice_lifecycle_backfill_audit.sql",
   "066_invoice_lifecycle_atomic_write.sql",
   "065_invoice_lifecycle_backfill.sql",
+  "067_a9b2_gmail_anti_duplication.sql",
 ] as const;
 
 export async function applyA8MockOutboxFixture(db: IsolatedPg): Promise<void> {

@@ -37,6 +37,11 @@ export function asEmailOutboxRow(row: {
   sent_at?: string | Date | null;
   smtp_message_id?: string | null;
   reconciliation_ref?: string | null;
+  logical_send_key?: string | null;
+  provider_message_id?: string | null;
+  delivered_rfc_message_id?: string | null;
+  transport?: string | null;
+  revision_key?: string | null;
   attempt_count?: number | string | null;
   last_error?: string | null;
   payload?: unknown;
@@ -61,6 +66,11 @@ export function asEmailOutboxRow(row: {
     sentAt: stamp(row.sent_at),
     smtpMessageId: row.smtp_message_id ?? "",
     reconciliationRef: row.reconciliation_ref ?? "",
+    logicalSendKey: row.logical_send_key ?? "",
+    providerMessageId: row.provider_message_id ?? "",
+    deliveredRfcMessageId: row.delivered_rfc_message_id ?? "",
+    transport: row.transport ?? "",
+    revisionKey: row.revision_key ?? "",
     attemptCount: Number(row.attempt_count ?? 0) || 0,
     lastError: row.last_error ?? "",
     payload: payloadOf(row.payload),
