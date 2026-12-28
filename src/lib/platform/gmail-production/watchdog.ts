@@ -126,7 +126,6 @@ export function sendingLeaseIsValid(input: {
   if (!token) return false;
   const claimedAt = parseClock(input.claimedAt ?? null);
   if (!claimedAt) return false;
-  if (claimedAt.getTime() > input.now.getTime()) return false;
   const ttl = input.leaseTtlMs ?? SENDING_LEASE_TTL_MS;
   return claimedAt.getTime() + ttl > input.now.getTime();
 }

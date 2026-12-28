@@ -31,7 +31,7 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
   const url = new URL(request.url);
   const backupCloseOnly = url.searchParams.get("backupCloseOnly") === "true"
     || url.searchParams.get("backup_close_only") === "true";
-  if (method === "GET") {
+  if (method === "GET" || authorizationHeader) {
     const auth = authorizeWatchdogCaller({
       session: null,
       authorizationHeader,
@@ -49,8 +49,7 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
       }, auth.status);
     }
   }
-  const internal = Boolean(authorizationHeader);
-  const user = method === "GET" || internal ? null : await requireDrawingUser(request);
+  const user = method === "GET" || authorizationHeader ? null : await requireDrawingUser(request);
   if (user instanceof Response) return user;
   const opened = await openBillingQuery();
   if (!opened) {

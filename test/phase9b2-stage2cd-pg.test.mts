@@ -251,6 +251,7 @@ test("safe-entry rejects live forbidden branch metadata and never infers identit
       authorized: true,
       mode: "isolated",
       expectedCodeSha: CODE_SHA,
+      git: { readHeadSha: () => CODE_SHA, readPorcelain: () => "", env: {} },
     });
     assert.equal(result.ok, false);
     assert.equal(result.reason, "forbidden_branch_rejected");
