@@ -12,10 +12,15 @@ export const maxDuration = 30;
  * Default-OFF online auto-lockback watchdog.
  * GET is reserved for a later approved Vercel Cron bearer tick.
  * POST is the owner/internal trigger.
+ * Emergency backup close-only is independent of INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED
+ * and still requires exact bearer or owner session auth. It can only lock both brands.
  * UNAPPROVED — offline ready only. Not registered in vercel.json or OpenClaw cron.
  */
 async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promise<Response> {
-  if (!invoiceGmailProductionWatchdogEnabled()) {
+  const url = new URL(request.url);
+  const backupCloseOnly = url.searchParams.get("backupCloseOnly") === "true"
+    || url.searchParams.get("backup_close_only") === "true";
+  if (!backupCloseOnly && !invoiceGmailProductionWatchdogEnabled()) {
     return drawingsJson({
       ok: false,
       skipped: true,
@@ -28,9 +33,6 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
     }, 403);
   }
   const authorizationHeader = request.headers.get("authorization");
-  const url = new URL(request.url);
-  const backupCloseOnly = url.searchParams.get("backupCloseOnly") === "true"
-    || url.searchParams.get("backup_close_only") === "true";
   if (method === "GET" || authorizationHeader) {
     const auth = authorizeWatchdogCaller({
       session: null,

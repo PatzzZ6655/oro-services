@@ -10,6 +10,7 @@ import {
   inspectExecutingCodeTree,
   PRODUCTION_NEON_POOLER_HOST,
   PRODUCTION_SAFE_ENTRY_TARGET,
+  PRODUCTION_SCHEMA_MIGRATION_WHITELIST,
   parseProductionSafeEntryApproval,
   parseSafeEntryDatabaseUrl,
   planSha256ForFixtures,
@@ -25,9 +26,12 @@ import {
   gateRequiresLockback,
   handleInvoiceGmailWatchdogRequest,
   invoiceGmailProductionWatchdogEnabled,
+  sendingLeaseInvalidReason,
   sendingLeaseIsValid,
+  MAX_FUTURE_CLOCK_SKEW_MS,
   SENDING_LEASE_TTL_MS,
 } from "@/lib/platform/gmail-production/watchdog";
+import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { GET, POST } from "@/app/internal/api/platform/invoice-gmail/watchdog/route";
 import { invoiceGmailProductionWatchdogEnabled as flagFromFlags } from "@/lib/platform/gmail-production/flags";
 import { encodeGateUpdatedBy } from "@/lib/platform/gmail-production/send-gate";
@@ -343,6 +347,13 @@ test("F67 route GET and POST stay default-OFF with zero writes", async () => {
   const post = await POST(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog", { method: "POST" }));
   assert.equal(get.status, 403);
   assert.equal(post.status, 403);
+  const getBody = await get.json() as { reason?: string; alertRequired?: boolean; backupCloseOnlyRequired?: boolean; fatalLockbackFailed?: boolean };
+  const postBody = await post.json() as { reason?: string; alertRequired?: boolean; backupCloseOnlyRequired?: boolean; fatalLockbackFailed?: boolean };
+  assert.equal(getBody.reason, "disabled");
+  assert.equal(postBody.reason, "disabled");
+  assert.equal(getBody.alertRequired, false);
+  assert.equal(postBody.backupCloseOnlyRequired, false);
+  assert.equal(postBody.fatalLockbackFailed, false);
   if (previous === undefined) delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
   else process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = previous;
 });
@@ -415,6 +426,24 @@ test("watchdog treats a valid unexpired sending lease as healthy in-flight", () 
     status: "sending",
     claimedAt: now,
     claimToken: "",
+    now,
+  }), false);
+  assert.equal(sendingLeaseIsValid({
+    status: "sending",
+    claimedAt: new Date(now.getTime() + MAX_FUTURE_CLOCK_SKEW_MS),
+    claimToken: "lease-token",
+    now,
+  }), true);
+  assert.equal(sendingLeaseInvalidReason({
+    status: "sending",
+    claimedAt: new Date(now.getTime() + 5 * 60_000),
+    claimToken: "lease-token",
+    now,
+  }), "future_claimed_at_skew");
+  assert.equal(sendingLeaseIsValid({
+    status: "sending",
+    claimedAt: new Date(now.getTime() + 60 * 60_000),
+    claimToken: "lease-token",
     now,
   }), false);
 });
@@ -559,4 +588,89 @@ test("migration checksum helper fails closed on mismatch or missing file", async
   });
   assert.equal(missing.ok, false);
   if (!missing.ok) assert.equal(missing.reason, "migration_file_missing");
+});
+
+function productionLedgerRows(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRATION_WHITELIST) {
+  return ids.map((migrationId) => ({
+    migration_id: migrationId,
+    checksum: computeMigrationChecksum(readFileSync(new URL(`../db/migrations/${migrationId}`, import.meta.url))),
+  }));
+}
+
+test("production migration ledger requires the exact 7-migration whitelist", async () => {
+  assert.equal(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length, 7);
+  const exact = await assertMigrationChecksumIntegrity({
+    query: (async () => productionLedgerRows()) as Query,
+    mode: "production",
+  });
+  assert.equal(exact.ok, true);
+
+  const missing = await assertMigrationChecksumIntegrity({
+    query: (async () => productionLedgerRows(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.slice(1))) as Query,
+    mode: "production",
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.reason, "migration_ledger_incomplete");
+
+  const unexpected = await assertMigrationChecksumIntegrity({
+    query: (async () => [
+      ...productionLedgerRows(),
+      {
+        migration_id: "001_jobs.sql",
+        checksum: computeMigrationChecksum(readFileSync(new URL("../db/migrations/001_jobs.sql", import.meta.url))),
+      },
+    ]) as Query,
+    mode: "production",
+  });
+  assert.equal(unexpected.ok, false);
+  if (!unexpected.ok) assert.equal(unexpected.reason, "migration_ledger_unexpected");
+});
+
+test("backup close-only stays available when the watchdog flag is OFF", async () => {
+  const writes: string[] = [];
+  const query = (async (sql: string) => {
+    if (/^\s*(INSERT|UPDATE|DELETE|TRUNCATE)/i.test(sql)) writes.push(sql);
+    return [];
+  }) as Query;
+  process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com,staff@orosvc.com";
+
+  const regularOff = await handleInvoiceGmailWatchdogRequest({
+    session: { email: "pat.z@orosvc.com", name: "Pat" },
+    query,
+    env: {},
+  });
+  assert.equal(regularOff.status, 403);
+
+  const unauth = await handleInvoiceGmailWatchdogRequest({
+    session: null,
+    query,
+    backupCloseOnly: true,
+    env: {},
+  });
+  assert.equal(unauth.status, 401);
+  const unauthBody = await unauth.json() as { reason?: string };
+  assert.equal(unauthBody.reason, "unauthorized");
+
+  const wrongBearer = await handleInvoiceGmailWatchdogRequest({
+    session: null,
+    authorizationHeader: "Bearer wrong-secret-value",
+    query,
+    method: "POST",
+    backupCloseOnly: true,
+    env: { CRON_SECRET: "internal-cron-secret" },
+  });
+  assert.equal(wrongBearer.status, 401);
+  assert.equal(writes.length, 0);
+
+  const previous = process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+  delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+  const routeUnauth = await GET(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true"));
+  const routeWrong = await POST(new Request("https://example.test/internal/api/platform/invoice-gmail/watchdog?backup_close_only=true", {
+    method: "POST",
+    headers: { authorization: "Bearer wrong-secret-value" },
+  }));
+  assert.equal(routeUnauth.status, 401);
+  assert.equal(routeWrong.status, 401);
+  if (previous === undefined) delete process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED;
+  else process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = previous;
 });
