@@ -92,11 +92,19 @@ export function isPatPrivateTestInbox(value: string): boolean {
   return (PAT_PRIVATE_TEST_INBOXES as readonly string[]).includes(value.trim().toLowerCase());
 }
 
+/** Exclusive: STAGE2_PROBE_ENABLED=true rejects every write mode even if other flags are accidentally on. */
 export function invoiceGmailProductionStage2bProbeOnly(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return invoiceGmailProductionStage2ProbeEnabled(env);
+}
+
+export function invoiceGmailProductionStage2ProbeFlagsClean(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return invoiceGmailProductionStage2ProbeEnabled(env)
     && !invoiceGmailProductionSendEnabled(env)
+    && !invoiceGmailProductionCustomerSendEnabled(env)
     && !invoiceGmailProductionReconcileEnabled(env);
 }
 

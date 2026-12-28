@@ -8,6 +8,8 @@
 - [ ] `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED` is not `true`
 - [ ] `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED` is not `true`
 - [ ] Customer send remains OFF
+- [ ] `STAGE2_PROBE_ENABLED=true` is exclusive: every write mode is rejected even if SEND or RECONCILE is accidentally `true`
+- [ ] Probe itself fails closed if SEND, CUSTOMER_SEND, or RECONCILE is `true`
 - [ ] Production OAuth scopes are exactly `gmail.send` + `gmail.metadata`
 - [ ] Recipient lock remains `zhuyubskl@gmail.com`
 - [ ] No `invoice_gmail_send_gate` row is required
@@ -19,6 +21,18 @@
 3. Confirm `writes: 0` and `overallOk` against the three fixed probe IDs.
 4. Confirm approve/enqueue/dispatch/cancel/reconcile/gate-enable are rejected.
 5. If needed, owner close-only gate with explicit `org_id` + `business` + `enabled: false`.
+
+## Window approval template (future)
+
+```
+Stage: 2B
+Approver: Pat
+Window start (UTC):
+Window end (UTC):
+Flags: STAGE2_PROBE_ENABLED=true; SEND/RECONCILE/CUSTOMER remain OFF
+Allowed action: mode=probe only; owner close-only gate
+Forbidden: approve, enqueue, dispatch, reconcile, gate-enable, live mail
+```
 
 ## Evidence template
 

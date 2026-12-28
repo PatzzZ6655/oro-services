@@ -8,6 +8,7 @@ import {
   invoiceGmailProductionReconcileEnabled,
   invoiceGmailProductionSendEnabled,
   invoiceGmailProductionStage2ProbeEnabled,
+  invoiceGmailProductionStage2ProbeFlagsClean,
   invoiceGmailProductionStage2bProbeOnly,
 } from "@/lib/platform/gmail-production/flags";
 import { bodySha256 } from "@/lib/platform/gmail-production/mime";
@@ -26,6 +27,8 @@ import { loadAuthoritativeInvoiceRecord, loadAuthoritativeInvoiceSource } from "
 import { readEmailOutbox } from "@/lib/platform/outbox/store";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import { APPROVAL_WINDOW_MS, assertStage2SyntheticAuthorizationBudget } from "@/lib/platform/gmail-production/send-window";
+import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { isStage2cSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { staffRole } from "@/lib/auth/session";
 
@@ -75,6 +78,9 @@ export async function handleInvoiceGmailRequest(input: {
 
   if (mode === "probe") {
     if (!invoiceGmailProductionStage2ProbeEnabled(env)) return disabled(mode);
+    if (!invoiceGmailProductionStage2ProbeFlagsClean(env)) {
+      return drawingsJson({ ok: false, mode, sent: false, reason: "stage2_probe_flags_must_stay_off" }, 403);
+    }
     const owner = bindOwnerActor({
       session: input.session,
       record: {
@@ -119,7 +125,7 @@ export async function handleInvoiceGmailRequest(input: {
         business,
         updatedBy: input.session.email,
       });
-      return drawingsJson({ ok: closed.ok, sendEnabled: false, revoked: false, closeOnly: true, reason: closed.ok ? "" : closed.reason }, closed.ok ? 200 : 409);
+      return drawingsJson({ ok: closed.ok, sendEnabled: false, revoked: true, closeOnly: true, reason: closed.ok ? "" : closed.reason }, closed.ok ? 200 : 409);
     }
     if (stage2bOnly || !invoiceGmailProductionSendEnabled(env)) return disabled(mode);
     if (body.sendEnabled !== true && body.enabled !== true) {
@@ -191,11 +197,16 @@ export async function handleInvoiceGmailRequest(input: {
       env,
     });
     if (!source.ok) return drawingsJson({ ok: false, reason: source.reason }, 409);
+    const fixtures = isStage2cSyntheticNumber(source.source.invoiceNumber) ? await buildStage2cFixtures() : [];
+    const pinned = fixtures.find((fixture) => fixture.invoiceNumber === source.source.invoiceNumber);
     const budget = await assertStage2SyntheticAuthorizationBudget({
       query: input.query,
       invoiceNumber: source.source.invoiceNumber,
       taxPdfSha256: source.source.taxSha256,
       companionPdfSha256: source.source.companionSha256,
+      expectedTaxSha256: pinned?.taxSha256,
+      expectedCompanionSha256: pinned?.companionSha256,
+      phase: "approve",
     });
     if (!budget.ok) return drawingsJson({ ok: false, reason: budget.reason }, 409);
     const created = await createInvoiceSendApproval({

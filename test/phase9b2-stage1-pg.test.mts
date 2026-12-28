@@ -44,7 +44,7 @@ const ENABLED = {
   INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: "true",
   INVOICE_GMAIL_PRODUCTION_FAMILY_BARRIER_ENABLED: "true",
   INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED: "true",
-  INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
+  INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: undefined,
   INVOICE_GMAIL_PRODUCTION_CLIENT_ID: "prod-client.apps.googleusercontent.com",
   INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET: "secret",
   INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN: "refresh",
@@ -755,6 +755,8 @@ test("F34 stranded recovery, RFC Message-ID, provider id mismatch, and Stage 2 p
       ...ENABLED,
       INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: undefined,
       INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED: undefined,
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: undefined,
+      INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
     };
     const probeMeta: Record<string, { ref: string; from: string; subject: string; rfc: string }> = {
       "1a2bb3357f73c450": { ref: "oro-probe-9b2-20261228T055032Z-1c09b9d98e7c4a6d", from: "pat.z@orosvc.com", subject: "[ORO-9B2-HEADER-PROBE] Synthetic Header Retention Check", rfc: "<CAKFJc1YnLd12GDP1ebrKNPWirHAsaiTxX-qpOGePdmM_jp6ibQ@mail.gmail.com>" },
@@ -1446,6 +1448,8 @@ test("F41 Stage 2 requires all three fixed probes and atomic liveVersion PDF bin
       ...ENABLED,
       INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: undefined,
       INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED: undefined,
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: undefined,
+      INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
     };
     const incomplete: GmailReconcileClient = {
       async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },

@@ -29,7 +29,6 @@ const ENABLED = {
   INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: "true",
   INVOICE_GMAIL_PRODUCTION_FAMILY_BARRIER_ENABLED: "true",
   INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED: "true",
-  INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
 };
 const STAGE2B = {
   INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
@@ -260,6 +259,7 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
     assert.equal(failed[0]?.status === "failed" || failed[0]?.status === "queued" || failed[0]?.status === "sending", true);
 
     const expiredSeed = await seedInvoice(db, "TEST_INV_S911");
+    await db.query(`DELETE FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
     await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
     const expiredApproval = await createInvoiceSendApproval({
       query: db.query,
@@ -326,6 +326,7 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
     });
     assert.equal(forgedApproval.ok, true);
     if (!forgedApproval.ok) throw new Error("forged");
+    await db.query(`DELETE FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
     await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
     const forgedQueued = await enqueueProductionGmailSend({
       query: db.query,
@@ -348,6 +349,8 @@ test("F49/F50 gate OFF, expired window, version drift, forged recipient, concurr
     assert.equal(forgedResult.ok, false);
     assert.equal(forgedSend.sends(), 0);
 
+    await db.query(`DELETE FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
+    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "pat.z@orosvc.com" });
     const race = await seedInvoice(db, "TEST_INV_S914");
     const raceApproval = await createInvoiceSendApproval({
       query: db.query,
@@ -457,8 +460,9 @@ test("F46 close-only gate does not require invoice identity or SEND_ENABLED", as
       env: {},
     });
     assert.equal(closed.status, 200);
-    const gate = await db.query<{ send_enabled: boolean }>(`SELECT send_enabled FROM platform.invoice_gmail_send_gate WHERE org_id = 'oro' AND business = 'emoro'`);
+    const gate = await db.query<{ send_enabled: boolean; revoked: boolean }>(`SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id = 'oro' AND business = 'emoro'`);
     assert.equal(gate[0]?.send_enabled, false);
+    assert.equal(gate[0]?.revoked, true);
   } finally {
     await db.close();
   }

@@ -223,7 +223,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
      LEFT JOIN LATERAL (
        SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
      ) t ON true
-     WHERE j.business = $1 AND coalesce(j.inactive, false) = false${scopeSql}
+     WHERE j.business = $1 AND coalesce(j.inactive, false) = false AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')${scopeSql}
      ORDER BY j.scheduled_at DESC NULLS LAST`,
     params,
   ).catch(() => []);

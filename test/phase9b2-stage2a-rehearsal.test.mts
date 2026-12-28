@@ -1,29 +1,20 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import test from "node:test";
-import { createInvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
-import { bodySha256 } from "@/lib/platform/gmail-production/mime";
-import { dispatchProductionGmailSend, enqueueProductionGmailSend, probeProductionGmailReadiness } from "@/lib/platform/gmail-production/production-send";
-import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
-import { writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
-import { publishAuthoritativeInvoicePdfs } from "@/lib/platform/gmail-production/source-record";
 import { handleInvoiceGmailRequest } from "@/lib/platform/gmail-production/invoice-gmail-handler";
+import { publishAuthoritativeInvoicePdfs } from "@/lib/platform/gmail-production/source-record";
+import { writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
 import { sha256PdfBytes } from "@/lib/platform/invoices/native-v4-exported-pdf";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { STAGE2_PASSED_PROBES } from "@/lib/platform/gmail-production/stage2-probes";
 import { refreshProductionGmailAccessToken, clearProductionGmailTokenCache } from "@/lib/platform/gmail-production/oauth";
+import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { runStage2GateWatchdog } from "@/lib/platform/gmail-production/send-window";
+import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
+import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
 import { openIsolatedPg } from "./isolated-pg";
 import { applyA8MockOutboxFixture } from "./a8-pg-fixture";
-
-const TAX = Buffer.from("%PDF-rehearsal-tax");
-const COMPANION = Buffer.from("%PDF-rehearsal-companion");
-const TEXT = "offline rehearsal";
-const ENABLED = {
-  INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true",
-  INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED: "true",
-  INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED: "true",
-  INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
-};
+import type { GmailMetadataMessage, GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 
 type Step = { name: string; ok: boolean; detail: string };
 
@@ -37,8 +28,11 @@ test("isolated mock rehearsal covers Stage 2B/2C/2D positive and negative flows"
   try {
     await applyA8MockOutboxFixture(db);
     await db.query(migrationSql("068_phase9b2_stage1_production_gmail.sql"));
+    await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
 
-    const probe = await probeProductionGmailReadiness({
+    const probe = await handleInvoiceGmailRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      body: { mode: "probe" },
       query: db.query,
       env: { INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true", INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com" },
       gmail: {
@@ -60,7 +54,8 @@ test("isolated mock rehearsal covers Stage 2B/2C/2D positive and negative flows"
         },
       },
     });
-    steps.push({ name: "2B read-only probe", ok: probe.overallOk === true && probe.writes === 0, detail: probe.reason || "overallOk" });
+    const probeBody = await probe.json() as { overallOk?: boolean; writes?: number };
+    steps.push({ name: "2B read-only probe", ok: probe.status === 200 && probeBody.overallOk === true && probeBody.writes === 0, detail: String(probe.status) });
 
     clearProductionGmailTokenCache();
     const scoped = await refreshProductionGmailAccessToken({
@@ -83,93 +78,157 @@ test("isolated mock rehearsal covers Stage 2B/2C/2D positive and negative flows"
       session: { email: "pat.z@orosvc.com", name: "Pat" },
       body: { mode: "dispatch", jobId: "x", invoiceNumber: "TEST_INV_S901" },
       query: db.query,
-      env: { INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true" },
+      env: { INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true", INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true" },
     });
     steps.push({ name: "2B dispatch fail-closed", ok: denied.status === 403, detail: String(denied.status) });
 
-    async function seed(number: string, business: "emoro" | "emporo") {
-      const jobId = `job-${number}`;
-      const notionId = `notion-${number}`;
+    const fixtures = await buildStage2cFixtures();
+    const hashes = fixtures.flatMap((fixture) => [fixture.taxSha256, fixture.companionSha256]);
+    steps.push({ name: "2C four distinct PDF hashes", ok: new Set(hashes).size === 4, detail: hashes.join(",") });
+
+    const sendEnv = {
+      INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED: "true",
+      INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
+      INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE: "https://www.googleapis.com/auth/gmail.metadata",
+      INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE: "gmail_metadata_bounded",
+    };
+
+    for (const fixture of fixtures) {
       await db.query(
-        `INSERT INTO platform.jobs (notion_id, business, title, contact_state, status) VALUES ($1, $2, $3, 'has_contact', 'In Progress')`,
-        [jobId, business, number],
+        `INSERT INTO platform.jobs (notion_id, business, title, contact_state, status, inactive) VALUES ($1,$2,$3,'has_contact','Cancelled', true)`,
+        [fixture.jobId, fixture.business, fixture.invoiceNumber],
       );
       const inserted = await db.query<{ id: string }>(
         `INSERT INTO platform.billing_docs (kind, business, job_id, is_test, shadow, number, suffix, revision, status, invoice_type, make_hook_used, created_by, note, sections)
          VALUES ('invoice', $1, $2, true, false, $3, '', 1, 'issued', 'general', false, 'rehearsal', $3, '{}'::jsonb) RETURNING id::text AS id`,
-        [business, jobId, number],
+        [fixture.business, fixture.jobId, fixture.invoiceNumber],
       );
       await db.query(
         `INSERT INTO platform.invoices (notion_id, business, invoice_number, job_id, status, invoice_type, amount_ex_gst, document_status, delivery_status, inactive)
          VALUES ($1,$2,$3,$4,'Draft','general',100.00,'draft','not_sent', true)`,
-        [notionId, business, number, jobId],
+        [fixture.notionId, fixture.business, fixture.invoiceNumber, fixture.jobId],
       );
-      await db.query(`INSERT INTO platform.invoice_lifecycle_review (notion_id, review_state, lifecycle_version, legacy_status_seen) VALUES ($1,'auto_mapped',1,'Draft')`, [notionId]);
-      await publishAuthoritativeInvoicePdfs({ query: db.query, business, invoiceId: inserted[0]!.id, invoiceNumber: number, liveVersion: "1", taxPdf: TAX, companionPdf: COMPANION });
-      return { invoiceId: inserted[0]!.id, jobId, notionId, number, business };
-    }
-
-    const emoro = await seed("TEST_INV_S901", "emoro");
-    await writeLiveSendGate({ query: db.query, business: "emoro", sendEnabled: true, revoked: false, updatedBy: "rehearsal" });
-    const approval = await createInvoiceSendApproval({
-      query: db.query,
-      business: "emoro",
-      invoiceId: emoro.invoiceId,
-      invoiceNumber: emoro.number,
-      invoiceVersion: "1",
-      rootInvoiceId: emoro.invoiceId,
-      notionId: emoro.notionId,
-      taxPdfSha256: sha256PdfBytes(TAX),
-      companionPdfSha256: sha256PdfBytes(COMPANION),
-      fromHeader: productionSendAs("emoro").header,
-      toHeader: "zhuyubskl@gmail.com",
-      subject: "Tax Invoice TEST_INV_S901",
-      bodySha256: bodySha256(TEXT),
-      bodyText: TEXT,
-      sendMode: "synthetic_probe",
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-      authorizedBy: "pat.z@orosvc.com",
-    });
-    assert.equal(approval.ok, true);
-    if (!approval.ok) throw new Error("approval");
-    const queued = await enqueueProductionGmailSend({
-      query: db.query,
-      approvalId: approval.approval.id,
-      actorEmail: "pat.z@orosvc.com",
-      jobId: emoro.jobId,
-      env: ENABLED,
-    });
-    steps.push({ name: "2C enqueue synthetic", ok: queued.ok === true, detail: queued.reason || "queued" });
-    if (!queued.ok || !queued.row) {
-      throw new Error(`enqueue failed: ${queued.reason}`);
-    }
-
-    let sends = 0;
-    const sent = await dispatchProductionGmailSend({
-      query: db.query,
-      outboxId: queued.row!.id,
-      actorEmail: "pat.z@orosvc.com",
-      env: ENABLED,
-      now: new Date(Date.now() + UNDO_SEND_WINDOW_MS + 1000),
-      transport: {
-        async send(_message, ctx) {
-          const gate = await ctx.beforePost();
-          if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
-          sends += 1;
-          return { ok: true as const, providerMessageId: "mock-1", threadId: "t", httpStatus: 200 };
+      await db.query(`INSERT INTO platform.invoice_lifecycle_review (notion_id, review_state, lifecycle_version, legacy_status_seen) VALUES ($1,'auto_mapped',1,'Draft')`, [fixture.notionId]);
+      const published = await publishAuthoritativeInvoicePdfs({
+        query: db.query,
+        business: fixture.business,
+        invoiceId: inserted[0]!.id,
+        invoiceNumber: fixture.invoiceNumber,
+        liveVersion: "1",
+        taxPdf: fixture.taxPdf,
+        companionPdf: fixture.companionPdf,
+      });
+      assert.equal(published.ok, true);
+      if (published.ok) {
+        assert.equal(published.taxSha256, fixture.taxSha256);
+        assert.equal(published.companionSha256, fixture.companionSha256);
+        assert.equal(sha256PdfBytes(fixture.taxPdf), fixture.taxSha256);
+      }
+      await writeLiveSendGate({ query: db.query, business: fixture.business, sendEnabled: true, revoked: false, updatedBy: "rehearsal" });
+      const approved = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "approve", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber },
+        query: db.query,
+        env: sendEnv,
+      });
+      const approvedBody = await approved.json() as { ok?: boolean; approvalId?: string; reason?: string };
+      steps.push({ name: `2C approve ${fixture.invoiceNumber}`, ok: approved.status === 200 && Boolean(approvedBody.approvalId), detail: approvedBody.reason || "approved" });
+      const queuedAt = new Date();
+      const queued = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "enqueue", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, approvalId: approvedBody.approvalId },
+        query: db.query,
+        env: sendEnv,
+        now: queuedAt,
+      });
+      const queuedBody = await queued.json() as { ok?: boolean; row?: { id: string; reconciliationRef?: string }; reason?: string };
+      steps.push({ name: `2C enqueue ${fixture.invoiceNumber}`, ok: queued.status === 200 && Boolean(queuedBody.row?.id), detail: queuedBody.reason || "queued" });
+      const due = new Date(queuedAt.getTime() + UNDO_SEND_WINDOW_MS + 1000);
+      let sends = 0;
+      const dispatched = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "dispatch", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, outboxId: queuedBody.row?.id },
+        query: db.query,
+        env: sendEnv,
+        now: due,
+        transport: {
+          async send(_message, ctx) {
+            const gate = await ctx.beforePost();
+            if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+            sends += 1;
+            return { ok: true as const, providerMessageId: `mock-${fixture.invoiceNumber}`, threadId: "t", httpStatus: 200 };
+          },
         },
-      },
-    });
-    steps.push({ name: "2C mock dual-PDF send", ok: sends === 1 && sent.reason === "accepted_but_unverified", detail: sent.reason });
+      });
+      const dispatchedBody = await dispatched.json() as { reason?: string; row?: { id: string; reconciliationRef: string; payload?: { subject?: string } } };
+      steps.push({ name: `2C mock send ${fixture.invoiceNumber}`, ok: sends === 1 && dispatchedBody.reason === "accepted_but_unverified", detail: dispatchedBody.reason || "" });
+      const outbox = await db.query<{ id: string; reconciliation_ref: string; payload: { subject?: string } }>(
+        `SELECT id::text AS id, reconciliation_ref, payload FROM platform.email_outbox WHERE id = $1::uuid`,
+        [queuedBody.row?.id],
+      );
+      const client: GmailReconcileClient = {
+        async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+        async listMessages() { return { messages: [{ id: `mock-${fixture.invoiceNumber}` }] }; },
+        async getMessage(): Promise<GmailMetadataMessage> {
+          return {
+            id: `mock-${fixture.invoiceNumber}`,
+            labelIds: ["SENT"],
+            internalDate: String(Date.now()),
+            payload: {
+              headers: [
+                { name: EMAIL_OUTBOX_REF_HEADER, value: outbox[0]!.reconciliation_ref },
+                { name: "Message-ID", value: `<${fixture.invoiceNumber}@mail.gmail.com>` },
+                { name: "From", value: productionSendAs(fixture.business).header },
+                { name: "To", value: "zhuyubskl@gmail.com" },
+                { name: "Subject", value: String(outbox[0]!.payload?.subject ?? "") },
+              ],
+            },
+          };
+        },
+      };
+      const reconciled = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "reconcile", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, outboxId: queuedBody.row?.id },
+        query: db.query,
+        env: sendEnv,
+        gmail: client,
+      });
+      const reconciledBody = await reconciled.json() as { deliveryState?: string; ok?: boolean };
+      steps.push({ name: `2C reconcile ${fixture.invoiceNumber}`, ok: reconciledBody.deliveryState === "sent_confirmed", detail: reconciledBody.deliveryState || "" });
+    }
 
-    const closed = await handleInvoiceGmailRequest({
-      session: { email: "pat.z@orosvc.com", name: "Pat" },
-      body: { mode: "gate", org_id: "oro", business: "emoro", enabled: false },
-      query: db.query,
-      env: {},
+    for (const business of ["emoro", "emporo"] as const) {
+      await writeLiveSendGate({
+        query: db.query,
+        business,
+        sendEnabled: true,
+        revoked: false,
+        updatedBy: "rehearsal",
+        sessionDeadline: new Date(Date.now() - 1000),
+      });
+    }
+    const watched = await runStage2GateWatchdog({ query: db.query, enabled: true });
+    const gates = await db.query<{ business: string; send_enabled: boolean; revoked: boolean }>(
+      `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate`,
+    );
+    steps.push({
+      name: "2D watchdog zero-request lock-back",
+      ok: watched.ok === true && gates.every((row) => row.send_enabled === false && row.revoked === true),
+      detail: `locked=${watched.ok ? watched.locked : 0}`,
     });
-    const gate = await db.query<{ send_enabled: boolean }>(`SELECT send_enabled FROM platform.invoice_gmail_send_gate WHERE business = 'emoro'`);
-    steps.push({ name: "2D close-only kill-switch", ok: closed.status === 200 && gate[0]?.send_enabled === false, detail: "send_enabled=false" });
+
+    for (const business of ["emoro", "emporo"] as const) {
+      const closed = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        body: { mode: "gate", org_id: "oro", business, enabled: false },
+        query: db.query,
+        env: {},
+      });
+      steps.push({ name: `2D close-only ${business}`, ok: closed.status === 200, detail: String(closed.status) });
+    }
 
     const failed = steps.filter((step) => !step.ok);
     const report = [

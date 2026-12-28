@@ -1,6 +1,6 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
-import { flagTrue, isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
+import { flagTrue, isSyntheticSendRecord } from "@/lib/platform/invoices/synthetic-isolation";
 
 export type SyntheticSendGuardOk = {
   ok: true;
@@ -28,11 +28,13 @@ export async function assertSyntheticInvoiceSendAllowed(
     inactive: unknown;
   },
 ): Promise<SyntheticSendGuardOk | SyntheticSendGuardFail> {
-  if (!isUnifiedSyntheticRecord({
+  if (!isSyntheticSendRecord({
     isTest: input.isTest,
     inactive: input.inactive,
     invoiceNumber: input.invoiceNumber,
     jobId: input.jobId,
+    notionId: input.notionId,
+    business: input.business,
   })) {
     return { ok: false, reason: "synthetic_record_required" };
   }

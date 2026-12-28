@@ -18,3 +18,9 @@ node --experimental-strip-types --import ./test/register.mjs scripts/stage2-offl
 ```
 
 The verifier stays OFF unless `--run` is passed, and even then it makes no network calls.
+
+Independent gate watchdog (default OFF, local isolated DB only):
+
+```bash
+node --experimental-strip-types --import ./test/register.mjs scripts/stage2-gate-watchdog.mts
+```

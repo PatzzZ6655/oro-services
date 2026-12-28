@@ -15,7 +15,7 @@ import {
   isPatPrivateTestInbox,
 } from "@/lib/platform/gmail-production/flags";
 import type { AuthoritativeInvoiceIdentity } from "@/lib/platform/gmail-production/auth";
-import { flagTrue, isUnifiedSyntheticRecord, STAGE2_PROBE_RECIPIENT } from "@/lib/platform/invoices/synthetic-isolation";
+import { flagTrue, isSyntheticSendRecord, STAGE2_PROBE_RECIPIENT } from "@/lib/platform/invoices/synthetic-isolation";
 import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
 
 export type AuthoritativeInvoiceSource = AuthoritativeInvoiceIdentity & {
@@ -161,11 +161,14 @@ export async function loadAuthoritativeInvoiceRecord(input: {
       rootInvoiceId: root.rootInvoiceId,
       liveVersion: String(Number(row.revision) || 1),
       jobId: row.job_id,
-      isSynthetic: isUnifiedSyntheticRecord({
+      isSynthetic: isSyntheticSendRecord({
         isTest: row.is_test,
         inactive: invoice[0]!.inactive,
         invoiceNumber,
         jobId: row.job_id,
+        notionId: invoice[0]!.notion_id,
+        business: row.business,
+        orgId: DEFAULT_ORG_ID,
       }),
       inactive: flagTrue(invoice[0]!.inactive),
       alreadySent: sent?.sent === true,

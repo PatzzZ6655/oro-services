@@ -101,6 +101,13 @@ test("F45 token cache is credential-scoped and rechecks stored exact scopes", as
   assert.equal(refreshes, 1);
 });
 
+test("F57 exclusive probe mode stays on when SEND is accidentally true", () => {
+  assert.equal(invoiceGmailProductionStage2bProbeOnly({
+    INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED: "true",
+    INVOICE_GMAIL_PRODUCTION_SEND_ENABLED: "true",
+  }), true);
+});
+
 test("F48 Stage 2 recipient stays on the Gmail inbox only", () => {
   assert.equal(isPatPrivateTestInbox("zhuyubskl@gmail.com"), true);
   assert.equal(isPatPrivateTestInbox("zhuyubskl@hotmail.com"), false);
@@ -111,13 +118,16 @@ test("F48 Stage 2 recipient stays on the Gmail inbox only", () => {
 });
 
 test("F43 unified synthetic predicate requires is_test, inactive, and TEST_INV_S", () => {
-  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901" }), true);
-  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: false, invoiceNumber: "TEST_INV_S901" }), false);
-  assert.equal(isUnifiedSyntheticRecord({ isTest: false, inactive: true, invoiceNumber: "TEST_INV_S901" }), false);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro", notionId: "stage2c-notion-s901", business: "emoro" }), true);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S901" }), false);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "TEST_INV_S903", jobId: "stage2c-synthetic-emoro" }), false);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: false, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro" }), false);
+  assert.equal(isUnifiedSyntheticRecord({ isTest: false, inactive: true, invoiceNumber: "TEST_INV_S901", jobId: "stage2c-synthetic-emoro" }), false);
   assert.equal(isUnifiedSyntheticRecord({ isTest: true, inactive: true, invoiceNumber: "EMB_INV_0199" }), false);
   assert.equal(isStage2cSyntheticNumber("TEST_INV_S901"), true);
   assert.equal(isStage2cSyntheticNumber("TEST_INV_S902"), true);
   assert.equal(isStage2cSyntheticNumber("TEST_INV_S001"), false);
+  assert.equal(isStage2cSyntheticNumber("TEST_INV_S903"), false);
   assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /inactive/);
   assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /TEST_INV_S%/);
 });
@@ -127,7 +137,7 @@ test("F44/F46 Stage 2B handler modes fail closed except probe and close-only gat
   const query = (async (sql: string) => {
     if (/^\s*(INSERT|UPDATE|DELETE|TRUNCATE)/i.test(sql)) writes.push(sql);
     if (sql.includes("to_regclass") || sql.includes("count(*)")) return [{ present: 6 }];
-    if (sql.includes("invoice_gmail_send_gate") && sql.includes("SELECT")) return [{ send_enabled: false, revoked: false }];
+    if (sql.includes("invoice_gmail_send_gate") && sql.includes("SELECT")) return [{ send_enabled: false, revoked: true }];
     return [];
   }) as Query;
   const env = {

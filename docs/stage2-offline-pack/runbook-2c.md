@@ -15,10 +15,22 @@
 ## Steps (future, not this PR)
 
 1. Isolated seed on a non-production database after explicit authorization.
+   Production safe-entry (not this PR): keep the local-only URL guard; require a separate Pat authorization; rehearse on an isolated database; never point the seeder at live Neon.
 2. Approve one synthetic invoice.
 3. Enqueue, wait out the 10 minute undo window.
 4. Dispatch with mock or later approved live transport.
 5. Treat unknown as frozen. Never retry unknown.
+
+## Combined 2C+D emergency recovery
+
+1. Owner close-only gate for both brands (`send_enabled=false`, `revoked=true`).
+2. Run the offline watchdog with `--run` only against an isolated database if a session deadline passed and no request arrived.
+3. Do not replay unknown sends. Read back outbox/barrier/gate rows and log the incident. Do not reopen a revoked gate.
+
+## Credential retention vs revocation (future decision, not this PR)
+
+- Encrypted production env stays unset in Stage 2A.
+- After a later approved 2C window, Pat chooses retain-for-reconcile versus revoke-refresh-token. Either choice is recorded; this PR does neither.
 
 ## Evidence template
 

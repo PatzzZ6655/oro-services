@@ -9,7 +9,7 @@
 - `platform.invoice_gmail_send_gate` 主键 `(org_id, business)`，`send_enabled` 默认 `false`；缺行视为关闭。
 - `platform.invoice_send_approval.expires_at`、单次 `consumed_at`、PDF SHA-256 绑定。
 - `platform.email_outbox.scheduled_send_at`（入队时刻 + 10 分钟）。
-- 无需 JSONB 窗口列。到期由数据库 `NOW()` 判定，并自动把 gate 写回 `send_enabled=false`。
+- 无需 JSONB 窗口列。会话绝对截止时间写入既有 `updated_by` 元数据 `session_deadline=`。到期由锁后 `clock_timestamp()` 判定，并自动把 gate 写回 `send_enabled=false` 且 `revoked=true`。
 
 ## 开关与凭据（全部默认 OFF）
 
@@ -97,7 +97,7 @@ CLI 播种器：`scripts/seed-stage2c-synthetic-fixtures.mts`。无 HTTP 路由�
 - close-only `mode: "gate"` 不需要 `jobId`、`invoiceNumber`、`SEND_ENABLED` 或可发送真票。
 - 必须 owner + 显式 `org_id` + 显式 `business` + `enabled: false`。该路径永不启用发送。
 - `atomicBeforePost`（`production-send.ts` 第 516–519 行）使用 `WHERE org_id = $1 AND business = $2`，`rowCount !== 1` 失败关闭。
-- 每次发送前用数据库 `NOW()` 检查批准到期与剩余窗口；到期自动 lock-back。
+- 每次发送前在取得行锁后用 `clock_timestamp()` 检查批准到期、剩余窗口与会话截止；到期或剩余不足 90 秒立即 lock-back（`send_enabled=false`，`revoked=true`）。
 - Stage 2C 最多 2 次独立单次授权，绑定 PDF SHA-256。unknown 永不自动重试。
 
 ## F47–F51
@@ -107,6 +107,16 @@ CLI 播种器：`scripts/seed-stage2c-synthetic-fixtures.mts`。无 HTTP 路由�
 - F49：批准 15 分钟；入队 `scheduledSendAt` + 10 分钟；剩余窗口少于 90 秒则停止，不放宽、不自动再批准。
 - F50：隔离 PostgreSQL 18 负向测试覆盖 gate OFF、到期、版本漂移、伪造收件人、并发、中途关闸、unknown 冻结、ledger 只追加、真票不变。
 - F51：批准门拆成 2A → 2B → 2C+D，见 `docs/stage2-offline-pack/`。
+
+## F52–F58
+
+- F52：绝对会话截止、`clock_timestamp()`、关闭/lock-back 一律 `revoked=true`、独立 watchdog `scripts/stage2-gate-watchdog.mts`。
+- F53：合成绑定收紧到固定夹具；预算在单事务内计数全部已签发授权，撤销不恢复额度；POST 前再次核验绑定。
+- F54：approve → enqueue → dispatch → prePOST 全链路版本与哈希 CAS。
+- F55：seeder 用 `new URL` 校验本地主机，强制 `--expected-db`，整段种子同一事务。生产安全入口仍需单独 Pat 授权，本 PR 不执行。
+- F56：合成 job 以 `inactive=true` / `Cancelled` 隔离，并从 jobs 列表、日历、催办、售后等路径排除；12 表 MD5 指纹回归。
+- F57：`STAGE2_PROBE_ENABLED=true` 为排他模式，即使 SEND/RECONCILE 误开也拒绝全部写模式。
+- F58：双品牌经真实 handler 走完 approve/enqueue/dispatch/reconcile 至 `sent_confirmed`。
 
 ## 明确不在本 PR 做的事
 

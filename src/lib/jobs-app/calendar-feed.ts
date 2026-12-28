@@ -359,6 +359,7 @@ const visitSql = `SELECT v.id AS visit_id, v.job_id, v.visit_date, v.visit_time,
     FROM platform.jobs j
     LEFT JOIN platform.contacts cust ON cust.notion_id = j.customer_id
     WHERE substring(j.scheduled_at from 1 for 10) >= $1 AND substring(j.scheduled_at from 1 for 10) <= $2
+      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
       AND NOT EXISTS (SELECT 1 FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')`;
 
 export type UnscheduledJob = {
@@ -375,7 +376,8 @@ const unscheduledSql = `SELECT j.notion_id AS id, j.business, COALESCE(j.address
       COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones,
       (SELECT count(*) FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')::text AS visits
     FROM platform.jobs j
-    WHERE COALESCE(j.scheduled_at, '') = ''`;
+    WHERE COALESCE(j.scheduled_at, '') = ''
+      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')`;
 
 export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<UnscheduledJob[]> {
   const rows = await query<{ id: string; business: string; address: string; title: string; status: string; scheduled: string; phones: string; visits: string }>(unscheduledSql);
