@@ -48,6 +48,7 @@ import {
   type DurableAttachmentStore,
 } from "@/lib/platform/gmail-production/attachment-store";
 import { assertLiveSendGateOpen } from "@/lib/platform/gmail-production/send-gate";
+import { closeBothBrandsOnFatalSend } from "@/lib/platform/gmail-production/watchdog";
 import { bodySha256, buildProductionMime, type ProductionMimeAttachment } from "@/lib/platform/gmail-production/mime";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
 import {
@@ -73,6 +74,9 @@ export type ProductionSendResult = {
   deliveryState: "sent_confirmed" | "accepted_unverified" | "unknown" | "failed" | "disabled" | "blocked" | "queued";
   providerMessageId: string;
   row: EmailOutboxRow | null;
+  alertRequired?: boolean;
+  backupCloseOnlyRequired?: boolean;
+  fatalLockbackFailed?: boolean;
 };
 
 export type ProductionBeforePost = () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -114,6 +118,18 @@ function empty(reason: string, status: string, deliveryState: ProductionSendResu
     providerMessageId: "",
     row: null,
   };
+}
+
+async function lockbackAfterFatalSend(query: Query, updatedBy: string): Promise<{ alertRequired: boolean; backupCloseOnlyRequired: boolean; fatalLockbackFailed: boolean }> {
+  try {
+    const closed = await closeBothBrandsOnFatalSend({ query, updatedBy });
+    if (!closed.ok) {
+      return { alertRequired: true, backupCloseOnlyRequired: true, fatalLockbackFailed: true };
+    }
+    return { alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false };
+  } catch {
+    return { alertRequired: true, backupCloseOnlyRequired: true, fatalLockbackFailed: true };
+  }
 }
 
 function productionIdempotencyKey(input: {
@@ -1032,7 +1048,8 @@ export async function dispatchProductionGmailSend(input: {
         lastError: delivered.error,
         now,
       });
-      return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
+      const lockback = await lockbackAfterFatalSend(input.query, "stage2-unknown-lockback");
+      return { ...empty("unknown", "unknown", "unknown"), ...lockback, row: await readEmailOutbox(input.query, outbox.id) };
     }
     const started = await input.query<{ http_post_started_at: string | Date | null }>(
       `SELECT http_post_started_at FROM platform.invoice_send_family_barrier
@@ -1051,7 +1068,8 @@ export async function dispatchProductionGmailSend(input: {
         now,
       });
       await markOutbox(input.query, outbox.id, claimToken, "unknown", delivered.error, { deliveryState: "unknown" }, now);
-      return { ...empty("unknown", "unknown", "unknown"), row: await readEmailOutbox(input.query, outbox.id) };
+      const lockback = await lockbackAfterFatalSend(input.query, "stage2-unknown-lockback");
+      return { ...empty("unknown", "unknown", "unknown"), ...lockback, row: await readEmailOutbox(input.query, outbox.id) };
     }
     try {
       await failCleanPrePost({ query: input.query, outbox, claimToken, barrier, reason: delivered.error, now });
@@ -1106,6 +1124,7 @@ export async function dispatchProductionGmailSend(input: {
       lastError: "post_send_commit_failed",
       now,
     }).catch(() => null);
+    const lockback = await lockbackAfterFatalSend(input.query, "stage2-fatal-lockback");
     return {
       ok: false,
       sent: false,
@@ -1115,6 +1134,7 @@ export async function dispatchProductionGmailSend(input: {
       deliveryState: "unknown",
       providerMessageId: delivered.providerMessageId,
       row: await readEmailOutbox(input.query, outbox.id),
+      ...lockback,
     };
   }
 }

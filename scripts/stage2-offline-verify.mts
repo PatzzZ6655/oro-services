@@ -9,6 +9,7 @@ import {
   invoiceGmailProductionSendEnabled,
   invoiceGmailProductionStage2ProbeEnabled,
   invoiceGmailProductionSyntheticProbeEnabled,
+  invoiceGmailProductionWatchdogEnabled,
   productionGmailCredentialsPresent,
 } from "@/lib/platform/gmail-production/flags";
 
@@ -20,6 +21,7 @@ const flags = {
   customer: invoiceGmailProductionCustomerSendEnabled({}),
   synthetic: invoiceGmailProductionSyntheticProbeEnabled({}),
   stage2: invoiceGmailProductionStage2ProbeEnabled({}),
+  watchdog: invoiceGmailProductionWatchdogEnabled({}),
   credentials: productionGmailCredentialsPresent({}),
 };
 
