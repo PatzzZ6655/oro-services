@@ -199,7 +199,7 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
       query<{ notion_id: string; title: string; status: string | null; contact_state: string; property_id: string | null; address: string | null; intro_email_status: string | null }>(
         `SELECT j.notion_id, j.title, j.status, j.contact_state, j.property_id, p.address, j.intro_email_status
          FROM platform.jobs j LEFT JOIN platform.properties p ON p.notion_id = j.property_id
-         WHERE j.business = $1`,
+         WHERE j.business = $1 AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')`,
         [business],
       ),
       query<{ notion_id: string; quote_number: string; status: string | null; issue_date: unknown; quoted_amount_ex_gst: unknown }>(
@@ -207,7 +207,7 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
         [business],
       ),
       query<{ notion_id: string; invoice_number: string; status: string | null; invoice_type: string | null; issue_date: unknown; amount_ex_gst: unknown; reminder_send: boolean | null; pm_email: string | null }>(
-        `SELECT notion_id, invoice_number, status, invoice_type, issue_date, amount_ex_gst, reminder_send, pm_email FROM platform.invoices WHERE business = $1`,
+        `SELECT notion_id, invoice_number, status, invoice_type, issue_date, amount_ex_gst, reminder_send, pm_email FROM platform.invoices WHERE business = $1 AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%'`,
         [business],
       ),
       query<{ notion_id: string; warranty_number: string; status: string | null; aftercare_stage: string | null; start_date: unknown }>(

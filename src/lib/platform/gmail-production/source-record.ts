@@ -15,10 +15,13 @@ import {
   isPatPrivateTestInbox,
 } from "@/lib/platform/gmail-production/flags";
 import type { AuthoritativeInvoiceIdentity } from "@/lib/platform/gmail-production/auth";
+import { flagTrue, isSyntheticSendRecord, STAGE2_PROBE_RECIPIENT } from "@/lib/platform/invoices/synthetic-isolation";
+import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
 
 export type AuthoritativeInvoiceSource = AuthoritativeInvoiceIdentity & {
   jobId: string;
   isSynthetic: boolean;
+  inactive: boolean;
   alreadySent: boolean;
   recipient: string;
   fromHeader: string;
@@ -100,7 +103,7 @@ export async function loadAuthoritativeInvoiceRecord(input: {
   invoiceNumber: string;
 }): Promise<{
   ok: true;
-  record: AuthoritativeInvoiceIdentity & { jobId: string; isSynthetic: boolean; alreadySent: boolean; revision: number; supersedesId: string };
+  record: AuthoritativeInvoiceIdentity & { jobId: string; isSynthetic: boolean; inactive: boolean; alreadySent: boolean; revision: number; supersedesId: string };
 } | { ok: false; reason: string }> {
   let rows: {
     id: string;
@@ -128,10 +131,10 @@ export async function loadAuthoritativeInvoiceRecord(input: {
   const row = rows[0]!;
   if (row.business !== "emoro" && row.business !== "emporo") return { ok: false, reason: "brand_mismatch" };
   const invoiceNumber = (row.number ?? "").trim() || (row.note ?? "").trim() || input.invoiceNumber.trim();
-  let invoice: { notion_id: string; business: string }[];
+  let invoice: { notion_id: string; business: string; inactive: unknown }[];
   try {
     invoice = await input.query(
-      `SELECT notion_id, business FROM platform.invoices WHERE invoice_number = $1`,
+      `SELECT notion_id, business, inactive FROM platform.invoices WHERE invoice_number = $1`,
       [invoiceNumber],
     );
   } catch {
@@ -158,7 +161,16 @@ export async function loadAuthoritativeInvoiceRecord(input: {
       rootInvoiceId: root.rootInvoiceId,
       liveVersion: String(Number(row.revision) || 1),
       jobId: row.job_id,
-      isSynthetic: row.is_test === true,
+      isSynthetic: isSyntheticSendRecord({
+        isTest: row.is_test,
+        inactive: invoice[0]!.inactive,
+        invoiceNumber,
+        jobId: row.job_id,
+        notionId: invoice[0]!.notion_id,
+        business: row.business,
+        orgId: DEFAULT_ORG_ID,
+      }),
+      inactive: flagTrue(invoice[0]!.inactive),
       alreadySent: sent?.sent === true,
       revision: Number(row.revision) || 1,
       supersedesId: row.supersedes_id ?? "",
@@ -172,15 +184,33 @@ export async function loadAuthoritativeInvoiceSource(input: {
   invoiceNumber: string;
   env?: Record<string, string | undefined>;
   pmEmail?: string;
+  allowStage1MockSynthetic?: boolean;
 }): Promise<{ ok: true; source: AuthoritativeInvoiceSource } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
   const loaded = await loadAuthoritativeInvoiceRecord(input);
   if (!loaded.ok) return loaded;
-  const guard = await assertInvoiceSendAllowed(input.query, {
-    notionId: loaded.record.notionId,
-    business: loaded.record.business,
-    invoiceNumber: loaded.record.invoiceNumber,
-  });
+  const syntheticRequired = invoiceGmailProductionSyntheticProbeEnabled(env) || !invoiceGmailProductionCustomerSendEnabled(env);
+  const stage1Mock = input.allowStage1MockSynthetic === true && loaded.record.inactive && loaded.record.invoiceNumber.startsWith("TEST_INV_S");
+  if (syntheticRequired) {
+    if (!invoiceGmailProductionSyntheticProbeEnabled(env)) return { ok: false, reason: "synthetic_probe_off" };
+    if (loaded.record.isSynthetic !== true && !stage1Mock) return { ok: false, reason: "synthetic_record_required" };
+  }
+  const guard = syntheticRequired
+    ? await assertSyntheticInvoiceSendAllowed(input.query, {
+      notionId: loaded.record.notionId,
+      business: loaded.record.business,
+      invoiceNumber: loaded.record.invoiceNumber,
+      invoiceId: loaded.record.invoiceId,
+      jobId: loaded.record.jobId,
+      isTest: loaded.record.isSynthetic || stage1Mock,
+      inactive: loaded.record.inactive,
+      allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
+    })
+    : await assertInvoiceSendAllowed(input.query, {
+      notionId: loaded.record.notionId,
+      business: loaded.record.business,
+      invoiceNumber: loaded.record.invoiceNumber,
+    });
   if (!guard.ok) return { ok: false, reason: guard.reason };
   if (loaded.record.revision !== guard.lifecycleVersion) {
     return { ok: false, reason: "version_mismatch" };
@@ -224,11 +254,8 @@ export async function loadAuthoritativeInvoiceSource(input: {
   }
   if (!verified.ok) return verified;
 
-  const syntheticRequired = invoiceGmailProductionSyntheticProbeEnabled(env) || !invoiceGmailProductionCustomerSendEnabled(env);
   if (syntheticRequired) {
-    if (!invoiceGmailProductionSyntheticProbeEnabled(env)) return { ok: false, reason: "synthetic_probe_off" };
-    if (loaded.record.isSynthetic !== true) return { ok: false, reason: "synthetic_record_required" };
-    const probe = "zhuyubskl@gmail.com";
+    const probe = STAGE2_PROBE_RECIPIENT;
     if (!isPatPrivateTestInbox(probe)) return { ok: false, reason: "synthetic_recipient_required" };
     const subject = `[SYNTHETIC PROBE] Tax Invoice ${loaded.record.invoiceNumber}`;
     const bodyText = `Synthetic supervised production probe for ${loaded.record.invoiceNumber}.`;

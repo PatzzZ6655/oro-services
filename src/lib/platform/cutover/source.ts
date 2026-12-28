@@ -427,7 +427,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
     `SELECT i.notion_id, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.issue_date, i.paid_date, c.name AS customer_name
      FROM platform.invoices i
      LEFT JOIN platform.contacts c ON c.notion_id = i.customer_id
-     WHERE i.business = $1 AND coalesce(i.inactive, false) = false`,
+     WHERE i.business = $1 AND coalesce(i.inactive, false) = false AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%'`,
     [business],
   ).catch(() => []);
   return rows.flatMap((row) => {
@@ -526,7 +526,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
     `SELECT i.notion_id, i.business, i.invoice_number, i.job_id, i.status, i.invoice_type, i.amount_ex_gst, i.issue_date, i.notion_created_at, i.copied_at, i.paid_date, j.address
      FROM platform.invoices i
      LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
-     WHERE coalesce(i.inactive, false) = false AND ($1 = 'all' OR i.business = $1)
+     WHERE coalesce(i.inactive, false) = false AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%' AND ($1 = 'all' OR i.business = $1)
      ORDER BY COALESCE(i.notion_created_at, i.copied_at) DESC NULLS LAST`,
     [business],
   ).catch(() => []);

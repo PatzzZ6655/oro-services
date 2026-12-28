@@ -9,11 +9,27 @@ import {
 } from "@/lib/platform/gmail-production/flags";
 
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+export const GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo";
 export const PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS = 10_000;
 export const PRODUCTION_GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const PRODUCTION_GMAIL_METADATA_SCOPE = "https://www.googleapis.com/auth/gmail.metadata";
+export const EXACT_PRODUCTION_GMAIL_SCOPES = [
+  PRODUCTION_GMAIL_SEND_SCOPE,
+  PRODUCTION_GMAIL_METADATA_SCOPE,
+] as const;
 
-type CachedToken = { accessToken: string; expiresAtMs: number; fingerprint: string };
+const REJECTED_BROAD_SCOPES = [
+  "https://mail.google.com/",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.compose",
+  "https://www.googleapis.com/auth/gmail.insert",
+  "https://www.googleapis.com/auth/gmail.settings.basic",
+  "https://www.googleapis.com/auth/gmail.settings.sharing",
+  "https://www.googleapis.com/auth/gmail.labels",
+] as const;
+
+type CachedToken = { accessToken: string; expiresAtMs: number; fingerprint: string; scopes: string };
 
 const memoryTokens = new Map<string, CachedToken>();
 
@@ -32,21 +48,58 @@ export function productionCredentialFingerprint(env: Record<string, string | und
   return createHash("sha256").update(material).digest("hex");
 }
 
-function requiredScopes(env: Record<string, string | undefined>): string[] {
-  const configured = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? "").trim();
-  const scopes = [PRODUCTION_GMAIL_SEND_SCOPE, PRODUCTION_GMAIL_METADATA_SCOPE];
-  if (configured && !scopes.includes(configured)) scopes.push(configured);
-  return scopes;
+function parseScopeSet(returned: string): string[] {
+  return returned.split(/\s+/).map((item) => item.trim()).filter(Boolean);
 }
 
-function scopesSatisfied(returned: string, env: Record<string, string | undefined>): boolean {
-  if (!returned.trim()) return true;
-  const granted = new Set(returned.split(/\s+/).map((item) => item.trim()).filter(Boolean));
-  return requiredScopes(env).every((scope) => granted.has(scope) || granted.has("https://mail.google.com/"));
+export function scopesSatisfied(returned: string, env: Record<string, string | undefined> = {}): boolean {
+  void env;
+  if (!returned.trim()) return false;
+  const granted = parseScopeSet(returned);
+  if (granted.some((scope) => (REJECTED_BROAD_SCOPES as readonly string[]).includes(scope))) return false;
+  const expected = new Set<string>(EXACT_PRODUCTION_GMAIL_SCOPES);
+  if (granted.length !== expected.size) return false;
+  return granted.every((scope) => expected.has(scope));
+}
+
+function configuredScopeAllowed(env: Record<string, string | undefined>): boolean {
+  const configured = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? "").trim();
+  if (!configured) return true;
+  return configured === PRODUCTION_GMAIL_METADATA_SCOPE || configured === PRODUCTION_GMAIL_SEND_SCOPE;
 }
 
 export function haltProductionGmailAuth(env: Record<string, string | undefined> = process.env): void {
   memoryTokens.delete(productionCredentialFingerprint(env));
+}
+
+async function verifyScopeViaTokeninfo(input: {
+  accessToken: string;
+  fetchImpl: ProductionFetch;
+}): Promise<{ ok: true; scope: string } | { ok: false; reason: string }> {
+  let response: Response;
+  try {
+    const url = new URL(GOOGLE_TOKENINFO_URL);
+    url.searchParams.set("access_token", input.accessToken);
+    response = await input.fetchImpl(url, {
+      method: "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, reason: "tokeninfo_failed" };
+  }
+  const text = await response.text().catch(() => "");
+  if (!response.ok) return { ok: false, reason: "tokeninfo_rejected" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "tokeninfo_invalid" };
+  }
+  if (!parsed || typeof parsed !== "object") return { ok: false, reason: "tokeninfo_invalid" };
+  const scope = typeof (parsed as { scope?: unknown }).scope === "string" ? (parsed as { scope: string }).scope : "";
+  if (!scopesSatisfied(scope)) return { ok: false, reason: "token_scope_mismatch" };
+  return { ok: true, scope };
 }
 
 export async function refreshProductionGmailAccessToken(input: {
@@ -58,10 +111,15 @@ export async function refreshProductionGmailAccessToken(input: {
   if (!productionGmailCredentialsPresent(env)) {
     return { ok: false, reason: "credentials_absent" };
   }
+  if (!configuredScopeAllowed(env)) return { ok: false, reason: "token_scope_mismatch" };
   const now = input.now ?? new Date();
   const fingerprint = productionCredentialFingerprint(env);
   const cached = memoryTokens.get(fingerprint);
   if (cached && cached.expiresAtMs - 30_000 > now.getTime()) {
+    if (!scopesSatisfied(cached.scopes, env)) {
+      memoryTokens.delete(fingerprint);
+      return { ok: false, reason: "token_scope_mismatch" };
+    }
     return { ok: true, accessToken: cached.accessToken };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -105,17 +163,23 @@ export async function refreshProductionGmailAccessToken(input: {
   const expiresIn = typeof (parsed as { expires_in?: unknown }).expires_in === "number"
     ? (parsed as { expires_in: number }).expires_in
     : 0;
-  const scope = typeof (parsed as { scope?: unknown }).scope === "string"
+  let scope = typeof (parsed as { scope?: unknown }).scope === "string"
     ? (parsed as { scope: string }).scope
     : "";
   if (!accessToken || tokenType !== "Bearer" || !(expiresIn > 0)) {
     return { ok: false, reason: "token_response_invalid" };
+  }
+  if (!scope.trim()) {
+    const tokeninfo = await verifyScopeViaTokeninfo({ accessToken, fetchImpl });
+    if (!tokeninfo.ok) return tokeninfo;
+    scope = tokeninfo.scope;
   }
   if (!scopesSatisfied(scope, env)) return { ok: false, reason: "token_scope_mismatch" };
   memoryTokens.set(fingerprint, {
     accessToken,
     expiresAtMs: now.getTime() + expiresIn * 1000,
     fingerprint,
+    scopes: scope,
   });
   return { ok: true, accessToken };
 }

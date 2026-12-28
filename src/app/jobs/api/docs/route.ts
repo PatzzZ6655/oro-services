@@ -82,6 +82,8 @@ async function billingDocs(kind: DocListKind, business: Business | "all"): Promi
             EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent' AND e.detail->>'emailed' = 'true') AS emailed
      FROM platform.billing_docs d
      WHERE d.kind = $1 AND ($2 = 'all' OR d.business = $2)
+       AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902')
+       AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
      ORDER BY d.created_at DESC`,
     [kind, business],
   ).catch(() => []);
