@@ -24,3 +24,15 @@ Independent gate watchdog (default OFF, local isolated DB only):
 ```bash
 node --experimental-strip-types --import ./test/register.mjs scripts/stage2-gate-watchdog.mts
 ```
+
+Production safe-entry seeder (CLI-only, default OFF, live execution HOLD / UNAPPROVED):
+
+```bash
+node --experimental-strip-types --import ./test/register.mjs scripts/stage2c-production-safe-entry-seed.mts
+```
+
+Online auto-lockback watchdog CLI (default OFF; cron activation HOLD / UNAPPROVED):
+
+```bash
+node --experimental-strip-types --import ./test/register.mjs scripts/stage2cd-online-watchdog.mts
+```

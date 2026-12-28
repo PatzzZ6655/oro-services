@@ -10,19 +10,39 @@
 - [ ] `enabled: false` / `sendEnabled: false`
 - [ ] No requirement for `jobId`, invoice number, or `SEND_ENABLED=true`
 
-## Steps (future, not this PR)
+## Online auto-lockback watchdog (implemented offline, cron HOLD / UNAPPROVED)
+
+Library: `src/lib/platform/gmail-production/watchdog.ts`  
+Default-OFF route: `POST /internal/api/platform/invoice-gmail/watchdog`  
+Flag: `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED` (only the exact string `true` enables it)  
+CLI: `scripts/stage2cd-online-watchdog.mts` (default OFF; this PR keeps `--run` isolated-local only)  
+Local Stage 2A CLI remains `scripts/stage2-gate-watchdog.mts`
+
+The watchdog:
+
+- Uses real-time `clock_timestamp()` inside a transaction with `FOR UPDATE` row locks.
+- Scans `platform.invoice_gmail_send_gate` for any open gate (`send_enabled = true`) whose `session_deadline` has passed, is missing/malformed, is inside the 90 second remaining-window floor, or exceeds the 15 minute authorized ceiling.
+- Unconditionally locks back (`send_enabled = false`, `revoked = true`) even with zero incoming send requests, preserving existing `updated_by` audit metadata.
+- Never reopens a gate, never replays `unknown` sends, never touches real invoices.
+- Is idempotent across concurrent watchdog ticks and stale serverless instances.
+
+Owner session or internal `Authorization: Bearer $CRON_SECRET` is required after the flag is on. Auth failure is rejected. Default-OFF rejects before any database write.
+
+**Do not add this route to `vercel.json` cron or OpenClaw cron in this PR.** Cron activation stays **HOLD / UNAPPROVED** until Pat separately approves Stage 2C+D.
+
+## Steps (future, not this PR) — HOLD / UNAPPROVED
 
 1. Call close-only `mode: "gate"`.
 2. Confirm `send_enabled=false` and `revoked=true` for that `(org_id, business)` only.
 3. Confirm expiry uses `clock_timestamp()` after row locks and lock-back needs no human click.
 4. Confirm enable is impossible on the decoupled close-only path.
-5. If zero requests arrive after the session deadline, the local-only watchdog can lock the gate on an isolated database.
+5. If zero requests arrive after the session deadline, the isolated watchdog can lock the gate. Live independent shutdown stays default-OFF.
 6. Gate enable requires an explicit absolute `sessionDeadline`. Duplicate open, extend, or reopen after revoke is rejected.
-7. `scripts/stage2-gate-watchdog.mts` is local-only today. Live independent shutdown is not deployed and needs separate formal approval.
+7. Live cron / production watchdog activation needs separate formal approval.
 
 ## Evidence template
 
 - Gate row before/after
-- DB `NOW()` vs approval `expires_at`
-- Outbox/barrier state if a send was in flight
+- DB `clock_timestamp()` vs approval `expires_at` / `session_deadline`
+- Outbox/barrier state if a send was in flight (`unknown` stays frozen)
 - Approval: **UNAPPROVED — offline ready only**

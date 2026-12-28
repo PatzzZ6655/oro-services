@@ -7,6 +7,7 @@ export {
   invoiceGmailProductionApprovalEnabled,
   invoiceGmailProductionReconcileEnabled,
   invoiceGmailProductionSendEnabled,
+  invoiceGmailProductionWatchdogEnabled,
   productionGmailCredentialsPresent,
   productionGmailSendReady,
 } from "@/lib/platform/gmail-production/flags";
