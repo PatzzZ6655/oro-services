@@ -11,10 +11,13 @@ import type { Query } from "@/lib/jobs/queries";
 import {
   closedSafeEntryReason,
   endpointFromHostname,
+  inspectExecutingCodeTree,
   prepareSafeEntryConnect,
+  productionSafeEntryPgSsl,
   receiptContainsSecrets,
   runProductionSafeEntrySeed,
-  STAGE2_SAFE_ENTRY_CODE_SHA_ENV,
+  sha256Equal,
+  sha256Hex,
   STAGE2_SAFE_ENTRY_DATABASE_URL_ENV,
 } from "@/lib/platform/gmail-production/production-safe-entry";
 
@@ -41,13 +44,24 @@ async function main(): Promise<void> {
   if (isolated === production) refuse(isolated ? "production_mode_required" : "isolated_test_mode_required");
   const mode = isolated ? "isolated" as const : "production" as const;
   const approvalFile = arg("--approval-file");
-  const approvalSha256 = arg("--approval-sha256");
+  const approvalSha256 = arg("--expected-approval-sha256") || arg("--approval-sha256");
   const databaseUrl = (process.env[STAGE2_SAFE_ENTRY_DATABASE_URL_ENV] ?? "").trim();
-  const expectedCodeSha = (arg("--code-sha") || process.env[STAGE2_SAFE_ENTRY_CODE_SHA_ENV] || "").trim().toLowerCase();
+  const expectedCodeSha = arg("--code-sha").trim().toLowerCase();
   if (!approvalFile) refuse("approval_file_required");
   if (!approvalSha256) refuse("approval_sha256_required");
   if (!databaseUrl) refuse("database_url_required");
   if (!expectedCodeSha) refuse("approval_code_sha_required");
+  if (mode === "production" && (process.env.STAGE2_SAFE_ENTRY_CODE_SHA || process.env.VERCEL_GIT_COMMIT_SHA || process.env.STAGE2_SAFE_ENTRY_TREE_SHA)) {
+    const tree = inspectExecutingCodeTree({ mode });
+    if (!tree.ok) refuse(tree.reason);
+    const envSha = (
+      process.env.VERCEL_GIT_COMMIT_SHA
+      || process.env.STAGE2_SAFE_ENTRY_TREE_SHA
+      || process.env.STAGE2_SAFE_ENTRY_CODE_SHA
+      || ""
+    ).trim().toLowerCase();
+    if (envSha && envSha !== tree.sha) refuse("env_code_sha_spoof_rejected");
+  }
 
   let approvalBytes: Buffer;
   try {
@@ -55,6 +69,11 @@ async function main(): Promise<void> {
   } catch {
     refuse("approval_file_unreadable");
   }
+
+  const rawSha256 = sha256Hex(approvalBytes);
+  if (!sha256Equal(rawSha256, approvalSha256)) refuse("approval_sha256_mismatch");
+  const tree = inspectExecutingCodeTree({ mode });
+  if (!tree.ok) refuse(tree.reason);
 
   const prepared = prepareSafeEntryConnect({
     approvalBytes,
@@ -65,7 +84,11 @@ async function main(): Promise<void> {
   });
   if (!prepared.ok) refuse(prepared.reason);
 
-  const client = new pg.Client({ connectionString: databaseUrl, statement_timeout: 30_000 });
+  const client = new pg.Client({
+    connectionString: databaseUrl,
+    statement_timeout: 30_000,
+    ssl: mode === "production" ? productionSafeEntryPgSsl() : undefined,
+  });
   const cleanup = async () => {
     await client.end().catch(() => undefined);
   };

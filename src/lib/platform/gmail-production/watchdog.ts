@@ -18,6 +18,21 @@ export { invoiceGmailProductionWatchdogEnabled };
 export const ONLINE_WATCHDOG_LOCK = "stage2-online-auto-lockback-watchdog";
 export const SESSION_DEADLINE_CEILING_MS = 15 * 60 * 1000;
 export const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
+/**
+ * Bounded in-flight lease for `status='sending'`. Schema 068 has no dedicated
+ * `lease_expires_at`; the authoritative lease is `claimed_at` + `claim_token`
+ * on `platform.email_outbox`. Token refresh (10s) + Gmail send (20s) + DB
+ * commit fit inside this TTL. Past the TTL the attempt is stranded.
+ */
+export const SENDING_LEASE_TTL_MS = 90 * 1000;
+
+export type WatchdogAlertMetadata = {
+  required: boolean;
+  reason: string | null;
+  brands: readonly ["emoro", "emporo"];
+  backupCloseOnlyRequired: boolean;
+  fatalLockbackFailed: boolean;
+};
 
 export type OnlineWatchdogResult = {
   ok: true;
@@ -25,15 +40,59 @@ export type OnlineWatchdogResult = {
   skipped: boolean;
   scanned: number;
   replayedUnknown: false;
+  alertRequired: boolean;
+  backupCloseOnlyRequired: boolean;
+  fatalLockbackFailed: boolean;
+  alert: WatchdogAlertMetadata;
 } | {
   ok: false;
   reason: string;
   locked: number;
   skipped: boolean;
   replayedUnknown: false;
+  alertRequired: boolean;
+  backupCloseOnlyRequired: boolean;
+  fatalLockbackFailed: boolean;
+  alert: WatchdogAlertMetadata;
 };
 
-function parseClock(value: string | Date | undefined): Date | null {
+const DUAL_BRANDS = ["emoro", "emporo"] as const;
+
+function emptyAlert(): WatchdogAlertMetadata {
+  return {
+    required: false,
+    reason: null,
+    brands: DUAL_BRANDS,
+    backupCloseOnlyRequired: false,
+    fatalLockbackFailed: false,
+  };
+}
+
+function freezeAlert(reason: string, lockbackFailed: boolean): WatchdogAlertMetadata {
+  return {
+    required: true,
+    reason,
+    brands: DUAL_BRANDS,
+    backupCloseOnlyRequired: true,
+    fatalLockbackFailed: lockbackFailed,
+  };
+}
+
+function skippedResult(): OnlineWatchdogResult {
+  return {
+    ok: true,
+    locked: 0,
+    skipped: true,
+    scanned: 0,
+    replayedUnknown: false,
+    alertRequired: false,
+    backupCloseOnlyRequired: false,
+    fatalLockbackFailed: false,
+    alert: emptyAlert(),
+  };
+}
+
+function parseClock(value: string | Date | undefined | null): Date | null {
   if (value instanceof Date && Number.isFinite(value.getTime())) return value;
   const parsed = Date.parse(String(value ?? ""));
   return Number.isFinite(parsed) ? new Date(parsed) : null;
@@ -53,6 +112,22 @@ export function gateRequiresLockback(input: {
   if (deadline.getTime() - input.now.getTime() < REMAINING_WINDOW_SAFETY_MS) return true;
   if (deadline.getTime() - input.now.getTime() > SESSION_DEADLINE_CEILING_MS) return true;
   return false;
+}
+
+export function sendingLeaseIsValid(input: {
+  status: string;
+  claimedAt: string | Date | null | undefined;
+  claimToken: string | null | undefined;
+  now: Date;
+  leaseTtlMs?: number;
+}): boolean {
+  if (input.status !== "sending") return false;
+  const token = (input.claimToken ?? "").trim();
+  if (!token) return false;
+  const claimedAt = parseClock(input.claimedAt ?? null);
+  if (!claimedAt) return false;
+  const ttl = input.leaseTtlMs ?? SENDING_LEASE_TTL_MS;
+  return claimedAt.getTime() + ttl > input.now.getTime();
 }
 
 export type DualBrandLockbackResult =
@@ -113,15 +188,85 @@ export async function closeBothBrandsOnFatalSend(input: {
   }
 }
 
-async function sessionHasUnknownOrFatalSend(query: Query): Promise<boolean> {
-  const outbox = await query<{ n: string | number }>(
-    `SELECT count(*)::int AS n
+export async function runBackupCloseOnlyLockback(input: {
+  query: Query;
+  enabled?: boolean;
+  updatedBy?: string;
+}): Promise<OnlineWatchdogResult> {
+  if (input.enabled !== true) return skippedResult();
+  if (!(await detectStage1SchemaReady(input.query))) {
+    return {
+      ok: false,
+      reason: "stage1_schema_absent",
+      locked: 0,
+      skipped: false,
+      replayedUnknown: false,
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+      fatalLockbackFailed: true,
+      alert: freezeAlert("stage1_schema_absent", true),
+    };
+  }
+  const closed = await closeBothBrandsOnFatalSend({
+    query: input.query,
+    updatedBy: (input.updatedBy ?? "stage2-backup-close-only").trim() || "stage2-backup-close-only",
+  });
+  if (!closed.ok) {
+    return {
+      ok: false,
+      reason: closed.reason,
+      locked: 0,
+      skipped: false,
+      replayedUnknown: false,
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+      fatalLockbackFailed: true,
+      alert: freezeAlert("backup_close_only_failed", true),
+    };
+  }
+  return {
+    ok: true,
+    locked: 2,
+    skipped: false,
+    scanned: 2,
+    replayedUnknown: false,
+    alertRequired: false,
+    backupCloseOnlyRequired: false,
+    fatalLockbackFailed: false,
+    alert: emptyAlert(),
+  };
+}
+
+type FatalSessionScan = {
+  fatal: boolean;
+  reason: string | null;
+};
+
+async function sessionHasUnknownOrFatalSend(query: Query, now: Date): Promise<FatalSessionScan> {
+  const outbox = await query<{
+    status: string;
+    claimed_at: string | Date | null;
+    claim_token: string | null;
+  }>(
+    `SELECT status, claimed_at, claim_token
        FROM platform.email_outbox
       WHERE org_id = $1
         AND status IN ('unknown', 'sending')`,
     [DEFAULT_ORG_ID],
   );
-  if (Number(outbox[0]?.n ?? 0) > 0) return true;
+  for (const row of outbox) {
+    if (row.status === "unknown") return { fatal: true, reason: "unknown_send_freeze" };
+    if (row.status === "sending") {
+      if (!sendingLeaseIsValid({
+        status: row.status,
+        claimedAt: row.claimed_at,
+        claimToken: row.claim_token,
+        now,
+      })) {
+        return { fatal: true, reason: "stranded_sending_lease" };
+      }
+    }
+  }
   const barrier = await query<{ n: string | number }>(
     `SELECT count(*)::int AS n
        FROM platform.invoice_send_family_barrier
@@ -129,18 +274,27 @@ async function sessionHasUnknownOrFatalSend(query: Query): Promise<boolean> {
         AND state IN ('unknown', 'stranded', 'post_send_db_failed', 'accepted_unverified')`,
     [DEFAULT_ORG_ID],
   );
-  return Number(barrier[0]?.n ?? 0) > 0;
+  if (Number(barrier[0]?.n ?? 0) > 0) return { fatal: true, reason: "unknown_or_fatal_barrier" };
+  return { fatal: false, reason: null };
 }
 
 export async function runOnlineAutoLockbackWatchdog(input: {
   query: Query;
   enabled?: boolean;
 }): Promise<OnlineWatchdogResult> {
-  if (input.enabled !== true) {
-    return { ok: true, locked: 0, skipped: true, scanned: 0, replayedUnknown: false };
-  }
+  if (input.enabled !== true) return skippedResult();
   if (!(await detectStage1SchemaReady(input.query))) {
-    return { ok: false, reason: "stage1_schema_absent", locked: 0, skipped: false, replayedUnknown: false };
+    return {
+      ok: false,
+      reason: "stage1_schema_absent",
+      locked: 0,
+      skipped: false,
+      replayedUnknown: false,
+      alertRequired: false,
+      backupCloseOnlyRequired: false,
+      fatalLockbackFailed: false,
+      alert: emptyAlert(),
+    };
   }
   try {
     return await runQueryTransaction(input.query, async (tx) => {
@@ -162,11 +316,22 @@ export async function runOnlineAutoLockbackWatchdog(input: {
       if (!now) {
         throw new Error("db_clock_unavailable");
       }
-      const fatalSession = await sessionHasUnknownOrFatalSend(tx);
-      if (fatalSession) {
+      const fatalSession = await sessionHasUnknownOrFatalSend(tx, now);
+      if (fatalSession.fatal) {
         const closed = await lockBothBrandsOnTx(tx, "stage2-watchdog-unknown");
         if (!closed.ok) throw new Error(closed.reason);
-        return { ok: true as const, locked: 2, skipped: false, scanned: rows.length, replayedUnknown: false as const };
+        const alert = freezeAlert(fatalSession.reason ?? "unknown_send_freeze", false);
+        return {
+          ok: true as const,
+          locked: 2,
+          skipped: false,
+          scanned: rows.length,
+          replayedUnknown: false as const,
+          alertRequired: true,
+          backupCloseOnlyRequired: true,
+          fatalLockbackFailed: false,
+          alert,
+        };
       }
       let locked = 0;
       for (const row of rows) {
@@ -193,15 +358,30 @@ export async function runOnlineAutoLockbackWatchdog(input: {
         );
         if (updated.length === 1) locked += 1;
       }
-      return { ok: true as const, locked, skipped: false, scanned: rows.length, replayedUnknown: false as const };
+      return {
+        ok: true as const,
+        locked,
+        skipped: false,
+        scanned: rows.length,
+        replayedUnknown: false as const,
+        alertRequired: false,
+        backupCloseOnlyRequired: false,
+        fatalLockbackFailed: false,
+        alert: emptyAlert(),
+      };
     });
   } catch (error) {
+    const reason = closedSafeEntryReason(error) === "seed_failed" ? "watchdog_failed" : closedSafeEntryReason(error);
     return {
       ok: false,
-      reason: closedSafeEntryReason(error) === "seed_failed" ? "watchdog_failed" : closedSafeEntryReason(error),
+      reason,
       locked: 0,
       skipped: false,
       replayedUnknown: false,
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+      fatalLockbackFailed: true,
+      alert: freezeAlert(reason, true),
     };
   }
 }
@@ -211,12 +391,19 @@ export function authorizeWatchdogCaller(input: {
   authorizationHeader?: string | null;
   cronSecret?: string | null;
   allowlistRaw?: string;
+  requireBearer?: boolean;
 }): { ok: true; actor: string } | { ok: false; reason: string; status: number } {
   const secret = (input.cronSecret ?? "").trim();
   const header = (input.authorizationHeader ?? "").trim();
   if (secret.length >= 16 && header.startsWith("Bearer ")) {
     const given = header.slice("Bearer ".length);
     if (tokensMatch(given, secret)) return { ok: true, actor: "internal-watchdog" };
+    return { ok: false, reason: "unauthorized", status: 401 };
+  }
+  if (input.requireBearer === true) {
+    return { ok: false, reason: "unauthorized", status: 401 };
+  }
+  if (header.startsWith("Bearer ")) {
     return { ok: false, reason: "unauthorized", status: 401 };
   }
   if (!input.session?.email) return { ok: false, reason: "unauthorized", status: 401 };
@@ -231,6 +418,8 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   authorizationHeader?: string | null;
   query: Query;
   env?: Record<string, string | undefined>;
+  method?: "GET" | "POST";
+  backupCloseOnly?: boolean;
 }): Promise<Response> {
   const env = input.env ?? process.env;
   if (!invoiceGmailProductionWatchdogEnabled(env)) {
@@ -239,18 +428,32 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
       skipped: true,
       reason: "disabled",
       locked: 0,
+      alertRequired: false,
+      backupCloseOnlyRequired: false,
+      fatalLockbackFailed: false,
       note: "UNAPPROVED — offline ready only. Watchdog stays default-OFF.",
     }, 403);
   }
+  const method = input.method ?? "POST";
   const auth = authorizeWatchdogCaller({
     session: input.session,
     authorizationHeader: input.authorizationHeader,
     cronSecret: env.CRON_SECRET,
+    requireBearer: method === "GET",
   });
   if (!auth.ok) {
-    return drawingsJson({ ok: false, reason: auth.reason, locked: 0 }, auth.status);
+    return drawingsJson({
+      ok: false,
+      reason: auth.reason,
+      locked: 0,
+      alertRequired: false,
+      backupCloseOnlyRequired: false,
+      fatalLockbackFailed: false,
+    }, auth.status);
   }
-  const result = await runOnlineAutoLockbackWatchdog({ query: input.query, enabled: true });
+  const result = input.backupCloseOnly === true
+    ? await runBackupCloseOnlyLockback({ query: input.query, enabled: true, updatedBy: auth.actor })
+    : await runOnlineAutoLockbackWatchdog({ query: input.query, enabled: true });
   if (!result.ok) return drawingsJson({ ...result, actor: auth.actor }, 409);
   return drawingsJson({
     ...result,

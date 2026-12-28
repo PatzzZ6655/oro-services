@@ -7,7 +7,7 @@
 import pg from "pg";
 import { attachQueryTransaction, withPgClientTransaction } from "@/lib/platform/invoices/query-transaction";
 import type { Query } from "@/lib/jobs/queries";
-import { runOnlineAutoLockbackWatchdog } from "@/lib/platform/gmail-production/watchdog";
+import { runBackupCloseOnlyLockback, runOnlineAutoLockbackWatchdog } from "@/lib/platform/gmail-production/watchdog";
 import { closedSafeEntryReason } from "@/lib/platform/gmail-production/production-safe-entry";
 import { assertExactDatabaseIdentity, assertLocalDatabaseUrl } from "@/lib/platform/gmail-production/local-db-url";
 
@@ -66,7 +66,10 @@ const query: Query = attachQueryTransaction(
 try {
   const identity = await query<{ current_database: string }>(`SELECT current_database()`);
   assertExactDatabaseIdentity(identity[0]?.current_database ?? "", expectedDb);
-  const result = await runOnlineAutoLockbackWatchdog({ query, enabled: true });
+  const backupCloseOnly = process.argv.includes("--backup-close-only");
+  const result = backupCloseOnly
+    ? await runBackupCloseOnlyLockback({ query, enabled: true, updatedBy: "stage2-cli-backup-close-only" })
+    : await runOnlineAutoLockbackWatchdog({ query, enabled: true });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);
 } catch (error) {

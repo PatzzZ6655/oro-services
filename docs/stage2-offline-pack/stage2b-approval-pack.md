@@ -30,7 +30,9 @@ These stay unset until Pat supplies them through the secure input path and gives
 2. `INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET`
 3. `INVOICE_GMAIL_PRODUCTION_REFRESH_TOKEN`
 4. `INVOICE_GMAIL_PRODUCTION_MAILBOX=pat.z@orosvc.com`
-5. `INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE=https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata`
+5. `INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE=https://www.googleapis.com/auth/gmail.metadata`
+
+`oauth.ts` `configuredScopeAllowed` accepts a single marker (`https://www.googleapis.com/auth/gmail.metadata` or `https://www.googleapis.com/auth/gmail.send`). The actual Google OAuth grant must still be exactly `https://www.googleapis.com/auth/gmail.send` + `https://www.googleapis.com/auth/gmail.metadata`.
 6. `INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE=gmail_metadata_bounded`
 
 ## Eight flags
