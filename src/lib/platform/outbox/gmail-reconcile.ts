@@ -181,7 +181,9 @@ function parseSingleAddress(value: string): string | null {
   const angles = [...trimmed.matchAll(/<([^>]*)>/g)];
   if (angles.length > 1) return null;
   if (angles.length === 1) {
-    const email = (angles[0]?.[1] ?? "").trim().toLowerCase();
+    const complete = trimmed.match(/^(.*)<([^>]+)>\s*$/);
+    if (!complete) return null;
+    const email = (complete[2] ?? "").trim().toLowerCase();
     if (!email || !email.includes("@") || /\s/.test(email) || /[,;<>]/.test(email)) return null;
     return email;
   }

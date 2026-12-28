@@ -254,6 +254,15 @@ test("F22 rejects multi-address envelopes, missing dates, and duplicate refs wit
   });
   assert.equal(spaceTo.ok, false);
 
+  const trailingFrom = await reconcileGmailSentByOutboxRef({
+    client: mockClient({ messages: [message("gmail-trail", { headerPatch: { From: "Emoro <info.emoro@orosvc.com> other@example.invalid" } })] }),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+  });
+  assert.equal(trailingFrom.ok, false);
+  if (!trailingFrom.ok) assert.equal(trailingFrom.reason, "manual_reconcile_required");
+
   const missingDate = await reconcileGmailSentByOutboxRef({
     client: mockClient({ messages: [message("gmail-date", { internalDate: null })] }),
     target,

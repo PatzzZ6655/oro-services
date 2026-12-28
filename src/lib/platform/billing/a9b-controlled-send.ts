@@ -422,10 +422,11 @@ RETURNING id::text AS id
 
 const SELECT_REVISION_AUTH_SQL = `
 SELECT id::text AS id, approved_live_revision_id, approved_tax_pdf_sha256,
-       approved_companion_pdf_sha256, approved_recipient, consumed_at
+       approved_companion_pdf_sha256, approved_recipient, authorized_by, reason,
+       consumed_at, consumed_by_outbox_id::text AS consumed_by_outbox_id
   FROM platform.email_send_revision_auth
  WHERE org_id = $1 AND business = $2 AND logical_send_key = $3 AND revision_key = $4
- LIMIT 1
+ FOR UPDATE
 `.trim();
 
 const CONSUME_REVISION_AUTH_SQL = `
@@ -433,18 +434,37 @@ UPDATE platform.email_send_revision_auth
    SET consumed_at = $5, consumed_by_outbox_id = $6::uuid
  WHERE org_id = $1 AND business = $2 AND logical_send_key = $3 AND revision_key = $4
    AND consumed_at IS NULL
+   AND consumed_by_outbox_id IS NULL
 RETURNING id::text AS id
 `.trim();
 
-const SELECT_UNRESOLVED_BASE_SEND_SQL = `
-SELECT id::text AS id, status
+const SELECT_UNRESOLVED_FAMILY_SEND_SQL = `
+SELECT id::text AS id, status, logical_send_key
   FROM platform.email_outbox
  WHERE org_id = $1
    AND business = $2
-   AND logical_send_key = $3
+   AND (logical_send_key = $3 OR logical_send_key LIKE $3 || ':rev:%')
    AND status IN ('queued', 'sending', 'unknown')
  LIMIT 1
 `.trim();
+
+const SELECT_CONSUMED_REVISION_AUTH_SQL = `
+SELECT id::text AS id
+  FROM platform.email_send_revision_auth
+ WHERE org_id = $1
+   AND business = $2
+   AND logical_send_key = $3
+   AND revision_key = $4
+   AND consumed_by_outbox_id = $5::uuid
+   AND consumed_at IS NOT NULL
+ LIMIT 1
+`.trim();
+
+let revisionConsumeTestHook: (() => Promise<void>) | null = null;
+
+export function setA9BRevisionConsumeTestHook(hook: (() => Promise<void>) | null): void {
+  revisionConsumeTestHook = hook;
+}
 
 const SAFE_FILENAME = /^[A-Za-z0-9._-]+$/;
 
@@ -653,105 +673,124 @@ export async function enqueueA9BControlledSend(input: {
     invoiceId: input.invoice.invoiceId,
     invoiceNumber: input.invoice.invoiceNumber,
   });
-  if (revisionKey) {
-    const unresolved = await input.query<{ id: string; status: string }>(SELECT_UNRESOLVED_BASE_SEND_SQL, [
-      DEFAULT_ORG_ID,
-      input.invoice.business,
-      baseLogicalSendKey,
-    ]);
-    if (unresolved[0]) {
-      await cleanupPrivateAttachments({ attachmentDir: stored.directory });
-      return emptyResult("prior_send_unresolved", "blocked");
-    }
-    const authorized = await input.query<{
-      id: string;
-      approved_live_revision_id: string;
-      approved_tax_pdf_sha256: string;
-      approved_companion_pdf_sha256: string;
-      approved_recipient: string;
-      consumed_at: string | Date | null;
-    }>(SELECT_REVISION_AUTH_SQL, [
-      DEFAULT_ORG_ID,
-      input.invoice.business,
-      baseLogicalSendKey,
-      revisionKey,
-    ]);
-    const auth = authorized[0];
-    if (!auth || auth.consumed_at) {
-      await cleanupPrivateAttachments({ attachmentDir: stored.directory });
-      return emptyResult(auth?.consumed_at ? "revision_authorization_consumed" : "revision_authorization_required", "blocked");
-    }
-    if (
-      auth.approved_live_revision_id !== input.artifact.liveRevisionId
-      || auth.approved_tax_pdf_sha256 !== input.artifact.pdfSha256
-      || auth.approved_companion_pdf_sha256 !== input.artifact.companionSha256
-      || auth.approved_recipient.trim().toLowerCase() !== lock.to
-    ) {
-      await cleanupPrivateAttachments({ attachmentDir: stored.directory });
-      return emptyResult("revision_authorization_mismatch", "blocked");
-    }
+  let queued: Awaited<ReturnType<typeof enqueueEmailOutbox>>;
+  try {
+    queued = await runQueryTransaction(input.query, async (tx) => {
+      await tx("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [baseLogicalSendKey]);
+      const unresolved = await tx<{ id: string; status: string; logical_send_key: string }>(SELECT_UNRESOLVED_FAMILY_SEND_SQL, [
+        DEFAULT_ORG_ID,
+        input.invoice.business,
+        baseLogicalSendKey,
+      ]);
+      if (unresolved[0]) {
+        throw Object.assign(new Error(
+          unresolved[0].logical_send_key === logicalSendKey ? "logical_send_exists" : "prior_send_unresolved",
+        ), { code: "A9B" });
+      }
+      if (revisionKey) {
+        const authorized = await tx<{
+          id: string;
+          approved_live_revision_id: string;
+          approved_tax_pdf_sha256: string;
+          approved_companion_pdf_sha256: string;
+          approved_recipient: string;
+          authorized_by: string;
+          reason: string;
+          consumed_at: string | Date | null;
+          consumed_by_outbox_id: string | null;
+        }>(SELECT_REVISION_AUTH_SQL, [
+          DEFAULT_ORG_ID,
+          input.invoice.business,
+          baseLogicalSendKey,
+          revisionKey,
+        ]);
+        const auth = authorized[0];
+        if (!auth || auth.consumed_at || auth.consumed_by_outbox_id) {
+          throw Object.assign(new Error(auth?.consumed_at || auth?.consumed_by_outbox_id ? "revision_authorization_consumed" : "revision_authorization_required"), { code: "A9B" });
+        }
+        if (!auth.authorized_by.trim() || !auth.reason.trim()) {
+          throw Object.assign(new Error("revision_authorization_required"), { code: "A9B" });
+        }
+        if (
+          auth.approved_live_revision_id !== input.artifact.liveRevisionId
+          || auth.approved_tax_pdf_sha256 !== input.artifact.pdfSha256
+          || auth.approved_companion_pdf_sha256 !== input.artifact.companionSha256
+          || auth.approved_recipient.trim().toLowerCase() !== lock.to
+        ) {
+          throw Object.assign(new Error("revision_authorization_mismatch"), { code: "A9B" });
+        }
+      }
+      const inserted = await enqueueEmailOutbox(tx, {
+        business: input.invoice.business,
+        channel: A9B_CHANNEL,
+        invoiceId: input.invoice.invoiceId,
+        idempotencyKey: a9bIdempotencyKey({
+          business: input.invoice.business,
+          invoiceId: input.invoice.invoiceId,
+          invoiceNumber: input.invoice.invoiceNumber,
+          revisionKey,
+        }),
+        logicalSendKey,
+        transport: input.transportKind ?? "",
+        revisionKey,
+        payload: redactPriceListUnknown({
+          a9bControlledTest: true,
+          a9bControlledSend: true,
+          isolatedMock: transportMode === "isolated_mock",
+          artifactProvenance: input.artifact.artifactProvenance,
+          isSyntheticTest: true,
+          mockOnly: false,
+          testRunId: input.testRunId,
+          recipient: lock.to,
+          from: fromHeader,
+          subject,
+          text,
+          invoiceNumber: input.invoice.invoiceNumber,
+          logicalSendKey,
+          jobMarker: input.invoice.jobMarker,
+          business: input.invoice.business,
+          amountExGstCents: input.invoice.amountExGstCents,
+          amountIncGstCents: input.invoice.amountIncGstCents,
+          revisionId: input.artifact.liveRevisionId,
+          taxInvoiceSha256: stored.taxSha256,
+          companionSha256: stored.companionSha256,
+          attachmentDir: stored.directory,
+          taxInvoicePath: stored.taxPath,
+          companionPath: stored.companionPath,
+          taxInvoiceFilename: stored.taxFilename,
+          companionFilename: stored.companionFilename,
+          companionSource: input.artifact.companionSource,
+        }) as Record<string, unknown>,
+      }, now);
+      if (!inserted.queued || !inserted.row) {
+        throw Object.assign(new Error(inserted.reason === "This email is already queued." ? "logical_send_exists" : (inserted.reason || "blocked")), { code: "A9B" });
+      }
+      if (revisionKey) {
+        if (revisionConsumeTestHook) await revisionConsumeTestHook();
+        const consumed = await tx<{ id: string }>(CONSUME_REVISION_AUTH_SQL, [
+          DEFAULT_ORG_ID,
+          input.invoice.business,
+          baseLogicalSendKey,
+          revisionKey,
+          now.toISOString(),
+          inserted.row.id,
+        ]);
+        if (consumed.length !== 1) {
+          throw Object.assign(new Error("revision_authorization_consumed"), { code: "A9B" });
+        }
+      }
+      return inserted;
+    });
+  } catch (error) {
+    await cleanupPrivateAttachments({ attachmentDir: stored.directory });
+    const reason = error instanceof Error ? error.message : "blocked";
+    return emptyResult(reason, "blocked");
   }
-  const queued = await enqueueEmailOutbox(input.query, {
-    business: input.invoice.business,
-    channel: A9B_CHANNEL,
-    invoiceId: input.invoice.invoiceId,
-    idempotencyKey: a9bIdempotencyKey({
-      business: input.invoice.business,
-      invoiceId: input.invoice.invoiceId,
-      invoiceNumber: input.invoice.invoiceNumber,
-      revisionKey,
-    }),
-    logicalSendKey,
-    transport: input.transportKind ?? "",
-    revisionKey,
-    payload: redactPriceListUnknown({
-      a9bControlledTest: true,
-      a9bControlledSend: true,
-      isolatedMock: transportMode === "isolated_mock",
-      artifactProvenance: input.artifact.artifactProvenance,
-      isSyntheticTest: true,
-      mockOnly: false,
-      testRunId: input.testRunId,
-      recipient: lock.to,
-      from: fromHeader,
-      subject,
-      text,
-      invoiceNumber: input.invoice.invoiceNumber,
-      logicalSendKey,
-      jobMarker: input.invoice.jobMarker,
-      business: input.invoice.business,
-      amountExGstCents: input.invoice.amountExGstCents,
-      amountIncGstCents: input.invoice.amountIncGstCents,
-      revisionId: input.artifact.liveRevisionId,
-      taxInvoiceSha256: stored.taxSha256,
-      companionSha256: stored.companionSha256,
-      attachmentDir: stored.directory,
-      taxInvoicePath: stored.taxPath,
-      companionPath: stored.companionPath,
-      taxInvoiceFilename: stored.taxFilename,
-      companionFilename: stored.companionFilename,
-      companionSource: input.artifact.companionSource,
-    }) as Record<string, unknown>,
-  }, now);
   if (!queued.queued || !queued.row) {
     await cleanupPrivateAttachments({
       attachmentDir: stored.directory,
     });
     return emptyResult(queued.reason === "This email is already queued." ? "logical_send_exists" : (queued.reason || "blocked"), "blocked");
-  }
-  if (revisionKey && queued.queued) {
-    const consumed = await input.query<{ id: string }>(CONSUME_REVISION_AUTH_SQL, [
-      DEFAULT_ORG_ID,
-      input.invoice.business,
-      baseLogicalSendKey,
-      revisionKey,
-      now.toISOString(),
-      queued.row.id,
-    ]);
-    if (!consumed[0]) {
-      await cleanupPrivateAttachments({ attachmentDir: stored.directory });
-      return emptyResult("revision_authorization_consumed", "blocked");
-    }
   }
   const serialised = JSON.stringify(queued.row.payload);
   if (serialised.includes("contentBase64") || serialised.includes("%PDF")) {
@@ -836,6 +875,20 @@ export async function dispatchA9BControlledSend(input: {
         throw Object.assign(new Error("stranded_sending"), { code: "A9B" });
       }
       if (current.status !== "queued") throw Object.assign(new Error("not_queued"), { code: "A9B" });
+      if (current.revisionKey) {
+        const consumed = await tx<{ id: string }>(SELECT_CONSUMED_REVISION_AUTH_SQL, [
+          current.orgId,
+          current.business,
+          a9bLogicalSendKey({
+            business: current.business,
+            invoiceId: current.invoiceId ?? "",
+            invoiceNumber: payloadString(current.payload, "invoiceNumber"),
+          }),
+          current.revisionKey,
+          current.id,
+        ]);
+        if (!consumed[0]) throw Object.assign(new Error("revision_authorization_unconsumed"), { code: "A9B" });
+      }
       const transportMode = input.transportMode ?? (current.payload.isolatedMock === true ? "isolated_mock" : "real");
       if (transportMode !== "isolated_mock" && payloadString(current.payload, "artifactProvenance") === "test_fixture") {
         throw Object.assign(new Error("fixture_artifact_forbidden_for_real_send"), { code: "A9B" });
