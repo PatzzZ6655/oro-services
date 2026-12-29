@@ -798,6 +798,190 @@ test("production scan exhausts 768 older messages without assuming SENT order", 
   assert.equal(result.ok, true);
 });
 
+function baselineOf(ids: string[], patch: Partial<{ reconciliationRef: string; mailbox: string }> = {}) {
+  return {
+    outboxId: "outbox",
+    reconciliationRef: patch.reconciliationRef ?? target.reconciliationRef,
+    mailbox: patch.mailbox ?? "pat.z@orosvc.com",
+    capturedAt: new Date().toISOString(),
+    ids,
+  };
+}
+
+test("baseline reconcile fails when the stored provider id is already in the baseline", async () => {
+  const result = await reconcileGmailSentByOutboxRef({
+    client: client([message("target-id")], []),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+    baseline: baselineOf(["target-id"]),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "provider_id_in_baseline");
+});
+
+test("baseline reconcile fails closed above the new-id cap", async () => {
+  const extras = Array.from({ length: 21 }, (_, index) => message(`new-${index}`));
+  const result = await reconcileGmailSentByOutboxRef({
+    client: client(extras, []),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    baseline: baselineOf(["old-id"]),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "baseline_new_id_cap");
+});
+
+test("baseline reconcile fails closed on a mailbox or ref mismatch", async () => {
+  const result = await reconcileGmailSentByOutboxRef({
+    client: client([message("target-id")], []),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+    baseline: baselineOf(["old-id"], { mailbox: "other@orosvc.com" }),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "baseline_mismatch");
+});
+
+test("baseline reconcile finds a cross-page duplicate without fetching baseline ids", async () => {
+  const gets: string[] = [];
+  const baselineIds = Array.from({ length: 800 }, (_, index) => `base-${index}`);
+  const pages = [
+    baselineIds.slice(0, 500).map((id) => message(id, { ref: `other-${id}` })),
+    [...baselineIds.slice(500).map((id) => message(id, { ref: `other-${id}` })), message("target-id"), message("dup-id", { ref: target.reconciliationRef })],
+  ];
+  const paged = pagedClient(pages);
+  const result = await reconcileGmailSentByOutboxRef({
+    client: {
+      ...paged,
+      async getMessage(request) {
+        gets.push(request.id);
+        return paged.getMessage(request);
+      },
+    },
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+    baseline: baselineOf(baselineIds),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "duplicate_correlation_ref");
+  assert.equal(gets.some((id) => id.startsWith("base-")), false);
+});
+
+test("baseline reconcile fails a duplicate that appears only on the re-list", async () => {
+  let lists = 0;
+  const gets: string[] = [];
+  const clientRelist: GmailReconcileClient = {
+    async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+    async listMessages() {
+      lists += 1;
+      const ids = lists === 1 ? ["old-id", "target-id"] : ["old-id", "target-id", "late-dup"];
+      return { messages: ids.map((id) => ({ id })), nextPageToken: null };
+    },
+    async getMessage(request) {
+      gets.push(request.id);
+      if (request.id === "late-dup") return message("late-dup", { ref: target.reconciliationRef });
+      return message(request.id, { ref: request.id === "target-id" ? target.reconciliationRef : `other-${request.id}` });
+    },
+  };
+  const result = await reconcileGmailSentByOutboxRef({
+    client: clientRelist,
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+    baseline: baselineOf(["old-id"]),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "duplicate_correlation_ref");
+  assert.equal(gets.includes("old-id"), false);
+});
+
+test("429 and 403 rateLimitExceeded map to gmail_rate_limited only on non-2xx responses", async () => {
+  const { createProductionGmailReconcileClient } = await import("@/lib/platform/gmail-production/reconcile-client");
+  const previous = { ...process.env };
+  Object.assign(process.env, CREDS);
+  clearProductionGmailTokenCache();
+  try {
+    for (const status of [429, 403]) {
+      const clientHttp = createProductionGmailReconcileClient({
+        env: CREDS,
+        fetchImpl: async (url) => {
+          if (String(url).includes("oauth2.googleapis.com/token")) {
+            return jsonResponse({
+              access_token: "tok",
+              token_type: "Bearer",
+              expires_in: 3600,
+              scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata",
+            });
+          }
+          return jsonResponse({ error: { message: "rateLimitExceeded" } }, status);
+        },
+      });
+      const limited = await reconcileGmailSentByOutboxRef({
+        client: clientHttp,
+        target,
+        mode: "gmail_metadata_bounded",
+        scope: GMAIL_METADATA_SCOPE,
+        storedProviderMessageId: "target-id",
+      });
+      assert.equal(limited.ok, false);
+      if (!limited.ok) assert.equal(limited.detail, "gmail_rate_limited");
+    }
+    const okClient = createProductionGmailReconcileClient({
+      env: CREDS,
+      fetchImpl: async (url) => {
+        if (String(url).includes("oauth2.googleapis.com/token")) {
+          return jsonResponse({
+            access_token: "tok",
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.metadata",
+          });
+        }
+        if (String(url).includes("/profile")) return jsonResponse({ emailAddress: "pat.z@orosvc.com", note: "rateLimitExceeded" });
+        if (String(url).includes("/messages?")) {
+          return jsonResponse({ messages: [{ id: "target-id" }], resultSizeEstimate: 1 });
+        }
+        return jsonResponse({
+          id: "target-id",
+          labelIds: ["SENT"],
+          internalDate: String(Date.now()),
+          payload: {
+            headers: [
+              { name: EMAIL_OUTBOX_REF_HEADER, value: target.reconciliationRef },
+              { name: "Message-ID", value: "<target@mail.gmail.com>" },
+              { name: "From", value: target.from },
+              { name: "To", value: target.to },
+              { name: "Subject", value: target.subject },
+            ],
+          },
+        });
+      },
+    });
+    const ok = await reconcileGmailSentByOutboxRef({
+      client: okClient,
+      target,
+      mode: "gmail_metadata_bounded",
+      scope: GMAIL_METADATA_SCOPE,
+      storedProviderMessageId: "target-id",
+    });
+    assert.equal(ok.ok, true);
+  } finally {
+    clearProductionGmailTokenCache();
+    for (const key of Object.keys(process.env)) {
+      if (!(key in previous)) delete process.env[key];
+    }
+    Object.assign(process.env, previous);
+  }
+});
+
 test("baseline reconcile GETs only new ids and fails an out-of-order duplicate", async () => {
   const baselineIds = Array.from({ length: 800 }, (_, index) => `base-${index}`);
   const gets: string[] = [];

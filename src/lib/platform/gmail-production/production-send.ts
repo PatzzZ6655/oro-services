@@ -14,7 +14,7 @@ import {
   type GmailReconcileClient,
   type GmailSentBaseline,
 } from "@/lib/platform/outbox/gmail-reconcile";
-import { PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } from "@/lib/platform/gmail-production/reconcile-client";
+import { PRODUCTION_GMAIL_BASELINE_BUDGET_MS, PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } from "@/lib/platform/gmail-production/reconcile-client";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
 import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
@@ -953,53 +953,53 @@ export async function dispatchProductionGmailSend(input: {
   const modeRaw = (env[INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE_ENV] ?? "").trim();
   const mode = modeRaw === "gmail_readonly_query" ? "gmail_readonly_query" : "gmail_metadata_bounded";
   const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
-  let baseline: GmailSentBaseline | null = readGmailSentBaseline(current.payload);
-  if (!baseline) {
-    const ledger = await input.query<{ n: number; attempt_no: number | null }>(
-      `SELECT count(*)::int AS n, min(attempt_no)::int AS attempt_no
-         FROM platform.invoice_gmail_send_attempt_ledger
-        WHERE outbox_id = $1::uuid`,
-      [current.id],
-    ).catch(() => []);
-    if (!ledger[0]) return empty("baseline_ledger_unavailable", "blocked");
-    const attempts = Number(ledger[0].n);
-    if (attempts > 1) {
-      return empty("baseline_attempt_invalid", "blocked");
-    }
-    if (current.claimedAt) return empty("baseline_row_already_claimed", "blocked");
-    let ids: string[] = [];
-    if (input.gmail || (!input.transport && !input.allowStage1MockSynthetic)) {
-      const client = input.gmail ?? (await import("@/lib/platform/gmail-production/reconcile-client")).createProductionGmailReconcileClient({
-        env,
-        fetchImpl: input.fetchImpl,
-        deadlineMs: Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS,
+  const ledger = await input.query<{ n: number; attempt_no: number | null }>(
+    `SELECT count(*)::int AS n, min(attempt_no)::int AS attempt_no
+       FROM platform.invoice_gmail_send_attempt_ledger
+      WHERE outbox_id = $1::uuid`,
+    [current.id],
+  ).catch(() => []);
+  if (!ledger[0]) return empty("baseline_ledger_unavailable", "blocked");
+  if (Number(ledger[0].n) > 1) return empty("baseline_attempt_invalid", "blocked");
+  if (current.claimedAt) return empty("baseline_row_already_claimed", "blocked");
+  const baselineDeadlineMs = Date.now() + PRODUCTION_GMAIL_BASELINE_BUDGET_MS;
+  let ids: string[] = [];
+  if (input.gmail || (!input.transport && !input.allowStage1MockSynthetic)) {
+    const client = input.gmail ?? (await import("@/lib/platform/gmail-production/reconcile-client")).createProductionGmailReconcileClient({
+      env,
+      fetchImpl: input.fetchImpl,
+      deadlineMs: baselineDeadlineMs,
+      budgetMs: PRODUCTION_GMAIL_BASELINE_BUDGET_MS,
+    });
+    if (!mailbox) return empty("baseline_mailbox_required", "blocked");
+    try {
+      const profile = await client.getProfile();
+      if ((profile.emailAddress ?? "").trim().toLowerCase() !== mailbox) return empty("mailbox_identity_mismatch", "blocked");
+      const listed = await listAllSentIds({
+        client,
+        mode,
+        scope,
+        claimedAt: now.toISOString(),
+        deadlineMs: baselineDeadlineMs,
       });
-      if (!mailbox) return empty("baseline_mailbox_required", "blocked");
-      try {
-        const profile = await client.getProfile();
-        if ((profile.emailAddress ?? "").trim().toLowerCase() !== mailbox) return empty("mailbox_identity_mismatch", "blocked");
-        const listed = await listAllSentIds({
-          client,
-          mode,
-          scope,
-          claimedAt: now.toISOString(),
-          deadlineMs: Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS,
-        });
-        if (!listed.ok) return empty(listed.detail === "gmail_rate_limited" ? "gmail_rate_limited" : "baseline_capture_failed", "blocked");
-        ids = listed.ids;
-      } catch (error) {
-        const text = error instanceof Error ? error.message : "baseline_capture_failed";
-        return empty(/rate.?limit|429/i.test(text) ? "gmail_rate_limited" : "baseline_capture_failed", "blocked");
-      }
+      if (!listed.ok) return empty(listed.detail === "gmail_rate_limited" ? "gmail_rate_limited" : "baseline_capture_failed", "blocked");
+      ids = listed.ids;
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "baseline_capture_failed";
+      return empty(/gmail_rate_limited/i.test(text) ? "gmail_rate_limited" : "baseline_capture_failed", "blocked");
     }
-    baseline = {
-      outboxId: current.id,
-      reconciliationRef: current.reconciliationRef,
-      mailbox: mailbox || "mock-transport",
-      capturedAt: now.toISOString(),
-      ids,
-    };
   }
+  const postCaptureNow = input.now ?? await readDbClock(input.query);
+  if (Date.parse(current.scheduledSendAt) > postCaptureNow.getTime()) return empty("undo_window_open", "queued", "queued");
+  const liveAfterCapture = await assertApprovalLive(input.query, approvalId, postCaptureNow);
+  if (!liveAfterCapture.ok) return empty(liveAfterCapture.reason, "blocked");
+  const baseline: GmailSentBaseline = {
+    outboxId: current.id,
+    reconciliationRef: current.reconciliationRef,
+    mailbox: mailbox || "mock-transport",
+    capturedAt: postCaptureNow.toISOString(),
+    ids,
+  };
 
   const claimToken = crypto.randomUUID();
   let outbox: EmailOutboxRow | null = null;
@@ -1030,7 +1030,7 @@ export async function dispatchProductionGmailSend(input: {
           WHERE id = $1::uuid AND status = 'queued' AND claimed_at IS NULL AND canceled_at IS NULL
             AND scheduled_send_at <= $2
           RETURNING ${OUTBOX_RETURNING}`,
-        [row.id, now.toISOString(), claimToken, JSON.stringify({ [GMAIL_SENT_BASELINE_PAYLOAD_KEY]: baseline })],
+        [row.id, postCaptureNow.toISOString(), claimToken, JSON.stringify({ [GMAIL_SENT_BASELINE_PAYLOAD_KEY]: baseline })],
       );
       if (!claimedOutbox[0]) throw new Error("claim_conflict");
       return asEmailOutboxRow(claimedOutbox[0]);
@@ -1402,6 +1402,13 @@ export async function recoverUnknownProductionSend(input: {
     if (!pinned) return { ...empty("pinned_evidence_required", current.status, "unknown"), row: current };
   }
   const baseline = Number(attempts[0].attempt_no ?? 0) === 1 ? readGmailSentBaseline(current.payload) : null;
+  if (baseline) {
+    const capturedAt = Date.parse(baseline.capturedAt);
+    const claimedAt = current.claimedAt ? Date.parse(current.claimedAt) : NaN;
+    if (baseline.outboxId !== current.id || !Number.isFinite(capturedAt) || !Number.isFinite(claimedAt) || capturedAt > claimedAt) {
+      return { ...empty("baseline_mismatch", current.status, "unknown"), row: current };
+    }
+  }
   const scanned = await reconcileGmailSentByOutboxRef({
     client: input.gmail,
     mode,

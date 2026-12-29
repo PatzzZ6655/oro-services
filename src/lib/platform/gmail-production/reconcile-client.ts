@@ -21,6 +21,7 @@ import { refreshProductionGmailAccessToken, type ProductionFetch } from "@/lib/p
 
 export const PRODUCTION_GMAIL_RECONCILE_TIMEOUT_MS = 15_000;
 export const PRODUCTION_GMAIL_RECONCILE_BUDGET_MS = 25_000;
+export const PRODUCTION_GMAIL_BASELINE_BUDGET_MS = 10_000;
 export const GMAIL_GET_METADATA_FIELDS = "id,labelIds,internalDate,payload/headers";
 
 export class ProductionGmailResponseError extends Error {
@@ -71,12 +72,13 @@ async function withBudget<T>(deadlineMs: number, work: (budgetMs: number) => Pro
 }
 
 function throwForHttpStatus(status: number, body = ""): void {
+  if (status >= 200 && status < 300) return;
   if (status === 429 || /rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i.test(body)) {
     throw new Error(`gmail_rate_limited ${status}`);
   }
   if (status === 401 || status === 403) throw new Error(`gmail_permission_error ${status}`);
   if (status === 404) throw new Error("404 not found");
-  if (status < 200 || status >= 300) throw new Error(`gmail_api_error ${status}`);
+  throw new Error(`gmail_api_error ${status}`);
 }
 
 async function gmailGet(input: {
