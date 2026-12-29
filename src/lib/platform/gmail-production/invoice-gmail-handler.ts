@@ -21,7 +21,7 @@ import {
   recoverUnknownProductionSend,
   type ProductionSendTransport,
 } from "@/lib/platform/gmail-production/production-send";
-import { createProductionGmailReconcileClient } from "@/lib/platform/gmail-production/reconcile-client";
+import { createProductionGmailReconcileClient, PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } from "@/lib/platform/gmail-production/reconcile-client";
 import { createProductionGmailStage2ProbeClient } from "@/lib/platform/gmail-production/stage2-probe-client";
 import { closeLiveSendGate, writeLiveSendGate } from "@/lib/platform/gmail-production/send-gate";
 import { closeSessionSendGate, finalizeControlledSession, readSessionIdForInvoice, writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
@@ -593,15 +593,17 @@ export async function handleInvoiceGmailRequest(input: {
     if (!row || row.invoiceId !== bound.record.invoiceId || row.business !== bound.record.business) {
       return drawingsJson({ ok: false, reason: "ownership_mismatch" }, 403);
     }
+    const deadlineMs = Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS;
     const recovered = await recoverUnknownProductionSend({
       query: input.query,
       outboxId,
-      gmail: input.gmail ?? createProductionGmailReconcileClient({ env }),
+      gmail: input.gmail ?? createProductionGmailReconcileClient({ env, deadlineMs }),
       actorEmail: bound.actor.email,
       business: bound.record.business,
       invoiceId: bound.record.invoiceId,
       env,
       now: input.now,
+      deadlineMs,
     });
     return drawingsJson({
       ...recovered,

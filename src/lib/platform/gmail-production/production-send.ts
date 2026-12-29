@@ -10,6 +10,7 @@ import {
   reconcileGmailSentByOutboxRef,
   type GmailReconcileClient,
 } from "@/lib/platform/outbox/gmail-reconcile";
+import { PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } from "@/lib/platform/gmail-production/reconcile-client";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
 import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
@@ -1226,6 +1227,18 @@ function recoverableStatus(status: string, barrierState?: string): boolean {
   return status === "unknown" || status === "sending" || barrierState === "stranded" || barrierState === "post_send_db_failed" || barrierState === "accepted_unverified";
 }
 
+function logRecovery(stage: string, started: number, result: { ok: boolean; reason?: string }) {
+  const payload = {
+    scope: "gmail_reconcile",
+    stage,
+    durationMs: Date.now() - started,
+    ok: result.ok,
+    reason: (result.reason ?? "").slice(0, 80),
+  };
+  if (result.ok) console.info(JSON.stringify(payload));
+  else console.error(JSON.stringify(payload));
+}
+
 export async function recoverUnknownProductionSend(input: {
   query: Query;
   outboxId: string;
@@ -1235,15 +1248,32 @@ export async function recoverUnknownProductionSend(input: {
   invoiceId?: string;
   env?: Record<string, string | undefined>;
   now?: Date;
+  deadlineMs?: number;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
+  const started = Date.now();
+  const deadlineMs = input.deadlineMs ?? (Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS);
   const now = input.now ?? await readDbClock(input.query);
   if (!invoiceGmailProductionReconcileEnabled(env)) return empty("production_reconcile_off", "disabled", "disabled");
   const current = await readEmailOutbox(input.query, input.outboxId);
   if (!current) return empty("missing", "missing");
   if (current.payload.productionGmail !== true) return empty("not_production_row", current.status);
+  if (current.orgId !== DEFAULT_ORG_ID) return empty("ownership_mismatch", current.status);
   if (input.business && current.business !== input.business) return empty("ownership_mismatch", current.status);
   if (input.invoiceId && current.invoiceId !== input.invoiceId) return empty("ownership_mismatch", current.status);
+  if (current.status === "sent" && current.providerMessageId) {
+    logRecovery("recovery_idempotent", started, { ok: true });
+    return {
+      ok: true,
+      sent: true,
+      blocked: false,
+      status: "sent",
+      reason: "",
+      deliveryState: "sent_confirmed",
+      providerMessageId: current.providerMessageId,
+      row: current,
+    };
+  }
   const barrier = await readInvoiceFamilyBarrier({
     query: input.query,
     business: current.business,
@@ -1261,17 +1291,28 @@ export async function recoverUnknownProductionSend(input: {
   const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
   const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
   if (!mode || !mailbox) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
-  const attempts = await input.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM platform.invoice_gmail_send_attempt_ledger WHERE outbox_id = $1::uuid`,
-    [current.id],
-  ).catch(() => [{ n: 0 }]);
-  if (Number(attempts[0]?.n ?? 0) !== 1) return { ...empty("attempt_ledger_not_unique", current.status, "unknown"), row: current };
+  let attempts: { n: number }[];
+  try {
+    attempts = await input.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+         FROM platform.invoice_gmail_send_attempt_ledger
+        WHERE outbox_id = $1::uuid AND org_id = $2 AND business = $3`,
+      [current.id, current.orgId, current.business],
+    );
+  } catch {
+    logRecovery("attempt_ledger", started, { ok: false, reason: "attempt_ledger_unavailable" });
+    return { ...empty("attempt_ledger_unavailable", current.status, "unknown"), row: current };
+  }
+  if (!attempts[0] || Number(attempts[0].n) !== 1) {
+    logRecovery("attempt_ledger", started, { ok: false, reason: "attempt_ledger_not_unique" });
+    return { ...empty("attempt_ledger_not_unique", current.status, "unknown"), row: current };
+  }
   const scanned = await reconcileGmailSentByOutboxRef({
     client: input.gmail,
     mode,
     scope,
     storedProviderMessageId: current.providerMessageId || undefined,
-    deadlineMs: Date.now() + 25_000,
+    deadlineMs,
     target: {
       reconciliationRef: current.reconciliationRef,
       from: String(current.payload.from ?? productionSendAs(current.business).header),
@@ -1283,6 +1324,7 @@ export async function recoverUnknownProductionSend(input: {
   });
   if (!scanned.ok) {
     const reason = scanned.detail === "provider_message_id_mismatch" ? "provider_message_id_mismatch" : "manual_reconcile_required";
+    logRecovery("recovery_scan", started, { ok: false, reason: scanned.detail });
     return { ...empty(reason, current.status, "unknown"), row: current };
   }
   if (!/^<[^<>\s]+@[^<>\s]+>$/.test(scanned.deliveredRfcMessageId.trim())) {
@@ -1336,6 +1378,7 @@ export async function recoverUnknownProductionSend(input: {
       if (!moved) throw new Error("barrier_update_failed");
       return asEmailOutboxRow(updated[0]);
     });
+    logRecovery("recovery_cas", started, { ok: true });
     return {
       ok: true,
       sent: true,
@@ -1347,6 +1390,21 @@ export async function recoverUnknownProductionSend(input: {
       row: stored,
     };
   } catch {
+    const latest = await readEmailOutbox(input.query, current.id);
+    if (latest?.status === "sent" && latest.providerMessageId === scanned.providerMessageId) {
+      logRecovery("recovery_cas", started, { ok: true, reason: "idempotent_retry" });
+      return {
+        ok: true,
+        sent: true,
+        blocked: false,
+        status: "sent",
+        reason: "",
+        deliveryState: "sent_confirmed",
+        providerMessageId: latest.providerMessageId,
+        row: latest,
+      };
+    }
+    logRecovery("recovery_cas", started, { ok: false, reason: "reconcile_cas_failed" });
     return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
   }
 }

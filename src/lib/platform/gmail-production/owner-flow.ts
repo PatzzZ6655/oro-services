@@ -163,6 +163,7 @@ export async function readOwnerPreflight(input: {
     session: input.query ? await readLiveOwnerSession(input.query) : null,
     legacyQueued: input.query ? await legacyQueuedPresent(input.query) : null,
     unknownRecovery: input.query ? await readUnknownRecoveryRow(input.query) : null,
+    unknownRecoverySent: input.query ? await unknownRecoveryAlreadySent(input.query) : null,
     flags: {
       send: invoiceGmailProductionSendEnabled(env),
       approval: invoiceGmailProductionApprovalEnabled(env),
@@ -196,6 +197,14 @@ async function readUnknownRecoveryRow(query: Query): Promise<Record<string, unkn
   return rows[0] ? { outboxId: rows[0].id, business: rows[0].business, status: rows[0].status, providerMessageId: rows[0].provider_message_id } : null;
 }
 
+async function unknownRecoveryAlreadySent(query: Query): Promise<boolean | null> {
+  const rows = await query<{ status: string }>(
+    `SELECT status FROM platform.email_outbox WHERE id = '194f1db9-1402-4542-9061-d72a9362f573'::uuid LIMIT 1`,
+  ).catch(() => []);
+  if (!rows[0]) return null;
+  return rows[0].status === "sent";
+}
+
 async function readLiveOwnerSession(query: Query): Promise<Record<string, unknown> | null> {
   const present = await query<{ present: boolean }>(
     `SELECT to_regclass('platform.invoice_gmail_controlled_session') IS NOT NULL AS present`,
@@ -210,11 +219,19 @@ async function readLiveOwnerSession(query: Query): Promise<Record<string, unknow
   ).catch(() => []);
   const row = rows[0];
   if (!row) return null;
+  const receipts = await query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM platform.invoice_gmail_admission_receipt
+      WHERE kind = 'stage2cd-controlled-send-approval' AND run_id = $1`,
+    [row.session_id],
+  ).catch(() => []);
   return {
     sessionId: row.session_id,
     runId: row.run_id,
     status: row.status,
     deploymentId: row.deployment_id ?? "",
+    bound: Boolean((row.deployment_id ?? "").trim()),
+    sendAuthorized: Number(receipts[0]?.n ?? 0) === 1,
     brands: (["emoro", "emporo"] as const).map((business) => {
       const pin = runScopedSessionFixtureIdentity(row.run_id, business);
       return { business, jobId: pin.jobId, invoiceNumber: pin.invoiceNumber, orgId: "oro", sessionId: row.session_id };

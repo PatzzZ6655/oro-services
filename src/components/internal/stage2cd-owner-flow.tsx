@@ -15,10 +15,15 @@ async function postJson(path: string, body: Record<string, unknown>): Promise<{ 
   return ownerPageFetchJson(path, body);
 }
 
+function textareaDisplay(raw: string): string {
+  return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 export function Stage2cdOwnerFlow() {
   const [preflight, setPreflight] = useState<Record<string, unknown> | null>(null);
   const [manifests, setManifests] = useState<Record<ManifestSlot, string>>({ void: "", seed: "", bind: "", send: "" });
   const [hashes, setHashes] = useState<Record<ManifestSlot, string>>({ void: "", seed: "", bind: "", send: "" });
+  const [combinedRaw, setCombinedRaw] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [runId, setRunId] = useState("");
   const [brands, setBrands] = useState<RunnerBrandPlan[]>([]);
@@ -29,12 +34,15 @@ export function Stage2cdOwnerFlow() {
   const closeController = useRef(createCloseOnlyController((path, body) => ownerPageFetchJson(path, body)));
   const sessionRef = useRef("");
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
+  const recoverLock = useRef(false);
   const [closeStatus, setCloseStatus] = useState("");
   const [loadMessage, setLoadMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [voidDone, setVoidDone] = useState(false);
   const [bound, setBound] = useState(false);
   const [authorized, setAuthorized] = useState(false);
+  const [recovered, setRecovered] = useState(false);
+  const [unknownPresent, setUnknownPresent] = useState(false);
 
   function append(entry: Record<string, unknown>) {
     setLog((current) => {
@@ -56,10 +64,13 @@ export function Stage2cdOwnerFlow() {
       if (typeof session.runId === "string") setRunId(session.runId);
       if (typeof session.status === "string") setSessionStatus(session.status);
       if (Array.isArray(session.brands)) setBrands(session.brands as RunnerBrandPlan[]);
-        if (session.status === "open") setStarted(true);
-      if (typeof session.deploymentId === "string" && session.deploymentId) setBound(true);
+      if (session.status === "open") setStarted(true);
+      if (session.bound === true || (typeof session.deploymentId === "string" && session.deploymentId)) setBound(true);
+      if (session.sendAuthorized === true) setAuthorized(true);
     }
     if (body.legacyQueued === false) setVoidDone(true);
+    setUnknownPresent(Boolean(body.unknownRecovery));
+    if (body.unknownRecoverySent === true) setRecovered(true);
     append({ step: "preflight", status: response.status, body });
   }
 
@@ -73,6 +84,7 @@ export function Stage2cdOwnerFlow() {
       setLoadMessage("Combined JSON is invalid.");
       return;
     }
+    setCombinedRaw(raw);
     for (const slot of ["void", "seed", "bind", "send"] as const) {
       const value = parsed[slot];
       const text = typeof value === "string" ? value : value ? JSON.stringify(value) : "";
@@ -118,108 +130,144 @@ export function Stage2cdOwnerFlow() {
   async function runVoid() {
     if (busy || voidDone) return;
     setBusy(true);
-    const manifest = JSON.parse(manifests.void || "{}") as Record<string, unknown>;
-    const response = await postJson("/internal/api/platform/invoice-gmail", {
-      mode: "void_legacy_queued",
-      authorized: true,
-      approvalManifest: manifests.void,
-      approvalSha256: hashes.void,
-      outboxId: manifest.outbox_id,
-      invoiceNumber: manifest.invoice_number,
-      jobId: manifest.job_id,
-    });
-    append({ step: "void", status: response.status, body: response.body });
-    if (response.body.ok === true) setVoidDone(true);
-    setBusy(false);
+    try {
+      const manifest = JSON.parse(manifests.void || "{}") as Record<string, unknown>;
+      const response = await postJson("/internal/api/platform/invoice-gmail", {
+        mode: "void_legacy_queued",
+        authorized: true,
+        approvalManifest: manifests.void,
+        approvalSha256: hashes.void,
+        outboxId: manifest.outbox_id,
+        invoiceNumber: manifest.invoice_number,
+        jobId: manifest.job_id,
+      });
+      append({ step: "void", status: response.status, body: response.body });
+      if (response.body.ok === true) setVoidDone(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function runSeed() {
     if (busy || !voidDone || sessionId) return;
     setBusy(true);
-    const response = await postJson("/internal/api/platform/stage2cd", {
-      mode: "seed_session",
-      approvalManifest: manifests.seed,
-      approvalSha256: hashes.seed,
-    });
-    append({ step: "seed", status: response.status, body: response.body });
-    if (response.body.ok === true && typeof response.body.sessionId === "string") {
-      setSessionId(response.body.sessionId);
-      sessionRef.current = response.body.sessionId;
-      if (typeof response.body.runId === "string") setRunId(response.body.runId);
-      if (Array.isArray(response.body.brands)) setBrands(response.body.brands as RunnerBrandPlan[]);
+    try {
+      const response = await postJson("/internal/api/platform/stage2cd", {
+        mode: "seed_session",
+        approvalManifest: manifests.seed,
+        approvalSha256: hashes.seed,
+      });
+      append({ step: "seed", status: response.status, body: response.body });
+      if (response.body.ok === true && typeof response.body.sessionId === "string") {
+        setSessionId(response.body.sessionId);
+        sessionRef.current = response.body.sessionId;
+        if (typeof response.body.runId === "string") setRunId(response.body.runId);
+        if (Array.isArray(response.body.brands)) setBrands(response.body.brands as RunnerBrandPlan[]);
+      }
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   async function runBind() {
     if (busy || !sessionId || bound) return;
     setBusy(true);
-    const response = await postJson("/internal/api/platform/stage2cd", {
-      mode: "bind_deployment",
-      sessionId,
-      approvalManifest: manifests.bind,
-      approvalSha256: hashes.bind,
-    });
-    append({ step: "bind", status: response.status, body: response.body });
-    if (typeof response.body.deploymentId === "string") setDeploymentId(response.body.deploymentId);
-    if (response.body.ok === true) setBound(true);
-    setBusy(false);
+    try {
+      const response = await postJson("/internal/api/platform/stage2cd", {
+        mode: "bind_deployment",
+        sessionId,
+        approvalManifest: manifests.bind,
+        approvalSha256: hashes.bind,
+      });
+      append({ step: "bind", status: response.status, body: response.body });
+      if (typeof response.body.deploymentId === "string") setDeploymentId(response.body.deploymentId);
+      if (response.body.ok === true) setBound(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function runAuthorize() {
     if (busy || !bound || authorized) return;
     setBusy(true);
-    const response = await postJson("/internal/api/platform/stage2cd", {
-      mode: "authorize_controlled_send",
-      sessionId,
-      approvalManifest: manifests.send,
-      approvalSha256: hashes.send,
-    });
-    append({ step: "authorize", status: response.status, body: response.body });
-    if (response.body.ok === true) setAuthorized(true);
-    setBusy(false);
+    try {
+      const response = await postJson("/internal/api/platform/stage2cd", {
+        mode: "authorize_controlled_send",
+        sessionId,
+        approvalManifest: manifests.send,
+        approvalSha256: hashes.send,
+      });
+      append({ step: "authorize", status: response.status, body: response.body });
+      if (response.body.ok === true) setAuthorized(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function startRunner() {
     if (busy || !authorized || started || sessionStatus === "open" || !sessionId || !runId) return;
     if (!window.confirm("Start the controlled send to zhuyubskl@gmail.com? This cannot be resent.")) return;
+    setBusy(true);
     setStarted(true);
-    const nav = navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } };
-    if (nav.wakeLock) wakeLock.current = await nav.wakeLock.request("screen").catch(() => null);
-    const claim = await postJson("/internal/api/platform/stage2cd", { mode: "runner_start", sessionId });
-    append({ step: "runner_start", status: claim.status, body: claim.body });
-    if (claim.status !== 200 || claim.body.ok !== true) {
-      await closeOnlyOnce();
-      await wakeLock.current?.release().catch(() => undefined);
-      return;
-    }
     try {
-    const receipt = await runDeterministicStage2cdSession({
-      env: { STAGE2CD_BROWSER_SESSION: "1", STAGE2CD_DEPLOYMENT_ID: deploymentId },
-      argv: ["--run"],
-      brands,
-      deps: {
-        now: () => Date.now(),
-        sleep: (ms) => new Promise((resolve) => {
-          const timer = window.setTimeout(resolve, ms);
-          const onVisible = () => {
-            if (document.visibilityState !== "visible") return;
-            window.clearTimeout(timer);
-            document.removeEventListener("visibilitychange", onVisible);
-            resolve();
-          };
-          document.addEventListener("visibilitychange", onVisible);
-        }),
-        log: (line) => append({ step: "runner", line }),
-        fetchJson: async ({ path, body }) => ownerPageFetchJson(path, body),
-      },
-    });
-    append({ step: "runner_receipt", receipt });
-    if (!receipt.ok) await closeOnlyOnce();
-    } catch {
-      await closeOnlyOnce();
+      const nav = navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } };
+      if (nav.wakeLock) wakeLock.current = await nav.wakeLock.request("screen").catch(() => null);
+      const claim = await postJson("/internal/api/platform/stage2cd", { mode: "runner_start", sessionId });
+      append({ step: "runner_start", status: claim.status, body: claim.body });
+      if (claim.status !== 200 || claim.body.ok !== true) {
+        await closeOnlyOnce();
+        return;
+      }
+      try {
+        const receipt = await runDeterministicStage2cdSession({
+          env: { STAGE2CD_BROWSER_SESSION: "1", STAGE2CD_DEPLOYMENT_ID: deploymentId },
+          argv: ["--run"],
+          brands,
+          deps: {
+            now: () => Date.now(),
+            sleep: (ms) => new Promise((resolve) => {
+              const timer = window.setTimeout(resolve, ms);
+              const onVisible = () => {
+                if (document.visibilityState !== "visible") return;
+                window.clearTimeout(timer);
+                document.removeEventListener("visibilitychange", onVisible);
+                resolve();
+              };
+              document.addEventListener("visibilitychange", onVisible);
+            }),
+            log: (line) => append({ step: "runner", line }),
+            fetchJson: async ({ path, body }) => ownerPageFetchJson(path, body),
+          },
+        });
+        append({ step: "runner_receipt", receipt });
+        if (!receipt.ok) await closeOnlyOnce();
+      } catch {
+        await closeOnlyOnce();
+      }
     } finally {
       await wakeLock.current?.release().catch(() => undefined);
+      setBusy(false);
+    }
+  }
+
+  async function runRecover() {
+    if (busy || recovered || recoverLock.current || !unknownPresent) return;
+    recoverLock.current = true;
+    setBusy(true);
+    try {
+      const response = await postJson("/internal/api/platform/stage2cd", {
+        mode: "reconcile_unknown",
+        outboxId: "194f1db9-1402-4542-9061-d72a9362f573",
+      });
+      append({ step: "reconcile_unknown", status: response.status, body: response.body });
+      if (response.body.ok === true || response.body.deliveryState === "sent_confirmed" || response.body.status === "sent") {
+        setRecovered(true);
+        setUnknownPresent(false);
+      }
+      await loadPreflight();
+    } finally {
+      recoverLock.current = false;
+      setBusy(false);
     }
   }
 
@@ -229,14 +277,42 @@ export function Stage2cdOwnerFlow() {
       <label className="block">
         <span className="font-medium">combined JSON</span>
         <input className="mt-1 block" type="file" onChange={(event) => void loadCombined(event.target.files?.[0] ?? null, "")} />
-        <textarea className="mt-1 w-full rounded border p-2" rows={3} onBlur={(event) => void loadCombined(null, event.target.value)} />
+        <textarea
+          className="mt-1 w-full rounded border p-2"
+          rows={3}
+          value={textareaDisplay(combinedRaw)}
+          onChange={(event) => {
+            if (event.target.value === textareaDisplay(combinedRaw)) return;
+            setCombinedRaw(event.target.value);
+          }}
+          onBlur={(event) => {
+            if (event.target.value === textareaDisplay(combinedRaw) || (!combinedRaw && !event.target.value.trim())) {
+              if (combinedRaw) void loadCombined(null, combinedRaw);
+              return;
+            }
+            void loadCombined(null, event.target.value);
+          }}
+        />
       </label>
       <pre className="overflow-auto rounded bg-white p-3 text-xs">{JSON.stringify(preflight, null, 2)}</pre>
       {(["void", "seed", "bind", "send"] as const).map((slot) => (
         <label key={slot} className="block">
           <span className="font-medium">{slot} manifest</span>
           <input className="mt-1 block" type="file" onChange={(event) => void readManifest(slot, event.target.files?.[0] ?? null, "")} />
-          <textarea className="mt-1 w-full rounded border p-2" rows={3} onBlur={(event) => void readManifest(slot, null, event.target.value)} />
+          <textarea
+            className="mt-1 w-full rounded border p-2"
+            rows={3}
+            value={textareaDisplay(manifests[slot])}
+            onChange={(event) => {
+              if (event.target.value === textareaDisplay(manifests[slot])) return;
+              setManifests((current) => ({ ...current, [slot]: event.target.value }));
+            }}
+            onBlur={(event) => {
+              if (!event.target.value.trim() && manifests[slot]) return;
+              if (event.target.value === textareaDisplay(manifests[slot])) return;
+              void readManifest(slot, null, event.target.value);
+            }}
+          />
           <span className="block text-xs text-slate-500">SHA-256 {hashes[slot] || "—"}</span>
         </label>
       ))}
@@ -248,7 +324,7 @@ export function Stage2cdOwnerFlow() {
         <button type="button" className="rounded border px-3 py-2" disabled={busy || !sessionId || bound} onClick={() => void runBind()}>D2 bind</button>
         <button type="button" className="rounded border px-3 py-2" disabled={busy || !bound || authorized} onClick={() => void runAuthorize()}>D3 authorize</button>
         <button type="button" className="rounded bg-brand-navy px-3 py-2 text-white" disabled={busy || !authorized || started || sessionStatus === "open"} onClick={() => void startRunner()}>Start send</button>
-        <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={() => void postJson("/internal/api/platform/stage2cd", { mode: "reconcile_unknown", outboxId: "194f1db9-1402-4542-9061-d72a9362f573" }).then((response) => append({ step: "reconcile_unknown", status: response.status, body: response.body }))}>Recover unknown Emoro row</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || recovered || !unknownPresent} onClick={() => void runRecover()}>Recover unknown Emoro row</button>
         <button type="button" className="rounded border px-3 py-2" onClick={() => void closeOnlyOnce()}>Abort close-only</button>
       </div>
       <button type="button" className="rounded border px-3 py-2" onClick={() => void navigator.clipboard.writeText(log.join("\n"))}>Copy JSON log</button>

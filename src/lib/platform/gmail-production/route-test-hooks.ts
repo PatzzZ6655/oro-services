@@ -1,11 +1,14 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { GmailReconcileClient } from "@/lib/platform/outbox/gmail-reconcile";
 import type { ProductionSendTransport } from "@/lib/platform/gmail-production/production-send";
+import type { ProductionFetch } from "@/lib/platform/gmail-production/oauth";
 
 export type GmailRouteTestHooks = {
   query?: Query;
   transport?: ProductionSendTransport;
   gmail?: GmailReconcileClient;
+  fetchImpl?: ProductionFetch;
+  reconcileBudgetMs?: number;
   now?: Date;
   confirmSend?: boolean;
 };

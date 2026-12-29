@@ -72,10 +72,26 @@ export function haltProductionGmailAuth(env: Record<string, string | undefined> 
   memoryTokens.delete(productionCredentialFingerprint(env));
 }
 
+function tokenTimeoutMs(timeoutMs?: number): number {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs)) return PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS;
+  return Math.max(1, Math.min(PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS, Math.floor(timeoutMs)));
+}
+
+async function readBodyWithTimeout(response: Response, timeoutMs: number): Promise<string> {
+  return Promise.race([
+    response.text(),
+    new Promise<string>((_, reject) => {
+      setTimeout(() => reject(new Error("gmail_timeout")), timeoutMs);
+    }),
+  ]);
+}
+
 async function verifyScopeViaTokeninfo(input: {
   accessToken: string;
   fetchImpl: ProductionFetch;
+  timeoutMs?: number;
 }): Promise<{ ok: true; scope: string } | { ok: false; reason: string }> {
+  const timeoutMs = tokenTimeoutMs(input.timeoutMs);
   let response: Response;
   try {
     const url = new URL(GOOGLE_TOKENINFO_URL);
@@ -83,12 +99,17 @@ async function verifyScopeViaTokeninfo(input: {
     response = await input.fetchImpl(url, {
       method: "GET",
       redirect: "error",
-      signal: AbortSignal.timeout(PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     return { ok: false, reason: "tokeninfo_failed" };
   }
-  const text = await response.text().catch(() => "");
+  let text = "";
+  try {
+    text = await readBodyWithTimeout(response, timeoutMs);
+  } catch {
+    return { ok: false, reason: "tokeninfo_failed" };
+  }
   if (!response.ok) return { ok: false, reason: "tokeninfo_rejected" };
   let parsed: unknown;
   try {
@@ -106,6 +127,8 @@ export async function refreshProductionGmailAccessToken(input: {
   env?: Record<string, string | undefined>;
   fetchImpl?: ProductionFetch;
   now?: Date;
+  timeoutMs?: number;
+  deadlineMs?: number;
 }): Promise<{ ok: true; accessToken: string } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
   if (!productionGmailCredentialsPresent(env)) {
@@ -122,6 +145,9 @@ export async function refreshProductionGmailAccessToken(input: {
     }
     return { ok: true, accessToken: cached.accessToken };
   }
+  const remaining = typeof input.deadlineMs === "number" ? input.deadlineMs - Date.now() : undefined;
+  if (typeof remaining === "number" && remaining <= 0) return { ok: false, reason: "token_refresh_failed" };
+  const timeoutMs = tokenTimeoutMs(remaining ?? input.timeoutMs);
   const fetchImpl = input.fetchImpl ?? fetch;
   const body = new URLSearchParams({
     grant_type: "refresh_token",
@@ -136,7 +162,7 @@ export async function refreshProductionGmailAccessToken(input: {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(PRODUCTION_GMAIL_TOKEN_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     return { ok: false, reason: "token_refresh_failed" };
@@ -145,7 +171,14 @@ export async function refreshProductionGmailAccessToken(input: {
     haltProductionGmailAuth(env);
     return { ok: false, reason: "token_refresh_unauthorized" };
   }
-  const text = await response.text().catch(() => "");
+  let text = "";
+  try {
+    const bodyRemaining = typeof input.deadlineMs === "number" ? input.deadlineMs - Date.now() : timeoutMs;
+    if (bodyRemaining <= 0) return { ok: false, reason: "token_refresh_failed" };
+    text = await readBodyWithTimeout(response, tokenTimeoutMs(bodyRemaining));
+  } catch {
+    return { ok: false, reason: "token_refresh_failed" };
+  }
   if (!response.ok) return { ok: false, reason: "token_refresh_rejected" };
   let parsed: unknown;
   try {
@@ -170,7 +203,9 @@ export async function refreshProductionGmailAccessToken(input: {
     return { ok: false, reason: "token_response_invalid" };
   }
   if (!scope.trim()) {
-    const tokeninfo = await verifyScopeViaTokeninfo({ accessToken, fetchImpl });
+    const tokeninfoRemaining = typeof input.deadlineMs === "number" ? input.deadlineMs - Date.now() : timeoutMs;
+    if (tokeninfoRemaining <= 0) return { ok: false, reason: "tokeninfo_failed" };
+    const tokeninfo = await verifyScopeViaTokeninfo({ accessToken, fetchImpl, timeoutMs: tokeninfoRemaining });
     if (!tokeninfo.ok) return tokeninfo;
     scope = tokeninfo.scope;
   }

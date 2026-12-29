@@ -50,25 +50,52 @@ function getUrl(request: GmailGetRequest): string {
   return url.toString();
 }
 
+export function remainingReconcileMs(deadlineMs: number, now = Date.now()): number {
+  return deadlineMs - now;
+}
+
+function requestBudgetMs(deadlineMs: number): number {
+  const remaining = remainingReconcileMs(deadlineMs);
+  if (remaining <= 0) throw new Error("gmail_timeout");
+  return Math.min(PRODUCTION_GMAIL_RECONCILE_TIMEOUT_MS, remaining);
+}
+
+async function withBudget<T>(deadlineMs: number, work: (budgetMs: number) => Promise<T>): Promise<T> {
+  const budgetMs = requestBudgetMs(deadlineMs);
+  return Promise.race([
+    work(budgetMs),
+    new Promise<T>((_, reject) => {
+      setTimeout(() => reject(new Error("gmail_timeout")), budgetMs);
+    }),
+  ]);
+}
+
+function throwForHttpStatus(status: number): void {
+  if (status === 401 || status === 403) throw new Error(`gmail_permission_error ${status}`);
+  if (status === 404) throw new Error("404 not found");
+  if (status < 200 || status >= 300) throw new Error(`gmail_api_error ${status}`);
+}
+
 async function gmailGet(input: {
   url: string;
   accessToken: string;
   fetchImpl: ProductionFetch;
   deadlineMs: number;
 }): Promise<{ status: number; contentType: string; body: string }> {
-  const remaining = Math.max(1, Math.min(PRODUCTION_GMAIL_RECONCILE_TIMEOUT_MS, input.deadlineMs - Date.now()));
-  const response = await input.fetchImpl(input.url, {
+  const response = await withBudget(input.deadlineMs, (budgetMs) => input.fetchImpl(input.url, {
     method: "GET",
     headers: { authorization: `Bearer ${input.accessToken}` },
     redirect: "error",
-    signal: AbortSignal.timeout(remaining),
-  });
+    signal: AbortSignal.timeout(budgetMs),
+  }));
+  const bodyBudgetMs = requestBudgetMs(input.deadlineMs);
   const body = await Promise.race([
     response.text(),
     new Promise<string>((_, reject) => {
-      setTimeout(() => reject(new Error("gmail_timeout")), remaining);
+      setTimeout(() => reject(new Error("gmail_timeout")), bodyBudgetMs);
     }),
   ]);
+  throwForHttpStatus(response.status);
   return {
     status: response.status,
     contentType: response.headers.get("content-type") ?? "",
@@ -79,10 +106,13 @@ async function gmailGet(input: {
 export function createProductionGmailReconcileClient(input: {
   env?: Record<string, string | undefined>;
   fetchImpl?: ProductionFetch;
+  deadlineMs?: number;
+  budgetMs?: number;
 }): GmailReconcileClient {
   const env = input.env ?? process.env;
   const fetchImpl = input.fetchImpl ?? fetch;
-  const deadlineMs = Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS;
+  const budgetMs = input.budgetMs ?? PRODUCTION_GMAIL_RECONCILE_BUDGET_MS;
+  const deadlineMs = input.deadlineMs ?? (Date.now() + budgetMs);
   let cachedToken = "";
 
   async function token(): Promise<string> {
@@ -90,7 +120,14 @@ export function createProductionGmailReconcileClient(input: {
     if (!invoiceGmailProductionReconcileEnabled(env) || !productionGmailCredentialsPresent(env)) {
       throw new Error("production_gmail_reconcile_disabled");
     }
-    const refreshed = await refreshProductionGmailAccessToken({ env, fetchImpl });
+    const remaining = remainingReconcileMs(deadlineMs);
+    if (remaining <= 0) throw new Error("gmail_timeout");
+    const refreshed = await refreshProductionGmailAccessToken({
+      env,
+      fetchImpl,
+      deadlineMs,
+      timeoutMs: remaining,
+    });
     if (!refreshed.ok) throw new Error(refreshed.reason);
     cachedToken = refreshed.accessToken;
     return cachedToken;

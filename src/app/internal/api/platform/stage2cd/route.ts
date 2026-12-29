@@ -90,13 +90,21 @@ export async function POST(request: Request): Promise<Response> {
     const outboxId = typeof body?.outboxId === "string" ? body.outboxId.trim() : "";
     if (outboxId !== "194f1db9-1402-4542-9061-d72a9362f573") return drawingsJson({ ok: false, reason: "recovery_outbox_not_pinned" }, 409);
     const { recoverUnknownProductionSend } = await import("@/lib/platform/gmail-production/production-send");
-    const { createProductionGmailReconcileClient } = await import("@/lib/platform/gmail-production/reconcile-client");
+    const { createProductionGmailReconcileClient, PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } = await import("@/lib/platform/gmail-production/reconcile-client");
+    const budgetMs = hooks?.reconcileBudgetMs ?? PRODUCTION_GMAIL_RECONCILE_BUDGET_MS;
+    const deadlineMs = Date.now() + budgetMs;
     const recovered = await recoverUnknownProductionSend({
       query: opened.query,
       outboxId,
-      gmail: hooks?.gmail ?? createProductionGmailReconcileClient({ env: process.env }),
+      gmail: hooks?.gmail ?? createProductionGmailReconcileClient({
+        env: process.env,
+        fetchImpl: hooks?.fetchImpl,
+        deadlineMs,
+        budgetMs,
+      }),
       actorEmail: user.email,
       business: "emoro",
+      deadlineMs,
     });
     return drawingsJson(recovered, recovered.ok ? 200 : 409);
   }
