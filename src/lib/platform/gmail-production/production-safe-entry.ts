@@ -24,6 +24,9 @@ import {
   STAGE2C_PINNED_FIXTURES,
   STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
   STAGE2_PROBE_RECIPIENT,
+  SQL_SESSION_INVOICE_NUMBER,
+  SQL_SESSION_JOB_ID,
+  SQL_SESSION_NOTION_ID,
 } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const FORBIDDEN_NEON_BRANCH_ID = "br-dry-field-a79cq56f";
@@ -757,26 +760,26 @@ export function assertApprovalWindowOpen(input: {
 function tableExcludeSql(table: string): string {
   const pins = STAGE2C_PINNED_FIXTURES;
   if (table === "jobs") {
-    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")} AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%-emporo'`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")} AND NOT (coalesce(notion_id, '') ~ '${SQL_SESSION_JOB_ID}' AND coalesce(inactive, false) = true)`;
   }
   if (table === "invoices") {
-    return `WHERE coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R9%' AND NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")})`;
+    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")}) AND NOT (coalesce(invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}' AND inactive IS TRUE)`;
   }
   if (table === "billing_docs") {
-    return `WHERE coalesce(number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R9%' AND NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")})`;
+    return `WHERE NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")}) AND NOT (coalesce(number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}' AND is_test IS TRUE)`;
   }
   if (table === "invoice_lifecycle_review") {
-    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")} AND coalesce(notion_id, '') NOT LIKE 'stage2cd-notion-%-emoro' AND coalesce(notion_id, '') NOT LIKE 'stage2cd-notion-%-emporo'`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")} AND NOT (coalesce(notion_id, '') ~ '${SQL_SESSION_NOTION_ID}')`;
   }
   if (table === "invoice_published_pdf") {
-    return `WHERE coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R9%' AND NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")})`;
+    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")}) AND NOT (coalesce(invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}')`;
   }
   if (table === "invoice_send_attachment") {
     return `WHERE store_key IS NULL OR store_key NOT IN (
       SELECT 'source:' || id::text FROM platform.billing_docs
        WHERE (number IS NOT DISTINCT FROM 'TEST_INV_S901' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emoro' AND is_test IS TRUE)
           OR (number IS NOT DISTINCT FROM 'TEST_INV_S902' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emporo' AND is_test IS TRUE)
-          OR ((coalesce(number, '') LIKE 'TEST_INV_R0%' OR coalesce(number, '') LIKE 'TEST_INV_R1%' OR coalesce(number, '') LIKE 'TEST_INV_R2%' OR coalesce(number, '') LIKE 'TEST_INV_R3%' OR coalesce(number, '') LIKE 'TEST_INV_R4%' OR coalesce(number, '') LIKE 'TEST_INV_R5%' OR coalesce(number, '') LIKE 'TEST_INV_R6%' OR coalesce(number, '') LIKE 'TEST_INV_R7%' OR coalesce(number, '') LIKE 'TEST_INV_R8%' OR coalesce(number, '') LIKE 'TEST_INV_R9%') AND (coalesce(job_id, '') LIKE 'stage2cd-%-emoro' OR coalesce(job_id, '') LIKE 'stage2cd-%-emporo') AND is_test IS TRUE)
+          OR (coalesce(number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}' AND is_test IS TRUE)
     )`;
   }
   return "";

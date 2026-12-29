@@ -9,6 +9,7 @@ import { productionBranchId, testBranchId } from "@/lib/platform/automations/typ
 import { deskScopeStatusFilter, type DeskListScope } from "@/lib/jobs-app/desk-list";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import type { TodayRow } from "@/lib/jobs-app/jobs-today";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 type JobRow = {
   notion_id: string;
@@ -223,7 +224,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
      LEFT JOIN LATERAL (
        SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
      ) t ON true
-     WHERE j.business = $1 AND coalesce(j.inactive, false) = false AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'${scopeSql}
+     WHERE j.business = $1 AND coalesce(j.inactive, false) = false AND ${SQL_JOB_EXCLUDE_STAGE2C_J}${scopeSql}
      ORDER BY j.scheduled_at DESC NULLS LAST`,
     params,
   ).catch(() => []);

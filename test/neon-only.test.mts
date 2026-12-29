@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newDb } from "pg-mem";
+import { newDb } from "./pg-mem-db";
 import type { Query } from "@/lib/jobs/queries";
 import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob, chooseDeskJobs } from "@/lib/platform/cutover/source";

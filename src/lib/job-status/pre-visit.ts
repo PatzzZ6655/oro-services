@@ -8,6 +8,7 @@ import { mapStatus } from "@/lib/job-status/map";
 import { patAlertSeedId, postTelegram } from "@/lib/job-status/chase";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
 import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 /** Not added to vercel.json. OpenClaw curls this every 15 minutes. */
 export const proposedPreVisitCron = {
@@ -158,7 +159,7 @@ export const visitAlertSql = `SELECT v.id AS visit_key, v.job_id, v.visit_date, 
       FROM platform.jobs j
       LEFT JOIN platform.visit_alerts a ON a.visit_key = 'scheduled:' || j.notion_id
       WHERE j.scheduled_at ~ '[0-9]{2}:[0-9]{2}'
-        AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'
+        AND ${SQL_JOB_EXCLUDE_STAGE2C_J}
         AND NOT EXISTS (SELECT 1 FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_time) <> '')`;
 
 function parseTenants(value: string): VisitTenant[] {

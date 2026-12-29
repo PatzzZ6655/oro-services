@@ -13,6 +13,7 @@ import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
 import { invoiceExcludedFromAutomatedChasing } from "@/lib/platform/invoices/lifecycle-map";
 import { readInvoiceLifecycleView } from "@/lib/platform/invoices/lifecycle-read";
 import { invoiceChaseStillAllowed } from "@/lib/platform/invoices/lifecycle-write";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const missedStepCron = {
   path: "/api/platform/missed-steps",
@@ -106,7 +107,7 @@ export async function loadMissedJobs(query: Query): Promise<MissedJob[]> {
           CASE WHEN COALESCE(j.scheduled_at, '') <> '' AND COALESCE(j.departed_at, '') <> '' AND left(j.departed_at, 10) >= left(j.scheduled_at, 10) THEN 'recorded' ELSE '' END) AS visit_state
       FROM platform.jobs j
       WHERE COALESCE(j.status, '') NOT IN ('Cancelled', 'Complete', 'Bad Debt', 'Refund', 'Combined', 'Draft')
-        AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'`,
+        AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`,
   );
   return rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];

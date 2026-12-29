@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { newDb } from "pg-mem";
+import { newDb } from "./pg-mem-db";
 
 import { calendarJobContacts, cardsFromRows, type CalendarVisitRow } from "@/lib/jobs-app/calendar-feed";
 import { calendarMenuActions, calendarMenuContactActions, calendarMenuJob } from "@/lib/jobs-app/calendar-menu";

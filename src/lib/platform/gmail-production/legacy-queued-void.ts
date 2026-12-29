@@ -9,6 +9,7 @@ import {
   isUnifiedSyntheticRecord,
   LEGACY_ABORTED_S901_APPROVAL_ID,
   LEGACY_ABORTED_S901_OUTBOX_ID,
+  SQL_SESSION_INVOICE_MATCH,
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
@@ -307,16 +308,7 @@ export async function leftoverNeverAcceptedQueuedSynthetic(query: Query): Promis
         AND payload->>'productionGmail' = 'true'
         AND (
           payload->>'invoiceNumber' IN ('TEST_INV_S901', 'TEST_INV_S902')
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R0%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R1%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R2%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R3%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R4%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R5%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R6%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R7%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R8%'
-          OR coalesce(payload->>'invoiceNumber', '') LIKE 'TEST_INV_R9%'
+          OR ${SQL_SESSION_INVOICE_MATCH}
         )
         AND status IN ('queued', 'sending', 'unknown')`,
     [DEFAULT_ORG_ID],

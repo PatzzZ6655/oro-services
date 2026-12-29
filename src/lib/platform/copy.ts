@@ -19,6 +19,7 @@ import {
 } from "@/lib/platform/store";
 import { compactNotionId, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 const businesses: Business[] = ["emoro", "emporo"];
 
@@ -199,7 +200,7 @@ async function readNeon(query: Query, selected: Business[]): Promise<Record<stri
       query<{ notion_id: string; title: string; status: string | null; contact_state: string; property_id: string | null; address: string | null; intro_email_status: string | null }>(
         `SELECT j.notion_id, j.title, j.status, j.contact_state, j.property_id, p.address, j.intro_email_status
          FROM platform.jobs j LEFT JOIN platform.properties p ON p.notion_id = j.property_id
-         WHERE j.business = $1 AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'`,
+         WHERE j.business = $1 AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`,
         [business],
       ),
       query<{ notion_id: string; quote_number: string; status: string | null; issue_date: unknown; quoted_amount_ex_gst: unknown }>(

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { newDb } from "pg-mem";
+import { newDb } from "./pg-mem-db";
 import type { Query } from "@/lib/jobs/queries";
 import { quotedAmountExFromDocument } from "@/lib/jobs-app/doc-amount";
 import { applyLatestDocumentAmounts, clearDocumentAmountCache } from "@/lib/jobs-app/doc-amount-read";

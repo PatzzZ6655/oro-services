@@ -5,6 +5,7 @@ import { sendOpportunityReminders } from "@/lib/job-status/opportunity-remind";
 import { advanceApprovedQuotes } from "@/lib/job-status/quote-approved";
 import { logSkippedNotTest, passesTestJobGate } from "@/lib/platform/test-job";
 import { isMappedNativeCopy, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 function reminderAllowed(phone: string | readonly string[] | null | undefined, env: object): boolean {
   if (passesTestJobGate(phone, env)) return true;
@@ -80,7 +81,7 @@ export async function runReminderCheck(input: {
             EXISTS (SELECT 1 FROM platform.tenant_chases c WHERE c.job_id = j.notion_id AND c.flow IN ('vacant', 'collect', 'landlord')) AS asked
      FROM platform.jobs j
      WHERE j.contact_state = 'vacant_key_pickup'
-       AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'`,
+       AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`,
   );
   for (const job of vacant) {
     if (isMappedNativeCopy(job.id, backupPages)) continue;
@@ -105,7 +106,7 @@ export async function runReminderCheck(input: {
             EXISTS (SELECT 1 FROM platform.tenant_chases c WHERE c.job_id = j.notion_id AND c.flow = 'return') AS asked
      FROM platform.jobs j
      WHERE j.contact_state = 'vacant_key_pickup'
-       AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'`,
+       AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`,
   );
   for (const job of finished) {
     if (isMappedNativeCopy(job.id, backupPages)) continue;
