@@ -601,9 +601,18 @@ function productionLedgerQuery(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRAT
   const post069 = ids.includes("069_phase9b2_stage2cd_session_recovery.sql");
   const post070 = ids.includes("070_phase9b2_stage2cd_production_admission.sql");
   return (async (sql: string) => {
+    if (sql.includes("schema_migrations") && sql.includes("checksum") && sql.includes("migration_id =")) {
+      return post070 ? productionLedgerRows(ids).filter((row) => row.migration_id.startsWith("070_")) : [];
+    }
     if (sql.includes("schema_migrations") && sql.includes("checksum")) return productionLedgerRows(ids);
+    if (sql.includes("invoice_gmail_admission_receipt") && sql.includes("invoice_gmail_deployment_binding")) {
+      return [{ receipts: post070, binding: post070 }];
+    }
+    if (sql.includes("information_schema.columns")) return [{ n: post070 ? 6 : 0 }];
+    if (sql.includes("pg_constraint")) return [{ n: post070 ? 4 : 0 }];
     if (sql.includes("invoice_gmail_admission_receipt")) return [{ present: post070 }];
     if (sql.includes("to_regclass")) return [{ present: post069 ? 4 : 0 }];
+    if (sql.includes("pg_trigger") && sql.includes("AS n")) return [{ n: post070 ? 2 : 0 }];
     if (sql.includes("pg_trigger")) return [{ present: post069 ? 4 : 0 }];
     return [];
   }) as Query;
