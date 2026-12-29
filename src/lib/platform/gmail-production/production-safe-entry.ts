@@ -757,26 +757,26 @@ export function assertApprovalWindowOpen(input: {
 function tableExcludeSql(table: string): string {
   const pins = STAGE2C_PINNED_FIXTURES;
   if (table === "jobs") {
-    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")} AND NOT (coalesce(notion_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")} AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%-emporo'`;
   }
   if (table === "invoices") {
-    return `WHERE NOT (coalesce(invoice_number, '') ~ '^TEST_INV_R[0-9]+$') AND NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")})`;
+    return `WHERE coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R9%' AND NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")})`;
   }
   if (table === "billing_docs") {
-    return `WHERE NOT (coalesce(number, '') ~ '^TEST_INV_R[0-9]+$') AND NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")})`;
+    return `WHERE coalesce(number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(number, '') NOT LIKE 'TEST_INV_R9%' AND NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")})`;
   }
   if (table === "invoice_lifecycle_review") {
-    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")} AND NOT (coalesce(notion_id, '') ~ '^stage2cd-notion-[A-Za-z0-9]+-(emoro|emporo)$')`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")} AND coalesce(notion_id, '') NOT LIKE 'stage2cd-notion-%-emoro' AND coalesce(notion_id, '') NOT LIKE 'stage2cd-notion-%-emporo'`;
   }
   if (table === "invoice_published_pdf") {
-    return `WHERE NOT (coalesce(invoice_number, '') ~ '^TEST_INV_R[0-9]+$') AND NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")})`;
+    return `WHERE coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R9%' AND NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")})`;
   }
   if (table === "invoice_send_attachment") {
     return `WHERE store_key IS NULL OR store_key NOT IN (
       SELECT 'source:' || id::text FROM platform.billing_docs
        WHERE (number IS NOT DISTINCT FROM 'TEST_INV_S901' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emoro' AND is_test IS TRUE)
           OR (number IS NOT DISTINCT FROM 'TEST_INV_S902' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emporo' AND is_test IS TRUE)
-          OR (coalesce(number, '') ~ '^TEST_INV_R[0-9]+$' AND coalesce(job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$' AND is_test IS TRUE)
+          OR ((coalesce(number, '') LIKE 'TEST_INV_R0%' OR coalesce(number, '') LIKE 'TEST_INV_R1%' OR coalesce(number, '') LIKE 'TEST_INV_R2%' OR coalesce(number, '') LIKE 'TEST_INV_R3%' OR coalesce(number, '') LIKE 'TEST_INV_R4%' OR coalesce(number, '') LIKE 'TEST_INV_R5%' OR coalesce(number, '') LIKE 'TEST_INV_R6%' OR coalesce(number, '') LIKE 'TEST_INV_R7%' OR coalesce(number, '') LIKE 'TEST_INV_R8%' OR coalesce(number, '') LIKE 'TEST_INV_R9%') AND (coalesce(job_id, '') LIKE 'stage2cd-%-emoro' OR coalesce(job_id, '') LIKE 'stage2cd-%-emporo') AND is_test IS TRUE)
     )`;
   }
   return "";

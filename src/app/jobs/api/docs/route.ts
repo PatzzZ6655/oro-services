@@ -82,8 +82,8 @@ async function billingDocs(kind: DocListKind, business: Business | "all"): Promi
             EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent' AND e.detail->>'emailed' = 'true') AS emailed
      FROM platform.billing_docs d
      WHERE d.kind = $1 AND ($2 = 'all' OR d.business = $2)
-       AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(d.number, '') ~ '^TEST_INV_R[0-9]+$')
-       AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(d.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')
+       AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R9%'
+       AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%-emporo'
      ORDER BY d.created_at DESC`,
     [kind, business],
   ).catch(() => []);

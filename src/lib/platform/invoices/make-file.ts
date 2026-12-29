@@ -66,7 +66,7 @@ export async function markOwnedInvoiceReminder(query: Query, notionId: string, b
         `SELECT notion_id, reminder_send FROM platform.invoices
          WHERE business = $2
            AND (notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', ''))
-           AND coalesce(invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(invoice_number, '') ~ '^TEST_INV_R[0-9]+$')
+           AND coalesce(invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R9%'
          FOR UPDATE`,
         [notionId, business],
       );

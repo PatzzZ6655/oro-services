@@ -40,9 +40,10 @@ test("synthetic predicates reject real invoice numbers and TEST/S9 edge names", 
     business: "emoro",
     orgId: "oro",
   }), false);
-  assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /TEST_INV_R\[0-9\]\+/);
-  assert.doesNotMatch(SQL_INVOICE_PRODUCTION_VISIBLE, /TEST_INV_R%/);
-  assert.doesNotMatch(SQL_JOB_EXCLUDE_STAGE2C_J, /stage2cd-%/);
+  assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /TEST_INV_R0%/);
+  assert.doesNotMatch(SQL_INVOICE_PRODUCTION_VISIBLE, /TEST_INV_R%'/);
+  assert.doesNotMatch(SQL_JOB_EXCLUDE_STAGE2C_J, /stage2cd-%'/);
+  assert.match(SQL_JOB_EXCLUDE_STAGE2C_J, /stage2cd-%-emoro/);
 });
 
 test("real Emoro and Emporo invoices and jobs stay visible beside exact synthetic fixtures", async () => {
@@ -72,6 +73,7 @@ test("real Emoro and Emporo invoices and jobs stay visible beside exact syntheti
          ('inv-emb-real', 'emoro', 'EMB_INV_0199', $1, 'Sent', 'Final', '2026-10-01', false),
          ('inv-emp-real', 'emporo', 'EMP_INV_0201', $2, 'Sent', 'Final', '2026-10-01', false),
          ('inv-edge-name', 'emoro', 'EMB_INV_TEST_S9', $3, 'Sent', 'Final', '2026-10-01', false),
+         ('inv-test-real-name', 'emoro', 'TEST_INV_REAL', $3, 'Sent', 'Final', '2026-10-01', false),
          ('inv-null-number', 'emoro', '', $4, 'Sent', 'Final', '2026-10-01', false),
          ('inv-s901', 'emoro', 'TEST_INV_S901', 'stage2c-synthetic-emoro', 'Draft', 'general', '2026-10-01', true),
          ($5, 'emoro', $6, $7, 'Draft', 'general', '2026-10-01', true)`,
@@ -100,7 +102,7 @@ test("real Emoro and Emporo invoices and jobs stay visible beside exact syntheti
     const today = await db.query<{ id: string }>(
       `SELECT j.notion_id AS id FROM platform.jobs j
         WHERE coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
-          AND NOT (coalesce(j.notion_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`,
+          AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%-emporo'`,
     );
     const todayIds = today.map((row) => row.id);
     assert.equal(todayIds.includes(REAL_EMORO_JOB), true);
@@ -117,6 +119,7 @@ test("real Emoro and Emporo invoices and jobs stay visible beside exact syntheti
     assert.equal(visibleNumbers.includes("EMB_INV_0199"), true);
     assert.equal(visibleNumbers.includes("EMP_INV_0201"), true);
     assert.equal(visibleNumbers.includes("EMB_INV_TEST_S9"), true);
+    assert.equal(visibleNumbers.includes("TEST_INV_REAL"), true);
     assert.equal(visibleNumbers.includes(""), true);
     assert.equal(visibleNumbers.includes("TEST_INV_S901"), false);
     assert.equal(visibleNumbers.includes(fixture.invoiceNumber), false);

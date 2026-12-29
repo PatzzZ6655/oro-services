@@ -65,7 +65,7 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     }>(
       `SELECT notion_id AS id, key_collect_date, key_collect_time, key_return_date, key_return_time, waiting_follow_date, waiting_follow_time
        FROM platform.jobs
-       WHERE coalesce(notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(notion_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`,
+       WHERE coalesce(notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%-emporo'`,
     ).catch(() => []);
     const clocks = new Map(times.map((row) => [row.id, row]));
     return {

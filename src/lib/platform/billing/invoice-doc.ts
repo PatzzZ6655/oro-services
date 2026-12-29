@@ -359,8 +359,8 @@ export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: strin
          OR coalesce(d.sections->>'invoiceType', '') IN ('final', 'stage1', 'stage2')
        )
        AND coalesce(d.sections->>'paidAt', '') = ''
-       AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(d.number, '') ~ '^TEST_INV_R[0-9]+$')
-       AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(d.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`;
+       AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R9%'
+       AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%-emporo'`;
   let rows: { id: string; number: string | null; business: string; job_id: string; is_test: boolean | string | null; property_address: string | null; sections: unknown; issue_date: string | Date | null; sent: boolean | string | null; sent_at: string | Date | null; notion_status?: string | null; notion_paid_date?: string | null; job_status?: string | null; invoice_notion_id?: string | null; review_state?: string | null; document_status?: string | null; delivery_status?: string | null; payment_status?: string | null }[];
   try {
     rows = await query(sql);
@@ -387,8 +387,8 @@ export async function listFinalUnpaidInvoices(query: Query): Promise<{ id: strin
            OR coalesce(d.sections->>'invoiceType', '') IN ('final', 'stage1', 'stage2')
          )
          AND coalesce(d.sections->>'paidAt', '') = ''
-         AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(d.number, '') ~ '^TEST_INV_R[0-9]+$')
-         AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(d.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`,
+         AND coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R9%'
+         AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%-emporo'`,
     );
   }
   return rows.filter((row) => {
@@ -418,8 +418,8 @@ export async function listSyncedStageInvoices(query: Query): Promise<{ id: strin
        LEFT JOIN platform.invoice_lifecycle_review r ON r.notion_id = i.notion_id
        LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
        WHERE i.invoice_type IN ('Stage 1', 'Stage 2')
-         AND coalesce(i.invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(i.invoice_number, '') ~ '^TEST_INV_R[0-9]+$')
-         AND coalesce(i.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(i.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')
+         AND coalesce(i.invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R9%'
+         AND coalesce(i.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(i.job_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(i.job_id, '') NOT LIKE 'stage2cd-%-emporo'
          AND NOT EXISTS (
            SELECT 1 FROM platform.billing_docs billed
            WHERE billed.kind = 'invoice'
@@ -441,8 +441,8 @@ export async function listSyncedStageInvoices(query: Query): Promise<{ id: strin
        FROM platform.invoices i
        LEFT JOIN platform.jobs j ON j.notion_id = i.job_id
        WHERE i.invoice_type IN ('Stage 1', 'Stage 2')
-         AND coalesce(i.invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(i.invoice_number, '') ~ '^TEST_INV_R[0-9]+$')
-         AND coalesce(i.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(i.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')
+         AND coalesce(i.invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R0%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R1%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R2%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R3%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R4%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R5%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R6%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R7%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R8%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R9%'
+         AND coalesce(i.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(i.job_id, '') NOT LIKE 'stage2cd-%-emoro' AND coalesce(i.job_id, '') NOT LIKE 'stage2cd-%-emporo'
          AND NOT EXISTS (
            SELECT 1 FROM platform.billing_docs billed
            WHERE billed.kind = 'invoice'
