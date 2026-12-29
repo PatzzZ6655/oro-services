@@ -1429,6 +1429,14 @@ test("deterministic runner CLI succeeds when backup close-only returns real outb
         });
         return;
       }
+      if (body.mode === "session_plan") {
+        send(200, {
+          ok: true,
+          sendMode: "dual_brand",
+          brands: plans.map((item) => ({ business: item.business, jobId: item.jobId, invoiceNumber: item.invoiceNumber, orgId: "oro", sessionId })),
+        });
+        return;
+      }
       if (url.includes("/watchdog")) {
         send(200, {
           ok: true,
