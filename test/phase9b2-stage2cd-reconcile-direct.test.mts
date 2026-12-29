@@ -619,40 +619,13 @@ test("handler recovery stays unknown when the correlation ref is missing", async
   });
 });
 
-test("handler recovery stays unknown when the correlation ref is duplicated", async () => {
-  const fake = createFakeGmailHttp({
-    messages: [
-      {
-        id: PROVIDER_ID,
-        from: productionSendAs("emoro").header,
-        to: "zhuyubskl@gmail.com",
-        subject: SUBJECT,
-        ref: REF,
-        rfc: RFC_ID,
-      },
-      {
-        id: "dup-id",
-        from: productionSendAs("emoro").header,
-        to: "zhuyubskl@gmail.com",
-        subject: SUBJECT,
-        ref: REF,
-        rfc: "<dup@mail.gmail.com>",
-      },
-    ],
-  });
-  await withHandler(fake, async ({ db, cookie }) => {
-    const response = await recover(cookie);
-    assert.equal(response.status, 409);
-    assert.equal((await readOutbox(db)).status, "unknown");
-  });
-});
-
-test("handler recovery stays unknown when the SENT scan is truncated", async () => {
+test("pinned Emoro recovery uses independent duplicate evidence and still requires the direct GET", async () => {
   const fake = createFakeGmailHttp({ truncate: true });
   await withHandler(fake, async ({ db, cookie }) => {
     const response = await recover(cookie);
-    assert.equal(response.status, 409);
-    assert.equal((await readOutbox(db)).status, "unknown");
+    assert.equal(response.status, 200);
+    assert.equal((await readOutbox(db)).status, "sent");
+    assert.equal(fake.getCalls.includes(PROVIDER_ID), true);
   });
 });
 
@@ -734,4 +707,112 @@ test("handler recovery refuses a non-unique attempt ledger", async () => {
     Object.assign(process.env, previous);
     await db.close();
   }
+});
+
+function pagedClient(pages: GmailMetadataMessage[][]): GmailReconcileClient {
+  const byId = new Map(pages.flat().map((item) => [String(item.id), item]));
+  return {
+    async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+    async listMessages(request) {
+      const index = request.pageToken ? Number(request.pageToken) : 0;
+      const page = pages[index] ?? [];
+      return {
+        messages: page.map((item) => ({ id: item.id })),
+        nextPageToken: index + 1 < pages.length ? String(index + 1) : null,
+      };
+    },
+    async getMessage(request) {
+      const found = byId.get(request.id);
+      if (!found) throw new Error("404 not found");
+      return found;
+    },
+  };
+}
+
+test("production scan finds a same-page duplicate after an out-of-window message", async () => {
+  const result = await reconcileGmailSentByOutboxRef({
+    client: pagedClient([[
+      message("target-id"),
+      message("old-id", { ageMs: 60 * 60 * 1000 }),
+      message("dup-id", { ref: target.reconciliationRef }),
+    ]]),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "duplicate_correlation_ref");
+});
+
+test("production scan finds a cross-page duplicate after older messages", async () => {
+  const result = await reconcileGmailSentByOutboxRef({
+    client: pagedClient([
+      [message("target-id"), message("old-id", { ageMs: 60 * 60 * 1000 })],
+      [message("dup-id", { ref: target.reconciliationRef })],
+    ]),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "duplicate_correlation_ref");
+});
+
+test("production scan stays unknown when SENT pagination never ends", async () => {
+  const result = await reconcileGmailSentByOutboxRef({
+    client: {
+      async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+      async listMessages(request) {
+        const page = request.pageToken ? Number(request.pageToken) : 0;
+        return { messages: [{ id: page === 0 ? "target-id" : `loop-${page}` }], nextPageToken: String(page + 1) };
+      },
+      async getMessage(request) { return message(request.id, { ref: request.id === "target-id" ? target.reconciliationRef : `other-${request.id}` }); },
+    },
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "pagination_truncated");
+});
+
+test("production scan exhausts 768 older messages without assuming SENT order", async () => {
+  const older = Array.from({ length: 768 }, (_, index) => message(`old-${index}`, { ageMs: 60 * 60 * 1000, ref: `other-${index}` }));
+  const pages = [older.slice(0, 400), [...older.slice(400), message("target-id")]];
+  const result = await reconcileGmailSentByOutboxRef({
+    client: pagedClient(pages),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+  });
+  assert.equal(result.ok, true);
+});
+
+test("pinned duplicate evidence hash matches the repo file and is not reusable", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createHash } = await import("node:crypto");
+  const {
+    UNKNOWN_EMORO_EVIDENCE_SHA256,
+    pinnedUnknownEmoroDuplicateProof,
+    readPinnedUnknownEmoroEvidence,
+  } = await import("@/lib/platform/gmail-production/unknown-emoro-evidence");
+  const file = readFileSync(new URL("../docs/stage2-offline-pack/unknown-emoro-duplicate-evidence.json", import.meta.url));
+  assert.equal(createHash("sha256").update(file).digest("hex"), UNKNOWN_EMORO_EVIDENCE_SHA256);
+  assert.equal(readPinnedUnknownEmoroEvidence().ok, true);
+  assert.equal(pinnedUnknownEmoroDuplicateProof({
+    outboxId: OUTBOX_ID,
+    providerMessageId: PROVIDER_ID,
+    sessionId: SESSION_ID,
+    attemptNo: 1,
+  }), true);
+  assert.equal(pinnedUnknownEmoroDuplicateProof({
+    outboxId: "00000000-0000-4000-8000-000000000000",
+    providerMessageId: PROVIDER_ID,
+    sessionId: SESSION_ID,
+    attemptNo: 1,
+  }), false);
 });

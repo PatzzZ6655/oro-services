@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { EMAIL_OUTBOX_REF_HEADER } from "@/lib/platform/outbox/types";
 
 export const GMAIL_METADATA_SCOPE = "https://www.googleapis.com/auth/gmail.metadata";
@@ -20,8 +21,9 @@ export const INVOICE_A9B_GMAIL_RECONCILE_MODE_ENV = "INVOICE_A9B_GMAIL_RECONCILE
 export const INVOICE_A9B_GMAIL_OAUTH_SCOPE_ENV = "INVOICE_A9B_GMAIL_OAUTH_SCOPE";
 export const INVOICE_A9B_GMAIL_MAILBOX_ENV = "INVOICE_A9B_GMAIL_MAILBOX";
 
-export const GMAIL_RECONCILE_PAGE_SIZE = 50;
-export const GMAIL_RECONCILE_PAGE_CAP = 5;
+export const GMAIL_RECONCILE_PAGE_SIZE = 500;
+export const GMAIL_RECONCILE_PAGE_SAFETY_CAP = 20;
+export const GMAIL_RECONCILE_GET_CONCURRENCY = 8;
 export const GMAIL_RECONCILE_WINDOW_MS = 15 * 60 * 1000;
 
 export type GmailHeader = { name?: string | null; value?: string | null };
@@ -78,6 +80,7 @@ export type GmailReconcileFailure = {
   ok: false;
   reason: "manual_reconcile_required";
   detail: string;
+  continuation?: string;
 };
 
 export type GmailReconcileResult = GmailReconcileSuccess | GmailReconcileFailure;
@@ -289,6 +292,93 @@ function budgetExceeded(deadlineMs?: number): boolean {
   return typeof deadlineMs === "number" && Date.now() >= deadlineMs;
 }
 
+type ScanProgress = {
+  listedIds: string[];
+  fetchedIds: string[];
+  parsed: ParsedCandidate[];
+  storedId: string;
+  reconciliationRef: string;
+};
+
+function signContinuation(secret: string, progress: ScanProgress): string {
+  const body = Buffer.from(JSON.stringify(progress), "utf8").toString("base64url");
+  const sig = createHmac("sha256", secret).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+function readContinuation(secret: string, token: string): ScanProgress | null {
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const expected = createHmac("sha256", secret).update(body).digest();
+  const actual = Buffer.from(sig, "base64url");
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
+  try {
+    return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as ScanProgress;
+  } catch {
+    return null;
+  }
+}
+
+function incomplete(progress: ScanProgress, secret?: string): GmailReconcileFailure {
+  const failure = fail("reconcile_incomplete");
+  if (secret) failure.continuation = signContinuation(secret, progress);
+  return failure;
+}
+
+async function mapPool<T, R>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function run(): Promise<void> {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await worker(items[index]!);
+    }
+  }
+  const workers = Array.from({ length: Math.max(1, Math.min(concurrency, items.length || 1)) }, () => run());
+  await Promise.all(workers);
+  return results;
+}
+
+async function listAllSentIds(input: {
+  client: GmailReconcileClient;
+  mode: GmailReconcileQueryMode;
+  scope: string;
+  claimedAt: string;
+  deadlineMs?: number;
+}): Promise<{ ok: true; ids: string[] } | GmailReconcileFailure> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let pageToken: string | undefined;
+  let pages = 0;
+  while (pages < GMAIL_RECONCILE_PAGE_SAFETY_CAP) {
+    if (budgetExceeded(input.deadlineMs)) return fail("reconcile_budget_exceeded");
+    const built = buildGmailSentListRequest({
+      mode: input.mode,
+      scope: input.scope,
+      claimedAt: input.claimedAt,
+      pageToken,
+    });
+    if (!built.ok) return built;
+    if (input.mode === "gmail_metadata_bounded" && built.request.q) {
+      return fail("metadata_scope_query_forbidden");
+    }
+    const listed = await input.client.listMessages(built.request);
+    pages += 1;
+    for (const item of listed.messages ?? []) {
+      const id = (item.id ?? "").trim();
+      if (!id) return fail("gmail_message_id_missing");
+      if (seen.has(id)) return fail("duplicate_gmail_resource_id");
+      seen.add(id);
+      ids.push(id);
+    }
+    const next = (listed.nextPageToken ?? "").trim();
+    if (!next) return { ok: true, ids };
+    pageToken = next;
+  }
+  return fail("pagination_truncated");
+}
+
 export async function reconcileGmailSentByOutboxRef(input: {
   client: GmailReconcileClient;
   target: GmailReconcileTarget;
@@ -296,6 +386,9 @@ export async function reconcileGmailSentByOutboxRef(input: {
   scope: string;
   storedProviderMessageId?: string;
   deadlineMs?: number;
+  pinnedDuplicateProof?: boolean;
+  continuation?: string;
+  continuationSecret?: string;
 }): Promise<GmailReconcileResult> {
   const storedRef = input.target.reconciliationRef.trim();
   if (!storedRef) return fail("reconciliation_ref_required");
@@ -377,75 +470,141 @@ export async function reconcileGmailSentByOutboxRef(input: {
     }
   }
 
-  const seenIds = new Set<string>();
+  if (input.pinnedDuplicateProof) {
+    if (!storedId || !storedCandidate) {
+      logReconcile("result", overallStarted, { ok: false, reason: "pinned_evidence_requires_direct_get" });
+      return fail("pinned_evidence_requires_direct_get");
+    }
+    logReconcile("pinned_duplicate_proof", overallStarted, { ok: true });
+    logReconcile("result", overallStarted, { ok: true });
+    return {
+      ok: true,
+      providerMessageId: storedId,
+      deliveredRfcMessageId: storedCandidate.rfcMessageId.trim(),
+      mode: input.mode,
+    };
+  }
+
   const parsed: ParsedCandidate[] = [];
-  let pageToken: string | undefined;
-  let pages = 0;
-  let complete = false;
-  let leftWindow = false;
   const scanStarted = Date.now();
+  const resumed = input.continuation && input.continuationSecret
+    ? readContinuation(input.continuationSecret, input.continuation)
+    : null;
+  if (input.continuation && !resumed) return fail("continuation_invalid");
+  if (resumed && (resumed.storedId !== storedId || resumed.reconciliationRef !== storedRef)) {
+    return fail("continuation_mismatch");
+  }
 
   try {
-    while (pages < GMAIL_RECONCILE_PAGE_CAP) {
-      if (budgetExceeded(input.deadlineMs)) {
-        logReconcile("bounded_scan", scanStarted, { ok: false, reason: "reconcile_budget_exceeded" });
-        return fail("reconcile_budget_exceeded");
-      }
-      const built = buildGmailSentListRequest({
+    let listedIds = resumed?.listedIds ?? [];
+    const fetchedIds = new Set(resumed?.fetchedIds ?? []);
+    if (resumed?.parsed) parsed.push(...resumed.parsed);
+    if (listedIds.length === 0) {
+      const listed = await listAllSentIds({
+        client: input.client,
         mode: input.mode,
         scope: input.scope,
         claimedAt: input.target.claimedAt,
-        pageToken,
+        deadlineMs: input.deadlineMs,
       });
-      if (!built.ok) return built;
-      if (input.mode === "gmail_metadata_bounded" && built.request.q) {
-        return fail("metadata_scope_query_forbidden");
-      }
-      const listed = await input.client.listMessages(built.request);
-      pages += 1;
-      for (const item of listed.messages ?? []) {
-        const id = (item.id ?? "").trim();
-        if (!id) return fail("gmail_message_id_missing");
-        if (seenIds.has(id)) return fail("duplicate_gmail_resource_id");
-        seenIds.add(id);
-        if (storedCandidate && id === storedId) {
-          parsed.push(storedCandidate);
-          continue;
+      if (!listed.ok) {
+        logReconcile("bounded_scan", scanStarted, { ok: false, reason: listed.detail });
+        if (listed.detail === "reconcile_budget_exceeded") {
+          return incomplete({ listedIds: [], fetchedIds: [], parsed: [], storedId, reconciliationRef: storedRef }, input.continuationSecret);
         }
+        return listed;
+      }
+      listedIds = listed.ids;
+    }
+    if (storedCandidate && listedIds.includes(storedId) && !parsed.some((candidate) => candidate.id === storedId)) {
+      parsed.push(storedCandidate);
+      fetchedIds.add(storedId);
+    }
+    const pending = listedIds.filter((id) => !fetchedIds.has(id) && !(storedCandidate && id === storedId));
+    for (let offset = 0; offset < pending.length; offset += GMAIL_RECONCILE_GET_CONCURRENCY) {
+      if (budgetExceeded(input.deadlineMs)) {
+        return incomplete({
+          listedIds,
+          fetchedIds: [...fetchedIds],
+          parsed,
+          storedId,
+          reconciliationRef: storedRef,
+        }, input.continuationSecret);
+      }
+      const batch = pending.slice(offset, offset + GMAIL_RECONCILE_GET_CONCURRENCY);
+      const fetched = await mapPool(batch, GMAIL_RECONCILE_GET_CONCURRENCY, async (id) => {
         const message = await input.client.getMessage(gmailGetMetadataRequest(id));
-        if ((message.id ?? "").trim() !== id) return fail("gmail_message_id_mismatch");
-        if (parseInternalDateMs(message.internalDate) == null) return fail("internal_date_missing");
+        if ((message.id ?? "").trim() !== id) throw new Error("gmail_message_id_mismatch");
+        if (parseInternalDateMs(message.internalDate) == null) throw new Error("internal_date_missing");
         const candidate = parseCandidate(message);
-        if (!candidate.ok) return candidate;
-        if (!inClaimWindow(message.internalDate, input.target.claimedAt)) {
-          if (candidate.candidate.reconciliationRef === storedRef) return fail("internal_date_outside_window");
-          const messageMs = parseInternalDateMs(message.internalDate);
-          const claimedMs = Date.parse(input.target.claimedAt);
-          if (messageMs != null && messageMs < claimedMs - GMAIL_RECONCILE_WINDOW_MS) leftWindow = true;
-          if (leftWindow) break;
-          continue;
+        if (!candidate.ok) throw new Error(candidate.detail);
+        return { id, message, candidate: candidate.candidate };
+      });
+      for (const item of fetched) {
+        fetchedIds.add(item.id);
+        if (item.candidate.reconciliationRef === storedRef && !inClaimWindow(item.message.internalDate, input.target.claimedAt)) {
+          logReconcile("bounded_scan", scanStarted, { ok: false, reason: "internal_date_outside_window" });
+          return fail("internal_date_outside_window");
         }
-        parsed.push(candidate.candidate);
+        if (!inClaimWindow(item.message.internalDate, input.target.claimedAt)) continue;
+        parsed.push(item.candidate);
       }
-      const next = (listed.nextPageToken ?? "").trim();
-      if (!next || leftWindow) {
-        complete = true;
-        break;
+    }
+    if (budgetExceeded(input.deadlineMs)) {
+      return incomplete({
+        listedIds,
+        fetchedIds: [...fetchedIds],
+        parsed,
+        storedId,
+        reconciliationRef: storedRef,
+      }, input.continuationSecret);
+    }
+    const recheck = await listAllSentIds({
+      client: input.client,
+      mode: input.mode,
+      scope: input.scope,
+      claimedAt: input.target.claimedAt,
+      deadlineMs: input.deadlineMs,
+    });
+    if (!recheck.ok) {
+      logReconcile("bounded_scan", scanStarted, { ok: false, reason: recheck.detail });
+      if (recheck.detail === "reconcile_budget_exceeded") {
+        return incomplete({
+          listedIds,
+          fetchedIds: [...fetchedIds],
+          parsed,
+          storedId,
+          reconciliationRef: storedRef,
+        }, input.continuationSecret);
       }
-      pageToken = next;
+      return recheck;
+    }
+    const first = new Set(listedIds);
+    const unseen = recheck.ids.filter((id) => !first.has(id));
+    if (unseen.length > 0) {
+      const extra = await mapPool(unseen, GMAIL_RECONCILE_GET_CONCURRENCY, async (id) => {
+        const message = await input.client.getMessage(gmailGetMetadataRequest(id));
+        if ((message.id ?? "").trim() !== id) throw new Error("gmail_message_id_mismatch");
+        const candidate = parseCandidate(message);
+        if (!candidate.ok) throw new Error(candidate.detail);
+        return { message, candidate: candidate.candidate };
+      });
+      for (const item of extra) {
+        if (item.candidate.reconciliationRef === storedRef) {
+          logReconcile("bounded_scan", scanStarted, { ok: false, reason: "duplicate_correlation_ref" });
+          return fail("duplicate_correlation_ref");
+        }
+      }
     }
   } catch (error) {
     const text = error instanceof Error ? error.message : "gmail_api_error";
     logReconcile("bounded_scan", scanStarted, { ok: false, reason: text });
     if (/permission|403|401|unauthorized/i.test(text)) return fail("gmail_permission_error");
     if (/abort|timeout/i.test(text)) return fail("gmail_timeout");
+    if (text === "gmail_message_id_mismatch" || text === "internal_date_missing" || text === "duplicate_correlation_header" || text === "malformed_correlation_header" || text === "from_header_invalid" || text === "to_header_invalid" || text === "subject_header_invalid" || text === "gmail_metadata_missing" || text === "gmail_message_id_missing") {
+      return fail(text);
+    }
     return fail("gmail_api_error");
-  }
-
-  if (!complete) {
-    logReconcile("bounded_scan", scanStarted, { ok: false, reason: "pagination_truncated" });
-    logReconcile("result", overallStarted, { ok: false, reason: "pagination_truncated" });
-    return fail("pagination_truncated");
   }
   logReconcile("bounded_scan", scanStarted, { ok: true });
 

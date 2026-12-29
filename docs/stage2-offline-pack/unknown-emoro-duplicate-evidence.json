@@ -1,0 +1,12 @@
+{
+  "kind": "stage2cd-unknown-emoro-duplicate-evidence",
+  "outboxId": "194f1db9-1402-4542-9061-d72a9362f573",
+  "providerMessageId": "1a2c16251162ad4a",
+  "sessionId": "e3384257-44da-490e-9d3e-d9afb6d5ce7a",
+  "attemptNo": 1,
+  "mailbox": "pat.z@orosvc.com",
+  "query": "in:sent after:1798539873 before:1798541674",
+  "messageIds": ["1a2c16251162ad4a"],
+  "nextPageToken": null,
+  "source": "authorized_gmail_connector"
+}

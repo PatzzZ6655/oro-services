@@ -85,6 +85,7 @@ export type ProductionSendResult = {
   deliveryState: "sent_confirmed" | "accepted_unverified" | "unknown" | "failed" | "disabled" | "blocked" | "queued";
   providerMessageId: string;
   row: EmailOutboxRow | null;
+  continuation?: string;
   alertRequired?: boolean;
   backupCloseOnlyRequired?: boolean;
   fatalLockbackFailed?: boolean;
@@ -1249,6 +1250,9 @@ export async function recoverUnknownProductionSend(input: {
   env?: Record<string, string | undefined>;
   now?: Date;
   deadlineMs?: number;
+  continuation?: string;
+  continuationSecret?: string;
+  sessionId?: string;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
   const started = Date.now();
@@ -1307,12 +1311,34 @@ export async function recoverUnknownProductionSend(input: {
     logRecovery("attempt_ledger", started, { ok: false, reason: "attempt_ledger_not_unique" });
     return { ...empty("attempt_ledger_not_unique", current.status, "unknown"), row: current };
   }
+  const { pinnedUnknownEmoroDuplicateProof, UNKNOWN_EMORO_SESSION_ID } = await import("@/lib/platform/gmail-production/unknown-emoro-evidence");
+  if (input.sessionId) {
+    const session = await input.query<{ status: string }>(
+      `SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`,
+      [input.sessionId],
+    ).catch(() => []);
+    if (!session[0] || session[0].status !== "revoked") {
+      return { ...empty("session_not_revoked", current.status, "unknown"), row: current };
+    }
+  }
+  const pinned = pinnedUnknownEmoroDuplicateProof({
+    outboxId: current.id,
+    providerMessageId: current.providerMessageId,
+    sessionId: input.sessionId ?? UNKNOWN_EMORO_SESSION_ID,
+    attemptNo: Number(attempts[0].n),
+  });
+  if (current.id === "194f1db9-1402-4542-9061-d72a9362f573" && !pinned) {
+    return { ...empty("pinned_evidence_required", current.status, "unknown"), row: current };
+  }
   const scanned = await reconcileGmailSentByOutboxRef({
     client: input.gmail,
     mode,
     scope,
     storedProviderMessageId: current.providerMessageId || undefined,
     deadlineMs,
+    pinnedDuplicateProof: pinned,
+    continuation: input.continuation,
+    continuationSecret: input.continuationSecret,
     target: {
       reconciliationRef: current.reconciliationRef,
       from: String(current.payload.from ?? productionSendAs(current.business).header),
@@ -1325,7 +1351,7 @@ export async function recoverUnknownProductionSend(input: {
   if (!scanned.ok) {
     const reason = scanned.detail === "provider_message_id_mismatch" ? "provider_message_id_mismatch" : "manual_reconcile_required";
     logRecovery("recovery_scan", started, { ok: false, reason: scanned.detail });
-    return { ...empty(reason, current.status, "unknown"), row: current };
+    return { ...empty(reason, current.status, "unknown"), row: current, continuation: scanned.continuation };
   }
   if (!/^<[^<>\s]+@[^<>\s]+>$/.test(scanned.deliveredRfcMessageId.trim())) {
     return { ...empty("rfc_message_id_required", current.status, "unknown"), row: current };

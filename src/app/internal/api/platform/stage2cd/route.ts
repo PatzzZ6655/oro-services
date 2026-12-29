@@ -92,20 +92,45 @@ export async function POST(request: Request): Promise<Response> {
     const { recoverUnknownProductionSend } = await import("@/lib/platform/gmail-production/production-send");
     const { createProductionGmailReconcileClient, PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } = await import("@/lib/platform/gmail-production/reconcile-client");
     const budgetMs = hooks?.reconcileBudgetMs ?? PRODUCTION_GMAIL_RECONCILE_BUDGET_MS;
-    const deadlineMs = Date.now() + budgetMs;
-    const recovered = await recoverUnknownProductionSend({
+    const continuationSecret = (process.env.INTERNAL_SESSION_SECRET ?? "").trim();
+    let continuation = typeof body?.continuation === "string" ? body.continuation : "";
+    let recovered = await recoverUnknownProductionSend({
       query: opened.query,
       outboxId,
       gmail: hooks?.gmail ?? createProductionGmailReconcileClient({
         env: process.env,
         fetchImpl: hooks?.fetchImpl,
-        deadlineMs,
+        deadlineMs: Date.now() + budgetMs,
         budgetMs,
       }),
       actorEmail: user.email,
       business: "emoro",
-      deadlineMs,
+      deadlineMs: Date.now() + budgetMs,
+      continuation: continuation || undefined,
+      continuationSecret: continuationSecret || undefined,
+      sessionId: "e3384257-44da-490e-9d3e-d9afb6d5ce7a",
     });
+    const overallDeadline = Date.now() + 50_000;
+    while (!recovered.ok && recovered.continuation && Date.now() < overallDeadline) {
+      continuation = recovered.continuation;
+      const deadlineMs = Date.now() + budgetMs;
+      recovered = await recoverUnknownProductionSend({
+        query: opened.query,
+        outboxId,
+        gmail: hooks?.gmail ?? createProductionGmailReconcileClient({
+          env: process.env,
+          fetchImpl: hooks?.fetchImpl,
+          deadlineMs,
+          budgetMs,
+        }),
+        actorEmail: user.email,
+        business: "emoro",
+        deadlineMs,
+        continuation,
+        continuationSecret: continuationSecret || undefined,
+        sessionId: "e3384257-44da-490e-9d3e-d9afb6d5ce7a",
+      });
+    }
     return drawingsJson(recovered, recovered.ok ? 200 : 409);
   }
   if (mode === "runner_start") {

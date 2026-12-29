@@ -604,6 +604,7 @@ export async function handleInvoiceGmailRequest(input: {
       env,
       now: input.now,
       deadlineMs,
+      continuationSecret: (process.env.INTERNAL_SESSION_SECRET ?? "").trim() || undefined,
     });
     return drawingsJson({
       ...recovered,

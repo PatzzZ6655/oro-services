@@ -3,6 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { runDeterministicStage2cdSession, type RunnerBrandPlan } from "@/lib/platform/gmail-production/deterministic-runner";
 import { closeOnlyConfirmed, createCloseOnlyController, ownerPageFetchJson } from "@/lib/platform/gmail-production/owner-page-transport";
+import {
+  applyManifestHash,
+  bytesForHash,
+  editManifestDraft,
+  emptyManifestDraft,
+  loadManifestBytes,
+  manifestActionReady,
+  textareaDisplay,
+  type ManifestDraftState,
+} from "@/lib/platform/gmail-production/owner-manifest-draft";
 
 type ManifestSlot = "void" | "seed" | "bind" | "send";
 
@@ -15,14 +25,16 @@ async function postJson(path: string, body: Record<string, unknown>): Promise<{ 
   return ownerPageFetchJson(path, body);
 }
 
-function textareaDisplay(raw: string): string {
-  return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-}
-
 export function Stage2cdOwnerFlow() {
   const [preflight, setPreflight] = useState<Record<string, unknown> | null>(null);
-  const [manifests, setManifests] = useState<Record<ManifestSlot, string>>({ void: "", seed: "", bind: "", send: "" });
-  const [hashes, setHashes] = useState<Record<ManifestSlot, string>>({ void: "", seed: "", bind: "", send: "" });
+  const [slots, setSlots] = useState<Record<ManifestSlot, ManifestDraftState>>({
+    void: emptyManifestDraft(),
+    seed: emptyManifestDraft(),
+    bind: emptyManifestDraft(),
+    send: emptyManifestDraft(),
+  });
+  const slotRefs = useRef(slots);
+  slotRefs.current = slots;
   const [combinedRaw, setCombinedRaw] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [runId, setRunId] = useState("");
@@ -93,12 +105,35 @@ export function Stage2cdOwnerFlow() {
     setLoadMessage("Combined content loaded.");
   }
 
+  async function commitManifest(slot: ManifestSlot, raw: string, generation: number) {
+    const hash = raw ? await sha256Hex(raw) : "";
+    setSlots((current) => ({
+      ...current,
+      [slot]: applyManifestHash({ current: current[slot], generation, raw, sha256: hash }),
+    }));
+  }
+
   async function readManifest(slot: ManifestSlot, file: File | null, pasted: string) {
     const raw = file ? await file.text() : pasted;
-    if (!file && !raw.trim()) return;
-    const hash = raw ? await sha256Hex(raw) : "";
-    setManifests((current) => ({ ...current, [slot]: raw }));
-    setHashes((current) => ({ ...current, [slot]: hash }));
+    if (!file && !raw.trim()) {
+      setSlots((current) => ({ ...current, [slot]: emptyManifestDraft() }));
+      return;
+    }
+    const generation = slotRefs.current[slot].generation + 1;
+    setSlots((current) => ({
+      ...current,
+      [slot]: { ...loadManifestBytes(raw, "", generation), pending: true, sha256: "" },
+    }));
+    await commitManifest(slot, raw, generation);
+  }
+
+  function editSlot(slot: ManifestSlot, draft: string) {
+    const next = editManifestDraft(slotRefs.current[slot], draft);
+    setSlots((current) => ({ ...current, [slot]: next }));
+    if (next.pending) {
+      const raw = bytesForHash(next);
+      void commitManifest(slot, raw, next.generation);
+    }
   }
 
   async function closeOnlyOnce() {
@@ -128,15 +163,15 @@ export function Stage2cdOwnerFlow() {
   }, []);
 
   async function runVoid() {
-    if (busy || voidDone) return;
+    if (busy || voidDone || !manifestActionReady(slots.void)) return;
     setBusy(true);
     try {
-      const manifest = JSON.parse(manifests.void || "{}") as Record<string, unknown>;
+      const manifest = JSON.parse(slots.void.raw || "{}") as Record<string, unknown>;
       const response = await postJson("/internal/api/platform/invoice-gmail", {
         mode: "void_legacy_queued",
         authorized: true,
-        approvalManifest: manifests.void,
-        approvalSha256: hashes.void,
+        approvalManifest: slots.void.raw,
+        approvalSha256: slots.void.sha256,
         outboxId: manifest.outbox_id,
         invoiceNumber: manifest.invoice_number,
         jobId: manifest.job_id,
@@ -149,13 +184,13 @@ export function Stage2cdOwnerFlow() {
   }
 
   async function runSeed() {
-    if (busy || !voidDone || sessionId) return;
+    if (busy || !voidDone || sessionId || !manifestActionReady(slots.seed)) return;
     setBusy(true);
     try {
       const response = await postJson("/internal/api/platform/stage2cd", {
         mode: "seed_session",
-        approvalManifest: manifests.seed,
-        approvalSha256: hashes.seed,
+        approvalManifest: slots.seed.raw,
+        approvalSha256: slots.seed.sha256,
       });
       append({ step: "seed", status: response.status, body: response.body });
       if (response.body.ok === true && typeof response.body.sessionId === "string") {
@@ -170,14 +205,14 @@ export function Stage2cdOwnerFlow() {
   }
 
   async function runBind() {
-    if (busy || !sessionId || bound) return;
+    if (busy || !sessionId || bound || !manifestActionReady(slots.bind)) return;
     setBusy(true);
     try {
       const response = await postJson("/internal/api/platform/stage2cd", {
         mode: "bind_deployment",
         sessionId,
-        approvalManifest: manifests.bind,
-        approvalSha256: hashes.bind,
+        approvalManifest: slots.bind.raw,
+        approvalSha256: slots.bind.sha256,
       });
       append({ step: "bind", status: response.status, body: response.body });
       if (typeof response.body.deploymentId === "string") setDeploymentId(response.body.deploymentId);
@@ -188,14 +223,14 @@ export function Stage2cdOwnerFlow() {
   }
 
   async function runAuthorize() {
-    if (busy || !bound || authorized) return;
+    if (busy || !bound || authorized || !manifestActionReady(slots.send)) return;
     setBusy(true);
     try {
       const response = await postJson("/internal/api/platform/stage2cd", {
         mode: "authorize_controlled_send",
         sessionId,
-        approvalManifest: manifests.send,
-        approvalSha256: hashes.send,
+        approvalManifest: slots.send.raw,
+        approvalSha256: slots.send.sha256,
       });
       append({ step: "authorize", status: response.status, body: response.body });
       if (response.body.ok === true) setAuthorized(true);
@@ -302,27 +337,26 @@ export function Stage2cdOwnerFlow() {
           <textarea
             className="mt-1 w-full rounded border p-2"
             rows={3}
-            value={textareaDisplay(manifests[slot])}
-            onChange={(event) => {
-              if (event.target.value === textareaDisplay(manifests[slot])) return;
-              setManifests((current) => ({ ...current, [slot]: event.target.value }));
-            }}
+            value={slots[slot].draft}
+            onChange={(event) => editSlot(slot, event.target.value)}
             onBlur={(event) => {
-              if (!event.target.value.trim() && manifests[slot]) return;
-              if (event.target.value === textareaDisplay(manifests[slot])) return;
-              void readManifest(slot, null, event.target.value);
+              if (!event.target.value.trim()) {
+                void readManifest(slot, null, "");
+                return;
+              }
+              if (slots[slot].pending) void commitManifest(slot, bytesForHash(slots[slot]), slots[slot].generation);
             }}
           />
-          <span className="block text-xs text-slate-500">SHA-256 {hashes[slot] || "—"}</span>
+          <span className="block text-xs text-slate-500">SHA-256 {slots[slot].pending ? "pending" : (slots[slot].sha256 || "—")}</span>
         </label>
       ))}
       <p>{loadMessage || "No combined content loaded."}</p>
       <p>Session {sessionId || "—"} · deployment {deploymentId || "—"}</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="rounded border px-3 py-2" disabled={busy || voidDone} onClick={() => void runVoid()}>B void</button>
-        <button type="button" className="rounded border px-3 py-2" disabled={busy || !voidDone || Boolean(sessionId)} onClick={() => void runSeed()}>C seed</button>
-        <button type="button" className="rounded border px-3 py-2" disabled={busy || !sessionId || bound} onClick={() => void runBind()}>D2 bind</button>
-        <button type="button" className="rounded border px-3 py-2" disabled={busy || !bound || authorized} onClick={() => void runAuthorize()}>D3 authorize</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || voidDone || !manifestActionReady(slots.void)} onClick={() => void runVoid()}>B void</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || !voidDone || Boolean(sessionId) || !manifestActionReady(slots.seed)} onClick={() => void runSeed()}>C seed</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || !sessionId || bound || !manifestActionReady(slots.bind)} onClick={() => void runBind()}>D2 bind</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || !bound || authorized || !manifestActionReady(slots.send)} onClick={() => void runAuthorize()}>D3 authorize</button>
         <button type="button" className="rounded bg-brand-navy px-3 py-2 text-white" disabled={busy || !authorized || started || sessionStatus === "open"} onClick={() => void startRunner()}>Start send</button>
         <button type="button" className="rounded border px-3 py-2" disabled={busy || recovered || !unknownPresent} onClick={() => void runRecover()}>Recover unknown Emoro row</button>
         <button type="button" className="rounded border px-3 py-2" onClick={() => void closeOnlyOnce()}>Abort close-only</button>

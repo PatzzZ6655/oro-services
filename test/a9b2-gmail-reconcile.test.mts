@@ -199,11 +199,15 @@ test("missing, duplicate, wrong ref, From, To, or Subject fail closed", async ()
 });
 
 test("truncated pagination, permission errors, and API errors stay manual", async () => {
-  const pages = Array.from({ length: 6 }, (_, index) => [message(`gmail-page-${index}`, {
-    headerPatch: { [EMAIL_OUTBOX_REF_HEADER]: `oro-outbox:other-${index}` },
-  })]);
   const truncated = await reconcileGmailSentByOutboxRef({
-    client: mockClient({ messages: [], pages }),
+    client: {
+      async getProfile() { return { emailAddress: MAILBOX }; },
+      async listMessages(request) {
+        const page = request.pageToken ? Number(request.pageToken) : 0;
+        return { messages: [{ id: `gmail-loop-${page}` }], nextPageToken: String(page + 1) };
+      },
+      async getMessage(request) { return message(request.id, { headerPatch: { [EMAIL_OUTBOX_REF_HEADER]: `oro-outbox:${request.id}` } }); },
+    },
     target,
     mode: "gmail_metadata_bounded",
     scope: GMAIL_METADATA_SCOPE,
