@@ -82,6 +82,29 @@ test("direct reconcile stays unknown for duplicate, wrong mailbox fields, missin
   });
   assert.equal(missing.ok, false);
 
+  const forbidden = await reconcileGmailSentByOutboxRef({
+    client: {
+      async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+      async listMessages() { return { messages: [] }; },
+      async getMessage() { throw new Error("permission denied 403"); },
+    },
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+  });
+  assert.equal(forbidden.ok, false);
+  if (!forbidden.ok) assert.equal(forbidden.detail, "gmail_permission_error");
+
+  const wrongTime = await reconcileGmailSentByOutboxRef({
+    client: client([message("target-id", { ageMs: 60 * 60 * 1000 })], []),
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+  });
+  assert.equal(wrongTime.ok, false);
+
   const timeout = await reconcileGmailSentByOutboxRef({
     client: {
       async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
