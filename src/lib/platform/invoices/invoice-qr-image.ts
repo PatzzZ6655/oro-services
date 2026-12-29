@@ -11,6 +11,8 @@ import {
 
 export const QR_QUIET_ZONE_MODULES = NATIVE_V4_QR_QUIET_ZONE_MODULES;
 export const QR_PIXEL_SIZE = NATIVE_V4_QR_PIXEL_SIZE;
+/** Pat approved the denser 37-by-37 module visual balance (QR version 5). */
+export const QR_MIN_VISUAL_VERSION = 5;
 export const QR_PDF_POINTS = NATIVE_V4_QR_PDF_POINTS;
 export const LOGO_PDF_POINTS = NATIVE_V4_LOGO_PDF_POINTS;
 
@@ -18,6 +20,7 @@ export type LocalQrImage = {
   png: Buffer;
   payload: string;
   quietZoneModules: number;
+  version: number;
   dark: "#000000";
   light: "#FFFFFF";
 };
@@ -31,10 +34,17 @@ function assertLocalPayload(payload: string): void {
 }
 
 /** Local pure-black QR PNG. Never logs the payload or a tokenized URL. */
-export async function renderLocalQrPng(payload: string): Promise<LocalQrImage> {
+export function localQrVisualVersion(payload:string):number {
   assertLocalPayload(payload);
+  return Math.max(QR_MIN_VISUAL_VERSION,QRCode.create(payload,{errorCorrectionLevel:"M"}).version);
+}
+
+export async function renderLocalQrPng(payload: string, minimumVersion=QR_MIN_VISUAL_VERSION): Promise<LocalQrImage> {
+  assertLocalPayload(payload);
+  const version=Math.max(minimumVersion,localQrVisualVersion(payload));
   const png = await QRCode.toBuffer(payload, {
     type: "png",
+    version,
     errorCorrectionLevel: "M",
     margin: QR_QUIET_ZONE_MODULES,
     width: QR_PIXEL_SIZE,
@@ -43,6 +53,7 @@ export async function renderLocalQrPng(payload: string): Promise<LocalQrImage> {
   return {
     png,
     payload,
+    version,
     quietZoneModules: QR_QUIET_ZONE_MODULES,
     dark: "#000000",
     light: "#FFFFFF",
@@ -51,4 +62,10 @@ export async function renderLocalQrPng(payload: string): Promise<LocalQrImage> {
 
 export function qrFitsUnderLogo(qrPoints = QR_PDF_POINTS, logoPoints = LOGO_PDF_POINTS): boolean {
   return nativeV4QrFitsUnderLogo(qrPoints, logoPoints);
+}
+
+/** Keep paired symbols visually equal without substituting either payload. */
+export async function renderMatchedInvoiceQrPngs(termsPayload:string, pricePayload:string|null) {
+  const version=Math.max(localQrVisualVersion(termsPayload),pricePayload?localQrVisualVersion(pricePayload):QR_MIN_VISUAL_VERSION);
+  return {terms:await renderLocalQrPng(termsPayload,version),price:pricePayload?await renderLocalQrPng(pricePayload,version):null};
 }

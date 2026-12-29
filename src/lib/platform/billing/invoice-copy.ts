@@ -427,9 +427,10 @@ function amountRowKind(label: string): keyof Pick<InvoiceModules, "materials" | 
 }
 
 /** Deletes unticked modules from a copied Doc. Header, invoice details, the work headings, the total rows, and payment terms stay. */
-export function invoiceModuleDeletes(doc: unknown, modules: InvoiceModules): InvoiceDocEdit[] {
+export function invoiceModuleDeletes(doc: unknown, modules: InvoiceModules, options: {preservePayment?:boolean} = {}): InvoiceDocEdit[] {
   const ranked: { at: number; request: InvoiceDocEdit }[] = [];
   for (const table of tablesOf(doc)) {
+    if (options.preservePayment && /(?:PAYMENT TERMS|Account Name:|Bank Details|BSB:|Account Number:)/i.test(table.text)) continue;
     if (/QUALITY ASSURANCE/i.test(table.text) && !modules.qa && !/PAYMENT TERMS/i.test(table.text)) {
       ranked.push({ at: table.start, request: { deleteContentRange: { range: { startIndex: table.start, endIndex: table.end } } } });
       continue;

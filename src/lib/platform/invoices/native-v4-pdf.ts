@@ -7,7 +7,7 @@ import {
   LOGO_PDF_POINTS,
   QR_PDF_POINTS,
   qrFitsUnderLogo,
-  renderLocalQrPng,
+  renderMatchedInvoiceQrPngs,
 } from "@/lib/platform/invoices/invoice-qr-image";
 import { deriveMoney } from "@/lib/platform/invoices/tokens";
 import { nativeV4PaymentLines } from "@/lib/platform/invoices/native-v4-schedule";
@@ -110,8 +110,7 @@ export async function renderNativeV4InvoicePdf(
   if (!money) throw new Error("A verified ex-GST amount is required.");
   const entity = invoiceEditorEntity(fixture.business);
   const plan = taxInvoiceQrPlan(fixture.kind, env);
-  const terms = await renderLocalQrPng(plan.termsUrl);
-  const price = plan.showPriceListQr && plan.priceListUrl ? await renderLocalQrPng(plan.priceListUrl) : null;
+  const {terms,price}=await renderMatchedInvoiceQrPngs(plan.termsUrl,plan.showPriceListQr?plan.priceListUrl:null);
   const names = nativeV4PdfFilenames(fixture.invoiceNumber);
 
   const doc = await PDFDocument.create();
