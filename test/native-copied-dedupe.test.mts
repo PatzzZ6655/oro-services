@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newDb } from "pg-mem";
+import { newDb } from "./pg-mem-db";
 import type { Query } from "@/lib/jobs/queries";
 import { chooseDeskJobs } from "@/lib/platform/cutover/source";
 import { loadOpenClawJobs } from "@/lib/platform/cutover/openclaw-jobs";

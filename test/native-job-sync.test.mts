@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { newDb } from "pg-mem";
+import { newDb } from "./pg-mem-db";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { createNativeJob } from "@/lib/platform/native-job/create";
 import { runNotionBackup, loadNotionPageMap } from "@/lib/platform/cutover/backup";

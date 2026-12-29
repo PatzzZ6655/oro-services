@@ -7,6 +7,7 @@ import { applyFollowFlags } from "@/lib/platform-jobs/follow-up";
 import { loadFollowFlags } from "@/lib/platform/feedback/job-status";
 import { applyStoredJobs, importUneditedJobs, loadEditedJobs } from "@/lib/platform/jobs/shadow-record";
 import type { SampleJob } from "@/lib/platform-jobs/sample";
+import { SQL_JOB_EXCLUDE_STAGE2C } from "@/lib/platform/invoices/synthetic-isolation";
 
 async function openTestQuery(): Promise<{ query: Query; branch: string } | { note: string }> {
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
@@ -65,7 +66,7 @@ export async function prepareJobBoard(jobs: readonly SampleJob[]): Promise<{ job
     }>(
       `SELECT notion_id AS id, key_collect_date, key_collect_time, key_return_date, key_return_time, waiting_follow_date, waiting_follow_time
        FROM platform.jobs
-       WHERE coalesce(notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')`,
+       WHERE ${SQL_JOB_EXCLUDE_STAGE2C}`,
     ).catch(() => []);
     const clocks = new Map(times.map((row) => [row.id, row]));
     return {

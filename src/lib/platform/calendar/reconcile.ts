@@ -7,6 +7,7 @@ import { addHours, scheduleCalendars, scheduleColors } from "@/lib/platform/auto
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 export type CalendarPlanItem = {
   jobId: string;
@@ -53,7 +54,7 @@ const jobSql = `SELECT j.notion_id, j.business, j.address, j.scheduled_at, j.pri
     FROM platform.jobs j
     WHERE substring(COALESCE(j.scheduled_at, '') from 1 for 10) >= $1
       AND substring(COALESCE(j.scheduled_at, '') from 1 for 10) <= $2
-      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
+      AND ${SQL_JOB_EXCLUDE_STAGE2C_J}
     ORDER BY j.scheduled_at, j.notion_id
     LIMIT $3 OFFSET $4`;
 

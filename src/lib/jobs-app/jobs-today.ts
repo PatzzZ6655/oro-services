@@ -10,6 +10,7 @@ import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { mergeTodayRowsByCutoff } from "@/lib/platform/cutover/source";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 /** Off unless the env is exactly 1. The Make list stays in place. */
 export function jobsTodayEnabled(env: object = process.env): boolean {
@@ -97,7 +98,7 @@ const todaySql = `SELECT j.notion_id AS id, j.business, COALESCE(j.title, '') AS
         || ',' || COALESCE(j.schedule_contact_phone, '') AS phones,
       COALESCE(j.notion_created_at::text, '') AS "createdAt"
     FROM platform.jobs j
-    WHERE coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')`;
+    WHERE ${SQL_JOB_EXCLUDE_STAGE2C_J}`;
 
 export async function loadTodayRows(query: Query): Promise<TodayRow[]> {
   return query<TodayRow>(todaySql);

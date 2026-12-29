@@ -13,6 +13,9 @@ import { invoiceGmailProductionWatchdogEnabled } from "@/lib/platform/gmail-prod
 import { closedSafeEntryReason } from "@/lib/platform/gmail-production/production-safe-entry";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
+import { recoverySchemaAllowsSessionGates } from "@/lib/platform/gmail-production/schema-ready";
+import { lockBackSessionGates } from "@/lib/platform/gmail-production/session-gate";
+import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
 
 export { invoiceGmailProductionWatchdogEnabled };
 export const ONLINE_WATCHDOG_LOCK = "stage2-online-auto-lockback-watchdog";
@@ -49,6 +52,10 @@ export type OnlineWatchdogResult = {
   backupCloseOnlyRequired: boolean;
   fatalLockbackFailed: boolean;
   alert: WatchdogAlertMetadata;
+  gates?: Array<{ business: string; sendEnabled: boolean; revoked: boolean }>;
+  sessions?: Array<{ sessionId: string; status: string }>;
+  sessionTerminal?: boolean;
+  dbNow?: string;
 } | {
   ok: false;
   reason: string;
@@ -156,16 +163,9 @@ export type DualBrandLockbackResult =
   | { ok: true; alertRequired: false; backupCloseOnlyRequired: false }
   | { ok: false; reason: string; alertRequired: true; backupCloseOnlyRequired: true };
 
-async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLockbackResult> {
-  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ONLINE_WATCHDOG_LOCK]);
-  await tx(
-    `SELECT org_id, business, send_enabled, revoked
-       FROM platform.invoice_gmail_send_gate
-      WHERE org_id = $1 AND business IN ('emoro', 'emporo')
-      ORDER BY business
-      FOR UPDATE`,
-    [DEFAULT_ORG_ID],
-  );
+async function closeLegacyGatesOnTx(tx: Query, actor: string): Promise<void> {
+  await acquireStage2AdvisoryLock(tx);
+  await lockLegacyGatesInBusinessOrder(tx);
   for (const business of ["emoro", "emporo"] as const) {
     await tx(
       `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
@@ -173,7 +173,12 @@ async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLo
        ON CONFLICT (org_id, business) DO UPDATE
          SET send_enabled = false,
              revoked = true,
-             updated_at = clock_timestamp()`,
+             updated_at = CASE
+               WHEN platform.invoice_gmail_send_gate.send_enabled = false
+                AND platform.invoice_gmail_send_gate.revoked = true
+               THEN platform.invoice_gmail_send_gate.updated_at
+               ELSE clock_timestamp()
+             END`,
       [DEFAULT_ORG_ID, business, actor],
     );
   }
@@ -190,6 +195,20 @@ async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLo
   ) {
     throw new Error("dual_brand_lockback_failed");
   }
+}
+
+async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLockbackResult> {
+  await closeLegacyGatesOnTx(tx, actor);
+  const recovery = await recoverySchemaAllowsSessionGates(tx);
+  if (!recovery.ok) throw new Error(recovery.reason);
+  if (recovery.ready) {
+    const sessionLock = await lockBackSessionGates({
+      query: tx,
+      updatedBy: actor,
+      reason: "dual_brand_lockback",
+    });
+    if (!sessionLock.ok) throw new Error(sessionLock.reason);
+  }
   return { ok: true, alertRequired: false, backupCloseOnlyRequired: false };
 }
 
@@ -199,11 +218,37 @@ export async function closeBothBrandsOnFatalSend(input: {
 }): Promise<DualBrandLockbackResult> {
   const actor = input.updatedBy.trim() || "stage2-fatal-lockback";
   try {
-    return await runQueryTransaction(input.query, async (tx) => lockBothBrandsOnTx(tx, actor));
+    await runQueryTransaction(input.query, async (tx) => {
+      await closeLegacyGatesOnTx(tx, actor);
+    });
   } catch (error) {
     return {
       ok: false,
       reason: error instanceof Error ? error.message : "dual_brand_lockback_failed",
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+    };
+  }
+  try {
+    return await runQueryTransaction(input.query, async (tx) => {
+      await acquireStage2AdvisoryLock(tx);
+      await lockLegacyGatesInBusinessOrder(tx);
+      const recovery = await recoverySchemaAllowsSessionGates(tx);
+      if (!recovery.ok) throw new Error(recovery.reason);
+      if (recovery.ready) {
+        const sessionLock = await lockBackSessionGates({
+          query: tx,
+          updatedBy: actor,
+          reason: "dual_brand_lockback",
+        });
+        if (!sessionLock.ok) throw new Error(sessionLock.reason);
+      }
+      return { ok: true, alertRequired: false, backupCloseOnlyRequired: false };
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "session_lockback_failed",
       alertRequired: true,
       backupCloseOnlyRequired: true,
     };
@@ -246,6 +291,77 @@ export async function runBackupCloseOnlyLockback(input: {
       alert: freezeAlert("backup_close_only_failed", true),
     };
   }
+  const gates = await input.query<{ business: string; send_enabled: boolean; revoked: boolean }>(
+    `SELECT business, send_enabled, revoked
+       FROM platform.invoice_gmail_send_gate
+      WHERE org_id = $1 AND business IN ('emoro', 'emporo')
+      ORDER BY business`,
+    [DEFAULT_ORG_ID],
+  );
+  if (gates.length !== 2 || gates.some((row) => row.send_enabled === true || row.revoked !== true)) {
+    return {
+      ok: false,
+      reason: "backup_close_only_unverified",
+      locked: 0,
+      skipped: false,
+      replayedUnknown: false,
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+      fatalLockbackFailed: true,
+      alert: freezeAlert("backup_close_only_unverified", true),
+    };
+  }
+  const recovery = await recoverySchemaAllowsSessionGates(input.query);
+  if (!recovery.ok) {
+    return {
+      ok: false,
+      reason: recovery.reason,
+      locked: 0,
+      skipped: false,
+      replayedUnknown: false,
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+      fatalLockbackFailed: true,
+      alert: freezeAlert(recovery.reason, true),
+    };
+  }
+  let sessions: Array<{ sessionId: string; status: string }> = [];
+  if (recovery.ready) {
+    const sessionGates = await input.query<{ send_enabled: boolean; revoked: boolean }>(
+      `SELECT send_enabled, revoked FROM platform.invoice_gmail_session_gate`,
+    );
+    if (sessionGates.some((row) => row.send_enabled === true || row.revoked !== true)) {
+      return {
+        ok: false,
+        reason: "session_gate_close_unverified",
+        locked: 0,
+        skipped: false,
+        replayedUnknown: false,
+        alertRequired: true,
+        backupCloseOnlyRequired: true,
+        fatalLockbackFailed: true,
+        alert: freezeAlert("session_gate_close_unverified", true),
+      };
+    }
+    sessions = (await input.query<{ session_id: string; status: string }>(
+      `SELECT session_id::text AS session_id, status FROM platform.invoice_gmail_controlled_session`,
+    )).map((row) => ({ sessionId: row.session_id, status: row.status }));
+    if (sessions.some((row) => row.status === "seeded" || row.status === "open")) {
+      return {
+        ok: false,
+        reason: "session_not_terminal",
+        locked: 0,
+        skipped: false,
+        replayedUnknown: false,
+        alertRequired: true,
+        backupCloseOnlyRequired: true,
+        fatalLockbackFailed: true,
+        alert: freezeAlert("session_not_terminal", true),
+      };
+    }
+  }
+  const clock = await input.query<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
+  const dbNow = clock[0]?.now instanceof Date ? clock[0].now.toISOString() : new Date(String(clock[0]?.now ?? "")).toISOString();
   return {
     ok: true,
     locked: 2,
@@ -256,6 +372,10 @@ export async function runBackupCloseOnlyLockback(input: {
     backupCloseOnlyRequired: false,
     fatalLockbackFailed: false,
     alert: emptyAlert(),
+    gates: gates.map((row) => ({ business: row.business, sendEnabled: row.send_enabled === true, revoked: row.revoked === true })),
+    sessions,
+    sessionTerminal: true,
+    dbNow,
   };
 }
 
@@ -304,6 +424,7 @@ async function sessionHasUnknownOrFatalSend(query: Query, now: Date): Promise<Fa
 export async function runOnlineAutoLockbackWatchdog(input: {
   query: Query;
   enabled?: boolean;
+  now?: Date;
 }): Promise<OnlineWatchdogResult> {
   if (input.enabled !== true) return skippedResult();
   if (!(await detectStage1SchemaReady(input.query))) {
@@ -332,9 +453,12 @@ export async function runOnlineAutoLockbackWatchdog(input: {
         `SELECT org_id, business, send_enabled, revoked, updated_by
            FROM platform.invoice_gmail_send_gate
           WHERE send_enabled = true
+          ORDER BY business
           FOR UPDATE`,
       );
-      const clock = await tx<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
+      const clock = input.now
+        ? [{ now: input.now }]
+        : await tx<{ now: string | Date }>(`SELECT clock_timestamp() AS now`);
       const now = parseClock(clock[0]?.now);
       if (!now) {
         throw new Error("db_clock_unavailable");
@@ -381,6 +505,41 @@ export async function runOnlineAutoLockbackWatchdog(input: {
         );
         if (updated.length === 1) locked += 1;
       }
+      const recovery = await recoverySchemaAllowsSessionGates(tx);
+      if (!recovery.ok) throw new Error(recovery.reason);
+      if (recovery.ready) {
+        const sessionGates = await tx<{
+          session_id: string;
+          org_id: string;
+          business: string;
+          send_enabled: boolean;
+          revoked: boolean;
+          updated_by: string;
+        }>(
+          `SELECT session_id::text AS session_id, org_id, business, send_enabled, revoked, updated_by
+             FROM platform.invoice_gmail_session_gate
+            WHERE send_enabled = true
+            FOR UPDATE`,
+        );
+        for (const row of sessionGates) {
+          if (!gateRequiresLockback({
+            sendEnabled: row.send_enabled === true,
+            revoked: row.revoked === true,
+            updatedBy: row.updated_by ?? "",
+            now,
+          })) {
+            continue;
+          }
+          const sessionLock = await lockBackSessionGates({
+            query: tx,
+            sessionId: row.session_id,
+            updatedBy: "stage2-watchdog",
+            reason: "session_deadline_lockback",
+          });
+          if (!sessionLock.ok) throw new Error(sessionLock.reason);
+          locked += 1;
+        }
+      }
       return {
         ok: true as const,
         locked,
@@ -394,7 +553,10 @@ export async function runOnlineAutoLockbackWatchdog(input: {
       };
     });
   } catch (error) {
-    const reason = closedSafeEntryReason(error) === "seed_failed" ? "watchdog_failed" : closedSafeEntryReason(error);
+    const raw = error instanceof Error ? error.message : "";
+    const reason = raw.startsWith("schema_069_")
+      ? raw
+      : closedSafeEntryReason(error) === "seed_failed" ? "watchdog_failed" : closedSafeEntryReason(error);
     return {
       ok: false,
       reason,
@@ -443,6 +605,7 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   env?: Record<string, string | undefined>;
   method?: "GET" | "POST";
   backupCloseOnly?: boolean;
+  now?: Date;
 }): Promise<Response> {
   const env = input.env ?? process.env;
   const backupCloseOnly = input.backupCloseOnly === true;
@@ -477,11 +640,18 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   }
   const result = backupCloseOnly
     ? await runBackupCloseOnlyLockback({ query: input.query, enabled: true, updatedBy: auth.actor })
-    : await runOnlineAutoLockbackWatchdog({ query: input.query, enabled: true });
-  if (!result.ok) return drawingsJson({ ...result, actor: auth.actor }, 409);
+    : await runOnlineAutoLockbackWatchdog({ query: input.query, enabled: true, now: input.now });
+  const clock = input.now
+    ? [{ now: input.now }]
+    : await input.query<{ now: string | Date }>(`SELECT clock_timestamp() AS now`).catch(() => []);
+  const dbNow = clock[0]?.now instanceof Date
+    ? clock[0].now.toISOString()
+    : (clock[0]?.now ? new Date(String(clock[0].now)).toISOString() : "");
+  if (!result.ok) return drawingsJson({ ...result, actor: auth.actor, dbNow }, 409);
   return drawingsJson({
     ...result,
     actor: auth.actor,
+    dbNow,
     note: "UNAPPROVED — offline ready only. Cron activation is HOLD.",
   });
 }

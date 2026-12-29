@@ -13,10 +13,21 @@ import {
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { assertInvoiceSendAllowed } from "@/lib/platform/invoices/invoice-send-guard";
 import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-production/synthetic-guard";
-import { isStage1IsolatedSyntheticRecord, isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
-import { buildStage2cFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
-import { isStage2cSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
+import { isStage1IsolatedSyntheticRecord, isUnifiedSyntheticRecord, isControlledSyntheticNumber, isStage2cdSessionSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
+import { resolveControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { readDbClock } from "@/lib/platform/gmail-production/send-window";
+import {
+  acquireStage2AdvisoryLock,
+  lockControlledSessionRow,
+  lockLegacyGatesInBusinessOrder,
+  lockSessionGatesInBusinessOrder,
+} from "@/lib/platform/gmail-production/lock-order";
 import { parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
+import {
+  assertSessionSendGateOpen,
+  closeSessionSendGate,
+  readSessionIdForInvoice,
+} from "@/lib/platform/gmail-production/session-gate";
 import {
   assertApprovalWindowOpen,
   assertStage2SyntheticAuthorizationBudget,
@@ -47,7 +58,6 @@ import {
   readVerifiedDualAttachments,
   type DurableAttachmentStore,
 } from "@/lib/platform/gmail-production/attachment-store";
-import { assertLiveSendGateOpen } from "@/lib/platform/gmail-production/send-gate";
 import { closeBothBrandsOnFatalSend } from "@/lib/platform/gmail-production/watchdog";
 import { bodySha256, buildProductionMime, type ProductionMimeAttachment } from "@/lib/platform/gmail-production/mime";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
@@ -306,13 +316,13 @@ export async function enqueueProductionGmailSend(input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? new Date();
   if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
     return empty("client_payload_rejected", "blocked");
   }
   if (!invoiceGmailProductionSendEnabled(env)) return empty("production_send_off", "disabled", "disabled");
   if (!(await detectA9B2SchemaReady(input.query))) return empty("schema_067_required", "blocked");
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required", "blocked");
+  const now = input.now ?? await readDbClock(input.query);
   const approval = await readInvoiceSendApproval(input.query, input.approvalId);
   if (!approval) return empty("approval_missing", "blocked");
   if (approval.authorizedBy !== input.actorEmail.trim().toLowerCase() && approval.authorizedBy !== input.actorEmail.trim().toLowerCase()) {
@@ -335,7 +345,9 @@ export async function enqueueProductionGmailSend(input: {
     allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
   });
   if (!guarded.ok) return empty(guarded.reason, "blocked");
-  const fixtures = isStage2cSyntheticNumber(approval.invoiceNumber) ? await buildStage2cFixtures() : [];
+  const fixtures = isControlledSyntheticNumber(approval.invoiceNumber)
+    ? await resolveControlledSyntheticFixtures({ query: input.query, invoiceNumber: approval.invoiceNumber })
+    : [];
   const pinned = fixtures.find((fixture) => fixture.invoiceNumber === approval.invoiceNumber);
   const budget = await assertStage2SyntheticAuthorizationBudget({
     query: input.query,
@@ -441,6 +453,9 @@ export async function enqueueProductionGmailSend(input: {
           sendMode: approval.sendMode,
           notionId: approval.notionId,
           rootInvoiceId: approval.rootInvoiceId,
+          sessionId: isStage2cdSessionSyntheticNumber(approval.invoiceNumber)
+            ? (await readSessionIdForInvoice(tx, approval.invoiceNumber)) ?? ""
+            : "",
         },
       }, now);
       if (!inserted.row) throw new Error(inserted.reason || "enqueue_failed");
@@ -482,7 +497,7 @@ export async function cancelProductionGmailSend(input: {
   invoiceId: string;
   now?: Date;
 }): Promise<ProductionSendResult> {
-  const now = input.now ?? new Date();
+  const now = input.now ?? await readDbClock(input.query);
   const current = await readEmailOutbox(input.query, input.outboxId);
   if (!current) return empty("missing", "missing");
   if (current.payload.productionGmail !== true) return empty("not_production_row", current.status);
@@ -577,10 +592,30 @@ export async function atomicBeforePost(input: {
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     return await runQueryTransaction(input.query, async (tx) => {
-      const gate = await tx<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(
-        `SELECT send_enabled, revoked, updated_by FROM platform.invoice_gmail_send_gate WHERE org_id = $1 AND business = $2 FOR UPDATE`,
-        [input.orgId, input.business],
+      await acquireStage2AdvisoryLock(tx);
+      const approvalInvoice = await tx<{ invoice_number: string }>(
+        `SELECT invoice_number FROM platform.invoice_send_approval WHERE id = $1::uuid`,
+        [input.approvalId],
       );
+      const sessionScoped = isStage2cdSessionSyntheticNumber(approvalInvoice[0]?.invoice_number);
+      const sessionId = sessionScoped ? await readSessionIdForInvoice(tx, approvalInvoice[0]!.invoice_number) : null;
+      if (sessionId) {
+        await lockControlledSessionRow(tx, sessionId);
+        await lockSessionGatesInBusinessOrder(tx, sessionId);
+      }
+      await lockLegacyGatesInBusinessOrder(tx, input.orgId);
+      const gate = sessionScoped
+        ? (sessionId
+          ? await tx<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(
+            `SELECT send_enabled, revoked, updated_by FROM platform.invoice_gmail_session_gate
+              WHERE session_id = $1::uuid AND org_id = $2 AND business = $3 FOR UPDATE`,
+            [sessionId, input.orgId, input.business],
+          )
+          : [])
+        : await tx<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(
+          `SELECT send_enabled, revoked, updated_by FROM platform.invoice_gmail_send_gate WHERE org_id = $1 AND business = $2 FOR UPDATE`,
+          [input.orgId, input.business],
+        );
       const approval = await tx<{
         org_id: string; business: string; revoked_at: string | Date | null; expires_at: string | Date; send_mode: string;
         from_header: string; to_header: string; cc_header: string; bcc_header: string; invoice_id: string; invoice_number: string;
@@ -592,6 +627,17 @@ export async function atomicBeforePost(input: {
         [input.approvalId],
       );
       const lockBack = async () => {
+        if (sessionScoped && sessionId) {
+          const closed = await closeSessionSendGate({
+            query: tx,
+            sessionId,
+            orgId: input.orgId,
+            business: input.business,
+            updatedBy: "stage2-auto-lock-back",
+          });
+          if (!closed.ok) throw new Error(closed.reason);
+          return;
+        }
         await tx(
           `UPDATE platform.invoice_gmail_send_gate
               SET send_enabled = false, revoked = true, updated_at = clock_timestamp(), updated_by = $3
@@ -657,15 +703,25 @@ export async function atomicBeforePost(input: {
         });
         if (!pinned && !stage1Mock) return { ok: false as const, reason: "synthetic_record_required" };
         if (pinned) {
-          const fixtures = await buildStage2cFixtures();
+          const fixtures = await resolveControlledSyntheticFixtures({
+            query: tx,
+            invoiceNumber: approval[0]!.invoice_number,
+          });
           const fixture = fixtures.find((item) => item.invoiceNumber === approval[0]!.invoice_number);
           if (!fixture || fixture.taxSha256 !== approval[0].tax_pdf_sha256 || fixture.companionSha256 !== approval[0].companion_pdf_sha256) {
             return { ok: false as const, reason: "fixture_hash_mismatch" };
           }
+          const budgetNumbers = isStage2cdSessionSyntheticNumber(approval[0]!.invoice_number)
+            ? (await tx<{ invoice_number: string }>(
+              `SELECT invoice_number FROM platform.invoice_gmail_session_fixture
+                WHERE session_id = (SELECT session_id FROM platform.invoice_gmail_session_fixture WHERE invoice_number = $1)`,
+              [approval[0]!.invoice_number],
+            )).map((row) => row.invoice_number)
+            : ["TEST_INV_S901", "TEST_INV_S902"];
           const budgetCount = await tx<{ n: string | number }>(
             `SELECT count(*)::int AS n FROM platform.invoice_send_approval
               WHERE send_mode = 'synthetic_probe' AND invoice_number = ANY($1::text[])`,
-            [["TEST_INV_S901", "TEST_INV_S902"]],
+            [budgetNumbers],
           );
           if (Number(budgetCount[0]?.n ?? 0) > 2) return { ok: false as const, reason: "synthetic_authorization_limit" };
         }
@@ -798,7 +854,6 @@ export async function dispatchProductionGmailSend(input: {
   allowStage1MockSynthetic?: boolean;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? new Date();
   if (input.taxInvoicePdf !== undefined || input.companionPdf !== undefined || input.text !== undefined || input.scheduledSendAt !== undefined) {
     return empty("client_payload_rejected", "blocked");
   }
@@ -809,6 +864,7 @@ export async function dispatchProductionGmailSend(input: {
   }
   if (!(await detectA9B2SchemaReady(input.query))) return empty("schema_067_required", "blocked");
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required", "blocked");
+  const now = input.now ?? await readDbClock(input.query);
 
   let current = input.outboxId ? await readEmailOutbox(input.query, input.outboxId) : null;
   if (!current && input.approvalId) {
@@ -849,8 +905,19 @@ export async function dispatchProductionGmailSend(input: {
     });
     if (history.blocked) return empty(history.reason, "blocked");
   }
-  if (!input.transport && !isStage2cSyntheticNumber(approval.invoiceNumber)) {
+  if (!input.transport && !isControlledSyntheticNumber(approval.invoiceNumber)) {
     return empty("synthetic_fixture_not_pinned", "blocked");
+  }
+  if (isStage2cdSessionSyntheticNumber(approval.invoiceNumber)) {
+    const sessionId = await readSessionIdForInvoice(input.query, approval.invoiceNumber);
+    if (!sessionId) return empty("session_missing", "blocked");
+    const sessionGate = await assertSessionSendGateOpen({
+      query: input.query,
+      sessionId,
+      orgId: approval.orgId,
+      business: approval.business,
+    });
+    if (!sessionGate.ok) return empty(sessionGate.reason, "blocked");
   }
   const guarded = await assertApprovalSendGuard({
     query: input.query,
@@ -1154,7 +1221,7 @@ export async function recoverUnknownProductionSend(input: {
   now?: Date;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
-  const now = input.now ?? new Date();
+  const now = input.now ?? await readDbClock(input.query);
   if (!invoiceGmailProductionReconcileEnabled(env)) return empty("production_reconcile_off", "disabled", "disabled");
   const current = await readEmailOutbox(input.query, input.outboxId);
   if (!current) return empty("missing", "missing");

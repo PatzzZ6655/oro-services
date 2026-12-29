@@ -6,6 +6,7 @@ import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import type { KnownCalendarVisit, PlatformReadResult } from "@/lib/platform/workbench/connectors/types";
 import { sampleWorkbenchActivity, sampleWorkbenchJobs } from "@/lib/platform/workbench/sample";
 import type { JobCoreRecord, WorkbenchActivityEvent } from "@/lib/platform/workbench/types";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 export type PlatformReaderEnv = NodeJS.ProcessEnv | {
   PLATFORM_DATABASE_URL?: string;
@@ -247,7 +248,7 @@ export async function readPlatformWorkbench(input: {
          SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
        ) t ON true
        WHERE coalesce(j.inactive, false) = false
-         AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
+         AND ${SQL_JOB_EXCLUDE_STAGE2C_J}
        ORDER BY j.edited_at DESC NULLS LAST
        LIMIT 300`,
     ).catch(async () => query<JobRow>(

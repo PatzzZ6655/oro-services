@@ -130,7 +130,7 @@ test("F43 unified synthetic predicate requires is_test, inactive, and TEST_INV_S
   assert.equal(isStage2cSyntheticNumber("TEST_INV_S001"), false);
   assert.equal(isStage2cSyntheticNumber("TEST_INV_S903"), false);
   assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /inactive/);
-  assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /TEST_INV_S%/);
+  assert.match(SQL_INVOICE_PRODUCTION_VISIBLE, /\^TEST_INV_S\[0-9\]\+\$/);
 });
 
 test("F44/F46 Stage 2B handler modes fail closed except probe and close-only gate", async () => {

@@ -7,6 +7,7 @@ export const INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_FLAG = "INVOICE_GMAIL_PRODUC
 export const INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_FLAG = "INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED";
 export const INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_FLAG = "INVOICE_GMAIL_PRODUCTION_STAGE2_PROBE_ENABLED";
 export const INVOICE_GMAIL_PRODUCTION_WATCHDOG_FLAG = "INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED";
+export const INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_FLAG = "INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED";
 
 export const INVOICE_GMAIL_PRODUCTION_CLIENT_ID_ENV = "INVOICE_GMAIL_PRODUCTION_CLIENT_ID";
 export const INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET_ENV = "INVOICE_GMAIL_PRODUCTION_CLIENT_SECRET";
@@ -62,6 +63,12 @@ export function invoiceGmailProductionWatchdogEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return exactTrue(env, INVOICE_GMAIL_PRODUCTION_WATCHDOG_FLAG);
+}
+
+export function invoiceGmailProductionLegacyVoidEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return exactTrue(env, INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_FLAG);
 }
 
 /** Barrier flag remains independently default OFF. When 068 exists, legacy SMTP still checks the barrier. */

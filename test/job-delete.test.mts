@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { newDb } from "pg-mem";
+import { newDb } from "./pg-mem-db";
 import type { Query } from "@/lib/jobs/queries";
 import { requireJobsUser } from "@/lib/jobs-app/guard";
 import { deleteDeskJob } from "@/lib/jobs-app/job-delete";

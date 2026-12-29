@@ -9,6 +9,7 @@ import { linkedJobFromDescription } from "@/lib/platform/calendar/own-event";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 import { mutedSet, mutePhoneKey, type ContactMute } from "@/lib/platform/contacts/mute";
 import { isMappedNativeCopy, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";
+import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 export function calendarViewEnabled(env: object = process.env): boolean {
   return (env as { PLATFORM_NATIVE_CALENDAR_VIEW?: string }).PLATFORM_NATIVE_CALENDAR_VIEW === "1";
@@ -359,7 +360,7 @@ const visitSql = `SELECT v.id AS visit_id, v.job_id, v.visit_date, v.visit_time,
     FROM platform.jobs j
     LEFT JOIN platform.contacts cust ON cust.notion_id = j.customer_id
     WHERE substring(j.scheduled_at from 1 for 10) >= $1 AND substring(j.scheduled_at from 1 for 10) <= $2
-      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')
+      AND ${SQL_JOB_EXCLUDE_STAGE2C_J}
       AND NOT EXISTS (SELECT 1 FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')`;
 
 export type UnscheduledJob = {
@@ -377,7 +378,7 @@ const unscheduledSql = `SELECT j.notion_id AS id, j.business, COALESCE(j.address
       (SELECT count(*) FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')::text AS visits
     FROM platform.jobs j
     WHERE COALESCE(j.scheduled_at, '') = ''
-      AND coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')`;
+      AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`;
 
 export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<UnscheduledJob[]> {
   const rows = await query<{ id: string; business: string; address: string; title: string; status: string; scheduled: string; phones: string; visits: string }>(unscheduledSql);

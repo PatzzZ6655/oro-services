@@ -24,6 +24,9 @@ import {
   STAGE2C_PINNED_FIXTURES,
   STAGE2C_SYNTHETIC_INVOICE_NUMBERS,
   STAGE2_PROBE_RECIPIENT,
+  SQL_SESSION_INVOICE_NUMBER,
+  SQL_SESSION_JOB_ID,
+  SQL_SESSION_NOTION_ID,
 } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const FORBIDDEN_NEON_BRANCH_ID = "br-dry-field-a79cq56f";
@@ -229,7 +232,8 @@ export const STAGE1_PRODUCTION_GMAIL_MIGRATION_ID = "068_phase9b2_stage1_product
  * rehearsal applies these seven files; production mode fails closed unless the
  * recorded ledger is this set and only this set.
  */
-export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
+export const STAGE2CD_SESSION_RECOVERY_MIGRATION_ID = "069_phase9b2_stage2cd_session_recovery.sql";
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069 = [
   "056_email_outbox_invoice_lifecycle.sql",
   "063_schema_migration_ledger.sql",
   "064_invoice_lifecycle_backfill_audit.sql",
@@ -237,6 +241,10 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
   "066_invoice_lifecycle_atomic_write.sql",
   "067_a9b2_gmail_anti_duplication.sql",
   "068_phase9b2_stage1_production_gmail.sql",
+] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
+  ...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069,
+  "069_phase9b2_stage2cd_session_recovery.sql",
 ] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
@@ -531,11 +539,13 @@ export async function assertMigrationChecksumIntegrity(input: {
     if (!existsSync(filePath)) return { ok: false, reason: "migration_file_missing" };
   }
   if (input.mode === "production") {
-    const expected = new Set<string>(PRODUCTION_SCHEMA_MIGRATION_WHITELIST);
-    if (PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 7) {
+    const post069 = recordedIds.has(STAGE2CD_SESSION_RECOVERY_MIGRATION_ID);
+    const expectedList = post069 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST : PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069;
+    const expected = new Set<string>(expectedList);
+    if (PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069.length !== 7 || PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 8) {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
-    for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST) {
+    for (const migrationId of expectedList) {
       if (!existsSync(join(directory, migrationId))) return { ok: false, reason: "migration_file_missing" };
       if (!recordedIds.has(migrationId)) return { ok: false, reason: "migration_ledger_incomplete" };
     }
@@ -543,6 +553,15 @@ export async function assertMigrationChecksumIntegrity(input: {
       if (!expected.has(migrationId)) return { ok: false, reason: "migration_ledger_unexpected" };
     }
     if (recordedIds.size !== expected.size) return { ok: false, reason: "migration_ledger_incomplete" };
+    const { detectStage2cdRecoverySchemaStatus, detectStage2cdRecoveryTriggersReady } = await import("@/lib/platform/gmail-production/schema-ready");
+    const schema = await detectStage2cdRecoverySchemaStatus(input.query);
+    if (post069) {
+      if (schema !== "ready" || !(await detectStage2cdRecoveryTriggersReady(input.query))) {
+        return { ok: false, reason: "schema_069_incomplete" };
+      }
+    } else if (schema !== "absent") {
+      return { ok: false, reason: "schema_069_ledger_mismatch" };
+    }
   }
   return { ok: true };
 }
@@ -741,25 +760,26 @@ export function assertApprovalWindowOpen(input: {
 function tableExcludeSql(table: string): string {
   const pins = STAGE2C_PINNED_FIXTURES;
   if (table === "jobs") {
-    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")}`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.jobId}'`).join(" AND ")} AND NOT (coalesce(notion_id, '') ~ '${SQL_SESSION_JOB_ID}' AND coalesce(inactive, false) = true)`;
   }
   if (table === "invoices") {
-    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")})`;
+    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND notion_id IS NOT DISTINCT FROM '${pin.notionId}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND inactive IS TRUE)`).join(" OR ")}) AND NOT (coalesce(invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}' AND inactive IS TRUE)`;
   }
   if (table === "billing_docs") {
-    return `WHERE NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")})`;
+    return `WHERE NOT (${pins.map((pin) => `(number IS NOT DISTINCT FROM '${pin.invoiceNumber}' AND job_id IS NOT DISTINCT FROM '${pin.jobId}' AND is_test IS TRUE)`).join(" OR ")}) AND NOT (coalesce(number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}' AND is_test IS TRUE)`;
   }
   if (table === "invoice_lifecycle_review") {
-    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")}`;
+    return `WHERE ${pins.map((pin) => `notion_id IS DISTINCT FROM '${pin.notionId}'`).join(" AND ")} AND NOT (coalesce(notion_id, '') ~ '${SQL_SESSION_NOTION_ID}')`;
   }
   if (table === "invoice_published_pdf") {
-    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")})`;
+    return `WHERE NOT (${pins.map((pin) => `(invoice_number IS NOT DISTINCT FROM '${pin.invoiceNumber}')`).join(" OR ")}) AND NOT (coalesce(invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}')`;
   }
   if (table === "invoice_send_attachment") {
     return `WHERE store_key IS NULL OR store_key NOT IN (
       SELECT 'source:' || id::text FROM platform.billing_docs
        WHERE (number IS NOT DISTINCT FROM 'TEST_INV_S901' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emoro' AND is_test IS TRUE)
           OR (number IS NOT DISTINCT FROM 'TEST_INV_S902' AND job_id IS NOT DISTINCT FROM 'stage2c-synthetic-emporo' AND is_test IS TRUE)
+          OR (coalesce(number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}' AND is_test IS TRUE)
     )`;
   }
   return "";
