@@ -16,6 +16,46 @@ export type DeploymentControlPlaneClient = {
 
 export const STAGE2CD_VERCEL_PROJECT_ID = "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy";
 export const STAGE2CD_VERCEL_TEAM_ID = "team_K0UAP7cqzW0oMKFbvmWH97JI";
+export const STAGE2CD_PRODUCTION_ALIAS_HOST = "oro-services.vercel.app";
+
+export function requestHost(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ?? "";
+  const host = forwarded || request.headers.get("host") || new URL(request.url).host;
+  return host.trim().toLowerCase().replace(/:\d+$/, "");
+}
+
+export function assertServingDeploymentEvidence(input: {
+  env: Record<string, string | undefined>;
+  host: string;
+  deploymentId: string;
+  previousDeploymentId: string;
+  codeSha: string;
+}): { ok: true; digest: string } | { ok: false; reason: string } {
+  if ((input.env.VERCEL_ENV ?? "").trim() !== "production") return { ok: false, reason: "serving_deployment_required" };
+  const runtimeId = (input.env.VERCEL_DEPLOYMENT_ID ?? "").trim();
+  const runtimeSha = (input.env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
+  const projectId = (input.env.VERCEL_PROJECT_ID ?? "").trim();
+  if (!runtimeId || runtimeId !== input.deploymentId.trim()) return { ok: false, reason: "deployment_id_mismatch" };
+  if (runtimeId === input.previousDeploymentId.trim()) return { ok: false, reason: "stale_deployment_id_rejected" };
+  if (!runtimeSha || runtimeSha !== input.codeSha.trim().toLowerCase()) return { ok: false, reason: "deployment_sha_mismatch" };
+  if (projectId && projectId !== STAGE2CD_VERCEL_PROJECT_ID) return { ok: false, reason: "deployment_project_mismatch" };
+  const host = input.host.trim().toLowerCase().replace(/:\d+$/, "");
+  const productionUrl = (input.env.VERCEL_PROJECT_PRODUCTION_URL ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  if (host !== STAGE2CD_PRODUCTION_ALIAS_HOST && (!productionUrl || host !== productionUrl)) {
+    return { ok: false, reason: "production_alias_required" };
+  }
+  return {
+    ok: true,
+    digest: digestDeploymentEvidence([{
+      id: runtimeId,
+      readyState: "READY",
+      sha: runtimeSha,
+      projectId: projectId || STAGE2CD_VERCEL_PROJECT_ID,
+      teamId: STAGE2CD_VERCEL_TEAM_ID,
+      target: "production",
+    }]),
+  };
+}
 
 export function parseVercelDeploymentResponse(body: unknown): DeploymentControlPlaneRecord {
   const row = body && typeof body === "object" ? body as {

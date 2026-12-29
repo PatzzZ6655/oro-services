@@ -3,9 +3,11 @@
  * Owner cookie is read only from env. Secrets are never logged.
  * Zero manual UUID transcription: IDs come from JSON responses.
  */
-import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
-import { REMAINING_WINDOW_SAFETY_MS, SESSION_DEADLINE_CEILING_MS } from "@/lib/platform/gmail-production/send-window";
-import { readRuntimeDeploymentId } from "@/lib/platform/gmail-production/admission";
+import { readRuntimeDeploymentId } from "@/lib/platform/gmail-production/runtime-identity";
+
+const UNDO_SEND_WINDOW_MS = 10 * 60 * 1000;
+const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
+const SESSION_DEADLINE_CEILING_MS = 15 * 60 * 1000;
 
 export const STAGE2CD_OWNER_SESSION_COOKIE_ENV = "STAGE2CD_OWNER_SESSION_COOKIE";
 export const STAGE2CD_BASE_URL_ENV = "STAGE2CD_BASE_URL";
@@ -272,7 +274,8 @@ export async function runDeterministicStage2cdSession(input: {
     note: "UNAPPROVED — offline ready only",
   });
   if (argvContainsSecret(input.argv)) return empty("argv_secret_rejected");
-  const cookieRead = readOwnerCookieFromEnv(input.env);
+  const browserSession = input.env.STAGE2CD_BROWSER_SESSION === "1";
+  const cookieRead = browserSession ? { ok: true as const, cookie: "" } : readOwnerCookieFromEnv(input.env);
   if (!cookieRead.ok) return empty(cookieRead.reason);
   const cookie = cookieRead.cookie;
   const runtimeDeploymentId = readRuntimeDeploymentId(input.env);

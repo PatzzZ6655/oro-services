@@ -11,7 +11,14 @@ import {
 } from "@/lib/platform/gmail-production/lock-order";
 
 export const STAGE2CD_DEPLOYMENT_ANCHOR_ENV = "STAGE2CD_DEPLOYMENT_ANCHOR";
-export const STAGE2CD_DEPLOYMENT_ID_ENV = "STAGE2CD_DEPLOYMENT_ID";
+export { STAGE2CD_DEPLOYMENT_ID_ENV } from "@/lib/platform/gmail-production/runtime-identity";
+import {
+  productionRuntime,
+  readRuntimeCodeSha,
+  readRuntimeDeploymentId,
+  runtimeIdentityMismatch,
+} from "@/lib/platform/gmail-production/runtime-identity";
+export { productionRuntime, readRuntimeCodeSha, readRuntimeDeploymentId, runtimeIdentityMismatch };
 export const STAGE2CD_PRODUCTION_ADMISSION_FLAG = "STAGE2CD_PRODUCTION_ADMISSION_ENABLED";
 export const STAGE2CD_DEPLOYMENT_BIND_KIND = "stage2cd-deployment-bind-approval";
 export const STAGE2CD_CONTROLLED_SEND_KIND = "stage2cd-controlled-send-approval";
@@ -50,38 +57,6 @@ export function productionAdmissionEnabled(env: Record<string, string | undefine
 
 export function readDeploymentAnchor(env: Record<string, string | undefined> = process.env): string {
   return (env[STAGE2CD_DEPLOYMENT_ANCHOR_ENV] ?? "").trim();
-}
-
-export function productionRuntime(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.VERCEL_ENV ?? "").trim() === "production";
-}
-
-export function readRuntimeDeploymentId(env: Record<string, string | undefined> = process.env): string {
-  const platform = (env.VERCEL_DEPLOYMENT_ID ?? "").trim();
-  const operator = (env[STAGE2CD_DEPLOYMENT_ID_ENV] ?? "").trim();
-  if (productionRuntime(env)) return platform;
-  if (platform && operator && platform !== operator) return "";
-  return platform || operator;
-}
-
-export function readRuntimeCodeSha(env: Record<string, string | undefined> = process.env): string {
-  const platform = (env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
-  const operator = (env.STAGE2CD_CODE_SHA ?? "").trim().toLowerCase();
-  if (productionRuntime(env)) return platform;
-  if (platform && operator && platform !== operator) return "";
-  return platform || operator;
-}
-
-export function runtimeIdentityMismatch(env: Record<string, string | undefined> = process.env): string {
-  const platformId = (env.VERCEL_DEPLOYMENT_ID ?? "").trim();
-  const operatorId = (env[STAGE2CD_DEPLOYMENT_ID_ENV] ?? "").trim();
-  const platformSha = (env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
-  const operatorSha = (env.STAGE2CD_CODE_SHA ?? "").trim().toLowerCase();
-  if (productionRuntime(env) && operatorId && operatorId !== platformId) return "deployment_id_mismatch";
-  if (productionRuntime(env) && operatorSha && operatorSha !== platformSha) return "approval_code_sha_mismatch";
-  if (!productionRuntime(env) && platformId && operatorId && platformId !== operatorId) return "deployment_id_mismatch";
-  if (!productionRuntime(env) && platformSha && operatorSha && platformSha !== operatorSha) return "approval_code_sha_mismatch";
-  return "";
 }
 
 export function isDeploymentId(value: string): boolean {
@@ -405,6 +380,7 @@ export async function bindSessionDeployment(input: {
   controlPlane?: import("@/lib/platform/gmail-production/deployment-evidence").DeploymentControlPlaneClient;
   projectId?: string;
   teamId?: string;
+  servingHost?: string;
   testFailAfterWrite?: boolean;
 }): Promise<{ ok: true; evidenceSha256: string } | { ok: false; reason: string }> {
   if (!queryTransactionRunner(input.query)) return { ok: false, reason: "deployment_bind_failed" };
@@ -415,21 +391,30 @@ export async function bindSessionDeployment(input: {
   }
   if (deploymentId === previousDeploymentId) return { ok: false, reason: "stale_deployment_id_rejected" };
   const mode = input.mode ?? "isolated";
-  const { assertIndependentDeploymentEvidence, createVercelDeploymentClient, STAGE2CD_VERCEL_PROJECT_ID, STAGE2CD_VERCEL_TEAM_ID } = await import("@/lib/platform/gmail-production/deployment-evidence");
+  const { assertIndependentDeploymentEvidence, assertServingDeploymentEvidence, STAGE2CD_VERCEL_PROJECT_ID, STAGE2CD_VERCEL_TEAM_ID } = await import("@/lib/platform/gmail-production/deployment-evidence");
   if (mode === "production" && input.controlPlane) return { ok: false, reason: "fake_control_plane_rejected" };
-  const client = mode === "production"
-    ? createVercelDeploymentClient(input.env ?? process.env)
-    : input.controlPlane;
-  if (!client) return { ok: false, reason: "deployment_evidence_required" };
-  const evidence = await assertIndependentDeploymentEvidence({
-    client,
-    mode,
-    deploymentId,
-    previousDeploymentId,
-    codeSha: input.codeSha.trim().toLowerCase(),
-    projectId: mode === "production" ? STAGE2CD_VERCEL_PROJECT_ID : (input.projectId ?? STAGE2CD_VERCEL_PROJECT_ID).trim(),
-    teamId: mode === "production" ? STAGE2CD_VERCEL_TEAM_ID : (input.teamId ?? STAGE2CD_VERCEL_TEAM_ID).trim(),
-  });
+  let evidence: { ok: true; digest: string } | { ok: false; reason: string };
+  if (mode === "production") {
+    evidence = assertServingDeploymentEvidence({
+      env: input.env ?? process.env,
+      host: input.servingHost ?? "",
+      deploymentId,
+      previousDeploymentId,
+      codeSha: input.codeSha.trim().toLowerCase(),
+    });
+  } else {
+    const client = input.controlPlane;
+    if (!client) return { ok: false, reason: "deployment_evidence_required" };
+    evidence = await assertIndependentDeploymentEvidence({
+      client,
+      mode,
+      deploymentId,
+      previousDeploymentId,
+      codeSha: input.codeSha.trim().toLowerCase(),
+      projectId: (input.projectId ?? STAGE2CD_VERCEL_PROJECT_ID).trim(),
+      teamId: (input.teamId ?? STAGE2CD_VERCEL_TEAM_ID).trim(),
+    });
+  }
   if (!evidence.ok) return evidence;
   try {
     return await runQueryTransaction(input.query, async (tx) => {

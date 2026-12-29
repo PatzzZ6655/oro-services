@@ -1,0 +1,88 @@
+import { drawingsJson, requireDrawingUser } from "@/lib/draw/http";
+import { staffRole } from "@/lib/auth/session";
+import { openBillingQuery } from "@/lib/platform/billing/quote-store";
+import { readGmailRouteTestHooks } from "@/lib/platform/gmail-production/route-test-hooks";
+import {
+  authorizeOwnerSend,
+  bindOwnerDeployment,
+  claimOwnerRunnerStart,
+  readOwnerPreflight,
+  seedOwnerSession,
+} from "@/lib/platform/gmail-production/owner-flow";
+
+export const maxDuration = 60;
+
+function ownerOrReject(email: string): Response | null {
+  if (staffRole(email) !== "owner") return drawingsJson({ ok: false, message: "This request is not authorized." }, 403);
+  return null;
+}
+
+function sameOriginRequired(request: Request): Response | null {
+  const origin = request.headers.get("origin");
+  if (!origin) return drawingsJson({ ok: false, reason: "origin_required" }, 403);
+  return null;
+}
+
+export async function GET(request: Request): Promise<Response> {
+  const user = await requireDrawingUser(request);
+  if (user instanceof Response) return user;
+  const denied = ownerOrReject(user.email);
+  if (denied) return denied;
+  const hooks = readGmailRouteTestHooks();
+  const opened = hooks?.query ? { query: hooks.query } : await openBillingQuery();
+  const preflight = await readOwnerPreflight({
+    query: opened?.query ?? null,
+    ownerEmail: user.email,
+  });
+  return drawingsJson(preflight);
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const originDenied = sameOriginRequired(request);
+  if (originDenied) return originDenied;
+  const user = await requireDrawingUser(request);
+  if (user instanceof Response) return user;
+  const denied = ownerOrReject(user.email);
+  if (denied) return denied;
+  const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+  const mode = typeof body?.mode === "string" ? body.mode : "";
+  const hooks = readGmailRouteTestHooks();
+  const opened = hooks?.query ? { query: hooks.query } : await openBillingQuery();
+  if (!opened) return drawingsJson({ ok: false, reason: "database_unavailable" }, 503);
+  const manifestRaw = typeof body?.approvalManifest === "string" ? body.approvalManifest : "";
+  const approvalSha256 = typeof body?.approvalSha256 === "string" ? body.approvalSha256 : "";
+  const sessionId = typeof body?.sessionId === "string" ? body.sessionId.trim() : "";
+  if (mode === "seed_session") {
+    const seeded = await seedOwnerSession({ query: opened.query, actor: user.email, manifestRaw, approvalSha256 });
+    return drawingsJson(seeded, seeded.ok ? 200 : seeded.reason === "disabled" ? 403 : 409);
+  }
+  if (mode === "bind_deployment") {
+    if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const bound = await bindOwnerDeployment({
+      query: opened.query,
+      actor: user.email,
+      request,
+      templateRaw: manifestRaw,
+      approvalSha256,
+      sessionId,
+    });
+    return drawingsJson(bound, bound.ok ? 200 : bound.reason === "disabled" ? 403 : 409);
+  }
+  if (mode === "authorize_controlled_send") {
+    if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const authorized = await authorizeOwnerSend({
+      query: opened.query,
+      actor: user.email,
+      templateRaw: manifestRaw,
+      approvalSha256,
+      sessionId,
+    });
+    return drawingsJson(authorized, authorized.ok ? 200 : authorized.reason === "disabled" ? 403 : 409);
+  }
+  if (mode === "runner_start") {
+    if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const claimed = await claimOwnerRunnerStart({ query: opened.query, sessionId });
+    return drawingsJson(claimed, claimed.ok ? 200 : 409);
+  }
+  return drawingsJson({ ok: false, reason: "mode_required" }, 400);
+}
