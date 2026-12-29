@@ -304,6 +304,11 @@ export async function authorizeControlledSend(input: {
   const recipient = typeof manifest.recipient === "string" ? manifest.recipient.trim().toLowerCase() : "";
   if (sessionId !== input.sessionId.trim()) return { ok: false, reason: "session_id_mismatch" };
   if (recipient !== "zhuyubskl@gmail.com") return { ok: false, reason: "synthetic_recipient_required" };
+  const { parseStage2cdSendMode, readSessionSendMode } = await import("@/lib/platform/gmail-production/emporo-only");
+  const sendMode = parseStage2cdSendMode(manifest.send_mode);
+  if (!sendMode) return { ok: false, reason: "send_mode_invalid" };
+  const sessionMode = await readSessionSendMode(input.query, input.sessionId);
+  if (!sessionMode || sessionMode !== sendMode) return { ok: false, reason: "send_mode_mismatch" };
   if (!codeSha || !deploymentAnchor || !windowStart || !windowEnd || !deploymentId) {
     return { ok: false, reason: "approval_window_required" };
   }

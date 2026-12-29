@@ -212,6 +212,15 @@ export async function handleInvoiceGmailRequest(input: {
     if (isStage2cdSessionSyntheticNumber(loadedGate.record.invoiceNumber)) {
       if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
       const boundSession = await readSessionIdForInvoice(input.query, loadedGate.record.invoiceNumber);
+      if (boundSession) {
+        const { assertEmporoOnlyBrandAllowed } = await import("@/lib/platform/gmail-production/emporo-only");
+        const brandAllowed = await assertEmporoOnlyBrandAllowed({
+          query: input.query,
+          sessionId: boundSession,
+          business: loadedGate.record.business,
+        });
+        if (!brandAllowed.ok) return drawingsJson({ ok: false, reason: brandAllowed.reason }, 409);
+      }
       if (!boundSession || boundSession !== sessionId) {
         return drawingsJson({ ok: false, reason: "session_id_mismatch" }, 409);
       }
@@ -296,6 +305,13 @@ export async function handleInvoiceGmailRequest(input: {
     if (!boundSession || boundSession !== requestedSession) {
       return drawingsJson({ ok: false, reason: "session_id_mismatch" }, 409);
     }
+    const { assertEmporoOnlyBrandAllowed } = await import("@/lib/platform/gmail-production/emporo-only");
+    const brandAllowed = await assertEmporoOnlyBrandAllowed({
+      query: input.query,
+      sessionId: boundSession,
+      business: loaded.record.business,
+    });
+    if (!brandAllowed.ok) return drawingsJson({ ok: false, reason: brandAllowed.reason }, 409);
   }
 
   if (mode === "approve") {

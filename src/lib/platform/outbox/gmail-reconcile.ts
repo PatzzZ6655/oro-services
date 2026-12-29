@@ -33,6 +33,8 @@ export type GmailSentBaseline = {
   mailbox: string;
   capturedAt: string;
   ids: string[];
+  idCount?: number;
+  captureDurationMs?: number;
 };
 
 export type GmailHeader = { name?: string | null; value?: string | null };
@@ -83,6 +85,8 @@ export type GmailReconcileSuccess = {
   providerMessageId: string;
   deliveredRfcMessageId: string;
   mode: GmailReconcileQueryMode;
+  baselineIdCount?: number;
+  newIdCount?: number;
 };
 
 export type GmailReconcileFailure = {
@@ -315,7 +319,9 @@ export function readGmailSentBaseline(payload: Record<string, unknown> | null | 
   const mailbox = typeof value.mailbox === "string" ? value.mailbox.trim().toLowerCase() : "";
   const capturedAt = typeof value.capturedAt === "string" ? value.capturedAt.trim() : "";
   if (!outboxId || !reconciliationRef || !mailbox || !capturedAt) return null;
-  return { outboxId, reconciliationRef, mailbox, capturedAt, ids };
+  const idCount = typeof value.idCount === "number" ? value.idCount : ids.length;
+  const captureDurationMs = typeof value.captureDurationMs === "number" ? value.captureDurationMs : undefined;
+  return { outboxId, reconciliationRef, mailbox, capturedAt, ids, idCount, captureDurationMs };
 }
 
 async function mapPool<T, R>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
@@ -482,6 +488,7 @@ export async function reconcileGmailSentByOutboxRef(input: {
   const parsed: ParsedCandidate[] = [];
   const scanStarted = Date.now();
   const baseline = input.baseline ?? null;
+  let newIdCount = 0;
 
   try {
     const listed = await listAllSentIds({
@@ -504,6 +511,7 @@ export async function reconcileGmailSentByOutboxRef(input: {
       const baselineSet = new Set(baseline.ids);
       if (storedId && baselineSet.has(storedId)) return fail("provider_id_in_baseline");
       pending = listedIds.filter((id) => !baselineSet.has(id));
+      newIdCount = pending.length;
       if (pending.length > GMAIL_RECONCILE_NEW_ID_CAP) return fail("baseline_new_id_cap");
       if (storedCandidate && pending.includes(storedId)) parsed.push(storedCandidate);
       pending = pending.filter((id) => !(storedCandidate && id === storedId));
@@ -597,6 +605,8 @@ export async function reconcileGmailSentByOutboxRef(input: {
       providerMessageId: storedId,
       deliveredRfcMessageId: direct.rfcMessageId.trim(),
       mode: input.mode,
+      baselineIdCount: baseline?.ids.length,
+      newIdCount: baseline ? newIdCount : undefined,
     };
   }
   const matches = parsed.filter((candidate) => candidateMatches(candidate, input.target));

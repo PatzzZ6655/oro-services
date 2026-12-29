@@ -72,9 +72,12 @@ export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
   ]);
 }
 
-export async function buildStage2cdSessionFixtures(runId: string): Promise<Stage2cFixture[]> {
+export async function buildStage2cdSessionFixtures(runId: string, sendMode: "dual_brand" | "emporo_only" = "dual_brand"): Promise<Stage2cFixture[]> {
   const trimmed = runId.trim();
   if (!trimmed) throw new Error("run_id_required");
+  if (sendMode === "emporo_only") {
+    return buildFixtures([runScopedSessionFixtureIdentity(trimmed, "emporo")]);
+  }
   return buildFixtures([
     runScopedSessionFixtureIdentity(trimmed, "emoro"),
     runScopedSessionFixtureIdentity(trimmed, "emporo"),
@@ -98,7 +101,12 @@ export async function resolveControlledSyntheticFixtures(input: {
   if (!sessionId) return [];
   const session = await readControlledSession(input.query, sessionId);
   if (!session?.runId) return [];
-  return buildStage2cdSessionFixtures(session.runId);
+  const modeRows = await input.query<{ business: string }>(
+    `SELECT business FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid`,
+    [sessionId],
+  ).catch(() => []);
+  const sendMode = modeRows.length === 1 && modeRows[0]?.business === "emporo" ? "emporo_only" : "dual_brand";
+  return buildStage2cdSessionFixtures(session.runId, sendMode);
 }
 
 export function fixtureFingerprint(fixture: Stage2cFixture): string {
