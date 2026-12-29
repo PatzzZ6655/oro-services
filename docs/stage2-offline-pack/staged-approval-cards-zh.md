@@ -31,13 +31,14 @@
 批准人：Pat  
 前提：卡 A 与 070 已在各自窗口完成。  
 动作：仅作废 outbox `144e4f05-af05-4be6-bf6b-92acbd3621dc`。必须校验独立 manifest 原始 SHA-256、部署锚点、代码 SHA、数据库时钟窗口。  
+命令：`STAGE2CD_PRODUCTION_ADMISSION_ENABLED=true` 后运行 `scripts/stage2cd-legacy-queued-void.mts --run --authorize-stage2cd-legacy-queued-void --production-mode --approval-file <manifest> --expected-approval-sha256 <sha> --code-sha <40-hex> --outbox-id 144e4f05-af05-4be6-bf6b-92acbd3621dc --invoice-number TEST_INV_S901 --job-id stage2c-synthetic-emoro --business emoro`。数据库 URL 只来自 `STAGE2CD_RECOVERY_DATABASE_URL`，锚点只来自 `STAGE2CD_DEPLOYMENT_ANCHOR`。HTTP 入口是 `POST /internal/api/platform/invoice-gmail` `mode=void_legacy_queued`，另需 `INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED=true` 与 owner session。  
 收件人：仅 `zhuyubskl@gmail.com`。  
 禁止：删除历史行、重新打开旧闸门、重试已中止发送。
 
 ## 卡 C — 新会话 seed
 
 批准人：Pat  
-动作：使用新的独立 manifest 运行 `scripts/stage2cd-session-seed.mts --production-mode`。`STAGE2CD_PRODUCTION_ADMISSION_ENABLED` 仅在本卡批准后临时打开。  
+动作：使用新的独立 manifest 运行 `scripts/stage2cd-session-seed.mts --run --authorize-stage2cd-session-seed --production-mode --approval-file <manifest> --expected-approval-sha256 <sha> --code-sha <40-hex> --run-id <run>`。`STAGE2CD_PRODUCTION_ADMISSION_ENABLED` 仅在本卡批准后临时打开。数据库 URL 只来自 `STAGE2CD_RECOVERY_DATABASE_URL`。  
 必须：`approvalBytes` 必填；同一 `run_id` 仅在存储的 approval SHA 一致时幂等。  
 收件人：仅 `zhuyubskl@gmail.com`。  
 若 seed 后会话再次中止并留下 queued 行：先 close-only，再用**新的**批准做 aborted-session void，不得复用本次 seed 授权。
@@ -60,12 +61,12 @@
 
 1. 独立读取新的 READY deployment id，确认 SHA 未变、状态 READY。
 2. 将该新 id 写入批准 manifest 的 `deployment_id`，并记录旧 READY id 为 `previous_deployment_id`。二者必须不同。
-3. 运行 `scripts/stage2cd-bind-deployment.mts`，把新 id 写入 session 与 `platform.invoice_gmail_deployment_binding`。
+3. 运行 `scripts/stage2cd-bind-deployment.mts --run --authorize-stage2cd-bind-deployment --production-mode --approval-file <manifest> --expected-approval-sha256 <sha> --code-sha <40-hex> --session-id <session> --run-id <run>`，把新 id 写入 session 与 `platform.invoice_gmail_deployment_binding`。生产确认读取 Vercel v13 deployment，项目 `prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy`，团队 `team_K0UAP7cqzW0oMKFbvmWH97JI`。操作员提供 `VERCEL_TOKEN`。
 4. 未绑定、绑定旧 id、或运行中 `VERCEL_DEPLOYMENT_ID` 与绑定值不一致时，闸门、批准、runner 全部失败关闭。
 
 ### D3 — 发送
 
-确定性 runner 向 `zhuyubskl@gmail.com` 每个品牌最多发送一封合成邮件。发送授权绑定到 D2 写入的 deployment id。  
+先打开 `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED=true` 与 `STAGE2CD_PRODUCTION_ADMISSION_ENABLED=true`，再运行 `scripts/stage2cd-authorize-send.mts --run --authorize-stage2cd-controlled-send --production-mode --approval-file <d3-manifest> --expected-approval-sha256 <sha> --code-sha <40-hex> --session-id <session>`。生产 D3 manifest 必须包含 `org_id`、`plan_sha256` 和生产 5-tuple `target`。HTTP 入口是 `POST /internal/api/platform/invoice-gmail` `mode=authorize_controlled_send`，需要 owner session。然后运行 `scripts/stage2cd-deterministic-runner.mts --run --authorize-stage2cd-deterministic-runner --session-id <session> --run-id <run>`。`STAGE2CD_BASE_URL` 指向已部署应用，owner cookie 只来自 `STAGE2CD_OWNER_SESSION_COOKIE`。本地 runner 用 `STAGE2CD_DEPLOYMENT_ID` 对齐已绑定 id；生产函数只认 `VERCEL_DEPLOYMENT_ID` 与 `VERCEL_GIT_COMMIT_SHA`。确定性 runner 向 `zhuyubskl@gmail.com` 每个品牌最多发送一封合成邮件。发送授权绑定到 D2 写入的 deployment id。  
 等待 queued 窗口时只调用 `clockOnly`。SIGINT/SIGTERM 取消进行中的请求后 backup close-only。`session_close` 必须是 owner。永不自动重发。
 
 ### D4 — 预授权关机路径（异常结束无需新批准）

@@ -606,6 +606,30 @@ test("aborted new-session queued row needs a new approval and cannot reuse the s
   }
 });
 
+test("authorize-send CLI stays default-OFF and rejects unapproved production mode", () => {
+  const off = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+    "--experimental-strip-types",
+    "--import",
+    "./test/register.mjs",
+    "scripts/stage2cd-authorize-send.mts",
+  ], { encoding: "utf8" });
+  assert.equal(off.status, 0);
+  assert.match(off.stdout, /default_off/);
+  const denied = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+    "--experimental-strip-types",
+    "--import",
+    "./test/register.mjs",
+    "scripts/stage2cd-authorize-send.mts",
+    "--run",
+    "--authorize-stage2cd-controlled-send",
+    "--production-mode",
+  ], { encoding: "utf8", env: { ...process.env, STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED: "true", STAGE2CD_PRODUCTION_ADMISSION_ENABLED: "" } });
+  assert.equal(denied.status, 2);
+  assert.match(denied.stderr, /production_mode_unapproved/);
+});
+
 test("seed and void CLIs stay default-OFF and reject unapproved production mode", () => {
   for (const script of [
     "scripts/stage2cd-session-seed.mts",
