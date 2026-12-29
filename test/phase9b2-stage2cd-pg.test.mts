@@ -1200,8 +1200,12 @@ test("sequential dual-brand 2-PDF send succeeds while watchdog ticks during vali
       assert.equal(sending[0]?.status, "sending");
       assert.equal(Boolean(sending[0]?.claim_token), true);
       // Dispatch uses an injected undo-window `now`; watchdog lease checks use DB clock_timestamp().
+      // Keep capturedAt equal to the rewritten claimed_at so recovery still sees capturedAt <= claimedAt.
       await db.query(
-        `UPDATE platform.email_outbox SET claimed_at = clock_timestamp() WHERE id = $1::uuid AND status = 'sending'`,
+        `UPDATE platform.email_outbox
+            SET claimed_at = clock_timestamp(),
+                payload = jsonb_set(payload, '{gmailSentBaseline,capturedAt}', to_jsonb(clock_timestamp()))
+          WHERE id = $1::uuid AND status = 'sending'`,
         [queuedBody.row?.id],
       );
       const tick = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });

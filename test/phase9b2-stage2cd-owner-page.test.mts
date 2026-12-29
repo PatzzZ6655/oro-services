@@ -235,7 +235,8 @@ test("owner page runs B through D on real endpoints and rejects a second start",
   process.env.STAGE2CD_DEPLOYMENT_ANCHOR = ANCHOR;
   process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
   process.env.STAGE2CD_CODE_SHA = CODE_SHA;
-  const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-owner-1" };
+  const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-owner-1", sent: false };
+  const baselineIds = Array.from({ length: 800 }, (_, index) => `baseline-${index}`);
   const now = { value: Date.now() };
   setGmailRouteTestHooks({
     query: db.query,
@@ -248,13 +249,26 @@ test("owner page runs B through D on real endpoints and rejects a second start",
         gmailState.from = message.from;
         const gate = await ctx.beforePost();
         if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+        gmailState.sent = true;
+        gmailState.providerId = `gmail-owner-${gmailState.ref || "send"}`;
         return { ok: true as const, providerMessageId: gmailState.providerId, threadId: "t1", httpStatus: 200 };
       },
     },
     gmail: {
       async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
-      async listMessages() { return { messages: [{ id: gmailState.providerId }], nextPageToken: null, resultSizeEstimate: 1 }; },
-      async getMessage() {
+      async listMessages() {
+        const ids = gmailState.sent ? [...baselineIds, gmailState.providerId] : baselineIds;
+        return { messages: ids.map((id) => ({ id })), nextPageToken: null, resultSizeEstimate: ids.length };
+      },
+      async getMessage(request) {
+        if (baselineIds.includes(request.id)) {
+          return {
+            id: request.id,
+            labelIds: ["SENT"],
+            internalDate: String(now.value - 60 * 60 * 1000),
+            payload: { headers: [{ name: "From", value: "Old <old@orosvc.com>" }, { name: "To", value: "old@example.com" }, { name: "Subject", value: "old" }, { name: "Message-ID", value: `<${request.id}@mail.gmail.com>` }] },
+          };
+        }
         const rows = await db.query<{ reconciliation_ref: string; business: "emoro" | "emporo"; subject: string }>(
           `SELECT reconciliation_ref, business, payload->>'subject' AS subject
              FROM platform.email_outbox
@@ -265,7 +279,7 @@ test("owner page runs B through D on real endpoints and rejects a second start",
         );
         const row = rows[0];
         return {
-          id: gmailState.providerId,
+          id: request.id,
           threadId: "t1",
           labelIds: ["SENT"],
           internalDate: String(now.value),
