@@ -772,7 +772,10 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   if (!result.ok) return drawingsJson({ ...result, actor: auth.actor, dbNow }, 409);
   let outboxes: Array<{ business: string; status: string; providerMessageId: string }> = [];
   if (backupCloseOnly) {
-    try {
+    const sessionTable = await input.query<{ present: boolean }>(
+      `SELECT to_regclass('platform.invoice_gmail_controlled_session') IS NOT NULL AS present`,
+    ).catch(() => [{ present: false }]);
+    if (sessionTable[0]?.present === true) try {
       const requested = (input.sessionId ?? "").trim();
       const sessions = await input.query<{ session_id: string }>(
         requested
