@@ -11,7 +11,12 @@ import { detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-producti
 import { readSessionIdForInvoice } from "@/lib/platform/gmail-production/session-gate";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { createInvoiceSendApproval, type InvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
-import { detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
+import {
+  STAGE2CD_SHUTDOWN_RESERVE_MS,
+  assertBoundDeploymentMatchesRuntime,
+  assertWindowReserveOnDbClock,
+  detectAdmissionSchemaReady,
+} from "@/lib/platform/gmail-production/admission";
 import { STAGE2_ADVISORY_LOCK, lockSessionGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
 
 export const APPROVAL_WINDOW_MS = 15 * 60 * 1000;
@@ -116,6 +121,14 @@ async function checkBudgetOnTx(tx: Query, input: {
       [session[0].window_start, session[0].window_end],
     );
     if (clock[0]?.open !== true) return { ok: false, reason: "approval_window_closed" };
+    const reserve = await assertWindowReserveOnDbClock({
+      query: tx,
+      windowEnd: session[0].window_end,
+      reserveMs: STAGE2CD_SHUTDOWN_RESERVE_MS,
+    });
+    if (!reserve.ok) return reserve;
+    const bound = await assertBoundDeploymentMatchesRuntime({ query: tx, sessionId });
+    if (!bound.ok) return bound;
     if (!session[0] || session[0].status === "revoked" || session[0].status === "closed") {
       return { ok: false, reason: "session_lockback_immutable" };
     }

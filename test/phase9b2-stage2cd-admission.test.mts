@@ -19,6 +19,7 @@ import { LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic
 import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069 } from "@/lib/platform/gmail-production/production-safe-entry";
 import { STAGE2_LOCK_ORDER } from "@/lib/platform/gmail-production/lock-order";
+import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
 
 const CODE_SHA = "ab".repeat(20);
 const ANCHOR = "isolated-admission-anchor";
@@ -278,6 +279,16 @@ test("third-layer close-only SQL and post-check run on real PostgreSQL", async (
       ...fields,
     });
     assert.equal(seeded.ok, true, seeded.reason);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    const bound = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      ...admission("emergency-bind"),
+    });
+    assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
     const opened = await writeSessionSendGate({
       query: db.query,
       sessionId: seeded.sessionId,
@@ -398,6 +409,16 @@ test("aborted new-session queued row needs a new approval and cannot reuse the s
       ...fields,
     });
     assert.equal(seeded.ok, true, seeded.reason);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    const bound = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      ...admission("abort-bind"),
+    });
+    assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
     const fixture = (await buildStage2cdSessionFixtures("abort-run")).find((item) => item.business === "emoro")!;
     const opened = await writeSessionSendGate({
       query: db.query,
@@ -630,6 +651,68 @@ test("runner SIGTERM cancels the in-flight request and then close-only", async (
   await new Promise<void>((resolve) => server.close(() => resolve()));
   assert.equal(closeOnly, true);
   assert.equal(exit === 1 || exit === 2, true);
+});
+
+test("deployment bind rejects the previous READY id and gate open requires the new bound id", async () => {
+  const db = await openPg();
+  try {
+    await seedLegacy(db);
+    const fields = admission("bind-run");
+    const seeded = await runControlledSessionSeed({
+      query: db.query,
+      authorized: true,
+      runId: "bind-run",
+      actor: "pat.z@orosvc.com",
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("bind-run")),
+      ...fields,
+    });
+    assert.equal(seeded.ok, true, seeded.reason);
+    const unbound = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emoro",
+      sendEnabled: true,
+      revoked: false,
+      updatedBy: "pat.z@orosvc.com",
+      sessionDeadline: new Date(Date.now() + 14 * 60_000),
+    });
+    assert.equal(unbound.ok, false);
+    if (!unbound.ok) assert.equal(unbound.reason, "deployment_unbound");
+    const stale = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      deploymentId: "dpl_test_oldready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      ...admission("bind-stale"),
+    });
+    assert.equal(stale.ok, false);
+    if (!stale.ok) assert.equal(stale.reason, "stale_deployment_id_rejected");
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    const bound = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      ...admission("bind-ok"),
+    });
+    assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_oldready";
+    const mismatched = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emoro",
+      sendEnabled: true,
+      revoked: false,
+      updatedBy: "pat.z@orosvc.com",
+      sessionDeadline: new Date(Date.now() + 14 * 60_000),
+    });
+    assert.equal(mismatched.ok, false);
+    if (!mismatched.ok) assert.equal(mismatched.reason, "deployment_id_mismatch");
+  } finally {
+    await db.close();
+  }
 });
 
 test("void library refuses a 070 schema without admission fields", async () => {

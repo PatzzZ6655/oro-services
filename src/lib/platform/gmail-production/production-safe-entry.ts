@@ -578,7 +578,8 @@ export async function assertMigrationChecksumIntegrity(input: {
       return { ok: false, reason: "schema_069_ledger_mismatch" };
     }
     const admission = await input.query<{ present: boolean }>(
-      `SELECT to_regclass('platform.invoice_gmail_admission_receipt') IS NOT NULL AS present`,
+      `SELECT to_regclass('platform.invoice_gmail_admission_receipt') IS NOT NULL
+              AND to_regclass('platform.invoice_gmail_deployment_binding') IS NOT NULL AS present`,
     );
     if (post070 && admission[0]?.present !== true) return { ok: false, reason: "schema_070_incomplete" };
     if (!post070 && admission[0]?.present === true) return { ok: false, reason: "schema_070_ledger_mismatch" };

@@ -163,7 +163,7 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
       };
     }
     if (path.includes("/watchdog")) {
-      return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString() } };
+      return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString(), deploymentId: "dpl_test_ready" } };
     }
     if (body?.mode === "gate" && body.sendEnabled === true) {
       return { status: 200, body: { ok: true, sessionDeadline: brandSessionDeadline(now()), ...identity(plan) } };
@@ -228,7 +228,7 @@ test("deterministic runner 409 accepted_unverified reconciles immediately and ne
         return fetchJson(input);
       },
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner", "--run"],
     brands: [PLAN],
   });
@@ -256,7 +256,7 @@ test("two-brand runner computes a fresh sessionDeadline per brand", async () => 
         return successFetch(plan, () => now)(input);
       },
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
     brands: [PLAN, EMPORO],
   });
@@ -274,7 +274,7 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
       log: () => undefined,
       fetchJson: successFetch(PLAN, () => now, { throwOn: "/invoice-gmail" }),
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
     brands: [PLAN],
   });
@@ -288,7 +288,7 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
       log: () => undefined,
       fetchJson: successFetch(PLAN, () => now, { backup: { status: 500, body: { ok: false, locked: 0, fatalLockbackFailed: true } } }),
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
     brands: [{ ...PLAN, business: "emoro" }],
   });
@@ -306,7 +306,7 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
         return { status: 409, body: { ok: false, reason: "gate_open_failed" } };
       },
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
     brands: [PLAN],
   });
@@ -339,7 +339,7 @@ test("runner rejects duplicate brands and provider id mismatch", async () => {
       log: () => undefined,
       fetchJson: successFetch(PLAN, () => now),
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
     brands: [PLAN, PLAN],
   });
@@ -358,7 +358,7 @@ test("runner rejects duplicate brands and provider id mismatch", async () => {
         return response;
       },
     },
-    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value" },
+    env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
     brands: [PLAN],
   });

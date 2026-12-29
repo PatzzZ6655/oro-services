@@ -56,7 +56,9 @@ CLI: `scripts/stage2cd-deterministic-runner.mts`
 - UUID fields are strictly validated. Responses missing matching `orgId` / `business` / `jobId` / `invoiceNumber` / outbox identity are rejected.
 - Network errors, timeouts, SIGINT, SIGTERM, and unhandled rejection abort the in-flight request, then run backup close-only. The runner verifies HTTP 200, `locked` covering both brands, and no `fatalLockbackFailed`. If close-only fails, it reports loudly and exits non-zero.
 - After both brand gates close, the session is finalized to `closed`. Abort lockback marks the session `revoked`. Neither terminal state can be reopened. `session_close` requires owner role.
-- During the 10-minute queued wait the runner uses `watchdog?clockOnly=true`. That path reads the DB clock and persisted session window and writes nothing. `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED` is not required for the wait.
+- During the 10-minute queued wait the runner uses `watchdog?clockOnly=true`. That path reads the DB clock, persisted session window, and bound deployment id, and writes nothing. `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED` is not required for the wait.
+- Enabling temporary flags creates a new Vercel deployment ID on the same SHA. Before send, independently confirm that new READY id and bind it with `scripts/stage2cd-bind-deployment.mts`. The previous READY id is rejected. Gate open, approve, and runner fail closed unless the runtime deployment id matches the bound id.
+- The approval window reserves 25 minutes for operation and 15 minutes for shutdown. Never auto-resend.
 - If `min(approval.expires_at, sessionDeadline) - 90s` is already insufficient, it abort with `backupCloseOnly=true` immediately.
 - The only allowed non-200 send response is HTTP 409 `accepted_but_unverified` with `status=unknown`, `deliveryState=accepted_unverified`, and a non-empty `providerMessageId`. The runner then immediately reconciles, confirms `sent_confirmed`, ticks clock-only once, and closes the brand gate.
 - Any other failure runs `backupCloseOnly=true`, writes a sanitized receipt, and exits non-zero. No retry. No resend.

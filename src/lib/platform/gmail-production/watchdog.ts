@@ -668,8 +668,9 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
     let windowOpen: boolean | null = null;
     const sessionId = (input.sessionId ?? "").trim();
     if (sessionId) {
-      const rows = await input.query<{ open: boolean }>(
-        `SELECT clock_timestamp() >= window_start AND clock_timestamp() <= window_end AS open
+      const rows = await input.query<{ open: boolean; deployment_id: string }>(
+        `SELECT clock_timestamp() >= window_start AND clock_timestamp() <= window_end AS open,
+                deployment_id
            FROM platform.invoice_gmail_controlled_session
           WHERE session_id = $1::uuid`,
         [sessionId],
@@ -681,6 +682,24 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
       if (windowOpen !== true) {
         return drawingsJson({ ok: false, reason: "approval_window_closed", dbNow, windowOpen: false }, 409);
       }
+      const deploymentId = (rows[0]?.deployment_id ?? "").trim();
+      if (!deploymentId) {
+        return drawingsJson({ ok: false, reason: "deployment_unbound", dbNow, windowOpen, deploymentId: "" }, 409);
+      }
+      return drawingsJson({
+        ok: true,
+        clockOnly: true,
+        locked: 0,
+        skipped: true,
+        alertRequired: false,
+        backupCloseOnlyRequired: false,
+        fatalLockbackFailed: false,
+        actor: auth.actor,
+        dbNow,
+        windowOpen,
+        deploymentId,
+        note: "UNAPPROVED — offline ready only. Clock-only tick writes nothing.",
+      });
     }
     return drawingsJson({
       ok: true,

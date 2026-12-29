@@ -17,6 +17,7 @@ import {
   runDeterministicStage2cdSession,
   STAGE2CD_OWNER_SESSION_COOKIE_ENV,
 } from "@/lib/platform/gmail-production/deterministic-runner";
+import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
 import { runScopedSessionFixtureIdentity, LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
@@ -141,6 +142,20 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     deploymentAnchor: "isolated-admission-anchor",
   });
   assert.equal(seeded.ok, true, seeded.reason);
+  process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+  const bound = await bindSessionDeployment({
+    query: db.query,
+    sessionId: seeded.sessionId,
+    deploymentId: "dpl_test_ready",
+    previousDeploymentId: "dpl_test_oldready",
+    actor: "pat.z@orosvc.com",
+    approvalSha256: createHash("sha256").update(`bind-${runId}`).digest("hex"),
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
+  });
+  assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
   return { sessionId: seeded.sessionId, fixtures };
 }
 
@@ -194,6 +209,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
     scope: process.env.INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE,
     mailbox: process.env.INVOICE_GMAIL_PRODUCTION_MAILBOX,
     watchdog: process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED,
+    deploymentId: process.env.STAGE2CD_DEPLOYMENT_ID,
   };
   process.env.STAGE2CD_ROUTE_TEST_HOOKS = "1";
   process.env.PLATFORM_DATABASE_URL = db.url;
@@ -209,6 +225,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
   process.env.INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE = "https://www.googleapis.com/auth/gmail.metadata";
   process.env.INVOICE_GMAIL_PRODUCTION_MAILBOX = "pat.z@orosvc.com";
   process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = "true";
+  process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
   setGmailRouteTestHooks({
     query: db.query,
     now: new Date(now.value),
@@ -271,6 +288,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
       INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE: previous.scope,
       INVOICE_GMAIL_PRODUCTION_MAILBOX: previous.mailbox,
       INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: previous.watchdog,
+      STAGE2CD_DEPLOYMENT_ID: previous.deploymentId,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -305,7 +323,7 @@ test("deterministic runner drives both brands through real route handlers on a n
     await withRouteEnv(db, now, gmailState, async () => {
       const cookie = await signSession("pat.z@orosvc.com", "Pat");
       const receipt = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner", "--run"],
         brands: fixtures.map((fixture) => ({
           business: fixture.business,
@@ -354,7 +372,7 @@ async function runFailureScenario(input: {
       const steps: string[] = [];
       let closeOnlyCalls = 0;
       const receipt = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
         brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
         deps: {
@@ -434,7 +452,7 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
       const cookie = await signSession("pat.z@orosvc.com", "Pat");
       const steps: string[] = [];
       const receipt = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
         brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
         deps: {

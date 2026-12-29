@@ -5,6 +5,7 @@
  */
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { REMAINING_WINDOW_SAFETY_MS, SESSION_DEADLINE_CEILING_MS } from "@/lib/platform/gmail-production/send-window";
+import { readRuntimeDeploymentId } from "@/lib/platform/gmail-production/admission";
 
 export const STAGE2CD_OWNER_SESSION_COOKIE_ENV = "STAGE2CD_OWNER_SESSION_COOKIE";
 export const STAGE2CD_BASE_URL_ENV = "STAGE2CD_BASE_URL";
@@ -272,6 +273,8 @@ export async function runDeterministicStage2cdSession(input: {
   const cookieRead = readOwnerCookieFromEnv(input.env);
   if (!cookieRead.ok) return empty(cookieRead.reason);
   const cookie = cookieRead.cookie;
+  const runtimeDeploymentId = readRuntimeDeploymentId(input.env);
+  if (!runtimeDeploymentId) return empty("deployment_id_required");
   const receipts: Array<Record<string, unknown>> = [];
   const sessionId = input.brands[0]?.sessionId ?? "";
   if (!isUuid(sessionId) || input.brands.some((brand) => brand.sessionId !== sessionId || !isUuid(brand.sessionId))) {
@@ -302,6 +305,9 @@ export async function runDeterministicStage2cdSession(input: {
       });
       if (!watchdogHealthy(clockTick)) {
         return fail(text(clockTick.body.reason) || "db_clock_unavailable", { business: plan.business });
+      }
+      if (text(clockTick.body.deploymentId) !== runtimeDeploymentId) {
+        return fail("deployment_id_mismatch", { business: plan.business });
       }
       const dbNow = readDbNowMs(clockTick.body);
       if (dbNow == null) return fail("db_clock_unavailable", { business: plan.business });

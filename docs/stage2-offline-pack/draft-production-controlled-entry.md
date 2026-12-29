@@ -11,6 +11,11 @@ Seed and void CLIs stay default-OFF. `--production-mode` is rejected unless `STA
 3. `070` and its ledger row are a second separately approved transaction after `069`.
 4. After `070`, seed/void/runner require the persisted window, raw manifest hash, code SHA, and deployment anchor.
 5. If `069` or `070` has been applied, rolling the application back to pre-PR code is not a safe rollback. The only production rollback is forward-fix / close-only.
+6. Exact ledger whitelist and compatibility order: `docs/stage2-offline-pack/migration-plan.md`. Merged `069` SHA-256 stays `8dba8798265969cdf1ef5bb6cecd9954487177ef00a13dae12e1f36dcd46866a`. This PR executes no migration.
+
+## Card D deployment pin
+
+Enabling temporary flags creates a new Vercel deployment ID on the same SHA. The send manifest must pin that new READY deployment id, never the previous READY id. Independent confirmation binds the new id into the DB before send. Runner, gate open, and approve fail closed unless the runtime deployment id matches the bound id. Card D pre-authorizes close-only, temporary-flag deletion, same-SHA lockback deploy, and cron restore. Third-layer SQL needs separate explicit authorization.
 
 ## Six OpenClaw crontab jobs — finalized pause / restore
 

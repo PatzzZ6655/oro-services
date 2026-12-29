@@ -11,7 +11,7 @@ import { STAGE2CD_RECOVERY_DATABASE_URL_ENV } from "@/lib/platform/gmail-product
 import { PRODUCTION_SAFE_ENTRY_TARGET } from "@/lib/platform/gmail-production/production-safe-entry";
 
 const MIGRATION_ID = "070_phase9b2_stage2cd_production_admission.sql";
-const EXPECTED_CHECKSUM = "6fe20cf7cb7950f5f343d4b89c9c7a1c877fee78d4f9c7d4c4a4f6257f0e14cc";
+const EXPECTED_CHECKSUM = "56c65e3b3ac5c09c015daf989fb9609d261e663e7ced05c7ddb29b10e382c055";
 
 function refuse(reason: string): never {
   console.error(JSON.stringify({ ok: false, reason, note: "UNAPPROVED — offline ready only" }));
@@ -81,7 +81,8 @@ try {
     [MIGRATION_ID, checksum, "stage2cd-apply-070", "single-transaction 070 apply"],
   );
   const present = await client.query<{ present: boolean }>(
-    `SELECT to_regclass('platform.invoice_gmail_admission_receipt') IS NOT NULL AS present`,
+    `SELECT to_regclass('platform.invoice_gmail_admission_receipt') IS NOT NULL
+            AND to_regclass('platform.invoice_gmail_deployment_binding') IS NOT NULL AS present`,
   );
   if (present.rows[0]?.present !== true) {
     await client.query("ROLLBACK");

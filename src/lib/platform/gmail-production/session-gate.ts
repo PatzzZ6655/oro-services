@@ -11,7 +11,12 @@ import {
   lockLegacyGatesInBusinessOrder,
   lockSessionGatesInBusinessOrder,
 } from "@/lib/platform/gmail-production/lock-order";
-import { detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
+import {
+  STAGE2CD_SHUTDOWN_RESERVE_MS,
+  assertBoundDeploymentMatchesRuntime,
+  assertWindowReserveOnDbClock,
+  detectAdmissionSchemaReady,
+} from "@/lib/platform/gmail-production/admission";
 
 async function withSessionTx<T>(query: Query, fn: (tx: Query) => Promise<T>): Promise<T> {
   if (queryTransactionRunner(query)) return runQueryTransaction(query, fn);
@@ -140,6 +145,14 @@ export async function writeSessionSendGate(input: {
       );
       if (!window[0]?.window_start || !window[0]?.window_end) return { ok: false, reason: "approval_window_required" };
       if (window[0].open !== true) return { ok: false, reason: "approval_window_closed" };
+      const reserve = await assertWindowReserveOnDbClock({
+        query: tx,
+        windowEnd: window[0].window_end,
+        reserveMs: STAGE2CD_SHUTDOWN_RESERVE_MS,
+      });
+      if (!reserve.ok) return reserve;
+      const bound = await assertBoundDeploymentMatchesRuntime({ query: tx, sessionId: input.sessionId });
+      if (!bound.ok) return bound;
     }
     if (!input.sessionDeadline || !Number.isFinite(input.sessionDeadline.getTime())) {
       return { ok: false, reason: "session_deadline_required" };

@@ -12,6 +12,7 @@ import { enqueueProductionGmailSend, dispatchProductionGmailSend, recoverUnknown
 import { voidNeverAcceptedQueuedOutbox } from "@/lib/platform/gmail-production/legacy-queued-void";
 import { planSha256ForSessionFixtures, runControlledSessionSeed } from "@/lib/platform/gmail-production/session-recovery";
 import { writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
+import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
@@ -268,6 +269,16 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       ...admissionFields("recovery-run-1"),
     });
     assert.equal(seeded.ok, true, seeded.reason);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    const bound = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      ...admissionFields("recovery-bind-1"),
+    });
+    assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
     const sessionFixture = (await buildStage2cdSessionFixtures("recovery-run-1")).find((item) => item.business === "emoro")!;
     const opened = await writeSessionSendGate({
       query: db.query,
