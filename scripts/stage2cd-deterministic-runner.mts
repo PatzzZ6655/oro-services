@@ -115,7 +115,7 @@ async function postBackupCloseOnly(): Promise<{ status: number; body: Record<str
       try {
         return await fetchJsonWithTimeout(`/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true&sessionId=${encodeURIComponent(sessionId)}`, {
           method: "POST",
-          headers: { cookie: `${SESSION_COOKIE}=${cookie}`, origin: cliRequestOrigin(baseUrl) },
+          headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
         }, { cancelOnInterrupt: false });
       } catch (error) {
         console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
@@ -182,7 +182,9 @@ const receipt = await runDeterministicStage2cdSession({
         headers: {
           "content-type": "application/json",
           cookie: `${SESSION_COOKIE}=${ownerCookie}`,
-          origin: cliRequestOrigin(baseUrl),
+          ...(path === "/internal/api/platform/stage2cd" && body?.mode === "session_plan"
+            ? { origin: cliRequestOrigin(baseUrl) }
+            : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
       });
