@@ -68,7 +68,21 @@ async function openPg(with070 = true) {
   await applyA8MockOutboxFixture(db);
   await db.query(migrationSql("068_phase9b2_stage1_production_gmail.sql"));
   await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
-  if (with070) await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
+  await db.query(
+    `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+     VALUES ($1, $2, 'isolated-test', '069')
+     ON CONFLICT (migration_id) DO NOTHING`,
+    ["069_phase9b2_stage2cd_session_recovery.sql", computeMigrationChecksum(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url)))],
+  );
+  if (with070) {
+    await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
+    await db.query(
+      `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+       VALUES ($1, $2, 'isolated-test', '070')
+       ON CONFLICT (migration_id) DO NOTHING`,
+      ["070_phase9b2_stage2cd_production_admission.sql", computeMigrationChecksum(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url)))],
+    );
+  }
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
 }
@@ -337,6 +351,7 @@ test("069 single-transaction apply registers the ledger and lock_timeout fails c
   const db = await openIsolatedPg();
   try {
     await applyA8MockOutboxFixture(db);
+    await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
     for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069) {
       if (migrationId !== "056_email_outbox_invoice_lifecycle.sql"
         && migrationId !== "063_schema_migration_ledger.sql"
@@ -802,6 +817,7 @@ test("070 CLI apply succeeds and rolls back a partial schema", async () => {
   const db = await openIsolatedPg();
   try {
     await applyA8MockOutboxFixture(db);
+    await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
     for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069) {
       if (migrationId !== "056_email_outbox_invoice_lifecycle.sql"
         && migrationId !== "063_schema_migration_ledger.sql"

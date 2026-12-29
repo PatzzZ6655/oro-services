@@ -18,6 +18,7 @@ import {
   STAGE2CD_OWNER_SESSION_COOKIE_ENV,
 } from "@/lib/platform/gmail-production/deterministic-runner";
 import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
+import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { runScopedSessionFixtureIdentity, LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
@@ -38,6 +39,17 @@ async function openPg() {
   await db.query(migrationSql("068_phase9b2_stage1_production_gmail.sql"));
   await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
   await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
+  await db.query(
+    `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+     VALUES ($1, $2, 'isolated-test', '069'), ($3, $4, 'isolated-test', '070')
+     ON CONFLICT (migration_id) DO NOTHING`,
+    [
+      "069_phase9b2_stage2cd_session_recovery.sql",
+      computeMigrationChecksum(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url))),
+      "070_phase9b2_stage2cd_production_admission.sql",
+      computeMigrationChecksum(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url))),
+    ],
+  );
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
 }

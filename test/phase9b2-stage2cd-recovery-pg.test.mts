@@ -62,6 +62,17 @@ async function openPg(with069: boolean) {
   if (with069) {
     await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
     await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
+    await db.query(
+      `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+       VALUES ($1, $2, 'isolated-test', '069'), ($3, $4, 'isolated-test', '070')
+       ON CONFLICT (migration_id) DO NOTHING`,
+      [
+        "069_phase9b2_stage2cd_session_recovery.sql",
+        computeMigrationChecksum(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url))),
+        "070_phase9b2_stage2cd_production_admission.sql",
+        computeMigrationChecksum(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url))),
+      ],
+    );
   }
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
@@ -580,6 +591,7 @@ test("partial 069 schema fails watchdog and backup close-only closed", async () 
 test("ledger and 069 schema must agree", async () => {
   const db = await openPg(true);
   try {
+    await db.query(`DELETE FROM platform.schema_migrations WHERE migration_id LIKE '069_%' OR migration_id LIKE '070_%'`);
     for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST.slice(0, 7)) {
       await db.query(
         `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes) VALUES ($1, $2, 'isolated-test', 'pre')`,
