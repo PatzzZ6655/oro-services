@@ -34,6 +34,7 @@ const ENABLED = {
   INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED: "true",
   STAGE2CD_DEPLOYMENT_ANCHOR: ANCHOR,
   STAGE2CD_CODE_SHA: CODE_SHA,
+  STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready",
 };
 
 function migrationSql(name: string): string {

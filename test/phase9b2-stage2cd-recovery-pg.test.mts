@@ -589,9 +589,9 @@ test("partial 069 schema fails watchdog and backup close-only closed", async () 
 });
 
 test("ledger and 069 schema must agree", async () => {
-  const db = await openPg(true);
+  const db = await openPg(false);
   try {
-    await db.query(`DELETE FROM platform.schema_migrations WHERE migration_id LIKE '069_%' OR migration_id LIKE '070_%'`);
+    await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
     for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST.slice(0, 7)) {
       await db.query(
         `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes) VALUES ($1, $2, 'isolated-test', 'pre')`,
