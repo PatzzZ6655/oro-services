@@ -18,11 +18,20 @@ These steps are draft only. They are not approved and must not be run from this 
 1. Independent backup of `br-soft-paper-a7pdzxfd`. Never touch `br-dry-field-a79cq56f`.
 2. Set every production Gmail flag OFF, including `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED`, `INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED`, `INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED`, `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED`, `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED`, `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED`, and `INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED`.
 3. Confirm both legacy gates are already `send_enabled=false` and `revoked=true`. If they are not, run close-only and verify both gate rows before continuing.
-4. Six-cron pause, only if separately approved:
-   - Before pausing, copy the live schedule text for each of the six jobs verbatim, including path, schedule, and enabled/disabled state.
-   - Pause those six jobs. Do not edit `vercel.json` in this PR.
-   - After the window, restore each job from the verbatim copy. Do not rewrite schedules from memory.
-   - The six jobs to inventory at approval time are the live Vercel cron plus the live external/OpenClaw schedules. This repository currently records one Vercel cron, `/api/platform/parallel-import?report=1` at `0 7 * * *`. The other five must be copied from the live scheduler at approval time; they are not redefined here.
+4. Six openclaw crontab pause, only if separately approved. Stage 2C+D V2 paused these six openclaw crontab jobs on the openclaw VM and did not touch the Vercel cron:
+   - `chase_check`
+   - `visit_alert`
+   - `invoice_reminders`
+   - `platform_sync`
+   - `notion_backup`
+   - `intro_bounce`
+   Pause steps:
+   - On the openclaw VM, copy `crontab -l` verbatim before any change, including every schedule line and comment for the six jobs above.
+   - Comment out or remove only those six job lines. Leave every other crontab line unchanged.
+   - Do not edit `vercel.json`, and do not pause or alter the Vercel cron `/api/platform/parallel-import?report=1`.
+   Restore steps:
+   - After the window, restore the six jobs from the verbatim crontab copy. Do not rewrite schedules from memory.
+   - Confirm the restored crontab matches the pre-pause copy for those six jobs, and confirm the Vercel cron is still unchanged.
 5. Apply `069` and the ledger row in one transaction. Record the checksum.
 6. Independent read-only post-check: ledger checksum, `069` tables, triggers, unchanged `068` checksum, both legacy gates still closed and revoked.
 7. Controlled void of only outbox `144e4f05-af05-4be6-bf6b-92acbd3621dc`.

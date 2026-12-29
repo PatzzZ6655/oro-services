@@ -97,7 +97,7 @@ const todaySql = `SELECT j.notion_id AS id, j.business, COALESCE(j.title, '') AS
         || ',' || COALESCE(j.schedule_contact_phone, '') AS phones,
       COALESCE(j.notion_created_at::text, '') AS "createdAt"
     FROM platform.jobs j
-    WHERE coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%'`;
+    WHERE coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(j.notion_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`;
 
 export async function loadTodayRows(query: Query): Promise<TodayRow[]> {
   return query<TodayRow>(todaySql);

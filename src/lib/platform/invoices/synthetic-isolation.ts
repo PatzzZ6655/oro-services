@@ -107,7 +107,7 @@ export function isUnifiedSyntheticRecord(input: {
   if (!isStage2cdSessionSyntheticNumber(input.invoiceNumber)) return false;
   if (!flagTrue(input.isTest) || !flagTrue(input.inactive)) return false;
   if (!isStage2cdSessionSyntheticJobId(input.jobId)) return false;
-  if (!(input.notionId ?? "").trim().startsWith("stage2cd-notion-")) return false;
+  if (!/^stage2cd-notion-[a-zA-Z0-9]+-(emoro|emporo)$/.test((input.notionId ?? "").trim())) return false;
   if ((input.business ?? "").trim() !== "emoro" && (input.business ?? "").trim() !== "emporo") return false;
   if ((input.orgId ?? "").trim() !== STAGE2C_ORG_ID) return false;
   return true;
@@ -135,10 +135,10 @@ export function isSyntheticSendRecord(input: {
   return isUnifiedSyntheticRecord(input);
 }
 
-export const SQL_INVOICE_PRODUCTION_VISIBLE = `coalesce(inactive, false) = false AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%' AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R%'`;
-export const SQL_INVOICE_PRODUCTION_VISIBLE_I = `coalesce(i.inactive, false) = false AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%' AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R%'`;
-export const SQL_BILLING_DOC_EXCLUDE_STAGE2C = `coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(d.number, '') NOT LIKE 'TEST_INV_R%' AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(d.job_id, '') NOT LIKE 'stage2cd-%'`;
-export const SQL_INVOICE_EXCLUDE_STAGE2C = `coalesce(invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_R%' AND coalesce(job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(job_id, '') NOT LIKE 'stage2cd-%' AND coalesce(inactive, false) = false`;
-export const SQL_INVOICE_EXCLUDE_STAGE2C_I = `coalesce(i.invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_R%' AND coalesce(i.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(i.job_id, '') NOT LIKE 'stage2cd-%' AND coalesce(i.inactive, false) = false`;
-export const SQL_JOB_EXCLUDE_STAGE2C = `coalesce(notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(notion_id, '') NOT LIKE 'stage2cd-%'`;
-export const SQL_JOB_EXCLUDE_STAGE2C_J = `coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND coalesce(j.notion_id, '') NOT LIKE 'stage2cd-%'`;
+export const SQL_INVOICE_PRODUCTION_VISIBLE = `coalesce(inactive, false) = false AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%' AND NOT (coalesce(invoice_number, '') ~ '^TEST_INV_R[0-9]+$')`;
+export const SQL_INVOICE_PRODUCTION_VISIBLE_I = `coalesce(i.inactive, false) = false AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%' AND NOT (coalesce(i.invoice_number, '') ~ '^TEST_INV_R[0-9]+$')`;
+export const SQL_BILLING_DOC_EXCLUDE_STAGE2C = `coalesce(d.number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(d.number, '') ~ '^TEST_INV_R[0-9]+$') AND coalesce(d.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(d.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`;
+export const SQL_INVOICE_EXCLUDE_STAGE2C = `coalesce(invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(invoice_number, '') ~ '^TEST_INV_R[0-9]+$') AND coalesce(job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$') AND coalesce(inactive, false) = false`;
+export const SQL_INVOICE_EXCLUDE_STAGE2C_I = `coalesce(i.invoice_number, '') NOT IN ('TEST_INV_S901', 'TEST_INV_S902') AND NOT (coalesce(i.invoice_number, '') ~ '^TEST_INV_R[0-9]+$') AND coalesce(i.job_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(i.job_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$') AND coalesce(i.inactive, false) = false`;
+export const SQL_JOB_EXCLUDE_STAGE2C = `coalesce(notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(notion_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`;
+export const SQL_JOB_EXCLUDE_STAGE2C_J = `coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND NOT (coalesce(j.notion_id, '') ~ '^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$')`;

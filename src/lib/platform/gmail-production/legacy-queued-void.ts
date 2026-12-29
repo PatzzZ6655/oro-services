@@ -307,7 +307,7 @@ export async function leftoverNeverAcceptedQueuedSynthetic(query: Query): Promis
         AND payload->>'productionGmail' = 'true'
         AND (
           payload->>'invoiceNumber' IN ('TEST_INV_S901', 'TEST_INV_S902')
-          OR payload->>'invoiceNumber' LIKE 'TEST_INV_R%'
+          OR coalesce(payload->>'invoiceNumber', '') ~ '^TEST_INV_R[0-9]+$'
         )
         AND status IN ('queued', 'sending', 'unknown')`,
     [DEFAULT_ORG_ID],
