@@ -31,6 +31,24 @@ import {
 } from "@/lib/platform/gmail-production/production-safe-entry";
 
 const SUBSTITUTED_FIELDS = new Set(["session_id", "deployment_id"]);
+export const STAGE2CD_APPROVED_SHA256S_ENV = "STAGE2CD_APPROVED_SHA256S";
+export const SESSION_ID_PLACEHOLDER = "<SESSION_ID_FROM_CARD_C>";
+export const DEPLOYMENT_ID_PLACEHOLDER = "<NEW_READY_DEPLOYMENT_ID_FROM_D1>";
+
+export function approvedSha256List(env: Record<string, string | undefined> = process.env): string[] {
+  return (env[STAGE2CD_APPROVED_SHA256S_ENV] ?? "")
+    .split(/[,\s]+/)
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => /^[a-f0-9]{64}$/.test(item));
+}
+
+export function assertPinnedApproval(raw: string, env: Record<string, string | undefined> = process.env): { ok: true; sha256: string } | { ok: false; reason: string } {
+  const sha256 = sha256Text(raw);
+  const approved = approvedSha256List(env);
+  if (approved.length === 0) return { ok: false, reason: "approved_sha256_list_required" };
+  if (!approved.includes(sha256)) return { ok: false, reason: "approval_sha256_not_pinned" };
+  return { ok: true, sha256 };
+}
 
 export function sha256Text(raw: string): string {
   return createHash("sha256").update(raw, "utf8").digest("hex");
@@ -45,8 +63,10 @@ export function materializeApprovedTemplate(templateRaw: string, sessionId: stri
   }
   const sessionField = typeof template.session_id === "string" ? template.session_id.trim() : "";
   const deploymentField = typeof template.deployment_id === "string" ? template.deployment_id.trim() : "";
-  if (sessionField && sessionField !== sessionId) return { ok: false, reason: "template_field_locked" };
-  if (deploymentField && deploymentField !== deploymentId) return { ok: false, reason: "template_field_locked" };
+  const sessionOpen = !sessionField || sessionField === SESSION_ID_PLACEHOLDER;
+  const deploymentOpen = !deploymentField || deploymentField === DEPLOYMENT_ID_PLACEHOLDER;
+  if (!sessionOpen && sessionField !== sessionId) return { ok: false, reason: "template_field_locked" };
+  if (!deploymentOpen && deploymentField !== deploymentId) return { ok: false, reason: "template_field_locked" };
   const materialized = { ...template, session_id: sessionId, deployment_id: deploymentId };
   const raw = JSON.stringify(materialized);
   const check = assertOnlySubstitutedFields(templateRaw, raw);
@@ -138,7 +158,9 @@ export async function readOwnerPreflight(input: {
     vercelEnv: (env.VERCEL_ENV ?? "").trim(),
     projectId: (env.VERCEL_PROJECT_ID ?? "").trim(),
     anchorConfigured: Boolean(readDeploymentAnchor(env)),
+    approvedShaCount: approvedSha256List(env).length,
     schema,
+    session: input.query ? await readLiveOwnerSession(input.query) : null,
     flags: {
       send: invoiceGmailProductionSendEnabled(env),
       approval: invoiceGmailProductionApprovalEnabled(env),
@@ -152,6 +174,32 @@ export async function readOwnerPreflight(input: {
   };
 }
 
+async function readLiveOwnerSession(query: Query): Promise<Record<string, unknown> | null> {
+  const present = await query<{ present: boolean }>(
+    `SELECT to_regclass('platform.invoice_gmail_controlled_session') IS NOT NULL AS present`,
+  ).catch(() => []);
+  if (!present[0]?.present) return null;
+  const rows = await query<{ session_id: string; run_id: string; status: string; deployment_id: string }>(
+    `SELECT session_id::text AS session_id, run_id, status, deployment_id
+       FROM platform.invoice_gmail_controlled_session
+      WHERE status IN ('seeded', 'open')
+      ORDER BY created_at DESC
+      LIMIT 1`,
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    sessionId: row.session_id,
+    runId: row.run_id,
+    status: row.status,
+    deploymentId: row.deployment_id ?? "",
+    brands: (["emoro", "emporo"] as const).map((business) => {
+      const pin = runScopedSessionFixtureIdentity(row.run_id, business);
+      return { business, jobId: pin.jobId, invoiceNumber: pin.invoiceNumber, orgId: "oro", sessionId: row.session_id };
+    }),
+  };
+}
+
 export async function seedOwnerSession(input: {
   query: Query;
   actor: string;
@@ -161,6 +209,8 @@ export async function seedOwnerSession(input: {
 }): Promise<{ ok: true; sessionId: string; runId: string; fixtures: unknown; brands: Array<{ business: "emoro" | "emporo"; jobId: string; invoiceNumber: string; orgId: string; sessionId: string }> } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
   if (!productionAdmissionEnabled(env)) return { ok: false, reason: "disabled" };
+  const pinned = assertPinnedApproval(input.manifestRaw, env);
+  if (!pinned.ok) return pinned;
   if (sha256Text(input.manifestRaw) !== input.approvalSha256.trim().toLowerCase()) return { ok: false, reason: "approval_sha256_mismatch" };
   const manifest = parseManifest(input.manifestRaw);
   if (!manifest) return { ok: false, reason: "approval_manifest_invalid" };
@@ -221,6 +271,8 @@ export async function bindOwnerDeployment(input: {
 }): Promise<{ ok: true; deploymentId: string; evidenceSha256: string } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
   if (!productionAdmissionEnabled(env)) return { ok: false, reason: "disabled" };
+  const pinned = assertPinnedApproval(input.templateRaw, env);
+  if (!pinned.ok) return pinned;
   if (sha256Text(input.templateRaw) !== input.approvalSha256.trim().toLowerCase()) return { ok: false, reason: "approval_sha256_mismatch" };
   const deploymentId = readRuntimeDeploymentId(env);
   if (!deploymentId) return { ok: false, reason: "deployment_id_required" };
@@ -280,6 +332,8 @@ export async function authorizeOwnerSend(input: {
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   const env = input.env ?? process.env;
   if ((env.STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED ?? "").trim() !== "true") return { ok: false, reason: "disabled" };
+  const pinned = assertPinnedApproval(input.templateRaw, env);
+  if (!pinned.ok) return pinned;
   if (sha256Text(input.templateRaw) !== input.approvalSha256.trim().toLowerCase()) return { ok: false, reason: "approval_sha256_mismatch" };
   const deploymentId = readRuntimeDeploymentId(env);
   const materialized = materializeApprovedTemplate(input.templateRaw, input.sessionId, deploymentId);

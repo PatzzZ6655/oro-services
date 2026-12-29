@@ -431,6 +431,9 @@ export async function handleInvoiceGmailRequest(input: {
     const manifestBytes = Buffer.from(manifestRaw, "utf8");
     const manifestSha = createHash("sha256").update(manifestBytes).digest("hex");
     if (manifestSha !== approvalSha256) return drawingsJson({ ok: false, reason: "approval_sha256_mismatch" }, 409);
+    const { assertPinnedApproval } = await import("@/lib/platform/gmail-production/owner-flow");
+    const pinned = assertPinnedApproval(manifestRaw, env);
+    if (!pinned.ok) return drawingsJson({ ok: false, reason: pinned.reason }, 409);
     let manifest: Record<string, unknown>;
     try {
       manifest = JSON.parse(manifestRaw) as Record<string, unknown>;

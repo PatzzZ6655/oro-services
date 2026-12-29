@@ -134,7 +134,7 @@ function request(path: string, cookie: string, body?: Record<string, unknown>, o
     headers: {
       cookie: `${SESSION_COOKIE}=${cookie}`,
       origin,
-      host: "oro-services.vercel.app",
+      host: "www.orosvc.com",
       "content-type": "application/json",
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -149,7 +149,7 @@ test("serving deployment evidence replaces the Vercel REST token", () => {
       VERCEL_GIT_COMMIT_SHA: CODE_SHA,
       VERCEL_PROJECT_ID: "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy",
     },
-    host: "oro-services.vercel.app",
+    host: "www.orosvc.com",
     deploymentId: "dpl_test_ready",
     previousDeploymentId: "dpl_test_oldready",
     codeSha: CODE_SHA,
@@ -157,7 +157,7 @@ test("serving deployment evidence replaces the Vercel REST token", () => {
   assert.equal(ok.ok, true);
   const preview = assertServingDeploymentEvidence({
     env: { VERCEL_ENV: "preview", VERCEL_DEPLOYMENT_ID: "dpl_test_ready", VERCEL_GIT_COMMIT_SHA: CODE_SHA },
-    host: "oro-services.vercel.app",
+    host: "www.orosvc.com",
     deploymentId: "dpl_test_ready",
     previousDeploymentId: "dpl_test_oldready",
     codeSha: CODE_SHA,
@@ -306,6 +306,7 @@ test("owner page runs B through D on real endpoints and rejects a second start",
       business: "emoro",
       target: TARGET,
     });
+    process.env.STAGE2CD_APPROVED_SHA256S = sha(voidManifest);
     const voided = await invoiceGmailPost(request("/internal/api/platform/invoice-gmail", cookie, {
       mode: "void_legacy_queued",
       authorized: true,
@@ -338,6 +339,7 @@ test("owner page runs B through D on real endpoints and rejects a second start",
         companion_sha256: fixture.companionSha256,
       })),
     });
+    process.env.STAGE2CD_APPROVED_SHA256S = [sha(voidManifest), sha(seedManifest)].join(",");
     const seeded = await stagePost(request("/internal/api/platform/stage2cd", cookie, {
       mode: "seed_session",
       approvalManifest: seedManifest,
@@ -346,6 +348,11 @@ test("owner page runs B through D on real endpoints and rejects a second start",
     const seedBody = await seeded.json() as { ok?: boolean; reason?: string; sessionId?: string; brands?: Array<{ business: "emoro" | "emporo"; jobId: string; invoiceNumber: string; orgId: string; sessionId: string }> };
     assert.equal(seeded.status, 200, JSON.stringify(seedBody));
     const sessionId = seedBody.sessionId ?? "";
+    const reloaded = await stageGet(request("/internal/api/platform/stage2cd", cookie));
+    const reloadBody = await reloaded.json() as { session?: { sessionId?: string; runId?: string; status?: string; brands?: unknown[] } };
+    assert.equal(reloadBody.session?.sessionId, sessionId);
+    assert.equal(reloadBody.session?.status, "seeded");
+    assert.equal(reloadBody.session?.brands?.length, 2);
 
     const bindTemplate = JSON.stringify({
       kind: "stage2cd-deployment-bind-approval",
@@ -357,11 +364,12 @@ test("owner page runs B through D on real endpoints and rejects a second start",
       deployment_anchor: ANCHOR,
       recipient: "zhuyubskl@gmail.com",
       run_id: RUN_ID,
-      session_id: "",
-      deployment_id: "",
+      session_id: "<SESSION_ID_FROM_CARD_C>",
+      deployment_id: "<NEW_READY_DEPLOYMENT_ID_FROM_D1>",
       previous_deployment_id: "dpl_test_oldready",
       target: TARGET,
     });
+    process.env.STAGE2CD_APPROVED_SHA256S = [sha(voidManifest), sha(seedManifest), sha(bindTemplate)].join(",");
     const bound = await stagePost(request("/internal/api/platform/stage2cd", cookie, {
       mode: "bind_deployment",
       sessionId,
@@ -378,9 +386,10 @@ test("owner page runs B through D on real endpoints and rejects a second start",
       code_sha: CODE_SHA,
       deployment_anchor: ANCHOR,
       recipient: "zhuyubskl@gmail.com",
-      session_id: "",
-      deployment_id: "",
+      session_id: "<SESSION_ID_FROM_CARD_C>",
+      deployment_id: "<NEW_READY_DEPLOYMENT_ID_FROM_D1>",
     });
+    process.env.STAGE2CD_APPROVED_SHA256S = [sha(voidManifest), sha(seedManifest), sha(bindTemplate), sha(sendTemplate)].join(",");
     const authorized = await stagePost(request("/internal/api/platform/stage2cd", cookie, {
       mode: "authorize_controlled_send",
       sessionId,
@@ -389,7 +398,11 @@ test("owner page runs B through D on real endpoints and rejects a second start",
     }));
     assert.equal(authorized.status, 200, JSON.stringify(await authorized.clone().json()));
 
-    const started = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
+    const restored = await stageGet(request("/internal/api/platform/stage2cd", cookie));
+    const restoredBody = await restored.json() as { session?: { sessionId?: string; deploymentId?: string } };
+    assert.equal(restoredBody.session?.sessionId, sessionId);
+    assert.equal(restoredBody.session?.deploymentId, "dpl_test_ready");
+    const started = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId: restoredBody.session?.sessionId }));
     assert.equal(started.status, 200);
     const second = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
     assert.equal(second.status, 409);

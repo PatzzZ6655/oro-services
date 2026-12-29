@@ -16,7 +16,7 @@ export type DeploymentControlPlaneClient = {
 
 export const STAGE2CD_VERCEL_PROJECT_ID = "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy";
 export const STAGE2CD_VERCEL_TEAM_ID = "team_K0UAP7cqzW0oMKFbvmWH97JI";
-export const STAGE2CD_PRODUCTION_ALIAS_HOST = "oro-services.vercel.app";
+export const STAGE2CD_PRODUCTION_ALIAS_HOST = "www.orosvc.com";
 
 export function requestHost(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ?? "";
@@ -40,10 +40,7 @@ export function assertServingDeploymentEvidence(input: {
   if (!runtimeSha || runtimeSha !== input.codeSha.trim().toLowerCase()) return { ok: false, reason: "deployment_sha_mismatch" };
   if (projectId && projectId !== STAGE2CD_VERCEL_PROJECT_ID) return { ok: false, reason: "deployment_project_mismatch" };
   const host = input.host.trim().toLowerCase().replace(/:\d+$/, "");
-  const productionUrl = (input.env.VERCEL_PROJECT_PRODUCTION_URL ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
-  if (host !== STAGE2CD_PRODUCTION_ALIAS_HOST && (!productionUrl || host !== productionUrl)) {
-    return { ok: false, reason: "production_alias_required" };
-  }
+  if (host !== STAGE2CD_PRODUCTION_ALIAS_HOST) return { ok: false, reason: "production_alias_required" };
   return {
     ok: true,
     digest: digestDeploymentEvidence([{
