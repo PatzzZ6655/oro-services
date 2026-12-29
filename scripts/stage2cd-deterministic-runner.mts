@@ -69,9 +69,22 @@ const plans = brands.map((business) => {
   };
 });
 
-async function fetchJsonWithTimeout(path: string, init: RequestInit): Promise<{ status: number; body: Record<string, unknown> }> {
+const inFlight = new AbortController();
+
+async function fetchJsonWithTimeout(
+  path: string,
+  init: RequestInit,
+  options: { cancelOnInterrupt?: boolean } = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
+  const cancelOnInterrupt = options.cancelOnInterrupt !== false;
+  const onParentAbort = () => controller.abort();
+  if (cancelOnInterrupt && inFlight.signal.aborted) {
+    clearTimeout(timer);
+    throw new Error("process_interrupted");
+  }
+  if (cancelOnInterrupt) inFlight.signal.addEventListener("abort", onParentAbort);
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       ...init,
@@ -81,44 +94,67 @@ async function fetchJsonWithTimeout(path: string, init: RequestInit): Promise<{ 
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     return { status: response.status, body };
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") throw new Error("fetch_timeout");
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(cancelOnInterrupt && inFlight.signal.aborted ? "process_interrupted" : "fetch_timeout");
+    }
     throw error instanceof Error ? error : new Error("network_error");
   } finally {
     clearTimeout(timer);
+    if (cancelOnInterrupt) inFlight.signal.removeEventListener("abort", onParentAbort);
   }
 }
 
-async function postBackupCloseOnly(): Promise<boolean> {
-  try {
-    const response = await fetchJsonWithTimeout("/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true", {
-      method: "POST",
-      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
-    });
-    const body = response.body;
-    const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
-    const verified = response.status === 200
-      && body.ok === true
-      && Number(body.locked) >= 2
-      && body.fatalLockbackFailed !== true
-      && body.sessionTerminal === true
-      && gates.length === 2
-      && gates.every((row) => row.sendEnabled === false && row.revoked === true);
-    if (!verified) {
-      console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", status: response.status, locked: body.locked ?? null }));
-    }
-    return verified;
-  } catch (error) {
-    console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
-    return false;
+let shutdownPromise: Promise<{ status: number; body: Record<string, unknown> }> | null = null;
+let closeOnlyCalls = 0;
+
+async function postBackupCloseOnly(): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!shutdownPromise) {
+    closeOnlyCalls += 1;
+    shutdownPromise = (async () => {
+      try {
+        return await fetchJsonWithTimeout(`/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true&sessionId=${encodeURIComponent(sessionId)}`, {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+        }, { cancelOnInterrupt: false });
+      } catch (error) {
+        console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
+        return { status: 409, body: { ok: false, reason: "backup_close_only_failed" } };
+      }
+    })();
   }
+  return shutdownPromise;
+}
+
+async function backupCloseOnlyVerifiedCli(): Promise<boolean> {
+  const response = await postBackupCloseOnly();
+  const body = response.body;
+  const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
+  const brands = gates.map((row) => String(row.business ?? ""));
+  const verified = response.status === 200
+    && body.ok === true
+    && Number(body.locked) >= 2
+    && body.fatalLockbackFailed !== true
+    && body.sessionTerminal === true
+    && gates.length === 2
+    && brands.filter((brand) => brand === "emoro").length === 1
+    && brands.filter((brand) => brand === "emporo").length === 1
+    && gates.every((row) => row.sendEnabled === false && row.revoked === true);
+  if (!verified) {
+    console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", status: response.status, locked: body.locked ?? null }));
+  }
+  return verified;
 }
 
 let interrupted = false;
 async function onInterrupt(signal: string): Promise<void> {
-  if (interrupted) return;
+  if (interrupted) {
+    await backupCloseOnlyVerifiedCli();
+    return;
+  }
   interrupted = true;
+  inFlight.abort();
   console.error(JSON.stringify({ ok: false, reason: "process_interrupted", signal }));
-  const verified = await postBackupCloseOnly();
+  const verified = await backupCloseOnlyVerifiedCli();
   process.exit(verified ? 1 : 2);
 }
 process.once("SIGINT", () => { void onInterrupt("SIGINT"); });
@@ -134,6 +170,12 @@ const receipt = await runDeterministicStage2cdSession({
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (line) => console.error(line),
     fetchJson: async ({ method, path, body, cookie: ownerCookie }) => {
+      if (inFlight.signal.aborted && !path.includes("backupCloseOnly=true")) {
+        throw new Error("process_interrupted");
+      }
+      if (path.includes("backupCloseOnly=true")) {
+        return postBackupCloseOnly();
+      }
       return fetchJsonWithTimeout(path, {
         method,
         headers: {
@@ -146,6 +188,10 @@ const receipt = await runDeterministicStage2cdSession({
   },
 });
 
-console.log(JSON.stringify(receipt, null, 2));
+if (interrupted) {
+  const verified = await backupCloseOnlyVerifiedCli();
+  process.exit(verified ? 1 : 2);
+}
+console.log(JSON.stringify({ ...receipt, closeOnlyCalls }, null, 2));
 process.exit(receipt.ok ? 0 : 1);
 void STAGE2CD_OWNER_SESSION_COOKIE_ENV;

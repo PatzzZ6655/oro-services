@@ -15,7 +15,12 @@ import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { recoverySchemaAllowsSessionGates } from "@/lib/platform/gmail-production/schema-ready";
 import { lockBackSessionGates } from "@/lib/platform/gmail-production/session-gate";
-import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
+import {
+  acquireStage2AdvisoryLock,
+  lockControlledSessionRow,
+  lockLegacyGatesInBusinessOrder,
+  lockSessionGatesInBusinessOrder,
+} from "@/lib/platform/gmail-production/lock-order";
 
 export { invoiceGmailProductionWatchdogEnabled };
 export const ONLINE_WATCHDOG_LOCK = "stage2-online-auto-lockback-watchdog";
@@ -442,7 +447,28 @@ export async function runOnlineAutoLockbackWatchdog(input: {
   }
   try {
     return await runQueryTransaction(input.query, async (tx) => {
-      await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ONLINE_WATCHDOG_LOCK]);
+      await acquireStage2AdvisoryLock(tx);
+      const recoveryEarly = await recoverySchemaAllowsSessionGates(tx);
+      if (!recoveryEarly.ok) throw new Error(recoveryEarly.reason);
+      if (recoveryEarly.ready) {
+        const liveSessions = await tx<{ session_id: string }>(
+          `SELECT session_id::text AS session_id FROM platform.invoice_gmail_controlled_session
+            WHERE status IN ('seeded', 'open') ORDER BY session_id FOR UPDATE`,
+        );
+        for (const row of liveSessions) {
+          await lockControlledSessionRow(tx, row.session_id);
+        }
+      }
+      await lockLegacyGatesInBusinessOrder(tx);
+      if (recoveryEarly.ready) {
+        const liveSessions = await tx<{ session_id: string }>(
+          `SELECT session_id::text AS session_id FROM platform.invoice_gmail_controlled_session
+            WHERE status IN ('seeded', 'open') ORDER BY session_id`,
+        );
+        for (const row of liveSessions) {
+          await lockSessionGatesInBusinessOrder(tx, row.session_id);
+        }
+      }
       const rows = await tx<{
         org_id: string;
         business: string;
@@ -605,10 +631,106 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   env?: Record<string, string | undefined>;
   method?: "GET" | "POST";
   backupCloseOnly?: boolean;
+  clockOnly?: boolean;
+  sessionId?: string;
   now?: Date;
 }): Promise<Response> {
   const env = input.env ?? process.env;
   const backupCloseOnly = input.backupCloseOnly === true;
+  const clockOnly = input.clockOnly === true;
+  if (clockOnly) {
+    const method = input.method ?? "POST";
+    const auth = authorizeWatchdogCaller({
+      session: input.session,
+      authorizationHeader: input.authorizationHeader,
+      cronSecret: env.CRON_SECRET,
+      requireBearer: method === "GET",
+    });
+    if (!auth.ok) {
+      return drawingsJson({
+        ok: false,
+        reason: auth.reason,
+        locked: 0,
+        alertRequired: false,
+        backupCloseOnlyRequired: false,
+        fatalLockbackFailed: false,
+      }, auth.status);
+    }
+    const clock = input.now
+      ? [{ now: input.now }]
+      : await input.query<{ now: string | Date }>(`SELECT clock_timestamp() AS now`).catch(() => []);
+    const dbNow = clock[0]?.now instanceof Date
+      ? clock[0].now.toISOString()
+      : (clock[0]?.now ? new Date(String(clock[0].now)).toISOString() : "");
+    if (!dbNow) {
+      return drawingsJson({ ok: false, reason: "db_clock_unavailable", dbNow: "" }, 409);
+    }
+    let windowOpen: boolean | null = null;
+    const sessionId = (input.sessionId ?? "").trim();
+    if (sessionId) {
+      const rows = await input.query<{ open: boolean; deployment_id: string }>(
+        `SELECT clock_timestamp() >= window_start AND clock_timestamp() <= window_end AS open,
+                deployment_id
+           FROM platform.invoice_gmail_controlled_session
+          WHERE session_id = $1::uuid`,
+        [sessionId],
+      ).catch(() => []);
+      windowOpen = rows[0]?.open === true;
+      if (rows.length !== 1) {
+        return drawingsJson({ ok: false, reason: "session_missing", dbNow, windowOpen: false }, 409);
+      }
+      if (windowOpen !== true) {
+        return drawingsJson({ ok: false, reason: "approval_window_closed", dbNow, windowOpen: false }, 409);
+      }
+      const deploymentId = (rows[0]?.deployment_id ?? "").trim();
+      if (!deploymentId) {
+        return drawingsJson({ ok: false, reason: "deployment_unbound", dbNow, windowOpen, deploymentId: "" }, 409);
+      }
+      const { readRuntimeDeploymentId } = await import("@/lib/platform/gmail-production/admission");
+      const runtimeDeploymentId = readRuntimeDeploymentId(env);
+      if (!runtimeDeploymentId) {
+        return drawingsJson({ ok: false, reason: "deployment_id_required", dbNow, windowOpen, deploymentId, runtimeDeploymentId: "" }, 409);
+      }
+      if (runtimeDeploymentId !== deploymentId) {
+        return drawingsJson({
+          ok: false,
+          reason: "deployment_id_mismatch",
+          dbNow,
+          windowOpen,
+          deploymentId,
+          runtimeDeploymentId,
+        }, 409);
+      }
+      return drawingsJson({
+        ok: true,
+        clockOnly: true,
+        locked: 0,
+        skipped: true,
+        alertRequired: false,
+        backupCloseOnlyRequired: false,
+        fatalLockbackFailed: false,
+        actor: auth.actor,
+        dbNow,
+        windowOpen,
+        deploymentId,
+        runtimeDeploymentId,
+        note: "UNAPPROVED — offline ready only. Clock-only tick writes nothing.",
+      });
+    }
+    return drawingsJson({
+      ok: true,
+      clockOnly: true,
+      locked: 0,
+      skipped: true,
+      alertRequired: false,
+      backupCloseOnlyRequired: false,
+      fatalLockbackFailed: false,
+      actor: auth.actor,
+      dbNow,
+      windowOpen,
+      note: "UNAPPROVED — offline ready only. Clock-only tick writes nothing.",
+    });
+  }
   if (!backupCloseOnly && !invoiceGmailProductionWatchdogEnabled(env)) {
     return drawingsJson({
       ok: false,
@@ -648,8 +770,75 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
     ? clock[0].now.toISOString()
     : (clock[0]?.now ? new Date(String(clock[0].now)).toISOString() : "");
   if (!result.ok) return drawingsJson({ ...result, actor: auth.actor, dbNow }, 409);
+  let outboxes: Array<{ business: string; status: string; providerMessageId: string }> = [];
+  if (backupCloseOnly) {
+    const sessionTable = await input.query<{ present: boolean }>(
+      `SELECT to_regclass('platform.invoice_gmail_controlled_session') IS NOT NULL AS present`,
+    ).catch(() => [{ present: false }]);
+    if (sessionTable[0]?.present === true) try {
+      const requested = (input.sessionId ?? "").trim();
+      const sessions = await input.query<{ session_id: string }>(
+        requested
+          ? `SELECT session_id::text AS session_id FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`
+          : `SELECT session_id::text AS session_id FROM platform.invoice_gmail_controlled_session ORDER BY created_at DESC LIMIT 1`,
+        requested ? [requested] : [],
+      );
+      const sessionId = sessions[0]?.session_id ?? "";
+      if (sessionId) {
+        const rows = await input.query<{ business: string; status: string; provider_message_id: string | null; outbox_id: string }>(
+          `SELECT f.business, o.status, o.provider_message_id, o.id::text AS outbox_id
+             FROM platform.invoice_gmail_session_fixture f
+             JOIN platform.billing_docs d ON d.number = f.invoice_number AND d.business = f.business
+             JOIN platform.email_outbox o ON o.invoice_id = d.id::text AND o.business = f.business
+            WHERE f.session_id = $1::uuid
+              AND o.payload->>'productionGmail' = 'true'`,
+          [sessionId],
+        );
+        const byBrand = new Map<string, number>();
+        for (const row of rows) byBrand.set(row.business, (byBrand.get(row.business) ?? 0) + 1);
+        if ([...byBrand.values()].some((count) => count !== 1)) {
+          return drawingsJson({
+            ...result,
+            ok: false,
+            reason: "outbox_not_terminal",
+            alertRequired: true,
+            outboxes: [],
+            actor: auth.actor,
+            dbNow,
+          }, 409);
+        }
+        outboxes = rows.map((row) => ({
+          business: row.business,
+          status: row.status,
+          providerMessageId: row.provider_message_id ?? "",
+        }));
+      }
+    } catch {
+      return drawingsJson({
+        ...result,
+        ok: false,
+        reason: "terminal_read_failed",
+        alertRequired: true,
+        outboxes: [],
+        actor: auth.actor,
+        dbNow,
+      }, 409);
+    }
+    if (outboxes.some((row) => row.status === "unknown" || row.status === "failed" || row.status === "sending")) {
+      return drawingsJson({
+        ...result,
+        ok: false,
+        reason: "outbox_not_terminal",
+        alertRequired: true,
+        outboxes,
+        actor: auth.actor,
+        dbNow,
+      }, 409);
+    }
+  }
   return drawingsJson({
     ...result,
+    outboxes,
     actor: auth.actor,
     dbNow,
     note: "UNAPPROVED — offline ready only. Cron activation is HOLD.",

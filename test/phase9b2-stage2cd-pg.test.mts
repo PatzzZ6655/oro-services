@@ -981,6 +981,7 @@ test("production migration ledger whitelist fails closed on isolated PG", async 
       );
     }
     await db.query(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url), "utf8"));
+    await db.query(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url), "utf8"));
     const exact = await assertMigrationChecksumIntegrity({ query: db.query, mode: "production" });
     assert.equal(exact.ok, true);
 
@@ -1002,6 +1003,8 @@ test("production migration ledger whitelist fails closed on isolated PG", async 
 
     const dbExtra = await openPg();
     try {
+      await dbExtra.query(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url), "utf8"));
+      await dbExtra.query(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url), "utf8"));
       for (const row of rows) {
         await dbExtra.query(
           `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)

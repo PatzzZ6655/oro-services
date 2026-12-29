@@ -17,6 +17,9 @@ import {
   runDeterministicStage2cdSession,
   STAGE2CD_OWNER_SESSION_COOKIE_ENV,
 } from "@/lib/platform/gmail-production/deterministic-runner";
+import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
+import { d3Manifest, readyControlPlane } from "./stage2cd-evidence";
+import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { runScopedSessionFixtureIdentity, LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
 import { productionSendAs } from "@/lib/platform/gmail-production/send-as";
@@ -36,6 +39,18 @@ async function openPg() {
   await applyA8MockOutboxFixture(db);
   await db.query(migrationSql("068_phase9b2_stage1_production_gmail.sql"));
   await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
+  await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
+  await db.query(
+    `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+     VALUES ($1, $2, 'isolated-test', '069'), ($3, $4, 'isolated-test', '070')
+     ON CONFLICT (migration_id) DO NOTHING`,
+    [
+      "069_phase9b2_stage2cd_session_recovery.sql",
+      computeMigrationChecksum(readFileSync(new URL("../db/migrations/069_phase9b2_stage2cd_session_recovery.sql", import.meta.url))),
+      "070_phase9b2_stage2cd_production_admission.sql",
+      computeMigrationChecksum(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url))),
+    ],
+  );
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
 }
@@ -110,11 +125,19 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     [familyKey, LEGACY_ABORTED_S901_OUTBOX_ID, "claim-s901-abort"],
   );
   await closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "stage2-backup-close-only" });
+  const windowStart = new Date(Date.now() - 60_000).toISOString();
+  const windowEnd = new Date(Date.now() + 60 * 60_000).toISOString();
+  const voidBytes = Buffer.from(`void-${runId}`);
   const voided = await voidNeverAcceptedQueuedOutbox({
     query: db.query,
     outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
     actor: "pat.z@orosvc.com",
     authorized: true,
+    approvalSha256: createHash("sha256").update(voidBytes).digest("hex"),
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
   });
   assert.equal(voided.ok, true, voided.reason);
   const fixtures = await buildStage2cdSessionFixtures(runId);
@@ -124,9 +147,53 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     runId,
     actor: "pat.z@orosvc.com",
     approvalSha256: createHash("sha256").update(runId).digest("hex"),
+    approvalBytes: Buffer.from(runId),
     expectedPlanSha256: planSha256ForSessionFixtures(fixtures),
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
   });
   assert.equal(seeded.ok, true, seeded.reason);
+  process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_ID = "dpl_test_oldready";
+  process.env.STAGE2CD_DEPLOYMENT_STATE = "READY";
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_STATE = "READY";
+  process.env.STAGE2CD_DEPLOYMENT_SHA = "ab".repeat(20);
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_SHA = "ab".repeat(20);
+  process.env.STAGE2CD_DEPLOYMENT_ANCHOR = "isolated-admission-anchor";
+  process.env.STAGE2CD_CODE_SHA = "ab".repeat(20);
+  const bound = await bindSessionDeployment({
+    query: db.query,
+    sessionId: seeded.sessionId,
+    runId,
+    deploymentId: "dpl_test_ready",
+    previousDeploymentId: "dpl_test_oldready",
+    actor: "pat.z@orosvc.com",
+    approvalSha256: createHash("sha256").update(`bind-${runId}`).digest("hex"),
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
+    controlPlane: readyControlPlane("ab".repeat(20)),
+  });
+  assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
+  const { authorizeControlledSend } = await import("@/lib/platform/gmail-production/admission");
+  const sendBytes = d3Manifest({
+    sessionId: seeded.sessionId,
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
+  });
+  const sendAuth = await authorizeControlledSend({
+    query: db.query,
+    sessionId: seeded.sessionId,
+    actor: "pat.z@orosvc.com",
+    approvalBytes: sendBytes,
+    approvalSha256: createHash("sha256").update(sendBytes).digest("hex"),
+  });
+  assert.equal(sendAuth.ok, true, sendAuth.ok ? "" : sendAuth.reason);
   return { sessionId: seeded.sessionId, fixtures };
 }
 
@@ -180,6 +247,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
     scope: process.env.INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE,
     mailbox: process.env.INVOICE_GMAIL_PRODUCTION_MAILBOX,
     watchdog: process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED,
+    deploymentId: process.env.STAGE2CD_DEPLOYMENT_ID,
   };
   process.env.STAGE2CD_ROUTE_TEST_HOOKS = "1";
   process.env.PLATFORM_DATABASE_URL = db.url;
@@ -195,6 +263,9 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
   process.env.INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE = "https://www.googleapis.com/auth/gmail.metadata";
   process.env.INVOICE_GMAIL_PRODUCTION_MAILBOX = "pat.z@orosvc.com";
   process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = "true";
+  process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+  process.env.STAGE2CD_DEPLOYMENT_ANCHOR = "isolated-admission-anchor";
+  process.env.STAGE2CD_CODE_SHA = "ab".repeat(20);
   setGmailRouteTestHooks({
     query: db.query,
     now: new Date(now.value),
@@ -257,6 +328,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
       INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE: previous.scope,
       INVOICE_GMAIL_PRODUCTION_MAILBOX: previous.mailbox,
       INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED: previous.watchdog,
+      STAGE2CD_DEPLOYMENT_ID: previous.deploymentId,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -291,7 +363,7 @@ test("deterministic runner drives both brands through real route handlers on a n
     await withRouteEnv(db, now, gmailState, async () => {
       const cookie = await signSession("pat.z@orosvc.com", "Pat");
       const receipt = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner", "--run"],
         brands: fixtures.map((fixture) => ({
           business: fixture.business,
@@ -340,7 +412,7 @@ async function runFailureScenario(input: {
       const steps: string[] = [];
       let closeOnlyCalls = 0;
       const receipt = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
         brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
         deps: {
@@ -420,7 +492,7 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
       const cookie = await signSession("pat.z@orosvc.com", "Pat");
       const steps: string[] = [];
       const receipt = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
         brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
         deps: {

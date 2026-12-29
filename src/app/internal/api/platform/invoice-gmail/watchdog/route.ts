@@ -21,7 +21,9 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
   const url = new URL(request.url);
   const backupCloseOnly = url.searchParams.get("backupCloseOnly") === "true"
     || url.searchParams.get("backup_close_only") === "true";
-  if (!backupCloseOnly && !invoiceGmailProductionWatchdogEnabled()) {
+  const clockOnly = url.searchParams.get("clockOnly") === "true"
+    || url.searchParams.get("clock_only") === "true";
+  if (!backupCloseOnly && !clockOnly && !invoiceGmailProductionWatchdogEnabled()) {
     return drawingsJson({
       ok: false,
       skipped: true,
@@ -72,6 +74,8 @@ async function runWatchdogRoute(request: Request, method: "GET" | "POST"): Promi
     query: opened.query,
     method,
     backupCloseOnly,
+    clockOnly,
+    sessionId: url.searchParams.get("sessionId") ?? url.searchParams.get("session_id") ?? "",
     now: hooks?.now,
   });
 }

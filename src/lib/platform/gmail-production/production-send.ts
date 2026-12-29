@@ -360,6 +360,14 @@ export async function enqueueProductionGmailSend(input: {
     allowStage1MockSynthetic: input.allowStage1MockSynthetic === true,
   });
   if (!budget.ok) return empty(budget.reason, "blocked");
+  if (isStage2cdSessionSyntheticNumber(approval.invoiceNumber)) {
+    const { readSessionIdForInvoice } = await import("@/lib/platform/gmail-production/session-gate");
+    const { assertSessionSendAdmission } = await import("@/lib/platform/gmail-production/admission");
+    const sessionId = await readSessionIdForInvoice(input.query, approval.invoiceNumber);
+    if (!sessionId) return empty("session_missing", "blocked");
+    const admission = await assertSessionSendAdmission({ query: input.query, sessionId, env });
+    if (!admission.ok) return empty(admission.reason, "blocked");
+  }
   const store = input.store ?? createPostgresDurableAttachmentStore(input.query);
   const source = await readVerifiedDualAttachments({
     store,
@@ -599,11 +607,9 @@ export async function atomicBeforePost(input: {
       );
       const sessionScoped = isStage2cdSessionSyntheticNumber(approvalInvoice[0]?.invoice_number);
       const sessionId = sessionScoped ? await readSessionIdForInvoice(tx, approvalInvoice[0]!.invoice_number) : null;
-      if (sessionId) {
-        await lockControlledSessionRow(tx, sessionId);
-        await lockSessionGatesInBusinessOrder(tx, sessionId);
-      }
+      if (sessionId) await lockControlledSessionRow(tx, sessionId);
       await lockLegacyGatesInBusinessOrder(tx, input.orgId);
+      if (sessionId) await lockSessionGatesInBusinessOrder(tx, sessionId);
       const gate = sessionScoped
         ? (sessionId
           ? await tx<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(
@@ -647,6 +653,16 @@ export async function atomicBeforePost(input: {
       };
       if (gate.length !== 1 || !gate[0] || gate[0].revoked || !gate[0].send_enabled) {
         return { ok: false as const, reason: gate[0]?.revoked ? "send_gate_revoked" : "send_gate_disabled" };
+      }
+      if (sessionScoped && sessionId) {
+        const { assertSessionSendAdmission } = await import("@/lib/platform/gmail-production/admission");
+        const admission = await assertSessionSendAdmission({
+          query: tx,
+          sessionId,
+          env: input.env,
+          requireSendAuthorization: true,
+        });
+        if (!admission.ok) return { ok: false as const, reason: admission.reason };
       }
       if (!approval[0]) return { ok: false as const, reason: "approval_missing" };
       if (approval[0].org_id !== input.orgId || approval[0].business !== input.business) {
