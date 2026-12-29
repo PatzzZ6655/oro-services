@@ -772,17 +772,55 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
   if (!result.ok) return drawingsJson({ ...result, actor: auth.actor, dbNow }, 409);
   let outboxes: Array<{ business: string; status: string; providerMessageId: string }> = [];
   if (backupCloseOnly) {
-    outboxes = await input.query<{ business: string; status: string; provider_message_id: string | null }>(
-      `SELECT business, status, provider_message_id
-         FROM platform.email_outbox
-        WHERE payload->>'productionGmail' = 'true'
-          AND payload->>'invoiceNumber' LIKE 'TEST_INV_R%'
-        ORDER BY business`,
-    ).then((rows) => rows.map((row) => ({
-      business: row.business,
-      status: row.status,
-      providerMessageId: row.provider_message_id ?? "",
-    }))).catch(() => []);
+    try {
+      const requested = (input.sessionId ?? "").trim();
+      const sessions = await input.query<{ session_id: string }>(
+        requested
+          ? `SELECT session_id::text AS session_id FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`
+          : `SELECT session_id::text AS session_id FROM platform.invoice_gmail_controlled_session ORDER BY created_at DESC LIMIT 1`,
+        requested ? [requested] : [],
+      );
+      const sessionId = sessions[0]?.session_id ?? "";
+      if (sessionId) {
+        const rows = await input.query<{ business: string; status: string; provider_message_id: string | null; outbox_id: string }>(
+          `SELECT f.business, o.status, o.provider_message_id, o.id::text AS outbox_id
+             FROM platform.invoice_gmail_session_fixture f
+             JOIN platform.billing_docs d ON d.number = f.invoice_number AND d.business = f.business
+             JOIN platform.email_outbox o ON o.invoice_id = d.id AND o.business = f.business
+            WHERE f.session_id = $1::uuid
+              AND o.payload->>'productionGmail' = 'true'`,
+          [sessionId],
+        );
+        const byBrand = new Map<string, number>();
+        for (const row of rows) byBrand.set(row.business, (byBrand.get(row.business) ?? 0) + 1);
+        if ([...byBrand.values()].some((count) => count !== 1)) {
+          return drawingsJson({
+            ...result,
+            ok: false,
+            reason: "outbox_not_terminal",
+            alertRequired: true,
+            outboxes: [],
+            actor: auth.actor,
+            dbNow,
+          }, 409);
+        }
+        outboxes = rows.map((row) => ({
+          business: row.business,
+          status: row.status,
+          providerMessageId: row.provider_message_id ?? "",
+        }));
+      }
+    } catch {
+      return drawingsJson({
+        ...result,
+        ok: false,
+        reason: "terminal_read_failed",
+        alertRequired: true,
+        outboxes: [],
+        actor: auth.actor,
+        dbNow,
+      }, 409);
+    }
     if (outboxes.some((row) => row.status === "unknown" || row.status === "failed" || row.status === "sending")) {
       return drawingsJson({
         ...result,

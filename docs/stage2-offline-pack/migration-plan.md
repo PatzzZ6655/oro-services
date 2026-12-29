@@ -42,8 +42,8 @@ Any other count or id fails closed.
 
 1. **Before this PR merges.** Production code expects the 7-row ledger. Production DB is still pre-069.
 2. **This PR merges and auto-deploys, migrations still unapplied.** New code accepts 7, 8, or 9 rows, and only when schema objects match the ledger. Merge alone must not fail-close the existing path. Do not apply `069` or `070` as part of the merge deploy.
-3. **Card A applies `069` + ledger row in one transaction.** Ledger becomes 8 rows. `069` tables/triggers must exist. `070` objects must still be absent.
-4. **Later approved window applies `070` + ledger row in one transaction.** Ledger becomes 9 rows. Admission receipt and deployment-binding tables must exist.
+3. **Card A live apply stays HOLD.** Do not run `scripts/stage2cd-apply-069.mts` or the raw SQL wrapper against production. A later separately approved frozen bundle `apply-069.sh`, prepared outside this repo, would apply `069` + ledger in one transaction. Ledger would become 8 rows.
+4. **Card A2 live apply stays HOLD.** Do not run `scripts/stage2cd-apply-070.mts` against production. A later separately approved frozen bundle `apply-070.sh` would apply `070` + ledger in one transaction. Ledger would become 9 rows.
 5. **After `069` or `070`.** Rolling application code back to pre-PR `main` is not safe. The old code requires an exact 7-row ledger. Production rollback is forward-fix / close-only.
 
 Do not DROP `069` or `070` objects in production. Do not apply either migration from this PR.

@@ -36,7 +36,7 @@ CLI: `scripts/stage2cd-session-seed.mts`
 
 The seed CLI never self-approves. It requires `--approval-file` and `--expected-approval-sha256` checked against the raw manifest bytes before parsing or connecting. `approvalBytes` are mandatory. The same `run_id` is idempotent only when the stored approval SHA-256 still matches. Seed persists `window_start`, `window_end`, `code_sha`, and `deployment_anchor` on the session row. Gate open and approve enforce that window with `clock_timestamp()`.
 
-Apply `069` only with `scripts/stage2cd-apply-069.mts`. The raw `docs/stage2-offline-pack/069_production_apply.sql` file is hard-disabled and raises before any schema change. Apply `070` only with `scripts/stage2cd-apply-070.mts`. Both CLIs hard-disable `--production-mode` in this PR. This PR does not apply either migration to Neon.
+Repo apply CLIs and the raw `069_production_apply.sql` wrapper are hard-disabled for production. Live `069`/`070` apply stays HOLD and, if later approved, will use a separate frozen one-shot bundle outside this repo (`apply-069.sh` / `apply-070.sh`) with pinned hashes, a maintenance fence, an encrypted backup no older than 60 minutes plus a PITR anchor, and one transaction. This PR does not apply either migration to Neon.
 
 Session fixtures are run-scoped `TEST_INV_R*` identities derived from the approved `run_id`, recipient `zhuyubskl@gmail.com`. Session gates live in `platform.invoice_gmail_session_gate` so legacy revoked rows stay revoked. Per-session budget remains max 2 synthetic emails. Once a session gate is revoked it cannot be reopened. `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED` stays OFF.
 

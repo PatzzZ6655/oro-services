@@ -21,6 +21,10 @@ import { PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069 } from "@/lib/platform/gm
 import { STAGE2_LOCK_ORDER } from "@/lib/platform/gmail-production/lock-order";
 import { authorizeControlledSend, bindSessionDeployment, detectAdmissionSchemaStatus } from "@/lib/platform/gmail-production/admission";
 import { d3Manifest, readyControlPlane } from "./stage2cd-evidence";
+import { parseVercelDeploymentResponse } from "@/lib/platform/gmail-production/deployment-evidence";
+import { readRuntimeCodeSha, readRuntimeDeploymentId, runtimeIdentityMismatch } from "@/lib/platform/gmail-production/admission";
+import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
+import { handleInvoiceGmailWatchdogRequest } from "@/lib/platform/gmail-production/watchdog";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1217,6 +1221,260 @@ test("bind failure after writes rolls back receipt, session, and binding", async
   } finally {
     await db.close();
   }
+});
+
+test("Vercel deployment parser reads projectId, ownerId, and meta.githubCommitSha", () => {
+  const parsed = parseVercelDeploymentResponse({
+    id: "dpl_9f3K2mQ8vL1nR4tY",
+    readyState: "READY",
+    projectId: "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy",
+    ownerId: "team_K0UAP7cqzW0oMKFbvmWH97JI",
+    target: "production",
+    meta: { githubCommitSha: "ab".repeat(20) },
+    creator: { uid: "ignored" },
+  });
+  assert.equal(parsed.projectId, "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy");
+  assert.equal(parsed.teamId, "team_K0UAP7cqzW0oMKFbvmWH97JI");
+  assert.equal(parsed.sha, "ab".repeat(20));
+  assert.equal(parsed.readyState, "READY");
+});
+
+test("production runtime identity ignores operator overrides and rejects mismatches", () => {
+  const env = {
+    VERCEL_ENV: "production",
+    VERCEL_DEPLOYMENT_ID: "dpl_platformready",
+    VERCEL_GIT_COMMIT_SHA: "cd".repeat(20),
+    STAGE2CD_DEPLOYMENT_ID: "dpl_operator",
+    STAGE2CD_CODE_SHA: "ef".repeat(20),
+  };
+  assert.equal(readRuntimeDeploymentId(env), "dpl_platformready");
+  assert.equal(readRuntimeCodeSha(env), "cd".repeat(20));
+  assert.equal(runtimeIdentityMismatch(env), "deployment_id_mismatch");
+});
+
+test("HTTP void in production rejects empty live database metadata", async () => {
+  const db = await openPg();
+  const previous = process.env.INTERNAL_ALLOWED_EMAILS;
+  process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+  try {
+    await seedLegacy(db);
+    const manifest = {
+      kind: "stage2cd-legacy-queued-void-approval",
+      window_start: new Date(Date.now() - 60_000).toISOString(),
+      window_end: new Date(Date.now() + 60 * 60_000).toISOString(),
+      org_id: "oro",
+      code_sha: CODE_SHA,
+      plan_sha256: createHash("sha256").update(`${LEGACY_ABORTED_S901_OUTBOX_ID}|TEST_INV_S901|stage2c-synthetic-emoro|emoro|oro`).digest("hex"),
+      deployment_anchor: ANCHOR,
+      recipient: "zhuyubskl@gmail.com",
+      outbox_id: LEGACY_ABORTED_S901_OUTBOX_ID,
+      invoice_number: "TEST_INV_S901",
+      job_id: "stage2c-synthetic-emoro",
+      business: "emoro",
+      target: {
+        project: "holy-heart-67062063",
+        branch: "br-soft-paper-a7pdzxfd",
+        endpoint: "ep-floral-hill-a7fyjkwf",
+        database: "neondb",
+        role: "neondb_owner",
+      },
+    };
+    const raw = JSON.stringify(manifest);
+    const denied = await handleInvoiceGmailRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: db.query,
+      env: { ...ENABLED, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: CODE_SHA },
+      body: {
+        mode: "void_legacy_queued",
+        jobId: "stage2c-synthetic-emoro",
+        invoiceNumber: "TEST_INV_S901",
+        outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
+        authorized: true,
+        approvalManifest: raw,
+        approvalSha256: createHash("sha256").update(raw).digest("hex"),
+      },
+    });
+    assert.equal(denied.status, 409);
+    const body = await denied.json() as { reason?: string };
+    assert.equal(body.reason === "missing_endpoint_id" || body.reason === "empty_production_metadata_rejected", true);
+  } finally {
+    if (previous === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
+    else process.env.INTERNAL_ALLOWED_EMAILS = previous;
+    await db.close();
+  }
+});
+
+test("backup close-only reads only the current session outboxes and still closes if the read fails", async () => {
+  const db = await openPg();
+  const previous = process.env.INTERNAL_ALLOWED_EMAILS;
+  process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+  try {
+    await seedLegacy(db);
+    const fields = admission("close-run");
+    const seeded = await runControlledSessionSeed({
+      query: db.query,
+      authorized: true,
+      runId: "close-run",
+      actor: "pat.z@orosvc.com",
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("close-run")),
+      ...fields,
+    });
+    assert.equal(seeded.ok, true, seeded.reason);
+    await db.query(
+      `INSERT INTO platform.email_outbox (org_id, business, job_id, channel, recipient, idempotency_key, payload, status)
+       VALUES ('oro','emoro','lookalike','email','zhuyubskl@gmail.com','lookalike-key', '{"productionGmail":true,"invoiceNumber":"TEST_INV_R9991"}'::jsonb, 'unknown')`,
+    );
+    const closed = await handleInvoiceGmailWatchdogRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: db.query,
+      backupCloseOnly: true,
+      sessionId: seeded.sessionId,
+    });
+    assert.equal(closed.status, 200);
+    const body = await closed.json() as { ok?: boolean; outboxes?: unknown[] };
+    assert.equal(body.ok, true);
+    assert.equal(Array.isArray(body.outboxes), true);
+    const gates = await db.query<{ revoked: boolean }>(`SELECT revoked FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid`, [seeded.sessionId]);
+    assert.equal(gates.every((row) => row.revoked === true), true);
+
+    const failingQuery = (async (sql: string, params?: unknown[]) => {
+      if (sql.includes("invoice_gmail_session_fixture")) throw new Error("read_failed");
+      return db.query(sql, params);
+    }) as typeof db.query;
+    const failedRead = await handleInvoiceGmailWatchdogRequest({
+      session: { email: "pat.z@orosvc.com", name: "Pat" },
+      query: failingQuery,
+      backupCloseOnly: true,
+      sessionId: seeded.sessionId,
+    });
+    assert.equal(failedRead.status, 409);
+    const failedBody = await failedRead.json() as { reason?: string; alertRequired?: boolean };
+    assert.equal(failedBody.reason, "terminal_read_failed");
+    assert.equal(failedBody.alertRequired, true);
+    const stillClosed = await db.query<{ revoked: boolean; send_enabled: boolean }>(
+      `SELECT revoked, send_enabled FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    );
+    assert.equal(stillClosed.every((row) => row.revoked === true && row.send_enabled === false), true);
+  } finally {
+    if (previous === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
+    else process.env.INTERNAL_ALLOWED_EMAILS = previous;
+    await db.close();
+  }
+});
+
+test("deterministic runner CLI succeeds when backup close-only returns real outboxes", async () => {
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  const runId = "cli-success-run";
+  const emoro = runScopedSessionFixtureIdentity(runId, "emoro");
+  const emporo = runScopedSessionFixtureIdentity(runId, "emporo");
+  const plans = [emoro, emporo];
+  let closeCalls = 0;
+  const server = createServer((req, res) => {
+    const url = req.url ?? "";
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk) => chunks.push(chunk as Buffer));
+    req.on("end", () => {
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown> : {};
+      const plan = plans.find((item) => item.invoiceNumber === body.invoiceNumber) ?? emoro;
+      const now = new Date().toISOString();
+      const send = (status: number, payload: Record<string, unknown>) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (url.includes("backupCloseOnly=true")) {
+        closeCalls += 1;
+        send(200, {
+          ok: true,
+          locked: 2,
+          fatalLockbackFailed: false,
+          sessionTerminal: true,
+          gates: [
+            { business: "emporo", sendEnabled: false, revoked: true },
+            { business: "emoro", sendEnabled: false, revoked: true },
+          ],
+          outboxes: [
+            { business: "emporo", status: "sent", providerMessageId: "gmail-emporo" },
+            { business: "emoro", status: "sent", providerMessageId: "gmail-emoro" },
+          ],
+        });
+        return;
+      }
+      if (url.includes("/watchdog")) {
+        send(200, {
+          ok: true,
+          alertRequired: false,
+          backupCloseOnlyRequired: false,
+          fatalLockbackFailed: false,
+          dbNow: now,
+          deploymentId: "dpl_test_ready",
+          runtimeDeploymentId: "dpl_test_ready",
+        });
+        return;
+      }
+      const identity = { orgId: "oro", business: plan.business, jobId: plan.jobId, invoiceNumber: plan.invoiceNumber, sessionId };
+      if (body.mode === "gate" && body.sendEnabled === true) {
+        send(200, { ok: true, sessionDeadline: new Date(Date.now() + 14 * 60_000).toISOString(), ...identity });
+        return;
+      }
+      if (body.mode === "approve") {
+        send(200, { ok: true, approvalId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", expiresAt: new Date(Date.now() + 14 * 60_000).toISOString(), ...identity });
+        return;
+      }
+      if (body.mode === "enqueue") {
+        send(200, {
+          ok: true,
+          ...identity,
+          outboxId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          dbNow: now,
+          row: { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", scheduledSendAt: new Date(Date.now() - 1000).toISOString(), business: plan.business, jobId: plan.jobId, orgId: "oro", payload: { approvalId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", invoiceNumber: plan.invoiceNumber } },
+        });
+        return;
+      }
+      if (body.mode === "send") {
+        send(200, { ok: true, deliveryState: "sent_confirmed", status: "sent", providerMessageId: plan.business === "emoro" ? "gmail-emoro" : "gmail-emporo", outboxId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", approvalId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ...identity });
+        return;
+      }
+      if (body.mode === "gate" && body.enabled === false) {
+        send(200, { ok: true, closeOnly: true });
+        return;
+      }
+      if (body.mode === "session_close") {
+        send(200, { ok: true, status: "closed", sessionId });
+        return;
+      }
+      send(500, { ok: false, reason: "unexpected" });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const child = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+    "--experimental-strip-types",
+    "--import",
+    "./test/register.mjs",
+    "scripts/stage2cd-deterministic-runner.mts",
+    "--run",
+    "--authorize-stage2cd-deterministic-runner",
+    "--session-id",
+    sessionId,
+    "--run-id",
+    runId,
+  ], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      STAGE2CD_BASE_URL: `http://127.0.0.1:${port}`,
+      STAGE2CD_OWNER_SESSION_COOKIE: "owner-cookie-value",
+      STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready",
+    },
+    timeout: 20_000,
+  });
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+  assert.match(child.stdout, /"ok": true/);
+  assert.equal(closeCalls, 1);
 });
 
 test("void library refuses a 070 schema without admission fields", async () => {

@@ -21,14 +21,20 @@ Compatibility order: merged code accepts 7/8/9 only when schema matches; apply `
 
 Staged cards: `docs/stage2-offline-pack/staged-approval-cards-zh.md`
 
-1. Card A — apply `069` in one transaction
-2. Card A2 — apply `070` in a later approved transaction
+1. Card A — live `069` apply stays HOLD. Do not run the repo CLI or raw SQL. A separately approved frozen one-shot bundle (`apply-069.sh`) will be prepared outside this repo.
+2. Card A2 — live `070` apply stays HOLD. Do not run the repo CLI or raw SQL. A separately approved frozen one-shot bundle (`apply-070.sh`) will be prepared outside this repo.
 3. Card B — void the pinned legacy queued row
 4. Card C — seed a new run-scoped session
 5. Card D — config window, independent bind of the **new** READY deployment id, controlled send to `zhuyubskl@gmail.com` only, then pre-authorized shutdown
 6. Card E — pause/restore the six OpenClaw jobs from a verbatim crontab backup
 
-Production `069`/`070` apply is hard-disabled in this PR (`production_apply_disabled`). The raw `069_production_apply.sql` wrapper raises and cannot apply. Card D post-confirm health requires `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED=true` for the real watchdog tick; close-only stays available while that flag is OFF. D3 send authorization is a separate default-OFF entry (`STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`) and is not derived from seed or bind approval.
+Repo `069`/`070` apply CLIs and the raw SQL wrapper stay hard-disabled for production. Live apply, if later approved, uses a separate frozen one-shot bundle outside this repo, following the proven 067/068 pattern: `apply-069.sh` / `apply-070.sh`, pinned hashes, maintenance fence, encrypted backup no older than 60 minutes plus a PITR anchor, and one transaction. That bundle is not in this PR. Live remains HOLD.
+
+Default-OFF flags, all left OFF until the matching card is signed: `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED`, `INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED`, `INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED`, `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED`, `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED`, `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED`, `INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED`, `STAGE2CD_PRODUCTION_ADMISSION_ENABLED`, `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`.
+
+Card D enable list: send, approval, synthetic probe, reconcile, watchdog, legacy void only if card B is in the same window, `STAGE2CD_PRODUCTION_ADMISSION_ENABLED`, and `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`. Customer send stays OFF. Card D post-confirm health requires `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED=true`. Close-only stays available while that flag is OFF.
+
+Card D4 removal list: the same temporary flags opened for the window, including watchdog and `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`.
 
 Card D send authorization is bound to the independently confirmed READY deployment created after temporary flags are enabled. The previous READY deployment id is rejected. Never auto-resend. Abnormal ending uses the pre-authorized shutdown path: close-only, delete temporary flags, same-SHA lockback deploy, cron restore. Third-layer SQL runs only after layers 1 and 2 fail and Pat explicitly authorizes it.
 

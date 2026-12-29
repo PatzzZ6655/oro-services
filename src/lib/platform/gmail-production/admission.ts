@@ -52,8 +52,36 @@ export function readDeploymentAnchor(env: Record<string, string | undefined> = p
   return (env[STAGE2CD_DEPLOYMENT_ANCHOR_ENV] ?? "").trim();
 }
 
+export function productionRuntime(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.VERCEL_ENV ?? "").trim() === "production";
+}
+
 export function readRuntimeDeploymentId(env: Record<string, string | undefined> = process.env): string {
-  return (env.VERCEL_DEPLOYMENT_ID ?? env[STAGE2CD_DEPLOYMENT_ID_ENV] ?? "").trim();
+  const platform = (env.VERCEL_DEPLOYMENT_ID ?? "").trim();
+  const operator = (env[STAGE2CD_DEPLOYMENT_ID_ENV] ?? "").trim();
+  if (productionRuntime(env)) return platform;
+  if (platform && operator && platform !== operator) return "";
+  return platform || operator;
+}
+
+export function readRuntimeCodeSha(env: Record<string, string | undefined> = process.env): string {
+  const platform = (env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
+  const operator = (env.STAGE2CD_CODE_SHA ?? "").trim().toLowerCase();
+  if (productionRuntime(env)) return platform;
+  if (platform && operator && platform !== operator) return "";
+  return platform || operator;
+}
+
+export function runtimeIdentityMismatch(env: Record<string, string | undefined> = process.env): string {
+  const platformId = (env.VERCEL_DEPLOYMENT_ID ?? "").trim();
+  const operatorId = (env[STAGE2CD_DEPLOYMENT_ID_ENV] ?? "").trim();
+  const platformSha = (env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
+  const operatorSha = (env.STAGE2CD_CODE_SHA ?? "").trim().toLowerCase();
+  if (productionRuntime(env) && operatorId && operatorId !== platformId) return "deployment_id_mismatch";
+  if (productionRuntime(env) && operatorSha && operatorSha !== platformSha) return "approval_code_sha_mismatch";
+  if (!productionRuntime(env) && platformId && operatorId && platformId !== operatorId) return "deployment_id_mismatch";
+  if (!productionRuntime(env) && platformSha && operatorSha && platformSha !== operatorSha) return "approval_code_sha_mismatch";
+  return "";
 }
 
 export function isDeploymentId(value: string): boolean {
@@ -243,7 +271,9 @@ export async function assertSessionSendAdmission(input: {
   if (!anchor || anchor !== (session[0].deployment_anchor ?? "").trim()) {
     return { ok: false, reason: "deployment_anchor_mismatch" };
   }
-  const runtimeSha = (env.STAGE2CD_CODE_SHA ?? env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
+  const identityMismatch = runtimeIdentityMismatch(env);
+  if (identityMismatch) return { ok: false, reason: identityMismatch };
+  const runtimeSha = readRuntimeCodeSha(env);
   if (!/^[a-f0-9]{40}$/.test(runtimeSha)) return { ok: false, reason: "approval_code_sha_required" };
   if (runtimeSha !== (session[0].code_sha ?? "").trim().toLowerCase()) {
     return { ok: false, reason: "approval_code_sha_mismatch" };
@@ -397,8 +427,8 @@ export async function bindSessionDeployment(input: {
     deploymentId,
     previousDeploymentId,
     codeSha: input.codeSha.trim().toLowerCase(),
-    projectId: (input.projectId ?? STAGE2CD_VERCEL_PROJECT_ID).trim(),
-    teamId: (input.teamId ?? STAGE2CD_VERCEL_TEAM_ID).trim(),
+    projectId: mode === "production" ? STAGE2CD_VERCEL_PROJECT_ID : (input.projectId ?? STAGE2CD_VERCEL_PROJECT_ID).trim(),
+    teamId: mode === "production" ? STAGE2CD_VERCEL_TEAM_ID : (input.teamId ?? STAGE2CD_VERCEL_TEAM_ID).trim(),
   });
   if (!evidence.ok) return evidence;
   try {
@@ -532,6 +562,17 @@ export async function consumeAdmissionReceipt(input: {
     [input.approvalSha256],
   );
   if (existing[0]) return { ok: false, reason: "approval_sha256_reused" };
+  if (input.runId.trim()) {
+    const session = await input.query<{ window_start: string | Date | null; window_end: string | Date | null }>(
+      `SELECT window_start, window_end FROM platform.invoice_gmail_controlled_session
+        WHERE session_id::text = $1 OR run_id = $1
+        LIMIT 1`,
+      [input.runId.trim()],
+    ).catch(() => []);
+    if (session[0] && (!sameInstant(session[0].window_start, input.windowStart) || !sameInstant(session[0].window_end, input.windowEnd))) {
+      return { ok: false, reason: "approval_window_mismatch" };
+    }
+  }
   await input.query(
     `INSERT INTO platform.invoice_gmail_admission_receipt (
        approval_sha256, kind, run_id, code_sha, deployment_anchor, window_start, window_end, deployment_id, actor

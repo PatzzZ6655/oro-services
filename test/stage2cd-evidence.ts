@@ -1,12 +1,12 @@
-import { createTestDeploymentClient, STAGE2CD_VERCEL_PROJECT_ID, STAGE2CD_VERCEL_TEAM_ID } from "@/lib/platform/gmail-production/deployment-evidence";
+import { createTestDeploymentClient } from "@/lib/platform/gmail-production/deployment-evidence";
 
 export function readyControlPlane(codeSha: string, deploymentId = "dpl_test_ready", previousDeploymentId = "dpl_test_oldready") {
   const record = (id: string) => ({
     id,
     readyState: "READY",
     sha: codeSha,
-    projectId: STAGE2CD_VERCEL_PROJECT_ID,
-    teamId: STAGE2CD_VERCEL_TEAM_ID,
+    projectId: "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy",
+    teamId: "team_K0UAP7cqzW0oMKFbvmWH97JI",
     target: "production",
   });
   return createTestDeploymentClient({

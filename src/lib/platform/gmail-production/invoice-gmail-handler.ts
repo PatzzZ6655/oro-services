@@ -454,7 +454,10 @@ export async function handleInvoiceGmailRequest(input: {
     if (!expectedAnchor || deploymentAnchor !== expectedAnchor) {
       return drawingsJson({ ok: false, reason: "deployment_anchor_mismatch" }, 409);
     }
-    const expectedCodeSha = (env.STAGE2CD_CODE_SHA ?? readExecutingCodeSha() ?? "").trim().toLowerCase();
+    const { productionRuntime, readRuntimeCodeSha, runtimeIdentityMismatch } = await import("@/lib/platform/gmail-production/admission");
+    const identityMismatch = runtimeIdentityMismatch(env);
+    if (identityMismatch) return drawingsJson({ ok: false, reason: identityMismatch }, 409);
+    const expectedCodeSha = (productionRuntime(env) ? readRuntimeCodeSha(env) : (readRuntimeCodeSha(env) || readExecutingCodeSha() || "")).trim().toLowerCase();
     if (!/^[a-f0-9]{40}$/.test(expectedCodeSha) || codeSha !== expectedCodeSha) {
       return drawingsJson({ ok: false, reason: "approval_code_sha_mismatch" }, 409);
     }
@@ -479,8 +482,9 @@ export async function handleInvoiceGmailRequest(input: {
     if (String(manifest.org_id ?? "").trim() !== "oro") {
       return drawingsJson({ ok: false, reason: "org_mismatch" }, 409);
     }
-    const { readLiveDatabaseIdentity, assertApprovedDatabaseIdentity, endpointFromHostname } = await import("@/lib/platform/gmail-production/production-safe-entry");
+    const { readLiveDatabaseIdentity, assertApprovedDatabaseIdentity, endpointFromHostname, PRODUCTION_SAFE_ENTRY_TARGET } = await import("@/lib/platform/gmail-production/production-safe-entry");
     const live = await readLiveDatabaseIdentity(input.query);
+    const productionIdentity = (env.VERCEL_ENV ?? "").trim() === "production" || Boolean(live.project || live.branch || live.endpointId);
     const approved = {
       project: String(target.project ?? "").trim(),
       branch: String(target.branch ?? "").trim(),
@@ -494,8 +498,8 @@ export async function handleInvoiceGmailRequest(input: {
     const identity = assertApprovedDatabaseIdentity({
       live,
       approved,
-      mode: "isolated",
-      mappedEndpoint: endpointFromHostname(live.endpoint),
+      mode: productionIdentity ? "production" : "isolated",
+      mappedEndpoint: productionIdentity ? PRODUCTION_SAFE_ENTRY_TARGET.endpoint : endpointFromHostname(live.endpoint),
     });
     if (!identity.ok) return drawingsJson({ ok: false, reason: identity.reason }, 409);
     const expectedPlan = createHash("sha256").update(`${outboxId}|${invoiceNumber}|${jobId}|${bound.record.business}|oro`).digest("hex");

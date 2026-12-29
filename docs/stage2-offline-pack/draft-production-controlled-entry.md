@@ -7,8 +7,8 @@ Seed and void CLIs stay default-OFF. `--production-mode` is rejected unless `STA
 ## Staged deploy sequence
 
 1. Merging this PR auto-deploys `main`. The deployed code accepts the current production 7-row ledger through `068`, the post-069 8-row ledger, or the post-070 9-row ledger. Merge alone must not fail-close the existing safe-entry path.
-2. `069` and its `platform.schema_migrations` ledger row must be applied later, together, in one transaction, inside a separately approved window. Use only `scripts/stage2cd-apply-069.mts`. The raw SQL wrapper is hard-disabled. `lock_timeout` is 5s. Any failed check rolls back.
-3. `070` and its ledger row are a second separately approved transaction after `069`.
+2. Live `069` apply stays HOLD. Do not run the repo CLI or raw SQL. A separately approved frozen one-shot bundle `apply-069.sh` outside this repo would apply `069` and its ledger row in one transaction.
+3. Live `070` apply stays HOLD. Do not run the repo CLI. A separately approved frozen one-shot bundle `apply-070.sh` would apply `070` later.
 4. After `070`, seed/void/runner require the persisted window, raw manifest hash, code SHA, and deployment anchor.
 5. If `069` or `070` has been applied, rolling the application back to pre-PR code is not a safe rollback. The only production rollback is forward-fix / close-only.
 6. Exact ledger whitelist and compatibility order: `docs/stage2-offline-pack/migration-plan.md`. Merged `069` SHA-256 stays `8dba8798265969cdf1ef5bb6cecd9954487177ef00a13dae12e1f36dcd46866a`. This PR executes no migration.
@@ -45,10 +45,10 @@ Restore, after the window or on abort:
 ## Operational shutdown before any later seed or void (HOLD)
 
 1. Independent backup of `br-soft-paper-a7pdzxfd`. Never touch `br-dry-field-a79cq56f`.
-2. Set every production Gmail flag OFF, including send, approval, synthetic probe, reconcile, watchdog, customer send, and legacy void. Also leave `STAGE2CD_PRODUCTION_ADMISSION_ENABLED` OFF until the matching card is signed.
+2. Set every production flag OFF: `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED`, `INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED`, `INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED`, `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED`, `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED`, `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED`, `INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED`, `STAGE2CD_PRODUCTION_ADMISSION_ENABLED`, and `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`.
 3. Confirm both legacy gates are already `send_enabled=false` and `revoked=true`. If they are not, run close-only and verify both gate rows before continuing.
 4. Pause the six OpenClaw jobs using the finalized steps above.
-5. Apply `069` then `070`, each in its own approved transaction. Record both checksums.
+5. Do not apply `069` or `070` from this repo. Live apply stays HOLD until a separate frozen bundle is approved.
 6. Independent read-only post-check: ledger checksums, tables, triggers, unchanged `068` checksum, both legacy gates still closed and revoked.
 7. Controlled void of only outbox `144e4f05-af05-4be6-bf6b-92acbd3621dc` to `zhuyubskl@gmail.com` only.
 8. New run-scoped session seed from an independently approved manifest.

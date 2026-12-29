@@ -228,11 +228,11 @@ export function sanitizeRunnerReceipt(receipt: RunnerReceipt): RunnerReceipt {
   };
 }
 
-async function backupCloseOnly(deps: RunnerDeps, cookie: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function backupCloseOnly(deps: RunnerDeps, cookie: string, sessionId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     const response = await deps.fetchJson({
       method: "POST",
-      path: "/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true",
+      path: `/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true&sessionId=${encodeURIComponent(sessionId)}`,
       cookie,
     });
     if (!backupCloseOnlyVerified(response)) {
@@ -286,7 +286,7 @@ export async function runDeterministicStage2cdSession(input: {
   if (new Set(brandNames).size !== brandNames.length) return empty("brand_duplicate");
 
   const fail = async (reason: string, extra: Record<string, unknown> = {}): Promise<RunnerReceipt> => {
-    const closed = await backupCloseOnly(input.deps, cookie);
+    const closed = await backupCloseOnly(input.deps, cookie, sessionId);
     return empty(closed.ok ? reason : "backup_close_only_failed", {
       brands: [...receipts, sanitizeBrandReceipt(extra)],
       backupCloseOnly: true,
@@ -548,7 +548,7 @@ export async function runDeterministicStage2cdSession(input: {
     }
     const confirm = await input.deps.fetchJson({
       method: "POST",
-      path: "/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true",
+      path: `/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true&sessionId=${encodeURIComponent(sessionId)}`,
       cookie,
     });
     if (!backupCloseOnlyVerified(confirm)) {

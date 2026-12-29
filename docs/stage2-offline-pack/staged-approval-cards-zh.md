@@ -15,7 +15,7 @@
 
 批准人：Pat  
 窗口：另行填写 `window_start` / `window_end`  
-动作：在单一事务中执行 `scripts/stage2cd-apply-069.mts`，`lock_timeout=5s`，写入 ledger，失败即回滚。原始 `069_production_apply.sql` 已禁用。  
+动作：本卡仍 HOLD。不要运行仓库内 `scripts/stage2cd-apply-069.mts` 或原始 SQL，二者对生产均已禁用。若以后单独批准，将使用仓库外冻结的一次性脚本 `apply-069.sh`（固定哈希、维护围栏、不超过 60 分钟的加密备份与 PITR 锚点、单一事务），模式与已验证的 067/068 相同。  
 禁止：改写 069 文件、应用 070、void、seed、发信。  
 完成后只读核对：8 行 ledger、069 表与触发器、068/069 checksum 不变、两个旧闸门仍关闭且 revoked。
 
@@ -23,7 +23,7 @@
 
 批准人：Pat  
 前提：卡 A 已完成，ledger 为精确 8 行。  
-动作：单一事务应用 `070` 并登记 ledger。  
+动作：本卡仍 HOLD。不要运行仓库内 `scripts/stage2cd-apply-070.mts`。若以后单独批准，将使用仓库外冻结的一次性脚本 `apply-070.sh`，要求与卡 A 相同。  
 完成后只读核对：9 行 ledger、admission receipt 与 deployment binding 表存在。
 
 ## 卡 B — 作废遗留 queued 行
@@ -47,7 +47,11 @@
 批准人：Pat  
 收件人：仅 `zhuyubskl@gmail.com`。禁止 hotmail、客户发票、第二次发送、自动重发、手工抄 UUID。
 
+默认全部 OFF：`INVOICE_GMAIL_PRODUCTION_SEND_ENABLED`、`INVOICE_GMAIL_PRODUCTION_APPROVAL_ENABLED`、`INVOICE_GMAIL_PRODUCTION_SYNTHETIC_PROBE_ENABLED`、`INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED`、`INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED`、`INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED`、`INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED`、`STAGE2CD_PRODUCTION_ADMISSION_ENABLED`、`STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`。
+
 ### D1 — 预批准配置窗口
+
+本卡临时打开：send、approval、synthetic probe、reconcile、watchdog、`STAGE2CD_PRODUCTION_ADMISSION_ENABLED`、`STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`。客户发送保持 OFF。
 
 打开临时 flags 会在**同一 SHA** 上产生一个**新的** Vercel deployment ID。manifest 的 deployment pin 必须等于随后独立确认的 READY 受控 deployment，绝不能沿用打开 flags 之前的旧 READY id。  
 本窗口预留操作时间与关机时间：操作预留 25 分钟，关机预留 15 分钟。窗口剩余不足时不得开始发送。
@@ -69,7 +73,7 @@
 卡 D 预先授权完整关机，异常结束时可立即执行，不必等待新的批准：
 
 1. close-only，确认双品牌闸门关闭且 session 终态。
-2. 删除本窗口打开的临时 flags。
+2. 删除本窗口打开的临时 flags，包括 watchdog 与 `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`。
 3. 同一 SHA 的 lockback deploy，使 flags OFF 的部署重新 READY。
 4. 按卡 E 从原文备份恢复六个 OpenClaw crontab 任务。
 

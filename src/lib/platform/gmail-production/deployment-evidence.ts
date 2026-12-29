@@ -14,8 +14,27 @@ export type DeploymentControlPlaneClient = {
   getDeployment(id: string): Promise<DeploymentControlPlaneRecord>;
 };
 
-export const STAGE2CD_VERCEL_PROJECT_ID = "oro-services";
-export const STAGE2CD_VERCEL_TEAM_ID = "oro-services";
+export const STAGE2CD_VERCEL_PROJECT_ID = "prj_2j3xNSrNK9Mn8zMAeLfrBV7otVHy";
+export const STAGE2CD_VERCEL_TEAM_ID = "team_K0UAP7cqzW0oMKFbvmWH97JI";
+
+export function parseVercelDeploymentResponse(body: unknown): DeploymentControlPlaneRecord {
+  const row = body && typeof body === "object" ? body as {
+    id?: unknown;
+    readyState?: unknown;
+    projectId?: unknown;
+    ownerId?: unknown;
+    target?: unknown;
+    meta?: { githubCommitSha?: unknown };
+  } : {};
+  return {
+    id: String(row.id ?? "").trim(),
+    readyState: String(row.readyState ?? "").trim(),
+    sha: String(row.meta?.githubCommitSha ?? "").trim().toLowerCase(),
+    projectId: String(row.projectId ?? "").trim(),
+    teamId: String(row.ownerId ?? "").trim(),
+    target: String(row.target ?? "").trim(),
+  };
+}
 
 export function digestDeploymentEvidence(records: readonly DeploymentControlPlaneRecord[]): string {
   const canonical = records.map((row) => ({
@@ -35,27 +54,11 @@ export function createVercelDeploymentClient(env: Record<string, string | undefi
     async getDeployment(id: string) {
       const token = (env.VERCEL_TOKEN ?? env.STAGE2CD_VERCEL_TOKEN ?? "").trim();
       if (!token) throw new Error("vercel_token_required");
-      const teamId = (env.VERCEL_ORG_ID ?? env.STAGE2CD_VERCEL_TEAM_ID ?? "").trim();
       const url = new URL(`https://api.vercel.com/v13/deployments/${encodeURIComponent(id)}`);
-      if (teamId) url.searchParams.set("teamId", teamId);
+      url.searchParams.set("teamId", STAGE2CD_VERCEL_TEAM_ID);
       const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
       if (!response.ok) throw new Error("vercel_deployment_unavailable");
-      const body = await response.json() as {
-        id?: string;
-        readyState?: string;
-        projectId?: string;
-        target?: string;
-        meta?: { githubCommitSha?: string };
-        gitSource?: { sha?: string };
-      };
-      return {
-        id: String(body.id ?? "").trim(),
-        readyState: String(body.readyState ?? "").trim(),
-        sha: String(body.meta?.githubCommitSha ?? body.gitSource?.sha ?? "").trim().toLowerCase(),
-        projectId: String(body.projectId ?? "").trim(),
-        teamId,
-        target: String(body.target ?? "").trim(),
-      };
+      return parseVercelDeploymentResponse(await response.json());
     },
   };
 }
