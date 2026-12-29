@@ -69,9 +69,18 @@ const plans = brands.map((business) => {
   };
 });
 
-async function fetchJsonWithTimeout(path: string, init: RequestInit): Promise<{ status: number; body: Record<string, unknown> }> {
+const inFlight = new AbortController();
+
+async function fetchJsonWithTimeout(
+  path: string,
+  init: RequestInit,
+  options: { cancelOnInterrupt?: boolean } = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
+  const cancelOnInterrupt = options.cancelOnInterrupt !== false;
+  const onParentAbort = () => controller.abort();
+  if (cancelOnInterrupt) inFlight.signal.addEventListener("abort", onParentAbort);
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       ...init,
@@ -81,10 +90,13 @@ async function fetchJsonWithTimeout(path: string, init: RequestInit): Promise<{ 
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
     return { status: response.status, body };
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") throw new Error("fetch_timeout");
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(cancelOnInterrupt && inFlight.signal.aborted ? "process_interrupted" : "fetch_timeout");
+    }
     throw error instanceof Error ? error : new Error("network_error");
   } finally {
     clearTimeout(timer);
+    if (cancelOnInterrupt) inFlight.signal.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -93,7 +105,7 @@ async function postBackupCloseOnly(): Promise<boolean> {
     const response = await fetchJsonWithTimeout("/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true", {
       method: "POST",
       headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
-    });
+    }, { cancelOnInterrupt: false });
     const body = response.body;
     const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
     const verified = response.status === 200
@@ -117,6 +129,7 @@ let interrupted = false;
 async function onInterrupt(signal: string): Promise<void> {
   if (interrupted) return;
   interrupted = true;
+  inFlight.abort();
   console.error(JSON.stringify({ ok: false, reason: "process_interrupted", signal }));
   const verified = await postBackupCloseOnly();
   process.exit(verified ? 1 : 2);

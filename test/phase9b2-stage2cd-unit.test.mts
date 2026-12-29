@@ -599,8 +599,10 @@ function productionLedgerRows(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRATI
 
 function productionLedgerQuery(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRATION_WHITELIST): Query {
   const post069 = ids.includes("069_phase9b2_stage2cd_session_recovery.sql");
+  const post070 = ids.includes("070_phase9b2_stage2cd_production_admission.sql");
   return (async (sql: string) => {
     if (sql.includes("schema_migrations") && sql.includes("checksum")) return productionLedgerRows(ids);
+    if (sql.includes("invoice_gmail_admission_receipt")) return [{ present: post070 }];
     if (sql.includes("to_regclass")) return [{ present: post069 ? 4 : 0 }];
     if (sql.includes("pg_trigger")) return [{ present: post069 ? 4 : 0 }];
     return [];
@@ -608,12 +610,17 @@ function productionLedgerQuery(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRAT
 }
 
 test("production migration ledger requires the exact 8-migration whitelist", async () => {
-  assert.equal(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length, 8);
+  assert.equal(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length, 9);
   const pre069 = await assertMigrationChecksumIntegrity({
     query: productionLedgerQuery(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.slice(0, 7)),
     mode: "production",
   });
   assert.equal(pre069.ok, true);
+  const post069 = await assertMigrationChecksumIntegrity({
+    query: productionLedgerQuery(PRODUCTION_SCHEMA_MIGRATION_WHITELIST.slice(0, 8)),
+    mode: "production",
+  });
+  assert.equal(post069.ok, true);
   const exact = await assertMigrationChecksumIntegrity({
     query: productionLedgerQuery(),
     mode: "production",

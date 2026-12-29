@@ -297,7 +297,7 @@ export async function runDeterministicStage2cdSession(input: {
       }
       const clockTick = await input.deps.fetchJson({
         method: "POST",
-        path: "/internal/api/platform/invoice-gmail/watchdog",
+        path: `/internal/api/platform/invoice-gmail/watchdog?clockOnly=true&sessionId=${encodeURIComponent(sessionId)}`,
         cookie,
       });
       if (!watchdogHealthy(clockTick)) {
@@ -387,7 +387,7 @@ export async function runDeterministicStage2cdSession(input: {
         }
         const tick = await input.deps.fetchJson({
           method: "POST",
-          path: "/internal/api/platform/invoice-gmail/watchdog",
+          path: `/internal/api/platform/invoice-gmail/watchdog?clockOnly=true&sessionId=${encodeURIComponent(sessionId)}`,
           cookie,
         });
         if (!watchdogHealthy(tick)) {
@@ -467,7 +467,7 @@ export async function runDeterministicStage2cdSession(input: {
 
       const confirmedTick = await input.deps.fetchJson({
         method: "POST",
-        path: "/internal/api/platform/invoice-gmail/watchdog",
+        path: `/internal/api/platform/invoice-gmail/watchdog?clockOnly=true&sessionId=${encodeURIComponent(sessionId)}`,
         cookie,
       });
       if (!watchdogHealthy(confirmedTick)) {
@@ -523,6 +523,21 @@ export async function runDeterministicStage2cdSession(input: {
     });
     if (sessionClose.status !== 200 || sessionClose.body.ok !== true || text(sessionClose.body.status) !== "closed") {
       return fail(text(sessionClose.body.reason) || "session_close_failed");
+    }
+    const confirm = await input.deps.fetchJson({
+      method: "POST",
+      path: "/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true",
+      cookie,
+    });
+    const confirmGates = Array.isArray(confirm.body.gates) ? confirm.body.gates as Array<Record<string, unknown>> : [];
+    if (
+      confirm.status !== 200
+      || confirm.body.ok !== true
+      || confirm.body.sessionTerminal !== true
+      || confirmGates.length !== 2
+      || confirmGates.some((row) => row.sendEnabled === true || row.revoked !== true)
+    ) {
+      return fail("terminal_state_unconfirmed");
     }
 
     return sanitizeRunnerReceipt({

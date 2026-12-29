@@ -242,9 +242,14 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069 = [
   "067_a9b2_gmail_anti_duplication.sql",
   "068_phase9b2_stage1_production_gmail.sql",
 ] as const;
-export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
+export const STAGE2CD_PRODUCTION_ADMISSION_MIGRATION_ID = "070_phase9b2_stage2cd_production_admission.sql";
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_069 = [
   ...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069,
   "069_phase9b2_stage2cd_session_recovery.sql",
+] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
+  ...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_069,
+  "070_phase9b2_stage2cd_production_admission.sql",
 ] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
@@ -539,12 +544,22 @@ export async function assertMigrationChecksumIntegrity(input: {
     if (!existsSync(filePath)) return { ok: false, reason: "migration_file_missing" };
   }
   if (input.mode === "production") {
+    const post070 = recordedIds.has(STAGE2CD_PRODUCTION_ADMISSION_MIGRATION_ID);
     const post069 = recordedIds.has(STAGE2CD_SESSION_RECOVERY_MIGRATION_ID);
-    const expectedList = post069 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST : PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069;
+    const expectedList = post070
+      ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST
+      : post069
+        ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_069
+        : PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069;
     const expected = new Set<string>(expectedList);
-    if (PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069.length !== 7 || PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 8) {
+    if (
+      PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069.length !== 7
+      || PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_069.length !== 8
+      || PRODUCTION_SCHEMA_MIGRATION_WHITELIST.length !== 9
+    ) {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
+    if (post070 && !post069) return { ok: false, reason: "schema_070_requires_069" };
     for (const migrationId of expectedList) {
       if (!existsSync(join(directory, migrationId))) return { ok: false, reason: "migration_file_missing" };
       if (!recordedIds.has(migrationId)) return { ok: false, reason: "migration_ledger_incomplete" };
@@ -562,6 +577,11 @@ export async function assertMigrationChecksumIntegrity(input: {
     } else if (schema !== "absent") {
       return { ok: false, reason: "schema_069_ledger_mismatch" };
     }
+    const admission = await input.query<{ present: boolean }>(
+      `SELECT to_regclass('platform.invoice_gmail_admission_receipt') IS NOT NULL AS present`,
+    );
+    if (post070 && admission[0]?.present !== true) return { ok: false, reason: "schema_070_incomplete" };
+    if (!post070 && admission[0]?.present === true) return { ok: false, reason: "schema_070_ledger_mismatch" };
   }
   return { ok: true };
 }

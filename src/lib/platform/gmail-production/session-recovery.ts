@@ -16,6 +16,7 @@ import {
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
+import { consumeAdmissionReceipt, detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
 
 export const STAGE2CD_SESSION_SEED_KIND = "stage2cd-controlled-session-approval";
 export const STAGE2CD_SESSION_SEED_LOCK = "stage2cd-controlled-session-seed";
@@ -106,11 +107,14 @@ export async function runControlledSessionSeed(input: {
   expectedPlanSha256: string;
   sessionId?: string;
   approvalBytes?: Uint8Array;
+  windowStart?: string;
+  windowEnd?: string;
+  codeSha?: string;
+  deploymentAnchor?: string;
 }): Promise<SessionSeedReceipt> {
-  if (input.approvalBytes) {
-    const rawSha = createHash("sha256").update(input.approvalBytes).digest("hex");
-    if (rawSha !== input.approvalSha256.trim().toLowerCase()) return empty("approval_sha256_mismatch");
-  }
+  if (!input.approvalBytes) return empty("approval_bytes_required");
+  const rawSha = createHash("sha256").update(input.approvalBytes).digest("hex");
+  if (rawSha !== input.approvalSha256.trim().toLowerCase()) return empty("approval_sha256_mismatch");
   if (input.authorized !== true) return empty("cli_authorization_required");
   const runId = input.runId.trim();
   const actor = input.actor.trim().toLowerCase();
@@ -121,6 +125,11 @@ export async function runControlledSessionSeed(input: {
   const recoverySchema = await detectStage2cdRecoverySchemaStatus(input.query);
   if (recoverySchema !== "ready") return empty(recoverySchema === "absent" ? "schema_069_required" : "schema_069_partial");
   if (!queryTransactionRunner(input.query)) return empty("seed_failed");
+  if (await detectAdmissionSchemaReady(input.query)) {
+    if (!input.windowStart || !input.windowEnd || !input.codeSha || !input.deploymentAnchor) {
+      return empty("approval_window_required");
+    }
+  }
 
   const fixtures = await buildStage2cdSessionFixtures(runId);
   const plan = planSha256ForSessionFixtures(fixtures);
@@ -140,11 +149,14 @@ export async function runControlledSessionSeed(input: {
       await acquireStage2AdvisoryLock(tx);
       await lockLegacyGatesInBusinessOrder(tx);
       if (await leftoverNeverAcceptedQueuedSynthetic(tx)) throw new Error("legacy_queued_void_required");
-      const existingRun = await tx<{ session_id: string; status: string }>(
-        `SELECT session_id::text AS session_id, status FROM platform.invoice_gmail_controlled_session WHERE run_id = $1`,
+      const existingRun = await tx<{ session_id: string; status: string; approval_sha256: string }>(
+        `SELECT session_id::text AS session_id, status, approval_sha256 FROM platform.invoice_gmail_controlled_session WHERE run_id = $1`,
         [runId],
       );
       if (existingRun[0]) {
+        if (existingRun[0].approval_sha256 !== input.approvalSha256.trim().toLowerCase()) {
+          throw new Error("approval_sha256_mismatch");
+        }
         if (existingRun[0].status === "revoked" || existingRun[0].status === "closed") {
           throw new Error("session_lockback_immutable");
         }
@@ -172,12 +184,36 @@ export async function runControlledSessionSeed(input: {
       );
       if (active.length > 0) throw new Error("session_already_active");
 
+      if (input.windowStart && input.windowEnd && input.codeSha && input.deploymentAnchor) {
+        const consumed = await consumeAdmissionReceipt({
+          query: tx,
+          approvalSha256: input.approvalSha256.trim().toLowerCase(),
+          kind: STAGE2CD_SESSION_SEED_KIND,
+          runId,
+          codeSha: input.codeSha,
+          deploymentAnchor: input.deploymentAnchor,
+          windowStart: input.windowStart,
+          windowEnd: input.windowEnd,
+          actor,
+        });
+        if (!consumed.ok) throw new Error(consumed.reason);
+      }
       const inserted = await tx<{ session_id: string }>(
         `INSERT INTO platform.invoice_gmail_controlled_session (
-           session_id, run_id, org_id, status, approval_sha256, created_by
-         ) VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, 'seeded', $4, $5)
+           session_id, run_id, org_id, status, approval_sha256, created_by, window_start, window_end, code_sha, deployment_anchor
+         ) VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, 'seeded', $4, $5, $6::timestamptz, $7::timestamptz, $8, $9)
          RETURNING session_id::text AS session_id`,
-        [input.sessionId ?? null, runId, STAGE2C_ORG_ID, input.approvalSha256.trim().toLowerCase(), actor],
+        [
+          input.sessionId ?? null,
+          runId,
+          STAGE2C_ORG_ID,
+          input.approvalSha256.trim().toLowerCase(),
+          actor,
+          input.windowStart ?? null,
+          input.windowEnd ?? null,
+          input.codeSha ?? "",
+          input.deploymentAnchor ?? "",
+        ],
       );
       const sessionId = inserted[0]?.session_id;
       if (!sessionId) throw new Error("session_insert_failed");

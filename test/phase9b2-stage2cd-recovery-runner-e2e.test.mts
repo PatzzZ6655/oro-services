@@ -36,6 +36,7 @@ async function openPg() {
   await applyA8MockOutboxFixture(db);
   await db.query(migrationSql("068_phase9b2_stage1_production_gmail.sql"));
   await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
+  await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
 }
@@ -110,11 +111,19 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     [familyKey, LEGACY_ABORTED_S901_OUTBOX_ID, "claim-s901-abort"],
   );
   await closeBothBrandsOnFatalSend({ query: db.query, updatedBy: "stage2-backup-close-only" });
+  const windowStart = new Date(Date.now() - 60_000).toISOString();
+  const windowEnd = new Date(Date.now() + 60 * 60_000).toISOString();
+  const voidBytes = Buffer.from(`void-${runId}`);
   const voided = await voidNeverAcceptedQueuedOutbox({
     query: db.query,
     outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
     actor: "pat.z@orosvc.com",
     authorized: true,
+    approvalSha256: createHash("sha256").update(voidBytes).digest("hex"),
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
   });
   assert.equal(voided.ok, true, voided.reason);
   const fixtures = await buildStage2cdSessionFixtures(runId);
@@ -124,7 +133,12 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     runId,
     actor: "pat.z@orosvc.com",
     approvalSha256: createHash("sha256").update(runId).digest("hex"),
+    approvalBytes: Buffer.from(runId),
     expectedPlanSha256: planSha256ForSessionFixtures(fixtures),
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
   });
   assert.equal(seeded.ok, true, seeded.reason);
   return { sessionId: seeded.sessionId, fixtures };

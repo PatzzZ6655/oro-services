@@ -37,9 +37,14 @@ if (!process.argv.includes("--run")) {
 }
 if (process.argv.includes("--database-url")) refuse("argv_database_url_forbidden");
 if (!process.argv.includes("--authorize-stage2cd-session-seed")) refuse("cli_authorization_required");
-if (process.argv.includes("--production-mode")) refuse("production_mode_unapproved");
-if (!process.argv.includes("--isolated-test-mode") && !process.argv.includes("--isolated-local")) refuse("isolated_local_required");
-const mode = "isolated" as const;
+const productionMode = process.argv.includes("--production-mode");
+if (productionMode && (process.env.STAGE2CD_PRODUCTION_ADMISSION_ENABLED ?? "").trim() !== "true") {
+  refuse("production_mode_unapproved");
+}
+if (!productionMode && !process.argv.includes("--isolated-test-mode") && !process.argv.includes("--isolated-local")) {
+  refuse("isolated_local_required");
+}
+const mode = productionMode ? "production" as const : "isolated" as const;
 
 const approvalFile = arg("--approval-file");
 const approvalSha256 = arg("--expected-approval-sha256");
@@ -69,6 +74,8 @@ if (!prepared.ok) refuse(prepared.reason);
 const fixtures = await buildStage2cdSessionFixtures(runId);
 const plan = planSha256ForSessionFixtures(fixtures);
 if (prepared.approval.plan_sha256 !== plan) refuse("approval_plan_sha256_mismatch");
+const expectedAnchor = (process.env.STAGE2CD_DEPLOYMENT_ANCHOR ?? "").trim();
+if (!expectedAnchor || prepared.approval.deployment_anchor !== expectedAnchor) refuse("deployment_anchor_mismatch");
 const manifest = prepared.raw as { fixtures?: Array<Record<string, string>>; run_id?: string };
 if ((manifest.run_id ?? "").trim() !== runId) refuse("run_id_mismatch");
 if (!Array.isArray(manifest.fixtures) || manifest.fixtures.length !== 2) refuse("approval_fixtures_required");
@@ -107,6 +114,10 @@ try {
     approvalSha256: prepared.sha256,
     expectedPlanSha256: prepared.approval.plan_sha256,
     approvalBytes: approvalBytes.bytes,
+    windowStart: prepared.approval.window_start,
+    windowEnd: prepared.approval.window_end,
+    codeSha: prepared.approval.code_sha,
+    deploymentAnchor: prepared.approval.deployment_anchor,
   });
   const receipt = {
     ...result,

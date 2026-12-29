@@ -24,11 +24,13 @@ import {
   type SafeEntryMode,
 } from "@/lib/platform/gmail-production/production-safe-entry";
 import { detectStage1SchemaReady, detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-production/schema-ready";
+import { detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
 import { STAGE2C_ORG_ID } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const STAGE2CD_RECOVERY_DATABASE_URL_ENV = "STAGE2CD_RECOVERY_DATABASE_URL";
 export const STAGE2CD_SESSION_SEED_KIND = "stage2cd-controlled-session-approval";
 export const STAGE2CD_LEGACY_VOID_KIND = "stage2cd-legacy-queued-void-approval";
+export const STAGE2CD_ABORTED_SESSION_VOID_KIND = "stage2cd-aborted-session-queued-void-approval";
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const FULL_CODE_SHA = /^[a-f0-9]{40}$/;
@@ -40,6 +42,8 @@ export type RecoveryApprovalBase = {
   org_id: string;
   code_sha: string;
   plan_sha256: string;
+  deployment_anchor: string;
+  recipient: string;
   target: ProductionSafeEntryTarget;
 };
 
@@ -81,6 +85,8 @@ export function parseRecoveryApprovalBase(
     org_id: requiredText(root.org_id),
     code_sha: requiredText(root.code_sha).toLowerCase(),
     plan_sha256: requiredText(root.plan_sha256).toLowerCase(),
+    deployment_anchor: requiredText(root.deployment_anchor),
+    recipient: requiredText(root.recipient).toLowerCase(),
     target: {
       project: requiredText(targetRaw.project),
       branch: requiredText(targetRaw.branch),
@@ -97,6 +103,8 @@ export function parseRecoveryApprovalBase(
   }
   if (!FULL_CODE_SHA.test(approval.code_sha)) return { ok: false, reason: "approval_code_sha_required" };
   if (!SHA256_HEX.test(approval.plan_sha256)) return { ok: false, reason: "approval_plan_sha256_mismatch" };
+  if (!approval.deployment_anchor) return { ok: false, reason: "deployment_anchor_required" };
+  if (approval.recipient !== "zhuyubskl@gmail.com") return { ok: false, reason: "synthetic_recipient_required" };
   for (const key of ["project", "branch", "endpoint", "database", "role"] as const) {
     if (!approval.target[key]) return { ok: false, reason: mode === "production" ? "empty_production_metadata_rejected" : "approval_target_incomplete" };
   }
@@ -170,6 +178,9 @@ export async function assertRecoveryDatabaseReady(input: {
   if (!identity.ok) return identity;
   if (!(await detectStage1SchemaReady(input.query))) return { ok: false, reason: "schema_068_required" };
   if (!(await detectStage2cdRecoverySchemaReady(input.query))) return { ok: false, reason: "schema_069_required" };
+  if (input.mode === "production" && !(await detectAdmissionSchemaReady(input.query))) {
+    return { ok: false, reason: "schema_070_required" };
+  }
   const migrations = await assertMigrationChecksumIntegrity({ query: input.query, mode: input.mode });
   if (!migrations.ok) return migrations;
   try {

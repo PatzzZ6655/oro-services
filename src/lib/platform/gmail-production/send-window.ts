@@ -11,6 +11,8 @@ import { detectStage2cdRecoverySchemaReady } from "@/lib/platform/gmail-producti
 import { readSessionIdForInvoice } from "@/lib/platform/gmail-production/session-gate";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { createInvoiceSendApproval, type InvoiceSendApproval } from "@/lib/platform/gmail-production/approval";
+import { detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
+import { STAGE2_ADVISORY_LOCK, lockSessionGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
 
 export const APPROVAL_WINDOW_MS = 15 * 60 * 1000;
 export const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
@@ -97,14 +99,23 @@ async function checkBudgetOnTx(tx: Query, input: {
     return { ok: false, reason: "companion_pdf_hash_mismatch" };
   }
   const sessionScoped = isStage2cdSessionSyntheticNumber(number);
+  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [STAGE2_ADVISORY_LOCK]);
   if (sessionScoped) {
     if (!(await detectStage2cdRecoverySchemaReady(tx))) return { ok: false, reason: "schema_069_required" };
+    if (!(await detectAdmissionSchemaReady(tx))) return { ok: false, reason: "schema_070_required" };
     const sessionId = await readSessionIdForInvoice(tx, number);
     if (!sessionId) return { ok: false, reason: "session_missing" };
-    const session = await tx<{ status: string }>(
-      `SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid FOR UPDATE`,
+    const session = await tx<{ status: string; window_start: string | Date | null; window_end: string | Date | null }>(
+      `SELECT status, window_start, window_end FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid FOR UPDATE`,
       [sessionId],
     );
+    await lockSessionGatesInBusinessOrder(tx, sessionId);
+    if (!session[0]?.window_start || !session[0]?.window_end) return { ok: false, reason: "approval_window_required" };
+    const clock = await tx<{ open: boolean }>(
+      `SELECT clock_timestamp() >= $1::timestamptz AND clock_timestamp() <= $2::timestamptz AS open`,
+      [session[0].window_start, session[0].window_end],
+    );
+    if (clock[0]?.open !== true) return { ok: false, reason: "approval_window_closed" };
     if (!session[0] || session[0].status === "revoked" || session[0].status === "closed") {
       return { ok: false, reason: "session_lockback_immutable" };
     }

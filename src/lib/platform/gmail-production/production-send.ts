@@ -599,11 +599,9 @@ export async function atomicBeforePost(input: {
       );
       const sessionScoped = isStage2cdSessionSyntheticNumber(approvalInvoice[0]?.invoice_number);
       const sessionId = sessionScoped ? await readSessionIdForInvoice(tx, approvalInvoice[0]!.invoice_number) : null;
-      if (sessionId) {
-        await lockControlledSessionRow(tx, sessionId);
-        await lockSessionGatesInBusinessOrder(tx, sessionId);
-      }
+      if (sessionId) await lockControlledSessionRow(tx, sessionId);
       await lockLegacyGatesInBusinessOrder(tx, input.orgId);
+      if (sessionId) await lockSessionGatesInBusinessOrder(tx, sessionId);
       const gate = sessionScoped
         ? (sessionId
           ? await tx<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(

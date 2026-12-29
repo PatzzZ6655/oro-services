@@ -11,6 +11,7 @@ import {
   lockLegacyGatesInBusinessOrder,
   lockSessionGatesInBusinessOrder,
 } from "@/lib/platform/gmail-production/lock-order";
+import { detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
 
 async function withSessionTx<T>(query: Query, fn: (tx: Query) => Promise<T>): Promise<T> {
   if (queryTransactionRunner(query)) return runQueryTransaction(query, fn);
@@ -128,6 +129,17 @@ export async function writeSessionSendGate(input: {
     if (!session) return { ok: false, reason: "session_missing" };
     if (session.status === "revoked" || session.status === "closed") {
       return { ok: false, reason: "session_lockback_immutable" };
+    }
+    if (await detectAdmissionSchemaReady(tx)) {
+      const window = await tx<{ window_start: string | Date | null; window_end: string | Date | null; open: boolean }>(
+        `SELECT window_start, window_end,
+                clock_timestamp() >= window_start AND clock_timestamp() <= window_end AS open
+           FROM platform.invoice_gmail_controlled_session
+          WHERE session_id = $1::uuid`,
+        [input.sessionId],
+      );
+      if (!window[0]?.window_start || !window[0]?.window_end) return { ok: false, reason: "approval_window_required" };
+      if (window[0].open !== true) return { ok: false, reason: "approval_window_closed" };
     }
     if (!input.sessionDeadline || !Number.isFinite(input.sessionDeadline.getTime())) {
       return { ok: false, reason: "session_deadline_required" };

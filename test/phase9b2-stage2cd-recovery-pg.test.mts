@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { openIsolatedPg } from "./isolated-pg";
@@ -36,11 +37,28 @@ function migrationSql(name: string): string {
   return readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
 }
 
+const ADMISSION_CODE_SHA = "ab".repeat(20);
+const ADMISSION_ANCHOR = "isolated-admission-anchor";
+function admissionFields(label: string) {
+  const approvalBytes = Buffer.from(label);
+  return {
+    approvalBytes,
+    approvalSha256: createHash("sha256").update(approvalBytes).digest("hex"),
+    windowStart: new Date(Date.now() - 60_000).toISOString(),
+    windowEnd: new Date(Date.now() + 60 * 60_000).toISOString(),
+    codeSha: ADMISSION_CODE_SHA,
+    deploymentAnchor: ADMISSION_ANCHOR,
+  };
+}
+
 async function openPg(with069: boolean) {
   const db = await openIsolatedPg();
   await applyA8MockOutboxFixture(db);
   await db.query(migrationSql("068_phase9b2_stage1_production_gmail.sql"));
-  if (with069) await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
+  if (with069) {
+    await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
+    await db.query(migrationSql("070_phase9b2_stage2cd_production_admission.sql"));
+  }
   await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
   return db;
 }
@@ -198,8 +216,8 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       authorized: true,
       runId: "recovery-run-1",
       actor: "pat.z@orosvc.com",
-      approvalSha256: "a".repeat(64),
       expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("recovery-run-1")),
+      ...admissionFields("recovery-run-1"),
     });
     assert.equal(blockedSeed.ok, false);
     assert.equal(blockedSeed.reason, "legacy_queued_void_required");
@@ -209,6 +227,7 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
       actor: "pat.z@orosvc.com",
       authorized: true,
+      ...admissionFields("legacy-void-1"),
     });
     assert.equal(rejected.ok, true, rejected.reason);
     const preserved = await db.query<{ status: string; last_error: string }>(
@@ -235,6 +254,7 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
       actor: "pat.z@orosvc.com",
       authorized: true,
+      ...admissionFields("legacy-void-1"),
     });
     assert.equal(failClosed.ok, true);
     assert.equal(failClosed.idempotent, true);
@@ -244,8 +264,8 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
       authorized: true,
       runId: "recovery-run-1",
       actor: "pat.z@orosvc.com",
-      approvalSha256: "a".repeat(64),
       expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("recovery-run-1")),
+      ...admissionFields("recovery-run-1"),
     });
     assert.equal(seeded.ok, true, seeded.reason);
     const sessionFixture = (await buildStage2cdSessionFixtures("recovery-run-1")).find((item) => item.business === "emoro")!;
@@ -433,6 +453,7 @@ test("void fails closed unless both legacy gates are already revoked", async () 
     const denied = await voidNeverAcceptedQueuedOutbox({
       query: db.query, outboxId: LEGACY_ABORTED_S901_OUTBOX_ID, actor: "pat.z@orosvc.com", authorized: true,
       invoiceNumber: emoro.invoiceNumber, jobId: emoro.jobId, business: "emoro",
+      ...admissionFields("legacy-void-gate"),
     });
     assert.equal(denied.ok, false);
     assert.equal(denied.reason, "legacy_gate_not_revoked");

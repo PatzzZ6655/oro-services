@@ -34,9 +34,14 @@ if (!process.argv.includes("--run")) {
 }
 if (process.argv.includes("--database-url")) refuse("argv_database_url_forbidden");
 if (!process.argv.includes("--authorize-stage2cd-legacy-queued-void")) refuse("cli_authorization_required");
-if (process.argv.includes("--production-mode")) refuse("production_mode_unapproved");
-if (!process.argv.includes("--isolated-test-mode") && !process.argv.includes("--isolated-local")) refuse("isolated_local_required");
-const mode = "isolated" as const;
+const productionMode = process.argv.includes("--production-mode");
+if (productionMode && (process.env.STAGE2CD_PRODUCTION_ADMISSION_ENABLED ?? "").trim() !== "true") {
+  refuse("production_mode_unapproved");
+}
+if (!productionMode && !process.argv.includes("--isolated-test-mode") && !process.argv.includes("--isolated-local")) {
+  refuse("isolated_local_required");
+}
+const mode = productionMode ? "production" as const : "isolated" as const;
 
 const approvalFile = arg("--approval-file");
 const approvalSha256 = arg("--expected-approval-sha256");
@@ -65,6 +70,8 @@ const prepared = prepareRecoveryConnect({
   expectedKind: STAGE2CD_LEGACY_VOID_KIND,
 });
 if (!prepared.ok) refuse(prepared.reason);
+const expectedAnchor = (process.env.STAGE2CD_DEPLOYMENT_ANCHOR ?? "").trim();
+if (!expectedAnchor || prepared.approval.deployment_anchor !== expectedAnchor) refuse("deployment_anchor_mismatch");
 const manifest = prepared.raw as { outbox_id?: string; invoice_number?: string; job_id?: string; business?: string };
 if ((manifest.outbox_id ?? "").trim() !== outboxId) refuse("outbox_id_mismatch");
 if ((manifest.invoice_number ?? "").trim() !== invoiceNumber) refuse("invoice_mismatch");
@@ -94,6 +101,11 @@ try {
     outboxId,
     actor,
     authorized: true,
+    approvalSha256: prepared.sha256,
+    windowStart: prepared.approval.window_start,
+    windowEnd: prepared.approval.window_end,
+    codeSha: prepared.approval.code_sha,
+    deploymentAnchor: prepared.approval.deployment_anchor,
     invoiceNumber,
     jobId,
     business,

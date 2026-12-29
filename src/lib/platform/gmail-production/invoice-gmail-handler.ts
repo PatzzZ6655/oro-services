@@ -36,6 +36,9 @@ import { readDbClock } from "@/lib/platform/gmail-production/send-window";
 import { isUnifiedSyntheticRecord } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { staffRole } from "@/lib/auth/session";
+import { createHash } from "node:crypto";
+import { readDeploymentAnchor } from "@/lib/platform/gmail-production/admission";
+import { readExecutingCodeSha } from "@/lib/platform/gmail-production/production-safe-entry";
 
 function disabled(mode: string): Response {
   return drawingsJson({ ok: false, mode, sent: false, reason: "disabled", message: "Production Gmail is off. Nothing was sent." }, 403);
@@ -380,6 +383,9 @@ export async function handleInvoiceGmailRequest(input: {
   }
 
   if (mode === "session_close") {
+    if (!input.session?.email || staffRole(input.session.email) !== "owner") {
+      return drawingsJson({ ok: false, message: "This request is not authorized." }, input.session?.email ? 403 : 401);
+    }
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
     if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
     const closed = await finalizeControlledSession({
@@ -393,6 +399,44 @@ export async function handleInvoiceGmailRequest(input: {
 
   if (mode === "void_legacy_queued") {
     if (!invoiceGmailProductionLegacyVoidEnabled(env)) return disabled(mode);
+    if (!input.session?.email || staffRole(input.session.email) !== "owner") {
+      return drawingsJson({ ok: false, message: "This request is not authorized." }, input.session?.email ? 403 : 401);
+    }
+    const manifestRaw = typeof body.approvalManifest === "string" ? body.approvalManifest : "";
+    const approvalSha256 = typeof body.approvalSha256 === "string" ? body.approvalSha256.trim().toLowerCase() : "";
+    if (!manifestRaw || !/^[a-f0-9]{64}$/.test(approvalSha256)) {
+      return drawingsJson({ ok: false, reason: "approval_manifest_required" }, 400);
+    }
+    const manifestBytes = Buffer.from(manifestRaw, "utf8");
+    const manifestSha = createHash("sha256").update(manifestBytes).digest("hex");
+    if (manifestSha !== approvalSha256) return drawingsJson({ ok: false, reason: "approval_sha256_mismatch" }, 409);
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
+    } catch {
+      return drawingsJson({ ok: false, reason: "approval_manifest_invalid" }, 400);
+    }
+    const windowStart = typeof manifest.window_start === "string" ? manifest.window_start : "";
+    const windowEnd = typeof manifest.window_end === "string" ? manifest.window_end : "";
+    const codeSha = typeof manifest.code_sha === "string" ? manifest.code_sha.trim().toLowerCase() : "";
+    const deploymentAnchor = typeof manifest.deployment_anchor === "string" ? manifest.deployment_anchor.trim() : "";
+    if (manifest.kind !== "stage2cd-legacy-queued-void-approval") {
+      return drawingsJson({ ok: false, reason: "approval_kind_mismatch" }, 409);
+    }
+    if (String(manifest.recipient ?? "").trim().toLowerCase() !== "zhuyubskl@gmail.com") {
+      return drawingsJson({ ok: false, reason: "synthetic_recipient_required" }, 409);
+    }
+    if (!windowStart || !windowEnd || !codeSha || !deploymentAnchor) {
+      return drawingsJson({ ok: false, reason: "approval_window_required" }, 409);
+    }
+    const expectedAnchor = readDeploymentAnchor(env);
+    if (!expectedAnchor || deploymentAnchor !== expectedAnchor) {
+      return drawingsJson({ ok: false, reason: "deployment_anchor_mismatch" }, 409);
+    }
+    const expectedCodeSha = (env.STAGE2CD_CODE_SHA ?? readExecutingCodeSha() ?? "").trim().toLowerCase();
+    if (!/^[a-f0-9]{40}$/.test(expectedCodeSha) || codeSha !== expectedCodeSha) {
+      return drawingsJson({ ok: false, reason: "approval_code_sha_mismatch" }, 409);
+    }
     const outboxId = typeof body.outboxId === "string" ? body.outboxId : "";
     const voided = await voidNeverAcceptedQueuedOutbox({
       query: input.query,
@@ -404,6 +448,11 @@ export async function handleInvoiceGmailRequest(input: {
       invoiceNumber,
       jobId,
       business: bound.record.business,
+      approvalSha256,
+      windowStart,
+      windowEnd,
+      codeSha,
+      deploymentAnchor,
     });
     return drawingsJson(voided, voided.ok ? 200 : 409);
   }
