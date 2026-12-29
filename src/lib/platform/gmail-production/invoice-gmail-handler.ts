@@ -312,6 +312,14 @@ export async function handleInvoiceGmailRequest(input: {
       business: loaded.record.business,
     });
     if (!brandAllowed.ok) return drawingsJson({ ok: false, reason: brandAllowed.reason }, 409);
+    if (mode === "approve") {
+      const { assertReadableSessionMode, strictReconcileGuard } = await import("@/lib/platform/gmail-production/emporo-only");
+      const sessionMode = await assertReadableSessionMode(input.query, boundSession);
+      if (!sessionMode.ok) return drawingsJson({ ok: false, reason: sessionMode.reason }, 409);
+      if (sessionMode.mode === "emporo_only" && !strictReconcileGuard(env).ok) {
+        return drawingsJson({ ok: false, reason: "strict_reconcile_guard_failed" }, 409);
+      }
+    }
   }
 
   if (mode === "approve") {

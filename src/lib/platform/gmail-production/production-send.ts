@@ -942,10 +942,12 @@ export async function dispatchProductionGmailSend(input: {
   if (isStage2cdSessionSyntheticNumber(approval.invoiceNumber)) {
     const sessionId = await readSessionIdForInvoice(input.query, approval.invoiceNumber);
     if (!sessionId) return empty("session_missing", "blocked");
-    const { assertEmporoOnlyBrandAllowed, readSessionSendMode, strictReconcileGuard } = await import("@/lib/platform/gmail-production/emporo-only");
+    const { assertEmporoOnlyBrandAllowed, assertReadableSessionMode, strictReconcileGuard } = await import("@/lib/platform/gmail-production/emporo-only");
     const brandAllowed = await assertEmporoOnlyBrandAllowed({ query: input.query, sessionId, business: approval.business });
     if (!brandAllowed.ok) return empty(brandAllowed.reason, "blocked");
-    if (await readSessionSendMode(input.query, sessionId) === "emporo_only" && !strictReconcileGuard(env).ok) {
+    const sessionMode = await assertReadableSessionMode(input.query, sessionId);
+    if (!sessionMode.ok) return empty(sessionMode.reason, "blocked");
+    if (sessionMode.mode === "emporo_only" && !strictReconcileGuard(env).ok) {
       return empty("strict_reconcile_guard_failed", "blocked");
     }
     const sessionGate = await assertSessionSendGateOpen({

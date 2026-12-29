@@ -28,6 +28,7 @@ const RECEIPT_BRAND_FIELDS = [
   "sessionDeadline",
   "providerMessageId",
   "undoWindowMs",
+  "baselineEvidence",
 ] as const;
 
 export type RunnerBrand = (typeof STAGE2CD_RUNNER_BRANDS)[number];
@@ -180,16 +181,14 @@ export function sendPayload(plan: RunnerBrandPlan, approvalId: string, outboxId:
 
 export function backupCloseOnlyVerified(response: RunnerHttpResponse): boolean {
   if (response.status !== 200 || response.body.ok !== true) return false;
-  if (Number(response.body.locked) < 1 || response.body.fatalLockbackFailed === true) return false;
+  if (Number(response.body.locked) < 2 || response.body.fatalLockbackFailed === true) return false;
   if (response.body.sessionTerminal !== true) return false;
   const gates = Array.isArray(response.body.gates) ? response.body.gates as Array<Record<string, unknown>> : [];
   if (gates.length !== 2) return false;
   const brands = gates.map((row) => text(row.business));
-  if (brands.length < 1 || brands.length > 2) return false;
-  if (brands.length === 2 && (brands.filter((brand) => brand === "emoro").length !== 1 || brands.filter((brand) => brand === "emporo").length !== 1)) {
+  if (brands.length !== 2 || brands.filter((brand) => brand === "emoro").length !== 1 || brands.filter((brand) => brand === "emporo").length !== 1) {
     return false;
   }
-  if (brands.length === 1 && brands[0] !== "emoro" && brands[0] !== "emporo") return false;
   return gates.every((row) => row.sendEnabled === false && row.revoked === true);
 }
 
@@ -290,6 +289,7 @@ export async function runDeterministicStage2cdSession(input: {
   const brandNames = input.brands.map((brand) => brand.business);
   if (new Set(brandNames).size !== brandNames.length) return empty("brand_duplicate");
   if (input.brands.length === 0 || input.brands.length > 2) return empty("brand_count_invalid");
+  if (input.brands.length === 1 && input.brands[0]?.business !== "emporo") return empty("emporo_only_brand_required");
   if (input.brands.length === 2 && !(brandNames.includes("emoro") && brandNames.includes("emporo"))) return empty("brand_mismatch");
 
   const fail = async (reason: string, extra: Record<string, unknown> = {}): Promise<RunnerReceipt> => {
@@ -432,6 +432,7 @@ export async function runDeterministicStage2cdSession(input: {
       });
 
       let providerMessageId = text(sent.body.providerMessageId);
+      let baselineEvidence: unknown = sent.body.baselineEvidence;
       if (sent.status === 200 && sent.body.ok === true && terminalSentConfirmed(sent.body)) {
         const sendIdentity = requireMatch(sent.body, plan, ["orgId", "business", "jobId", "invoiceNumber", "sessionId"]);
         if (!sendIdentity.ok) return fail(sendIdentity.reason, { business: plan.business });
@@ -476,6 +477,7 @@ export async function runDeterministicStage2cdSession(input: {
           return fail("provider_message_id_mismatch", { business: plan.business });
         }
         providerMessageId = reconcileProviderId;
+        if (reconciled.body.baselineEvidence !== undefined) baselineEvidence = reconciled.body.baselineEvidence;
       } else {
         return fail(text(sent.body.reason) || "send_failed", { business: plan.business });
       }
@@ -533,6 +535,7 @@ export async function runDeterministicStage2cdSession(input: {
         sessionDeadline: openedDeadline,
         providerMessageId,
         undoWindowMs: UNDO_SEND_WINDOW_MS,
+        baselineEvidence,
       }));
     }
 

@@ -17,9 +17,9 @@ export const STAGE2CD_PINNED_RECONCILE_MODE = "gmail_metadata_bounded";
 export type Stage2cdSendMode = typeof STAGE2CD_EMPORO_ONLY_MODE | typeof STAGE2CD_DUAL_BRAND_MODE;
 
 export function parseStage2cdSendMode(value: unknown): Stage2cdSendMode | null {
-  const mode = typeof value === "string" ? value.trim() : "";
-  if (!mode || mode === STAGE2CD_DUAL_BRAND_MODE) return STAGE2CD_DUAL_BRAND_MODE;
-  if (mode === STAGE2CD_EMPORO_ONLY_MODE) return STAGE2CD_EMPORO_ONLY_MODE;
+  if (value === undefined) return STAGE2CD_DUAL_BRAND_MODE;
+  if (value === STAGE2CD_DUAL_BRAND_MODE) return STAGE2CD_DUAL_BRAND_MODE;
+  if (value === STAGE2CD_EMPORO_ONLY_MODE) return STAGE2CD_EMPORO_ONLY_MODE;
   return null;
 }
 
@@ -47,7 +47,7 @@ export async function readSessionSendMode(query: Query, sessionId: string): Prom
   const rows = await query<{ business: string }>(
     `SELECT business FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid ORDER BY business`,
     [sessionId],
-  ).catch(() => []);
+  );
   if (rows.length === 2 && rows.some((row) => row.business === "emoro") && rows.some((row) => row.business === "emporo")) {
     return STAGE2CD_DUAL_BRAND_MODE;
   }
@@ -60,8 +60,25 @@ export async function assertEmporoOnlyBrandAllowed(input: {
   sessionId: string;
   business: string;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const mode = await readSessionSendMode(input.query, input.sessionId);
-  if (mode !== STAGE2CD_EMPORO_ONLY_MODE) return { ok: true };
-  if (input.business !== "emporo") return { ok: false, reason: "emporo_only_brand_rejected" };
+  let mode: Stage2cdSendMode | null;
+  try {
+    mode = await readSessionSendMode(input.query, input.sessionId);
+  } catch {
+    return { ok: false, reason: "session_mode_unreadable" };
+  }
+  if (!mode) return { ok: false, reason: "session_mode_unreadable" };
+  if (mode === STAGE2CD_EMPORO_ONLY_MODE && input.business !== "emporo") {
+    return { ok: false, reason: "emporo_only_brand_rejected" };
+  }
   return { ok: true };
+}
+
+export async function assertReadableSessionMode(query: Query, sessionId: string): Promise<{ ok: true; mode: Stage2cdSendMode } | { ok: false; reason: string }> {
+  try {
+    const mode = await readSessionSendMode(query, sessionId);
+    if (!mode) return { ok: false, reason: "session_mode_unreadable" };
+    return { ok: true, mode };
+  } catch {
+    return { ok: false, reason: "session_mode_unreadable" };
+  }
 }

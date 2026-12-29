@@ -430,7 +430,13 @@ async function runFailureScenario(input: {
       const receipt = await runDeterministicStage2cdSession({
         env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
-        brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
+        brands: fixtures.map((fixture) => ({
+          business: fixture.business,
+          jobId: fixture.jobId,
+          invoiceNumber: fixture.invoiceNumber,
+          orgId: "oro",
+          sessionId,
+        })),
         deps: {
           now: () => now.value,
           sleep: async (ms) => { now.value += ms; },
@@ -497,7 +503,7 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
   const db = await openPg();
   try {
     const { sessionId, fixtures } = await seedReadySession(db, "recovery-run-200-1");
-    const emoro = fixtures.find((item) => item.business === "emoro")!;
+    const emporo = fixtures.find((item) => item.business === "emporo")!;
     const now = { value: Date.now() };
     const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-session-1", sends: 0 };
     await withRouteEnv(db, now, gmailState, async () => {
@@ -510,7 +516,7 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
       const receipt = await runDeterministicStage2cdSession({
         env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
-        brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
+        brands: [{ business: "emporo", jobId: emporo.jobId, invoiceNumber: emporo.invoiceNumber, orgId: "oro", sessionId }],
         deps: {
           now: () => now.value,
           sleep: async (ms) => { now.value += ms; },

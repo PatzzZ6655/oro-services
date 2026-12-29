@@ -335,6 +335,7 @@ export async function bindOwnerDeployment(input: {
   const bindMode = parseStage2cdSendMode(manifest.send_mode);
   const sessionMode = await readSessionSendMode(input.query, input.sessionId);
   if (!bindMode || !sessionMode || bindMode !== sessionMode) return { ok: false, reason: "send_mode_mismatch" };
+  if (sessionMode === "emporo_only" && !strictReconcileGuard(env).ok) return { ok: false, reason: "strict_reconcile_guard_failed" };
   const runtime = runtimeChecks(manifest, env);
   if (!runtime.ok) return runtime;
   const identity = await assertManifestDatabase(input.query, manifest, env);
@@ -396,6 +397,7 @@ export async function authorizeOwnerSend(input: {
   const manifest = parseManifest(materialized.raw);
   if (!manifest || manifest.kind !== STAGE2CD_CONTROLLED_SEND_KIND) return { ok: false, reason: "approval_kind_mismatch" };
   const sendMode = parseStage2cdSendMode(manifest.send_mode);
+  if (!sendMode) return { ok: false, reason: "send_mode_invalid" };
   if (sendMode === "emporo_only" && !strictReconcileGuard(env).ok) return { ok: false, reason: "strict_reconcile_guard_failed" };
   return authorizeControlledSend({
     query: input.query,
@@ -434,7 +436,9 @@ export async function claimOwnerRunnerStart(input: {
         requireSendAuthorization: true,
       });
       if (!admission.ok) throw new Error(admission.reason);
-      if (await readSessionSendMode(tx, input.sessionId) === "emporo_only" && !strictReconcileGuard(env).ok) {
+      const sessionMode = await readSessionSendMode(tx, input.sessionId);
+      if (!sessionMode) throw new Error("session_mode_unreadable");
+      if (sessionMode === "emporo_only" && !strictReconcileGuard(env).ok) {
         throw new Error("strict_reconcile_guard_failed");
       }
       const rows = await tx<{ session_id: string }>(

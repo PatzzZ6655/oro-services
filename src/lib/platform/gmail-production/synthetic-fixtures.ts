@@ -101,11 +101,9 @@ export async function resolveControlledSyntheticFixtures(input: {
   if (!sessionId) return [];
   const session = await readControlledSession(input.query, sessionId);
   if (!session?.runId) return [];
-  const modeRows = await input.query<{ business: string }>(
-    `SELECT business FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid`,
-    [sessionId],
-  ).catch(() => []);
-  const sendMode = modeRows.length === 1 && modeRows[0]?.business === "emporo" ? "emporo_only" : "dual_brand";
+  const { readSessionSendMode } = await import("@/lib/platform/gmail-production/emporo-only");
+  const sendMode = await readSessionSendMode(input.query, sessionId);
+  if (!sendMode) return [];
   return buildStage2cdSessionFixtures(session.runId, sendMode);
 }
 
