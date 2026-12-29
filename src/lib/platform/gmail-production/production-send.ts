@@ -8,7 +8,11 @@ import { readEmailOutbox } from "@/lib/platform/outbox/store";
 import {
   GMAIL_METADATA_SCOPE,
   reconcileGmailSentByOutboxRef,
+  listAllSentIds,
+  readGmailSentBaseline,
+  GMAIL_SENT_BASELINE_PAYLOAD_KEY,
   type GmailReconcileClient,
+  type GmailSentBaseline,
 } from "@/lib/platform/outbox/gmail-reconcile";
 import { PRODUCTION_GMAIL_RECONCILE_BUDGET_MS } from "@/lib/platform/gmail-production/reconcile-client";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
@@ -85,7 +89,6 @@ export type ProductionSendResult = {
   deliveryState: "sent_confirmed" | "accepted_unverified" | "unknown" | "failed" | "disabled" | "blocked" | "queued";
   providerMessageId: string;
   row: EmailOutboxRow | null;
-  continuation?: string;
   alertRequired?: boolean;
   backupCloseOnlyRequired?: boolean;
   fatalLockbackFailed?: boolean;
@@ -863,6 +866,7 @@ export async function dispatchProductionGmailSend(input: {
   now?: Date;
   store?: DurableAttachmentStore;
   transport?: ProductionSendTransport;
+  gmail?: GmailReconcileClient;
   fetchImpl?: ProductionFetch;
   taxInvoicePdf?: unknown;
   companionPdf?: unknown;
@@ -945,6 +949,58 @@ export async function dispatchProductionGmailSend(input: {
   });
   if (!guarded.ok) return empty(guarded.reason, "blocked");
 
+  const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
+  const modeRaw = (env[INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE_ENV] ?? "").trim();
+  const mode = modeRaw === "gmail_readonly_query" ? "gmail_readonly_query" : "gmail_metadata_bounded";
+  const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
+  let baseline: GmailSentBaseline | null = readGmailSentBaseline(current.payload);
+  if (!baseline) {
+    const ledger = await input.query<{ n: number; attempt_no: number | null }>(
+      `SELECT count(*)::int AS n, min(attempt_no)::int AS attempt_no
+         FROM platform.invoice_gmail_send_attempt_ledger
+        WHERE outbox_id = $1::uuid`,
+      [current.id],
+    ).catch(() => []);
+    if (!ledger[0]) return empty("baseline_ledger_unavailable", "blocked");
+    const attempts = Number(ledger[0].n);
+    if (attempts > 1) {
+      return empty("baseline_attempt_invalid", "blocked");
+    }
+    if (current.claimedAt) return empty("baseline_row_already_claimed", "blocked");
+    let ids: string[] = [];
+    if (input.gmail || (!input.transport && !input.allowStage1MockSynthetic)) {
+      const client = input.gmail ?? (await import("@/lib/platform/gmail-production/reconcile-client")).createProductionGmailReconcileClient({
+        env,
+        fetchImpl: input.fetchImpl,
+        deadlineMs: Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS,
+      });
+      if (!mailbox) return empty("baseline_mailbox_required", "blocked");
+      try {
+        const profile = await client.getProfile();
+        if ((profile.emailAddress ?? "").trim().toLowerCase() !== mailbox) return empty("mailbox_identity_mismatch", "blocked");
+        const listed = await listAllSentIds({
+          client,
+          mode,
+          scope,
+          claimedAt: now.toISOString(),
+          deadlineMs: Date.now() + PRODUCTION_GMAIL_RECONCILE_BUDGET_MS,
+        });
+        if (!listed.ok) return empty(listed.detail === "gmail_rate_limited" ? "gmail_rate_limited" : "baseline_capture_failed", "blocked");
+        ids = listed.ids;
+      } catch (error) {
+        const text = error instanceof Error ? error.message : "baseline_capture_failed";
+        return empty(/rate.?limit|429/i.test(text) ? "gmail_rate_limited" : "baseline_capture_failed", "blocked");
+      }
+    }
+    baseline = {
+      outboxId: current.id,
+      reconciliationRef: current.reconciliationRef,
+      mailbox: mailbox || "mock-transport",
+      capturedAt: now.toISOString(),
+      ids,
+    };
+  }
+
   const claimToken = crypto.randomUUID();
   let outbox: EmailOutboxRow | null = null;
   try {
@@ -969,11 +1025,12 @@ export async function dispatchProductionGmailSend(input: {
       if (lockedMismatch) throw new Error(lockedMismatch);
       const claimedOutbox = await tx<Parameters<typeof asEmailOutboxRow>[0]>(
         `UPDATE platform.email_outbox
-            SET status = 'sending', claimed_at = $2, claim_token = $3, attempt_count = attempt_count + 1, updated_at = $2
+            SET status = 'sending', claimed_at = $2, claim_token = $3, attempt_count = attempt_count + 1,
+                payload = payload || $4::jsonb, updated_at = $2
           WHERE id = $1::uuid AND status = 'queued' AND claimed_at IS NULL AND canceled_at IS NULL
             AND scheduled_send_at <= $2
           RETURNING ${OUTBOX_RETURNING}`,
-        [row.id, now.toISOString(), claimToken],
+        [row.id, now.toISOString(), claimToken, JSON.stringify({ [GMAIL_SENT_BASELINE_PAYLOAD_KEY]: baseline })],
       );
       if (!claimedOutbox[0]) throw new Error("claim_conflict");
       return asEmailOutboxRow(claimedOutbox[0]);
@@ -1250,9 +1307,6 @@ export async function recoverUnknownProductionSend(input: {
   env?: Record<string, string | undefined>;
   now?: Date;
   deadlineMs?: number;
-  continuation?: string;
-  continuationSecret?: string;
-  sessionId?: string;
 }): Promise<ProductionSendResult> {
   const env = input.env ?? process.env;
   const started = Date.now();
@@ -1295,10 +1349,10 @@ export async function recoverUnknownProductionSend(input: {
   const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
   const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
   if (!mode || !mailbox) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
-  let attempts: { n: number }[];
+  let attempts: { n: number; attempt_no: number | null; claim_token: string | null; family_key: string | null }[];
   try {
-    attempts = await input.query<{ n: number }>(
-      `SELECT count(*)::int AS n
+    attempts = await input.query<{ n: number; attempt_no: number | null; claim_token: string | null; family_key: string | null }>(
+      `SELECT count(*)::int AS n, min(attempt_no)::int AS attempt_no, min(claim_token) AS claim_token, min(family_key) AS family_key
          FROM platform.invoice_gmail_send_attempt_ledger
         WHERE outbox_id = $1::uuid AND org_id = $2 AND business = $3`,
       [current.id, current.orgId, current.business],
@@ -1307,29 +1361,47 @@ export async function recoverUnknownProductionSend(input: {
     logRecovery("attempt_ledger", started, { ok: false, reason: "attempt_ledger_unavailable" });
     return { ...empty("attempt_ledger_unavailable", current.status, "unknown"), row: current };
   }
-  if (!attempts[0] || Number(attempts[0].n) !== 1) {
+  if (!attempts[0] || Number(attempts[0].n) !== 1 || Number(attempts[0].attempt_no ?? 0) !== 1) {
     logRecovery("attempt_ledger", started, { ok: false, reason: "attempt_ledger_not_unique" });
     return { ...empty("attempt_ledger_not_unique", current.status, "unknown"), row: current };
   }
-  const { pinnedUnknownEmoroDuplicateProof, UNKNOWN_EMORO_SESSION_ID } = await import("@/lib/platform/gmail-production/unknown-emoro-evidence");
-  if (input.sessionId) {
+  if ((attempts[0].claim_token ?? "") !== barrier.claimToken || (attempts[0].family_key ?? "") !== barrier.familyKey) {
+    return { ...empty("attempt_ledger_barrier_mismatch", current.status, "unknown"), row: current };
+  }
+  if (barrier.outboxId !== current.id) return empty("family_barrier_mismatch", current.status);
+  const { pinnedUnknownEmoroDuplicateProof, UNKNOWN_EMORO_OUTBOX_ID, UNKNOWN_EMORO_SESSION_ID, readPinnedUnknownEmoroEvidence } = await import("@/lib/platform/gmail-production/unknown-emoro-evidence");
+  const pinnedRow = current.id === UNKNOWN_EMORO_OUTBOX_ID;
+  let pinned = false;
+  if (pinnedRow) {
+    const evidence = readPinnedUnknownEmoroEvidence();
+    if (!evidence.ok) return { ...empty("pinned_evidence_required", current.status, "unknown"), row: current };
+    if (mailbox !== evidence.evidence.mailbox) return { ...empty("mailbox_identity_mismatch", current.status, "unknown"), row: current };
+    const invoiceNumber = String(current.payload.invoiceNumber ?? "");
+    const derivedSession = await readSessionIdForInvoice(input.query, invoiceNumber)
+      ?? (await input.query<{ session_id: string }>(
+        `SELECT session_id::text AS session_id FROM platform.invoice_gmail_session_fixture WHERE invoice_number = $1`,
+        [invoiceNumber],
+      ).catch(() => []))[0]?.session_id
+      ?? null;
+    if (derivedSession !== UNKNOWN_EMORO_SESSION_ID) {
+      return { ...empty("pinned_session_mismatch", current.status, "unknown"), row: current };
+    }
     const session = await input.query<{ status: string }>(
       `SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`,
-      [input.sessionId],
+      [derivedSession],
     ).catch(() => []);
     if (!session[0] || session[0].status !== "revoked") {
       return { ...empty("session_not_revoked", current.status, "unknown"), row: current };
     }
+    pinned = pinnedUnknownEmoroDuplicateProof({
+      outboxId: current.id,
+      providerMessageId: current.providerMessageId,
+      sessionId: derivedSession,
+      attemptNo: 1,
+    });
+    if (!pinned) return { ...empty("pinned_evidence_required", current.status, "unknown"), row: current };
   }
-  const pinned = pinnedUnknownEmoroDuplicateProof({
-    outboxId: current.id,
-    providerMessageId: current.providerMessageId,
-    sessionId: input.sessionId ?? UNKNOWN_EMORO_SESSION_ID,
-    attemptNo: Number(attempts[0].n),
-  });
-  if (current.id === "194f1db9-1402-4542-9061-d72a9362f573" && !pinned) {
-    return { ...empty("pinned_evidence_required", current.status, "unknown"), row: current };
-  }
+  const baseline = Number(attempts[0].attempt_no ?? 0) === 1 ? readGmailSentBaseline(current.payload) : null;
   const scanned = await reconcileGmailSentByOutboxRef({
     client: input.gmail,
     mode,
@@ -1337,8 +1409,7 @@ export async function recoverUnknownProductionSend(input: {
     storedProviderMessageId: current.providerMessageId || undefined,
     deadlineMs,
     pinnedDuplicateProof: pinned,
-    continuation: input.continuation,
-    continuationSecret: input.continuationSecret,
+    baseline: pinned ? null : baseline,
     target: {
       reconciliationRef: current.reconciliationRef,
       from: String(current.payload.from ?? productionSendAs(current.business).header),
@@ -1351,7 +1422,7 @@ export async function recoverUnknownProductionSend(input: {
   if (!scanned.ok) {
     const reason = scanned.detail === "provider_message_id_mismatch" ? "provider_message_id_mismatch" : "manual_reconcile_required";
     logRecovery("recovery_scan", started, { ok: false, reason: scanned.detail });
-    return { ...empty(reason, current.status, "unknown"), row: current, continuation: scanned.continuation };
+    return { ...empty(reason, current.status, "unknown"), row: current };
   }
   if (!/^<[^<>\s]+@[^<>\s]+>$/.test(scanned.deliveredRfcMessageId.trim())) {
     return { ...empty("rfc_message_id_required", current.status, "unknown"), row: current };

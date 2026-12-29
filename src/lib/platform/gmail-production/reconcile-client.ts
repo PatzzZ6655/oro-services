@@ -70,7 +70,10 @@ async function withBudget<T>(deadlineMs: number, work: (budgetMs: number) => Pro
   ]);
 }
 
-function throwForHttpStatus(status: number): void {
+function throwForHttpStatus(status: number, body = ""): void {
+  if (status === 429 || /rateLimitExceeded|userRateLimitExceeded|quotaExceeded/i.test(body)) {
+    throw new Error(`gmail_rate_limited ${status}`);
+  }
   if (status === 401 || status === 403) throw new Error(`gmail_permission_error ${status}`);
   if (status === 404) throw new Error("404 not found");
   if (status < 200 || status >= 300) throw new Error(`gmail_api_error ${status}`);
@@ -95,7 +98,7 @@ async function gmailGet(input: {
       setTimeout(() => reject(new Error("gmail_timeout")), bodyBudgetMs);
     }),
   ]);
-  throwForHttpStatus(response.status);
+  throwForHttpStatus(response.status, body);
   return {
     status: response.status,
     contentType: response.headers.get("content-type") ?? "",

@@ -275,13 +275,26 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
         gmailState.ref = message.reconciliationRef;
         gmailState.from = message.from;
         gmailState.sends = (gmailState.sends ?? 0) + 1;
+        gmailState.providerId = `gmail-e2e-${gmailState.sends}`;
         return fakeTransport(gmailState.providerId).send(message, ctx);
       },
     },
     gmail: {
       async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
-      async listMessages() { return { messages: [{ id: gmailState.providerId }], nextPageToken: null, resultSizeEstimate: 1 }; },
-      async getMessage() {
+      async listMessages() {
+        const baseline = Array.from({ length: 800 }, (_, index) => ({ id: `baseline-${index}` }));
+        const sent = (gmailState.sends ?? 0) > 0 ? [{ id: gmailState.providerId }] : [];
+        return { messages: [...baseline, ...sent], nextPageToken: null, resultSizeEstimate: baseline.length + sent.length };
+      },
+      async getMessage(request) {
+        if (request.id.startsWith("baseline-")) {
+          return {
+            id: request.id,
+            labelIds: ["SENT"],
+            internalDate: String(now.value - 60 * 60 * 1000),
+            payload: { headers: [{ name: "Message-ID", value: `<${request.id}@mail.gmail.com>` }] },
+          };
+        }
         const rows = await db.query<{ reconciliation_ref: string; business: "emoro" | "emporo"; subject: string }>(
           `SELECT reconciliation_ref, business, payload->>'subject' AS subject
              FROM platform.email_outbox
@@ -292,7 +305,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
         );
         const row = rows[0];
         return {
-          id: gmailState.providerId,
+          id: request.id,
           threadId: "t1",
           labelIds: ["SENT"],
           internalDate: String(now.value),

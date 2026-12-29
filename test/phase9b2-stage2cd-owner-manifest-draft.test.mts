@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   applyManifestHash,
   bytesForHash,
+  clearManifestDraft,
   editManifestDraft,
   emptyManifestDraft,
   loadManifestBytes,
@@ -44,6 +45,15 @@ test("empty draft clears verified bytes and hash", () => {
   assert.equal(cleared.raw, "");
   assert.equal(cleared.sha256, "");
   assert.equal(manifestActionReady(cleared), false);
+});
+
+test("clearing a draft keeps generation monotonic so a stale hash cannot land", () => {
+  const loaded = loadManifestBytes("alpha", sha("alpha"), 3);
+  const cleared = clearManifestDraft(loaded);
+  assert.equal(cleared.generation, 4);
+  const stale = applyManifestHash({ current: cleared, generation: 3, raw: "alpha", sha256: sha("alpha") });
+  assert.equal(stale.sha256, "");
+  assert.equal(stale.raw, "");
 });
 
 test("unedited CRLF file keeps exact bytes and hash", () => {

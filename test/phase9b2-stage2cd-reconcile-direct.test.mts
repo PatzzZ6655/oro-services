@@ -309,7 +309,7 @@ async function seedUnknownEmoro(db: Awaited<ReturnType<typeof openPg>>, patch: {
     await db.query(
       `INSERT INTO platform.invoice_gmail_send_attempt_ledger (org_id, business, family_key, outbox_id, claim_token, attempt_no, path)
        VALUES ('oro', 'emoro', $1, $2::uuid, $3, 1, 'gmail_api_https')`,
-      [familyKey, OUTBOX_ID, `claim-unknown-emoro-${index}`],
+      [familyKey, OUTBOX_ID, index === 0 ? "claim-unknown-emoro" : `claim-unknown-emoro-${index}`],
     );
   }
   await db.query(
@@ -317,6 +317,12 @@ async function seedUnknownEmoro(db: Awaited<ReturnType<typeof openPg>>, patch: {
        session_id, run_id, org_id, status, approval_sha256, created_by, closed_at, lockback_reason
      ) VALUES ($1::uuid, 'R20261229A9V3', 'oro', 'revoked', $2, 'pat.z@orosvc.com', clock_timestamp(), 'watchdog')`,
     [SESSION_ID, "ab".repeat(32)],
+  );
+  await db.query(
+    `INSERT INTO platform.invoice_gmail_session_fixture (
+       session_id, invoice_number, business, job_id, notion_id, tax_pdf_sha256, companion_pdf_sha256
+     ) VALUES ($1::uuid, $2, 'emoro', $3, $4, $5, $6)`,
+    [SESSION_ID, INVOICE_NUMBER, JOB_ID, `notion-${INVOICE_NUMBER}`, "11".repeat(32), "22".repeat(32)],
   );
   return { invoiceId, familyKey };
 }
@@ -790,6 +796,39 @@ test("production scan exhausts 768 older messages without assuming SENT order", 
     storedProviderMessageId: "target-id",
   });
   assert.equal(result.ok, true);
+});
+
+test("baseline reconcile GETs only new ids and fails an out-of-order duplicate", async () => {
+  const baselineIds = Array.from({ length: 800 }, (_, index) => `base-${index}`);
+  const gets: string[] = [];
+  const client: GmailReconcileClient = {
+    async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+    async listMessages() {
+      return { messages: [...baselineIds, "target-id", "dup-id"].map((id) => ({ id })), nextPageToken: null };
+    },
+    async getMessage(request) {
+      gets.push(request.id);
+      if (request.id === "dup-id") return message("dup-id", { ref: target.reconciliationRef });
+      return message(request.id === "target-id" ? "target-id" : request.id, { ref: request.id === "target-id" ? target.reconciliationRef : `other-${request.id}` });
+    },
+  };
+  const result = await reconcileGmailSentByOutboxRef({
+    client,
+    target,
+    mode: "gmail_metadata_bounded",
+    scope: GMAIL_METADATA_SCOPE,
+    storedProviderMessageId: "target-id",
+    baseline: {
+      outboxId: "outbox",
+      reconciliationRef: target.reconciliationRef,
+      mailbox: "pat.z@orosvc.com",
+      capturedAt: new Date().toISOString(),
+      ids: baselineIds,
+    },
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.detail, "duplicate_correlation_ref");
+  assert.equal(gets.some((id) => id.startsWith("base-")), false);
 });
 
 test("pinned duplicate evidence hash matches the repo file and is not reusable", async () => {

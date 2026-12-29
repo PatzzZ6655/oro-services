@@ -6,6 +6,7 @@ import { closeOnlyConfirmed, createCloseOnlyController, ownerPageFetchJson } fro
 import {
   applyManifestHash,
   bytesForHash,
+  clearManifestDraft,
   editManifestDraft,
   emptyManifestDraft,
   loadManifestBytes,
@@ -105,31 +106,35 @@ export function Stage2cdOwnerFlow() {
     setLoadMessage("Combined content loaded.");
   }
 
+  function writeSlot(slot: ManifestSlot, next: ManifestDraftState) {
+    slotRefs.current = { ...slotRefs.current, [slot]: next };
+    setSlots(slotRefs.current);
+  }
+
   async function commitManifest(slot: ManifestSlot, raw: string, generation: number) {
-    const hash = raw ? await sha256Hex(raw) : "";
-    setSlots((current) => ({
-      ...current,
-      [slot]: applyManifestHash({ current: current[slot], generation, raw, sha256: hash }),
-    }));
+    try {
+      const hash = raw ? await sha256Hex(raw) : "";
+      writeSlot(slot, applyManifestHash({ current: slotRefs.current[slot], generation, raw, sha256: hash }));
+    } catch {
+      const current = slotRefs.current[slot];
+      if (current.generation === generation) writeSlot(slot, { ...current, pending: false, sha256: "" });
+    }
   }
 
   async function readManifest(slot: ManifestSlot, file: File | null, pasted: string) {
     const raw = file ? await file.text() : pasted;
     if (!file && !raw.trim()) {
-      setSlots((current) => ({ ...current, [slot]: emptyManifestDraft() }));
+      writeSlot(slot, clearManifestDraft(slotRefs.current[slot]));
       return;
     }
     const generation = slotRefs.current[slot].generation + 1;
-    setSlots((current) => ({
-      ...current,
-      [slot]: { ...loadManifestBytes(raw, "", generation), pending: true, sha256: "" },
-    }));
+    writeSlot(slot, { ...loadManifestBytes(raw, "", generation), pending: true, sha256: "" });
     await commitManifest(slot, raw, generation);
   }
 
   function editSlot(slot: ManifestSlot, draft: string) {
     const next = editManifestDraft(slotRefs.current[slot], draft);
-    setSlots((current) => ({ ...current, [slot]: next }));
+    writeSlot(slot, next);
     if (next.pending) {
       const raw = bytesForHash(next);
       void commitManifest(slot, raw, next.generation);
@@ -341,7 +346,7 @@ export function Stage2cdOwnerFlow() {
             onChange={(event) => editSlot(slot, event.target.value)}
             onBlur={(event) => {
               if (!event.target.value.trim()) {
-                void readManifest(slot, null, "");
+                writeSlot(slot, clearManifestDraft(slotRefs.current[slot]));
                 return;
               }
               if (slots[slot].pending) void commitManifest(slot, bytesForHash(slots[slot]), slots[slot].generation);

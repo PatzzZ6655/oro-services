@@ -31,7 +31,7 @@ Do not add OAuth scopes. Do not change cron or migrations.
 5. Confirm preflight shows `unknownRecovery` for outbox `194f1db9-1402-4542-9061-d72a9362f573`, `flags.send=false`, and reconcile enabled.
 6. Run the pre-check SQL below. Do not write SQL.
 7. Press **Recover unknown Emoro row** once. The button disables after a confirmed recovery.
-8. Regardless of outcome: set `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED` off, redeploy the post-merge SHA as lockback, delete the reconcile env var, then run the independent post-check SQL.
+8. Regardless of outcome: set `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED` off, redeploy from the post-merge deployment without `withLatestCommit`, verify READY and the `www.orosvc.com` alias, delete the reconcile env var, then run the independent post-check SQL.
 
 ## Expected result
 
@@ -52,7 +52,7 @@ SELECT id, status, provider_message_id, delivered_rfc_message_id, reconciliation
   FROM platform.email_outbox
  WHERE id = '194f1db9-1402-4542-9061-d72a9362f573';
 
-SELECT business, family_key, state, outbox_id, claim_token
+SELECT business, family_key, state, outbox_id
   FROM platform.invoice_send_family_barrier
  WHERE outbox_id = '194f1db9-1402-4542-9061-d72a9362f573';
 
@@ -63,6 +63,11 @@ SELECT count(*) AS attempt_count, min(attempt_no) AS attempt_no
 SELECT session_id, status, run_id
   FROM platform.invoice_gmail_controlled_session
  WHERE session_id = 'e3384257-44da-490e-9d3e-d9afb6d5ce7a';
+
+SELECT business, send_enabled, revoked
+  FROM platform.invoice_gmail_session_gate
+ WHERE session_id = 'e3384257-44da-490e-9d3e-d9afb6d5ce7a'
+ ORDER BY business;
 
 SELECT business, send_enabled, revoked
   FROM platform.invoice_gmail_send_gate
@@ -77,10 +82,16 @@ Post-check expect: outbox `sent` / `1a2c16251162ad4a` / a non-empty RFC Message-
 ## Shutdown
 
 1. Set `INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED` off (unset or not `true`).
-2. Redeploy the post-merge SHA with send flags still off.
+2. Redeploy from the post-merge deployment without `withLatestCommit`, then verify READY and the `www.orosvc.com` alias. Send flags stay off.
 3. Delete the reconcile env var.
 4. Leave `INVOICE_GMAIL_PRODUCTION_SEND_ENABLED` and `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED` off.
 5. Do not reopen the revoked session. A later full run needs a new approved session.
+
+## Live send baseline argument
+
+The live send path does not GET ~800 SENT messages. Before the first outbox claim, and only while the row is unclaimed, the server lists SENT ids only (`maxResults=500`, until no `nextPageToken`) and stores that baseline in `email_outbox.payload.gmailSentBaseline`, bound to outbox id, reconciliation ref, mailbox, and capture time. Enqueue already writes the ledger before any Gmail POST, so capture allows 0 or 1 ledger rows for that outbox. A later clean pre-POST retry can have `attempt_no` greater than 1; baseline reconcile is used only when `attempt_no=1`. The reconciliation ref is unique, and this row has never been posted, so the ref cannot have been used by this outbox before the baseline. After send, reconcile lists SENT again and GETs only ids absent from the baseline. The stored provider id must be in that new set and not in the baseline. A second ref hit fails. A final re-list catches ids that arrived during the scan. More than 20 new ids fails closed. Without a baseline, recovery keeps the exhaustive fail-closed scan. The one-off Emoro recovery uses pinned evidence instead of either scan.
+
+Expected Gmail cost per live send: two full SENT lists before claim (~2 list calls for ~800 messages), then after send two more lists plus GETs only for new ids (normally 1). List is cheap relative to metadata GET. 800 metadata GETs would be 16,000 quota units and is not used on the live path.
 
 ## Emporo-only follow-up
 

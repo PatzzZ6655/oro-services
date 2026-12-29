@@ -10,8 +10,12 @@ export function textareaDisplay(raw: string): string {
   return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
-export function emptyManifestDraft(): ManifestDraftState {
-  return { draft: "", raw: "", sha256: "", pending: false, generation: 0 };
+export function emptyManifestDraft(generation = 0): ManifestDraftState {
+  return { draft: "", raw: "", sha256: "", pending: false, generation };
+}
+
+export function clearManifestDraft(current: ManifestDraftState): ManifestDraftState {
+  return emptyManifestDraft(current.generation + 1);
 }
 
 export function loadManifestBytes(raw: string, sha256: string, generation: number): ManifestDraftState {

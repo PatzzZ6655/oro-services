@@ -569,6 +569,7 @@ export async function handleInvoiceGmailRequest(input: {
       env,
       now: input.now,
       transport: input.transport,
+      gmail: input.gmail,
     });
     if (sent.reason === "ownership_mismatch" || sent.reason === "approval_owner_mismatch") {
       return drawingsJson({ ok: false, reason: sent.reason }, 403);
@@ -604,7 +605,6 @@ export async function handleInvoiceGmailRequest(input: {
       env,
       now: input.now,
       deadlineMs,
-      continuationSecret: (process.env.INTERNAL_SESSION_SECRET ?? "").trim() || undefined,
     });
     return drawingsJson({
       ...recovered,
