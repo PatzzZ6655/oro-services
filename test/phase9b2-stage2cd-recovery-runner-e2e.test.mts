@@ -143,9 +143,17 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
   });
   assert.equal(seeded.ok, true, seeded.reason);
   process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_ID = "dpl_test_oldready";
+  process.env.STAGE2CD_DEPLOYMENT_STATE = "READY";
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_STATE = "READY";
+  process.env.STAGE2CD_DEPLOYMENT_SHA = "ab".repeat(20);
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_SHA = "ab".repeat(20);
+  process.env.STAGE2CD_DEPLOYMENT_ANCHOR = "isolated-admission-anchor";
+  process.env.STAGE2CD_CODE_SHA = "ab".repeat(20);
   const bound = await bindSessionDeployment({
     query: db.query,
     sessionId: seeded.sessionId,
+    runId,
     deploymentId: "dpl_test_ready",
     previousDeploymentId: "dpl_test_oldready",
     actor: "pat.z@orosvc.com",
@@ -156,6 +164,19 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     deploymentAnchor: "isolated-admission-anchor",
   });
   assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
+  const { authorizeControlledSend } = await import("@/lib/platform/gmail-production/admission");
+  const sendAuth = await authorizeControlledSend({
+    query: db.query,
+    sessionId: seeded.sessionId,
+    actor: "pat.z@orosvc.com",
+    approvalSha256: createHash("sha256").update(`send-${runId}`).digest("hex"),
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
+    windowStart,
+    windowEnd,
+    deploymentId: "dpl_test_ready",
+  });
+  assert.equal(sendAuth.ok, true, sendAuth.ok ? "" : sendAuth.reason);
   return { sessionId: seeded.sessionId, fixtures };
 }
 
@@ -226,6 +247,8 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
   process.env.INVOICE_GMAIL_PRODUCTION_MAILBOX = "pat.z@orosvc.com";
   process.env.INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED = "true";
   process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+  process.env.STAGE2CD_DEPLOYMENT_ANCHOR = "isolated-admission-anchor";
+  process.env.STAGE2CD_CODE_SHA = "ab".repeat(20);
   setGmailRouteTestHooks({
     query: db.query,
     now: new Date(now.value),

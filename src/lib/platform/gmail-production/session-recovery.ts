@@ -16,7 +16,7 @@ import {
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
-import { consumeAdmissionReceipt, detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
+import { consumeAdmissionReceipt, detectAdmissionSchemaStatus } from "@/lib/platform/gmail-production/admission";
 
 export const STAGE2CD_SESSION_SEED_KIND = "stage2cd-controlled-session-approval";
 export const STAGE2CD_SESSION_SEED_LOCK = "stage2cd-controlled-session-seed";
@@ -125,7 +125,9 @@ export async function runControlledSessionSeed(input: {
   const recoverySchema = await detectStage2cdRecoverySchemaStatus(input.query);
   if (recoverySchema !== "ready") return empty(recoverySchema === "absent" ? "schema_069_required" : "schema_069_partial");
   if (!queryTransactionRunner(input.query)) return empty("seed_failed");
-  if (await detectAdmissionSchemaReady(input.query)) {
+  const admissionStatus = await detectAdmissionSchemaStatus(input.query);
+  if (admissionStatus === "partial" || admissionStatus === "error") return empty("schema_070_partial");
+  if (admissionStatus === "ready") {
     if (!input.windowStart || !input.windowEnd || !input.codeSha || !input.deploymentAnchor) {
       return empty("approval_window_required");
     }

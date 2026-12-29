@@ -577,12 +577,12 @@ export async function assertMigrationChecksumIntegrity(input: {
     } else if (schema !== "absent") {
       return { ok: false, reason: "schema_069_ledger_mismatch" };
     }
-    const admission = await input.query<{ present: boolean }>(
-      `SELECT to_regclass('platform.invoice_gmail_admission_receipt') IS NOT NULL
-              AND to_regclass('platform.invoice_gmail_deployment_binding') IS NOT NULL AS present`,
-    );
-    if (post070 && admission[0]?.present !== true) return { ok: false, reason: "schema_070_incomplete" };
-    if (!post070 && admission[0]?.present === true) return { ok: false, reason: "schema_070_ledger_mismatch" };
+    const { detectAdmissionSchemaStatus, assertAdmissionLedgerConsistent } = await import("@/lib/platform/gmail-production/admission");
+    const admission = await detectAdmissionSchemaStatus(input.query);
+    if (post070 && admission !== "ready") return { ok: false, reason: "schema_070_incomplete" };
+    if (!post070 && admission !== "absent") return { ok: false, reason: "schema_070_ledger_mismatch" };
+    const consistent = await assertAdmissionLedgerConsistent(input.query);
+    if (!consistent.ok) return consistent;
   }
   return { ok: true };
 }

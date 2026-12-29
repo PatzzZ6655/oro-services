@@ -12,7 +12,7 @@ import { enqueueProductionGmailSend, dispatchProductionGmailSend, recoverUnknown
 import { voidNeverAcceptedQueuedOutbox } from "@/lib/platform/gmail-production/legacy-queued-void";
 import { planSha256ForSessionFixtures, runControlledSessionSeed } from "@/lib/platform/gmail-production/session-recovery";
 import { writeSessionSendGate } from "@/lib/platform/gmail-production/session-gate";
-import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
+import { authorizeControlledSend, bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
 import { UNDO_SEND_WINDOW_MS } from "@/lib/platform/outbox/types";
 import { LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
@@ -32,6 +32,9 @@ const ENABLED = {
   INVOICE_GMAIL_PRODUCTION_RECONCILE_MODE: "gmail_metadata_bounded",
   INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE: "https://www.googleapis.com/auth/gmail.metadata",
   INVOICE_GMAIL_PRODUCTION_MAILBOX: "pat.z@orosvc.com",
+  STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready",
+  STAGE2CD_DEPLOYMENT_ANCHOR: "isolated-admission-anchor",
+  STAGE2CD_CODE_SHA: "ab".repeat(20),
 };
 
 function migrationSql(name: string): string {
@@ -270,15 +273,36 @@ test("post-abort queued S901 can be voided without deleting history, then a new 
     });
     assert.equal(seeded.ok, true, seeded.reason);
     process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_ID = "dpl_test_oldready";
+    process.env.STAGE2CD_DEPLOYMENT_STATE = "READY";
+    process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_STATE = "READY";
+    process.env.STAGE2CD_DEPLOYMENT_SHA = ADMISSION_CODE_SHA;
+    process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_SHA = ADMISSION_CODE_SHA;
+    process.env.STAGE2CD_DEPLOYMENT_ANCHOR = ADMISSION_ANCHOR;
+    process.env.STAGE2CD_CODE_SHA = ADMISSION_CODE_SHA;
     const bound = await bindSessionDeployment({
       query: db.query,
       sessionId: seeded.sessionId,
+      runId: "recovery-run-1",
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
       ...admissionFields("recovery-bind-1"),
     });
     assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
+    const sendAuth = admissionFields("recovery-send-1");
+    const authorized = await authorizeControlledSend({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      actor: "pat.z@orosvc.com",
+      approvalSha256: sendAuth.approvalSha256,
+      codeSha: sendAuth.codeSha,
+      deploymentAnchor: sendAuth.deploymentAnchor,
+      windowStart: sendAuth.windowStart,
+      windowEnd: sendAuth.windowEnd,
+      deploymentId: "dpl_test_ready",
+    });
+    assert.equal(authorized.ok, true, authorized.ok ? "" : authorized.reason);
     const sessionFixture = (await buildStage2cdSessionFixtures("recovery-run-1")).find((item) => item.business === "emoro")!;
     const opened = await writeSessionSendGate({
       query: db.query,

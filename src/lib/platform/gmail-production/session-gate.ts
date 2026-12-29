@@ -151,8 +151,9 @@ export async function writeSessionSendGate(input: {
         reserveMs: STAGE2CD_SHUTDOWN_RESERVE_MS,
       });
       if (!reserve.ok) return reserve;
-      const bound = await assertBoundDeploymentMatchesRuntime({ query: tx, sessionId: input.sessionId });
-      if (!bound.ok) return bound;
+      const { assertSessionSendAdmission } = await import("@/lib/platform/gmail-production/admission");
+      const admission = await assertSessionSendAdmission({ query: tx, sessionId: input.sessionId });
+      if (!admission.ok) return admission;
     }
     if (!input.sessionDeadline || !Number.isFinite(input.sessionDeadline.getTime())) {
       return { ok: false, reason: "session_deadline_required" };

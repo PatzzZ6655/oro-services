@@ -163,7 +163,7 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
       };
     }
     if (path.includes("/watchdog")) {
-      return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString(), deploymentId: "dpl_test_ready" } };
+      return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString(), deploymentId: "dpl_test_ready", runtimeDeploymentId: "dpl_test_ready" } };
     }
     if (body?.mode === "gate" && body.sendEnabled === true) {
       return { status: 200, body: { ok: true, sessionDeadline: brandSessionDeadline(now()), ...identity(plan) } };
@@ -300,7 +300,7 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
       log: () => undefined,
       fetchJson: async ({ path }) => {
         if (path.includes("/watchdog") && !path.includes("backupCloseOnly=true")) {
-          return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now).toISOString() } };
+          return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now).toISOString(), deploymentId: "dpl_test_ready", runtimeDeploymentId: "dpl_test_ready" } };
         }
         if (path.includes("backupCloseOnly=true")) return { status: 409, body: { ok: false, locked: 0, fatalLockbackFailed: true } };
         return { status: 409, body: { ok: false, reason: "gate_open_failed" } };

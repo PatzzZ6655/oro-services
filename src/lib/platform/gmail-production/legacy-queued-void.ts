@@ -19,7 +19,7 @@ import {
   lockLegacyGatesInBusinessOrder,
   lockSessionGatesInBusinessOrder,
 } from "@/lib/platform/gmail-production/lock-order";
-import { consumeAdmissionReceipt, detectAdmissionSchemaReady } from "@/lib/platform/gmail-production/admission";
+import { consumeAdmissionReceipt, detectAdmissionSchemaReady, detectAdmissionSchemaStatus } from "@/lib/platform/gmail-production/admission";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { readInvoiceFamilyBarrier } from "@/lib/platform/gmail-production/family-barrier";
 
@@ -101,7 +101,9 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
   if (!(await detectStage1SchemaReady(input.query))) return empty("schema_068_required");
   const recoverySchema = await detectStage2cdRecoverySchemaStatus(input.query);
   if (recoverySchema !== "ready") return empty(recoverySchema === "absent" ? "schema_069_required" : "schema_069_partial");
-  if (await detectAdmissionSchemaReady(input.query)) {
+  const admissionStatus = await detectAdmissionSchemaStatus(input.query);
+  if (admissionStatus === "partial" || admissionStatus === "error") return empty("schema_070_partial");
+  if (admissionStatus === "ready") {
     if (!input.approvalSha256 || !input.windowStart || !input.windowEnd || !input.codeSha || !input.deploymentAnchor) {
       return empty("approval_manifest_required");
     }
@@ -427,6 +429,9 @@ export async function voidAbortedSessionQueuedOutbox(input: {
         return empty("void_audit_missing", { outboxId: current.id, invoiceNumber, status: current.status });
       }
       if (current.status !== "queued") return empty("void_status_rejected", { outboxId: current.id, invoiceNumber, status: current.status });
+      if ((current.claimToken ?? "").trim() || (current.smtpMessageId ?? "").trim() || (current.deliveredRfcMessageId ?? "").trim()) {
+        return empty("void_send_evidence_present", { outboxId: current.id, invoiceNumber, status: current.status });
+      }
       const barrier = await readInvoiceFamilyBarrier({
         query: tx,
         orgId: current.orgId,

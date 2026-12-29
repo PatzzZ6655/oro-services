@@ -127,8 +127,9 @@ async function checkBudgetOnTx(tx: Query, input: {
       reserveMs: STAGE2CD_SHUTDOWN_RESERVE_MS,
     });
     if (!reserve.ok) return reserve;
-    const bound = await assertBoundDeploymentMatchesRuntime({ query: tx, sessionId });
-    if (!bound.ok) return bound;
+    const { assertSessionSendAdmission } = await import("@/lib/platform/gmail-production/admission");
+    const admission = await assertSessionSendAdmission({ query: tx, sessionId });
+    if (!admission.ok) return admission;
     if (!session[0] || session[0].status === "revoked" || session[0].status === "closed") {
       return { ok: false, reason: "session_lockback_immutable" };
     }

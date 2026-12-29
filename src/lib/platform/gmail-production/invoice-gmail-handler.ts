@@ -438,6 +438,22 @@ export async function handleInvoiceGmailRequest(input: {
       return drawingsJson({ ok: false, reason: "approval_code_sha_mismatch" }, 409);
     }
     const outboxId = typeof body.outboxId === "string" ? body.outboxId : "";
+    if ((typeof manifest.outbox_id === "string" ? manifest.outbox_id.trim() : "") !== outboxId) {
+      return drawingsJson({ ok: false, reason: "outbox_id_mismatch" }, 409);
+    }
+    if ((typeof manifest.invoice_number === "string" ? manifest.invoice_number.trim() : "") !== invoiceNumber) {
+      return drawingsJson({ ok: false, reason: "invoice_mismatch" }, 409);
+    }
+    if ((typeof manifest.job_id === "string" ? manifest.job_id.trim() : "") !== jobId) {
+      return drawingsJson({ ok: false, reason: "job_mismatch" }, 409);
+    }
+    if ((typeof manifest.business === "string" ? manifest.business.trim() : "") !== bound.record.business) {
+      return drawingsJson({ ok: false, reason: "brand_mismatch" }, 409);
+    }
+    const target = manifest.target && typeof manifest.target === "object" ? manifest.target as Record<string, unknown> : null;
+    if (!target || typeof target.endpoint !== "string" || !target.endpoint.trim()) {
+      return drawingsJson({ ok: false, reason: "approval_target_incomplete" }, 409);
+    }
     const voided = await voidNeverAcceptedQueuedOutbox({
       query: input.query,
       outboxId,

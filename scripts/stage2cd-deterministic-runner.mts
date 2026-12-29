@@ -80,6 +80,10 @@ async function fetchJsonWithTimeout(
   const timer = setTimeout(() => controller.abort(), 30_000);
   const cancelOnInterrupt = options.cancelOnInterrupt !== false;
   const onParentAbort = () => controller.abort();
+  if (cancelOnInterrupt && inFlight.signal.aborted) {
+    clearTimeout(timer);
+    throw new Error("process_interrupted");
+  }
   if (cancelOnInterrupt) inFlight.signal.addEventListener("abort", onParentAbort);
   try {
     const response = await fetch(`${baseUrl}${path}`, {
@@ -100,34 +104,49 @@ async function fetchJsonWithTimeout(
   }
 }
 
+let shutdownPromise: Promise<boolean> | null = null;
+let closeOnlyCalls = 0;
+
 async function postBackupCloseOnly(): Promise<boolean> {
-  try {
-    const response = await fetchJsonWithTimeout("/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true", {
-      method: "POST",
-      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
-    }, { cancelOnInterrupt: false });
-    const body = response.body;
-    const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
-    const verified = response.status === 200
-      && body.ok === true
-      && Number(body.locked) >= 2
-      && body.fatalLockbackFailed !== true
-      && body.sessionTerminal === true
-      && gates.length === 2
-      && gates.every((row) => row.sendEnabled === false && row.revoked === true);
-    if (!verified) {
-      console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", status: response.status, locked: body.locked ?? null }));
-    }
-    return verified;
-  } catch (error) {
-    console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
-    return false;
+  if (!shutdownPromise) {
+    closeOnlyCalls += 1;
+    shutdownPromise = (async () => {
+      try {
+        const response = await fetchJsonWithTimeout("/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true", {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+        }, { cancelOnInterrupt: false });
+        const body = response.body;
+        const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
+        const brands = new Set(gates.map((row) => String(row.business ?? "")));
+        const verified = response.status === 200
+          && body.ok === true
+          && Number(body.locked) >= 2
+          && body.fatalLockbackFailed !== true
+          && body.sessionTerminal === true
+          && gates.length === 2
+          && brands.has("emoro")
+          && brands.has("emporo")
+          && gates.every((row) => row.sendEnabled === false && row.revoked === true);
+        if (!verified) {
+          console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", status: response.status, locked: body.locked ?? null }));
+        }
+        return verified;
+      } catch (error) {
+        console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
+        return false;
+      }
+    })();
   }
+  return shutdownPromise;
 }
 
 let interrupted = false;
 async function onInterrupt(signal: string): Promise<void> {
-  if (interrupted) return;
+  if (interrupted) {
+    await postBackupCloseOnly();
+    return;
+  }
   interrupted = true;
   inFlight.abort();
   console.error(JSON.stringify({ ok: false, reason: "process_interrupted", signal }));
@@ -147,6 +166,19 @@ const receipt = await runDeterministicStage2cdSession({
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (line) => console.error(line),
     fetchJson: async ({ method, path, body, cookie: ownerCookie }) => {
+      if (inFlight.signal.aborted && !path.includes("backupCloseOnly=true")) {
+        throw new Error("process_interrupted");
+      }
+      if (path.includes("backupCloseOnly=true")) {
+        const verified = await postBackupCloseOnly();
+        return {
+          status: verified ? 200 : 409,
+          body: { ok: verified, sessionTerminal: verified, locked: verified ? 2 : 0, fatalLockbackFailed: !verified, gates: verified ? [
+            { business: "emoro", sendEnabled: false, revoked: true },
+            { business: "emporo", sendEnabled: false, revoked: true },
+          ] : [] },
+        };
+      }
       return fetchJsonWithTimeout(path, {
         method,
         headers: {
@@ -159,6 +191,10 @@ const receipt = await runDeterministicStage2cdSession({
   },
 });
 
-console.log(JSON.stringify(receipt, null, 2));
+if (interrupted) {
+  const verified = await postBackupCloseOnly();
+  process.exit(verified ? 1 : 2);
+}
+console.log(JSON.stringify({ ...receipt, closeOnlyCalls }, null, 2));
 process.exit(receipt.ok ? 0 : 1);
 void STAGE2CD_OWNER_SESSION_COOKIE_ENV;

@@ -306,7 +306,7 @@ export async function runDeterministicStage2cdSession(input: {
       if (!watchdogHealthy(clockTick)) {
         return fail(text(clockTick.body.reason) || "db_clock_unavailable", { business: plan.business });
       }
-      if (text(clockTick.body.deploymentId) !== runtimeDeploymentId) {
+      if (text(clockTick.body.deploymentId) !== runtimeDeploymentId || text(clockTick.body.runtimeDeploymentId) !== runtimeDeploymentId) {
         return fail("deployment_id_mismatch", { business: plan.business });
       }
       const dbNow = readDbNowMs(clockTick.body);
@@ -476,8 +476,14 @@ export async function runDeterministicStage2cdSession(input: {
         path: `/internal/api/platform/invoice-gmail/watchdog?clockOnly=true&sessionId=${encodeURIComponent(sessionId)}`,
         cookie,
       });
-      if (!watchdogHealthy(confirmedTick)) {
-        return fail(text(confirmedTick.body.reason) || "sent_confirmed_watchdog_failed", { business: plan.business });
+      if (text(confirmedTick.body.runtimeDeploymentId) !== runtimeDeploymentId || text(confirmedTick.body.deploymentId) !== runtimeDeploymentId) {
+        return fail("deployment_id_mismatch", { business: plan.business });
+      }
+      if (!providerMessageId) {
+        return fail("sent_terminal_unconfirmed", { business: plan.business });
+      }
+      if (flag(sent.body.fatalLockbackFailed)) {
+        return fail("send_fatal_flag", { business: plan.business });
       }
 
       const closed = await input.deps.fetchJson({

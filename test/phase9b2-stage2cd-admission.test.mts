@@ -19,7 +19,11 @@ import { LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic
 import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069 } from "@/lib/platform/gmail-production/production-safe-entry";
 import { STAGE2_LOCK_ORDER } from "@/lib/platform/gmail-production/lock-order";
-import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
+import { authorizeControlledSend, bindSessionDeployment, detectAdmissionSchemaStatus } from "@/lib/platform/gmail-production/admission";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const CODE_SHA = "ab".repeat(20);
 const ANCHOR = "isolated-admission-anchor";
@@ -46,6 +50,17 @@ function admission(label: string) {
     codeSha: CODE_SHA,
     deploymentAnchor: ANCHOR,
   };
+}
+
+function armDeploymentEvidence(deploymentId = "dpl_test_ready", previousDeploymentId = "dpl_test_oldready") {
+  process.env.STAGE2CD_DEPLOYMENT_ID = deploymentId;
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_ID = previousDeploymentId;
+  process.env.STAGE2CD_DEPLOYMENT_STATE = "READY";
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_STATE = "READY";
+  process.env.STAGE2CD_DEPLOYMENT_SHA = CODE_SHA;
+  process.env.STAGE2CD_PREVIOUS_DEPLOYMENT_SHA = CODE_SHA;
+  process.env.STAGE2CD_DEPLOYMENT_ANCHOR = ANCHOR;
+  process.env.STAGE2CD_CODE_SHA = CODE_SHA;
 }
 
 async function openPg(with070 = true) {
@@ -279,10 +294,11 @@ test("third-layer close-only SQL and post-check run on real PostgreSQL", async (
       ...fields,
     });
     assert.equal(seeded.ok, true, seeded.reason);
-    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    armDeploymentEvidence();
     const bound = await bindSessionDeployment({
       query: db.query,
       sessionId: seeded.sessionId,
+      runId: "emergency-run",
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
@@ -337,6 +353,54 @@ test("069 single-transaction apply registers the ledger and lock_timeout fails c
         [migrationId, computeMigrationChecksum(readFileSync(new URL(`../db/migrations/${migrationId}`, import.meta.url)))],
       );
     }
+    await db.query(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_by)
+       VALUES ('oro','emoro',false,true,'test'), ('oro','emporo',false,true,'test')
+       ON CONFLICT (org_id, business) DO UPDATE SET send_enabled = false, revoked = true`,
+    );
+    const codeSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const parsed = new URL(db.url);
+    const approval = {
+      kind: "stage2cd-apply-069-approval",
+      window_start: new Date(Date.now() - 60_000).toISOString(),
+      window_end: new Date(Date.now() + 60 * 60_000).toISOString(),
+      org_id: "oro",
+      code_sha: codeSha,
+      plan_sha256: "8dba8798265969cdf1ef5bb6cecd9954487177ef00a13dae12e1f36dcd46866a",
+      deployment_anchor: ANCHOR,
+      recipient: "zhuyubskl@gmail.com",
+      target: {
+        project: "isolated-local",
+        branch: "isolated-local",
+        endpoint: parsed.hostname,
+        database: parsed.pathname.replace(/^\//, ""),
+        role: decodeURIComponent(parsed.username),
+      },
+    };
+    const dir = mkdtempSync(join(tmpdir(), "apply-069-"));
+    const approvalFile = join(dir, "approval.json");
+    const approvalRaw = JSON.stringify(approval);
+    writeFileSync(approvalFile, approvalRaw);
+    const approvalSha = createHash("sha256").update(approvalRaw).digest("hex");
+    const applyEnv = {
+      ...process.env,
+      STAGE2CD_RECOVERY_DATABASE_URL: db.url,
+      STAGE2CD_DEPLOYMENT_ANCHOR: ANCHOR,
+    };
+    const missingApproval = spawnSync(process.execPath, [
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+      "--experimental-strip-types",
+      "--import",
+      "./test/register.mjs",
+      "scripts/stage2cd-apply-069.mts",
+      "--run",
+      "--authorize-stage2cd-apply-069",
+      "--isolated-test-mode",
+    ], { encoding: "utf8", env: applyEnv });
+    assert.equal(missingApproval.status, 2);
+    assert.match(missingApproval.stderr, /approval_file_required/);
+    assert.equal(missingApproval.stderr.includes("postgres://"), false);
+
     const holder = new pg.Client({ connectionString: db.url });
     await holder.connect();
     await holder.query("BEGIN");
@@ -350,13 +414,20 @@ test("069 single-transaction apply registers the ledger and lock_timeout fails c
       "--run",
       "--authorize-stage2cd-apply-069",
       "--isolated-test-mode",
+      "--approval-file",
+      approvalFile,
+      "--expected-approval-sha256",
+      approvalSha,
+      "--code-sha",
+      codeSha,
     ], {
       encoding: "utf8",
-      env: { ...process.env, STAGE2CD_RECOVERY_DATABASE_URL: db.url },
+      env: applyEnv,
       timeout: 20_000,
     });
     assert.equal(blocked.status, 2);
-    assert.match(`${blocked.stderr}${blocked.stdout}`, /lock timeout|canceling statement due to lock timeout|apply_069_failed|lock_timeout/i);
+    assert.match(`${blocked.stderr}${blocked.stdout}`, /lock_timeout|lock timeout|canceling statement due to lock timeout/i);
+    assert.equal(`${blocked.stderr}${blocked.stdout}`.includes(parsed.password), false);
     const absent = await db.query<{ present: boolean }>(
       `SELECT to_regclass('platform.invoice_gmail_controlled_session') IS NOT NULL AS present`,
     );
@@ -373,9 +444,15 @@ test("069 single-transaction apply registers the ledger and lock_timeout fails c
       "--run",
       "--authorize-stage2cd-apply-069",
       "--isolated-test-mode",
+      "--approval-file",
+      approvalFile,
+      "--expected-approval-sha256",
+      approvalSha,
+      "--code-sha",
+      codeSha,
     ], {
       encoding: "utf8",
-      env: { ...process.env, STAGE2CD_RECOVERY_DATABASE_URL: db.url },
+      env: applyEnv,
     });
     assert.equal(applied.status, 0, applied.stderr || applied.stdout);
     const ledger = await db.query<{ checksum: string }>(
@@ -409,10 +486,11 @@ test("aborted new-session queued row needs a new approval and cannot reuse the s
       ...fields,
     });
     assert.equal(seeded.ok, true, seeded.reason);
-    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    armDeploymentEvidence();
     const bound = await bindSessionDeployment({
       query: db.query,
       sessionId: seeded.sessionId,
+      runId: "abort-run",
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
@@ -577,6 +655,7 @@ test("runner SIGINT cancels the in-flight request and then close-only", async ()
       ...process.env,
       STAGE2CD_BASE_URL: `http://127.0.0.1:${port}`,
       STAGE2CD_OWNER_SESSION_COOKIE: "owner-cookie-value",
+      STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready",
     },
   });
   const started = Date.now();
@@ -639,6 +718,7 @@ test("runner SIGTERM cancels the in-flight request and then close-only", async (
       ...process.env,
       STAGE2CD_BASE_URL: `http://127.0.0.1:${port}`,
       STAGE2CD_OWNER_SESSION_COOKIE: "owner-cookie-value",
+      STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready",
     },
   });
   const started = Date.now();
@@ -678,9 +758,11 @@ test("deployment bind rejects the previous READY id and gate open requires the n
     });
     assert.equal(unbound.ok, false);
     if (!unbound.ok) assert.equal(unbound.reason, "deployment_unbound");
+    armDeploymentEvidence("dpl_test_oldready", "dpl_test_oldready");
     const stale = await bindSessionDeployment({
       query: db.query,
       sessionId: seeded.sessionId,
+      runId: "bind-run",
       deploymentId: "dpl_test_oldready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
@@ -688,10 +770,11 @@ test("deployment bind rejects the previous READY id and gate open requires the n
     });
     assert.equal(stale.ok, false);
     if (!stale.ok) assert.equal(stale.reason, "stale_deployment_id_rejected");
-    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    armDeploymentEvidence();
     const bound = await bindSessionDeployment({
       query: db.query,
       sessionId: seeded.sessionId,
+      runId: "bind-run",
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
@@ -710,6 +793,230 @@ test("deployment bind rejects the previous READY id and gate open requires the n
     });
     assert.equal(mismatched.ok, false);
     if (!mismatched.ok) assert.equal(mismatched.reason, "deployment_id_mismatch");
+  } finally {
+    await db.close();
+  }
+});
+
+test("070 CLI apply succeeds and rolls back a partial schema", async () => {
+  const db = await openIsolatedPg();
+  try {
+    await applyA8MockOutboxFixture(db);
+    for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069) {
+      if (migrationId !== "056_email_outbox_invoice_lifecycle.sql"
+        && migrationId !== "063_schema_migration_ledger.sql"
+        && migrationId !== "064_invoice_lifecycle_backfill_audit.sql"
+        && migrationId !== "065_invoice_lifecycle_backfill.sql"
+        && migrationId !== "066_invoice_lifecycle_atomic_write.sql"
+        && migrationId !== "067_a9b2_gmail_anti_duplication.sql") {
+        await db.query(migrationSql(migrationId));
+      }
+      await db.query(
+        `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+         VALUES ($1, $2, 'isolated-test', 'pre-069')
+         ON CONFLICT (migration_id) DO NOTHING`,
+        [migrationId, computeMigrationChecksum(readFileSync(new URL(`../db/migrations/${migrationId}`, import.meta.url)))],
+      );
+    }
+    await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
+    await db.query(
+      `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+       VALUES ('069_phase9b2_stage2cd_session_recovery.sql', $1, 'isolated-test', '069')`,
+      ["8dba8798265969cdf1ef5bb6cecd9954487177ef00a13dae12e1f36dcd46866a"],
+    );
+    await db.query(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_by)
+       VALUES ('oro','emoro',false,true,'test'), ('oro','emporo',false,true,'test')
+       ON CONFLICT (org_id, business) DO UPDATE SET send_enabled = false, revoked = true`,
+    );
+    const codeSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const parsed = new URL(db.url);
+    const checksum = computeMigrationChecksum(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url)));
+    const approval = {
+      kind: "stage2cd-apply-070-approval",
+      window_start: new Date(Date.now() - 60_000).toISOString(),
+      window_end: new Date(Date.now() + 60 * 60_000).toISOString(),
+      org_id: "oro",
+      code_sha: codeSha,
+      plan_sha256: checksum,
+      deployment_anchor: ANCHOR,
+      recipient: "zhuyubskl@gmail.com",
+      target: {
+        project: "isolated-local",
+        branch: "isolated-local",
+        endpoint: parsed.hostname,
+        database: parsed.pathname.replace(/^\//, ""),
+        role: decodeURIComponent(parsed.username),
+      },
+    };
+    const dir = mkdtempSync(join(tmpdir(), "apply-070-"));
+    const approvalFile = join(dir, "approval.json");
+    const approvalRaw = JSON.stringify(approval);
+    writeFileSync(approvalFile, approvalRaw);
+    const approvalSha = createHash("sha256").update(approvalRaw).digest("hex");
+    const applyEnv = { ...process.env, STAGE2CD_RECOVERY_DATABASE_URL: db.url, STAGE2CD_DEPLOYMENT_ANCHOR: ANCHOR };
+    const wrongTarget = spawnSync(process.execPath, [
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--experimental-strip-types", "--import", "./test/register.mjs",
+      "scripts/stage2cd-apply-070.mts", "--run", "--authorize-stage2cd-apply-070", "--isolated-test-mode",
+      "--approval-file", approvalFile, "--expected-approval-sha256", approvalSha, "--code-sha", codeSha,
+    ], { encoding: "utf8", env: { ...applyEnv, STAGE2CD_RECOVERY_DATABASE_URL: "postgres://oro_test:oro_test@example.invalid:5432/neondb" } });
+    assert.equal(wrongTarget.status, 2);
+    assert.match(wrongTarget.stderr, /local_postgres_required|forbidden/);
+    assert.equal(wrongTarget.stderr.includes("oro_test:oro_test"), false);
+
+    await db.query(`CREATE TABLE platform.invoice_gmail_admission_receipt (approval_sha256 text PRIMARY KEY)`);
+    assert.equal(await detectAdmissionSchemaStatus(db.query), "partial");
+    const partial = spawnSync(process.execPath, [
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--experimental-strip-types", "--import", "./test/register.mjs",
+      "scripts/stage2cd-apply-070.mts", "--run", "--authorize-stage2cd-apply-070", "--isolated-test-mode",
+      "--approval-file", approvalFile, "--expected-approval-sha256", approvalSha, "--code-sha", codeSha,
+    ], { encoding: "utf8", env: applyEnv });
+    assert.equal(partial.status, 2);
+    assert.match(partial.stderr, /schema_070_already_present|schema_070_partial|schema_070_ledger_mismatch/);
+    await db.query(`DROP TABLE platform.invoice_gmail_admission_receipt`);
+
+    const applied = spawnSync(process.execPath, [
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--experimental-strip-types", "--import", "./test/register.mjs",
+      "scripts/stage2cd-apply-070.mts", "--run", "--authorize-stage2cd-apply-070", "--isolated-test-mode",
+      "--approval-file", approvalFile, "--expected-approval-sha256", approvalSha, "--code-sha", codeSha,
+    ], { encoding: "utf8", env: applyEnv });
+    assert.equal(applied.status, 0, applied.stderr || applied.stdout);
+    assert.equal(await detectAdmissionSchemaStatus(db.query), "ready");
+    const ledger = await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform.schema_migrations`);
+    assert.equal(ledger[0]?.n, "9");
+  } finally {
+    await db.close();
+  }
+});
+
+test("deployment bind is atomic and send requires independent D3 authorization", async () => {
+  const db = await openPg();
+  try {
+    await seedLegacy(db);
+    const fields = admission("d3-run");
+    const seeded = await runControlledSessionSeed({
+      query: db.query,
+      authorized: true,
+      runId: "d3-run",
+      actor: "pat.z@orosvc.com",
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("d3-run")),
+      ...fields,
+    });
+    assert.equal(seeded.ok, true, seeded.reason);
+    armDeploymentEvidence();
+    const closed = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      runId: "wrong-run",
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      ...admission("d3-wrong-run"),
+    });
+    assert.equal(closed.ok, false);
+    if (!closed.ok) assert.equal(closed.reason, "run_id_mismatch");
+    const bindEnv = { ...process.env };
+    const [first, second] = await Promise.all([
+      bindSessionDeployment({
+        query: db.query,
+        sessionId: seeded.sessionId,
+        runId: "d3-run",
+        deploymentId: "dpl_test_ready",
+        previousDeploymentId: "dpl_test_oldready",
+        actor: "pat.z@orosvc.com",
+        env: bindEnv,
+        ...admission("d3-bind-a"),
+      }),
+      bindSessionDeployment({
+        query: db.query,
+        sessionId: seeded.sessionId,
+        runId: "d3-run",
+        deploymentId: "dpl_test_ready",
+        previousDeploymentId: "dpl_test_oldready",
+        actor: "pat.z@orosvc.com",
+        env: bindEnv,
+        ...admission("d3-bind-b"),
+      }),
+    ]);
+    const wins = [first, second].filter((item) => item.ok);
+    assert.equal(wins.length, 1);
+    const bindings = await db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM platform.invoice_gmail_deployment_binding WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    );
+    assert.equal(bindings[0]?.n, "1");
+    const boundId = (await db.query<{ deployment_id: string }>(
+      `SELECT deployment_id FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    ))[0]?.deployment_id;
+    armDeploymentEvidence(boundId || "dpl_test_ready");
+    const fixture = (await buildStage2cdSessionFixtures("d3-run")).find((item) => item.business === "emoro")!;
+    const opened = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emoro",
+      sendEnabled: true,
+      revoked: false,
+      updatedBy: "pat.z@orosvc.com",
+      sessionDeadline: new Date(Date.now() + 14 * 60_000),
+    });
+    assert.equal(opened.ok, true, opened.ok ? "" : opened.reason);
+    let providerCalls = 0;
+    const { dispatchProductionGmailSend } = await import("@/lib/platform/gmail-production/production-send");
+    const denied = await dispatchProductionGmailSend({
+      query: db.query,
+      approvalId: "00000000-0000-4000-8000-000000000000",
+      actorEmail: "pat.z@orosvc.com",
+      env: { ...ENABLED, STAGE2CD_DEPLOYMENT_ID: boundId },
+      transport: {
+        async send(_message, ctx) {
+          providerCalls += 1;
+          const gate = await ctx.beforePost();
+          if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+          return { ok: true as const, providerMessageId: "should-not-send", threadId: "t", httpStatus: 200 };
+        },
+      },
+    });
+    assert.equal(denied.ok, false);
+    assert.equal(providerCalls, 0);
+    const sendAuth = admission("d3-send");
+    const authorized = await authorizeControlledSend({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      actor: "pat.z@orosvc.com",
+      approvalSha256: sendAuth.approvalSha256,
+      codeSha: sendAuth.codeSha,
+      deploymentAnchor: sendAuth.deploymentAnchor,
+      windowStart: sendAuth.windowStart,
+      windowEnd: sendAuth.windowEnd,
+      deploymentId: boundId || "dpl_test_ready",
+    });
+    assert.equal(authorized.ok, true, authorized.ok ? "" : authorized.reason);
+    await db.query(
+      `UPDATE platform.invoice_gmail_controlled_session SET window_end = clock_timestamp() - interval '1 minute' WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    );
+    const expired = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emporo",
+      sendEnabled: true,
+      revoked: false,
+      updatedBy: "pat.z@orosvc.com",
+      sessionDeadline: new Date(Date.now() + 14 * 60_000),
+    });
+    assert.equal(expired.ok, false);
+    if (!expired.ok) assert.equal(expired.reason, "approval_window_closed");
+    const closedGate = await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emoro",
+      sendEnabled: false,
+      revoked: true,
+      updatedBy: "pat.z@orosvc.com",
+    });
+    assert.equal(closedGate.ok, true, closedGate.ok ? "" : closedGate.reason);
+    void fixture;
   } finally {
     await db.close();
   }

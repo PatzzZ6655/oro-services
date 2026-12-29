@@ -69,10 +69,13 @@ const expectedAnchor = (process.env.STAGE2CD_DEPLOYMENT_ANCHOR ?? "").trim();
 if (!expectedAnchor || prepared.approval.deployment_anchor !== expectedAnchor) refuse("deployment_anchor_mismatch");
 const manifest = prepared.raw as {
   session_id?: string;
+  run_id?: string;
   deployment_id?: string;
   previous_deployment_id?: string;
 };
 if ((manifest.session_id ?? "").trim() !== sessionId) refuse("session_id_mismatch");
+const runId = arg("--run-id") || (manifest.run_id ?? "").trim();
+if (!runId || (manifest.run_id ?? "").trim() !== runId) refuse("run_id_mismatch");
 const deploymentId = (manifest.deployment_id ?? "").trim();
 const previousDeploymentId = (manifest.previous_deployment_id ?? "").trim();
 if (!deploymentId || !previousDeploymentId) refuse("deployment_id_required");
@@ -95,6 +98,7 @@ try {
   const result = await bindSessionDeployment({
     query,
     sessionId,
+    runId,
     deploymentId,
     previousDeploymentId,
     actor,

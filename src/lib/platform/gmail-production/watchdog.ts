@@ -686,6 +686,21 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
       if (!deploymentId) {
         return drawingsJson({ ok: false, reason: "deployment_unbound", dbNow, windowOpen, deploymentId: "" }, 409);
       }
+      const { readRuntimeDeploymentId } = await import("@/lib/platform/gmail-production/admission");
+      const runtimeDeploymentId = readRuntimeDeploymentId(env);
+      if (!runtimeDeploymentId) {
+        return drawingsJson({ ok: false, reason: "deployment_id_required", dbNow, windowOpen, deploymentId, runtimeDeploymentId: "" }, 409);
+      }
+      if (runtimeDeploymentId !== deploymentId) {
+        return drawingsJson({
+          ok: false,
+          reason: "deployment_id_mismatch",
+          dbNow,
+          windowOpen,
+          deploymentId,
+          runtimeDeploymentId,
+        }, 409);
+      }
       return drawingsJson({
         ok: true,
         clockOnly: true,
@@ -698,6 +713,7 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
         dbNow,
         windowOpen,
         deploymentId,
+        runtimeDeploymentId,
         note: "UNAPPROVED — offline ready only. Clock-only tick writes nothing.",
       });
     }
