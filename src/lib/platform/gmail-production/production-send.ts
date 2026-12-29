@@ -993,11 +993,12 @@ export async function dispatchProductionGmailSend(input: {
   if (Date.parse(current.scheduledSendAt) > postCaptureNow.getTime()) return empty("undo_window_open", "queued", "queued");
   const liveAfterCapture = await assertApprovalLive(input.query, approvalId, postCaptureNow);
   if (!liveAfterCapture.ok) return empty(liveAfterCapture.reason, "blocked");
+  const capturedAt = await readDbClock(input.query);
   const baseline: GmailSentBaseline = {
     outboxId: current.id,
     reconciliationRef: current.reconciliationRef,
     mailbox: mailbox || "mock-transport",
-    capturedAt: postCaptureNow.toISOString(),
+    capturedAt: capturedAt.toISOString(),
     ids,
   };
 
