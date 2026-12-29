@@ -7,6 +7,7 @@
 import { argvContainsSecret, runDeterministicStage2cdSession, STAGE2CD_BASE_URL_ENV, STAGE2CD_OWNER_SESSION_COOKIE_ENV } from "@/lib/platform/gmail-production/deterministic-runner";
 import { SESSION_COOKIE } from "@/lib/auth/session";
 import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
+import { cliRequestOrigin } from "@/lib/platform/gmail-production/cli-origin";
 
 function arg(name: string): string {
   const index = process.argv.indexOf(name);
@@ -114,7 +115,7 @@ async function postBackupCloseOnly(): Promise<{ status: number; body: Record<str
       try {
         return await fetchJsonWithTimeout(`/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true&sessionId=${encodeURIComponent(sessionId)}`, {
           method: "POST",
-          headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+          headers: { cookie: `${SESSION_COOKIE}=${cookie}`, origin: cliRequestOrigin(baseUrl) },
         }, { cancelOnInterrupt: false });
       } catch (error) {
         console.error(JSON.stringify({ ok: false, reason: "backup_close_only_failed", error: error instanceof Error ? error.message : "fetch_failed" }));
@@ -181,6 +182,7 @@ const receipt = await runDeterministicStage2cdSession({
         headers: {
           "content-type": "application/json",
           cookie: `${SESSION_COOKIE}=${ownerCookie}`,
+          origin: cliRequestOrigin(baseUrl),
         },
         body: body ? JSON.stringify(body) : undefined,
       });

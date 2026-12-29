@@ -4,6 +4,7 @@
  * Zero manual UUID transcription: IDs come from JSON responses.
  */
 import { readRuntimeDeploymentId } from "@/lib/platform/gmail-production/runtime-identity";
+import { planMatchesAuthorizedSet } from "@/lib/platform/gmail-production/session-plan-match";
 
 const UNDO_SEND_WINDOW_MS = 10 * 60 * 1000;
 const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
@@ -310,7 +311,6 @@ export async function runDeterministicStage2cdSession(input: {
       body: { mode: "session_plan", sessionId },
     });
     const authorizedBrands = Array.isArray(authorized.body.brands) ? authorized.body.brands as RunnerBrandPlan[] : [];
-    const { planMatchesAuthorizedSet } = await import("@/lib/platform/gmail-production/emporo-only");
     if (authorized.status !== 200 || authorized.body.ok !== true || !planMatchesAuthorizedSet(input.brands, authorizedBrands)) {
       return fail(text(authorized.body.reason) || "session_plan_mismatch");
     }

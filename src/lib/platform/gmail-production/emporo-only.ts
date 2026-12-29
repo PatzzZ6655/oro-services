@@ -1,4 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
+import type { AuthorizedSessionBrand } from "@/lib/platform/gmail-production/session-plan-match";
+
+export type { AuthorizedSessionBrand };
 import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
 import {
   GMAIL_METADATA_SCOPE,
@@ -74,14 +77,6 @@ export async function assertEmporoOnlyBrandAllowed(input: {
   return { ok: true };
 }
 
-export type AuthorizedSessionBrand = {
-  business: "emoro" | "emporo";
-  jobId: string;
-  invoiceNumber: string;
-  orgId: string;
-  sessionId: string;
-};
-
 export async function readAuthorizedSessionPlan(query: Query, sessionId: string): Promise<
   | { ok: true; sendMode: Stage2cdSendMode; brands: AuthorizedSessionBrand[] }
   | { ok: false; reason: string }
@@ -121,20 +116,6 @@ export async function readAuthorizedSessionPlan(query: Query, sessionId: string)
     });
   }
   return { ok: true, sendMode: mode, brands };
-}
-
-export function planMatchesAuthorizedSet(
-  plan: Array<{ business: string; jobId: string; invoiceNumber: string; orgId: string; sessionId: string }>,
-  authorized: AuthorizedSessionBrand[],
-): boolean {
-  if (plan.length !== authorized.length) return false;
-  return authorized.every((brand) => plan.some((item) => (
-    item.business === brand.business
-    && item.jobId === brand.jobId
-    && item.invoiceNumber === brand.invoiceNumber
-    && item.orgId === brand.orgId
-    && item.sessionId === brand.sessionId
-  )));
 }
 
 export async function assertSessionCloseOutboxesSent(query: Query, sessionId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
