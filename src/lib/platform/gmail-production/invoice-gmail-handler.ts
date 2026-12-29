@@ -406,16 +406,16 @@ export async function handleInvoiceGmailRequest(input: {
     const approvalSha256 = typeof body.approvalSha256 === "string" ? body.approvalSha256.trim().toLowerCase() : "";
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
     if (!manifestRaw || !approvalSha256 || !sessionId) return drawingsJson({ ok: false, reason: "approval_manifest_required" }, 400);
-    const { authorizeControlledSend } = await import("@/lib/platform/gmail-production/admission");
-    const authorized = await authorizeControlledSend({
+    const { authorizeOwnerSend } = await import("@/lib/platform/gmail-production/owner-flow");
+    const authorized = await authorizeOwnerSend({
       query: input.query,
-      sessionId,
       actor: input.session.email,
-      approvalBytes: Buffer.from(manifestRaw, "utf8"),
+      templateRaw: manifestRaw,
       approvalSha256,
+      sessionId,
       env,
     });
-    return drawingsJson(authorized, authorized.ok ? 200 : 409);
+    return drawingsJson(authorized, authorized.ok ? 200 : authorized.reason === "disabled" ? 403 : 409);
   }
 
   if (mode === "void_legacy_queued") {
@@ -431,6 +431,9 @@ export async function handleInvoiceGmailRequest(input: {
     const manifestBytes = Buffer.from(manifestRaw, "utf8");
     const manifestSha = createHash("sha256").update(manifestBytes).digest("hex");
     if (manifestSha !== approvalSha256) return drawingsJson({ ok: false, reason: "approval_sha256_mismatch" }, 409);
+    const { assertPinnedApproval } = await import("@/lib/platform/gmail-production/owner-flow");
+    const pinned = assertPinnedApproval(manifestRaw, env);
+    if (!pinned.ok) return drawingsJson({ ok: false, reason: pinned.reason }, 409);
     let manifest: Record<string, unknown>;
     try {
       manifest = JSON.parse(manifestRaw) as Record<string, unknown>;

@@ -81,14 +81,23 @@ try {
     mappedEndpoint: endpointFromHostname(prepared.url.hostname),
   });
   if (!ready.ok) refuse(ready.reason);
-  const result = await authorizeControlledSend({
-    query,
-    sessionId,
-    actor,
-    approvalBytes: approvalBytes.bytes,
-    approvalSha256,
-    env: process.env,
-  });
+  const { authorizeOwnerSend } = await import("@/lib/platform/gmail-production/owner-flow");
+  const result = productionMode
+    ? await authorizeOwnerSend({
+      query,
+      actor,
+      templateRaw: Buffer.from(approvalBytes.bytes).toString("utf8"),
+      approvalSha256,
+      sessionId,
+    })
+    : await authorizeControlledSend({
+      query,
+      sessionId,
+      actor,
+      approvalBytes: approvalBytes.bytes,
+      approvalSha256,
+      env: process.env,
+    });
   const receipt = { ...result, fingerprints: ready.fingerprints };
   if (receiptContainsSecrets(receipt)) refuse("receipt_secret_leak");
   console.log(JSON.stringify({ ...receipt, note: "UNAPPROVED — offline ready only" }, null, 2));

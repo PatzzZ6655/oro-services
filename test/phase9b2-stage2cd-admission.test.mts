@@ -1307,7 +1307,7 @@ test("HTTP void in production rejects empty live database metadata", async () =>
     const denied = await handleInvoiceGmailRequest({
       session: { email: "pat.z@orosvc.com", name: "Pat" },
       query: db.query,
-      env: { ...ENABLED, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: CODE_SHA, VERCEL_DEPLOYMENT_ID: "dpl_test_ready", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready", STAGE2CD_CODE_SHA: CODE_SHA },
+      env: { ...ENABLED, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: CODE_SHA, VERCEL_DEPLOYMENT_ID: "dpl_test_ready", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready", STAGE2CD_CODE_SHA: CODE_SHA, STAGE2CD_APPROVED_SHA256S: createHash("sha256").update(raw).digest("hex") },
       body: {
         mode: "void_legacy_queued",
         jobId: "stage2c-synthetic-emoro",
