@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { TERMS_QR_URL, taxInvoiceQrPlan } from "@/lib/platform/invoices/invoice-qr";
-import { QR_PDF_POINTS, LOGO_PDF_POINTS, renderLocalQrPng } from "@/lib/platform/invoices/invoice-qr-image";
+import { QR_PDF_POINTS, LOGO_PDF_POINTS, renderLocalQrPng, renderMatchedInvoiceQrPngs } from "@/lib/platform/invoices/invoice-qr-image";
 import {
   NATIVE_V4_ACCENT_HEX,
   NATIVE_V4_QR_LABEL_PRICE_LIST,
@@ -127,4 +127,17 @@ test("missing or invalid synthetic tokens omit Price List QR on General and Fina
       assert.equal(decoded.some((value) => value.includes("/price-list/")), false);
     }
   }
+});
+
+
+test("matched Terms/Price List symbols keep their distinct payloads at equal visual density",async()=>{
+  const p=taxInvoiceQrPlan("general",{PRICE_LIST_TOKEN:PRIMARY});
+  const pair=await renderMatchedInvoiceQrPngs(p.termsUrl,p.priceListUrl);
+  assert.equal(pair.terms.version,5);
+  assert.equal(pair.price?.version,pair.terms.version);
+  assert.notEqual(pair.price?.payload,pair.terms.payload);
+  const longer=taxInvoiceQrPlan("general",{PRICE_LIST_TOKEN:"a".repeat(128)});
+  const matched=await renderMatchedInvoiceQrPngs(longer.termsUrl,longer.priceListUrl);
+  assert.equal(matched.terms.version,matched.price?.version);
+  assert.ok(matched.terms.version>=5);
 });

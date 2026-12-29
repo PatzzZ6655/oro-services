@@ -12,6 +12,7 @@ import { isBillingTestJob } from "@/lib/platform/billing/gate";
 import { invoiceDraftTasks, parseEmailQuoteJson } from "@/lib/platform/billing/quote-flow";
 import { loadJob, patchJob } from "@/lib/jobs-app/job-record";
 import { invoiceCarryBrief, invoiceModulesOff, invoiceTemplateId, invoiceTypeChoice, melbourneIssueDate, priorStageHint, templateNameMatches, type InvoiceModules } from "@/lib/platform/billing/invoice-copy";
+import { a10Enabled, selectA10Template, verifyA10Template } from "@/lib/platform/invoices/a10-production-template";
 import { createTestGeneralInvoice, loadStageSchedule } from "@/lib/platform/drive/invoice-template";
 import { runBillingTee } from "@/lib/platform/billing/tee";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -176,8 +177,17 @@ export async function POST(request: Request) {
     const job = { title, address, phones };
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
     if (mode === "invoiceTemplates") {
-      const token = invoiceModuleOpen(isDepartStyleTestJob(job)) ? await driveFullAccessToken(fetch).catch(() => null) : null;
+      const testJob = isDepartStyleTestJob(job);
+      const token = invoiceModuleOpen(testJob) ? await driveFullAccessToken(fetch).catch(() => null) : null;
       const types = await Promise.all(invoiceTypes.map(async (type) => {
+        if (!testJob && a10Enabled()) {
+          const selection = selectA10Template({ business, kind: type, realInvoice: true });
+          if (!invoiceModuleOpen(false) || selection.mode !== "v4" || !token) return invoiceTypeChoice(type, null);
+          try {
+            await verifyA10Template(selection.template, token, fetch);
+            return invoiceTypeChoice(type, { id: selection.docId, name: `${invoiceTypeLabel(type)} Tax Invoice` });
+          } catch { return invoiceTypeChoice(type, null); }
+        }
         if (!invoiceModuleOpen(isDepartStyleTestJob(job)) || type === "general") {
           return invoiceTypeChoice(type, { id: invoiceTemplateId(business, type), name: `${invoiceTypeLabel(type)} Tax Invoice` });
         }
@@ -802,11 +812,22 @@ export async function POST(request: Request) {
   if (mode === "invoiceCreate") {
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
     const creatingTest = isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) });
+    if (!creatingTest && a10Enabled()) {
+      const selection = selectA10Template({ business, kind: type, realInvoice: true });
+      if (!invoiceModuleOpen(false) || selection.mode !== "v4") return jobsJson({ ok: false, message: "The V4 template mapping is not ready. Nothing was copied." }, 503);
+    }
     if (invoiceModuleOpen(creatingTest)) {
       const carried = await testInvoiceCarry(business, jobId, shadowJob.address, typeof input.dictation === "string" ? input.dictation : "", input);
       const opened = await openBillingQuery();
       const token = await driveFullAccessToken(fetch).catch(() => null);
       const notionToken = process.env.NOTION_TOKEN?.trim() ?? "";
+      if (!creatingTest && a10Enabled()) {
+        const selection = selectA10Template({ business, kind: type, realInvoice: true });
+        try {
+          if (selection.mode !== "v4" || !token) throw new Error("V4 template unavailable");
+          await verifyA10Template(selection.template, token, fetch);
+        } catch { return jobsJson({ ok: false, message: "The V4 template could not be verified. No invoice number was reserved." }, 503); }
+      }
       const stored = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
       const draft = await findNotionInvoiceDraft({ business, jobId, type, token: notionToken, fetchImpl: fetch }).catch(() => null);
       const plan = invoiceDraftReuse({

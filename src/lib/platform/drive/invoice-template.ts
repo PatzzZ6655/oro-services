@@ -27,6 +27,8 @@ import {
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import { findJobQuotes, googleDocPlainText } from "@/lib/jobs-app/quote-doc";
 import type { BillingBusiness } from "@/lib/platform/billing/types";
+import { extractA9DocsText } from "@/lib/platform/invoices/a9-document-content";
+import { assertA10PaymentIdentity, a10PostFillLayoutEdits, a10TemplateDocForbidden, selectA10Template, verifyA10DraftCopy, verifyA10ExistingDraft, verifyA10Template } from "@/lib/platform/invoices/a10-production-template";
 
 /** Copies one template into Draft. The original file is not updated. */
 export async function copyGeneralTemplate(input: {
@@ -61,12 +63,12 @@ async function invoiceDocJson(token: string, docId: string, fetchImpl: typeof fe
   return response.json();
 }
 
-async function invoiceDocBatch(token: string, docId: string, requests: readonly unknown[], fetchImpl: typeof fetch): Promise<void> {
+async function invoiceDocBatch(token: string, docId: string, requests: readonly unknown[], fetchImpl: typeof fetch, revisionId?: string): Promise<void> {
   if (requests.length === 0) return;
   const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ requests }),
+    body: JSON.stringify({ requests, ...(revisionId ? {writeControl:{requiredRevisionId:revisionId}} : {}) }),
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error("The invoice copy could not be updated.");
@@ -155,7 +157,9 @@ export async function createTestGeneralInvoice(input: {
   reuseNumber?: string;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const suggestion = amountSuggestion(input.amountEx);
-  const templateId = invoiceTemplateId(input.business, input.type);
+  const selection = selectA10Template({ business: input.business, kind: input.type, realInvoice: Boolean(input.liveNumber?.trim()), env: input.env });
+  if (selection.mode === "blocked") return { status: 503, body: { ok: false, message: selection.reason } };
+  const templateId = selection.docId;
   const label = input.type === "stage1" ? "Stage 1" : input.type === "stage2" ? "Stage 2" : input.type === "final" ? "Final" : input.type === "deposit" ? "Deposit" : "General";
   if (!invoiceTypeChoice(input.type, templateId ? { id: templateId, name: `${label} Tax Invoice` } : null).available) {
     return {
@@ -181,6 +185,14 @@ export async function createTestGeneralInvoice(input: {
   }
   if (liveNumber && !((input.business === "emoro" && /^EMB_INV_\d+$/.test(liveNumber)) || (input.business === "emporo" && /^EMP_INV_\d+$/.test(liveNumber)))) {
     return { status: 403, body: { ok: false, message: "The real invoice number does not match this company. The template was not copied." } };
+  }
+  if (selection.mode === "v4") {
+    const existing = (input.existingDocId ?? "").trim();
+    if (existing && a10TemplateDocForbidden(existing, input.env)) return { status: 409, body: { ok: false, message: "A protected template cannot be reused as a draft." } };
+    try {
+      if (existing) await verifyA10ExistingDraft({ docId:existing, expectedParentId:draftInvoiceFolder[input.business], token:input.token??"", fetchImpl:input.fetchImpl, env:input.env });
+      else await verifyA10Template(selection.template, input.token ?? "", input.fetchImpl);
+    } catch { return { status: 503, body: { ok: false, message: "The V4 template or existing draft could not be verified. Nothing was copied." } }; }
   }
   const taken = input.query
     ? await input.query<{ number: string | null }>(
@@ -214,6 +226,10 @@ export async function createTestGeneralInvoice(input: {
   const copied = kept
     ? { id: kept }
     : await copyGeneralTemplate({ token, business: input.business, name, templateId, fetchImpl: input.fetchImpl });
+  if (!kept && selection.mode === "v4") {
+    try { await verifyA10DraftCopy({ record: selection.template, docId: copied.id, expectedParentId: draftInvoiceFolder[input.business], token, fetchImpl: input.fetchImpl, env: input.env }); }
+    catch { return { status: 409, body: { ok: false, message: "The new V4 draft could not be verified. It was not filled or registered." } }; }
+  }
   const modules = input.modules ?? invoiceModulesOff;
   const requests = invoiceFillRequests({
     customerName: input.customerName,
@@ -237,12 +253,22 @@ export async function createTestGeneralInvoice(input: {
   if (!kept) {
     try {
       const doc = await invoiceDocJson(token, copied.id, input.fetchImpl);
-      const deletes = invoiceModuleDeletes(doc, modules);
+      const fixedV4Modules = selection.mode === "v4" && !["general","final"].includes(input.type);
+      const deletes = fixedV4Modules ? [] : invoiceModuleDeletes(doc, modules, { preservePayment: selection.mode === "v4" });
       await writeInvoiceCopy({ token, docId: copied.id, requests, deletes, fetchImpl: input.fetchImpl });
+      if (selection.mode === "v4") {
+        const filled = await invoiceDocJson(token, copied.id, input.fetchImpl);
+        assertA10PaymentIdentity(selection.template, extractA9DocsText(filled));
+        const revision = (filled as {revisionId?:unknown})?.revisionId;
+        if (typeof revision !== "string" || !revision) throw new Error("V4 filled draft revision is unavailable.");
+        await invoiceDocBatch(token, copied.id, a10PostFillLayoutEdits(filled), input.fetchImpl, revision);
+        assertA10PaymentIdentity(selection.template, extractA9DocsText(await invoiceDocJson(token,copied.id,input.fetchImpl)));
+      }
     } catch {
       written = false;
     }
   }
+  if (!written && selection.mode === "v4") return { status: 409, body: { ok: false, message: "The V4 draft could not be filled. It was not registered." } };
   const docUrl = `https://docs.google.com/document/d/${copied.id}`;
   if (input.query) {
     const saved = await refreshInvoiceRecord({
