@@ -141,14 +141,14 @@ export const SQL_SESSION_JOB_ID = "^stage2cd-[A-Za-z0-9]+-(emoro|emporo)$";
 export const SQL_SESSION_NOTION_ID = "^stage2cd-notion-[A-Za-z0-9]+-(emoro|emporo)$";
 
 export function sqlNotRegex(column: string, pattern: string): string {
-  return `NOT (coalesce(${column}, '') ~ '${pattern}')`;
+  return `coalesce(${column}, '') ~ '${pattern}' = false`;
 }
 
 export const SQL_INVOICE_PRODUCTION_VISIBLE = `coalesce(inactive, false) = false AND ${sqlNotRegex("invoice_number", SQL_STAGE1_INVOICE_NUMBER)} AND ${sqlNotRegex("invoice_number", SQL_SESSION_INVOICE_NUMBER)}`;
 export const SQL_INVOICE_PRODUCTION_VISIBLE_I = `coalesce(i.inactive, false) = false AND ${sqlNotRegex("i.invoice_number", SQL_STAGE1_INVOICE_NUMBER)} AND ${sqlNotRegex("i.invoice_number", SQL_SESSION_INVOICE_NUMBER)}`;
-export const SQL_BILLING_DOC_EXCLUDE_STAGE2C = `NOT (coalesce(d.is_test, false) = true AND ((coalesce(d.number, '') IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(d.job_id, '') IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')) OR (coalesce(d.number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(d.job_id, '') ~ '${SQL_SESSION_JOB_ID}')))`;
-export const SQL_INVOICE_EXCLUDE_STAGE2C = `coalesce(inactive, false) = false AND NOT ((coalesce(invoice_number, '') IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(job_id, '') IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')) OR (coalesce(invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}'))`;
-export const SQL_INVOICE_EXCLUDE_STAGE2C_I = `coalesce(i.inactive, false) = false AND NOT ((coalesce(i.invoice_number, '') IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(i.job_id, '') IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')) OR (coalesce(i.invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(i.job_id, '') ~ '${SQL_SESSION_JOB_ID}'))`;
+export const SQL_BILLING_DOC_EXCLUDE_STAGE2C = `(coalesce(d.is_test, false) = true AND ((coalesce(d.number, '') IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(d.job_id, '') IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')) OR (coalesce(d.number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(d.job_id, '') ~ '${SQL_SESSION_JOB_ID}'))) = false`;
+export const SQL_INVOICE_EXCLUDE_STAGE2C = `((coalesce(invoice_number, '') IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(job_id, '') IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')) OR (coalesce(invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(job_id, '') ~ '${SQL_SESSION_JOB_ID}')) = false`;
+export const SQL_INVOICE_EXCLUDE_STAGE2C_I = `((coalesce(i.invoice_number, '') IN ('TEST_INV_S901', 'TEST_INV_S902') AND coalesce(i.job_id, '') IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo')) OR (coalesce(i.invoice_number, '') ~ '${SQL_SESSION_INVOICE_NUMBER}' AND coalesce(i.job_id, '') ~ '${SQL_SESSION_JOB_ID}')) = false`;
 export const SQL_JOB_EXCLUDE_STAGE2C = `coalesce(notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND ${sqlNotRegex("notion_id", SQL_SESSION_JOB_ID)}`;
 export const SQL_JOB_EXCLUDE_STAGE2C_J = `coalesce(j.notion_id, '') NOT IN ('stage2c-synthetic-emoro', 'stage2c-synthetic-emporo') AND ${sqlNotRegex("j.notion_id", SQL_SESSION_JOB_ID)}`;
 export const SQL_SESSION_INVOICE_MATCH = `coalesce(payload->>'invoiceNumber', '') ~ '${SQL_SESSION_INVOICE_NUMBER}'`;
