@@ -5,7 +5,12 @@ import { queryTransactionRunner, runQueryTransaction } from "@/lib/platform/invo
 import { encodeGateUpdatedBy, parseSessionDeadline, type LiveSendGate } from "@/lib/platform/gmail-production/send-gate";
 import { isStage2cdSessionSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
 
-const SESSION_GATE_LOCK = "stage2-online-auto-lockback-watchdog";
+import {
+  acquireStage2AdvisoryLock,
+  lockControlledSessionRow,
+  lockLegacyGatesInBusinessOrder,
+  lockSessionGatesInBusinessOrder,
+} from "@/lib/platform/gmail-production/lock-order";
 
 async function withSessionTx<T>(query: Query, fn: (tx: Query) => Promise<T>): Promise<T> {
   if (queryTransactionRunner(query)) return runQueryTransaction(query, fn);
@@ -13,15 +18,10 @@ async function withSessionTx<T>(query: Query, fn: (tx: Query) => Promise<T>): Pr
 }
 
 async function lockSessionAndGates(tx: Query, sessionId: string): Promise<void> {
-  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [SESSION_GATE_LOCK]);
-  await tx(
-    `SELECT session_id FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid FOR UPDATE`,
-    [sessionId],
-  );
-  await tx(
-    `SELECT business FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid ORDER BY business FOR UPDATE`,
-    [sessionId],
-  );
+  await acquireStage2AdvisoryLock(tx);
+  await lockControlledSessionRow(tx, sessionId);
+  await lockLegacyGatesInBusinessOrder(tx);
+  await lockSessionGatesInBusinessOrder(tx, sessionId);
 }
 
 export type ControlledSessionStatus = "seeded" | "open" | "closed" | "revoked";
@@ -289,16 +289,10 @@ export async function lockBackSessionGates(input: {
     );
   let locked = 0;
   for (const session of sessions) {
-    await input.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [SESSION_GATE_LOCK]).catch(() => undefined);
-    await input.query(
-      `SELECT session_id FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid FOR UPDATE`,
-      [session.session_id],
-    );
-    await input.query(
-      `SELECT business FROM platform.invoice_gmail_session_gate
-        WHERE session_id = $1::uuid ORDER BY business FOR UPDATE`,
-      [session.session_id],
-    );
+    await acquireStage2AdvisoryLock(input.query);
+    await lockControlledSessionRow(input.query, session.session_id);
+    await lockLegacyGatesInBusinessOrder(input.query);
+    await lockSessionGatesInBusinessOrder(input.query, session.session_id);
     await input.query(
       `UPDATE platform.invoice_gmail_session_gate
           SET send_enabled = false,

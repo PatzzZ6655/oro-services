@@ -1,4 +1,5 @@
 /** Unified synthetic isolation. platform.invoices uses `inactive`; platform.billing_docs uses `is_test`. */
+import { createHash } from "node:crypto";
 
 export const STAGE2C_SYNTHETIC_INVOICE_NUMBERS = ["TEST_INV_S901", "TEST_INV_S902"] as const;
 export const STAGE2C_SYNTHETIC_JOB_IDS = ["stage2c-synthetic-emoro", "stage2c-synthetic-emporo"] as const;
@@ -58,8 +59,11 @@ export function pinnedStage2cFixture(invoiceNumber: string | null | undefined) {
 }
 
 export function runScopedSessionFixtureIdentity(runId: string, business: "emoro" | "emporo") {
-  const token = runId.trim().toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "run";
-  const digits = String(Math.abs([...token].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)) % 900000 + 100000);
+  const normalized = runId.trim();
+  if (!normalized) throw new Error("run_id_required");
+  const digest = createHash("sha256").update(normalized).digest();
+  const token = digest.subarray(0, 8).toString("hex");
+  const digits = String((digest.readUInt32BE(8) % 900000000) + 100000000);
   return {
     orgId: STAGE2C_ORG_ID,
     business,

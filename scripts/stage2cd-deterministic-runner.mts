@@ -69,18 +69,32 @@ const plans = brands.map((business) => {
   };
 });
 
-async function postBackupCloseOnly(): Promise<boolean> {
+async function fetchJsonWithTimeout(path: string, init: RequestInit): Promise<{ status: number; body: Record<string, unknown> }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    const response = await fetch(`${baseUrl}/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true`, {
-      method: "POST",
+    const response = await fetch(`${baseUrl}${path}`, {
+      ...init,
       redirect: "error",
-      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
       signal: controller.signal,
     });
-    clearTimeout(timer);
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    return { status: response.status, body };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw new Error("fetch_timeout");
+    throw error instanceof Error ? error : new Error("network_error");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function postBackupCloseOnly(): Promise<boolean> {
+  try {
+    const response = await fetchJsonWithTimeout("/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true", {
+      method: "POST",
+      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+    });
+    const body = response.body;
     const gates = Array.isArray(body.gates) ? body.gates as Array<Record<string, unknown>> : [];
     const verified = response.status === 200
       && body.ok === true
@@ -120,27 +134,14 @@ const receipt = await runDeterministicStage2cdSession({
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (line) => console.error(line),
     fetchJson: async ({ method, path, body, cookie: ownerCookie }) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
-      try {
-        const response = await fetch(`${baseUrl}${path}`, {
-          method,
-          redirect: "error",
-          headers: {
-            "content-type": "application/json",
-            cookie: `${SESSION_COOKIE}=${ownerCookie}`,
-          },
-          body: body ? JSON.stringify(body) : undefined,
-          signal: controller.signal,
-        });
-        const json = await response.json().catch(() => ({})) as Record<string, unknown>;
-        return { status: response.status, body: json };
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") throw new Error("fetch_timeout");
-        throw error instanceof Error ? error : new Error("network_error");
-      } finally {
-        clearTimeout(timer);
-      }
+      return fetchJsonWithTimeout(path, {
+        method,
+        headers: {
+          "content-type": "application/json",
+          cookie: `${SESSION_COOKIE}=${ownerCookie}`,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
     },
   },
 });

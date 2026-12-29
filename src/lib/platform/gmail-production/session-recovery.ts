@@ -15,6 +15,7 @@ import {
   STAGE2_PROBE_RECIPIENT,
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
+import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
 
 export const STAGE2CD_SESSION_SEED_KIND = "stage2cd-controlled-session-approval";
 export const STAGE2CD_SESSION_SEED_LOCK = "stage2cd-controlled-session-seed";
@@ -136,7 +137,8 @@ export async function runControlledSessionSeed(input: {
 
   try {
     return await runQueryTransaction(input.query, async (tx) => {
-      await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [STAGE2CD_SESSION_SEED_LOCK]);
+      await acquireStage2AdvisoryLock(tx);
+      await lockLegacyGatesInBusinessOrder(tx);
       if (await leftoverNeverAcceptedQueuedSynthetic(tx)) throw new Error("legacy_queued_void_required");
       const existingRun = await tx<{ session_id: string; status: string }>(
         `SELECT session_id::text AS session_id, status FROM platform.invoice_gmail_controlled_session WHERE run_id = $1`,

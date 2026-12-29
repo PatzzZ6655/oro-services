@@ -501,11 +501,21 @@ test("partial 069 schema fails watchdog and backup close-only closed", async () 
   const db = await openPg(false);
   try {
     await db.query(`CREATE TABLE platform.invoice_gmail_controlled_session (session_id uuid PRIMARY KEY)`);
+    await db.query(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
+       VALUES ('oro', 'emoro', true, false, clock_timestamp(), 'test'),
+              ('oro', 'emporo', true, false, clock_timestamp(), 'test')`,
+    );
     const watchdog = await runOnlineAutoLockbackWatchdog({ query: db.query, enabled: true });
     assert.equal(watchdog.ok, false);
     if (!watchdog.ok) assert.equal(watchdog.reason, "schema_069_partial");
     const closed = await runBackupCloseOnlyLockback({ query: db.query, enabled: true });
     assert.equal(closed.ok, false);
+    const gates = await db.query<{ send_enabled: boolean; revoked: boolean }>(
+      `SELECT send_enabled, revoked FROM platform.invoice_gmail_send_gate WHERE org_id = 'oro' ORDER BY business`,
+    );
+    assert.equal(gates.length, 2);
+    assert.equal(gates.every((row) => row.send_enabled === false && row.revoked === true), true);
   } finally {
     await db.close();
   }

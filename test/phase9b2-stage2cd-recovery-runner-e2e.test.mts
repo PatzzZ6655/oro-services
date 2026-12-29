@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { POST as invoiceGmailPost } from "@/app/internal/api/platform/invoice-gmail/route";
@@ -39,7 +40,7 @@ async function openPg() {
   return db;
 }
 
-async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>) {
+async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = RUN_ID) {
   for (const fixture of await buildStage2cFixtures()) {
     await db.query(
       `INSERT INTO platform.jobs (notion_id, business, title, contact_state, status, inactive) VALUES ($1,$2,$3,'has_contact','Cancelled', true)`,
@@ -116,13 +117,13 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>) {
     authorized: true,
   });
   assert.equal(voided.ok, true, voided.reason);
-  const fixtures = await buildStage2cdSessionFixtures(RUN_ID);
+  const fixtures = await buildStage2cdSessionFixtures(runId);
   const seeded = await runControlledSessionSeed({
     query: db.query,
     authorized: true,
-    runId: RUN_ID,
+    runId,
     actor: "pat.z@orosvc.com",
-    approvalSha256: "b".repeat(64),
+    approvalSha256: createHash("sha256").update(runId).digest("hex"),
     expectedPlanSha256: planSha256ForSessionFixtures(fixtures),
   });
   assert.equal(seeded.ok, true, seeded.reason);
@@ -163,7 +164,7 @@ function fakeGmail(providerId: string, sent: { subject: string; ref: string; fro
   };
 }
 
-async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { value: number }, gmailState: { subject: string; ref: string; from: string; providerId: string }, fn: () => Promise<T>): Promise<T> {
+async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { value: number }, gmailState: { subject: string; ref: string; from: string; providerId: string; sends?: number }, fn: () => Promise<T>): Promise<T> {
   const previous = {
     hooks: process.env.STAGE2CD_ROUTE_TEST_HOOKS,
     url: process.env.PLATFORM_DATABASE_URL,
@@ -202,6 +203,7 @@ async function withRouteEnv<T>(db: Awaited<ReturnType<typeof openPg>>, now: { va
         gmailState.subject = message.subject;
         gmailState.ref = message.reconciliationRef;
         gmailState.from = message.from;
+        gmailState.sends = (gmailState.sends ?? 0) + 1;
         return fakeTransport(gmailState.providerId).send(message, ctx);
       },
     },
@@ -321,16 +323,23 @@ test("deterministic runner drives both brands through real route handlers on a n
   }
 });
 
-test("runner aborts on provider mismatch, network throw, and unverified close-only", async () => {
+async function runFailureScenario(input: {
+  runId: string;
+  throwOnApprove?: boolean;
+  mismatchProvider?: boolean;
+  failCloseOnly?: boolean;
+}) {
   const db = await openPg();
   try {
-    const { sessionId, fixtures } = await seedReadySession(db);
+    const { sessionId, fixtures } = await seedReadySession(db, input.runId);
     const emoro = fixtures.find((item) => item.business === "emoro")!;
     const now = { value: Date.now() };
-    const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-session-1" };
-    await withRouteEnv(db, now, gmailState, async () => {
+    const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-session-1", sends: 0 };
+    return await withRouteEnv(db, now, gmailState, async () => {
       const cookie = await signSession("pat.z@orosvc.com", "Pat");
-      const mismatch = await runDeterministicStage2cdSession({
+      const steps: string[] = [];
+      let closeOnlyCalls = 0;
+      const receipt = await runDeterministicStage2cdSession({
         env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
         argv: ["node", "runner"],
         brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
@@ -338,20 +347,79 @@ test("runner aborts on provider mismatch, network throw, and unverified close-on
           now: () => now.value,
           sleep: async (ms) => { now.value += ms; },
           log: () => undefined,
-          fetchJson: async (input) => {
-            const response = await routeFetch(cookie, now, input);
-            if (input.body?.mode === "reconcile" && response.status === 200) {
+          fetchJson: async (req) => {
+            if (req.path.includes("backupCloseOnly=true")) {
+              closeOnlyCalls += 1;
+              steps.push("close-only");
+              if (input.failCloseOnly) return { status: 200, body: { ok: true, locked: 2, fatalLockbackFailed: false } };
+              return routeFetch(cookie, now, req);
+            }
+            if (req.path.includes("/watchdog")) steps.push("watchdog");
+            if (req.body?.mode) steps.push(String(req.body.mode));
+            if (input.throwOnApprove && req.body?.mode === "approve") throw new Error("network_error");
+            const response = await routeFetch(cookie, now, req);
+            if (input.mismatchProvider && req.body?.mode === "reconcile" && response.status === 200) {
               return { status: 200, body: { ...response.body, providerMessageId: "gmail-other" } };
             }
             return response;
           },
         },
       });
-      assert.equal(mismatch.ok, false);
-      assert.equal(mismatch.reason === "provider_message_id_mismatch" || mismatch.reason === "backup_close_only_failed", true);
-      assert.equal(mismatch.backupCloseOnly, true);
+      return { receipt, steps, closeOnlyCalls, sends: gmailState.sends ?? 0 };
+    });
+  } finally {
+    await db.close();
+  }
+}
 
-      const network = await runDeterministicStage2cdSession({
+test("runner network error reaches approve on a fresh session and verifies close-only", async () => {
+  const result = await runFailureScenario({ runId: "recovery-run-net-1", throwOnApprove: true });
+  assert.equal(result.steps.includes("gate"), true);
+  assert.equal(result.steps.includes("approve"), true);
+  assert.equal(result.steps.includes("send"), false);
+  assert.equal(result.receipt.reason, "network_error");
+  assert.equal(result.receipt.backupCloseOnly, true);
+  assert.equal(result.receipt.backupCloseOnlyVerified, true);
+  assert.equal(result.closeOnlyCalls, 1);
+  assert.equal(result.sends, 0);
+});
+
+test("runner provider mismatch reaches reconcile on a fresh session and verifies close-only", async () => {
+  const result = await runFailureScenario({ runId: "recovery-run-mismatch-1", mismatchProvider: true });
+  assert.equal(result.steps.includes("send"), true);
+  assert.equal(result.steps.includes("reconcile"), true);
+  assert.equal(result.receipt.reason, "provider_message_id_mismatch");
+  assert.equal(result.receipt.backupCloseOnly, true);
+  assert.equal(result.receipt.backupCloseOnlyVerified, true);
+  assert.equal(result.closeOnlyCalls, 1);
+  assert.equal(result.sends, 1);
+});
+
+test("runner close-only failure is reported when verification is incomplete", async () => {
+  const result = await runFailureScenario({ runId: "recovery-run-close-1", throwOnApprove: true, failCloseOnly: true });
+  assert.equal(result.steps.includes("approve"), true);
+  assert.equal(result.receipt.reason, "backup_close_only_failed");
+  assert.equal(result.receipt.backupCloseOnly, true);
+  assert.equal(result.receipt.backupCloseOnlyVerified, false);
+  assert.equal(result.closeOnlyCalls, 1);
+  assert.equal(result.sends, 0);
+});
+
+test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async () => {
+  const db = await openPg();
+  try {
+    const { sessionId, fixtures } = await seedReadySession(db, "recovery-run-200-1");
+    const emoro = fixtures.find((item) => item.business === "emoro")!;
+    const now = { value: Date.now() };
+    const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-session-1", sends: 0 };
+    await withRouteEnv(db, now, gmailState, async () => {
+      setGmailRouteTestHooks({
+        ...((await import("@/lib/platform/gmail-production/route-test-hooks")).readGmailRouteTestHooks() ?? {}),
+        confirmSend: true,
+      });
+      const cookie = await signSession("pat.z@orosvc.com", "Pat");
+      const steps: string[] = [];
+      const receipt = await runDeterministicStage2cdSession({
         env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
         argv: ["node", "runner"],
         brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
@@ -359,36 +427,26 @@ test("runner aborts on provider mismatch, network throw, and unverified close-on
           now: () => now.value,
           sleep: async (ms) => { now.value += ms; },
           log: () => undefined,
-          fetchJson: async (input) => {
-            if (input.body?.mode === "approve") throw new Error("network_error");
-            return routeFetch(cookie, now, input);
+          fetchJson: async (req) => {
+            if (req.body?.mode) steps.push(String(req.body.mode));
+            if (req.path.includes("/watchdog") && !req.path.includes("backupCloseOnly")) steps.push("watchdog");
+            const response = await routeFetch(cookie, now, req);
+            if (req.body?.mode === "send") {
+              assert.equal(response.status, 200);
+              assert.equal(response.body.deliveryState, "sent_confirmed");
+              assert.equal(response.body.status, "sent");
+              assert.equal(typeof response.body.providerMessageId, "string");
+              assert.notEqual(response.body.providerMessageId, "");
+            }
+            return response;
           },
         },
       });
-      assert.equal(network.ok, false);
-      assert.equal(network.backupCloseOnly, true);
-
-      const closeFail = await runDeterministicStage2cdSession({
-        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie },
-        argv: ["node", "runner"],
-        brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
-        deps: {
-          now: () => now.value,
-          sleep: async (ms) => { now.value += ms; },
-          log: () => undefined,
-          fetchJson: async (input) => {
-            if (input.path.includes("backupCloseOnly=true")) {
-              return { status: 200, body: { ok: true, locked: 2, fatalLockbackFailed: false } };
-            }
-            if (input.body?.mode === "gate" && input.body.sendEnabled === true) {
-              return { status: 409, body: { ok: false, reason: "gate_open_failed" } };
-            }
-            return routeFetch(cookie, now, input);
-          },
-        },
-      });
-      assert.equal(closeFail.reason, "backup_close_only_failed");
-      assert.equal(closeFail.backupCloseOnlyVerified, false);
+      assert.equal(receipt.ok, true, receipt.reason);
+      assert.equal(steps.includes("send"), true);
+      assert.equal(steps.includes("reconcile"), false);
+      assert.equal(steps.filter((step) => step === "watchdog").length >= 2, true);
+      assert.equal(gmailState.sends, 1);
     });
   } finally {
     await db.close();

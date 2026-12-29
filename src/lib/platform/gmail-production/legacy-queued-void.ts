@@ -11,6 +11,7 @@ import {
   LEGACY_ABORTED_S901_OUTBOX_ID,
 } from "@/lib/platform/invoices/synthetic-isolation";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
+import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
 import { asEmailOutboxRow } from "@/lib/platform/outbox/row";
 import { readInvoiceFamilyBarrier } from "@/lib/platform/gmail-production/family-barrier";
 
@@ -92,12 +93,12 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
 
   try {
     return await runQueryTransaction(input.query, async (tx) => {
-      await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, ["stage2-online-auto-lockback-watchdog"]);
+      await acquireStage2AdvisoryLock(tx);
+      await lockLegacyGatesInBusinessOrder(tx);
       const gates = await tx<{ business: string; send_enabled: boolean; revoked: boolean }>(
         `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate
           WHERE org_id = $1 AND business IN ('emoro', 'emporo')
-          ORDER BY business
-          FOR UPDATE`,
+          ORDER BY business`,
         [DEFAULT_ORG_ID],
       );
       const locked = await tx<Parameters<typeof asEmailOutboxRow>[0]>(

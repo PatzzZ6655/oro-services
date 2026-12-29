@@ -16,6 +16,12 @@ import { assertSyntheticInvoiceSendAllowed } from "@/lib/platform/gmail-producti
 import { isStage1IsolatedSyntheticRecord, isUnifiedSyntheticRecord, isControlledSyntheticNumber, isStage2cdSessionSyntheticNumber } from "@/lib/platform/invoices/synthetic-isolation";
 import { resolveControlledSyntheticFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
 import { readDbClock } from "@/lib/platform/gmail-production/send-window";
+import {
+  acquireStage2AdvisoryLock,
+  lockControlledSessionRow,
+  lockLegacyGatesInBusinessOrder,
+  lockSessionGatesInBusinessOrder,
+} from "@/lib/platform/gmail-production/lock-order";
 import { parseSessionDeadline } from "@/lib/platform/gmail-production/send-gate";
 import {
   assertSessionSendGateOpen,
@@ -586,12 +592,18 @@ export async function atomicBeforePost(input: {
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     return await runQueryTransaction(input.query, async (tx) => {
+      await acquireStage2AdvisoryLock(tx);
       const approvalInvoice = await tx<{ invoice_number: string }>(
         `SELECT invoice_number FROM platform.invoice_send_approval WHERE id = $1::uuid`,
         [input.approvalId],
       );
       const sessionScoped = isStage2cdSessionSyntheticNumber(approvalInvoice[0]?.invoice_number);
       const sessionId = sessionScoped ? await readSessionIdForInvoice(tx, approvalInvoice[0]!.invoice_number) : null;
+      if (sessionId) {
+        await lockControlledSessionRow(tx, sessionId);
+        await lockSessionGatesInBusinessOrder(tx, sessionId);
+      }
+      await lockLegacyGatesInBusinessOrder(tx, input.orgId);
       const gate = sessionScoped
         ? (sessionId
           ? await tx<{ send_enabled: boolean; revoked: boolean; updated_by: string }>(

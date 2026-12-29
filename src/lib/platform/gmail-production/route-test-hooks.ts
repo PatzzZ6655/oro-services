@@ -7,6 +7,7 @@ export type GmailRouteTestHooks = {
   transport?: ProductionSendTransport;
   gmail?: GmailReconcileClient;
   now?: Date;
+  confirmSend?: boolean;
 };
 
 let hooks: GmailRouteTestHooks | null = null;

@@ -15,6 +15,7 @@ import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import { DEFAULT_ORG_ID } from "@/lib/platform/outbox/types";
 import { recoverySchemaAllowsSessionGates } from "@/lib/platform/gmail-production/schema-ready";
 import { lockBackSessionGates } from "@/lib/platform/gmail-production/session-gate";
+import { acquireStage2AdvisoryLock, lockLegacyGatesInBusinessOrder } from "@/lib/platform/gmail-production/lock-order";
 
 export { invoiceGmailProductionWatchdogEnabled };
 export const ONLINE_WATCHDOG_LOCK = "stage2-online-auto-lockback-watchdog";
@@ -162,16 +163,9 @@ export type DualBrandLockbackResult =
   | { ok: true; alertRequired: false; backupCloseOnlyRequired: false }
   | { ok: false; reason: string; alertRequired: true; backupCloseOnlyRequired: true };
 
-async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLockbackResult> {
-  await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ONLINE_WATCHDOG_LOCK]);
-  await tx(
-    `SELECT org_id, business, send_enabled, revoked
-       FROM platform.invoice_gmail_send_gate
-      WHERE org_id = $1 AND business IN ('emoro', 'emporo')
-      ORDER BY business
-      FOR UPDATE`,
-    [DEFAULT_ORG_ID],
-  );
+async function closeLegacyGatesOnTx(tx: Query, actor: string): Promise<void> {
+  await acquireStage2AdvisoryLock(tx);
+  await lockLegacyGatesInBusinessOrder(tx);
   for (const business of ["emoro", "emporo"] as const) {
     await tx(
       `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_at, updated_by)
@@ -201,6 +195,10 @@ async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLo
   ) {
     throw new Error("dual_brand_lockback_failed");
   }
+}
+
+async function lockBothBrandsOnTx(tx: Query, actor: string): Promise<DualBrandLockbackResult> {
+  await closeLegacyGatesOnTx(tx, actor);
   const recovery = await recoverySchemaAllowsSessionGates(tx);
   if (!recovery.ok) throw new Error(recovery.reason);
   if (recovery.ready) {
@@ -220,11 +218,37 @@ export async function closeBothBrandsOnFatalSend(input: {
 }): Promise<DualBrandLockbackResult> {
   const actor = input.updatedBy.trim() || "stage2-fatal-lockback";
   try {
-    return await runQueryTransaction(input.query, async (tx) => lockBothBrandsOnTx(tx, actor));
+    await runQueryTransaction(input.query, async (tx) => {
+      await closeLegacyGatesOnTx(tx, actor);
+    });
   } catch (error) {
     return {
       ok: false,
       reason: error instanceof Error ? error.message : "dual_brand_lockback_failed",
+      alertRequired: true,
+      backupCloseOnlyRequired: true,
+    };
+  }
+  try {
+    return await runQueryTransaction(input.query, async (tx) => {
+      await acquireStage2AdvisoryLock(tx);
+      await lockLegacyGatesInBusinessOrder(tx);
+      const recovery = await recoverySchemaAllowsSessionGates(tx);
+      if (!recovery.ok) throw new Error(recovery.reason);
+      if (recovery.ready) {
+        const sessionLock = await lockBackSessionGates({
+          query: tx,
+          updatedBy: actor,
+          reason: "dual_brand_lockback",
+        });
+        if (!sessionLock.ok) throw new Error(sessionLock.reason);
+      }
+      return { ok: true, alertRequired: false, backupCloseOnlyRequired: false };
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "session_lockback_failed",
       alertRequired: true,
       backupCloseOnlyRequired: true,
     };
@@ -429,6 +453,7 @@ export async function runOnlineAutoLockbackWatchdog(input: {
         `SELECT org_id, business, send_enabled, revoked, updated_by
            FROM platform.invoice_gmail_send_gate
           WHERE send_enabled = true
+          ORDER BY business
           FOR UPDATE`,
       );
       const clock = input.now

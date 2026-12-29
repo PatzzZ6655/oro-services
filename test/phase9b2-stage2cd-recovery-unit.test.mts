@@ -54,6 +54,17 @@ test("legacy void predicates fail closed on accepted or claimed rows", () => {
   }).ok, false);
 });
 
+test("similar run IDs produce distinct collision-resistant fixture identities", async () => {
+  const { runScopedSessionFixtureIdentity } = await import("@/lib/platform/invoices/synthetic-isolation");
+  const left = runScopedSessionFixtureIdentity("recovery-run-aaaa", "emoro");
+  const right = runScopedSessionFixtureIdentity("recovery-run-aaab", "emoro");
+  assert.notEqual(left.invoiceNumber, right.invoiceNumber);
+  assert.notEqual(left.jobId, right.jobId);
+  assert.notEqual(left.notionId, right.notionId);
+  assert.match(left.invoiceNumber, /^TEST_INV_R\d+$/);
+  assert.deepEqual(runScopedSessionFixtureIdentity("recovery-run-aaaa", "emoro"), left);
+});
+
 test("session fixtures stay isolated from legacy S901/S902 pins and customer invoices", () => {
   assert.equal(isUnifiedSyntheticRecord({
     isTest: true, inactive: true, invoiceNumber: "TEST_INV_R100001", jobId: "stage2cd-recoveryrun1-emoro",
