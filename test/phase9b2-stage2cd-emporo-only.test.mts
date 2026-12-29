@@ -976,6 +976,208 @@ test("emporo-only flow runs with only the temporary window vars and no legacy vo
   }
 });
 
+test("dual-brand session rejects an Emporo-only runner plan before any send", async () => {
+  const db = await openPg();
+  try {
+    await withEnv(db, {}, async () => {
+      await seedLegacy(db);
+      const cookie = await signSession("pat.z@orosvc.com", "Pat");
+      const runId = "dual-reject-emporo-plan";
+      const windowStart = new Date(Date.now() - 60_000).toISOString();
+      const windowEnd = new Date(Date.now() + 60 * 60_000).toISOString();
+      const target = await liveTarget(db);
+      const voidManifest = JSON.stringify({
+        kind: "stage2cd-legacy-queued-void-approval",
+        window_start: windowStart,
+        window_end: windowEnd,
+        org_id: "oro",
+        code_sha: CODE_SHA,
+        plan_sha256: sha(`${LEGACY_ABORTED_S901_OUTBOX_ID}|TEST_INV_S901|stage2c-synthetic-emoro|emoro|oro`),
+        deployment_anchor: ANCHOR,
+        recipient: "zhuyubskl@gmail.com",
+        outbox_id: LEGACY_ABORTED_S901_OUTBOX_ID,
+        invoice_number: "TEST_INV_S901",
+        job_id: "stage2c-synthetic-emoro",
+        business: "emoro",
+        target,
+      });
+      process.env.INVOICE_GMAIL_PRODUCTION_LEGACY_VOID_ENABLED = "true";
+      process.env.STAGE2CD_APPROVED_SHA256S = sha(voidManifest);
+      setGmailRouteTestHooks({ query: db.query });
+      const voided = await invoiceGmailPost(request("/internal/api/platform/invoice-gmail", cookie, {
+        mode: "void_legacy_queued",
+        authorized: true,
+        approvalManifest: voidManifest,
+        approvalSha256: sha(voidManifest),
+        outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
+        invoiceNumber: "TEST_INV_S901",
+        jobId: "stage2c-synthetic-emoro",
+      }));
+      assert.equal(voided.status, 200, JSON.stringify(await voided.clone().json()));
+      const fixtures = await buildStage2cdSessionFixtures(runId);
+      const seedManifest = JSON.stringify({
+        kind: "stage2cd-controlled-session-approval",
+        window_start: windowStart,
+        window_end: windowEnd,
+        org_id: "oro",
+        code_sha: CODE_SHA,
+        plan_sha256: planSha256ForSessionFixtures(fixtures),
+        deployment_anchor: ANCHOR,
+        recipient: "zhuyubskl@gmail.com",
+        run_id: runId,
+        target,
+        fixtures: fixtures.map((fixture) => ({
+          invoice_number: fixture.invoiceNumber,
+          business: fixture.business,
+          job_id: fixture.jobId,
+          notion_id: fixture.notionId,
+          tax_sha256: fixture.taxSha256,
+          companion_sha256: fixture.companionSha256,
+        })),
+      });
+      const bindTemplate = JSON.stringify({
+        kind: "stage2cd-deployment-bind-approval",
+        window_start: windowStart,
+        window_end: windowEnd,
+        org_id: "oro",
+        code_sha: CODE_SHA,
+        deployment_anchor: ANCHOR,
+        recipient: "zhuyubskl@gmail.com",
+        run_id: runId,
+        session_id: "<SESSION_ID_FROM_CARD_C>",
+        deployment_id: "<NEW_READY_DEPLOYMENT_ID_FROM_D1>",
+        previous_deployment_id: "dpl_test_oldready",
+        target,
+      });
+      const sendTemplate = JSON.stringify({
+        kind: "stage2cd-controlled-send-approval",
+        window_start: windowStart,
+        window_end: windowEnd,
+        org_id: "oro",
+        code_sha: CODE_SHA,
+        deployment_anchor: ANCHOR,
+        recipient: "zhuyubskl@gmail.com",
+        session_id: "<SESSION_ID_FROM_CARD_C>",
+        deployment_id: "<NEW_READY_DEPLOYMENT_ID_FROM_D1>",
+      });
+      process.env.STAGE2CD_APPROVED_SHA256S = [sha(voidManifest), sha(seedManifest), sha(bindTemplate), sha(sendTemplate)].join(",");
+      const seeded = await stagePost(request("/internal/api/platform/stage2cd", cookie, {
+        mode: "seed_session",
+        approvalManifest: seedManifest,
+        approvalSha256: sha(seedManifest),
+      }));
+      const seedBody = await seeded.json() as { sessionId?: string; brands?: Array<{ business: "emoro" | "emporo"; jobId: string; invoiceNumber: string; orgId: string; sessionId: string }> };
+      assert.equal(seeded.status, 200, JSON.stringify(seedBody));
+      const sessionId = seedBody.sessionId ?? "";
+      assert.equal((await stagePost(request("/internal/api/platform/stage2cd", cookie, {
+        mode: "bind_deployment", sessionId, approvalManifest: bindTemplate, approvalSha256: sha(bindTemplate),
+      }))).status, 200);
+      assert.equal((await stagePost(request("/internal/api/platform/stage2cd", cookie, {
+        mode: "authorize_controlled_send", sessionId, approvalManifest: sendTemplate, approvalSha256: sha(sendTemplate),
+      }))).status, 200);
+      assert.equal((await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }))).status, 200);
+      const emporo = seedBody.brands?.find((brand) => brand.business === "emporo");
+      assert.ok(emporo);
+      let sends = 0;
+      const receipt = await runDeterministicStage2cdSession({
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
+        argv: ["--run"],
+        brands: [emporo!],
+        deps: {
+          now: () => Date.now(),
+          sleep: async (ms) => { await new Promise((resolve) => setTimeout(resolve, Math.min(ms, 20))); },
+          log: () => undefined,
+          fetchJson: async ({ path, body }) => {
+            if (body?.mode === "send") sends += 1;
+            const response = path.includes("/watchdog")
+              ? await watchdogPost(request(path, cookie, body ?? {}))
+              : path.includes("/stage2cd")
+                ? await stagePost(request(path, cookie, body ?? {}))
+                : await invoiceGmailPost(request(path, cookie, body ?? {}));
+            return { status: response.status, body: await response.json() as Record<string, unknown> };
+          },
+        },
+      });
+      assert.equal(receipt.ok, false);
+      assert.equal(receipt.reason, "session_plan_mismatch");
+      assert.equal(sends, 0);
+      const gates = await db.query<{ send_enabled: boolean; revoked: boolean }>(
+        `SELECT send_enabled, revoked FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid`,
+        [sessionId],
+      );
+      assert.equal(gates.length, 2);
+      assert.equal(gates.every((gate) => gate.send_enabled === false && gate.revoked === true), true);
+    });
+  } finally {
+    await db.close();
+  }
+});
+
+test("Emporo-only session rejects a dual-brand runner plan before any send", async () => {
+  const db = await openPg();
+  const state = { sends: 0, failReconcile: false };
+  try {
+    await withEnv(db, {}, async () => {
+      const harness = await prepareEmporoOnly(db, "emporo-reject-dual-plan", state);
+      assert.equal((await stagePost(request("/internal/api/platform/stage2cd", harness.cookie, { mode: "runner_start", sessionId: harness.sessionId }))).status, 200);
+      const emoro = runScopedSessionFixtureIdentity(harness.runId, "emoro");
+      const receipt = await runDeterministicStage2cdSession({
+        env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: harness.cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
+        argv: ["--run"],
+        brands: [
+          { business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId: harness.sessionId },
+          { business: "emporo", jobId: harness.emporo.jobId, invoiceNumber: harness.emporo.invoiceNumber, orgId: "oro", sessionId: harness.sessionId },
+        ],
+        deps: {
+          now: () => Date.now(),
+          sleep: async (ms) => { await new Promise((resolve) => setTimeout(resolve, Math.min(ms, 20))); },
+          log: () => undefined,
+          fetchJson: async ({ path, body }) => {
+            const response = path.includes("/watchdog")
+              ? await watchdogPost(request(path, harness.cookie, body ?? {}))
+              : path.includes("/stage2cd")
+                ? await stagePost(request(path, harness.cookie, body ?? {}))
+                : await invoiceGmailPost(request(path, harness.cookie, body ?? {}));
+            return { status: response.status, body: await response.json() as Record<string, unknown> };
+          },
+        },
+      });
+      assert.equal(receipt.ok, false);
+      assert.equal(receipt.reason, "session_plan_mismatch");
+      assert.equal(state.sends, 0);
+      const gates = await db.query<{ send_enabled: boolean; revoked: boolean }>(
+        `SELECT send_enabled, revoked FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid`,
+        [harness.sessionId],
+      );
+      assert.equal(gates.every((gate) => gate.send_enabled === false && gate.revoked === true), true);
+    });
+  } finally {
+    await db.close();
+  }
+});
+
+test("missing session fixtures cannot produce a successful runner close", async () => {
+  const db = await openPg();
+  const state = { sends: 0, failReconcile: false };
+  try {
+    await withEnv(db, {}, async () => {
+      const harness = await prepareEmporoOnly(db, "emporo-missing-fixtures", state);
+      await db.query(`DELETE FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid`, [harness.sessionId]);
+      const plan = await stagePost(request("/internal/api/platform/stage2cd", harness.cookie, { mode: "session_plan", sessionId: harness.sessionId }));
+      assert.equal(plan.status, 409);
+      assert.equal((await plan.json() as { reason?: string }).reason, "session_mode_unreadable");
+      const started = await stagePost(request("/internal/api/platform/stage2cd", harness.cookie, { mode: "runner_start", sessionId: harness.sessionId }));
+      assert.equal(started.status, 409);
+      assert.equal((await started.json() as { reason?: string }).reason, "session_mode_unreadable");
+      const receipt = await runEmporo(harness);
+      assert.equal(receipt.ok, false);
+      assert.equal(state.sends, 0);
+    });
+  } finally {
+    await db.close();
+  }
+});
+
 test("dual-brand session still seeds two fixtures and both brands", async () => {
   const db = await openPg();
   try {

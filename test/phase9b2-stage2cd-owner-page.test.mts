@@ -492,7 +492,9 @@ test("owner page runs B through D on real endpoints and rejects a second start",
           setGmailRouteTestHooks({ ...((await import("@/lib/platform/gmail-production/route-test-hooks")).readGmailRouteTestHooks() ?? {}), now: new Date(now.value) });
           const response = path.includes("/watchdog")
             ? await watchdogPost(request(path, cookie, body ?? {}))
-            : await invoiceGmailPost(request(path, cookie, body ?? {}));
+            : path.includes("/stage2cd")
+              ? await stagePost(request(path, cookie, body ?? {}))
+              : await invoiceGmailPost(request(path, cookie, body ?? {}));
           return { status: response.status, body: await response.json() as Record<string, unknown> };
         },
       },

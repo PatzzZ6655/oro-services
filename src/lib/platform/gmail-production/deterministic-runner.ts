@@ -303,6 +303,17 @@ export async function runDeterministicStage2cdSession(input: {
   };
 
   try {
+    const authorized = await input.deps.fetchJson({
+      method: "POST",
+      path: "/internal/api/platform/stage2cd",
+      cookie,
+      body: { mode: "session_plan", sessionId },
+    });
+    const authorizedBrands = Array.isArray(authorized.body.brands) ? authorized.body.brands as RunnerBrandPlan[] : [];
+    const { planMatchesAuthorizedSet } = await import("@/lib/platform/gmail-production/emporo-only");
+    if (authorized.status !== 200 || authorized.body.ok !== true || !planMatchesAuthorizedSet(input.brands, authorizedBrands)) {
+      return fail(text(authorized.body.reason) || "session_plan_mismatch");
+    }
     for (const plan of input.brands) {
       if (plan.business !== "emoro" && plan.business !== "emporo") {
         return fail("brand_mismatch", { business: plan.business });
@@ -565,9 +576,13 @@ export async function runDeterministicStage2cdSession(input: {
       return fail("terminal_state_unconfirmed");
     }
     const confirmOutboxes = Array.isArray(confirm.body.outboxes) ? confirm.body.outboxes as Array<Record<string, unknown>> : [];
-    for (const receipt of receipts) {
-      const match = confirmOutboxes.find((row) => text(row.business) === text(receipt.business));
-      if (!match || text(match.status) !== "sent" || text(match.providerMessageId) !== text(receipt.providerMessageId)) {
+    if (confirmOutboxes.length !== authorizedBrands.length || receipts.length !== authorizedBrands.length) {
+      return fail("terminal_state_unconfirmed");
+    }
+    for (const brand of authorizedBrands) {
+      const receipt = receipts.find((row) => text(row.business) === brand.business);
+      const match = confirmOutboxes.find((row) => text(row.business) === brand.business);
+      if (!receipt || !match || text(match.status) !== "sent" || !text(match.providerMessageId) || text(match.providerMessageId) !== text(receipt.providerMessageId)) {
         return fail("terminal_state_unconfirmed");
       }
     }

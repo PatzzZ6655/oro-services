@@ -239,12 +239,11 @@ async function readLiveOwnerSession(query: Query): Promise<Record<string, unknow
 }
 
 async function ownerSessionBrands(query: Query, sessionId: string, runId: string) {
-  const mode = await readSessionSendMode(query, sessionId);
-  const businesses = mode === "emporo_only" ? (["emporo"] as const) : (["emoro", "emporo"] as const);
-  return businesses.map((business) => {
-    const pin = runScopedSessionFixtureIdentity(runId, business);
-    return { business, jobId: pin.jobId, invoiceNumber: pin.invoiceNumber, orgId: "oro", sessionId };
-  });
+  const { readAuthorizedSessionPlan } = await import("@/lib/platform/gmail-production/emporo-only");
+  const plan = await readAuthorizedSessionPlan(query, sessionId);
+  if (!plan.ok) return [];
+  void runId;
+  return plan.brands;
 }
 
 export async function seedOwnerSession(input: {

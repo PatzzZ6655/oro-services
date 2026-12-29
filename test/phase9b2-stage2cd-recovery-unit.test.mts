@@ -159,12 +159,17 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
             { business: "emoro", sendEnabled: false, revoked: true },
             { business: "emporo", sendEnabled: false, revoked: true },
           ],
-          outboxes: [
-            { business: "emoro", status: "sent", providerMessageId: "gmail-1" },
-            { business: "emporo", status: "sent", providerMessageId: "gmail-1" },
-          ],
+          outboxes: plan.business === "emporo"
+            ? [{ business: "emporo", status: "sent", providerMessageId: "gmail-1" }]
+            : [
+              { business: "emoro", status: "sent", providerMessageId: "gmail-1" },
+              { business: "emporo", status: "sent", providerMessageId: "gmail-1" },
+            ],
         },
       };
+    }
+    if (body?.mode === "session_plan") {
+      return { status: 200, body: { ok: true, sendMode: plan.business === "emporo" ? "emporo_only" : "dual_brand", brands: [plan] } };
     }
     if (path.includes("/watchdog")) {
       return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString(), deploymentId: "dpl_test_ready", runtimeDeploymentId: "dpl_test_ready" } };
@@ -253,6 +258,9 @@ test("two-brand runner computes a fresh sessionDeadline per brand", async () => 
       sleep: async (ms: number) => { now += ms; },
       log: () => undefined,
       fetchJson: async (input) => {
+        if (input.body?.mode === "session_plan") {
+          return { status: 200, body: { ok: true, sendMode: "dual_brand", brands: [PLAN, EMPORO] } };
+        }
         const plan = input.body?.business === "emporo" ? EMPORO : PLAN;
         if (input.body?.mode === "gate" && input.body.sendEnabled === true) {
           deadlines.push(String(input.body.sessionDeadline));

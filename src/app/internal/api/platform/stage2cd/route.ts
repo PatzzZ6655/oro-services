@@ -108,6 +108,12 @@ export async function POST(request: Request): Promise<Response> {
     });
     return drawingsJson(recovered, recovered.ok ? 200 : 409);
   }
+  if (mode === "session_plan") {
+    if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const { readAuthorizedSessionPlan } = await import("@/lib/platform/gmail-production/emporo-only");
+    const plan = await readAuthorizedSessionPlan(opened.query, sessionId);
+    return drawingsJson(plan, plan.ok ? 200 : 409);
+  }
   if (mode === "runner_start") {
     if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
     const claimed = await claimOwnerRunnerStart({ query: opened.query, sessionId });

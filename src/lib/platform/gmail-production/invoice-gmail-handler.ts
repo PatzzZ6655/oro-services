@@ -412,6 +412,9 @@ export async function handleInvoiceGmailRequest(input: {
     }
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
     if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const { assertSessionCloseOutboxesSent } = await import("@/lib/platform/gmail-production/emporo-only");
+    const complete = await assertSessionCloseOutboxesSent(input.query, sessionId);
+    if (!complete.ok) return drawingsJson({ ok: false, sessionId, status: "", reason: complete.reason }, 409);
     const closed = await finalizeControlledSession({
       query: input.query,
       sessionId,
