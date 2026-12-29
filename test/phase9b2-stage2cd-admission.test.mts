@@ -1283,7 +1283,7 @@ test("HTTP void in production rejects empty live database metadata", async () =>
     const denied = await handleInvoiceGmailRequest({
       session: { email: "pat.z@orosvc.com", name: "Pat" },
       query: db.query,
-      env: { ...ENABLED, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: CODE_SHA },
+      env: { ...ENABLED, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: CODE_SHA, VERCEL_DEPLOYMENT_ID: "dpl_test_ready", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready", STAGE2CD_CODE_SHA: CODE_SHA },
       body: {
         mode: "void_legacy_queued",
         jobId: "stage2c-synthetic-emoro",
@@ -1296,7 +1296,7 @@ test("HTTP void in production rejects empty live database metadata", async () =>
     });
     assert.equal(denied.status, 409);
     const body = await denied.json() as { reason?: string };
-    assert.equal(body.reason === "missing_endpoint_id" || body.reason === "empty_production_metadata_rejected", true);
+    assert.equal(body.reason, "missing_endpoint_id", body.reason);
   } finally {
     if (previous === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
     else process.env.INTERNAL_ALLOWED_EMAILS = previous;
@@ -1320,9 +1320,12 @@ test("backup close-only reads only the current session outboxes and still closes
       ...fields,
     });
     assert.equal(seeded.ok, true, seeded.reason);
+    const { finalizeControlledSession } = await import("@/lib/platform/gmail-production/session-gate");
+    const finalized = await finalizeControlledSession({ query: db.query, sessionId: seeded.sessionId, status: "closed", reason: "test_close" });
+    assert.equal(finalized.ok, true, finalized.ok ? "" : finalized.reason);
     await db.query(
-      `INSERT INTO platform.email_outbox (org_id, business, job_id, channel, recipient, idempotency_key, payload, status)
-       VALUES ('oro','emoro','lookalike','email','zhuyubskl@gmail.com','lookalike-key', '{"productionGmail":true,"invoiceNumber":"TEST_INV_R9991"}'::jsonb, 'unknown')`,
+      `INSERT INTO platform.email_outbox (org_id, business, job_id, channel, idempotency_key, payload, status, scheduled_send_at)
+       VALUES ('oro','emoro','lookalike','email','lookalike-key', '{"productionGmail":true,"invoiceNumber":"TEST_INV_R9991"}'::jsonb, 'unknown', clock_timestamp())`,
     );
     const closed = await handleInvoiceGmailWatchdogRequest({
       session: { email: "pat.z@orosvc.com", name: "Pat" },
@@ -1330,17 +1333,19 @@ test("backup close-only reads only the current session outboxes and still closes
       backupCloseOnly: true,
       sessionId: seeded.sessionId,
     });
-    assert.equal(closed.status, 200);
+    assert.equal(closed.status, 200, JSON.stringify(await closed.clone().json()));
     const body = await closed.json() as { ok?: boolean; outboxes?: unknown[] };
     assert.equal(body.ok, true);
     assert.equal(Array.isArray(body.outboxes), true);
     const gates = await db.query<{ revoked: boolean }>(`SELECT revoked FROM platform.invoice_gmail_session_gate WHERE session_id = $1::uuid`, [seeded.sessionId]);
     assert.equal(gates.every((row) => row.revoked === true), true);
 
-    const failingQuery = (async (sql: string, params?: unknown[]) => {
+    const { attachQueryTransaction, queryTransactionRunner } = await import("@/lib/platform/invoices/query-transaction");
+    const runner = queryTransactionRunner(db.query);
+    const failingQuery = attachQueryTransaction(async (sql: string, params?: unknown[]) => {
       if (sql.includes("invoice_gmail_session_fixture")) throw new Error("read_failed");
       return db.query(sql, params);
-    }) as typeof db.query;
+    }, runner!);
     const failedRead = await handleInvoiceGmailWatchdogRequest({
       session: { email: "pat.z@orosvc.com", name: "Pat" },
       query: failingQuery,
@@ -1449,7 +1454,7 @@ test("deterministic runner CLI succeeds when backup close-only returns real outb
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
-  const child = spawnSync(process.execPath, [
+  const child = spawn(process.execPath, [
     "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
     "--experimental-strip-types",
     "--import",
@@ -1462,18 +1467,21 @@ test("deterministic runner CLI succeeds when backup close-only returns real outb
     "--run-id",
     runId,
   ], {
-    encoding: "utf8",
     env: {
       ...process.env,
       STAGE2CD_BASE_URL: `http://127.0.0.1:${port}`,
       STAGE2CD_OWNER_SESSION_COOKIE: "owner-cookie-value",
       STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready",
     },
-    timeout: 20_000,
   });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+  child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+  const status = await new Promise<number>((resolve) => child.on("exit", (code) => resolve(code ?? 1)));
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  assert.equal(child.status, 0, child.stderr || child.stdout);
-  assert.match(child.stdout, /"ok": true/);
+  assert.equal(status, 0, `${stderr}\n${stdout}`);
+  assert.match(stdout, /"ok": true/);
   assert.equal(closeCalls, 1);
 });
 

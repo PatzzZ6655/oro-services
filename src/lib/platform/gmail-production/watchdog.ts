@@ -786,7 +786,7 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
           `SELECT f.business, o.status, o.provider_message_id, o.id::text AS outbox_id
              FROM platform.invoice_gmail_session_fixture f
              JOIN platform.billing_docs d ON d.number = f.invoice_number AND d.business = f.business
-             JOIN platform.email_outbox o ON o.invoice_id = d.id AND o.business = f.business
+             JOIN platform.email_outbox o ON o.invoice_id = d.id::text AND o.business = f.business
             WHERE f.session_id = $1::uuid
               AND o.payload->>'productionGmail' = 'true'`,
           [sessionId],
