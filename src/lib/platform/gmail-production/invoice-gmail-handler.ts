@@ -397,6 +397,27 @@ export async function handleInvoiceGmailRequest(input: {
     return drawingsJson({ ok: closed.ok, sessionId, status: closed.ok ? "closed" : "", reason: closed.ok ? "" : closed.reason }, closed.ok ? 200 : 409);
   }
 
+  if (mode === "authorize_controlled_send") {
+    if ((env.STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED ?? "").trim() !== "true") return disabled(mode);
+    if (!input.session?.email || staffRole(input.session.email) !== "owner") {
+      return drawingsJson({ ok: false, message: "This request is not authorized." }, input.session?.email ? 403 : 401);
+    }
+    const manifestRaw = typeof body.approvalManifest === "string" ? body.approvalManifest : "";
+    const approvalSha256 = typeof body.approvalSha256 === "string" ? body.approvalSha256.trim().toLowerCase() : "";
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    if (!manifestRaw || !approvalSha256 || !sessionId) return drawingsJson({ ok: false, reason: "approval_manifest_required" }, 400);
+    const { authorizeControlledSend } = await import("@/lib/platform/gmail-production/admission");
+    const authorized = await authorizeControlledSend({
+      query: input.query,
+      sessionId,
+      actor: input.session.email,
+      approvalBytes: Buffer.from(manifestRaw, "utf8"),
+      approvalSha256,
+      env,
+    });
+    return drawingsJson(authorized, authorized.ok ? 200 : 409);
+  }
+
   if (mode === "void_legacy_queued") {
     if (!invoiceGmailProductionLegacyVoidEnabled(env)) return disabled(mode);
     if (!input.session?.email || staffRole(input.session.email) !== "owner") {
@@ -451,9 +472,34 @@ export async function handleInvoiceGmailRequest(input: {
       return drawingsJson({ ok: false, reason: "brand_mismatch" }, 409);
     }
     const target = manifest.target && typeof manifest.target === "object" ? manifest.target as Record<string, unknown> : null;
-    if (!target || typeof target.endpoint !== "string" || !target.endpoint.trim()) {
+    const planSha256 = typeof manifest.plan_sha256 === "string" ? manifest.plan_sha256.trim().toLowerCase() : "";
+    if (!target || !planSha256 || !/^[a-f0-9]{64}$/.test(planSha256)) {
       return drawingsJson({ ok: false, reason: "approval_target_incomplete" }, 409);
     }
+    if (String(manifest.org_id ?? "").trim() !== "oro") {
+      return drawingsJson({ ok: false, reason: "org_mismatch" }, 409);
+    }
+    const { readLiveDatabaseIdentity, assertApprovedDatabaseIdentity, endpointFromHostname } = await import("@/lib/platform/gmail-production/production-safe-entry");
+    const live = await readLiveDatabaseIdentity(input.query);
+    const approved = {
+      project: String(target.project ?? "").trim(),
+      branch: String(target.branch ?? "").trim(),
+      endpoint: String(target.endpoint ?? "").trim(),
+      database: String(target.database ?? "").trim(),
+      role: String(target.role ?? "").trim(),
+    };
+    if (!approved.project || !approved.branch || !approved.endpoint || !approved.database || !approved.role) {
+      return drawingsJson({ ok: false, reason: "approval_target_incomplete" }, 409);
+    }
+    const identity = assertApprovedDatabaseIdentity({
+      live,
+      approved,
+      mode: "isolated",
+      mappedEndpoint: endpointFromHostname(live.endpoint),
+    });
+    if (!identity.ok) return drawingsJson({ ok: false, reason: identity.reason }, 409);
+    const expectedPlan = createHash("sha256").update(`${outboxId}|${invoiceNumber}|${jobId}|${bound.record.business}|oro`).digest("hex");
+    if (planSha256 !== expectedPlan) return drawingsJson({ ok: false, reason: "approval_plan_sha256_mismatch" }, 409);
     const voided = await voidNeverAcceptedQueuedOutbox({
       query: input.query,
       outboxId,

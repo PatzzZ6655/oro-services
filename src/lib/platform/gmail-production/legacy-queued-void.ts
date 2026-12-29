@@ -303,7 +303,10 @@ export async function voidNeverAcceptedQueuedOutbox(input: {
          ) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7)`,
         [current.orgId, current.business, current.id, invoiceNumber, barrier.familyKey, reason, actor],
       );
-      if (input.approvalSha256 && input.windowStart && input.windowEnd && input.codeSha && input.deploymentAnchor) {
+      if ((await detectAdmissionSchemaStatus(tx)) === "ready") {
+        if (!input.approvalSha256 || !input.windowStart || !input.windowEnd || !input.codeSha || !input.deploymentAnchor) {
+          throw new Error("approval_manifest_required");
+        }
         const consumed = await consumeAdmissionReceipt({
           query: tx,
           approvalSha256: input.approvalSha256,

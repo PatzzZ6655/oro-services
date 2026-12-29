@@ -107,6 +107,7 @@ try {
     deploymentAnchor: prepared.approval.deployment_anchor,
     windowStart: prepared.approval.window_start,
     windowEnd: prepared.approval.window_end,
+    mode,
   });
   const receipt = { ...result, deploymentId, previousDeploymentId, fingerprints: ready.fingerprints };
   if (receiptContainsSecrets(receipt)) refuse("receipt_secret_leak");

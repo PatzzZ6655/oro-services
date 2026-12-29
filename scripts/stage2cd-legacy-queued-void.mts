@@ -77,6 +77,9 @@ if ((manifest.outbox_id ?? "").trim() !== outboxId) refuse("outbox_id_mismatch")
 if ((manifest.invoice_number ?? "").trim() !== invoiceNumber) refuse("invoice_mismatch");
 if ((manifest.job_id ?? "").trim() !== jobId) refuse("job_mismatch");
 if ((manifest.business ?? "").trim() !== business) refuse("brand_mismatch");
+const planSha256 = String((prepared.raw as { plan_sha256?: string }).plan_sha256 ?? "").trim().toLowerCase();
+const expectedPlan = (await import("node:crypto")).createHash("sha256").update(`${outboxId}|${invoiceNumber}|${jobId}|${business}|oro`).digest("hex");
+if (planSha256 !== expectedPlan) refuse("approval_plan_sha256_mismatch");
 
 const client = new pg.Client({
   connectionString: databaseUrl,

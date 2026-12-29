@@ -770,8 +770,34 @@ export async function handleInvoiceGmailWatchdogRequest(input: {
     ? clock[0].now.toISOString()
     : (clock[0]?.now ? new Date(String(clock[0].now)).toISOString() : "");
   if (!result.ok) return drawingsJson({ ...result, actor: auth.actor, dbNow }, 409);
+  let outboxes: Array<{ business: string; status: string; providerMessageId: string }> = [];
+  if (backupCloseOnly) {
+    outboxes = await input.query<{ business: string; status: string; provider_message_id: string | null }>(
+      `SELECT business, status, provider_message_id
+         FROM platform.email_outbox
+        WHERE payload->>'productionGmail' = 'true'
+          AND payload->>'invoiceNumber' LIKE 'TEST_INV_R%'
+        ORDER BY business`,
+    ).then((rows) => rows.map((row) => ({
+      business: row.business,
+      status: row.status,
+      providerMessageId: row.provider_message_id ?? "",
+    }))).catch(() => []);
+    if (outboxes.some((row) => row.status === "unknown" || row.status === "failed" || row.status === "sending")) {
+      return drawingsJson({
+        ...result,
+        ok: false,
+        reason: "outbox_not_terminal",
+        alertRequired: true,
+        outboxes,
+        actor: auth.actor,
+        dbNow,
+      }, 409);
+    }
+  }
   return drawingsJson({
     ...result,
+    outboxes,
     actor: auth.actor,
     dbNow,
     note: "UNAPPROVED — offline ready only. Cron activation is HOLD.",

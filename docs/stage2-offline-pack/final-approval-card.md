@@ -28,6 +28,8 @@ Staged cards: `docs/stage2-offline-pack/staged-approval-cards-zh.md`
 5. Card D — config window, independent bind of the **new** READY deployment id, controlled send to `zhuyubskl@gmail.com` only, then pre-authorized shutdown
 6. Card E — pause/restore the six OpenClaw jobs from a verbatim crontab backup
 
+Production `069`/`070` apply is hard-disabled in this PR (`production_apply_disabled`). The raw `069_production_apply.sql` wrapper raises and cannot apply. Card D post-confirm health requires `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED=true` for the real watchdog tick; close-only stays available while that flag is OFF. D3 send authorization is a separate default-OFF entry (`STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`) and is not derived from seed or bind approval.
+
 Card D send authorization is bound to the independently confirmed READY deployment created after temporary flags are enabled. The previous READY deployment id is rejected. Never auto-resend. Abnormal ending uses the pre-authorized shutdown path: close-only, delete temporary flags, same-SHA lockback deploy, cron restore. Third-layer SQL runs only after layers 1 and 2 fail and Pat explicitly authorizes it.
 
 On any failure: close-only, keep audit rows, leave flags OFF. A queued row left by an aborted new session needs a new approval; the seed authorization cannot be reused.

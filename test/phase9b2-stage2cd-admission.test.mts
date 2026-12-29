@@ -20,6 +20,7 @@ import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069 } from "@/lib/platform/gmail-production/production-safe-entry";
 import { STAGE2_LOCK_ORDER } from "@/lib/platform/gmail-production/lock-order";
 import { authorizeControlledSend, bindSessionDeployment, detectAdmissionSchemaStatus } from "@/lib/platform/gmail-production/admission";
+import { d3Manifest, readyControlPlane } from "./stage2cd-evidence";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -317,7 +318,12 @@ test("third-layer close-only SQL and post-check run on real PostgreSQL", async (
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
-      ...admission("emergency-bind"),
+      controlPlane: readyControlPlane(CODE_SHA),
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: fields.codeSha,
+      deploymentAnchor: fields.deploymentAnchor,
+      approvalSha256: admission("emergency-bind").approvalSha256,
     });
     assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
     const opened = await writeSessionSendGate({
@@ -510,7 +516,12 @@ test("aborted new-session queued row needs a new approval and cannot reuse the s
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
-      ...admission("abort-bind"),
+      controlPlane: readyControlPlane(CODE_SHA),
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: fields.codeSha,
+      deploymentAnchor: fields.deploymentAnchor,
+      approvalSha256: admission("abort-bind").approvalSha256,
     });
     assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
     const fixture = (await buildStage2cdSessionFixtures("abort-run")).find((item) => item.business === "emoro")!;
@@ -782,7 +793,12 @@ test("deployment bind rejects the previous READY id and gate open requires the n
       deploymentId: "dpl_test_oldready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
-      ...admission("bind-stale"),
+      controlPlane: readyControlPlane(CODE_SHA, "dpl_test_oldready", "dpl_test_oldready"),
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: fields.codeSha,
+      deploymentAnchor: fields.deploymentAnchor,
+      approvalSha256: admission("bind-stale").approvalSha256,
     });
     assert.equal(stale.ok, false);
     if (!stale.ok) assert.equal(stale.reason, "stale_deployment_id_rejected");
@@ -794,7 +810,12 @@ test("deployment bind rejects the previous READY id and gate open requires the n
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
-      ...admission("bind-ok"),
+      controlPlane: readyControlPlane(CODE_SHA),
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: fields.codeSha,
+      deploymentAnchor: fields.deploymentAnchor,
+      approvalSha256: admission("bind-ok").approvalSha256,
     });
     assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
     process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_oldready";
@@ -928,7 +949,12 @@ test("deployment bind is atomic and send requires independent D3 authorization",
       deploymentId: "dpl_test_ready",
       previousDeploymentId: "dpl_test_oldready",
       actor: "pat.z@orosvc.com",
-      ...admission("d3-wrong-run"),
+      controlPlane: readyControlPlane(CODE_SHA),
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: fields.codeSha,
+      deploymentAnchor: fields.deploymentAnchor,
+      approvalSha256: admission("d3-wrong-run").approvalSha256,
     });
     assert.equal(closed.ok, false);
     if (!closed.ok) assert.equal(closed.reason, "run_id_mismatch");
@@ -942,7 +968,12 @@ test("deployment bind is atomic and send requires independent D3 authorization",
         previousDeploymentId: "dpl_test_oldready",
         actor: "pat.z@orosvc.com",
         env: bindEnv,
-        ...admission("d3-bind-a"),
+        controlPlane: readyControlPlane(CODE_SHA),
+        windowStart: fields.windowStart,
+        windowEnd: fields.windowEnd,
+        codeSha: fields.codeSha,
+        deploymentAnchor: fields.deploymentAnchor,
+        approvalSha256: admission("d3-bind-a").approvalSha256,
       }),
       bindSessionDeployment({
         query: db.query,
@@ -952,7 +983,12 @@ test("deployment bind is atomic and send requires independent D3 authorization",
         previousDeploymentId: "dpl_test_oldready",
         actor: "pat.z@orosvc.com",
         env: bindEnv,
-        ...admission("d3-bind-b"),
+        controlPlane: readyControlPlane(CODE_SHA),
+        windowStart: fields.windowStart,
+        windowEnd: fields.windowEnd,
+        codeSha: fields.codeSha,
+        deploymentAnchor: fields.deploymentAnchor,
+        approvalSha256: admission("d3-bind-b").approvalSha256,
       }),
     ]);
     const wins = [first, second].filter((item) => item.ok);
@@ -996,17 +1032,21 @@ test("deployment bind is atomic and send requires independent D3 authorization",
     });
     assert.equal(denied.ok, false);
     assert.equal(providerCalls, 0);
-    const sendAuth = admission("d3-send");
+    const sendBytes = d3Manifest({
+      sessionId: seeded.sessionId,
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: CODE_SHA,
+      deploymentAnchor: ANCHOR,
+      deploymentId: boundId || "dpl_test_ready",
+    });
     const authorized = await authorizeControlledSend({
       query: db.query,
       sessionId: seeded.sessionId,
       actor: "pat.z@orosvc.com",
-      approvalSha256: sendAuth.approvalSha256,
-      codeSha: sendAuth.codeSha,
-      deploymentAnchor: sendAuth.deploymentAnchor,
-      windowStart: sendAuth.windowStart,
-      windowEnd: sendAuth.windowEnd,
-      deploymentId: boundId || "dpl_test_ready",
+      approvalBytes: sendBytes,
+      approvalSha256: createHash("sha256").update(sendBytes).digest("hex"),
+      env: { ...process.env, ...ENABLED },
     });
     assert.equal(authorized.ok, true, authorized.ok ? "" : authorized.reason);
     await db.query(
@@ -1034,6 +1074,146 @@ test("deployment bind is atomic and send requires independent D3 authorization",
     });
     assert.equal(closedGate.ok, true, closedGate.ok ? "" : closedGate.reason);
     void fixture;
+  } finally {
+    await db.close();
+  }
+});
+
+test("production apply stays hard-disabled and raw 069 SQL cannot apply", async () => {
+  const denied = spawnSync(process.execPath, [
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--experimental-strip-types", "--import", "./test/register.mjs",
+    "scripts/stage2cd-apply-070.mts", "--run", "--authorize-stage2cd-apply-070", "--production-mode",
+  ], { encoding: "utf8", env: { ...process.env, STAGE2CD_PRODUCTION_ADMISSION_ENABLED: "true" } });
+  assert.equal(denied.status, 2);
+  assert.match(denied.stderr, /production_apply_disabled/);
+  const db = await openIsolatedPg();
+  try {
+    await assert.rejects(() => db.query(readFileSync(new URL("../docs/stage2-offline-pack/069_production_apply.sql", import.meta.url), "utf8")));
+    const present = await db.query<{ present: boolean }>(
+      `SELECT to_regclass('platform.invoice_gmail_controlled_session') IS NOT NULL AS present`,
+    );
+    assert.equal(present[0]?.present, false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("070 CLI rejects a wrong existing ledger checksum and leaves schema absent", async () => {
+  const db = await openIsolatedPg();
+  try {
+    await applyA8MockOutboxFixture(db);
+    await db.query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`);
+    for (const migrationId of PRODUCTION_SCHEMA_MIGRATION_WHITELIST_PRE_069) {
+      if (migrationId !== "056_email_outbox_invoice_lifecycle.sql"
+        && migrationId !== "063_schema_migration_ledger.sql"
+        && migrationId !== "064_invoice_lifecycle_backfill_audit.sql"
+        && migrationId !== "065_invoice_lifecycle_backfill.sql"
+        && migrationId !== "066_invoice_lifecycle_atomic_write.sql"
+        && migrationId !== "067_a9b2_gmail_anti_duplication.sql") {
+        await db.query(migrationSql(migrationId));
+      }
+      await db.query(
+        `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+         VALUES ($1, $2, 'isolated-test', 'pre-069')
+         ON CONFLICT (migration_id) DO NOTHING`,
+        [migrationId, computeMigrationChecksum(readFileSync(new URL(`../db/migrations/${migrationId}`, import.meta.url)))],
+      );
+    }
+    await db.query(migrationSql("069_phase9b2_stage2cd_session_recovery.sql"));
+    await db.query(
+      `INSERT INTO platform.schema_migrations (migration_id, checksum, applied_by, notes)
+       VALUES ('069_phase9b2_stage2cd_session_recovery.sql', $1, 'isolated-test', '069')`,
+      ["0".repeat(64)],
+    );
+    await db.query(
+      `INSERT INTO platform.invoice_gmail_send_gate (org_id, business, send_enabled, revoked, updated_by)
+       VALUES ('oro','emoro',false,true,'test'), ('oro','emporo',false,true,'test')`,
+    );
+    const codeSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const parsed = new URL(db.url);
+    const checksum = computeMigrationChecksum(readFileSync(new URL("../db/migrations/070_phase9b2_stage2cd_production_admission.sql", import.meta.url)));
+    const approvalRaw = JSON.stringify({
+      kind: "stage2cd-apply-070-approval",
+      window_start: new Date(Date.now() - 60_000).toISOString(),
+      window_end: new Date(Date.now() + 60 * 60_000).toISOString(),
+      org_id: "oro",
+      code_sha: codeSha,
+      plan_sha256: checksum,
+      deployment_anchor: ANCHOR,
+      recipient: "zhuyubskl@gmail.com",
+      target: {
+        project: "isolated-local",
+        branch: "isolated-local",
+        endpoint: parsed.hostname,
+        database: parsed.pathname.replace(/^\//, ""),
+        role: decodeURIComponent(parsed.username),
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "apply-070-bad-"));
+    const approvalFile = join(dir, "approval.json");
+    writeFileSync(approvalFile, approvalRaw);
+    const denied = spawnSync(process.execPath, [
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--experimental-strip-types", "--import", "./test/register.mjs",
+      "scripts/stage2cd-apply-070.mts", "--run", "--authorize-stage2cd-apply-070", "--isolated-test-mode",
+      "--approval-file", approvalFile,
+      "--expected-approval-sha256", createHash("sha256").update(approvalRaw).digest("hex"),
+      "--code-sha", codeSha,
+    ], { encoding: "utf8", env: { ...process.env, STAGE2CD_RECOVERY_DATABASE_URL: db.url, STAGE2CD_DEPLOYMENT_ANCHOR: ANCHOR } });
+    assert.equal(denied.status, 2);
+    assert.match(denied.stderr, /migration_checksum_mismatch/);
+    assert.equal(await detectAdmissionSchemaStatus(db.query), "absent");
+  } finally {
+    await db.close();
+  }
+});
+
+test("bind failure after writes rolls back receipt, session, and binding", async () => {
+  const db = await openPg();
+  try {
+    await seedLegacy(db);
+    const fields = admission("rollback-run");
+    const seeded = await runControlledSessionSeed({
+      query: db.query,
+      authorized: true,
+      runId: "rollback-run",
+      actor: "pat.z@orosvc.com",
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("rollback-run")),
+      ...fields,
+    });
+    assert.equal(seeded.ok, true, seeded.reason);
+    const bindHash = admission("rollback-bind").approvalSha256;
+    const failed = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      runId: "rollback-run",
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      approvalSha256: bindHash,
+      windowStart: fields.windowStart,
+      windowEnd: fields.windowEnd,
+      codeSha: fields.codeSha,
+      deploymentAnchor: fields.deploymentAnchor,
+      controlPlane: readyControlPlane(CODE_SHA),
+      testFailAfterWrite: true,
+    });
+    assert.equal(failed.ok, false);
+    if (!failed.ok) assert.equal(failed.reason, "injected_bind_failure");
+    const session = await db.query<{ deployment_id: string }>(
+      `SELECT deployment_id FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    );
+    assert.equal(session[0]?.deployment_id, "");
+    const receipts = await db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM platform.invoice_gmail_admission_receipt WHERE approval_sha256 = $1`,
+      [bindHash],
+    );
+    assert.equal(receipts[0]?.n, "0");
+    const bindings = await db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM platform.invoice_gmail_deployment_binding WHERE session_id = $1::uuid`,
+      [seeded.sessionId],
+    );
+    assert.equal(bindings[0]?.n, "0");
   } finally {
     await db.close();
   }

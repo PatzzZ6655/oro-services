@@ -159,6 +159,10 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
             { business: "emoro", sendEnabled: false, revoked: true },
             { business: "emporo", sendEnabled: false, revoked: true },
           ],
+          outboxes: [
+            { business: "emoro", status: "sent", providerMessageId: "gmail-1" },
+            { business: "emporo", status: "sent", providerMessageId: "gmail-1" },
+          ],
         },
       };
     }

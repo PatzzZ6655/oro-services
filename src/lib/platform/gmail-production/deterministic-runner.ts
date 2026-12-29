@@ -182,8 +182,10 @@ export function backupCloseOnlyVerified(response: RunnerHttpResponse): boolean {
   if (response.body.sessionTerminal !== true) return false;
   const gates = Array.isArray(response.body.gates) ? response.body.gates as Array<Record<string, unknown>> : [];
   if (gates.length !== 2) return false;
-  const brands = new Set(gates.map((row) => text(row.business)));
-  if (!brands.has("emoro") || !brands.has("emporo")) return false;
+  const brands = gates.map((row) => text(row.business));
+  if (brands.length !== 2 || brands.filter((brand) => brand === "emoro").length !== 1 || brands.filter((brand) => brand === "emporo").length !== 1) {
+    return false;
+  }
   return gates.every((row) => row.sendEnabled === false && row.revoked === true);
 }
 
@@ -479,6 +481,14 @@ export async function runDeterministicStage2cdSession(input: {
       if (text(confirmedTick.body.runtimeDeploymentId) !== runtimeDeploymentId || text(confirmedTick.body.deploymentId) !== runtimeDeploymentId) {
         return fail("deployment_id_mismatch", { business: plan.business });
       }
+      const healthTick = await input.deps.fetchJson({
+        method: "POST",
+        path: "/internal/api/platform/invoice-gmail/watchdog",
+        cookie,
+      });
+      if (!watchdogHealthy(healthTick)) {
+        return fail(text(healthTick.body.reason) || "sent_confirmed_watchdog_failed", { business: plan.business });
+      }
       if (!providerMessageId) {
         return fail("sent_terminal_unconfirmed", { business: plan.business });
       }
@@ -541,15 +551,15 @@ export async function runDeterministicStage2cdSession(input: {
       path: "/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true",
       cookie,
     });
-    const confirmGates = Array.isArray(confirm.body.gates) ? confirm.body.gates as Array<Record<string, unknown>> : [];
-    if (
-      confirm.status !== 200
-      || confirm.body.ok !== true
-      || confirm.body.sessionTerminal !== true
-      || confirmGates.length !== 2
-      || confirmGates.some((row) => row.sendEnabled === true || row.revoked !== true)
-    ) {
+    if (!backupCloseOnlyVerified(confirm)) {
       return fail("terminal_state_unconfirmed");
+    }
+    const confirmOutboxes = Array.isArray(confirm.body.outboxes) ? confirm.body.outboxes as Array<Record<string, unknown>> : [];
+    for (const receipt of receipts) {
+      const match = confirmOutboxes.find((row) => text(row.business) === text(receipt.business));
+      if (!match || text(match.status) !== "sent" || text(match.providerMessageId) !== text(receipt.providerMessageId)) {
+        return fail("terminal_state_unconfirmed");
+      }
     }
 
     return sanitizeRunnerReceipt({

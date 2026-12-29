@@ -36,7 +36,7 @@ CLI: `scripts/stage2cd-session-seed.mts`
 
 The seed CLI never self-approves. It requires `--approval-file` and `--expected-approval-sha256` checked against the raw manifest bytes before parsing or connecting. `approvalBytes` are mandatory. The same `run_id` is idempotent only when the stored approval SHA-256 still matches. Seed persists `window_start`, `window_end`, `code_sha`, and `deployment_anchor` on the session row. Gate open and approve enforce that window with `clock_timestamp()`.
 
-Apply `069` with `scripts/stage2cd-apply-069.mts` or the reviewed wrapper `docs/stage2-offline-pack/069_production_apply.sql`: one transaction, `lock_timeout`, ledger registration, in-transaction checks, fail-closed. Apply `070` afterwards with `scripts/stage2cd-apply-070.mts`. This PR does not apply either migration to Neon.
+Apply `069` only with `scripts/stage2cd-apply-069.mts`. The raw `docs/stage2-offline-pack/069_production_apply.sql` file is hard-disabled and raises before any schema change. Apply `070` only with `scripts/stage2cd-apply-070.mts`. Both CLIs hard-disable `--production-mode` in this PR. This PR does not apply either migration to Neon.
 
 Session fixtures are run-scoped `TEST_INV_R*` identities derived from the approved `run_id`, recipient `zhuyubskl@gmail.com`. Session gates live in `platform.invoice_gmail_session_gate` so legacy revoked rows stay revoked. Per-session budget remains max 2 synthetic emails. Once a session gate is revoked it cannot be reopened. `INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED` stays OFF.
 
@@ -60,7 +60,7 @@ CLI: `scripts/stage2cd-deterministic-runner.mts`
 - Enabling temporary flags creates a new Vercel deployment ID on the same SHA. Before send, independently confirm that new READY id and bind it with `scripts/stage2cd-bind-deployment.mts`. The previous READY id is rejected. Gate open, approve, and runner fail closed unless the runtime deployment id matches the bound id.
 - The approval window reserves 25 minutes for operation and 15 minutes for shutdown. Never auto-resend.
 - If `min(approval.expires_at, sessionDeadline) - 90s` is already insufficient, it abort with `backupCloseOnly=true` immediately.
-- The only allowed non-200 send response is HTTP 409 `accepted_but_unverified` with `status=unknown`, `deliveryState=accepted_unverified`, and a non-empty `providerMessageId`. The runner then immediately reconciles, confirms `sent_confirmed`, ticks clock-only once, and closes the brand gate.
+- The only allowed non-200 send response is HTTP 409 `accepted_but_unverified` with `status=unknown`, `deliveryState=accepted_unverified`, and a non-empty `providerMessageId`. The runner then immediately reconciles, confirms `sent_confirmed`, ticks clock-only once, then runs the real watchdog health check. That health check requires `INVOICE_GMAIL_PRODUCTION_WATCHDOG_ENABLED=true`. Close-only remains available after window expiry and while the watchdog flag is OFF.
 - Any other failure runs `backupCloseOnly=true`, writes a sanitized receipt, and exits non-zero. No retry. No resend.
 
 ## Safety windows (unchanged)

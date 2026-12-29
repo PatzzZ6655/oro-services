@@ -609,7 +609,7 @@ function productionLedgerQuery(ids: readonly string[] = PRODUCTION_SCHEMA_MIGRAT
       return [{ receipts: post070, binding: post070 }];
     }
     if (sql.includes("information_schema.columns")) return [{ n: post070 ? 6 : 0 }];
-    if (sql.includes("pg_constraint")) return [{ n: post070 ? 4 : 0 }];
+    if (sql.includes("pg_constraint")) return [{ n: post070 ? 5 : 0 }];
     if (sql.includes("invoice_gmail_admission_receipt")) return [{ present: post070 }];
     if (sql.includes("to_regclass")) return [{ present: post069 ? 4 : 0 }];
     if (sql.includes("pg_trigger") && sql.includes("AS n")) return [{ n: post070 ? 2 : 0 }];

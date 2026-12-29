@@ -48,13 +48,37 @@ async function assertLegacyPreconditions(query: Query): Promise<{ ok: true } | {
   const gates = await query<{ business: string; send_enabled: boolean; revoked: boolean }>(
     `SELECT business, send_enabled, revoked FROM platform.invoice_gmail_send_gate
       WHERE org_id = $1 AND business IN ('emoro', 'emporo')
-      ORDER BY business`,
+      ORDER BY business
+      FOR UPDATE`,
     [DEFAULT_ORG_ID],
   );
   if (gates.length !== 2 || gates.some((row) => row.send_enabled === true || row.revoked !== true)) {
     return { ok: false, reason: "legacy_gate_not_revoked" };
   }
+  const inflight = await query<{ n: string | number }>(
+    `SELECT count(*)::int AS n FROM platform.email_outbox WHERE status IN ('sending', 'unknown')`,
+  );
+  if (Number(inflight[0]?.n ?? -1) !== 0) return { ok: false, reason: "inflight_send_present" };
+  const s901 = await query<{ status: string }>(
+    `SELECT status FROM platform.email_outbox
+      WHERE id = '144e4f05-af05-4be6-bf6b-92acbd3621dc'::uuid
+      FOR UPDATE`,
+  );
+  const started = await query<{ http_post_started_at: string | Date | null }>(
+    `SELECT http_post_started_at FROM platform.invoice_send_family_barrier
+      WHERE outbox_id = '144e4f05-af05-4be6-bf6b-92acbd3621dc'::uuid
+      FOR UPDATE`,
+  );
+  if (s901[0] && (s901[0].status === "sending" || s901[0].status === "unknown" || s901[0].status === "sent" || started[0]?.http_post_started_at)) {
+    return { ok: false, reason: "legacy_s901_send_started" };
+  }
   return { ok: true };
+}
+
+function fingerprintsEqual(left: Record<string, string>, right: Record<string, string>): boolean {
+  const keys = Object.keys(left).sort();
+  if (keys.length !== Object.keys(right).length) return false;
+  return keys.every((key) => left[key] === right[key]);
 }
 
 async function assert069Objects(query: Query): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -98,9 +122,7 @@ export async function runGuardedMigrationApply(input: {
   if (input.argv.includes("--database-url")) return { ok: false, reason: "argv_database_url_forbidden" };
   if (!input.argv.includes(authorize)) return { ok: false, reason: "cli_authorization_required" };
   const productionMode = input.argv.includes("--production-mode");
-  if (productionMode && (input.env.STAGE2CD_PRODUCTION_ADMISSION_ENABLED ?? "").trim() !== "true") {
-    return { ok: false, reason: "production_mode_unapproved" };
-  }
+  if (productionMode) return { ok: false, reason: "production_apply_disabled" };
   if (!productionMode && !input.argv.includes("--isolated-test-mode") && !input.argv.includes("--isolated-local")) {
     return { ok: false, reason: "isolated_local_required" };
   }
@@ -179,8 +201,12 @@ export async function runGuardedMigrationApply(input: {
       await client.rollback();
       return gates;
     }
-    await fingerprintProductionTables(client.query);
-    await fingerprintSafeEntrySchema(client.query);
+    const beforeTables = await fingerprintProductionTables(client.query);
+    const beforeSchema = await fingerprintSafeEntrySchema(client.query);
+    if (!beforeSchema) {
+      await client.rollback();
+      return { ok: false, reason: "schema_fingerprint_missing" };
+    }
 
     if (input.migration === "069") {
       if (await detectStage2cdRecoverySchemaReady(client.query)) {
@@ -238,6 +264,25 @@ export async function runGuardedMigrationApply(input: {
     if (!postGates.ok) {
       await client.rollback();
       return postGates;
+    }
+    const afterTables = await fingerprintProductionTables(client.query);
+    if (!fingerprintsEqual(beforeTables, afterTables)) {
+      await client.rollback();
+      return { ok: false, reason: "fingerprint_changed" };
+    }
+    const afterSchema = await fingerprintSafeEntrySchema(client.query);
+    if (!afterSchema || afterSchema !== beforeSchema) {
+      await client.rollback();
+      return { ok: false, reason: "schema_fingerprint_changed" };
+    }
+    const windowAgain = await assertAdmissionWindowOnDbClock({
+      query: client.query,
+      windowStart: prepared.approval.window_start,
+      windowEnd: prepared.approval.window_end,
+    });
+    if (!windowAgain.ok) {
+      await client.rollback();
+      return windowAgain;
     }
     await client.commit();
     return { ok: true, migrationId, checksum };

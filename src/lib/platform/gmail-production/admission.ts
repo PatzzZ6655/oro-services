@@ -41,6 +41,7 @@ const ADMISSION_CONSTRAINTS = [
   "invoice_gmail_admission_receipt_window_order",
   "invoice_gmail_deployment_binding_ids_differ",
   "invoice_gmail_deployment_binding_sha_format",
+  "invoice_gmail_deployment_binding_evidence_format",
 ] as const;
 
 export function productionAdmissionEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -59,26 +60,19 @@ export function isDeploymentId(value: string): boolean {
   return DEPLOYMENT_ID.test(value.trim());
 }
 
-export function assertDeploymentReadyEvidence(input: {
-  env?: Record<string, string | undefined>;
-  deploymentId: string;
-  previousDeploymentId: string;
-  codeSha: string;
-}): { ok: true } | { ok: false; reason: string } {
-  const env = input.env ?? process.env;
-  const runtimeId = readRuntimeDeploymentId(env);
-  const previousId = (env.STAGE2CD_PREVIOUS_DEPLOYMENT_ID ?? "").trim();
-  const runtimeState = (env.STAGE2CD_DEPLOYMENT_STATE ?? "").trim();
-  const previousState = (env.STAGE2CD_PREVIOUS_DEPLOYMENT_STATE ?? "").trim();
-  const runtimeSha = (env.VERCEL_GIT_COMMIT_SHA ?? env.STAGE2CD_DEPLOYMENT_SHA ?? "").trim().toLowerCase();
-  const previousSha = (env.STAGE2CD_PREVIOUS_DEPLOYMENT_SHA ?? "").trim().toLowerCase();
-  if (!runtimeId || runtimeId !== input.deploymentId) return { ok: false, reason: "deployment_id_mismatch" };
-  if (!previousId || previousId !== input.previousDeploymentId) return { ok: false, reason: "previous_deployment_id_mismatch" };
-  if (runtimeState !== "READY" || previousState !== "READY") return { ok: false, reason: "deployment_not_ready" };
-  if (!runtimeSha || !previousSha || runtimeSha !== input.codeSha || previousSha !== input.codeSha) {
-    return { ok: false, reason: "deployment_sha_mismatch" };
-  }
-  return { ok: true };
+function instantMs(value: string | Date | null | undefined): number {
+  if (!value) return Number.NaN;
+  return value instanceof Date ? value.getTime() : Date.parse(String(value));
+}
+
+function sameInstant(left: string | Date | null | undefined, right: string | Date | null | undefined): boolean {
+  const a = instantMs(left);
+  const b = instantMs(right);
+  return Number.isFinite(a) && Number.isFinite(b) && a === b;
+}
+
+function failTx(reason: string): never {
+  throw new Error(reason);
 }
 
 export async function detectAdmissionSchemaStatus(query: Query): Promise<AdmissionSchemaStatus> {
@@ -250,16 +244,30 @@ export async function assertSessionSendAdmission(input: {
     return { ok: false, reason: "deployment_anchor_mismatch" };
   }
   const runtimeSha = (env.STAGE2CD_CODE_SHA ?? env.VERCEL_GIT_COMMIT_SHA ?? "").trim().toLowerCase();
-  if (runtimeSha && runtimeSha !== (session[0].code_sha ?? "").trim().toLowerCase()) {
+  if (!/^[a-f0-9]{40}$/.test(runtimeSha)) return { ok: false, reason: "approval_code_sha_required" };
+  if (runtimeSha !== (session[0].code_sha ?? "").trim().toLowerCase()) {
     return { ok: false, reason: "approval_code_sha_mismatch" };
   }
   if (input.requireSendAuthorization) {
-    const sendAuth = await input.query<{ n: string | number }>(
-      `SELECT count(*)::int AS n FROM platform.invoice_gmail_admission_receipt
+    const sendAuth = await input.query<{
+      deployment_id: string;
+      code_sha: string;
+      deployment_anchor: string;
+      window_start: string | Date;
+      window_end: string | Date;
+    }>(
+      `SELECT deployment_id, code_sha, deployment_anchor, window_start, window_end
+         FROM platform.invoice_gmail_admission_receipt
         WHERE kind = $1 AND run_id = $2`,
       [STAGE2CD_CONTROLLED_SEND_KIND, input.sessionId],
     );
-    if (Number(sendAuth[0]?.n ?? 0) !== 1) return { ok: false, reason: "send_authorization_required" };
+    if (sendAuth.length !== 1 || !sendAuth[0]) return { ok: false, reason: "send_authorization_required" };
+    if (sendAuth[0].deployment_id !== bound.deploymentId) return { ok: false, reason: "send_authorization_mismatch" };
+    if (sendAuth[0].code_sha.trim().toLowerCase() !== runtimeSha) return { ok: false, reason: "send_authorization_mismatch" };
+    if (sendAuth[0].deployment_anchor.trim() !== anchor) return { ok: false, reason: "send_authorization_mismatch" };
+    if (!sameInstant(sendAuth[0].window_start, String(session[0].window_start)) || !sameInstant(sendAuth[0].window_end, String(session[0].window_end))) {
+      return { ok: false, reason: "send_authorization_mismatch" };
+    }
   }
   return { ok: true };
 }
@@ -268,14 +276,32 @@ export async function authorizeControlledSend(input: {
   query: Query;
   sessionId: string;
   actor: string;
+  approvalBytes: Uint8Array;
   approvalSha256: string;
-  codeSha: string;
-  deploymentAnchor: string;
-  windowStart: string;
-  windowEnd: string;
-  deploymentId: string;
+  env?: Record<string, string | undefined>;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!queryTransactionRunner(input.query)) return { ok: false, reason: "send_authorization_failed" };
+  const rawSha = (await import("node:crypto")).createHash("sha256").update(input.approvalBytes).digest("hex");
+  if (rawSha !== input.approvalSha256.trim().toLowerCase()) return { ok: false, reason: "approval_sha256_mismatch" };
+  let manifest: Record<string, unknown>;
+  try {
+    manifest = JSON.parse(Buffer.from(input.approvalBytes).toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return { ok: false, reason: "approval_manifest_invalid" };
+  }
+  if (manifest.kind !== STAGE2CD_CONTROLLED_SEND_KIND) return { ok: false, reason: "approval_kind_mismatch" };
+  const sessionId = typeof manifest.session_id === "string" ? manifest.session_id.trim() : "";
+  const codeSha = typeof manifest.code_sha === "string" ? manifest.code_sha.trim().toLowerCase() : "";
+  const deploymentAnchor = typeof manifest.deployment_anchor === "string" ? manifest.deployment_anchor.trim() : "";
+  const windowStart = typeof manifest.window_start === "string" ? manifest.window_start : "";
+  const windowEnd = typeof manifest.window_end === "string" ? manifest.window_end : "";
+  const deploymentId = typeof manifest.deployment_id === "string" ? manifest.deployment_id.trim() : "";
+  const recipient = typeof manifest.recipient === "string" ? manifest.recipient.trim().toLowerCase() : "";
+  if (sessionId !== input.sessionId.trim()) return { ok: false, reason: "session_id_mismatch" };
+  if (recipient !== "zhuyubskl@gmail.com") return { ok: false, reason: "synthetic_recipient_required" };
+  if (!codeSha || !deploymentAnchor || !windowStart || !windowEnd || !deploymentId) {
+    return { ok: false, reason: "approval_window_required" };
+  }
   try {
     return await runQueryTransaction(input.query, async (tx) => {
       await acquireStage2AdvisoryLock(tx);
@@ -285,21 +311,47 @@ export async function authorizeControlledSend(input: {
       const admission = await assertSessionSendAdmission({
         query: tx,
         sessionId: input.sessionId,
+        env: input.env,
         requireSendAuthorization: false,
       });
-      if (!admission.ok) return admission;
-      return consumeAdmissionReceipt({
+      if (!admission.ok) failTx(admission.reason);
+      const session = await tx<{
+        code_sha: string;
+        deployment_anchor: string;
+        deployment_id: string;
+        window_start: string | Date | null;
+        window_end: string | Date | null;
+      }>(
+        `SELECT code_sha, deployment_anchor, deployment_id, window_start, window_end
+           FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`,
+        [input.sessionId],
+      );
+      if (!session[0]) failTx("session_missing");
+      if (session[0].code_sha.trim().toLowerCase() !== codeSha) failTx("approval_code_sha_mismatch");
+      if (session[0].deployment_anchor.trim() !== deploymentAnchor) failTx("deployment_anchor_mismatch");
+      if (session[0].deployment_id.trim() !== deploymentId) failTx("deployment_id_mismatch");
+      if (!sameInstant(session[0].window_start, windowStart) || !sameInstant(session[0].window_end, windowEnd)) {
+        failTx("approval_window_mismatch");
+      }
+      const existing = await tx<{ n: string | number }>(
+        `SELECT count(*)::int AS n FROM platform.invoice_gmail_admission_receipt WHERE kind = $1 AND run_id = $2`,
+        [STAGE2CD_CONTROLLED_SEND_KIND, input.sessionId],
+      );
+      if (Number(existing[0]?.n ?? 0) !== 0) failTx("send_authorization_already_consumed");
+      const consumed = await consumeAdmissionReceipt({
         query: tx,
-        approvalSha256: input.approvalSha256,
+        approvalSha256: rawSha,
         kind: STAGE2CD_CONTROLLED_SEND_KIND,
         runId: input.sessionId,
-        codeSha: input.codeSha,
-        deploymentAnchor: input.deploymentAnchor,
-        windowStart: input.windowStart,
-        windowEnd: input.windowEnd,
+        codeSha,
+        deploymentAnchor,
+        windowStart,
+        windowEnd,
         actor: input.actor,
-        deploymentId: input.deploymentId,
+        deploymentId,
       });
+      if (!consumed.ok) failTx(consumed.reason);
+      return { ok: true as const };
     });
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : "send_authorization_failed" };
@@ -319,7 +371,12 @@ export async function bindSessionDeployment(input: {
   windowStart: string;
   windowEnd: string;
   env?: Record<string, string | undefined>;
-}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  mode?: "production" | "isolated";
+  controlPlane?: import("@/lib/platform/gmail-production/deployment-evidence").DeploymentControlPlaneClient;
+  projectId?: string;
+  teamId?: string;
+  testFailAfterWrite?: boolean;
+}): Promise<{ ok: true; evidenceSha256: string } | { ok: false; reason: string }> {
   if (!queryTransactionRunner(input.query)) return { ok: false, reason: "deployment_bind_failed" };
   const deploymentId = input.deploymentId.trim();
   const previousDeploymentId = input.previousDeploymentId.trim();
@@ -327,11 +384,21 @@ export async function bindSessionDeployment(input: {
     return { ok: false, reason: "deployment_id_invalid" };
   }
   if (deploymentId === previousDeploymentId) return { ok: false, reason: "stale_deployment_id_rejected" };
-  const evidence = assertDeploymentReadyEvidence({
-    env: input.env,
+  const mode = input.mode ?? "isolated";
+  const { assertIndependentDeploymentEvidence, createVercelDeploymentClient, STAGE2CD_VERCEL_PROJECT_ID, STAGE2CD_VERCEL_TEAM_ID } = await import("@/lib/platform/gmail-production/deployment-evidence");
+  if (mode === "production" && input.controlPlane) return { ok: false, reason: "fake_control_plane_rejected" };
+  const client = mode === "production"
+    ? createVercelDeploymentClient(input.env ?? process.env)
+    : input.controlPlane;
+  if (!client) return { ok: false, reason: "deployment_evidence_required" };
+  const evidence = await assertIndependentDeploymentEvidence({
+    client,
+    mode,
     deploymentId,
     previousDeploymentId,
     codeSha: input.codeSha.trim().toLowerCase(),
+    projectId: (input.projectId ?? STAGE2CD_VERCEL_PROJECT_ID).trim(),
+    teamId: (input.teamId ?? STAGE2CD_VERCEL_TEAM_ID).trim(),
   });
   if (!evidence.ok) return evidence;
   try {
@@ -341,19 +408,19 @@ export async function bindSessionDeployment(input: {
       await lockLegacyGatesInBusinessOrder(tx);
       await lockSessionGatesInBusinessOrder(tx, input.sessionId);
       const schema = await assertAdmissionSchemaReady(tx);
-      if (!schema.ok) return schema;
+      if (!schema.ok) failTx(schema.reason);
       const window = await assertAdmissionWindowOnDbClock({
         query: tx,
         windowStart: input.windowStart,
         windowEnd: input.windowEnd,
       });
-      if (!window.ok) return window;
+      if (!window.ok) failTx(window.reason);
       const reserve = await assertWindowReserveOnDbClock({
         query: tx,
         windowEnd: input.windowEnd,
         reserveMs: STAGE2CD_OPERATION_RESERVE_MS + STAGE2CD_SHUTDOWN_RESERVE_MS,
       });
-      if (!reserve.ok) return reserve;
+      if (!reserve.ok) failTx(reserve.reason);
       const session = await tx<{
         status: string;
         run_id: string;
@@ -368,20 +435,15 @@ export async function bindSessionDeployment(input: {
           WHERE session_id = $1::uuid`,
         [input.sessionId],
       );
-      if (!session[0]) return { ok: false, reason: "session_missing" };
-      if (session[0].status === "closed" || session[0].status === "revoked") {
-        return { ok: false, reason: "session_lockback_immutable" };
+      if (!session[0]) failTx("session_missing");
+      if (session[0].status === "closed" || session[0].status === "revoked") failTx("session_lockback_immutable");
+      if (session[0].run_id !== input.runId.trim()) failTx("run_id_mismatch");
+      if ((session[0].code_sha ?? "").trim().toLowerCase() !== input.codeSha.trim().toLowerCase()) failTx("approval_code_sha_mismatch");
+      if ((session[0].deployment_anchor ?? "").trim() !== input.deploymentAnchor.trim()) failTx("deployment_anchor_mismatch");
+      if (!sameInstant(session[0].window_start, input.windowStart) || !sameInstant(session[0].window_end, input.windowEnd)) {
+        failTx("approval_window_mismatch");
       }
-      if (session[0].run_id !== input.runId.trim()) return { ok: false, reason: "run_id_mismatch" };
-      if ((session[0].code_sha ?? "").trim().toLowerCase() !== input.codeSha.trim().toLowerCase()) {
-        return { ok: false, reason: "approval_code_sha_mismatch" };
-      }
-      if ((session[0].deployment_anchor ?? "").trim() !== input.deploymentAnchor.trim()) {
-        return { ok: false, reason: "deployment_anchor_mismatch" };
-      }
-      if ((session[0].deployment_id ?? "").trim() && session[0].deployment_id !== deploymentId) {
-        return { ok: false, reason: "deployment_already_bound" };
-      }
+      if ((session[0].deployment_id ?? "").trim() && session[0].deployment_id !== deploymentId) failTx("deployment_already_bound");
       const consumed = await consumeAdmissionReceipt({
         query: tx,
         approvalSha256: input.approvalSha256,
@@ -394,7 +456,7 @@ export async function bindSessionDeployment(input: {
         actor: input.actor,
         deploymentId,
       });
-      if (!consumed.ok) return consumed;
+      if (!consumed.ok) failTx(consumed.reason);
       const updated = await tx<{ session_id: string }>(
         `UPDATE platform.invoice_gmail_controlled_session
             SET deployment_id = $2, previous_deployment_id = $3
@@ -402,28 +464,29 @@ export async function bindSessionDeployment(input: {
           RETURNING session_id::text AS session_id`,
         [input.sessionId, deploymentId, previousDeploymentId],
       );
-      if (updated.length !== 1) return { ok: false, reason: "session_lockback_immutable" };
+      if (updated.length !== 1) failTx("session_lockback_immutable");
       const inserted = await tx<{ session_id: string }>(
         `INSERT INTO platform.invoice_gmail_deployment_binding (
-           session_id, deployment_id, previous_deployment_id, code_sha, approval_sha256, actor
-         ) VALUES ($1::uuid, $2, $3, $4, $5, $6)
+           session_id, deployment_id, previous_deployment_id, code_sha, approval_sha256, evidence_sha256, actor
+         ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
          RETURNING session_id::text AS session_id`,
-        [input.sessionId, deploymentId, previousDeploymentId, input.codeSha, input.approvalSha256, input.actor],
+        [input.sessionId, deploymentId, previousDeploymentId, input.codeSha, input.approvalSha256, evidence.digest, input.actor],
       );
-      if (inserted.length !== 1) return { ok: false, reason: "deployment_bind_failed" };
-      const binding = await tx<{ deployment_id: string; approval_sha256: string }>(
-        `SELECT deployment_id, approval_sha256 FROM platform.invoice_gmail_deployment_binding WHERE session_id = $1::uuid`,
+      if (inserted.length !== 1) failTx("deployment_bind_failed");
+      if (input.testFailAfterWrite === true && mode !== "production") failTx("injected_bind_failure");
+      const binding = await tx<{ deployment_id: string; approval_sha256: string; evidence_sha256: string }>(
+        `SELECT deployment_id, approval_sha256, evidence_sha256 FROM platform.invoice_gmail_deployment_binding WHERE session_id = $1::uuid`,
         [input.sessionId],
       );
-      if (binding.length !== 1 || binding[0]?.deployment_id !== deploymentId || binding[0]?.approval_sha256 !== input.approvalSha256) {
-        return { ok: false, reason: "deployment_bind_inconsistent" };
+      if (binding.length !== 1 || binding[0]?.deployment_id !== deploymentId || binding[0]?.approval_sha256 !== input.approvalSha256 || binding[0]?.evidence_sha256 !== evidence.digest) {
+        failTx("deployment_bind_inconsistent");
       }
-      return { ok: true };
+      return { ok: true as const, evidenceSha256: evidence.digest };
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "deployment_bind_failed";
     if (/duplicate key|unique/i.test(message)) return { ok: false, reason: "deployment_already_bound" };
-    return { ok: false, reason: "deployment_bind_failed" };
+    return { ok: false, reason: message };
   }
 }
 

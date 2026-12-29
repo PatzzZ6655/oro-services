@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS platform.invoice_gmail_deployment_binding (
   previous_deployment_id text NOT NULL,
   code_sha text NOT NULL,
   approval_sha256 text NOT NULL,
+  evidence_sha256 text NOT NULL,
   actor text NOT NULL,
   bound_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT invoice_gmail_deployment_binding_id_present CHECK (deployment_id <> ''),
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS platform.invoice_gmail_deployment_binding (
   CONSTRAINT invoice_gmail_deployment_binding_ids_differ CHECK (deployment_id <> previous_deployment_id),
   CONSTRAINT invoice_gmail_deployment_binding_code_sha_format CHECK (code_sha ~ '^[a-f0-9]{40}$'),
   CONSTRAINT invoice_gmail_deployment_binding_sha_format CHECK (approval_sha256 ~ '^[a-f0-9]{64}$'),
+  CONSTRAINT invoice_gmail_deployment_binding_evidence_format CHECK (evidence_sha256 ~ '^[a-f0-9]{64}$'),
   CONSTRAINT invoice_gmail_deployment_binding_actor_present CHECK (actor <> '')
 );
 

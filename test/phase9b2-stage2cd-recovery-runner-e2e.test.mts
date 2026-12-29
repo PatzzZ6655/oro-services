@@ -18,6 +18,7 @@ import {
   STAGE2CD_OWNER_SESSION_COOKIE_ENV,
 } from "@/lib/platform/gmail-production/deterministic-runner";
 import { bindSessionDeployment } from "@/lib/platform/gmail-production/admission";
+import { d3Manifest, readyControlPlane } from "./stage2cd-evidence";
 import { computeMigrationChecksum } from "@/lib/platform/migrations/ledger";
 import { runScopedSessionFixtureIdentity, LEGACY_ABORTED_S901_APPROVAL_ID, LEGACY_ABORTED_S901_OUTBOX_ID } from "@/lib/platform/invoices/synthetic-isolation";
 import { invoiceFamilyKey } from "@/lib/platform/gmail-production/family-key";
@@ -174,19 +175,23 @@ async function seedReadySession(db: Awaited<ReturnType<typeof openPg>>, runId = 
     windowEnd,
     codeSha: "ab".repeat(20),
     deploymentAnchor: "isolated-admission-anchor",
+    controlPlane: readyControlPlane("ab".repeat(20)),
   });
   assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
   const { authorizeControlledSend } = await import("@/lib/platform/gmail-production/admission");
+  const sendBytes = d3Manifest({
+    sessionId: seeded.sessionId,
+    windowStart,
+    windowEnd,
+    codeSha: "ab".repeat(20),
+    deploymentAnchor: "isolated-admission-anchor",
+  });
   const sendAuth = await authorizeControlledSend({
     query: db.query,
     sessionId: seeded.sessionId,
     actor: "pat.z@orosvc.com",
-    approvalSha256: createHash("sha256").update(`send-${runId}`).digest("hex"),
-    codeSha: "ab".repeat(20),
-    deploymentAnchor: "isolated-admission-anchor",
-    windowStart,
-    windowEnd,
-    deploymentId: "dpl_test_ready",
+    approvalBytes: sendBytes,
+    approvalSha256: createHash("sha256").update(sendBytes).digest("hex"),
   });
   assert.equal(sendAuth.ok, true, sendAuth.ok ? "" : sendAuth.reason);
   return { sessionId: seeded.sessionId, fixtures };
