@@ -365,7 +365,20 @@ async function routeFetch(cookie: string, now: { value: number }, input: { path:
     },
     body: input.body ? JSON.stringify(input.body) : undefined,
   });
-  const response = input.path.includes("/watchdog") ? await watchdogPost(request) : await invoiceGmailPost(request);
+  const response = input.path.includes("/watchdog")
+    ? await watchdogPost(request)
+    : input.path.includes("/stage2cd")
+      ? await (await import("@/app/internal/api/platform/stage2cd/route")).POST(new Request(`http://127.0.0.1${input.path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${SESSION_COOKIE}=${cookie}`,
+          origin: "http://127.0.0.1",
+          host: "www.orosvc.com",
+        },
+        body: input.body ? JSON.stringify(input.body) : undefined,
+      }))
+      : await invoiceGmailPost(request);
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   return { status: response.status, body };
 }
@@ -430,7 +443,13 @@ async function runFailureScenario(input: {
       const receipt = await runDeterministicStage2cdSession({
         env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
-        brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
+        brands: fixtures.map((fixture) => ({
+          business: fixture.business,
+          jobId: fixture.jobId,
+          invoiceNumber: fixture.invoiceNumber,
+          orgId: "oro",
+          sessionId,
+        })),
         deps: {
           now: () => now.value,
           sleep: async (ms) => { now.value += ms; },
@@ -497,7 +516,6 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
   const db = await openPg();
   try {
     const { sessionId, fixtures } = await seedReadySession(db, "recovery-run-200-1");
-    const emoro = fixtures.find((item) => item.business === "emoro")!;
     const now = { value: Date.now() };
     const gmailState = { subject: "", ref: "", from: "", providerId: "gmail-session-1", sends: 0 };
     await withRouteEnv(db, now, gmailState, async () => {
@@ -510,7 +528,13 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
       const receipt = await runDeterministicStage2cdSession({
         env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: cookie, STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
         argv: ["node", "runner"],
-        brands: [{ business: "emoro", jobId: emoro.jobId, invoiceNumber: emoro.invoiceNumber, orgId: "oro", sessionId }],
+        brands: fixtures.map((fixture) => ({
+          business: fixture.business,
+          jobId: fixture.jobId,
+          invoiceNumber: fixture.invoiceNumber,
+          orgId: "oro",
+          sessionId,
+        })),
         deps: {
           now: () => now.value,
           sleep: async (ms) => { now.value += ms; },
@@ -534,7 +558,7 @@ test("runner accepts a direct HTTP 200 sent_confirmed dispatch response", async 
       assert.equal(steps.includes("send"), true);
       assert.equal(steps.includes("reconcile"), false);
       assert.equal(steps.filter((step) => step === "watchdog").length >= 2, true);
-      assert.equal(gmailState.sends, 1);
+      assert.equal(gmailState.sends, 2);
     });
   } finally {
     await db.close();

@@ -4,6 +4,7 @@
  * Zero manual UUID transcription: IDs come from JSON responses.
  */
 import { readRuntimeDeploymentId } from "@/lib/platform/gmail-production/runtime-identity";
+import { planMatchesAuthorizedSet } from "@/lib/platform/gmail-production/session-plan-match";
 
 const UNDO_SEND_WINDOW_MS = 10 * 60 * 1000;
 const REMAINING_WINDOW_SAFETY_MS = 90 * 1000;
@@ -28,6 +29,7 @@ const RECEIPT_BRAND_FIELDS = [
   "sessionDeadline",
   "providerMessageId",
   "undoWindowMs",
+  "baselineEvidence",
 ] as const;
 
 export type RunnerBrand = (typeof STAGE2CD_RUNNER_BRANDS)[number];
@@ -287,6 +289,9 @@ export async function runDeterministicStage2cdSession(input: {
   }
   const brandNames = input.brands.map((brand) => brand.business);
   if (new Set(brandNames).size !== brandNames.length) return empty("brand_duplicate");
+  if (input.brands.length === 0 || input.brands.length > 2) return empty("brand_count_invalid");
+  if (input.brands.length === 1 && input.brands[0]?.business !== "emporo") return empty("emporo_only_brand_required");
+  if (input.brands.length === 2 && !(brandNames.includes("emoro") && brandNames.includes("emporo"))) return empty("brand_mismatch");
 
   const fail = async (reason: string, extra: Record<string, unknown> = {}): Promise<RunnerReceipt> => {
     const closed = await backupCloseOnly(input.deps, cookie, sessionId);
@@ -299,6 +304,16 @@ export async function runDeterministicStage2cdSession(input: {
   };
 
   try {
+    const authorized = await input.deps.fetchJson({
+      method: "POST",
+      path: "/internal/api/platform/stage2cd",
+      cookie,
+      body: { mode: "session_plan", sessionId },
+    });
+    const authorizedBrands = Array.isArray(authorized.body.brands) ? authorized.body.brands as RunnerBrandPlan[] : [];
+    if (authorized.status !== 200 || authorized.body.ok !== true || !planMatchesAuthorizedSet(input.brands, authorizedBrands)) {
+      return fail(text(authorized.body.reason) || "session_plan_mismatch");
+    }
     for (const plan of input.brands) {
       if (plan.business !== "emoro" && plan.business !== "emporo") {
         return fail("brand_mismatch", { business: plan.business });
@@ -428,6 +443,7 @@ export async function runDeterministicStage2cdSession(input: {
       });
 
       let providerMessageId = text(sent.body.providerMessageId);
+      let baselineEvidence: unknown = sent.body.baselineEvidence;
       if (sent.status === 200 && sent.body.ok === true && terminalSentConfirmed(sent.body)) {
         const sendIdentity = requireMatch(sent.body, plan, ["orgId", "business", "jobId", "invoiceNumber", "sessionId"]);
         if (!sendIdentity.ok) return fail(sendIdentity.reason, { business: plan.business });
@@ -472,6 +488,7 @@ export async function runDeterministicStage2cdSession(input: {
           return fail("provider_message_id_mismatch", { business: plan.business });
         }
         providerMessageId = reconcileProviderId;
+        if (reconciled.body.baselineEvidence !== undefined) baselineEvidence = reconciled.body.baselineEvidence;
       } else {
         return fail(text(sent.body.reason) || "send_failed", { business: plan.business });
       }
@@ -529,6 +546,7 @@ export async function runDeterministicStage2cdSession(input: {
         sessionDeadline: openedDeadline,
         providerMessageId,
         undoWindowMs: UNDO_SEND_WINDOW_MS,
+        baselineEvidence,
       }));
     }
 
@@ -558,9 +576,13 @@ export async function runDeterministicStage2cdSession(input: {
       return fail("terminal_state_unconfirmed");
     }
     const confirmOutboxes = Array.isArray(confirm.body.outboxes) ? confirm.body.outboxes as Array<Record<string, unknown>> : [];
-    for (const receipt of receipts) {
-      const match = confirmOutboxes.find((row) => text(row.business) === text(receipt.business));
-      if (!match || text(match.status) !== "sent" || text(match.providerMessageId) !== text(receipt.providerMessageId)) {
+    if (confirmOutboxes.length !== authorizedBrands.length || receipts.length !== authorizedBrands.length) {
+      return fail("terminal_state_unconfirmed");
+    }
+    for (const brand of authorizedBrands) {
+      const receipt = receipts.find((row) => text(row.business) === brand.business);
+      const match = confirmOutboxes.find((row) => text(row.business) === brand.business);
+      if (!receipt || !match || text(match.status) !== "sent" || !text(match.providerMessageId) || text(match.providerMessageId) !== text(receipt.providerMessageId)) {
         return fail("terminal_state_unconfirmed");
       }
     }

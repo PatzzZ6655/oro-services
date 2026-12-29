@@ -92,6 +92,12 @@ export type ProductionSendResult = {
   alertRequired?: boolean;
   backupCloseOnlyRequired?: boolean;
   fatalLockbackFailed?: boolean;
+  baselineEvidence?: {
+    baselineIdCount: number;
+    captureDurationMs: number | null;
+    newIdCount: number | null;
+    reconcileDurationMs: number | null;
+  };
 };
 
 export type ProductionBeforePost = () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -370,6 +376,9 @@ export async function enqueueProductionGmailSend(input: {
     const { assertSessionSendAdmission } = await import("@/lib/platform/gmail-production/admission");
     const sessionId = await readSessionIdForInvoice(input.query, approval.invoiceNumber);
     if (!sessionId) return empty("session_missing", "blocked");
+    const { assertEmporoOnlyBrandAllowed } = await import("@/lib/platform/gmail-production/emporo-only");
+    const brandAllowed = await assertEmporoOnlyBrandAllowed({ query: input.query, sessionId, business: approval.business });
+    if (!brandAllowed.ok) return empty(brandAllowed.reason, "blocked");
     const admission = await assertSessionSendAdmission({ query: input.query, sessionId, env });
     if (!admission.ok) return empty(admission.reason, "blocked");
   }
@@ -933,6 +942,14 @@ export async function dispatchProductionGmailSend(input: {
   if (isStage2cdSessionSyntheticNumber(approval.invoiceNumber)) {
     const sessionId = await readSessionIdForInvoice(input.query, approval.invoiceNumber);
     if (!sessionId) return empty("session_missing", "blocked");
+    const { assertEmporoOnlyBrandAllowed, assertReadableSessionMode, strictReconcileGuard } = await import("@/lib/platform/gmail-production/emporo-only");
+    const brandAllowed = await assertEmporoOnlyBrandAllowed({ query: input.query, sessionId, business: approval.business });
+    if (!brandAllowed.ok) return empty(brandAllowed.reason, "blocked");
+    const sessionMode = await assertReadableSessionMode(input.query, sessionId);
+    if (!sessionMode.ok) return empty(sessionMode.reason, "blocked");
+    if (sessionMode.mode === "emporo_only" && !strictReconcileGuard(env).ok) {
+      return empty("strict_reconcile_guard_failed", "blocked");
+    }
     const sessionGate = await assertSessionSendGateOpen({
       query: input.query,
       sessionId,
@@ -963,6 +980,7 @@ export async function dispatchProductionGmailSend(input: {
   if (Number(ledger[0].n) > 1) return empty("baseline_attempt_invalid", "blocked");
   if (current.claimedAt) return empty("baseline_row_already_claimed", "blocked");
   const baselineDeadlineMs = Date.now() + PRODUCTION_GMAIL_BASELINE_BUDGET_MS;
+  const captureStarted = Date.now();
   let ids: string[] = [];
   if (input.gmail || (!input.transport && !input.allowStage1MockSynthetic)) {
     const client = input.gmail ?? (await import("@/lib/platform/gmail-production/reconcile-client")).createProductionGmailReconcileClient({
@@ -999,6 +1017,8 @@ export async function dispatchProductionGmailSend(input: {
     mailbox: mailbox || "mock-transport",
     capturedAt: postCaptureNow.toISOString(),
     ids,
+    idCount: ids.length,
+    captureDurationMs: Date.now() - captureStarted,
   };
 
   const claimToken = crypto.randomUUID();
@@ -1409,6 +1429,7 @@ export async function recoverUnknownProductionSend(input: {
       return { ...empty("baseline_mismatch", current.status, "unknown"), row: current };
     }
   }
+  const reconcileStarted = Date.now();
   const scanned = await reconcileGmailSentByOutboxRef({
     client: input.gmail,
     mode,
@@ -1457,6 +1478,12 @@ export async function recoverUnknownProductionSend(input: {
             recoveredReadOnly: true,
             inboxDeliveryProven: false,
             sentMailboxRetained: true,
+            baselineEvidence: {
+              baselineIdCount: baseline?.idCount ?? baseline?.ids.length ?? 0,
+              captureDurationMs: baseline?.captureDurationMs ?? null,
+              newIdCount: scanned.newIdCount ?? null,
+              reconcileDurationMs: Date.now() - reconcileStarted,
+            },
           }),
           current.reconciliationRef,
         ],
@@ -1492,6 +1519,12 @@ export async function recoverUnknownProductionSend(input: {
       deliveryState: "sent_confirmed",
       providerMessageId: scanned.providerMessageId,
       row: stored,
+      baselineEvidence: {
+        baselineIdCount: baseline?.idCount ?? baseline?.ids.length ?? 0,
+        captureDurationMs: baseline?.captureDurationMs ?? null,
+        newIdCount: scanned.newIdCount ?? null,
+        reconcileDurationMs: Date.now() - reconcileStarted,
+      },
     };
   } catch {
     const latest = await readEmailOutbox(input.query, current.id);

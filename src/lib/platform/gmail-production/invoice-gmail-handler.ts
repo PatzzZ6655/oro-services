@@ -212,6 +212,15 @@ export async function handleInvoiceGmailRequest(input: {
     if (isStage2cdSessionSyntheticNumber(loadedGate.record.invoiceNumber)) {
       if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
       const boundSession = await readSessionIdForInvoice(input.query, loadedGate.record.invoiceNumber);
+      if (boundSession) {
+        const { assertEmporoOnlyBrandAllowed } = await import("@/lib/platform/gmail-production/emporo-only");
+        const brandAllowed = await assertEmporoOnlyBrandAllowed({
+          query: input.query,
+          sessionId: boundSession,
+          business: loadedGate.record.business,
+        });
+        if (!brandAllowed.ok) return drawingsJson({ ok: false, reason: brandAllowed.reason }, 409);
+      }
       if (!boundSession || boundSession !== sessionId) {
         return drawingsJson({ ok: false, reason: "session_id_mismatch" }, 409);
       }
@@ -295,6 +304,21 @@ export async function handleInvoiceGmailRequest(input: {
     if (!requestedSession) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
     if (!boundSession || boundSession !== requestedSession) {
       return drawingsJson({ ok: false, reason: "session_id_mismatch" }, 409);
+    }
+    const { assertEmporoOnlyBrandAllowed } = await import("@/lib/platform/gmail-production/emporo-only");
+    const brandAllowed = await assertEmporoOnlyBrandAllowed({
+      query: input.query,
+      sessionId: boundSession,
+      business: loaded.record.business,
+    });
+    if (!brandAllowed.ok) return drawingsJson({ ok: false, reason: brandAllowed.reason }, 409);
+    if (mode === "approve") {
+      const { assertReadableSessionMode, strictReconcileGuard } = await import("@/lib/platform/gmail-production/emporo-only");
+      const sessionMode = await assertReadableSessionMode(input.query, boundSession);
+      if (!sessionMode.ok) return drawingsJson({ ok: false, reason: sessionMode.reason }, 409);
+      if (sessionMode.mode === "emporo_only" && !strictReconcileGuard(env).ok) {
+        return drawingsJson({ ok: false, reason: "strict_reconcile_guard_failed" }, 409);
+      }
     }
   }
 
@@ -388,6 +412,9 @@ export async function handleInvoiceGmailRequest(input: {
     }
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
     if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
+    const { assertSessionCloseOutboxesSent } = await import("@/lib/platform/gmail-production/emporo-only");
+    const complete = await assertSessionCloseOutboxesSent(input.query, sessionId);
+    if (!complete.ok) return drawingsJson({ ok: false, sessionId, status: "", reason: complete.reason }, 409);
     const closed = await finalizeControlledSession({
       query: input.query,
       sessionId,

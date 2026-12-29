@@ -335,6 +335,7 @@ export function Stage2cdOwnerFlow() {
         />
       </label>
       <pre className="overflow-auto rounded bg-white p-3 text-xs">{JSON.stringify(preflight, null, 2)}</pre>
+      <p>Emporo-only retest: put <code>send_mode</code> = <code>emporo_only</code> in the seed, bind, and send manifests. Preflight <code>strictReconcile.ok</code> must be true before start.</p>
       {(["void", "seed", "bind", "send"] as const).map((slot) => (
         <label key={slot} className="block">
           <span className="font-medium">{slot} manifest</span>

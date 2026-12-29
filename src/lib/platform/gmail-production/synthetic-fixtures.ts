@@ -72,9 +72,12 @@ export async function buildStage2cFixtures(): Promise<Stage2cFixture[]> {
   ]);
 }
 
-export async function buildStage2cdSessionFixtures(runId: string): Promise<Stage2cFixture[]> {
+export async function buildStage2cdSessionFixtures(runId: string, sendMode: "dual_brand" | "emporo_only" = "dual_brand"): Promise<Stage2cFixture[]> {
   const trimmed = runId.trim();
   if (!trimmed) throw new Error("run_id_required");
+  if (sendMode === "emporo_only") {
+    return buildFixtures([runScopedSessionFixtureIdentity(trimmed, "emporo")]);
+  }
   return buildFixtures([
     runScopedSessionFixtureIdentity(trimmed, "emoro"),
     runScopedSessionFixtureIdentity(trimmed, "emporo"),
@@ -98,7 +101,10 @@ export async function resolveControlledSyntheticFixtures(input: {
   if (!sessionId) return [];
   const session = await readControlledSession(input.query, sessionId);
   if (!session?.runId) return [];
-  return buildStage2cdSessionFixtures(session.runId);
+  const { readSessionSendMode } = await import("@/lib/platform/gmail-production/emporo-only");
+  const sendMode = await readSessionSendMode(input.query, sessionId);
+  if (!sendMode) return [];
+  return buildStage2cdSessionFixtures(session.runId, sendMode);
 }
 
 export function fixtureFingerprint(fixture: Stage2cFixture): string {

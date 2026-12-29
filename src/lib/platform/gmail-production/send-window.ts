@@ -136,14 +136,16 @@ async function checkBudgetOnTx(tx: Query, input: {
   } else if (!isStage2cSyntheticNumber(number)) {
     return { ok: false, reason: "synthetic_fixture_not_pinned" };
   }
-  const sessionNumbers = sessionScoped
-    ? (await tx<{ invoice_number: string }>(
-      `SELECT invoice_number FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid`,
+  const sessionFixtures = sessionScoped
+    ? await tx<{ invoice_number: string; business: string }>(
+      `SELECT invoice_number, business FROM platform.invoice_gmail_session_fixture WHERE session_id = $1::uuid`,
       [await readSessionIdForInvoice(tx, number)],
-    )).map((row) => row.invoice_number)
+    )
     : [];
-  const budgetNumbers = sessionScoped ? sessionNumbers : [...STAGE2C_SYNTHETIC_INVOICE_NUMBERS];
-  if (sessionScoped && budgetNumbers.length !== 2) return { ok: false, reason: "session_fixture_missing" };
+  const budgetNumbers = sessionScoped ? sessionFixtures.map((row) => row.invoice_number) : [...STAGE2C_SYNTHETIC_INVOICE_NUMBERS];
+  const emporoOnly = sessionScoped && sessionFixtures.length === 1 && sessionFixtures[0]?.business === "emporo";
+  if (sessionScoped && sessionFixtures.length !== 2 && !emporoOnly) return { ok: false, reason: "session_fixture_missing" };
+  const authorizationLimit = emporoOnly ? 1 : MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS;
   await tx(`SELECT pg_advisory_xact_lock(hashtext($1))`, [sessionScoped ? STAGE2CD_SESSION_BUDGET_LOCK : STAGE2C_BUDGET_LOCK]);
   const existing = await tx<{ invoice_number: string }>(
     `SELECT invoice_number FROM platform.invoice_send_approval
@@ -163,10 +165,10 @@ async function checkBudgetOnTx(tx: Query, input: {
     [budgetNumbers],
   );
   const usedCount = Number(used[0]?.n ?? 0);
-  if ((input.phase ?? "approve") === "approve" && usedCount >= MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {
+  if ((input.phase ?? "approve") === "approve" && usedCount >= authorizationLimit) {
     return { ok: false, reason: "synthetic_authorization_limit" };
   }
-  if ((input.phase ?? "approve") === "enqueue" && usedCount > MAX_STAGE2_SYNTHETIC_AUTHORIZATIONS) {
+  if ((input.phase ?? "approve") === "enqueue" && usedCount > authorizationLimit) {
     return { ok: false, reason: "synthetic_authorization_limit" };
   }
   return { ok: true };

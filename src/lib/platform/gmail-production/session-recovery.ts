@@ -111,6 +111,7 @@ export async function runControlledSessionSeed(input: {
   windowEnd?: string;
   codeSha?: string;
   deploymentAnchor?: string;
+  sendMode?: "dual_brand" | "emporo_only";
 }): Promise<SessionSeedReceipt> {
   if (!input.approvalBytes) return empty("approval_bytes_required");
   const rawSha = createHash("sha256").update(input.approvalBytes).digest("hex");
@@ -133,7 +134,8 @@ export async function runControlledSessionSeed(input: {
     }
   }
 
-  const fixtures = await buildStage2cdSessionFixtures(runId);
+  const sendMode = input.sendMode === "emporo_only" ? "emporo_only" : "dual_brand";
+  const fixtures = await buildStage2cdSessionFixtures(runId, sendMode);
   const plan = planSha256ForSessionFixtures(fixtures);
   if (plan !== input.expectedPlanSha256.trim().toLowerCase()) return empty("approval_plan_sha256_mismatch");
 
@@ -221,11 +223,12 @@ export async function runControlledSessionSeed(input: {
       if (!sessionId) throw new Error("session_insert_failed");
 
       for (const brand of ["emoro", "emporo"] as const) {
+        const emoroLocked = sendMode === "emporo_only" && brand === "emoro";
         await tx(
           `INSERT INTO platform.invoice_gmail_session_gate (
              session_id, org_id, business, send_enabled, revoked, updated_at, updated_by
-           ) VALUES ($1::uuid, $2, $3, false, false, clock_timestamp(), $4)`,
-          [sessionId, STAGE2C_ORG_ID, brand, actor],
+           ) VALUES ($1::uuid, $2, $3, false, $5, clock_timestamp(), $4)`,
+          [sessionId, STAGE2C_ORG_ID, brand, actor, emoroLocked],
         );
       }
 

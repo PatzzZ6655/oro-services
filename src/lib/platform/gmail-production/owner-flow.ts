@@ -22,6 +22,7 @@ import {
 } from "@/lib/platform/gmail-production/flags";
 import { planSha256ForSessionFixtures, runControlledSessionSeed, STAGE2CD_SESSION_SEED_KIND } from "@/lib/platform/gmail-production/session-recovery";
 import { buildStage2cdSessionFixtures } from "@/lib/platform/gmail-production/synthetic-fixtures";
+import { parseStage2cdSendMode, readSessionSendMode, strictReconcileGuard } from "@/lib/platform/gmail-production/emporo-only";
 import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
 import {
   assertApprovedDatabaseIdentity,
@@ -174,6 +175,7 @@ export async function readOwnerPreflight(input: {
       productionAdmission: productionAdmissionEnabled(env),
       controlledSendAuth: (env.STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED ?? "").trim() === "true",
     },
+    strictReconcile: strictReconcileGuard(env),
   };
 }
 
@@ -232,11 +234,16 @@ async function readLiveOwnerSession(query: Query): Promise<Record<string, unknow
     deploymentId: row.deployment_id ?? "",
     bound: Boolean((row.deployment_id ?? "").trim()),
     sendAuthorized: Number(receipts[0]?.n ?? 0) === 1,
-    brands: (["emoro", "emporo"] as const).map((business) => {
-      const pin = runScopedSessionFixtureIdentity(row.run_id, business);
-      return { business, jobId: pin.jobId, invoiceNumber: pin.invoiceNumber, orgId: "oro", sessionId: row.session_id };
-    }),
+    brands: await ownerSessionBrands(query, row.session_id, row.run_id),
   };
+}
+
+async function ownerSessionBrands(query: Query, sessionId: string, runId: string) {
+  const { readAuthorizedSessionPlan } = await import("@/lib/platform/gmail-production/emporo-only");
+  const plan = await readAuthorizedSessionPlan(query, sessionId);
+  if (!plan.ok) return [];
+  void runId;
+  return plan.brands;
 }
 
 export async function seedOwnerSession(input: {
@@ -260,12 +267,16 @@ export async function seedOwnerSession(input: {
   if (!identity.ok) return identity;
   const runId = String(manifest.run_id ?? "").trim();
   if (!runId) return { ok: false, reason: "run_id_required" };
-  const fixtures = await buildStage2cdSessionFixtures(runId);
+  const sendMode = parseStage2cdSendMode(manifest.send_mode);
+  if (!sendMode) return { ok: false, reason: "send_mode_invalid" };
+  if (sendMode === "emporo_only" && !strictReconcileGuard(env).ok) return { ok: false, reason: "strict_reconcile_guard_failed" };
+  const fixtures = await buildStage2cdSessionFixtures(runId, sendMode);
   const plan = planSha256ForSessionFixtures(fixtures);
   if (String(manifest.plan_sha256 ?? "").trim().toLowerCase() !== plan) return { ok: false, reason: "approval_plan_sha256_mismatch" };
   const pins = Array.isArray(manifest.fixtures) ? manifest.fixtures as Array<Record<string, string>> : [];
-  if (pins.length !== 2) return { ok: false, reason: "approval_fixtures_required" };
-  for (const business of ["emoro", "emporo"] as const) {
+  const expectedBrands = sendMode === "emporo_only" ? (["emporo"] as const) : (["emoro", "emporo"] as const);
+  if (pins.length !== expectedBrands.length) return { ok: false, reason: "approval_fixtures_required" };
+  for (const business of expectedBrands) {
     const pin = runScopedSessionFixtureIdentity(runId, business);
     const row = pins.find((item) => item.invoice_number === pin.invoiceNumber);
     const built = fixtures.find((item) => item.invoiceNumber === pin.invoiceNumber);
@@ -285,6 +296,7 @@ export async function seedOwnerSession(input: {
     windowEnd: String(manifest.window_end ?? ""),
     codeSha: runtime.codeSha,
     deploymentAnchor: runtime.anchor,
+    sendMode,
   });
   if (!seeded.ok) return { ok: false, reason: seeded.reason };
   return {
@@ -292,7 +304,7 @@ export async function seedOwnerSession(input: {
     sessionId: seeded.sessionId,
     runId,
     fixtures: seeded.fixtures,
-    brands: (["emoro", "emporo"] as const).map((business) => {
+    brands: expectedBrands.map((business) => {
       const pin = runScopedSessionFixtureIdentity(runId, business);
       return { business, jobId: pin.jobId, invoiceNumber: pin.invoiceNumber, orgId: "oro", sessionId: seeded.sessionId };
     }),
@@ -319,6 +331,10 @@ export async function bindOwnerDeployment(input: {
   if (!materialized.ok) return materialized;
   const manifest = parseManifest(materialized.raw);
   if (!manifest || manifest.kind !== STAGE2CD_DEPLOYMENT_BIND_KIND) return { ok: false, reason: "approval_kind_mismatch" };
+  const bindMode = parseStage2cdSendMode(manifest.send_mode);
+  const sessionMode = await readSessionSendMode(input.query, input.sessionId);
+  if (!bindMode || !sessionMode || bindMode !== sessionMode) return { ok: false, reason: "send_mode_mismatch" };
+  if (sessionMode === "emporo_only" && !strictReconcileGuard(env).ok) return { ok: false, reason: "strict_reconcile_guard_failed" };
   const runtime = runtimeChecks(manifest, env);
   if (!runtime.ok) return runtime;
   const identity = await assertManifestDatabase(input.query, manifest, env);
@@ -379,6 +395,9 @@ export async function authorizeOwnerSend(input: {
   if (!materialized.ok) return materialized;
   const manifest = parseManifest(materialized.raw);
   if (!manifest || manifest.kind !== STAGE2CD_CONTROLLED_SEND_KIND) return { ok: false, reason: "approval_kind_mismatch" };
+  const sendMode = parseStage2cdSendMode(manifest.send_mode);
+  if (!sendMode) return { ok: false, reason: "send_mode_invalid" };
+  if (sendMode === "emporo_only" && !strictReconcileGuard(env).ok) return { ok: false, reason: "strict_reconcile_guard_failed" };
   return authorizeControlledSend({
     query: input.query,
     sessionId: input.sessionId,
@@ -416,6 +435,11 @@ export async function claimOwnerRunnerStart(input: {
         requireSendAuthorization: true,
       });
       if (!admission.ok) throw new Error(admission.reason);
+      const sessionMode = await readSessionSendMode(tx, input.sessionId);
+      if (!sessionMode) throw new Error("session_mode_unreadable");
+      if (sessionMode === "emporo_only" && !strictReconcileGuard(env).ok) {
+        throw new Error("strict_reconcile_guard_failed");
+      }
       const rows = await tx<{ session_id: string }>(
         `UPDATE platform.invoice_gmail_controlled_session
             SET status = 'open'

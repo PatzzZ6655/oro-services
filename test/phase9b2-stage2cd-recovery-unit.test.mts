@@ -159,12 +159,17 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
             { business: "emoro", sendEnabled: false, revoked: true },
             { business: "emporo", sendEnabled: false, revoked: true },
           ],
-          outboxes: [
-            { business: "emoro", status: "sent", providerMessageId: "gmail-1" },
-            { business: "emporo", status: "sent", providerMessageId: "gmail-1" },
-          ],
+          outboxes: plan.business === "emporo"
+            ? [{ business: "emporo", status: "sent", providerMessageId: "gmail-1" }]
+            : [
+              { business: "emoro", status: "sent", providerMessageId: "gmail-1" },
+              { business: "emporo", status: "sent", providerMessageId: "gmail-1" },
+            ],
         },
       };
+    }
+    if (body?.mode === "session_plan") {
+      return { status: 200, body: { ok: true, sendMode: plan.business === "emporo" ? "emporo_only" : "dual_brand", brands: [plan] } };
     }
     if (path.includes("/watchdog")) {
       return { status: 200, body: { ok: true, alertRequired: false, backupCloseOnlyRequired: false, fatalLockbackFailed: false, dbNow: new Date(now()).toISOString(), deploymentId: "dpl_test_ready", runtimeDeploymentId: "dpl_test_ready" } };
@@ -221,7 +226,7 @@ function successFetch(plan: typeof PLAN | typeof EMPORO, now: () => number, extr
 test("deterministic runner 409 accepted_unverified reconciles immediately and never retries unknown", async () => {
   const calls: string[] = [];
   let now = Date.now();
-  const fetchJson = successFetch(PLAN, () => now);
+  const fetchJson = successFetch(EMPORO, () => now);
   const receipt = await runDeterministicStage2cdSession({
     deps: {
       now: () => now,
@@ -234,7 +239,7 @@ test("deterministic runner 409 accepted_unverified reconciles immediately and ne
     },
     env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner", "--run"],
-    brands: [PLAN],
+    brands: [EMPORO],
   });
   assert.equal(receipt.ok, true, receipt.reason);
   assert.equal(receipt.sessionClosed, true);
@@ -253,6 +258,9 @@ test("two-brand runner computes a fresh sessionDeadline per brand", async () => 
       sleep: async (ms: number) => { now += ms; },
       log: () => undefined,
       fetchJson: async (input) => {
+        if (input.body?.mode === "session_plan") {
+          return { status: 200, body: { ok: true, sendMode: "dual_brand", brands: [PLAN, EMPORO] } };
+        }
         const plan = input.body?.business === "emporo" ? EMPORO : PLAN;
         if (input.body?.mode === "gate" && input.body.sendEnabled === true) {
           deadlines.push(String(input.body.sessionDeadline));
@@ -276,11 +284,11 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
       now: () => now,
       sleep: async (ms: number) => { now += ms; },
       log: () => undefined,
-      fetchJson: successFetch(PLAN, () => now, { throwOn: "/invoice-gmail" }),
+      fetchJson: successFetch(EMPORO, () => now, { throwOn: "/invoice-gmail" }),
     },
     env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
-    brands: [PLAN],
+    brands: [EMPORO],
   });
   assert.equal(network.ok, false);
   assert.equal(network.backupCloseOnly, true);
@@ -290,11 +298,11 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
       now: () => now,
       sleep: async (ms: number) => { now += ms; },
       log: () => undefined,
-      fetchJson: successFetch(PLAN, () => now, { backup: { status: 500, body: { ok: false, locked: 0, fatalLockbackFailed: true } } }),
+      fetchJson: successFetch(EMPORO, () => now, { backup: { status: 500, body: { ok: false, locked: 0, fatalLockbackFailed: true } } }),
     },
     env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
-    brands: [{ ...PLAN, business: "emoro" }],
+    brands: [EMPORO],
   });
   // force fail by using a bad first gate via custom fetch
   const forced = await runDeterministicStage2cdSession({
@@ -312,7 +320,7 @@ test("network errors and failed backup close-only exit as backup_close_only_fail
     },
     env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
-    brands: [PLAN],
+    brands: [EMPORO],
   });
   assert.equal(forced.reason, "backup_close_only_failed");
   assert.equal(backupCloseOnlyVerified({
@@ -355,7 +363,7 @@ test("runner rejects duplicate brands and provider id mismatch", async () => {
       sleep: async (ms: number) => { now += ms; },
       log: () => undefined,
       fetchJson: async (input) => {
-        const response = await successFetch(PLAN, () => now)(input);
+        const response = await successFetch(EMPORO, () => now)(input);
         if (input.body?.mode === "reconcile") {
           return { status: 200, body: { ...response.body, providerMessageId: "gmail-other" } };
         }
@@ -364,7 +372,7 @@ test("runner rejects duplicate brands and provider id mismatch", async () => {
     },
     env: { [STAGE2CD_OWNER_SESSION_COOKIE_ENV]: "owner-cookie-value", STAGE2CD_DEPLOYMENT_ID: "dpl_test_ready" },
     argv: ["node", "runner"],
-    brands: [PLAN],
+    brands: [EMPORO],
   });
   assert.equal(mismatch.ok, false);
   assert.equal(mismatch.reason, "provider_message_id_mismatch");

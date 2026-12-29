@@ -7,6 +7,7 @@
 import { argvContainsSecret, runDeterministicStage2cdSession, STAGE2CD_BASE_URL_ENV, STAGE2CD_OWNER_SESSION_COOKIE_ENV } from "@/lib/platform/gmail-production/deterministic-runner";
 import { SESSION_COOKIE } from "@/lib/auth/session";
 import { runScopedSessionFixtureIdentity } from "@/lib/platform/invoices/synthetic-isolation";
+import { cliRequestOrigin } from "@/lib/platform/gmail-production/cli-origin";
 
 function arg(name: string): string {
   const index = process.argv.indexOf(name);
@@ -181,6 +182,9 @@ const receipt = await runDeterministicStage2cdSession({
         headers: {
           "content-type": "application/json",
           cookie: `${SESSION_COOKIE}=${ownerCookie}`,
+          ...(path === "/internal/api/platform/stage2cd" && body?.mode === "session_plan"
+            ? { origin: cliRequestOrigin(baseUrl) }
+            : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
       });
