@@ -575,6 +575,140 @@ test("direct send without D3 leaves a real queued approval unsent", async () => 
   }
 });
 
+test("authorized queued send rejects a wrong deployment pin and an empty runtime SHA", async () => {
+  const db = await openPg(true);
+  const previous = process.env.INTERNAL_ALLOWED_EMAILS;
+  process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
+  try {
+    await seedPinnedAbort(db);
+    const voided = await voidNeverAcceptedQueuedOutbox({
+      query: db.query,
+      outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
+      actor: "pat.z@orosvc.com",
+      authorized: true,
+      ...admissionFields("d3-pin-void"),
+    });
+    assert.equal(voided.ok, true, voided.reason);
+    const seedFields = admissionFields("d3-pin-run");
+    const seeded = await runControlledSessionSeed({
+      query: db.query,
+      authorized: true,
+      runId: "d3-pin-run",
+      actor: "pat.z@orosvc.com",
+      expectedPlanSha256: planSha256ForSessionFixtures(await buildStage2cdSessionFixtures("d3-pin-run")),
+      ...seedFields,
+    });
+    assert.equal(seeded.ok, true, seeded.reason);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    process.env.STAGE2CD_DEPLOYMENT_ANCHOR = ADMISSION_ANCHOR;
+    process.env.STAGE2CD_CODE_SHA = ADMISSION_CODE_SHA;
+    const bound = await bindSessionDeployment({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      runId: "d3-pin-run",
+      deploymentId: "dpl_test_ready",
+      previousDeploymentId: "dpl_test_oldready",
+      actor: "pat.z@orosvc.com",
+      controlPlane: readyControlPlane(ADMISSION_CODE_SHA),
+      windowStart: seedFields.windowStart,
+      windowEnd: seedFields.windowEnd,
+      codeSha: seedFields.codeSha,
+      deploymentAnchor: seedFields.deploymentAnchor,
+      approvalSha256: admissionFields("d3-pin-bind").approvalSha256,
+    });
+    assert.equal(bound.ok, true, bound.ok ? "" : bound.reason);
+    const sendBytes = d3Manifest({
+      sessionId: seeded.sessionId,
+      windowStart: seedFields.windowStart,
+      windowEnd: seedFields.windowEnd,
+      codeSha: ADMISSION_CODE_SHA,
+      deploymentAnchor: ADMISSION_ANCHOR,
+    });
+    const authorized = await authorizeControlledSend({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      actor: "pat.z@orosvc.com",
+      approvalBytes: sendBytes,
+      approvalSha256: createHash("sha256").update(sendBytes).digest("hex"),
+      env: { ...process.env, ...ENABLED },
+    });
+    assert.equal(authorized.ok, true, authorized.ok ? "" : authorized.reason);
+
+    async function queueBrand(business: "emoro" | "emporo") {
+      const fixture = (await buildStage2cdSessionFixtures("d3-pin-run")).find((item) => item.business === business)!;
+      const opened = await writeSessionSendGate({
+        query: db.query,
+        sessionId: seeded.sessionId,
+        business,
+        sendEnabled: true,
+        revoked: false,
+        updatedBy: "pat.z@orosvc.com",
+        sessionDeadline: new Date(Date.now() + 14 * 60_000),
+      });
+      assert.equal(opened.ok, true, opened.ok ? "" : opened.reason);
+      const approved = await handleInvoiceGmailRequest({
+        session: { email: "pat.z@orosvc.com", name: "Pat" },
+        query: db.query,
+        env: ENABLED,
+        body: { mode: "approve", jobId: fixture.jobId, invoiceNumber: fixture.invoiceNumber, sessionId: seeded.sessionId },
+      });
+      assert.equal(approved.status, 200, JSON.stringify(await approved.clone().json()));
+      const approval = await approved.json() as { approvalId: string };
+      const queued = await enqueueProductionGmailSend({
+        query: db.query,
+        approvalId: approval.approvalId,
+        actorEmail: "pat.z@orosvc.com",
+        jobId: fixture.jobId,
+        env: ENABLED,
+      });
+      assert.equal(queued.ok, true, queued.reason);
+      return { fixture, approvalId: approval.approvalId, outboxId: queued.row!.id };
+    }
+
+    async function rejectSend(row: { fixture: { jobId: string }; approvalId: string; outboxId: string }, env: Record<string, string | undefined>, reason: string) {
+      let providerCalls = 0;
+      const denied = await dispatchProductionGmailSend({
+        query: db.query,
+        outboxId: row.outboxId,
+        approvalId: row.approvalId,
+        actorEmail: "pat.z@orosvc.com",
+        orgId: "oro",
+        business: row.fixture.jobId.includes("emporo") ? "emporo" : "emoro",
+        jobId: row.fixture.jobId,
+        env,
+        now: new Date(Date.now() + UNDO_SEND_WINDOW_MS + 1000),
+        transport: {
+          async send(_message, ctx) {
+            const gate = await ctx.beforePost();
+            if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+            providerCalls += 1;
+            return { ok: true as const, providerMessageId: "should-not-send", threadId: "t", httpStatus: 200 };
+          },
+        },
+      });
+      assert.equal(denied.reason, reason);
+      assert.equal(providerCalls, 0);
+    }
+
+    const emoro = await queueBrand("emoro");
+    await rejectSend(emoro, { ...ENABLED, STAGE2CD_DEPLOYMENT_ID: "dpl_test_oldready" }, "deployment_id_mismatch");
+    await writeSessionSendGate({
+      query: db.query,
+      sessionId: seeded.sessionId,
+      business: "emoro",
+      sendEnabled: false,
+      revoked: true,
+      updatedBy: "pat.z@orosvc.com",
+    });
+    const emporo = await queueBrand("emporo");
+    await rejectSend(emporo, { ...ENABLED, STAGE2CD_CODE_SHA: "" }, "approval_code_sha_required");
+  } finally {
+    if (previous === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
+    else process.env.INTERNAL_ALLOWED_EMAILS = previous;
+    await db.close();
+  }
+});
+
 test("customer send path stays isolated while CUSTOMER_SEND remains off", async () => {
   const db = await openPg(true);
   try {
