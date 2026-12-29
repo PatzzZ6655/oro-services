@@ -82,6 +82,7 @@ export async function POST(request: Request): Promise<Response> {
   if (mode === "runner_start") {
     if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);
     const claimed = await claimOwnerRunnerStart({ query: opened.query, sessionId });
+    if (!claimed.ok && claimed.reason === "disabled") return drawingsJson(claimed, 403);
     return drawingsJson(claimed, claimed.ok ? 200 : 409);
   }
   return drawingsJson({ ok: false, reason: "mode_required" }, 400);

@@ -353,14 +353,41 @@ export async function authorizeOwnerSend(input: {
 export async function claimOwnerRunnerStart(input: {
   query: Query;
   sessionId: string;
+  env?: Record<string, string | undefined>;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const rows = await input.query<{ session_id: string }>(
-    `UPDATE platform.invoice_gmail_controlled_session
-        SET status = 'open'
-      WHERE session_id = $1::uuid AND status = 'seeded' AND deployment_id <> ''
-      RETURNING session_id::text AS session_id`,
-    [input.sessionId],
-  );
-  if (rows.length !== 1) return { ok: false, reason: "runner_already_started" };
-  return { ok: true };
+  const env = input.env ?? process.env;
+  if (!productionAdmissionEnabled(env)) return { ok: false, reason: "disabled" };
+  if (!invoiceGmailProductionSendEnabled(env) || !invoiceGmailProductionApprovalEnabled(env)) {
+    return { ok: false, reason: "disabled" };
+  }
+  const { queryTransactionRunner, runQueryTransaction } = await import("@/lib/platform/invoices/query-transaction");
+  const { acquireStage2AdvisoryLock, lockControlledSessionRow, lockLegacyGatesInBusinessOrder, lockSessionGatesInBusinessOrder } = await import("@/lib/platform/gmail-production/lock-order");
+  const { assertSessionSendAdmission } = await import("@/lib/platform/gmail-production/admission");
+  if (!queryTransactionRunner(input.query)) return { ok: false, reason: "runner_start_failed" };
+  try {
+    return await runQueryTransaction(input.query, async (tx) => {
+      await acquireStage2AdvisoryLock(tx);
+      await lockControlledSessionRow(tx, input.sessionId);
+      await lockLegacyGatesInBusinessOrder(tx);
+      await lockSessionGatesInBusinessOrder(tx, input.sessionId);
+      const admission = await assertSessionSendAdmission({
+        query: tx,
+        sessionId: input.sessionId,
+        env,
+        requireSendAuthorization: true,
+      });
+      if (!admission.ok) throw new Error(admission.reason);
+      const rows = await tx<{ session_id: string }>(
+        `UPDATE platform.invoice_gmail_controlled_session
+            SET status = 'open'
+          WHERE session_id = $1::uuid AND status = 'seeded' AND deployment_id <> ''
+          RETURNING session_id::text AS session_id`,
+        [input.sessionId],
+      );
+      if (rows.length !== 1) throw new Error("runner_already_started");
+      return { ok: true as const };
+    });
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : "runner_start_failed" };
+  }
 }

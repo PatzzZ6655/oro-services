@@ -61,7 +61,7 @@
 
 1. 独立读取新的 READY deployment id，确认 SHA 未变、状态 READY。
 2. 将该新 id 写入批准 manifest 的 `deployment_id`，并记录旧 READY id 为 `previous_deployment_id`。二者必须不同。
-3. 在打开 flags 之后的新 deployment 上，用 `/internal/stage2cd` 上传 D2 模板。服务端只填入 `session_id` 与当前 `VERCEL_DEPLOYMENT_ID`。生产证据是：请求到达 `www.orosvc.com`，且 `VERCEL_ENV=production`、`VERCEL_DEPLOYMENT_ID`、`VERCEL_GIT_COMMIT_SHA` 与批准内容一致，并不同于模板里的 pre-D1 `previous_deployment_id`。服务端只接受 `STAGE2CD_APPROVED_SHA256S` 中的模板哈希，并自行替换 `session_id` 与 `deployment_id`。不需要 Vercel REST token。
+3. D1 之后、D2 之前，独立确认 `www.orosvc.com` 正在提供预期的 READY deployment。然后用 `/internal/stage2cd` 上传 D2 模板。服务端只填入 `session_id` 与当前 `VERCEL_DEPLOYMENT_ID`。生产证据是：请求到达 `www.orosvc.com`，且运行时 `VERCEL_ENV=production`、`VERCEL_DEPLOYMENT_ID`、`VERCEL_GIT_COMMIT_SHA` 与批准内容一致；若存在 `VERCEL_PROJECT_ID`，必须等于固定项目 id。`READY`、team id 和缺省 project id 不是另行查询到的证据。服务端只接受 `STAGE2CD_APPROVED_SHA256S` 中的模板哈希，并自行替换 `session_id` 与 `deployment_id`。旧的 `POST /internal/api/platform/invoice-gmail` `authorize_controlled_send` 走同一套固定模板校验。不需要 Vercel REST token。
 4. 未绑定、绑定旧 id、或运行中 `VERCEL_DEPLOYMENT_ID` 与绑定值不一致时，闸门、批准、runner 全部失败关闭。
 
 ### D3 — 发送
@@ -71,14 +71,14 @@
 
 ### D4 — 预授权关机路径（异常结束无需新批准）
 
-卡 D 预先授权完整关机，异常结束时可立即执行，不必等待新的批准：
+卡 D 预先授权完整关机，异常结束时可立即执行，不必等待新的批准。浏览器刷新或休眠不能证明已经自动关闭。D4 必须另有独立计时关机，不依赖浏览器仍然存活：
 
 1. close-only，确认双品牌闸门关闭且 session 终态。
 2. 删除本窗口打开的临时 flags，包括 watchdog 与 `STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED`。
 3. 同一 SHA 的 lockback deploy，使 flags OFF 的部署重新 READY。
 4. 按卡 E 从原文备份恢复六个 OpenClaw crontab 任务。
 
-第三层 SQL（`emergency-session-close-only.sql`）**不**包含在上述预授权中。仅当第 1 层 runner close-only 与第 2 层 backup close-only 都失败，并且 Pat 另行明确授权时，才可执行第三层 SQL 及其只读 post-check。
+第三层 SQL（`emergency-session-close-only.sql`）**不**包含在上述预授权中。仅当第 1 层 runner close-only 与第 2 层 backup close-only 都失败，并且 Pat 另行明确授权时，才可执行。L3 是固定范围 SQL，必须在同一事务中核对该唯一 session，然后才关闭。
 
 窗口结束前必须留出关机预留时间，先走 D4，再结束窗口。
 

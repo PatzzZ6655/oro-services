@@ -378,6 +378,33 @@ test("owner page runs B through D on real endpoints and rejects a second start",
     }));
     assert.equal(bound.status, 200, JSON.stringify(await bound.clone().json()));
 
+    const unpinned = JSON.stringify({
+      kind: "stage2cd-controlled-send-approval",
+      window_start: windowStart,
+      window_end: windowEnd,
+      org_id: "oro",
+      code_sha: CODE_SHA,
+      deployment_anchor: ANCHOR,
+      recipient: "zhuyubskl@gmail.com",
+      session_id: sessionId,
+      deployment_id: "dpl_test_ready",
+    });
+    const emoroPin = runScopedSessionFixtureIdentity(RUN_ID, "emoro");
+    const unpinnedResponse = await invoiceGmailPost(request("/internal/api/platform/invoice-gmail", cookie, {
+      mode: "authorize_controlled_send",
+      sessionId,
+      jobId: emoroPin.jobId,
+      invoiceNumber: emoroPin.invoiceNumber,
+      approvalManifest: unpinned,
+      approvalSha256: sha(unpinned),
+    }));
+    assert.equal(unpinnedResponse.status, 409, JSON.stringify(await unpinnedResponse.clone().json()));
+    assert.equal((await unpinnedResponse.json() as { reason?: string }).reason, "approval_sha256_not_pinned");
+    const receiptsAfterReject = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM platform.invoice_gmail_admission_receipt WHERE kind = 'stage2cd-controlled-send-approval'`,
+    );
+    assert.equal(receiptsAfterReject[0]?.n, 0);
+
     const sendTemplate = JSON.stringify({
       kind: "stage2cd-controlled-send-approval",
       window_start: windowStart,
@@ -390,9 +417,34 @@ test("owner page runs B through D on real endpoints and rejects a second start",
       deployment_id: "<NEW_READY_DEPLOYMENT_ID_FROM_D1>",
     });
     process.env.STAGE2CD_APPROVED_SHA256S = [sha(voidManifest), sha(seedManifest), sha(bindTemplate), sha(sendTemplate)].join(",");
-    const authorized = await stagePost(request("/internal/api/platform/stage2cd", cookie, {
+    const statusBefore = await db.query<{ status: string }>(`SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`, [sessionId]);
+    process.env.STAGE2CD_PRODUCTION_ADMISSION_ENABLED = "";
+    const flagOff = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
+    assert.equal(flagOff.status, 403);
+    process.env.STAGE2CD_PRODUCTION_ADMISSION_ENABLED = "true";
+    const noD3 = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
+    assert.equal(noD3.status, 409);
+    assert.equal((await noD3.json() as { reason?: string }).reason, "send_authorization_required");
+    await db.query(`UPDATE platform.invoice_gmail_controlled_session SET window_end = clock_timestamp() - interval '1 minute' WHERE session_id = $1::uuid`, [sessionId]);
+    const expired = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
+    assert.equal(expired.status, 409);
+    await db.query(`UPDATE platform.invoice_gmail_controlled_session SET window_end = $2::timestamptz WHERE session_id = $1::uuid`, [sessionId, windowEnd]);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_other";
+    const wrongDeployment = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
+    assert.equal(wrongDeployment.status, 409);
+    process.env.STAGE2CD_DEPLOYMENT_ID = "dpl_test_ready";
+    const statusAfterRejects = await db.query<{ status: string }>(`SELECT status FROM platform.invoice_gmail_controlled_session WHERE session_id = $1::uuid`, [sessionId]);
+    assert.equal(statusAfterRejects[0]?.status, statusBefore[0]?.status);
+    const receiptsAfterStartRejects = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM platform.invoice_gmail_admission_receipt WHERE kind = 'stage2cd-controlled-send-approval'`,
+    );
+    assert.equal(receiptsAfterStartRejects[0]?.n, 0);
+
+    const authorized = await invoiceGmailPost(request("/internal/api/platform/invoice-gmail", cookie, {
       mode: "authorize_controlled_send",
       sessionId,
+      jobId: emoroPin.jobId,
+      invoiceNumber: emoroPin.invoiceNumber,
       approvalManifest: sendTemplate,
       approvalSha256: sha(sendTemplate),
     }));
@@ -402,8 +454,12 @@ test("owner page runs B through D on real endpoints and rejects a second start",
     const restoredBody = await restored.json() as { session?: { sessionId?: string; deploymentId?: string } };
     assert.equal(restoredBody.session?.sessionId, sessionId);
     assert.equal(restoredBody.session?.deploymentId, "dpl_test_ready");
-    const started = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId: restoredBody.session?.sessionId }));
-    assert.equal(started.status, 200);
+    const [started, concurrent] = await Promise.all([
+      stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId: restoredBody.session?.sessionId })),
+      stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId })),
+    ]);
+    const startStatuses = [started.status, concurrent.status].sort();
+    assert.deepEqual(startStatuses, [200, 409]);
     const second = await stagePost(request("/internal/api/platform/stage2cd", cookie, { mode: "runner_start", sessionId }));
     assert.equal(second.status, 409);
 

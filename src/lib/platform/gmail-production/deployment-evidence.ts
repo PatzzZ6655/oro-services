@@ -38,7 +38,9 @@ export function assertServingDeploymentEvidence(input: {
   if (!runtimeId || runtimeId !== input.deploymentId.trim()) return { ok: false, reason: "deployment_id_mismatch" };
   if (runtimeId === input.previousDeploymentId.trim()) return { ok: false, reason: "stale_deployment_id_rejected" };
   if (!runtimeSha || runtimeSha !== input.codeSha.trim().toLowerCase()) return { ok: false, reason: "deployment_sha_mismatch" };
-  if (projectId && projectId !== STAGE2CD_VERCEL_PROJECT_ID) return { ok: false, reason: "deployment_project_mismatch" };
+  if ((input.env.VERCEL_PROJECT_ID ?? "").trim() && projectId !== STAGE2CD_VERCEL_PROJECT_ID) {
+    return { ok: false, reason: "deployment_project_mismatch" };
+  }
   const host = input.host.trim().toLowerCase().replace(/:\d+$/, "");
   if (host !== STAGE2CD_PRODUCTION_ALIAS_HOST) return { ok: false, reason: "production_alias_required" };
   return {

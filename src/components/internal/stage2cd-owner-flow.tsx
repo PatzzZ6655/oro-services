@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { runDeterministicStage2cdSession, type RunnerBrandPlan } from "@/lib/platform/gmail-production/deterministic-runner";
+import { closeOnlyConfirmed, createCloseOnlyController, ownerPageFetchJson } from "@/lib/platform/gmail-production/owner-page-transport";
 
 type ManifestSlot = "void" | "seed" | "bind" | "send";
 
@@ -11,14 +12,7 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 async function postJson(path: string, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
-  const response = await fetch(path, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const parsed = await response.json().catch(() => ({})) as Record<string, unknown>;
-  return { status: response.status, body: parsed };
+  return ownerPageFetchJson(path, body);
 }
 
 export function Stage2cdOwnerFlow() {
@@ -32,9 +26,10 @@ export function Stage2cdOwnerFlow() {
   const [log, setLog] = useState<string[]>([]);
   const [started, setStarted] = useState(false);
   const [sessionStatus, setSessionStatus] = useState("");
-  const closePromise = useRef<Promise<void> | null>(null);
+  const closeController = useRef(createCloseOnlyController((path, body) => ownerPageFetchJson(path, body)));
   const sessionRef = useRef("");
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
+  const [closeStatus, setCloseStatus] = useState("");
 
   function append(entry: Record<string, unknown>) {
     setLog((current) => [...current, JSON.stringify(entry)]);
@@ -75,14 +70,14 @@ export function Stage2cdOwnerFlow() {
   }
 
   async function closeOnlyOnce() {
-    if (!closePromise.current) {
-      closePromise.current = (async () => {
-        const id = sessionRef.current;
-        const response = await postJson(`/internal/api/platform/invoice-gmail/watchdog?backupCloseOnly=true&sessionId=${encodeURIComponent(id)}`, {});
-        append({ step: "close_only", status: response.status, body: response.body });
-      })();
+    const id = sessionRef.current;
+    if (!id) {
+      setCloseStatus("No session to close.");
+      return;
     }
-    await closePromise.current;
+    const response = await closeController.current.close(id);
+    append({ step: "close_only", status: response.status, body: response.body });
+    setCloseStatus(closeOnlyConfirmed(response) ? "Session and both gates are closed." : "Close-only did not confirm. Retry Abort close-only.");
   }
 
   useEffect(() => {
@@ -154,7 +149,12 @@ export function Stage2cdOwnerFlow() {
     if (nav.wakeLock) wakeLock.current = await nav.wakeLock.request("screen").catch(() => null);
     const claim = await postJson("/internal/api/platform/stage2cd", { mode: "runner_start", sessionId });
     append({ step: "runner_start", status: claim.status, body: claim.body });
-    if (claim.body.ok !== true) return;
+    if (claim.status !== 200 || claim.body.ok !== true) {
+      await closeOnlyOnce();
+      await wakeLock.current?.release().catch(() => undefined);
+      return;
+    }
+    try {
     const receipt = await runDeterministicStage2cdSession({
       env: { STAGE2CD_BROWSER_SESSION: "1", STAGE2CD_DEPLOYMENT_ID: deploymentId },
       argv: ["--run"],
@@ -172,20 +172,16 @@ export function Stage2cdOwnerFlow() {
           document.addEventListener("visibilitychange", onVisible);
         }),
         log: (line) => append({ step: "runner", line }),
-        fetchJson: async ({ method, path, body }) => {
-          const response = await fetch(path, {
-            method,
-            credentials: "same-origin",
-            headers: { "content-type": "application/json" },
-            body: body ? JSON.stringify(body) : undefined,
-          });
-          const parsed = await response.json().catch(() => ({})) as Record<string, unknown>;
-          return { status: response.status, body: parsed };
-        },
+        fetchJson: async ({ path, body }) => ownerPageFetchJson(path, body),
       },
     });
     append({ step: "runner_receipt", receipt });
-    await wakeLock.current?.release().catch(() => undefined);
+    if (!receipt.ok) await closeOnlyOnce();
+    } catch {
+      await closeOnlyOnce();
+    } finally {
+      await wakeLock.current?.release().catch(() => undefined);
+    }
   }
 
   return (
@@ -215,6 +211,7 @@ export function Stage2cdOwnerFlow() {
         <button type="button" className="rounded border px-3 py-2" onClick={() => void closeOnlyOnce()}>Abort close-only</button>
       </div>
       <button type="button" className="rounded border px-3 py-2" onClick={() => void navigator.clipboard.writeText(log.join("\n"))}>Copy JSON log</button>
+      <p>{closeStatus}</p>
       <pre className="max-h-80 overflow-auto rounded bg-white p-3 text-xs">{log.join("\n")}</pre>
     </div>
   );
