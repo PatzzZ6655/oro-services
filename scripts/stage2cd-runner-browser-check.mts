@@ -71,7 +71,7 @@ await new Promise<number>((resolve) => chrome.on("exit", (code) => resolve(code 
 server.close();
 const match = dom.match(/<pre id="out">([^<]*)<\/pre>/);
 if (!match) {
-  console.error(JSON.stringify({ chromeStatus, dom, chromeErr: chromeErr.slice(-500) }));
+  console.error(JSON.stringify({ dom, chromeErr: chromeErr.slice(-500) }));
   process.exit(1);
 }
 const result = JSON.parse(match[1]!) as { error?: string; match?: { reason?: string; sends?: number }; mismatch?: { reason?: string; sends?: number } };
