@@ -379,7 +379,13 @@ test("same-name local dump is not overwritten", () => {
   const home = makeHome();
   const bin = installDumpMocks(home);
   writeFileSync(join(home, ".openclaw/secrets/platform_database_url"), `${FAKE_URL}\n`);
-  const stamp = spawnSync("bash", ["-lc", "TZ=Australia/Melbourne date +%Y%m%d-%H%M"], { encoding: "utf8" }).stdout.trim();
+  const stamp = "20261230-0116";
+  writeFileSync(join(bin, "date"), `#!/bin/bash
+if [ "$1" = "-Is" ]; then echo "2026-12-30T01:16:00+11:00"; exit 0; fi
+if [ "$1" = "+%Y%m%d-%H%M" ]; then echo "${stamp}"; exit 0; fi
+exec /bin/date "$@"
+`);
+  chmodSync(join(bin, "date"), 0o755);
   const existing = writeDump(home, `neon-${stamp}.sql.gz`);
   const before = readFileSync(existing);
   const result = runDump(home, bin, patchDumpScript(home));
