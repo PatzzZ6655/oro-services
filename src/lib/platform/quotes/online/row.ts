@@ -1,6 +1,6 @@
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { isQuoteLinkStatus } from "@/lib/platform/quotes/online/lifecycle";
-import { parseQuoteSnapshot } from "@/lib/platform/quotes/online/snapshot";
+import { parseFrozenQuoteSnapshot } from "@/lib/platform/quotes/online/snapshot";
 import {
   DEFAULT_ORG_ID,
   type QuoteAcceptanceAudit,
@@ -28,18 +28,20 @@ function businessOf(value: unknown): Business {
 function snapshotOf(value: unknown) {
   if (typeof value === "string") {
     try {
-      return parseQuoteSnapshot(JSON.parse(value));
+      return parseFrozenQuoteSnapshot(JSON.parse(value));
     } catch {
       return null;
     }
   }
-  return parseQuoteSnapshot(value);
+  return parseFrozenQuoteSnapshot(value);
 }
 
 export function asQuoteLinkRow(row: Record<string, unknown>): QuoteLinkRow | null {
   const snapshot = snapshotOf(row.snapshot_json ?? row.snapshot);
-  if (!snapshot) return null;
-  const status = typeof row.status === "string" && isQuoteLinkStatus(row.status) ? row.status : "draft";
+  if (!snapshot || !isBusiness(row.business) || (row.legal_entity_id??row.legalEntityId)!==row.business || snapshot.billingEntity!==row.business ||
+      (row.snapshot_hash??row.snapshotHash)!==snapshot.snapshotHash || (row.recipient_email??row.recipientEmail)!==snapshot.recipientEmail) return null;
+  const status = typeof row.status === "string" && isQuoteLinkStatus(row.status) ? row.status : null;
+  if(!status)return null;
   const createdAt = requiredIso(row.created_at ?? row.createdAt, new Date(0).toISOString());
   return {
     id: String(row.id ?? ""),

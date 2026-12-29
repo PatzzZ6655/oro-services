@@ -21,6 +21,7 @@ export type BookingNotifyInput = {
     | "timezone"
     | "workItems"
     | "firstNotificationSentAt"
+    | "firstNotificationPlannedAt"
   >;
   token?: string;
   kind?: "first_booking" | "follow_up";
@@ -50,7 +51,7 @@ function workBlock(card: BookingNotifyInput["card"]): string {
  * Follow-up: To tenant only, no PM CC, still keeps the 24-hour notice.
  */
 export function planBookingNotification(input: BookingNotifyInput): Omit<BookingMailPlan, "scheduledSendAt" | "delayMs"> {
-  const kind = input.kind ?? (input.card.firstNotificationSentAt ? "follow_up" : "first_booking");
+  const kind = input.kind ?? ((input.card.firstNotificationSentAt || input.card.firstNotificationPlannedAt) ? "follow_up" : "first_booking");
   const greeting = bookingGreeting(input.card.tenantFirstName);
   const place = placeLabel(input.card);
   const when = formatBookingWhen(input.card.scheduledStart, input.card.scheduledEnd, input.card.timezone);

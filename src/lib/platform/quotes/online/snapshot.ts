@@ -49,6 +49,7 @@ export function buildQuoteSnapshot(input: {
   lineItems?: readonly QuoteLineItem[];
   termsSummary?: string;
   expiresAt: string;
+  formalPdf?: QuoteSnapshot["formalPdf"];
 }): QuoteSnapshot {
   const entity = invoiceEditorEntity(input.business);
   const lineItems = [...(input.lineItems ?? [])];
@@ -72,6 +73,7 @@ export function buildQuoteSnapshot(input: {
     totalIncGstCents: subtotalExGstCents + gstCents,
     termsSummary: (input.termsSummary ?? DEFAULT_QUOTE_TERMS_SUMMARY).trim() || DEFAULT_QUOTE_TERMS_SUMMARY,
     expiresAt: input.expiresAt,
+    ...(input.formalPdf?{formalPdf:{...input.formalPdf}}:{}),
   };
   return { ...draft, snapshotHash: snapshotHashOf(draft) };
 }
@@ -122,5 +124,31 @@ export function publicQuoteSnapshot(snapshot: QuoteSnapshot): QuoteSnapshot {
     termsSummary: snapshot.termsSummary,
     expiresAt: snapshot.expiresAt,
     snapshotHash: snapshot.snapshotHash,
+    ...(snapshot.formalPdf?{formalPdf:{...snapshot.formalPdf}}:{}),
   };
+}
+
+/** Read the exact signed snapshot. Never regenerate a historical quote using today's
+ * entity settings or silently normalize its prices after publication. */
+export function parseFrozenQuoteSnapshot(value:unknown):QuoteSnapshot|null {
+  if(!value||typeof value!=="object"||Array.isArray(value))return null;
+  const row=value as Record<string,unknown>;
+  const keys=["quoteNumber","billingEntity","legalName","tradingName","abn","email","customerName","address","recipientName","recipientEmail","scopeItems","lineItems","subtotalExGstCents","gstCents","totalIncGstCents","termsSummary","expiresAt","snapshotHash"];
+  if(Object.hasOwn(row,"formalPdf")){
+    const f=row.formalPdf as Record<string,unknown>|null;
+    if(!f||Object.keys(f).length!==2||typeof f.sha256!=="string"||typeof f.sourceSha256!=="string"||!/[a-f0-9]{64}/.test(f.sha256)||!/[a-f0-9]{64}/.test(f.sourceSha256)||f.sha256.length!==64||f.sourceSha256.length!==64)return null;
+    keys.push("formalPdf");
+  }
+  if(Object.keys(row).length!==keys.length||!keys.every(k=>Object.hasOwn(row,k))||!isBusiness(row.billingEntity))return null;
+  const strings=keys.filter(k=>!["billingEntity","scopeItems","lineItems","subtotalExGstCents","gstCents","totalIncGstCents","formalPdf"].includes(k));
+  if(!strings.every(k=>typeof row[k]==="string")||!row.legalName||!row.tradingName||!row.abn||!row.email||
+    !Number.isFinite(Date.parse(row.expiresAt as string))||!Array.isArray(row.scopeItems)||!row.scopeItems.every(x=>typeof x==="string")||!Array.isArray(row.lineItems))return null;
+  if(!row.lineItems.every(x=>x&&typeof x==="object"&&typeof x.label==="string"&&x.label.trim()&&
+    [x.amountExGstCents,x.gstCents,x.amountIncGstCents].every(Number.isSafeInteger)&&x.amountExGstCents+x.gstCents===x.amountIncGstCents))return null;
+  const lines=row.lineItems as QuoteLineItem[];
+  const subtotal=lines.reduce((a,x)=>a+x.amountExGstCents,0),gst=lines.reduce((a,x)=>a+x.gstCents,0);
+  if(![subtotal,gst,subtotal+gst].every(Number.isSafeInteger)||row.subtotalExGstCents!==subtotal||row.gstCents!==gst||row.totalIncGstCents!==subtotal+gst)return null;
+  const snapshot=row as unknown as QuoteSnapshot;
+  if(!/^[a-f0-9]{64}$/.test(snapshot.snapshotHash)||snapshotHashOf(snapshot)!==snapshot.snapshotHash)return null;
+  return snapshot;
 }

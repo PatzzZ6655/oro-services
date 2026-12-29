@@ -265,3 +265,18 @@ export async function inspectQuotePdf(docId: string, fetchImpl: typeof fetch, to
   const text = lines.join("\n");
   return { bytes: await renderQuotePdf(lines), text };
 }
+
+/** For an authoritative online/PDF pair: use original Drive rendering only.
+ * Never substitute the legacy text-only fallback or append computed totals. */
+export async function exportOriginalFormalQuotePdf(docId:string,fetchImpl:typeof fetch,token:string):Promise<Uint8Array>{
+  if(!/^[A-Za-z0-9_-]{10,150}$/.test(docId))throw new Error("Invalid formal quotation document.");
+  const url=quotePdfUrl(docId);
+  let drive=await attempt(fetchImpl,url,{authorization:`Bearer ${token}`,accept:"application/pdf"},"manual");
+  if(!drive.pdf&&drive.status>=300&&drive.status<400&&drive.location){
+    const next=new URL(drive.location,url);
+    if(next.protocol!=="https:"||next.username||next.password||!(next.hostname==="www.googleapis.com"||next.hostname==="docs.google.com"||next.hostname==="drive.google.com"||next.hostname.endsWith(".googleusercontent.com")))throw new Error("Unsafe formal export redirect.");
+    drive=await attempt(fetchImpl,next.toString(),followHeaders(url,next.toString(),token),"manual");
+  }
+  if(!drive.pdf||drive.bytes.length>5*1024*1024||drive.bytes.length<100)throw new Error("Original formal PDF unavailable. Use the existing formal-quote workflow.");
+  return drive.bytes;
+}

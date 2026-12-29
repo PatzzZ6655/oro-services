@@ -29,8 +29,7 @@ async function BookingTokenPage({ params }: { params: Promise<{ token: string }>
   } catch {
     return <BookingCardUnavailable message={bookingCardUnavailableMessage()} />;
   }
-  const store = await bookingCardStore();
-  const view = await readPublicBookingCard(given, { store });
+  const view = await bookingCardStore().then(store=>readPublicBookingCard(given,{store})).catch(()=>({available:false as const,state:"unavailable" as const,message:bookingCardUnavailableMessage()}));
   if (!view.available) return <BookingCardUnavailable message={view.message} />;
   return <BookingCardPage token={given} initial={view} />;
 }

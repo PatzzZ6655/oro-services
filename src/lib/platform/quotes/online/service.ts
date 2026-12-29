@@ -1,3 +1,4 @@
+import {readVerifiedFormalPdf} from "@/lib/platform/quotes/online/formal-pdf/proof";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 import { buildQuoteAcceptanceAudit } from "@/lib/platform/quotes/online/audit";
 import { quoteOtpSecret } from "@/lib/platform/quotes/online/hash";
@@ -54,6 +55,7 @@ export type MintQuoteLinkInput = {
   termsSummary?: string;
   expiresAt?: string;
   publish?: boolean;
+  formalPdf?: QuoteSnapshot["formalPdf"];
 };
 
 export type QuoteServiceOptions = {
@@ -82,6 +84,8 @@ async function loadByToken(store: OnlineQuoteStore, token: string | null | undef
   if (!hash) return null;
   const row = await store.findLinkByTokenHash(hash);
   if (!row) return null;
+  if(row.snapshot.formalPdf && !await readVerifiedFormalPdf(row,store))return null;
+  if(row.snapshot.formalPdf&&row.status==="published"&&(!store.formalSourceOpen||!await store.formalSourceOpen(row)))return null;
   if (row.status === "published" && effectiveQuoteLinkStatus(row, now) === "expired") {
     const expired = { ...row, status: "expired" as const, updatedAt: now.toISOString() };
     await store.updateLink(expired);
@@ -124,6 +128,7 @@ export async function mintQuoteLink(
   input: MintQuoteLinkInput,
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<{ link: QuoteLinkRow; token: string; path: string }>> {
+  if (options.store.transaction) return options.store.transaction(store => mintQuoteLink(input, {...options,store}));
   if (!isBusiness(input.business)) return fail(400, "Choose Emoro or Emporo.");
   const quoteId = input.quoteId.trim();
   const recipientEmail = normalizeEmail(input.recipientEmail);
@@ -131,6 +136,9 @@ export async function mintQuoteLink(
   if (!validEmail(recipientEmail)) return fail(400, "A recipient email is required.");
   const now = options.now ?? new Date();
   const expiresAt = input.expiresAt?.trim() || new Date(now.getTime() + QUOTE_LINK_DEFAULT_TTL_MS).toISOString();
+  const normalized=normalizeQuoteLineItems(input.lineItems);
+  if ((Array.isArray(input.lineItems)&&normalized.length!==input.lineItems.length)||normalized.some(line=>![line.amountExGstCents,line.gstCents,line.amountIncGstCents].every(Number.isSafeInteger)||line.amountExGstCents+line.gstCents!==line.amountIncGstCents)||
+      (input.publish!==false&&!normalized.length)) return fail(400,"Provide complete, consistent quotation prices.");
   const snapshot = buildQuoteSnapshot({
     business: input.business,
     quoteNumber: input.quoteNumber,
@@ -139,9 +147,10 @@ export async function mintQuoteLink(
     recipientName: input.recipientName,
     recipientEmail,
     scopeItems: input.scopeItems,
-    lineItems: normalizeQuoteLineItems(input.lineItems),
+    lineItems: normalized,
     termsSummary: input.termsSummary,
     expiresAt,
+    formalPdf: input.formalPdf,
   });
   const token = mintQuoteToken();
   const createdAt = now.toISOString();
@@ -180,10 +189,13 @@ export async function publishQuoteLink(
   quoteLinkId: string,
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<QuoteLinkRow>> {
+  if (options.store.transaction) return options.store.transaction(store => publishQuoteLink(quoteLinkId, {...options,store}));
   const now = options.now ?? new Date();
   const row = await options.store.findLinkById(quoteLinkId);
   if (!row) return fail(404, "That quotation link was not found.");
   if (!canTransitionQuoteLink(row.status, "published")) return fail(409, "That quotation link cannot be published.");
+  if(!row.snapshot.lineItems.length)return fail(409,"Provide complete quotation prices before publishing.");
+  if(row.snapshot.formalPdf&&!await readVerifiedFormalPdf(row,options.store))return fail(409,"The original formal PDF is not verified.");
   const published: QuoteLinkRow = {
     ...row,
     status: "published",
@@ -198,6 +210,7 @@ export async function withdrawQuoteLink(
   input: { quoteLinkId: string; reason?: string; actorEmail?: string },
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<QuoteLinkRow>> {
+  if (options.store.transaction) return options.store.transaction(store => withdrawQuoteLink(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await options.store.findLinkById(input.quoteLinkId);
   if (!row) return fail(404, "That quotation link was not found.");
@@ -231,6 +244,7 @@ export async function inspectQuoteLink(
   quoteLinkId: string,
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<{ link: Record<string, unknown>; audit: unknown[] }>> {
+  if (options.store.transaction) return options.store.transaction(store => inspectQuoteLink(quoteLinkId, {...options,store}));
   const now = options.now ?? new Date();
   const row = await options.store.findLinkById(quoteLinkId);
   if (!row) return fail(404, "That quotation link was not found.");
@@ -280,6 +294,7 @@ export async function readPublicQuote(
   token: string | null | undefined,
   options: QuoteServiceOptions,
 ): Promise<QuotePublicView> {
+  if (options.store.transaction) return options.store.transaction(store => readPublicQuote(token, {...options,store}));
   const now = options.now ?? new Date();
   const row = await loadByToken(options.store, token, now);
   if (!row) return { available: false, state: "unavailable", message: quoteLinkUnavailableMessage() };
@@ -298,6 +313,7 @@ export async function requestQuoteOtp(
   input: { token: string; email: string },
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<{ sent: true; mail: QuoteOtpMailPlan }>> {
+  if (options.store.transaction) return options.store.transaction(store => requestQuoteOtp(input, {...options,store}));
   const now = options.now ?? new Date();
   const secret = options.secret ?? quoteOtpSecret();
   if (!secret) return fail(503, "Verification is not configured.");
@@ -368,6 +384,7 @@ export async function acceptQuoteLink(
   input: { token: string; signerName: string; signerEmail: string; poNumber?: string; otp: string; meta?: QuoteRequestMeta },
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<{ receipt: QuotePublicView }>> {
+  if (options.store.transaction) return options.store.transaction(store => acceptQuoteLink(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await loadByToken(options.store, input.token, now);
   if (!row || !quoteLinkOpenForDecision(row, now)) return unavailable;
@@ -407,6 +424,7 @@ export async function declineQuoteLink(
   input: { token: string; signerName: string; signerEmail: string; note?: string; otp: string; meta?: QuoteRequestMeta },
   options: QuoteServiceOptions,
 ): Promise<QuoteServiceResult<{ receipt: QuotePublicView }>> {
+  if (options.store.transaction) return options.store.transaction(store => declineQuoteLink(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await loadByToken(options.store, input.token, now);
   if (!row || !quoteLinkOpenForDecision(row, now)) return unavailable;

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import {FormalArchiveLinks} from "@/components/jobs/formal-archive-links";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
 import { invoicePaidPhrase } from "@/lib/platform/billing/invoice-paid";
@@ -66,6 +67,7 @@ type ListedInvoice = {
 };
 
 type ListedQuote = {
+  formalPdfVersions?:{id:string;status:string;publishedAt:string;pdfPath:string}[];
   pageId: string;
   quoteId: string;
   docId: string;
@@ -392,6 +394,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quote.description ? <p className="text-base">{quote.description}</p> : null}
               {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
               {quote.docId ? <a href={`https://docs.google.com/document/d/${quote.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
+              <FormalArchiveLinks versions={quote.formalPdfVersions} onRefresh={()=>refreshInvoices(job)}/>
               {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {quoteDecision && quote.source === "formal" ? (
                 <label className="flex flex-col gap-1 text-base">

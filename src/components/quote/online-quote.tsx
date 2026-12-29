@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { centsToDollarString } from "@/lib/platform/service-catalogue/money";
 import type { QuotePublicView } from "@/lib/platform/quotes/online/types";
+import { QUOTE_PUBLIC_DECISION_ENABLED } from "@/lib/platform/quotes/online/decision-mode";
 
 function money(cents: number): string {
   return `$${centsToDollarString(cents)}`;
@@ -53,7 +54,7 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const payload = (await response.json().catch(() => null)) as { ok?: boolean; message?: string; view?: QuotePublicView } | null;
+    const payload = (await response.json().catch(() => null)) as { ok?: boolean; message?: string; view?: QuotePublicView; sent?:boolean; liveSend?:boolean; dryRun?:boolean } | null;
     return { response, payload };
   }
 
@@ -64,8 +65,8 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
     setInfo("");
     try {
       const { response, payload } = await post(`/api/q/${encodeURIComponent(token)}/otp`, { email: signerEmail });
-      if (!response.ok) {
-        setError(payload?.message || "The verification code could not be sent.");
+      if (!response.ok || payload?.sent!==true || payload?.liveSend!==true || payload?.dryRun===true) {
+        setError(payload?.message || "Verification email is currently unavailable.");
         return;
       }
       setStep("otp");
@@ -118,9 +119,13 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
         <p className="mt-1 text-lg font-semibold">{view.snapshot.quoteNumber || "Quotation"}</p>
         {view.snapshot.customerName ? <p className="mt-2 text-sm">{view.snapshot.customerName}</p> : null}
         {view.snapshot.address ? <p className="text-sm text-slate-600">{view.snapshot.address}</p> : null}
-        <p className="mt-2 text-sm text-slate-600">Valid until {formatExpiry(view.snapshot.expiresAt)}</p>
+        <p className="mt-2 text-sm text-slate-600">Valid until {view.snapshot.formalPdf?new Date(Date.parse(view.snapshot.expiresAt)-1).toLocaleDateString("en-AU",{timeZone:"Australia/Melbourne",day:"numeric",month:"long",year:"numeric"}):formatExpiry(view.snapshot.expiresAt)}</p>
       </section>
 
+      {view.snapshot.formalPdf?<section className="mt-5 rounded-2xl border border-slate-200 p-4">
+        <a className="block rounded-xl border border-slate-900 px-4 py-3 text-center text-sm font-semibold" href={`/api/q/${encodeURIComponent(token)}/pdf`} download>Download formal quotation PDF</a>
+        <p className="mt-2 text-sm text-slate-600">The PDF is the complete quotation. The summary below does not replace its conditions.</p>
+      </section>:null}
       <section className="mt-6">
         <h2 className="text-base font-semibold">Scope of work</h2>
         <div className="mt-2 space-y-1 text-sm leading-6 text-slate-700">
@@ -162,10 +167,15 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
           {view.receipt?.poNumber ? <p className="mt-1 text-sm text-slate-600">PO {view.receipt.poNumber}</p> : null}
           {view.receipt?.decidedAt ? <p className="mt-1 text-sm text-slate-500">{formatExpiry(view.receipt.decidedAt)}</p> : null}
         </section>
+      ) : !QUOTE_PUBLIC_DECISION_ENABLED ? (
+        <section className="mt-8 rounded-2xl border border-slate-200 p-4">
+          <h2 className="text-base font-semibold">Confirm your quotation</h2>
+          <p className="mt-2 text-sm text-slate-600">Please reply to your quotation email with your approval or purchase order. Online acceptance is not available yet.</p>
+        </section>
       ) : (
         <section className="mt-8 rounded-2xl border border-slate-200 p-4">
           <h2 className="text-base font-semibold">Accept and sign off</h2>
-          <p className="mt-2 text-sm text-slate-600">Confirm with a verification code sent to the quotation email.</p>
+          <p className="mt-2 text-sm text-slate-600">{view.snapshot.formalPdf?"Review the formal PDF before signing. Confirm with a verification code sent to the quotation email.":"Confirm with a verification code sent to the quotation email."}</p>
           {step === "details" ? (
             <form className="mt-4 space-y-3" onSubmit={requestOtp}>
               <label className="block text-sm font-medium">

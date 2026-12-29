@@ -47,7 +47,7 @@ function openQuotePdf(base64: string, name: string) {
   window.open(url, "_blank", "noopener");
 }
 
-export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", createEnabled = false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; createEnabled?: boolean }) {
+export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", createEnabled = false, formalPairEnabled=false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; createEnabled?: boolean; formalPairEnabled?:boolean }) {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("rough");
   const [pricing, setPricing] = useState<Pricing>("one");
@@ -84,6 +84,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [errorLink, setErrorLink] = useState("");
+  const [formalRecipient,setFormalRecipient]=useState("");
+  const [formalPair,setFormalPair]=useState<{quoteLinkId:string;onlineUrl:string;pdfPath:string;quoteNumber:string;recipientEmail:string;emailText:string;emailHtml:string}|null>(null);
 
   function fail(reason: unknown) {
     if (reason instanceof JobsClientError && reason.status === 401) {
@@ -387,6 +389,25 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }
   }
 
+  async function prepareFormalPair(){
+    setBusy("Preparing formal PDF and online link");setError("");
+    try{
+      const pair=await postJobs<{quoteLinkId:string;onlineUrl:string;pdfPath:string;quoteNumber:string;recipientEmail:string;emailText:string;emailHtml:string;subject:string;message:string}>("/jobs/api/quotes/online/formal",{business,jobId,quoteId,docId,recipientEmail:formalRecipient});
+      setFormalPair(pair);setMessage(pair.message);setEmailText(pair.emailText);setSubject(pair.subject);
+    }catch(reason){fail(reason)}finally{setBusy("")}
+  }
+
+  async function downloadFormalEmail(){
+    if(!formalPair)return;
+    setBusy("Preparing email draft");setError("");
+    try{
+      const token=new URL(formalPair.onlineUrl).pathname.split("/").pop();
+      const r=await fetch("/jobs/api/quotes/online/formal/email",{method:"POST",headers:{"content-type":"application/json"},cache:"no-store",body:JSON.stringify({quoteLinkId:formalPair.quoteLinkId,token})});
+      if(!r.ok)throw new Error("Email draft unavailable");
+      const url=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=url;a.download=formalPair.quoteNumber+".eml";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch{setError("Email draft unavailable. You can still download the original PDF and copy the email.")}finally{setBusy("")}
+  }
+
   async function sendReview() {
     setBusy("Sending");
     setError("");
@@ -564,10 +585,14 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">Subject: {subject}</p>
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
-          {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">Open in Google Docs</JobsLink> : null}
+          {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">{formalPair?"View source document (issued PDF stays frozen)":"Open in Google Docs"}</JobsLink> : null}
+          {formalPairEnabled&&offer==="formal"&&docId&&quoteId&&pricing==="one"&&!bricks?<section className="rounded-2xl border border-neutral-300 p-4 space-y-3">
+            <p className="font-semibold">Formal PDF + online confirmation</p>
+            {formalPair?<><p className="text-sm">Prepared for {formalPair.recipientEmail}. Nothing was emailed.</p><a className="block underline" href={formalPair.pdfPath} download>Download {formalPair.quoteNumber}.pdf</a><a className="block underline" href={formalPair.onlineUrl} referrerPolicy="no-referrer">Online quotation</a><JobsButton type="button" variant="outline" onClick={()=>void navigator.clipboard.writeText(formalPair.emailText)}>Copy email with online link</JobsButton><JobsButton type="button" onClick={()=>void downloadFormalEmail()}>Download email draft + PDF</JobsButton><p className="text-sm">Open the EML in a compatible mail app; otherwise copy the email and attach the frozen PDF above. Nothing has been sent.</p></>:<><label className="block text-sm">Confirm recipient email<input type="email" className={fieldClass} value={formalRecipient} onChange={e=>setFormalRecipient(e.target.value)} placeholder="PM email"/></label><JobsButton type="button" variant="outline" onClick={()=>void prepareFormalPair()} disabled={!formalRecipient.includes("@")}>Prepare PDF + online link</JobsButton><p className="text-sm">Use after final edits. Original formal PDF and online link are tied to this version.</p></>}
+          </section>:null}
           <p className="text-base">Read it first. You send it yourself. Nothing is emailed from here.</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
-          <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} />
+          <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} html={formalPair?.emailHtml} />
           {bricks && tradeUrl ? <a href={tradeUrl} className="flex min-h-14 items-center justify-center rounded-2xl border border-black text-lg font-semibold" target="_blank" rel="noopener noreferrer">Open in B+A</a> : null}
           {bricks ? (
             <div className="flex flex-col gap-2">

@@ -148,6 +148,7 @@ export async function mintBookingCard(
   input: MintBookingCardInput,
   options: BookingServiceOptions,
 ): Promise<BookingServiceResult<{ card: BookingCardRow; token: string; path: string; mail: BookingMailPlan | null }>> {
+  if (options.store.transaction) return options.store.transaction(store => mintBookingCard(input, {...options,store}));
   if (!isBusiness(input.business)) return fail(400, "Choose Emoro or Emporo.");
   const jobId = input.jobId.trim();
   const tenantEmail = normalizeEmail(input.tenantEmail);
@@ -181,6 +182,7 @@ export async function mintBookingCard(
     pmEmail,
     workItems: normalizeBookingWorkItems(input.workItems),
     firstNotificationSentAt: null,
+    firstNotificationPlannedAt: null,
     revokedAt: null,
     createdAt,
     updatedAt: createdAt,
@@ -190,7 +192,7 @@ export async function mintBookingCard(
     return { ok: true, value: { card, token, path: `/b/${token}`, mail: null } };
   }
   const mail = await stageMail(card, options, { token, kind: "first_booking", now });
-  const notified: BookingCardRow = { ...card, firstNotificationSentAt: now.toISOString(), updatedAt: now.toISOString() };
+  const notified: BookingCardRow = { ...card, firstNotificationPlannedAt: now.toISOString(), updatedAt: now.toISOString() };
   await options.store.updateCard(notified);
   return { ok: true, value: { card: notified, token, path: `/b/${token}`, mail } };
 }
@@ -199,6 +201,7 @@ export async function inspectBookingCard(
   bookingCardId: string,
   options: BookingServiceOptions,
 ): Promise<BookingServiceResult<{ card: Record<string, unknown>; requests: unknown[] }>> {
+  if (options.store.transaction) return options.store.transaction(store => inspectBookingCard(bookingCardId, {...options,store}));
   const row = await options.store.findCardById(bookingCardId);
   if (!row) return fail(404, "That booking card was not found.");
   const requests = await options.store.listRequests(row.id);
@@ -223,6 +226,7 @@ export async function inspectBookingCard(
         pmEmail: row.pmEmail,
         workItems: row.workItems,
         firstNotificationSentAt: row.firstNotificationSentAt,
+        firstNotificationPlannedAt: row.firstNotificationPlannedAt ?? null,
         revokedAt: row.revokedAt,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
@@ -247,6 +251,7 @@ export async function readPublicBookingCard(
   token: string | null | undefined,
   options: BookingServiceOptions,
 ): Promise<BookingPublicView> {
+  if (options.store.transaction) return options.store.transaction(store => readPublicBookingCard(token, {...options,store}));
   const row = await loadByToken(options.store, token);
   if (!row) return { available: false, state: "unavailable", message: bookingCardUnavailableMessage() };
   return publicViewFor(options.store, row);
@@ -256,6 +261,7 @@ export async function submitBookingReschedule(
   input: { token: string; slots: unknown; reason?: string; meta?: BookingRequestMeta },
   options: BookingServiceOptions,
 ): Promise<BookingServiceResult<{ view: BookingPublicView }>> {
+  if (options.store.transaction) return options.store.transaction(store => submitBookingReschedule(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await loadByToken(options.store, input.token);
   if (!row || !bookingCardPubliclyAvailable(row)) return unavailable;
@@ -303,6 +309,7 @@ export async function updateBookingCardSlot(
   input: { bookingCardId: string; scheduledStart: string; scheduledEnd: string; actorEmail?: string },
   options: BookingServiceOptions,
 ): Promise<BookingServiceResult<{ card: BookingCardRow; mail: BookingMailPlan }>> {
+  if (options.store.transaction) return options.store.transaction(store => updateBookingCardSlot(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await options.store.findCardById(input.bookingCardId);
   if (!row) return fail(404, "That booking card was not found.");
@@ -313,7 +320,7 @@ export async function updateBookingCardSlot(
   const scheduledEnd = parseBookingInstant(input.scheduledEnd);
   if (!scheduledStart || !scheduledEnd) return fail(400, "A scheduled start and end are required.");
   if (Date.parse(scheduledEnd) < Date.parse(scheduledStart)) return fail(400, "The scheduled end must be after the start.");
-  const nextStatus = row.firstNotificationSentAt ? "rescheduled" : "confirmed";
+  const nextStatus = (row.firstNotificationSentAt || row.firstNotificationPlannedAt) ? "rescheduled" : "confirmed";
   if (row.status !== nextStatus && !canTransitionBookingCard(row.status, nextStatus) && row.status !== "reschedule_requested") {
     return fail(409, "That booking card cannot be updated.");
   }
@@ -327,7 +334,7 @@ export async function updateBookingCardSlot(
   };
   await options.store.updateCard(updated);
   const mail = await stageMail(updated, options, {
-    kind: updated.firstNotificationSentAt ? "follow_up" : "first_booking",
+    kind: (updated.firstNotificationSentAt || updated.firstNotificationPlannedAt) ? "follow_up" : "first_booking",
     now,
   });
   return { ok: true, value: { card: updated, mail } };
@@ -345,6 +352,7 @@ export async function reviewBookingReschedule(
   },
   options: BookingServiceOptions,
 ): Promise<BookingServiceResult<{ card: BookingCardRow; request: BookingRescheduleRequest; mail: BookingMailPlan }>> {
+  if (options.store.transaction) return options.store.transaction(store => reviewBookingReschedule(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await options.store.findCardById(input.bookingCardId);
   if (!row) return fail(404, "That booking card was not found.");
@@ -411,6 +419,7 @@ export async function revokeBookingCard(
   input: { bookingCardId: string; actorEmail?: string },
   options: BookingServiceOptions,
 ): Promise<BookingServiceResult<BookingCardRow>> {
+  if (options.store.transaction) return options.store.transaction(store => revokeBookingCard(input, {...options,store}));
   const now = options.now ?? new Date();
   const row = await options.store.findCardById(input.bookingCardId);
   if (!row) return fail(404, "That booking card was not found.");
