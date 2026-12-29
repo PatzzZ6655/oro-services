@@ -1261,10 +1261,17 @@ export async function recoverUnknownProductionSend(input: {
   const scope = (env[INVOICE_GMAIL_PRODUCTION_OAUTH_SCOPE_ENV] ?? GMAIL_METADATA_SCOPE).trim();
   const mailbox = (env[INVOICE_GMAIL_PRODUCTION_MAILBOX_ENV] ?? "").trim().toLowerCase();
   if (!mode || !mailbox) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
+  const attempts = await input.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM platform.invoice_gmail_send_attempt_ledger WHERE outbox_id = $1::uuid`,
+    [current.id],
+  ).catch(() => [{ n: 0 }]);
+  if (Number(attempts[0]?.n ?? 0) !== 1) return { ...empty("attempt_ledger_not_unique", current.status, "unknown"), row: current };
   const scanned = await reconcileGmailSentByOutboxRef({
     client: input.gmail,
     mode,
     scope,
+    storedProviderMessageId: current.providerMessageId || undefined,
+    deadlineMs: Date.now() + 25_000,
     target: {
       reconciliationRef: current.reconciliationRef,
       from: String(current.payload.from ?? productionSendAs(current.business).header),
@@ -1274,7 +1281,10 @@ export async function recoverUnknownProductionSend(input: {
       mailbox,
     },
   });
-  if (!scanned.ok) return { ...empty("manual_reconcile_required", current.status, "unknown"), row: current };
+  if (!scanned.ok) {
+    const reason = scanned.detail === "provider_message_id_mismatch" ? "provider_message_id_mismatch" : "manual_reconcile_required";
+    return { ...empty(reason, current.status, "unknown"), row: current };
+  }
   if (!/^<[^<>\s]+@[^<>\s]+>$/.test(scanned.deliveredRfcMessageId.trim())) {
     return { ...empty("rfc_message_id_required", current.status, "unknown"), row: current };
   }

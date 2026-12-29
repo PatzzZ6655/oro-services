@@ -265,11 +265,26 @@ function candidateMatches(candidate: ParsedCandidate, target: GmailReconcileTarg
   return true;
 }
 
+function logReconcile(stage: string, started: number, error?: string) {
+  console.error(JSON.stringify({
+    scope: "gmail_reconcile",
+    stage,
+    durationMs: Date.now() - started,
+    error: error ?? "",
+  }));
+}
+
+function budgetExceeded(deadlineMs?: number): boolean {
+  return typeof deadlineMs === "number" && Date.now() >= deadlineMs;
+}
+
 export async function reconcileGmailSentByOutboxRef(input: {
   client: GmailReconcileClient;
   target: GmailReconcileTarget;
   mode: GmailReconcileQueryMode;
   scope: string;
+  storedProviderMessageId?: string;
+  deadlineMs?: number;
 }): Promise<GmailReconcileResult> {
   const storedRef = input.target.reconciliationRef.trim();
   if (!storedRef) return fail("reconciliation_ref_required");
@@ -288,14 +303,44 @@ export async function reconcileGmailSentByOutboxRef(input: {
     return fail("mailbox_identity_mismatch");
   }
 
+  const storedId = (input.storedProviderMessageId ?? "").trim();
+  let storedCandidate: ParsedCandidate | null = null;
+  if (storedId) {
+    const started = Date.now();
+    try {
+      if (budgetExceeded(input.deadlineMs)) return fail("reconcile_budget_exceeded");
+      const message = await input.client.getMessage(gmailGetMetadataRequest(storedId));
+      logReconcile("direct_get", started);
+      if ((message.id ?? "").trim() !== storedId) return fail("provider_message_id_mismatch");
+      if (parseInternalDateMs(message.internalDate) == null) return fail("internal_date_missing");
+      if (!inClaimWindow(message.internalDate, input.target.claimedAt)) return fail("internal_date_outside_window");
+      const candidate = parseCandidate(message);
+      if (!candidate.ok) return candidate;
+      if (!candidate.candidate.reconciliationRef) return fail("correlation_ref_missing");
+      if (!candidateMatches(candidate.candidate, input.target)) return fail("direct_message_mismatch");
+      if (!/^<[^<>\s]+@[^<>\s]+>$/.test(candidate.candidate.rfcMessageId.trim())) return fail("rfc_message_id_required");
+      storedCandidate = candidate.candidate;
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "gmail_api_error";
+      logReconcile("direct_get", started, text.slice(0, 80));
+      if (/permission|403|401|unauthorized/i.test(text)) return fail("gmail_permission_error");
+      if (/404|not found/i.test(text)) return fail("gmail_message_missing");
+      if (/abort|timeout/i.test(text)) return fail("gmail_timeout");
+      return fail("gmail_api_error");
+    }
+  }
+
   const seenIds = new Set<string>();
   const parsed: ParsedCandidate[] = [];
   let pageToken: string | undefined;
   let pages = 0;
   let complete = false;
+  let leftWindow = false;
+  const scanStarted = Date.now();
 
   try {
     while (pages < GMAIL_RECONCILE_PAGE_CAP) {
+      if (budgetExceeded(input.deadlineMs)) return fail("reconcile_budget_exceeded");
       const built = buildGmailSentListRequest({
         mode: input.mode,
         scope: input.scope,
@@ -313,6 +358,10 @@ export async function reconcileGmailSentByOutboxRef(input: {
         if (!id) return fail("gmail_message_id_missing");
         if (seenIds.has(id)) return fail("duplicate_gmail_resource_id");
         seenIds.add(id);
+        if (storedCandidate && id === storedId) {
+          parsed.push(storedCandidate);
+          continue;
+        }
         const message = await input.client.getMessage(gmailGetMetadataRequest(id));
         if ((message.id ?? "").trim() !== id) return fail("gmail_message_id_mismatch");
         if (parseInternalDateMs(message.internalDate) == null) return fail("internal_date_missing");
@@ -320,12 +369,16 @@ export async function reconcileGmailSentByOutboxRef(input: {
         if (!candidate.ok) return candidate;
         if (!inClaimWindow(message.internalDate, input.target.claimedAt)) {
           if (candidate.candidate.reconciliationRef === storedRef) return fail("internal_date_outside_window");
+          const messageMs = parseInternalDateMs(message.internalDate);
+          const claimedMs = Date.parse(input.target.claimedAt);
+          if (messageMs != null && messageMs < claimedMs - GMAIL_RECONCILE_WINDOW_MS) leftWindow = true;
+          if (leftWindow) break;
           continue;
         }
         parsed.push(candidate.candidate);
       }
       const next = (listed.nextPageToken ?? "").trim();
-      if (!next) {
+      if (!next || leftWindow) {
         complete = true;
         break;
       }
@@ -333,14 +386,29 @@ export async function reconcileGmailSentByOutboxRef(input: {
     }
   } catch (error) {
     const text = error instanceof Error ? error.message : "gmail_api_error";
+    logReconcile("bounded_scan", scanStarted, text.slice(0, 80));
     if (/permission|403|401|unauthorized/i.test(text)) return fail("gmail_permission_error");
+    if (/abort|timeout/i.test(text)) return fail("gmail_timeout");
     return fail("gmail_api_error");
   }
+  logReconcile("bounded_scan", scanStarted);
 
   if (!complete) return fail("pagination_truncated");
 
   const refHits = parsed.filter((candidate) => candidate.reconciliationRef === storedRef);
   if (refHits.length > 1) return fail("duplicate_correlation_ref");
+  if (storedId) {
+    const foreign = refHits.filter((candidate) => candidate.id !== storedId);
+    if (foreign.length > 0) return fail("duplicate_correlation_ref");
+    const direct = parsed.find((candidate) => candidate.id === storedId);
+    if (!direct || !candidateMatches(direct, input.target)) return fail("direct_message_not_in_window_scan");
+    return {
+      ok: true,
+      providerMessageId: storedId,
+      deliveredRfcMessageId: direct.rfcMessageId.trim(),
+      mode: input.mode,
+    };
+  }
   const matches = parsed.filter((candidate) => candidateMatches(candidate, input.target));
   if (matches.length !== 1) return fail(matches.length === 0 ? "zero_matches" : "multiple_matches");
   const match = matches[0]!;

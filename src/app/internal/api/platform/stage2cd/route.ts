@@ -1,4 +1,5 @@
 import { drawingsJson, requireDrawingUser } from "@/lib/draw/http";
+import { invoiceGmailProductionSendEnabled } from "@/lib/platform/gmail-production/flags";
 import { staffRole } from "@/lib/auth/session";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { readGmailRouteTestHooks } from "@/lib/platform/gmail-production/route-test-hooks";
@@ -78,6 +79,26 @@ export async function POST(request: Request): Promise<Response> {
       sessionId,
     });
     return drawingsJson(authorized, authorized.ok ? 200 : authorized.reason === "disabled" ? 403 : 409);
+  }
+  if (mode === "reconcile_unknown") {
+    if (invoiceGmailProductionSendEnabled() || (process.env.INVOICE_GMAIL_PRODUCTION_CUSTOMER_SEND_ENABLED ?? "") === "true") {
+      return drawingsJson({ ok: false, reason: "send_flags_must_stay_off" }, 403);
+    }
+    if ((process.env.INVOICE_GMAIL_PRODUCTION_RECONCILE_ENABLED ?? "") !== "true") {
+      return drawingsJson({ ok: false, reason: "disabled" }, 403);
+    }
+    const outboxId = typeof body?.outboxId === "string" ? body.outboxId.trim() : "";
+    if (outboxId !== "194f1db9-1402-4542-9061-d72a9362f573") return drawingsJson({ ok: false, reason: "recovery_outbox_not_pinned" }, 409);
+    const { recoverUnknownProductionSend } = await import("@/lib/platform/gmail-production/production-send");
+    const { createProductionGmailReconcileClient } = await import("@/lib/platform/gmail-production/reconcile-client");
+    const recovered = await recoverUnknownProductionSend({
+      query: opened.query,
+      outboxId,
+      gmail: hooks?.gmail ?? createProductionGmailReconcileClient({ env: process.env }),
+      actorEmail: user.email,
+      business: "emoro",
+    });
+    return drawingsJson(recovered, recovered.ok ? 200 : 409);
   }
   if (mode === "runner_start") {
     if (!sessionId) return drawingsJson({ ok: false, reason: "session_id_required" }, 400);

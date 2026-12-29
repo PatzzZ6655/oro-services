@@ -30,9 +30,18 @@ export function Stage2cdOwnerFlow() {
   const sessionRef = useRef("");
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
   const [closeStatus, setCloseStatus] = useState("");
+  const [loadMessage, setLoadMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [voidDone, setVoidDone] = useState(false);
+  const [bound, setBound] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
 
   function append(entry: Record<string, unknown>) {
-    setLog((current) => [...current, JSON.stringify(entry)]);
+    setLog((current) => {
+      const next = [...current, JSON.stringify(entry)];
+      sessionStorage.setItem("stage2cd-owner-log", JSON.stringify(next));
+      return next;
+    });
   }
 
   async function loadPreflight() {
@@ -47,23 +56,34 @@ export function Stage2cdOwnerFlow() {
       if (typeof session.runId === "string") setRunId(session.runId);
       if (typeof session.status === "string") setSessionStatus(session.status);
       if (Array.isArray(session.brands)) setBrands(session.brands as RunnerBrandPlan[]);
-      if (session.status === "open") setStarted(true);
+        if (session.status === "open") setStarted(true);
+      if (typeof session.deploymentId === "string" && session.deploymentId) setBound(true);
     }
+    if (body.legacyQueued === false) setVoidDone(true);
     append({ step: "preflight", status: response.status, body });
   }
 
   async function loadCombined(file: File | null, pasted: string) {
     const raw = file ? await file.text() : pasted;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!raw.trim()) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      setLoadMessage("Combined JSON is invalid.");
+      return;
+    }
     for (const slot of ["void", "seed", "bind", "send"] as const) {
       const value = parsed[slot];
       const text = typeof value === "string" ? value : value ? JSON.stringify(value) : "";
       if (text) await readManifest(slot, null, text);
     }
+    setLoadMessage("Combined content loaded.");
   }
 
   async function readManifest(slot: ManifestSlot, file: File | null, pasted: string) {
     const raw = file ? await file.text() : pasted;
+    if (!file && !raw.trim()) return;
     const hash = raw ? await sha256Hex(raw) : "";
     setManifests((current) => ({ ...current, [slot]: raw }));
     setHashes((current) => ({ ...current, [slot]: hash }));
@@ -81,6 +101,10 @@ export function Stage2cdOwnerFlow() {
   }
 
   useEffect(() => {
+    const saved = sessionStorage.getItem("stage2cd-owner-log");
+    if (saved) {
+      try { setLog(JSON.parse(saved) as string[]); } catch { /* ignore broken log */ }
+    }
     void loadPreflight();
     const onUnload = (event: BeforeUnloadEvent) => {
       if (!sessionRef.current) return;
@@ -92,6 +116,8 @@ export function Stage2cdOwnerFlow() {
   }, []);
 
   async function runVoid() {
+    if (busy || voidDone) return;
+    setBusy(true);
     const manifest = JSON.parse(manifests.void || "{}") as Record<string, unknown>;
     const response = await postJson("/internal/api/platform/invoice-gmail", {
       mode: "void_legacy_queued",
@@ -103,9 +129,13 @@ export function Stage2cdOwnerFlow() {
       jobId: manifest.job_id,
     });
     append({ step: "void", status: response.status, body: response.body });
+    if (response.body.ok === true) setVoidDone(true);
+    setBusy(false);
   }
 
   async function runSeed() {
+    if (busy || !voidDone || sessionId) return;
+    setBusy(true);
     const response = await postJson("/internal/api/platform/stage2cd", {
       mode: "seed_session",
       approvalManifest: manifests.seed,
@@ -118,9 +148,12 @@ export function Stage2cdOwnerFlow() {
       if (typeof response.body.runId === "string") setRunId(response.body.runId);
       if (Array.isArray(response.body.brands)) setBrands(response.body.brands as RunnerBrandPlan[]);
     }
+    setBusy(false);
   }
 
   async function runBind() {
+    if (busy || !sessionId || bound) return;
+    setBusy(true);
     const response = await postJson("/internal/api/platform/stage2cd", {
       mode: "bind_deployment",
       sessionId,
@@ -129,9 +162,13 @@ export function Stage2cdOwnerFlow() {
     });
     append({ step: "bind", status: response.status, body: response.body });
     if (typeof response.body.deploymentId === "string") setDeploymentId(response.body.deploymentId);
+    if (response.body.ok === true) setBound(true);
+    setBusy(false);
   }
 
   async function runAuthorize() {
+    if (busy || !bound || authorized) return;
+    setBusy(true);
     const response = await postJson("/internal/api/platform/stage2cd", {
       mode: "authorize_controlled_send",
       sessionId,
@@ -139,10 +176,12 @@ export function Stage2cdOwnerFlow() {
       approvalSha256: hashes.send,
     });
     append({ step: "authorize", status: response.status, body: response.body });
+    if (response.body.ok === true) setAuthorized(true);
+    setBusy(false);
   }
 
   async function startRunner() {
-    if (started || sessionStatus === "open" || !sessionId || !runId) return;
+    if (busy || !authorized || started || sessionStatus === "open" || !sessionId || !runId) return;
     if (!window.confirm("Start the controlled send to zhuyubskl@gmail.com? This cannot be resent.")) return;
     setStarted(true);
     const nav = navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } };
@@ -201,13 +240,15 @@ export function Stage2cdOwnerFlow() {
           <span className="block text-xs text-slate-500">SHA-256 {hashes[slot] || "—"}</span>
         </label>
       ))}
+      <p>{loadMessage || "No combined content loaded."}</p>
       <p>Session {sessionId || "—"} · deployment {deploymentId || "—"}</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="rounded border px-3 py-2" onClick={() => void runVoid()}>B void</button>
-        <button type="button" className="rounded border px-3 py-2" onClick={() => void runSeed()}>C seed</button>
-        <button type="button" className="rounded border px-3 py-2" onClick={() => void runBind()}>D2 bind</button>
-        <button type="button" className="rounded border px-3 py-2" onClick={() => void runAuthorize()}>D3 authorize</button>
-        <button type="button" className="rounded bg-brand-navy px-3 py-2 text-white" disabled={started || sessionStatus === "open"} onClick={() => void startRunner()}>Start send</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || voidDone} onClick={() => void runVoid()}>B void</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || !voidDone || Boolean(sessionId)} onClick={() => void runSeed()}>C seed</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || !sessionId || bound} onClick={() => void runBind()}>D2 bind</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy || !bound || authorized} onClick={() => void runAuthorize()}>D3 authorize</button>
+        <button type="button" className="rounded bg-brand-navy px-3 py-2 text-white" disabled={busy || !authorized || started || sessionStatus === "open"} onClick={() => void startRunner()}>Start send</button>
+        <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={() => void postJson("/internal/api/platform/stage2cd", { mode: "reconcile_unknown", outboxId: "194f1db9-1402-4542-9061-d72a9362f573" }).then((response) => append({ step: "reconcile_unknown", status: response.status, body: response.body }))}>Recover unknown Emoro row</button>
         <button type="button" className="rounded border px-3 py-2" onClick={() => void closeOnlyOnce()}>Abort close-only</button>
       </div>
       <button type="button" className="rounded border px-3 py-2" onClick={() => void navigator.clipboard.writeText(log.join("\n"))}>Copy JSON log</button>

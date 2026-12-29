@@ -161,6 +161,8 @@ export async function readOwnerPreflight(input: {
     approvedShaCount: approvedSha256List(env).length,
     schema,
     session: input.query ? await readLiveOwnerSession(input.query) : null,
+    legacyQueued: input.query ? await legacyQueuedPresent(input.query) : null,
+    unknownRecovery: input.query ? await readUnknownRecoveryRow(input.query) : null,
     flags: {
       send: invoiceGmailProductionSendEnabled(env),
       approval: invoiceGmailProductionApprovalEnabled(env),
@@ -172,6 +174,26 @@ export async function readOwnerPreflight(input: {
       controlledSendAuth: (env.STAGE2CD_CONTROLLED_SEND_AUTH_ENABLED ?? "").trim() === "true",
     },
   };
+}
+
+async function legacyQueuedPresent(query: Query): Promise<boolean | null> {
+  const rows = await query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM platform.email_outbox
+      WHERE id = '144e4f05-af05-4be6-bf6b-92acbd3621dc'::uuid AND status = 'queued'`,
+  ).catch(() => []);
+  if (!rows[0]) return null;
+  return Number(rows[0].n) > 0;
+}
+
+async function readUnknownRecoveryRow(query: Query): Promise<Record<string, unknown> | null> {
+  const rows = await query<{ id: string; business: string; status: string; provider_message_id: string }>(
+    `SELECT id::text AS id, business, status, provider_message_id
+       FROM platform.email_outbox
+      WHERE id = '194f1db9-1402-4542-9061-d72a9362f573'::uuid
+        AND status IN ('unknown', 'sending')
+      LIMIT 1`,
+  ).catch(() => []);
+  return rows[0] ? { outboxId: rows[0].id, business: rows[0].business, status: rows[0].status, providerMessageId: rows[0].provider_message_id } : null;
 }
 
 async function readLiveOwnerSession(query: Query): Promise<Record<string, unknown> | null> {
