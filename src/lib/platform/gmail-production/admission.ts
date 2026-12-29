@@ -265,7 +265,7 @@ export async function assertSessionSendAdmission(input: {
     if (sendAuth[0].deployment_id !== bound.deploymentId) return { ok: false, reason: "send_authorization_mismatch" };
     if (sendAuth[0].code_sha.trim().toLowerCase() !== runtimeSha) return { ok: false, reason: "send_authorization_mismatch" };
     if (sendAuth[0].deployment_anchor.trim() !== anchor) return { ok: false, reason: "send_authorization_mismatch" };
-    if (!sameInstant(sendAuth[0].window_start, String(session[0].window_start)) || !sameInstant(sendAuth[0].window_end, String(session[0].window_end))) {
+    if (!sameInstant(sendAuth[0].window_start, session[0].window_start) || !sameInstant(sendAuth[0].window_end, session[0].window_end)) {
       return { ok: false, reason: "send_authorization_mismatch" };
     }
   }

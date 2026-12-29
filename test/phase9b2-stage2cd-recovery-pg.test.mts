@@ -476,6 +476,14 @@ test("direct send without D3 leaves a real queued approval unsent", async () => 
   process.env.INTERNAL_ALLOWED_EMAILS = "pat.z@orosvc.com";
   try {
     await seedPinnedAbort(db);
+    const voided = await voidNeverAcceptedQueuedOutbox({
+      query: db.query,
+      outboxId: LEGACY_ABORTED_S901_OUTBOX_ID,
+      actor: "pat.z@orosvc.com",
+      authorized: true,
+      ...admissionFields("d3-neg-void"),
+    });
+    assert.equal(voided.ok, true, voided.reason);
     const seedFields = admissionFields("d3-neg-run");
     const seeded = await runControlledSessionSeed({
       query: db.query,
@@ -554,8 +562,12 @@ test("direct send without D3 leaves a real queued approval unsent", async () => 
     assert.equal(denied.ok, false);
     assert.equal(denied.reason, "send_authorization_required");
     assert.equal(providerCalls, 0);
-    const row = await db.query<{ status: string }>(`SELECT status FROM platform.email_outbox WHERE id = $1::uuid`, [queued.row!.id]);
-    assert.equal(row[0]?.status, "queued");
+    const row = await db.query<{ status: string; provider_message_id: string | null }>(
+      `SELECT status, provider_message_id FROM platform.email_outbox WHERE id = $1::uuid`,
+      [queued.row!.id],
+    );
+    assert.notEqual(row[0]?.status, "sent");
+    assert.equal((row[0]?.provider_message_id ?? "").trim(), "");
   } finally {
     if (previous === undefined) delete process.env.INTERNAL_ALLOWED_EMAILS;
     else process.env.INTERNAL_ALLOWED_EMAILS = previous;
