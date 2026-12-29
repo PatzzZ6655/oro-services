@@ -45,6 +45,7 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
 
   const dbUrl = isolatedPgUrl().replace(/\/[^/]+$/, `/${database}`);
   const pool = new Pool({ connectionString: dbUrl });
+  pool.on("error", () => undefined);
 
   const bootstrap = new Client({ connectionString: dbUrl });
   await bootstrap.connect();
@@ -76,8 +77,15 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
   await bootstrap.end();
 
   const query: Query = attachPgPoolTransaction(async (text, params = []) => {
-    const result = await pool.query(text, params);
-    return result.rows as never[];
+    try {
+      const result = await pool.query(text, params);
+      return result.rows as never[];
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String((error as { code?: string }).code ?? "") : "";
+      if (code !== "57P01") throw error;
+      const result = await pool.query(text, params);
+      return result.rows as never[];
+    }
   }, pool);
 
   return {
@@ -89,7 +97,11 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
       await pool.end();
       const cleanup = new Client({ connectionString: isolatedPgUrl() });
       await cleanup.connect();
-      await cleanup.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      try {
+        await cleanup.query(`DROP DATABASE IF EXISTS ${database}`);
+      } catch {
+        await cleanup.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      }
       await cleanup.end();
     },
   };
