@@ -7,6 +7,7 @@ import { loadJobPhotoFacts, photoNotesText } from "@/lib/jobs-app/photo-facts";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief } from "@/lib/platform/billing/quote-flow";
 import { photoJobId } from "@/lib/jobs-app/photo-drive";
 import { quoteCreateEnabled } from "@/lib/jobs-app/quote-doc";
+import { formalPdfEnabled } from "@/lib/platform/quotes/online/formal-pdf/schema";
 import { isBusiness } from "@/lib/jobs-app/types";
 
 export default function Page({
@@ -48,6 +49,7 @@ async function QuotePage({
         photos={query.from === "before" ? "before" : ""}
         pmText={query.pm ?? ""}
         createEnabled={quoteCreateEnabled()}
+        formalPairEnabled={formalPdfEnabled()&&process.env.PLATFORM_LINK_PERSISTENCE_ENABLED==="1"}
       />
     </Authed>
   );

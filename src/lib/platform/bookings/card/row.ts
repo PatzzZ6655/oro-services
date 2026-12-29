@@ -45,7 +45,7 @@ function requestStatusOf(value: unknown): BookingRescheduleStatus {
 
 export function asBookingCardRow(row: Record<string, unknown>): BookingCardRow | null {
   const status = typeof row.status === "string" && isBookingCardStatus(row.status) ? row.status : null;
-  if (!status) return null;
+  if (!status || !isBusiness(row.business) || (row.legal_entity_id??row.legalEntityId)!==row.business) return null;
   const createdAt = requiredIso(row.created_at ?? row.createdAt, new Date(0).toISOString());
   const scheduledStart = iso(row.scheduled_start ?? row.scheduledStart);
   const scheduledEnd = iso(row.scheduled_end ?? row.scheduledEnd);
@@ -69,6 +69,7 @@ export function asBookingCardRow(row: Record<string, unknown>): BookingCardRow |
     pmEmail: String(row.pm_email ?? row.pmEmail ?? ""),
     workItems: workItemsOf(row.work_items_json ?? row.workItems),
     firstNotificationSentAt: iso(row.first_notification_sent_at ?? row.firstNotificationSentAt),
+    firstNotificationPlannedAt: iso(row.first_notification_planned_at ?? row.firstNotificationPlannedAt),
     revokedAt: iso(row.revoked_at ?? row.revokedAt),
     createdAt,
     updatedAt: requiredIso(row.updated_at ?? row.updatedAt, createdAt),

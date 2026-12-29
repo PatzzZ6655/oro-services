@@ -17,6 +17,7 @@ export const SELECT_BOOKING_CARD_COLUMNS = `
   pm_email,
   work_items_json,
   first_notification_sent_at,
+  first_notification_planned_at,
   revoked_at,
   created_at,
   updated_at
@@ -27,12 +28,12 @@ INSERT INTO platform.booking_cards (
   id, org_id, legal_entity_id, business, job_id, token_hash, status,
   scheduled_start, scheduled_end, timezone, property_suburb, property_address,
   agency_company_name, tenant_first_name, tenant_email, pm_email, work_items_json,
-  first_notification_sent_at, revoked_at, created_at, updated_at
+  first_notification_sent_at, first_notification_planned_at, revoked_at, created_at, updated_at
 ) VALUES (
   $1::uuid, $2, $3, $4, $5, $6, $7,
   $8, $9, $10, $11, $12,
   $13, $14, $15, $16, $17::jsonb,
-  $18, $19, $20, $21
+  $18, $19, $20, $21, $22
 )
 `.trim();
 
@@ -50,8 +51,9 @@ UPDATE platform.booking_cards SET
   pm_email = $11,
   work_items_json = $12::jsonb,
   first_notification_sent_at = $13,
-  revoked_at = $14,
-  updated_at = $15
+  first_notification_planned_at = $14,
+  revoked_at = $15,
+  updated_at = $16
 WHERE id = $1::uuid
 `.trim();
 

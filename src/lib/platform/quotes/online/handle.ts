@@ -1,3 +1,6 @@
+import {formalPdfEnabled} from "@/lib/platform/quotes/online/formal-pdf/schema";
+import {QUOTE_PUBLIC_DECISION_ENABLED} from "./decision-mode";
+import { A11StorageUnavailable, A11_ORG_ID } from "@/lib/platform/persistent-links/runtime";
 import { clientAddress } from "@/lib/rate-limit";
 import {
   acceptQuoteLink,
@@ -6,7 +9,6 @@ import {
   mintQuoteLink,
   parseMintQuoteLinkInput,
   readPublicQuote,
-  requestQuoteOtp,
   withdrawQuoteLink,
 } from "@/lib/platform/quotes/online/service";
 import { allowQuotePublicHit } from "@/lib/platform/quotes/online/rate";
@@ -44,32 +46,24 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
   }
 }
 
-export async function handlePublicQuoteGet(token: string): Promise<Response> {
+async function rawhandlePublicQuoteGet(token: string): Promise<Response> {
   const store = await onlineQuoteStore();
   const view = await readPublicQuote(token, { store });
   if (!view.available) return quotePublicJson({ ok: false, message: view.message }, 404);
   return quotePublicJson({ ok: true, view });
 }
 
-export async function handlePublicQuoteOtp(request: Request, token: string): Promise<Response> {
+async function rawhandlePublicQuoteOtp(request: Request, token: string): Promise<Response> {
   if (!allowQuotePublicHit(publicKey(request, token, "otp"))) {
     return quotePublicJson({ ok: false, message: "Please wait before trying again." }, 429);
   }
-  const body = await readJson(request);
-  const email = typeof body?.email === "string" ? body.email : "";
-  const store = await onlineQuoteStore();
-  const result = await requestQuoteOtp({ token, email }, { store });
-  if (!result.ok) return quotePublicJson({ ok: false, message: result.message }, result.status);
-  return quotePublicJson({
-    ok: true,
-    sent: true,
-    dryRun: result.value.mail.dryRun,
-    liveSend: false,
-    delayMs: result.value.mail.delayMs,
-  });
+  // Delivery is not yet authorized or wired to a real transport. Do not mint
+  // a challenge that the recipient cannot receive or claim that it was sent.
+  await onlineQuoteStore();
+  return quotePublicJson({ok:false,sent:false,dryRun:true,liveSend:false,message:"Verification email is not available yet."},503);
 }
 
-export async function handlePublicQuoteAccept(request: Request, token: string): Promise<Response> {
+async function rawhandlePublicQuoteAccept(request: Request, token: string): Promise<Response> {
   if (!allowQuotePublicHit(publicKey(request, token, "accept"))) {
     return quotePublicJson({ ok: false, message: "Please wait before trying again." }, 429);
   }
@@ -87,7 +81,7 @@ export async function handlePublicQuoteAccept(request: Request, token: string): 
   return quotePublicJson({ ok: true, view: result.value.receipt });
 }
 
-export async function handlePublicQuoteDecline(request: Request, token: string): Promise<Response> {
+async function rawhandlePublicQuoteDecline(request: Request, token: string): Promise<Response> {
   if (!allowQuotePublicHit(publicKey(request, token, "decline"))) {
     return quotePublicJson({ ok: false, message: "Please wait before trying again." }, 429);
   }
@@ -105,12 +99,14 @@ export async function handlePublicQuoteDecline(request: Request, token: string):
   return quotePublicJson({ ok: true, view: result.value.receipt });
 }
 
-export async function handleStaffMintQuote(request: Request): Promise<Response> {
+async function rawhandleStaffMintQuote(request: Request): Promise<Response> {
+  if(formalPdfEnabled())return quotePublicJson({ok:false,message:"Use the existing formal quotation to prepare the PDF and online link."},409);
   const body = await readJson(request);
   const input = parseMintQuoteLinkInput(body);
   if (!input) return quotePublicJson({ ok: false, message: "That request was not valid." }, 400);
+  if(input.orgId && input.orgId!==A11_ORG_ID) return quotePublicJson({ok:false,message:"Invalid organization."},400);
   const store = await onlineQuoteStore();
-  const result = await mintQuoteLink(input, { store });
+  const result = await mintQuoteLink({...input,orgId:A11_ORG_ID}, { store });
   if (!result.ok) return quotePublicJson({ ok: false, message: result.message }, result.status);
   return quotePublicJson({
     ok: true,
@@ -120,10 +116,11 @@ export async function handleStaffMintQuote(request: Request): Promise<Response> 
     token: result.value.token,
     snapshotHash: result.value.link.snapshotHash,
     expiresAt: result.value.link.expiresAt,
+    notificationSent:false, publicDecisionEnabled:QUOTE_PUBLIC_DECISION_ENABLED,
   });
 }
 
-export async function handleStaffQuoteStatus(request: Request): Promise<Response> {
+async function rawhandleStaffQuoteStatus(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const quoteLinkId = url.searchParams.get("id")?.trim() ?? "";
   if (!quoteLinkId) return quotePublicJson({ ok: false, message: "A quotation link id is required." }, 400);
@@ -133,7 +130,7 @@ export async function handleStaffQuoteStatus(request: Request): Promise<Response
   return quotePublicJson({ ok: true, ...result.value });
 }
 
-export async function handleStaffWithdrawQuote(request: Request, actorEmail = ""): Promise<Response> {
+async function rawhandleStaffWithdrawQuote(request: Request, actorEmail = ""): Promise<Response> {
   const body = await readJson(request);
   const quoteLinkId = typeof body?.quoteLinkId === "string" ? body.quoteLinkId : typeof body?.id === "string" ? body.id : "";
   if (!quoteLinkId) return quotePublicJson({ ok: false, message: "A quotation link id is required." }, 400);
@@ -153,3 +150,20 @@ export async function handleStaffWithdrawQuote(request: Request, actorEmail = ""
 }
 
 export { quoteLinkUnavailableMessage };
+
+function safeHandler<A extends unknown[]>(fn:(...args:A)=>Promise<Response>,isPublic:boolean):(...args:A)=>Promise<Response> {
+  return async (...args)=>{
+    try{return await fn(...args)} catch(error){
+      if(error instanceof A11StorageUnavailable && error.disabled && isPublic) return quotePublicJson({ok:false,message:quoteLinkUnavailableMessage()},404);
+      if((error as {code?:string})?.code==="23505") return quotePublicJson({ok:false,message:"A matching record already exists. Refresh before retrying."},409);
+      return quotePublicJson({ok:false,message:isPublic?"This link is temporarily unavailable. Please try again later.":"Storage is unavailable. Refresh before retrying."},503);
+    }
+  };
+}
+export const handlePublicQuoteGet=safeHandler(rawhandlePublicQuoteGet,true);
+export const handlePublicQuoteOtp=safeHandler(rawhandlePublicQuoteOtp,true);
+export const handlePublicQuoteAccept=safeHandler(rawhandlePublicQuoteAccept,true);
+export const handlePublicQuoteDecline=safeHandler(rawhandlePublicQuoteDecline,true);
+export const handleStaffMintQuote=safeHandler(rawhandleStaffMintQuote,false);
+export const handleStaffQuoteStatus=safeHandler(rawhandleStaffQuoteStatus,false);
+export const handleStaffWithdrawQuote=safeHandler(rawhandleStaffWithdrawQuote,false);

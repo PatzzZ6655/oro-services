@@ -29,8 +29,7 @@ async function QuoteTokenPage({ params }: { params: Promise<{ token: string }> }
   } catch {
     return <OnlineQuoteUnavailable message={quoteLinkUnavailableMessage()} />;
   }
-  const store = await onlineQuoteStore();
-  const view = await readPublicQuote(given, { store });
+  const view = await onlineQuoteStore().then(store=>readPublicQuote(given,{store})).catch(()=>({available:false as const,state:"unavailable" as const,message:quoteLinkUnavailableMessage()}));
   if (!view.available) return <OnlineQuoteUnavailable message={view.message} />;
   return <OnlineQuotePage token={given} initial={view} />;
 }

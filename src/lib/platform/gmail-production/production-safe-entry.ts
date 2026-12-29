@@ -251,6 +251,8 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
   ...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_069,
   "070_phase9b2_stage2cd_production_admission.sql",
 ] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST, "071_a11_link_persistence.sql"] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071, "072_a11b_formal_quote_pdf.sql"] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
 export function sha256Hex(bytes: Uint8Array | string): string {
@@ -546,7 +548,11 @@ export async function assertMigrationChecksumIntegrity(input: {
   if (input.mode === "production") {
     const post070 = recordedIds.has(STAGE2CD_PRODUCTION_ADMISSION_MIGRATION_ID);
     const post069 = recordedIds.has(STAGE2CD_SESSION_RECOVERY_MIGRATION_ID);
-    const expectedList = post070
+    const post071 = recordedIds.has("071_a11_link_persistence.sql");
+    const post072 = recordedIds.has("072_a11b_formal_quote_pdf.sql");
+    const expectedList = post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
+      ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071
+      : post070
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST
       : post069
         ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_069
@@ -560,6 +566,8 @@ export async function assertMigrationChecksumIntegrity(input: {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
     if (post070 && !post069) return { ok: false, reason: "schema_070_requires_069" };
+    if (post072 && !post071) return {ok:false,reason:"schema_072_requires_071"};
+    if (post071 && !post070) return {ok:false,reason:"schema_071_requires_070"};
     for (const migrationId of expectedList) {
       if (!existsSync(join(directory, migrationId))) return { ok: false, reason: "migration_file_missing" };
       if (!recordedIds.has(migrationId)) return { ok: false, reason: "migration_ledger_incomplete" };
@@ -583,6 +591,18 @@ export async function assertMigrationChecksumIntegrity(input: {
     if (!post070 && admission !== "absent") return { ok: false, reason: "schema_070_ledger_mismatch" };
     const consistent = await assertAdmissionLedgerConsistent(input.query);
     if (!consistent.ok) return consistent;
+    if (post071 && !post072) {
+      const [{exists:formalTable}={exists:true}]=await input.query<{exists:boolean}>("SELECT to_regclass('platform.quote_formal_pdfs') IS NOT NULL AS exists");
+      if (formalTable) return {ok:false,reason:"schema_072_ledger_mismatch"};
+    }
+    if (post072) {
+      const {formalPdfSchemaReady}=await import("@/lib/platform/quotes/online/formal-pdf/schema");
+      if (!await formalPdfSchemaReady(input.query)) return {ok:false,reason:"schema_072_incomplete"};
+    }
+    if (post071) {
+      const {detectA11LinkSchemaStatus}=await import("@/lib/platform/persistent-links/schema");
+      if (await detectA11LinkSchemaStatus(input.query)!=="ready") return {ok:false,reason:"schema_071_incomplete"};
+    }
   }
   return { ok: true };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import {FormalArchiveLinks} from "@/components/jobs/formal-archive-links";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
@@ -440,7 +441,7 @@ function SideDocEntry(props: {
   );
 }
 
-type ListedQuote = { pageId: string; quoteId: string; status: string; decisionStatus?: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; moved1?: boolean; moved2?: boolean; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string; fenceFiled?: "" | "approve" | "reject"; fenceQuote?: boolean };
+type ListedQuote = { formalPdfVersions?:{id:string;status:string;publishedAt:string;pdfPath:string}[]; pageId: string; quoteId: string; status: string; decisionStatus?: string; source?: string; docId?: string; docUrl?: string; pdfUrl?: string; doc1?: string; doc2?: string; doc1Url?: string; doc2Url?: string; pdf1Url?: string; pdf2Url?: string; moved1?: boolean; moved2?: boolean; aftercareDocId?: string; aftercareDocUrl?: string; aftercarePdfUrl?: string; fenceDocId?: string; fenceDocUrl?: string; fencePdfUrl?: string; fenceFiled?: "" | "approve" | "reject"; fenceQuote?: boolean };
 type ListedWarranty = { pageId: string; warrantyId: string };
 type ListedInvoice = { id: string; invoiceNumber: string; pdfUrl: string; docId?: string; docUrl?: string; sent?: boolean; paidAt?: string; invoiceType?: string };
 type LoadedJob = { title: string; address: string; customer: string; description?: string; vacant: boolean; keyPickupDate: string; keyEmailStatus: string; pmEmail?: string; contacts?: { phone: string }[] };
@@ -655,6 +656,7 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
               {row.quote && row.quote.number === quote.quoteId && row.quote.amountInc ? <p className="desk-amount text-sm text-slate-900">{deskMoney(row.quote.amountInc)} inc GST</p> : row.quote?.amountNote ? <p className="desk-amount text-sm text-slate-900">{row.quote.amountNote}</p> : null}
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
+              <FormalArchiveLinks versions={quote.formalPdfVersions} onRefresh={reloadLists}/>
               {quote.pdfUrl ? <a href={quote.pdfUrl} className={quoteAction} target="_blank" rel="noopener noreferrer">PDF</a> : null}
               {fenceQuote ? null : quote.docUrl || quote.docId ? <a href={quote.docUrl || `https://docs.google.com/document/d/${quote.docId}`} className={quoteAction} target="_blank" rel="noopener noreferrer">Edit</a> : <p className="text-sm text-slate-900">Not created</p>}
               {!fenceQuote && quote.docId ? <button type="button" className={quoteAction} onClick={() => setConfirm(confirm === `qu:${quote.pageId}` ? "" : `qu:${quote.pageId}`)}>Update</button> : null}

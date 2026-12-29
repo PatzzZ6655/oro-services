@@ -1,3 +1,4 @@
+import { A11StorageUnavailable, A11_ORG_ID } from "@/lib/platform/persistent-links/runtime";
 import { clientAddress } from "@/lib/rate-limit";
 import { bookingCardUnavailableMessage } from "@/lib/platform/bookings/card/lifecycle";
 import { allowBookingPublicHit } from "@/lib/platform/bookings/card/rate";
@@ -52,14 +53,14 @@ function decodeToken(token: string): string {
   }
 }
 
-export async function handlePublicBookingGet(token: string): Promise<Response> {
+async function rawhandlePublicBookingGet(token: string): Promise<Response> {
   const store = await bookingCardStore();
   const view = await readPublicBookingCard(decodeToken(token), { store });
   if (!view.available) return bookingPublicJson({ ok: false, message: view.message }, 404);
   return bookingPublicJson({ ok: true, view });
 }
 
-export async function handlePublicBookingReschedule(request: Request, token: string): Promise<Response> {
+async function rawhandlePublicBookingReschedule(request: Request, token: string): Promise<Response> {
   const given = decodeToken(token);
   if (!allowBookingPublicHit(publicKey(request, given, "reschedule"))) {
     return bookingPublicJson({ ok: false, message: "Please wait before trying again." }, 429);
@@ -76,12 +77,13 @@ export async function handlePublicBookingReschedule(request: Request, token: str
   return bookingPublicJson({ ok: true, view: result.value.view });
 }
 
-export async function handleStaffMintBookingCard(request: Request): Promise<Response> {
+async function rawhandleStaffMintBookingCard(request: Request): Promise<Response> {
   const body = await readJson(request);
   const input = parseMintBookingCardInput(body);
   if (!input) return bookingPublicJson({ ok: false, message: "That request was not valid." }, 400);
+  if(input.orgId && input.orgId!==A11_ORG_ID) return bookingPublicJson({ok:false,message:"Invalid organization."},400);
   const store = await bookingCardStore();
-  const result = await mintBookingCard(input, { store });
+  const result = await mintBookingCard({...input,orgId:A11_ORG_ID}, { store });
   if (!result.ok) return bookingPublicJson({ ok: false, message: result.message }, result.status);
   return bookingPublicJson({
     ok: true,
@@ -95,7 +97,7 @@ export async function handleStaffMintBookingCard(request: Request): Promise<Resp
   });
 }
 
-export async function handleStaffBookingCardStatus(request: Request): Promise<Response> {
+async function rawhandleStaffBookingCardStatus(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const bookingCardId = url.searchParams.get("id")?.trim() ?? "";
   if (!bookingCardId) return bookingPublicJson({ ok: false, message: "A booking card id is required." }, 400);
@@ -105,7 +107,7 @@ export async function handleStaffBookingCardStatus(request: Request): Promise<Re
   return bookingPublicJson({ ok: true, ...result.value });
 }
 
-export async function handleStaffUpdateBookingSlot(request: Request, actorEmail = ""): Promise<Response> {
+async function rawhandleStaffUpdateBookingSlot(request: Request, actorEmail = ""): Promise<Response> {
   const body = await readJson(request);
   const bookingCardId = typeof body?.bookingCardId === "string" ? body.bookingCardId : typeof body?.id === "string" ? body.id : "";
   if (!bookingCardId) return bookingPublicJson({ ok: false, message: "A booking card id is required." }, 400);
@@ -129,7 +131,7 @@ export async function handleStaffUpdateBookingSlot(request: Request, actorEmail 
   });
 }
 
-export async function handleStaffReviewBookingReschedule(request: Request, actorEmail = ""): Promise<Response> {
+async function rawhandleStaffReviewBookingReschedule(request: Request, actorEmail = ""): Promise<Response> {
   const body = await readJson(request);
   const bookingCardId = typeof body?.bookingCardId === "string" ? body.bookingCardId : typeof body?.id === "string" ? body.id : "";
   const decision = body?.decision === "approve" || body?.decision === "decline" ? body.decision : null;
@@ -160,7 +162,7 @@ export async function handleStaffReviewBookingReschedule(request: Request, actor
   });
 }
 
-export async function handleStaffRevokeBookingCard(request: Request, actorEmail = ""): Promise<Response> {
+async function rawhandleStaffRevokeBookingCard(request: Request, actorEmail = ""): Promise<Response> {
   const body = await readJson(request);
   const bookingCardId = typeof body?.bookingCardId === "string" ? body.bookingCardId : typeof body?.id === "string" ? body.id : "";
   if (!bookingCardId) return bookingPublicJson({ ok: false, message: "A booking card id is required." }, 400);
@@ -176,3 +178,20 @@ export async function handleStaffRevokeBookingCard(request: Request, actorEmail 
 }
 
 export { bookingCardUnavailableMessage };
+
+function safeHandler<A extends unknown[]>(fn:(...args:A)=>Promise<Response>,isPublic:boolean):(...args:A)=>Promise<Response> {
+  return async (...args)=>{
+    try{return await fn(...args)} catch(error){
+      if(error instanceof A11StorageUnavailable && error.disabled && isPublic) return bookingPublicJson({ok:false,message:bookingCardUnavailableMessage()},404);
+      if((error as {code?:string})?.code==="23505") return bookingPublicJson({ok:false,message:"A matching record already exists. Refresh before retrying."},409);
+      return bookingPublicJson({ok:false,message:isPublic?"This link is temporarily unavailable. Please try again later.":"Storage is unavailable. Refresh before retrying."},503);
+    }
+  };
+}
+export const handlePublicBookingGet=safeHandler(rawhandlePublicBookingGet,true);
+export const handlePublicBookingReschedule=safeHandler(rawhandlePublicBookingReschedule,true);
+export const handleStaffMintBookingCard=safeHandler(rawhandleStaffMintBookingCard,false);
+export const handleStaffBookingCardStatus=safeHandler(rawhandleStaffBookingCardStatus,false);
+export const handleStaffUpdateBookingSlot=safeHandler(rawhandleStaffUpdateBookingSlot,false);
+export const handleStaffReviewBookingReschedule=safeHandler(rawhandleStaffReviewBookingReschedule,false);
+export const handleStaffRevokeBookingCard=safeHandler(rawhandleStaffRevokeBookingCard,false);

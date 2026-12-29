@@ -1,3 +1,4 @@
+import {listFormalArchives} from "@/lib/platform/quotes/online/formal-pdf/archive-list";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
 import { libraryPrompt, suggestionFills, suggestAdditions, type QuoteSections } from "@/lib/jobs-app/draft-copy";
@@ -487,6 +488,7 @@ export async function POST(request: Request) {
   if (input.mode === "quoteList") {
     try {
       const pages = await findJobQuotes(business, jobId, fetch);
+      const formalArchives = await listFormalArchives(business,jobId).catch(()=>[]);
       const opened = await openBillingQuery();
       const simple = opened ? await listSimpleQuotes(opened.query, jobId).catch(() => []) : [];
       const links = opened ? await listQuoteShadowLinks(opened.query, jobId).catch(() => []) : [];
@@ -550,6 +552,7 @@ export async function POST(request: Request) {
               fencePdfUrl: side?.fencePdfUrl ?? page.fencePdfUrl ?? "",
               fenceFiled: side?.fenceFiled ?? "",
               pdfUrl: link?.pdfUrl || page.pdfUrl || "",
+              formalPdfVersions:formalArchives.filter(item=>item.quoteNumber===page.quoteId),
               status: link?.status || page.status || "Draft",
               decisionStatus: page.status || "",
               source: "formal",

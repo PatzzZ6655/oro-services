@@ -45,6 +45,8 @@ export type BookingCardRow = {
   pmEmail: string;
   workItems: string[];
   firstNotificationSentAt: string | null;
+  /** A dry-run plan is not a delivered message. */
+  firstNotificationPlannedAt?: string | null;
   revokedAt: string | null;
   createdAt: string;
   updatedAt: string;
