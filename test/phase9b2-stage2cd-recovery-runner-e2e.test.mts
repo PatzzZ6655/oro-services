@@ -715,6 +715,78 @@ test("production dispatch captures baseline through the real reconcile client fe
   }
 });
 
+test("dispatch and recovery succeed on the real DB clock without an injected now", async () => {
+  const db = await openPg();
+  try {
+    const { queued, emoro } = await queueEmoro(db, "recovery-run-db-clock");
+    await db.query(
+      `UPDATE platform.email_outbox SET scheduled_send_at = clock_timestamp() - interval '1 second' WHERE id = $1::uuid`,
+      [queued.row!.id],
+    );
+    const baselineIds = ["base-db-1", "base-db-2"];
+    let sent = false;
+    const gmail: GmailReconcileClient = {
+      async getProfile() { return { emailAddress: "pat.z@orosvc.com" }; },
+      async listMessages() {
+        const ids = sent ? [...baselineIds, "gmail-db-clock-1"] : baselineIds;
+        return { messages: ids.map((id) => ({ id })), nextPageToken: null, resultSizeEstimate: ids.length };
+      },
+      async getMessage(request) {
+        return {
+          id: request.id,
+          labelIds: ["SENT"],
+          internalDate: String(Date.now()),
+          payload: {
+            headers: [
+              { name: EMAIL_OUTBOX_REF_HEADER, value: queued.row!.reconciliationRef },
+              { name: "Message-ID", value: "<db-clock@mail.gmail.com>" },
+              { name: "From", value: productionSendAs("emoro").header },
+              { name: "To", value: "zhuyubskl@gmail.com" },
+              { name: "Subject", value: String(queued.row!.payload.subject ?? "") },
+            ],
+          },
+        };
+      },
+    };
+    const dispatched = await dispatchProductionGmailSend({
+      query: db.query,
+      outboxId: queued.row!.id,
+      actorEmail: "pat.z@orosvc.com",
+      env: CREDS,
+      gmail,
+      transport: {
+        async send(_message, ctx) {
+          const gate = await ctx.beforePost();
+          if (!gate.ok) return { ok: false as const, timeout: false as const, error: gate.reason, preAcceptRejected: true };
+          sent = true;
+          return { ok: true as const, providerMessageId: "gmail-db-clock-1", threadId: "t1", httpStatus: 200 };
+        },
+      },
+    });
+    assert.equal(dispatched.reason, "accepted_but_unverified", dispatched.reason);
+    const times = await db.query<{ claimed_at: string; captured_at: string }>(
+      `SELECT claimed_at::text AS claimed_at, payload->'gmailSentBaseline'->>'capturedAt' AS captured_at
+         FROM platform.email_outbox WHERE id = $1::uuid`,
+      [queued.row!.id],
+    );
+    assert.equal(Date.parse(times[0]!.captured_at) <= Date.parse(times[0]!.claimed_at), true);
+    const { recoverUnknownProductionSend } = await import("@/lib/platform/gmail-production/production-send");
+    const recovered = await recoverUnknownProductionSend({
+      query: db.query,
+      outboxId: queued.row!.id,
+      gmail,
+      actorEmail: "pat.z@orosvc.com",
+      business: "emoro",
+      env: CREDS,
+    });
+    assert.equal(recovered.ok, true, recovered.reason);
+    assert.equal(recovered.deliveryState, "sent_confirmed");
+    assert.equal(emoro.business, "emoro");
+  } finally {
+    await db.close();
+  }
+});
+
 test("runner reconcile uses a two-page 800-id baseline and never fetches a baseline id", async () => {
   const db = await openPg();
   try {
