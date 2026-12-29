@@ -9,7 +9,7 @@ This card is the one-page review surface for the admission / execution / recover
 | Base | `main` after PR #414 |
 | Production DB | still pre-069, 7-row ledger, until card A |
 | `069` SHA-256 | `8dba8798265969cdf1ef5bb6cecd9954487177ef00a13dae12e1f36dcd46866a` unchanged |
-| `070` SHA-256 | `56c65e3b3ac5c09c015daf989fb9609d261e663e7ced05c7ddb29b10e382c055` |
+| `070` SHA-256 | `926efe006a438bf1455d843d135267a3fa2da4c30ca12f661c25e13e90a94cde` |
 | Ledger plan | exact 7 → 8 → 9 rows |
 | Legacy gates | both revoked |
 | Legacy queued row | `144e4f05-af05-4be6-bf6b-92acbd3621dc` attempt 0 |

@@ -15,7 +15,7 @@
 
 批准人：Pat  
 窗口：另行填写 `window_start` / `window_end`  
-动作：在单一事务中执行 `scripts/stage2cd-apply-069.mts`（或审阅过的 `069_production_apply.sql`），`lock_timeout=5s`，写入 ledger，失败即回滚。  
+动作：在单一事务中执行 `scripts/stage2cd-apply-069.mts`，`lock_timeout=5s`，写入 ledger，失败即回滚。原始 `069_production_apply.sql` 已禁用。  
 禁止：改写 069 文件、应用 070、void、seed、发信。  
 完成后只读核对：8 行 ledger、069 表与触发器、068/069 checksum 不变、两个旧闸门仍关闭且 revoked。
 

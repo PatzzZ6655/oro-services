@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `068_phase9b2_stage1_production_gmail.sql` | `b59a178578e535937db070f1554cab01fbd0cde8b7eca4b0238c89fe70d2e622` | merged, untouched |
 | `069_phase9b2_stage2cd_session_recovery.sql` | `8dba8798265969cdf1ef5bb6cecd9954487177ef00a13dae12e1f36dcd46866a` | merged in PR #414, **must stay unchanged** |
-| `070_phase9b2_stage2cd_production_admission.sql` | `56c65e3b3ac5c09c015daf989fb9609d261e663e7ced05c7ddb29b10e382c055` | new, not applied |
+| `070_phase9b2_stage2cd_production_admission.sql` | `926efe006a438bf1455d843d135267a3fa2da4c30ca12f661c25e13e90a94cde` | new, not applied |
 
 `069` is not edited. Any new schema lives only in `070`.
 

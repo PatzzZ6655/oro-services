@@ -7,7 +7,7 @@ Seed and void CLIs stay default-OFF. `--production-mode` is rejected unless `STA
 ## Staged deploy sequence
 
 1. Merging this PR auto-deploys `main`. The deployed code accepts the current production 7-row ledger through `068`, the post-069 8-row ledger, or the post-070 9-row ledger. Merge alone must not fail-close the existing safe-entry path.
-2. `069` and its `platform.schema_migrations` ledger row must be applied later, together, in one transaction, inside a separately approved window. Use `scripts/stage2cd-apply-069.mts` or `docs/stage2-offline-pack/069_production_apply.sql`. `lock_timeout` is 5s. Any failed check rolls back.
+2. `069` and its `platform.schema_migrations` ledger row must be applied later, together, in one transaction, inside a separately approved window. Use only `scripts/stage2cd-apply-069.mts`. The raw SQL wrapper is hard-disabled. `lock_timeout` is 5s. Any failed check rolls back.
 3. `070` and its ledger row are a second separately approved transaction after `069`.
 4. After `070`, seed/void/runner require the persisted window, raw manifest hash, code SHA, and deployment anchor.
 5. If `069` or `070` has been applied, rolling the application back to pre-PR code is not a safe rollback. The only production rollback is forward-fix / close-only.
