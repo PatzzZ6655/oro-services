@@ -13,6 +13,21 @@ import {
 } from "@/lib/jobs-app/job-notes";
 import type { NoteReminder } from "@/lib/jobs-app/note-reminders";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import { testBranchId } from "@/lib/platform/automations/types";
+import { decodeNativeNote, findNativeNote, listNativeNotes, patchNativeNote, saveNativeNote } from "@/lib/jobs-app/native-note-store";
+
+function nativeNotesOn() {
+  return neonOnlyOn() && process.env.PLATFORM_NATIVE_JOB_NOTES_ENABLED === "1";
+}
+
+async function nativeNoteQuery() {
+  const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+  const opened = await openBillingQuery();
+  if (!opened || opened.branch !== testBranchId) throw new Error("Wrong note database target.");
+  return opened.query;
+}
+
 
 const notionVersion = "2025-09-03";
 const tenantSources: Record<Business, { dataSource: string; relation: string }> = {
@@ -131,7 +146,8 @@ export async function listNoteJobs(fetchImpl?: FetchLike): Promise<{ status: num
   const names = new Map<string, string>();
   const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
   const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
-  const needsNotionTenants = listed.body.jobs.some((job) => !(neonPrimaryOn() && (job.native === true || neonOwnsJob(job.createdAt || ""))));
+  const ownsNoteJob = (job: SmsOpenJob) => neonOnlyOn() || (neonPrimaryOn() && (job.native === true || neonOwnsJob(job.createdAt || "")));
+  const needsNotionTenants = listed.body.jobs.some((job) => !ownsNoteJob(job));
   if (token && needsNotionTenants) {
     const call = fetchImpl ?? globalThis.fetch;
     await Promise.all(
@@ -168,7 +184,7 @@ export async function listNoteJobs(fetchImpl?: FetchLike): Promise<{ status: num
   }
   const jobs = listed.body.jobs
     .map((job) => {
-      const owned = neonPrimaryOn() && (job.native === true || neonOwnsJob(job.createdAt || ""));
+      const owned = ownsNoteJob(job);
       const tenant = owned ? (job.tenant || "") : (job.tenant || names.get(`${job.business}:${job.jobId}`) || "");
       return toNoteJob(job, tenant);
     });
@@ -217,6 +233,20 @@ export async function saveJobNote(
   fetchImpl: typeof fetch = fetch,
   now = new Date(),
 ): Promise<{ ok: true; pageId: string } | { ok: false; status: number; message: string }> {
+  if (nativeNotesOn()) {
+    try {
+      const query = await nativeNoteQuery();
+      if (note.jobId) {
+        const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
+        if (!(await neonOwnsJobId(note.jobId, query))) return { ok: false, status: 409, message: "That job is not ready for notes." };
+      }
+      const pageId = await saveNativeNote(query, note, now);
+      clearJobNoteListCache();
+      return { ok: true, pageId };
+    } catch {
+      return { ok: false, status: 503, message: "The note could not be saved." };
+    }
+  }
   const source = noteDataSource();
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (note.jobId && !cleanJobId(note.jobId)) return { ok: false, status: 400, message: "That job was not recognised." };
@@ -396,18 +426,33 @@ async function saveOwnedNote(
   return { ok: true, pageId };
 }
 
+async function legacyNativeNoteReadOnly(query: import("@/lib/jobs/queries").Query, id: string): Promise<boolean> {
+  // Fail closed on a missing or ambiguous lookup; old malformed JSON is
+  // still handled by the existing fallback, not by the versioned store.
+  try {
+    const current = await findNativeNote(query, id);
+    if (!current) return true;
+    return (JSON.parse(current.row.after_text) as { storageVersion?: number }).storageVersion === 2;
+  } catch { return true; }
+}
+
 async function ownedNotes(jobId = ""): Promise<ReadNote[]> {
   const query = await ownedNoteQuery();
   if (!query) return [];
   const rows = jobId
-    ? await query<{ id: string; job_id: string; reason: string; after_text: string; at: string | Date | null }>(
-      `SELECT id, job_id, reason, after_text, at FROM platform.job_edits WHERE action = 'job-note' AND replace(job_id, '-', '') = replace($1, '-', '') ORDER BY at DESC`,
+    ? await query<{ id: string; job_id: string; business: string; reason: string; after_text: string; at: string | Date | null }>(
+      `SELECT id, job_id, business, reason, after_text, at FROM platform.job_edits WHERE action = 'job-note' AND actor <> 'notion-import' AND replace(job_id, '-', '') = replace($1, '-', '') ORDER BY at DESC`,
       [jobId],
     ).catch(() => [])
-    : await query<{ id: string; job_id: string; reason: string; after_text: string; at: string | Date | null }>(
-      `SELECT id, job_id, reason, after_text, at FROM platform.job_edits WHERE action = 'job-note' ORDER BY at DESC LIMIT 100`,
+    : await query<{ id: string; job_id: string; business: string; reason: string; after_text: string; at: string | Date | null }>(
+      `SELECT id, job_id, business, reason, after_text, at FROM platform.job_edits WHERE action = 'job-note' AND actor <> 'notion-import' ORDER BY at DESC LIMIT 100`,
     ).catch(() => []);
   return rows.map((row) => {
+    // Native records saved immediately before a failed cutover stay readable
+    // after rollback; staged Notion imports remain invisible until activation.
+    try {
+      if ((JSON.parse(row.after_text) as { storageVersion?: number }).storageVersion === 2) return decodeNativeNote(row);
+    } catch { /* preserve the existing fallback for malformed legacy records */ }
     let items: ReadNote["items"] = fallbackNote("");
     try {
       const parsed = JSON.parse(row.after_text) as ReadNote["items"];
@@ -435,6 +480,15 @@ export async function readJobNotes(
   query: { jobId?: string; openTodos?: boolean },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; notes: ReadNote[] } | { ok: false; status: number; message: string }> {
+  if (nativeNotesOn()) {
+    if (!query.openTodos && !cleanJobId(query.jobId ?? "")) return { ok: false, status: 400, message: "That job was not recognised." };
+    try {
+      const db = await nativeNoteQuery();
+      return { ok: true, notes: await listNativeNotes(db, query.jobId, query.openTodos === true) };
+    } catch {
+      return { ok: false, status: 503, message: "The notes could not be read." };
+    }
+  }
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (query.jobId && await neonOwnsJobId(query.jobId)) return { ok: true, notes: await ownedNotes(query.jobId) };
   const source = noteDataSource();
@@ -475,6 +529,14 @@ export async function listJobNotes(
   fetchImpl: typeof fetch = fetch,
   nowMs = Date.now(),
 ): Promise<{ ok: true; notes: ReadNote[] } | { ok: false; status: number; message: string }> {
+  if (nativeNotesOn()) {
+    try {
+      const db = await nativeNoteQuery();
+      return { ok: true, notes: await listNativeNotes(db) };
+    } catch {
+      return { ok: false, status: 503, message: "The notes could not be read." };
+    }
+  }
   const source = noteDataSource();
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   if (!source || !token) return { ok: false, status: 503, message: "Job Notes isn't set up yet." };
@@ -507,7 +569,7 @@ export async function listJobNotes(
       if (!payload || payload.has_more !== true || !cursor) break;
     }
     const owned = await ownedNotes();
-    const ownedJobs = new Set(owned.map((note) => note.jobId.replace(/-/g, "").toLowerCase()));
+    const ownedJobs = new Set(owned.map((note) => note.jobId.replace(/-/g, "").toLowerCase()).filter(Boolean));
     const merged = [...owned, ...notes.filter((note) => !ownedJobs.has(note.jobId.replace(/-/g, "").toLowerCase()))];
     merged.sort((left, right) => (left.savedAt < right.savedAt ? 1 : left.savedAt > right.savedAt ? -1 : 0));
     listCache = { source, at: nowMs, notes: merged };
@@ -554,11 +616,23 @@ export async function hideJobNote(
   fetchImpl: typeof fetch = fetch,
   beforeHide?: (items: ReadNote["items"]) => Promise<void>,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (nativeNotesOn()) {
+    try {
+      const db = await nativeNoteQuery();
+      const found = await findNativeNote(db, pageId);
+      if (!found) return { ok: false, status: 404, message: "That note was not recognised." };
+      if (found.note.items.deleted === true) return { ok: true };
+      if (beforeHide) await beforeHide(found.note.items);
+      if (!(await patchNativeNote(db, found, { deleted: true }))) return { ok: false, status: 409, message: "The note changed. Reload and try again." };
+      clearJobNoteListCache(); return { ok: true };
+    } catch { return { ok: false, status: 503, message: "The note could not be hidden." }; }
+  }
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
   const owned = (await ownedNotes()).find((note) => note.id.replace(/-/g, "") === id);
   if (owned) {
     const query = await ownedNoteQuery();
     if (!query) return { ok: false, status: 503, message: "The note could not be hidden." };
+    if (await legacyNativeNoteReadOnly(query, owned.id)) return { ok: false, status: 409, message: "Native notes are temporarily read-only. Nothing was changed." };
     if (beforeHide) await beforeHide(owned.items);
     const content = deletedNoteItems(owned.items);
     if (!content) return { ok: false, status: 400, message: "The note could not be hidden." };
@@ -615,6 +689,15 @@ export async function loadJobNote(
   pageId: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; id: string; jobId: string; title: string; items: ReadNote["items"] } | { ok: false; status: number; message: string }> {
+  if (nativeNotesOn()) {
+    try {
+      const db = await nativeNoteQuery();
+      const found = await findNativeNote(db, pageId);
+      if (!found) return { ok: false, status: 404, message: "That note was not recognised." };
+      const { id, jobId, title, items } = found.note;
+      return { ok: true, id, jobId: jobId.replace(/-/g, "").slice(0, 32), title, items };
+    } catch { return { ok: false, status: 503, message: "The note could not be read." }; }
+  }
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
   const owned = (await ownedNotes()).find((note) => note.id.replace(/-/g, "") === id);
   if (owned) return { ok: true, id: owned.id, jobId: owned.jobId.replace(/-/g, "").slice(0, 32), title: owned.title, items: owned.items };
@@ -649,11 +732,21 @@ export async function patchJobNoteItems(
   patch: Record<string, unknown>,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (nativeNotesOn()) {
+    try {
+      const db = await nativeNoteQuery();
+      const found = await findNativeNote(db, pageId);
+      if (!found) return { ok: false, status: 404, message: "That note was not recognised." };
+      if (!(await patchNativeNote(db, found, patch))) return { ok: false, status: 409, message: "The note changed. Reload and try again." };
+      clearJobNoteListCache(); return { ok: true };
+    } catch { return { ok: false, status: 503, message: "The note could not be updated." }; }
+  }
   const id = cleanJobId(pageId)?.replace(/-/g, "") ?? "";
   const owned = (await ownedNotes()).find((note) => note.id.replace(/-/g, "") === id);
   if (owned) {
     const query = await ownedNoteQuery();
     if (!query) return { ok: false, status: 503, message: "The note could not be updated." };
+    if (await legacyNativeNoteReadOnly(query, owned.id)) return { ok: false, status: 409, message: "Native notes are temporarily read-only. Nothing was changed." };
     const content = JSON.stringify({ ...owned.items, ...patch });
     if (content.length > 1900) return { ok: false, status: 400, message: "The note could not be updated." };
     await query(`UPDATE platform.job_edits SET after_text = $2 WHERE action = 'job-note' AND replace(id, '-', '') = replace($1, '-', '')`, [id, content]);
