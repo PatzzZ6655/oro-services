@@ -153,12 +153,12 @@ function textOf(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export async function listJobInvoices(query: Query, jobId: string): Promise<ListedInvoice[]> {
+export async function listJobInvoices(query: Query, jobId: string, business?: BillingBusiness): Promise<ListedInvoice[]> {
   const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; issue_date: string | Date | null; any_sent?: unknown; emailed?: unknown; sent_at?: string | Date | null; emailed_at?: string | Date | null }>(
     `SELECT id::text AS id, number, note, sections, due_date::text AS due_date, issue_date::text AS issue_date,
       ${sentFlagsSql("platform.billing_docs.id")}
-     FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice' ORDER BY created_at DESC`,
-    [jobId],
+     FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice'${business ? ' AND business = $2' : ''} ORDER BY created_at DESC`,
+    business ? [jobId,business] : [jobId],
   );
   return rows.map((row) => {
     const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};

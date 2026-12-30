@@ -1,3 +1,4 @@
+import { ownedInvoicePointers, type OwnedInvoicePointer } from "@/lib/platform/invoices/owned-invoice-pointers";
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import type { DeskDoc } from "@/lib/jobs-app/desk-list";
@@ -257,11 +258,11 @@ function amountIncFromEx(value: string | number | null | undefined): string {
   return amount === "NaN" ? "" : amount;
 }
 
-type StoredDoc = { parent_id: string; label: string; external_id: string | null; url: string | null };
+type StoredDoc = OwnedInvoicePointer;
 
 async function loadStoredDocs(db: Query, kind: "quote" | "invoice",strict=false): Promise<Map<string, StoredDoc[]>> {
   const rows = await db<StoredDoc>(
-    `SELECT parent_id, label, external_id, url FROM platform.documents WHERE parent_kind = $1`,
+    `SELECT parent_id, business, label, external_id, url FROM platform.documents WHERE parent_kind = $1`,
     [kind],
   ).catch(e=>{if(strict)throw e;return []});
   const grouped = new Map<string, StoredDoc[]>();
@@ -389,6 +390,12 @@ function fileFields(docs: readonly StoredDoc[], kind: "quote" | "invoice"): { do
     pdfUrl: drivePdfUrl((pdf?.external_id ?? "").trim(), (pdf?.url ?? "").trim()),
   };
 }
+function invoiceFileFields(row: {notion_id:string;invoice_number:string;invoice_type:string|null}, business: Business, docs: readonly StoredDoc[]) {
+  if (!neonOnlyOn()) return fileFields(docs,"invoice");
+  const stored=ownedInvoicePointers(row,business,docs);
+  return {docId:stored.docId,pdfUrl:drivePdfUrl(stored.pdfId,"")};
+}
+
 
 export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invoice", query?: Query | null,strict=false): Promise<DeskDoc[]> {
   const db = query === undefined ? await openCopy() : query;
@@ -432,7 +439,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
   ).catch(e=>{if(strict)throw e;return []});
   return rows.flatMap((row) => {
     if (!row.job_id || !row.invoice_number) return [];
-    const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "invoice");
+    const stored = invoiceFileFields(row,business,files.get(sameId(row.notion_id)) ?? []);
     return [{
       pageId: row.notion_id,
       jobId: row.job_id,
@@ -535,7 +542,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
     const status = row.status ?? "";
     const paidOn = row.paid_date ?? "";
     const desk = notionInvoiceDeskState(status, paidOn);
-    const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "invoice");
+    const stored = invoiceFileFields(row,row.business,files.get(sameId(row.notion_id)) ?? []);
     return [{
       id: row.notion_id,
       kind: "invoice" as const,

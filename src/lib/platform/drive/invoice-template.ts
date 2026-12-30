@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import type { InvoiceTask } from "@/lib/jobs-app/invoice";
 import type { Query } from "@/lib/jobs/queries";
 import { billingShadowEnabled } from "@/lib/platform/billing/gate";
@@ -97,8 +98,8 @@ export async function loadStageSchedule(input: {
     project = quotedExGst(acceptance?.quote?.amount ?? "");
   }
   const notionToken = input.notionToken?.trim() ?? "";
-  const pages = notionToken
-    ? await listNotionInvoicesForJob({ business: input.business, jobId: input.jobId, type: input.kind, token: notionToken, fetchImpl: input.fetchImpl }).catch(() => [])
+  const pages = notionToken || neonOnlyOn()
+    ? await listNotionInvoicesForJob({ business: input.business, jobId: input.jobId, type: "", token: notionToken, fetchImpl: input.fetchImpl }).catch(() => [])
     : [];
   if (!project) {
     const quotes = await findJobQuotes(input.business, input.jobId, input.fetchImpl).catch(() => []);

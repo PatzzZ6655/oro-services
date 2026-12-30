@@ -1,3 +1,5 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import { detachOwnedContactGroup } from "@/lib/platform/cutover/owned-contact-groups";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { contactRole, nextNeighbourProgress, type ContactRole, type NeighbourProgress } from "@/lib/jobs-app/contact-groups";
@@ -162,7 +164,7 @@ export async function POST(request: Request) {
 
   if (action === "remove") {
     const pageId = typeof body?.pageId === "string" ? body.pageId : "";
-    if (!(await archiveContact(pageId, typeof body?.jobId === "string" ? body.jobId : ""))) return jobsJson({ ok: false, message: "That contact could not be removed." }, 502);
+    if (!(await archiveContact(pageId, jobId, business))) return jobsJson({ ok: false, message: "That contact could not be removed." }, 502);
     return jobsJson({ ok: true });
   }
 
@@ -469,7 +471,7 @@ async function rememberStatus(business: Business, jobId: string, from: string, t
   }, "jobs").catch(() => undefined);
 }
 
-async function archiveContact(pageId: string, jobId = ""): Promise<boolean> {
+async function archiveContact(pageId: string, jobId = "", business?: Business): Promise<boolean> {
   if (!pageId) return false;
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (jobId && await neonOwnsJobId(jobId)) {
@@ -477,6 +479,11 @@ async function archiveContact(pageId: string, jobId = ""): Promise<boolean> {
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return false;
+    if (neonOnlyOn()) {
+      if (!business) return false;
+      try { await detachOwnedContactGroup(opened.query,business,jobId,pageId); return true; }
+      catch { return false; }
+    }
     await opened.query(`DELETE FROM platform.job_tenants WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`, [pageId]);
     await opened.query(`DELETE FROM platform.job_contacts WHERE contact_id = $1 OR replace(contact_id, '-', '') = replace($1, '-', '')`, [pageId]).catch(() => undefined);
     await enqueueNotionBackup({ kind: "contact", notionId: pageId, payload: { archive: true }, query: opened.query });

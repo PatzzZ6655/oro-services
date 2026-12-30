@@ -5,6 +5,9 @@ import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
 import { invoicePageForNumber, invoicePdfFields, invoiceTypeFromNotion, matchingUnsentDraft, notionDraftProperties, type NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
 import { platformSources } from "@/lib/platform/catalog";
 import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
+import { loadOwnedInvoicePointers } from "./owned-invoice-pointers";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import { invoiceKindFrom } from "./recent";
 
 const notionVersion = "2025-09-03";
 
@@ -30,7 +33,9 @@ export async function readNotionInvoiceDoc(input: {
   fetchImpl: typeof fetch;
 }): Promise<{ pageId: string; docId: string }> {
   const scope=await openN2FinancialScope({jobId:input.jobId,business:input.business});if(scope){const rows=await readN2InvoiceList(scope);const row=rows.find(x=>x.invoiceNumber===input.number);return {pageId:row?.id??"",docId:row?.docId??""}}
-  const rows = await queryNotionInvoicePages(input);
+  const owned = neonOnlyOn() ? await listOwnedInvoicesForJob(input) : null;
+  if (neonOnlyOn() && !owned) throw Error("Owned invoice identity unavailable");
+  const rows = owned ?? await queryNotionInvoicePages(input);
   if (!rows) return { pageId: "", docId: "" };
   const found = invoicePageForNumber(rows, input.number);
   if (!("page" in found)) return { pageId: "", docId: "" };
@@ -377,11 +382,24 @@ async function queryNotionInvoicePages(input: InvoicePageQuery): Promise<NotionI
 }
 
 async function listOwnedInvoicesForJob(input: { business: InvoiceBusiness; jobId: string; type: string }): Promise<NotionInvoiceRow[] | null> {
+  const onlyNeon = neonOnlyOn();
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
-  if (!(await neonOwnsJobId(input.jobId))) return null;
+  if (!onlyNeon && !(await neonOwnsJobId(input.jobId))) return null;
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
-  if (!opened) return [];
+  if (!opened) {
+    if (onlyNeon) throw Error("Owned invoice database unavailable");
+    return [];
+  }
+  let jobId = input.jobId;
+  if (onlyNeon) {
+    const { testBranchId } = await import("@/lib/platform/automations/types");
+    if (opened.branch !== testBranchId) throw Error("Owned invoice database identity unavailable");
+    const { resolveN1Owner } = await import("@/lib/platform/cutover/n1-ownership");
+    const owner = await resolveN1Owner({ jobId, business: input.business, query: opened.query, mode: "read" });
+    if (owner.source !== "neon") throw Error("Owned invoice job identity unavailable");
+    jobId = owner.id;
+  }
   const rows = await opened.query<{
     notion_id: string;
     invoice_number: string;
@@ -392,19 +410,22 @@ async function listOwnedInvoicesForJob(input: { business: InvoiceBusiness; jobId
     `SELECT notion_id, invoice_number, status, invoice_type, paid_date
      FROM platform.invoices
      WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')
+       AND coalesce(inactive,false)=false
        AND coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%'`,
-    [input.business, input.jobId],
-  ).catch(() => []);
+    [input.business, jobId],
+  ).catch((error) => { if (onlyNeon) throw error; return []; });
+  const pointers = onlyNeon ? await loadOwnedInvoicePointers(opened.query, input.business, rows) : new Map<string, {docId:string;pdfId:string}>();
   const wanted = input.type.trim().toLowerCase();
   return rows.flatMap((row) => {
-    const invoiceType = (row.invoice_type ?? "").trim();
+    const invoiceType = onlyNeon ? invoiceKindFrom(row.invoice_type ?? "",row.invoice_number).kind : (row.invoice_type ?? "").trim();
     if (wanted && invoiceType.toLowerCase() !== wanted && invoiceTypeFromNotion(invoiceType) !== wanted) return [];
     return [{
       pageId: row.notion_id,
       number: row.invoice_number,
       status: row.status ?? "",
       invoiceType,
-      docId: "",
+      docId: pointers.get(row.notion_id)?.docId ?? "",
+      pdfId: pointers.get(row.notion_id)?.pdfId ?? "",
       paidDate: row.paid_date ?? "",
     }];
   });
@@ -421,6 +442,7 @@ export async function listNotionInvoicesForJob(input: {
   const scope=await openN2FinancialScope({jobId:input.jobId,business:input.business});if(scope){const rows=await readN2InvoiceList(scope);const wanted=input.type.trim().toLowerCase();return rows.filter(row=>!wanted||row.invoiceType.toLowerCase()===wanted||invoiceTypeFromNotion(row.invoiceType)===wanted).map(row=>({pageId:row.id,number:row.invoiceNumber,status:row.status,invoiceType:row.invoiceType,docId:row.docId,pdfId:row.pdfId,paidDate:row.paidAt==="paid"?"":row.paidAt}))}
   const owned = await listOwnedInvoicesForJob(input);
   if (owned) return owned;
+  if (neonOnlyOn()) throw Error("Owned invoice identity unavailable");
   return (await queryNotionInvoicePages(input)) ?? [];
 }
 
@@ -463,6 +485,9 @@ export async function ensureNotionInvoiceDraft(input: {
   fetchImpl: typeof fetch;
 }): Promise<string> {
   await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});
+  // Native invoice creation has already persisted the draft Doc in billing_docs.
+  // There is no external page to create or patch once Notion is retired.
+  if (neonOnlyOn()) return "";
   if(input.pageId)await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId,jobId:input.jobId,business:input.business,fetchImpl:input.fetchImpl,token:input.token});
   if (!input.token || !input.number.trim()) return "";
   if (input.pageId) {

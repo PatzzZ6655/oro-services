@@ -1,5 +1,6 @@
 import { openN2Runtime,assertN2CalendarJob } from "./n2-runtime";
-import { notionExitGuardOn } from "./flags";
+import { neonOnlyOn, notionExitGuardOn } from "./flags";
+import { readOwnedContactGroups } from "./owned-contact-groups";
 import { N1OwnershipHold, n1Query, resolveN1Owner, strictPageId } from "./n1-ownership";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import type { Query } from "@/lib/jobs/queries";
@@ -107,7 +108,7 @@ export async function loadNeonJob(business: Business, jobId: string, query?: Que
   ).catch(() => []);
   const row = rows[0];
   if (!row) return null;
-  const contacts = await loadOwnedContacts(db, forms);
+  const contacts = neonOnlyOn() ? (await readOwnedContactGroups(db, business, row.notion_id)).map(group => group.contact) : await loadOwnedContacts(db, forms);
   return {
     business,
     jobId: id,

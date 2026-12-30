@@ -1,3 +1,5 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import { ownedDocumentNumbers } from "@/lib/platform/cutover/owned-document-numbers";
 import {openN2FinancialScope,readN2QuoteList,openN2ChildFinancialScope,assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
 import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
@@ -688,6 +690,13 @@ async function queryQuotes(business: Business, body: Record<string, unknown>, fe
 }
 
 export async function listQuoteIds(business: Business, fetchImpl: typeof fetch): Promise<string[]> {
+  if (neonOnlyOn()) {
+    const {openBillingQuery}=await import("@/lib/platform/billing/quote-store");
+    const {testBranchId}=await import("@/lib/platform/automations/types");
+    const opened=await openBillingQuery().catch(()=>null);
+    if(!opened||opened.branch!==testBranchId)throw Error("The quote numbers could not be verified.");
+    return ownedDocumentNumbers(opened.query,business,"quote");
+  }
   const ids: string[] = [];
   let cursor = "";
   for (let page = 0; page < 20; page += 1) {
@@ -843,6 +852,7 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
         quotedEx: row.quoted_amount_ex_gst == null ? "" : String(row.quoted_amount_ex_gst),
       };
     });
+    if (neonOnlyOn()) return listed;
     const notion = await recentQuotesForJob(business, jobPageId, fetchImpl).catch(() => []);
     return listed.map((row) => {
       const match = notion.find((item) => item.quoteId.trim().toLowerCase() === row.quoteId.trim().toLowerCase());
@@ -862,6 +872,7 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
       };
     });
   }
+  if (neonOnlyOn()) throw Error("The owned quote list could not be verified.");
   for (const id of relationNeedles(jobPageId)) {
     try {
       const found = await quotesForRelation(business, id, fetchImpl);

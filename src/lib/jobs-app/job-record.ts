@@ -19,6 +19,7 @@ import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import type { Query } from "@/lib/jobs/queries";
 import { loadVisitScheduleMap, overlayDeskScheduled } from "@/lib/platform/jobs/schedule-sync-store";
+import { editOwnedContactGroup } from "@/lib/platform/cutover/owned-contact-groups";
 
 const notionVersion = "2025-09-03";
 
@@ -535,6 +536,14 @@ export async function updateJobContact(
     const { enqueueNotionBackup } = await import("@/lib/platform/cutover/outbox");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return { ok: false, message: "The contact could not be saved." };
+    if (neonOnlyOn()) {
+      try {
+        await editOwnedContactGroup(opened.query, business, jobId, { ...input, pageId, phone: phone ?? "" });
+        return { ok: true, sync: "skipped" };
+      } catch {
+        return { ok: false, message: "The contact identity could not be verified. Nothing was saved." };
+      }
+    }
     if (contactCopiesToJobTenants(input.role)) {
       await opened.query(
         `UPDATE platform.job_tenants SET name = $2, phone = $3, email = $4 WHERE id = $1 OR replace(id, '-', '') = replace($1, '-', '')`,

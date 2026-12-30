@@ -38,6 +38,7 @@ function memoryQuery(): Query {
     implementation: () => "11111111-1111-4111-8111-111111111111",
     impure: true,
   });
+  db.public.registerFunction({ name: "replace", args: ["text", "text", "text"] as never, returns: "text" as never, implementation: (value: string, search: string, replacement: string) => value.split(search).join(replacement) });
   db.public.none(`CREATE TABLE platform.jobs (
     notion_id text PRIMARY KEY,
     business text NOT NULL,
@@ -79,8 +80,8 @@ function memoryQuery(): Query {
     role text,
     business text
   )`);
-  db.public.none(`CREATE TABLE platform.job_tenants (id text PRIMARY KEY, job_id text, name text, phone text, email text)`);
-  db.public.none(`CREATE TABLE platform.job_contacts (job_id text, contact_id text, role text)`);
+  db.public.none(`CREATE TABLE platform.job_tenants (id text PRIMARY KEY, job_id text, business text DEFAULT 'emoro', name text, phone text, email text)`);
+  db.public.none(`CREATE TABLE platform.job_contacts (job_id text, contact_id text, role text, note text)`);
   db.public.none(`CREATE TABLE platform.job_visits (job_id text, event_id text, position integer)`);
   db.public.none(`CREATE TABLE platform.job_edits (
     id text PRIMARY KEY,
