@@ -6,8 +6,13 @@ import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import type { KnownCalendarVisit, PlatformReadResult } from "@/lib/platform/workbench/connectors/types";
 import { sampleWorkbenchActivity, sampleWorkbenchJobs } from "@/lib/platform/workbench/sample";
 import type { JobCoreRecord, WorkbenchActivityEvent } from "@/lib/platform/workbench/types";
-import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
+import { SQL_JOB_EXCLUDE_STAGE2C_J,SQL_INVOICE_PRODUCTION_VISIBLE_I,SQL_BILLING_DOC_EXCLUDE_STAGE2C } from "@/lib/platform/invoices/synthetic-isolation";
 
+// Explicit test markers only, not substring matches such as normal "pressure test".
+export const SQL_WORKBENCH_VISIBLE_JOB_J = `${SQL_JOB_EXCLUDE_STAGE2C_J}
+ AND lower(trim(coalesce(j.title,''))) !~ '^test([[:space:]_:-]|$)'
+ AND lower(trim(coalesce(j.address,''))) !~ '^test([[:space:]_:-]|$)'
+ AND NOT EXISTS(SELECT 1 FROM platform.contacts c WHERE c.notion_id=j.customer_id AND c.business=j.business AND upper(trim(c.name))='TEST')`;
 export type PlatformReaderEnv = NodeJS.ProcessEnv | {
   PLATFORM_DATABASE_URL?: string;
   DATABASE_URL?: string;
@@ -33,7 +38,7 @@ function asBusiness(value: unknown): Business | null {
 /** Rejects anything that is not a read. Workbench never writes Neon. */
 export function assertReadOnlySql(sql: string): void {
   const trimmed = sql.trim();
-  if (!/^(select|with)\b/i.test(trimmed)) {
+  if (!/^(select|with)\b/i.test(trimmed)||/\b(insert|update|delete|alter|drop|truncate|create|copy|grant|revoke|call)\b/i.test(trimmed)||trimmed.includes(";")) {
     throw new Error("Workbench platform reader is read-only.");
   }
 }
@@ -82,6 +87,8 @@ type JobRow = {
   tenant_phone: string | null;
   tenant_email: string | null;
   contact_state: string | null;
+  latest_quote_status?:string|null;
+  latest_invoice_status?:string|null;
 };
 
 function toJob(row: JobRow): JobCoreRecord | null {
@@ -107,6 +114,8 @@ function toJob(row: JobRow): JobCoreRecord | null {
     bookingConfirmed: Boolean(row.google_calendar_event_id?.trim() && row.scheduled_at?.trim()),
     calendarEventId: row.google_calendar_event_id ?? undefined,
     manualStatusConfirmed: true,
+    ...(row.latest_quote_status?{quoteState:/accepted|approved/i.test(row.latest_quote_status)&&!/pending|awaiting/i.test(row.latest_quote_status)?"accepted":/draft/i.test(row.latest_quote_status)?"draft":/variation/i.test(row.latest_quote_status)?"variation":/pending|sent|issued/i.test(row.latest_quote_status)?"sent":""}:{}),
+    ...(row.latest_invoice_status?{invoiceState:/paid/i.test(row.latest_invoice_status)&&!/unpaid/i.test(row.latest_invoice_status)?"paid":/draft/i.test(row.latest_invoice_status)?"draft":/sent|issued|pending|unpaid/i.test(row.latest_invoice_status)?"sent":""}:{}),
   };
 }
 
@@ -126,16 +135,16 @@ function sampleResult(error: string, mode: PlatformReadResult["mode"] = "sample"
   };
 }
 
-async function loadActivity(query: Query): Promise<Omit<WorkbenchActivityEvent, "occurredLabel">[]> {
+async function loadActivity(query: Query,strict=false): Promise<Omit<WorkbenchActivityEvent, "occurredLabel">[]> {
   const events: Omit<WorkbenchActivityEvent, "occurredLabel">[] = [];
 
   if (await tableExists(query, "platform.quotes")) {
     const quotes = await query<{ notion_id: string; business: string; job_id: string | null; quote_number: string | null; status: string | null; copied_at: string | Date | null }>(
-      `SELECT notion_id, business, job_id, quote_number, status, copied_at FROM platform.quotes ORDER BY copied_at DESC NULLS LAST LIMIT 40`,
-    ).catch(() => []);
+      `SELECT q.notion_id,q.business,q.job_id,q.quote_number,q.status,q.copied_at FROM platform.quotes q JOIN platform.jobs j ON j.notion_id=q.job_id AND j.business=q.business WHERE ${SQL_WORKBENCH_VISIBLE_JOB_J} AND coalesce(q.quote_number,'') !~ '^TEST_Q_S[0-9]+$' ORDER BY q.copied_at DESC NULLS LAST LIMIT 80`,
+    ).catch(error=>{if(strict)throw error;return []});
     for (const row of quotes) {
       const business = asBusiness(row.business);
-      if (!business) continue;
+      if (!business||!asIso(row.copied_at)) continue;
       events.push({
         id: `quote-${row.notion_id}`,
         kind: "quote",
@@ -150,11 +159,11 @@ async function loadActivity(query: Query): Promise<Omit<WorkbenchActivityEvent, 
 
   if (await tableExists(query, "platform.invoices")) {
     const invoices = await query<{ notion_id: string; business: string; job_id: string | null; invoice_number: string | null; status: string | null; copied_at: string | Date | null }>(
-      `SELECT notion_id, business, job_id, invoice_number, status, copied_at FROM platform.invoices WHERE coalesce(invoice_number, '') NOT LIKE 'TEST_INV_S%' ORDER BY copied_at DESC NULLS LAST LIMIT 40`,
-    ).catch(() => []);
+      `SELECT i.notion_id,i.business,i.job_id,i.invoice_number,i.status,i.copied_at FROM platform.invoices i JOIN platform.jobs j ON j.notion_id=i.job_id AND j.business=i.business WHERE ${SQL_WORKBENCH_VISIBLE_JOB_J} AND ${SQL_INVOICE_PRODUCTION_VISIBLE_I} ORDER BY i.copied_at DESC NULLS LAST LIMIT 80`,
+    ).catch(error=>{if(strict)throw error;return []});
     for (const row of invoices) {
       const business = asBusiness(row.business);
-      if (!business) continue;
+      if (!business||!asIso(row.copied_at)) continue;
       events.push({
         id: `invoice-${row.notion_id}`,
         kind: "invoice",
@@ -171,35 +180,35 @@ async function loadActivity(query: Query): Promise<Omit<WorkbenchActivityEvent, 
     {
       table: "platform.job_step_log",
       kind: "job",
-      sql: `SELECT id::text AS id, job_id, business, step_key AS summary, created_at FROM platform.job_step_log ORDER BY created_at DESC LIMIT 40`,
+      sql: `SELECT l.id::text AS id,l.job_id,l.business,l.step_key AS summary,l.recorded_at AS created_at FROM platform.job_step_log l JOIN platform.jobs j ON j.notion_id=l.job_id AND j.business=l.business WHERE l.deleted_at IS NULL AND ${SQL_WORKBENCH_VISIBLE_JOB_J} ORDER BY l.recorded_at DESC LIMIT 60`,
     },
     {
       table: "platform.invoice_audit",
       kind: "invoice",
-      sql: `SELECT id::text AS id, job_id, business, action AS summary, created_at FROM platform.invoice_audit ORDER BY created_at DESC LIMIT 40`,
+      sql: `SELECT a.id::text AS id,i.job_id,i.business,a.action AS summary,a.at AS created_at FROM platform.invoice_audit a JOIN platform.invoices i ON i.invoice_number=a.number JOIN platform.jobs j ON j.notion_id=i.job_id AND j.business=i.business WHERE ${SQL_WORKBENCH_VISIBLE_JOB_J} AND ${SQL_INVOICE_PRODUCTION_VISIBLE_I} AND (SELECT count(*) FROM platform.invoices i2 WHERE i2.invoice_number=a.number)=1 ORDER BY a.at DESC LIMIT 60`,
     },
     {
       table: "platform.job_edits",
       kind: "job",
-      sql: `SELECT id::text AS id, job_id, business, field AS summary, edited_at AS created_at FROM platform.job_edits ORDER BY edited_at DESC LIMIT 40`,
+      sql: `SELECT e.id::text AS id,e.job_id,e.business,e.action AS summary,e.at AS created_at FROM platform.job_edits e JOIN platform.jobs j ON j.notion_id=e.job_id AND j.business=e.business WHERE ${SQL_WORKBENCH_VISIBLE_JOB_J} ORDER BY e.at DESC LIMIT 60`,
     },
     {
       table: "platform.status_edits",
       kind: "job",
-      sql: `SELECT id::text AS id, job_id, business, status AS summary, edited_at AS created_at FROM platform.status_edits ORDER BY edited_at DESC LIMIT 40`,
+      sql: `SELECT e.id::text AS id,e.job_id,e.business,e.to_status AS summary,e.at AS created_at FROM platform.status_edits e JOIN platform.jobs j ON j.notion_id=e.job_id AND j.business=e.business WHERE ${SQL_WORKBENCH_VISIBLE_JOB_J} ORDER BY e.at DESC LIMIT 60`,
     },
     {
       table: "platform.billing_events",
       kind: "quote",
-      sql: `SELECT e.id::text AS id, d.job_id, d.business, e.action AS summary, e.created_at FROM platform.billing_events e JOIN platform.billing_docs d ON d.id = e.doc_id ORDER BY e.created_at DESC LIMIT 40`,
+      sql: `SELECT e.id::text AS id,d.job_id,d.business,e.action AS summary,e.at AS created_at FROM platform.billing_events e JOIN platform.billing_docs d ON d.id=e.doc_id JOIN platform.jobs j ON j.notion_id=d.job_id AND j.business=d.business WHERE ${SQL_WORKBENCH_VISIBLE_JOB_J} AND ${SQL_BILLING_DOC_EXCLUDE_STAGE2C} AND coalesce(d.is_test,false)=false ORDER BY e.at DESC LIMIT 60`,
     },
   ];
 
   for (const audit of audits) {
     if (!(await tableExists(query, audit.table))) continue;
-    const rows = await query<{ id: string; job_id: string | null; business: string | null; summary: string | null; created_at: string | Date | null }>(audit.sql).catch(() => []);
+    const rows = await query<{ id: string; job_id: string | null; business: string | null; summary: string | null; created_at: string | Date | null }>(audit.sql).catch(error=>{if(strict)throw error;return []});
     for (const row of rows) {
-      const business = asBusiness(row.business) ?? "emoro";
+      const business = asBusiness(row.business);if(!business||!asIso(row.created_at))continue;
       events.push({
         id: `${audit.table}-${row.id}`,
         kind: audit.kind,
@@ -218,6 +227,7 @@ async function loadActivity(query: Query): Promise<Omit<WorkbenchActivityEvent, 
 export async function readPlatformWorkbench(input: {
   query?: Query | null;
   env?: PlatformReaderEnv;
+  strict?:boolean;
 } = {}): Promise<PlatformReadResult> {
   const env = input.env ?? process.env;
   const url = platformUrl(env);
@@ -242,16 +252,18 @@ export async function readPlatformWorkbench(input: {
       `SELECT j.notion_id, j.business, j.status, j.status_raw, j.address, j.priority, j.emergency,
               j.work_order_number, j.email_thread_id, j.scheduled_at, j.google_calendar_event_id,
               j.intro_email_status, j.notion_created_at, j.edited_at, j.contact_state,
-              t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email
+              t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email,
+              ${input.strict?`(SELECT q.status FROM platform.quotes q WHERE q.business=j.business AND q.job_id=j.notion_id AND coalesce(q.quote_number,'') !~ '^TEST_Q_S[0-9]+$' ORDER BY q.copied_at DESC NULLS LAST,q.notion_id LIMIT 1) AS latest_quote_status,
+              (SELECT i.status FROM platform.invoices i WHERE i.business=j.business AND i.job_id=j.notion_id AND ${SQL_INVOICE_PRODUCTION_VISIBLE_I} ORDER BY i.copied_at DESC NULLS LAST,i.notion_id LIMIT 1) AS latest_invoice_status`:"NULL::text AS latest_quote_status, NULL::text AS latest_invoice_status"}
        FROM platform.jobs j
        LEFT JOIN LATERAL (
-         SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id LIMIT 1
+         SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id AND business=j.business ORDER BY name NULLS LAST,phone NULLS LAST LIMIT 1
        ) t ON true
        WHERE coalesce(j.inactive, false) = false
-         AND ${SQL_JOB_EXCLUDE_STAGE2C_J}
+         AND ${SQL_WORKBENCH_VISIBLE_JOB_J}
        ORDER BY j.edited_at DESC NULLS LAST
-       LIMIT 300`,
-    ).catch(async () => query<JobRow>(
+       LIMIT ${input.strict?1001:300}`,
+    ).catch(async (error) => {if(input.strict)throw error;return query<JobRow>(
       `SELECT notion_id, business, status, status_raw, address, priority,
               NULL::boolean AS emergency, NULL::text AS work_order_number, email_thread_id,
               scheduled_at, google_calendar_event_id, intro_email_status, notion_created_at,
@@ -260,7 +272,8 @@ export async function readPlatformWorkbench(input: {
        FROM platform.jobs
        ORDER BY edited_at DESC NULLS LAST
        LIMIT 300`,
-    ));
+    )});
+    if(input.strict&&rows.length>1000)throw new Error("Platform job read incomplete; cap reached.");
     const jobs = rows.flatMap((row) => {
       const job = toJob(row);
       return job ? [job] : [];
@@ -269,7 +282,7 @@ export async function readPlatformWorkbench(input: {
       ? [{ eventId: job.calendarEventId, business: job.business, jobId: job.jobId, start: job.scheduled, address: job.address }]
       : []);
     const workbenchTablesReady = await tableExists(query, "platform.workbench_sync_cursors");
-    const activity = await loadActivity(query);
+    const activity = await loadActivity(query,input.strict===true);
     return {
       mode: "live",
       jobs,

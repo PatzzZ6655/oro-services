@@ -186,6 +186,8 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
   const matched = matchedEvidence(input.job, input.evidence);
   const claimsBooked = matched.some((event) => event.claimsBooked === true);
   const calendarHit = input.calendarEvents.some((event) => calendarEventMatchesJob(event, input.job));
+  const latestMail=[...matched].filter(e=>e.source==="gmail"&&e.direction&&e.threadId).sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt))[0];
+  const unrepliedQuote=latestMail?.direction==="inbound"&&/\b(?:quote|quotation|estimate)\b/i.test(latestMail.summary)&&! /\b(?:request a quote|quote requested|please quote)\b/i.test(latestMail.summary);
   const unverified = claimsBooked && bookingUnverified(
     {
       source: "gmail",
@@ -206,7 +208,10 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
   );
   const overdue = overdueVisit(input.job, now);
   const chase = chaseDue(input.job, now, urgent);
-  const missing = missingSteps(input.job);
+  const introSent = matched.some(event=>event.source==="gmail"&&event.direction==="outbound"&&
+    !!input.job.emailThreadId&&event.threadId===input.job.emailThreadId&&
+    /\b(?:intro(?:duction)?(?: email)?|repair request|maintenance request)\b/i.test(event.summary));
+  const missing = missingSteps(input.job).filter(step=>step!=="intro"||!introSent);
   const noExternal = externalEvidence(evidence).length === 0;
   const emptyEvidence = input.evidence.length === 0 && input.calendarEvents.length === 0;
   const insufficient = input.dataStale || emptyEvidence || (noExternal && !closed);
@@ -227,6 +232,14 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
     currentBlocker = "Booking Unverified — email claims a booking and Calendar has no matching visit.";
     suggestedNextStep = "Confirm the visit on Calendar before chasing the tenant.";
     confidence = "high";
+  } else if (unrepliedQuote) {
+    currentBlocker="Latest matched email includes a quotation; no later outbound reply in the observed evidence.";
+    suggestedNextStep="Review the received quote and prepare a reply for staff confirmation.";
+    confidence="medium";
+  } else if (introSent&&!calendarHit&&/contacting tenant|time confirming/i.test(input.job.status)) {
+    currentBlocker = "Intro sent; access/booking not verified.";
+    suggestedNextStep = "Review existing SMS/phone and Calendar evidence before any follow-up; do not repeat the intro.";
+    confidence = "medium";
   } else if (chase) {
     currentBlocker = "Chase timer is due with no official status change.";
     suggestedNextStep = "Prepare a follow-up draft for staff review.";
@@ -243,7 +256,7 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
     currentBlocker = "Intro step is still missing.";
     suggestedNextStep = "Send or skip the intro from the job page.";
     confidence = "medium";
-  } else if (calendarHit || input.job.bookingConfirmed) {
+  } else if (calendarHit) {
     currentBlocker = "Visit is on the calendar.";
     suggestedNextStep = nextStepLabel(input.job);
     confidence = "high";

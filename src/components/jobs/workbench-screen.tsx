@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { Alert, JobsButton, Spinner } from "@/components/jobs/ui";
@@ -87,6 +87,9 @@ function TrackerCard({ job, summary }: { job: TrackerJobCard; summary?: JobIntel
       <h3 className="mt-3 text-lg font-semibold">
         {job.mapsHref ? <a href={job.mapsHref} className="underline">{job.addressDisplay}</a> : job.addressDisplay}
       </h3>
+      {job.workOrderNumber?<p className="mt-1 text-xs text-neutral-500">WO {job.workOrderNumber}</p>:null}
+      {job.scheduledAt&&Number.isFinite(Date.parse(job.scheduledAt))?<p className="mt-1 text-sm font-medium">Visit: {new Date(job.scheduledAt).toLocaleString("en-AU",{timeZone:"Australia/Melbourne",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}{job.bookingBadge==="unverified"?" · verify":""}</p>:null}
+      {job.emailDeadlineHint?<p className="mt-1 text-sm text-amber-800">Email deadline: {job.emailDeadlineHint} · confirm</p>:null}
       {job.hideTenant ? (
         <p className="mt-1 text-sm text-neutral-500">Tenant details hidden</p>
       ) : (
@@ -141,12 +144,14 @@ function ReviewCard({
   executedKeys,
   serverLabel,
   onPreview,
+  durable=false,busy=false,stale=false,
 }: {
   item: WorkbenchReviewItem;
   jobStatus: string;
   currentHash: string;
   executedKeys: readonly string[];
   serverLabel?: string;
+  durable?:boolean;busy?:boolean;stale?:boolean;
   onPreview: (id: string, action: "approve" | "dismiss" | "execute" | "fail") => void;
 }) {
   const draft = draftFromItem(item);
@@ -160,7 +165,7 @@ function ReviewCard({
   const label = executedKeys.includes(item.idempotencyKey) || item.status === "executed"
     ? "Blocked: duplicate key"
     : (serverLabel && item.status === "pending" ? serverLabel : preconditionLabel(precondition));
-  const ready = label === "Ready for preview approval";
+  const ready = label === "Ready for preview approval"&&!stale&&(!durable||!!serverLabel);
   return (
     <article className="flex h-full flex-col rounded-2xl border border-neutral-200 bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -199,10 +204,10 @@ function ReviewCard({
       ) : null}
       {item.status === "pending" ? (
         <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
-          <JobsButton type="button" onClick={() => onPreview(item.id, "approve")} disabled={!ready}>Preview approve</JobsButton>
-          <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "dismiss")}>Preview dismiss</JobsButton>
+          <JobsButton type="button" onClick={() => onPreview(item.id, "approve")} disabled={!ready||busy}>{durable?"Record approval":"Preview approve"}</JobsButton>
+          <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "dismiss")} disabled={busy}>{durable?"Dismiss":"Preview dismiss"}</JobsButton>
         </div>
-      ) : item.status === "approved" ? (
+      ) : item.status === "approved"&&durable ? (<p className="mt-auto pt-3 text-sm text-neutral-600">Approval recorded. No message sent or action executed.</p>) : item.status === "approved" ? (
         <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
           <JobsButton type="button" onClick={() => onPreview(item.id, "execute")}>Preview execute</JobsButton>
           <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "fail")}>Preview fail</JobsButton>
@@ -239,14 +244,17 @@ export function WorkbenchScreen() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [search,setSearch]=useState("");const [statusFilter,setStatusFilter]=useState("all");const [reviewBusy,setReviewBusy]=useState(false);const loadEpoch=useRef(0);
 
-  async function loadIntelligence(nextBusiness: WorkbenchBusinessFilter, reviewItems: WorkbenchReviewItem[]) {
+  async function loadIntelligence(nextBusiness: WorkbenchBusinessFilter, reviewItems: WorkbenchReviewItem[],epoch=loadEpoch.current,durable=false) {
     const data = await postJobs<WorkbenchIntelligenceResult>("/jobs/api/workbench/intelligence", {
       business: nextBusiness,
       reviewItems,
     });
+    if(epoch!==loadEpoch.current)return;
     setSummaries(data.summaries);
     setPreconditions(data.preconditions);
+    if(durable){setReviews(data.reviewItems);return}
     setReviews((current) => {
       const seen = new Set(current.map((item) => item.idempotencyKey));
       const extra = data.reviewItems.filter((item) => !seen.has(item.idempotencyKey));
@@ -255,8 +263,8 @@ export function WorkbenchScreen() {
   }
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
+    let cancelled = false;const epoch=++loadEpoch.current;
+    setLoading(true);setSummaries([]);setPreconditions([]);
     void getJobs<WorkbenchSnapshot>(`/jobs/api/workbench?business=${encodeURIComponent(business)}`)
       .then(async (data) => {
         if (cancelled) return;
@@ -264,7 +272,7 @@ export function WorkbenchScreen() {
         setReviews(data.review.items);
         setError("");
         try {
-          await loadIntelligence(business, data.review.items);
+          await loadIntelligence(business, data.review.items,epoch,data.durable===true);
         } catch {
           if (!cancelled) setSummaries([]);
         }
@@ -281,11 +289,21 @@ export function WorkbenchScreen() {
     };
   }, [business]);
 
-  const trackerJobs = snapshot?.tracker.jobs ?? [];
+  const allTrackerJobs=snapshot?.tracker.jobs??[];
+  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Melbourne",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const trackerJobs=allTrackerJobs.filter(j=>(!search.trim()||[j.workOrderNumber,j.addressDisplay,j.statusLabel,j.tenantFirstName].join(" ").toLowerCase().includes(search.trim().toLowerCase()))&&(statusFilter==="all"||(statusFilter==="today"?!!j.scheduledAt&&Number.isFinite(Date.parse(j.scheduledAt))&&new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Melbourne",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(j.scheduledAt))===today:j.statusLabel===statusFilter)));
   const activity = snapshot?.activity.events ?? [];
-  const pendingCount = useMemo(() => reviews.filter((item) => item.status === "pending").length, [reviews]);
+  const pendingCount = useMemo(() => reviews.filter((item) => item.status === "pending").length+(business==="all"?(snapshot?.unrouted??0):0), [reviews,business,snapshot?.unrouted]);
 
-  function previewReview(id: string, action: "approve" | "dismiss" | "execute" | "fail") {
+  async function previewReview(id: string, action: "approve" | "dismiss" | "execute" | "fail") {
+    if(snapshot?.durable){
+      if(action!=="approve"&&action!=="dismiss"||reviewBusy)return;
+      const item=reviews.find(r=>r.id===id);if(!item)return;
+      setReviewBusy(true);setError("");const epoch=loadEpoch.current;
+      try{const data=await postJobs<{snapshot:WorkbenchSnapshot}>("/jobs/api/workbench/review",{revision:snapshot.revision,business:item.business,idempotencyKey:item.idempotencyKey,evidenceSnapshotHash:item.evidenceSnapshotHash,action,filter:business});
+        if(epoch===loadEpoch.current){setSnapshot(data.snapshot);setReviews(data.snapshot.review.items);await loadIntelligence(business,data.snapshot.review.items,epoch,true)}
+      }catch(caught){setError(caught instanceof JobsClientError?caught.message:"Review could not be saved.")}finally{setReviewBusy(false)}return;
+    }
     setReviews((current) => current.map((item) => {
       if (item.id !== id) return item;
       if (action === "execute") return markReviewExecuted(item);
@@ -295,14 +313,21 @@ export function WorkbenchScreen() {
     }));
   }
 
+  async function acknowledgeUnrouted(messageId:string){
+    if(!snapshot?.durable||reviewBusy)return;setReviewBusy(true);const epoch=loadEpoch.current;setError("");
+    try{const data=await postJobs<{snapshot:WorkbenchSnapshot}>("/jobs/api/workbench/review",{revision:snapshot.revision,action:"ack_unrouted",messageId});if(epoch===loadEpoch.current){setSnapshot(data.snapshot);setReviews(data.snapshot.review.items);await loadIntelligence("all",data.snapshot.review.items,epoch,true)}}catch(caught){setError(caught instanceof JobsClientError?caught.message:"Message review unavailable.")}finally{setReviewBusy(false)}
+  }
+
   async function refreshSync() {
+    if(syncing)return;const epoch=loadEpoch.current;
     setSyncing(true);
     try {
       const data = await postJobs<WorkbenchSyncResponse>("/jobs/api/workbench/sync", { business });
+      if(epoch!==loadEpoch.current)return;
       setSnapshot(data.snapshot);
       setReviews(data.snapshot.review.items);
       setError("");
-      await loadIntelligence(business, data.snapshot.review.items);
+      await loadIntelligence(business, data.snapshot.review.items,epoch,data.snapshot.durable===true);
     } catch (caught: unknown) {
       setError(caught instanceof JobsClientError ? caught.message : "The read-only sync could not finish.");
     } finally {
@@ -312,7 +337,7 @@ export function WorkbenchScreen() {
 
   const summaryByJob = useMemo(() => {
     const map = new Map<string, JobIntelligenceSummary>();
-    for (const summary of summaries) map.set(summary.jobId, summary);
+    for (const summary of summaries) map.set(summary.business+":"+summary.jobId, summary);
     return map;
   }, [summaries]);
   const executedKeys = useMemo(
@@ -334,7 +359,7 @@ export function WorkbenchScreen() {
             <span className="hidden min-[1100px]:flex"><DeskNav current="workbench" /></span>
           </div>
           <h1 className="text-xl font-semibold min-[1100px]:text-2xl">Workbench</h1>
-          <p className="text-sm text-neutral-600">Tracker, review, and activity for Emoro and Emporo. Read-only sync — nothing is sent.</p>
+          <p className="text-sm text-neutral-600">Tracker, review, and activity for Emoro and Emporo. No messages are sent from review.</p>
         </div>
       </header>
 
@@ -344,11 +369,12 @@ export function WorkbenchScreen() {
             {snapshot.staleBanner} · {snapshot.staleBannerZh}. One or more sync sources are stale or failed.
           </p>
         ) : null}
+        {snapshot?.unrouted?<p className="text-sm text-amber-800">{snapshot.unrouted} work messages need company/job confirmation. No automatic routing.</p>:null}
         {error ? <Alert>{error}</Alert> : null}
 
         <div className="flex flex-wrap items-center gap-2">
           <JobsButton type="button" className="w-auto px-4 text-base" onClick={() => void refreshSync()} disabled={syncing}>
-            {syncing ? "Refreshing…" : "Refresh Sync (Read-Only)"}
+            {syncing ? "Refreshing…" : snapshot?.durable?"Refresh evidence":"Refresh Sync (Read-Only)"}
           </JobsButton>
           {snapshot?.sourceMode ? (
             <span className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
@@ -360,7 +386,7 @@ export function WorkbenchScreen() {
             { source: "gmail", status: "sample", label: "Gmail", dataStale: false, lastError: "" },
             { source: "calendar", status: "sample", label: "Calendar", dataStale: false, lastError: "" },
           ]).map((chip) => (
-            <span key={chip.source} className={`rounded-full border px-3 py-1 text-xs font-semibold ${chipClass(chip)}`}>
+            <span key={chip.source} title={chip.lastError} className={`rounded-full border px-3 py-1 text-xs font-semibold ${chipClass(chip)}`}>
               {chip.label}: {chip.status}
             </span>
           ))}
@@ -396,16 +422,18 @@ export function WorkbenchScreen() {
 
         {loading ? <Spinner label="Opening workbench" /> : null}
 
+        {!loading&&tab==="tracker"?<div className="flex gap-2"><input className="min-h-11 flex-1 rounded-xl border border-neutral-300 px-3" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs or work order"/><select aria-label="Status filter" className="min-h-11 rounded-xl border border-neutral-300 px-2" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="today">Today</option>{[...new Set(allTrackerJobs.map(j=>j.statusLabel))].map(s=><option key={s} value={s}>{s}</option>)}</select></div>:null}
         {!loading && tab === "tracker" ? (
           trackerJobs.length === 0 ? (
             <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">No active jobs in this filter.</p>
           ) : (
             <div className="grid gap-3 min-[1100px]:grid-cols-2">
-              {trackerJobs.map((job) => <TrackerCard key={`${job.business}-${job.jobId}`} job={job} summary={summaryByJob.get(job.jobId)} />)}
+              {trackerJobs.map((job) => <TrackerCard key={`${job.business}-${job.jobId}`} job={job} summary={summaryByJob.get(job.business+":"+job.jobId)} />)}
             </div>
           )
         ) : null}
 
+        {!loading&&tab==="review"&&business==="all"&&snapshot?.unroutedEvidence?.length?<section className="rounded-2xl border border-amber-300 p-4 space-y-2"><h2 className="font-semibold">Unassigned work emails</h2><p className="text-sm text-neutral-600">No company was guessed. Check the original email before marking it reviewed.</p>{snapshot.unroutedEvidence.map(m=><div key={m.id} className="border-t pt-2"><p className="text-sm">{m.subject}</p><div className="flex gap-3"><a target="_blank" rel="noopener noreferrer" href={"https://mail.google.com/mail/u/0/#all/"+encodeURIComponent(m.threadId)} className="underline text-sm">Open Gmail</a><button type="button" disabled={reviewBusy} onClick={()=>void acknowledgeUnrouted(m.id)} className="underline text-sm">Mark reviewed</button></div></div>)}</section>:null}
         {!loading && tab === "review" ? (
           reviews.length === 0 ? (
             <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">Nothing waiting for review.</p>
@@ -416,10 +444,11 @@ export function WorkbenchScreen() {
                   key={item.id}
                   item={item}
                   jobStatus={snapshot?.tracker.jobs.find((job) => job.jobId === item.jobId)?.status ?? ""}
-                  currentHash={summaryByJob.get(item.jobId ?? "")?.evidenceSnapshotHash ?? item.evidenceSnapshotHash}
+                  currentHash={summaryByJob.get(item.business+":"+(item.jobId??""))?.evidenceSnapshotHash ?? item.evidenceSnapshotHash}
                   executedKeys={executedKeys}
                   serverLabel={preconditionById.get(item.id)}
                   onPreview={previewReview}
+                  durable={snapshot?.durable} stale={snapshot?.dataStale} busy={reviewBusy}
                 />
               ))}
             </div>

@@ -110,6 +110,7 @@ export function toTrackerJobCard(
     invoiceHref: "/jobs/invoices/editor",
     reportHref: "/jobs/reports/plumbing",
     jobHref: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
+    workOrderNumber:job.workOrderNumber,scheduledAt:job.scheduled,
   };
 }
 
@@ -159,6 +160,7 @@ export function groupTrackerCards(cards: readonly TrackerJobCard[]) {
 /** Platform job status always wins. Email or AI inference never replaces it. */
 export function officialJobStatus(job: JobCoreRecord, inferredStatus = ""): string {
   if (job.status.trim()) return job.status;
+  if(job.manualStatusConfirmed)return "Unconfirmed";
   return inferredStatus.trim();
 }
 

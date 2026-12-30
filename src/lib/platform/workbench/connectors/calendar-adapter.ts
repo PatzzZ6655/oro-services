@@ -97,6 +97,7 @@ async function listCalendarItems(
     page = typeof json.nextPageToken === "string" ? json.nextPageToken : "";
     if (!page) break;
   }
+  if(page)throw new Error("Calendar pagination incomplete; cursor unchanged.");
   return items;
 }
 
@@ -123,7 +124,7 @@ export function createGoogleCalendarClient(input: {
           if (typeof item.id !== "string" || !item.id) continue;
           out.push({
             id: item.id,
-            status: typeof item.status === "string" ? item.status : "confirmed",
+            status: typeof item.status === "string" ? item.status : "unknown",
             summary: typeof item.summary === "string" ? item.summary : "",
             location: typeof item.location === "string" ? item.location : "",
             start: whenOf(item.start),
@@ -140,8 +141,9 @@ export function diffCalendarEvents(
   live: readonly CalendarRawEvent[],
   known: readonly KnownCalendarVisit[],
 ): CalendarDiff {
-  const knownById = new Map(known.filter((row) => row.eventId.trim()).map((row) => [row.eventId, row]));
-  const liveById = new Map(live.map((row) => [row.id, row]));
+  const key=(b:Business,id:string)=>b+":"+id;
+  const knownById = new Map(known.filter((row) => row.eventId.trim()).map((row) => [key(row.business,row.eventId), row]));
+  const liveById = new Map(live.map((row) => [key(row.business,row.id), row]));
   const added: WorkbenchCalendarEvent[] = [];
   const rescheduled: Array<WorkbenchCalendarEvent & { previousStart: string }> = [];
   const cancelled: KnownCalendarVisit[] = [];
@@ -154,26 +156,25 @@ export function diffCalendarEvents(
       start: event.start,
       summary: event.summary,
     };
-    const previous = knownById.get(event.id);
+    const previous = knownById.get(key(event.business,event.id));
     if (event.status === "cancelled") {
       cancelled.push(previous ?? { eventId: event.id, business: event.business, start: event.start, address: event.location });
       continue;
     }
+    if (event.status!=="confirmed") continue;
     if (!previous) {
       added.push(mapped);
       continue;
     }
-    if (previous.start && event.start && previous.start !== event.start) {
+    if (previous.start && event.start && Date.parse(previous.start) !== Date.parse(event.start)) {
       rescheduled.push({ ...mapped, jobId: previous.jobId, previousStart: previous.start });
     }
   }
 
-  for (const visit of known) {
-    if (!visit.eventId.trim()) continue;
-    if (!liveById.has(visit.eventId)) cancelled.push(visit);
-  }
-
-  return { added, rescheduled, cancelled };
+  // A missing event may be out of window, absent from an incremental response,
+  // or on an unread page. It is never proof of cancellation.
+  const unverified=known.filter(v=>v.eventId.trim()&&!liveById.has(key(v.business,v.eventId)));
+  return { added, rescheduled, cancelled, unverified };
 }
 
 function calendarEvidence(diff: CalendarDiff, business: Business | "all"): WorkbenchEvidenceEvent[] {
@@ -211,6 +212,7 @@ function calendarEvidence(diff: CalendarDiff, business: Business | "all"): Workb
       business: visit.business,
       address: visit.address,
       summary: `Calendar visit cancelled: ${visit.eventId}`,
+      boundJobId:visit.jobId,calendarEventId:visit.eventId,calendarStatus:"cancelled",
       occurredAt: visit.start || new Date().toISOString(),
     });
   }
@@ -272,13 +274,14 @@ export function createCalendarAdapter(input: {
         const diff = diffCalendarEvents(events, known);
         adapter.lastDiff = diff;
         const liveEvents: WorkbenchCalendarEvent[] = events
-          .filter((event) => event.status !== "cancelled" && (input.business === "all" || event.business === input.business))
+          .filter((event) => event.status === "confirmed" && (input.business === "all" || event.business === input.business))
           .map((event) => ({
             eventId: event.id,
             business: event.business,
             address: event.location || undefined,
             start: event.start,
             summary: event.summary,
+            verification:"confirmed" as const,
           }));
         return {
           ok: true,

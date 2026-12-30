@@ -49,13 +49,13 @@ export function extractAddressHint(text: string): string {
   return match?.[1]?.replace(/\s+/g, " ").trim() ?? "";
 }
 
-export function classifyGmailBusiness(message: Pick<GmailRawMessage, "from" | "to" | "subject" | "snippet" | "body">, fallback: Business): Business {
+export function classifyGmailBusiness(message: Pick<GmailRawMessage, "from" | "to" | "subject" | "snippet" | "body">, fallback: Business): Business | null {
   const haystack = `${message.from} ${message.to} ${message.subject} ${message.snippet} ${message.body}`.toLowerCase();
   const emporo = /\bemporo\b|info\.emporo@|\bemp[-_ ]?\d/.test(haystack);
   const emoro = /\bemoro\b|info\.emoro@|\bemb[-_ ]?\d/.test(haystack);
   if (emporo && !emoro) return "emporo";
   if (emoro && !emporo) return "emoro";
-  return fallback;
+  return null;
 }
 
 export function gmailPayloadHash(message: GmailRawMessage): string {
@@ -77,7 +77,7 @@ export function normalizeGmailMessage(
 ): WorkbenchEvidenceInput & { payloadHash: string; direction: "inbound" | "outbound" } {
   const mailbox = (process.env.GMAIL_USER ?? "").trim().toLowerCase();
   const from = message.from.toLowerCase();
-  const direction: "inbound" | "outbound" = mailbox && from.includes(mailbox) ? "outbound" : "inbound";
+  const direction: "inbound" | "outbound" = [mailbox,"pat.z@orosvc.com","info.emoro@orosvc.com","info.emporo@orosvc.com","info@orosvc.com"].filter(Boolean).some(v=>from.includes(v)) ? "outbound" : "inbound";
   const text = `${message.subject}\n${message.snippet}\n${message.body}`;
   const workOrderNumber = extractWorkOrderNumber(text);
   const address = extractAddressHint(text);
@@ -285,7 +285,7 @@ export function createGmailAdapter(input: {
         const fresh = dedupeGmailMessages(messages, window.seenIds ?? []);
         const evidence = fresh.flatMap((message) => {
           const business = classifyGmailBusiness(message, fallback);
-          if (input.business !== "all" && business !== input.business) return [];
+          if (!business||input.business !== "all" && business !== input.business) return [];
           return [normalizeGmailMessage(message, business)];
         });
         return {

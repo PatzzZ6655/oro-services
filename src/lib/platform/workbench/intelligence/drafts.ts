@@ -80,6 +80,7 @@ export function buildIntelligenceDraft(input: {
   workItems?: readonly string[];
 }): IntelligenceDraft | undefined {
   if (input.rules.closed) return undefined;
+  if (/^Intro sent; access\/booking not verified|^Latest matched email includes a quotation/i.test(input.rules.currentBlocker)) return undefined;
   const brand = companyLabel(input.job.business);
   const agency = agencyCompanyName(input.agencyName, input.job);
   const first = tenantGreetingName(input.job);

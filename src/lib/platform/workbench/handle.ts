@@ -1,3 +1,7 @@
+import {a12Enabled} from "@/lib/platform/workbench/a12/schema";
+import {openA12Query} from "@/lib/platform/workbench/a12/runtime";
+import {loadA12State,emptyA12State} from "@/lib/platform/workbench/a12/store";
+import {a12Snapshot} from "@/lib/platform/workbench/a12/sync";
 import { buildWorkbenchSnapshot, parseWorkbenchBusiness, sampleWorkbenchSnapshot } from "@/lib/platform/workbench/aggregator";
 import { readPlatformWorkbench } from "@/lib/platform/workbench/connectors/platform-reader";
 import type { SourceHealthChip } from "@/lib/platform/workbench/connectors/types";
@@ -16,6 +20,7 @@ function sampleSources(error: string): SourceHealthChip[] {
 export async function workbenchBootstrap(url: string): Promise<WorkbenchSnapshot> {
   const parsed = new URL(url);
   const business = parseWorkbenchBusiness(parsed.searchParams.get("business"));
+  if(a12Enabled()){try{return a12Snapshot(await loadA12State(await openA12Query()),business)}catch{return a12Snapshot(emptyA12State(),business)}}
   const platform = await readPlatformWorkbench();
   const last = lastWorkbenchSyncState();
 

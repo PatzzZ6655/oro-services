@@ -106,11 +106,13 @@ export function matchEvidenceToJobs(
   const workOrderHits = uniqueJobs(pool.filter((job) => jobMatchesWorkOrder(job, event.workOrderNumber)));
   const addressHits = uniqueJobs(jobs.filter((job) => jobMatchesAddressOrContact(job, event)));
   const addressCluster = sameAddressCluster(jobs, event.address ?? "");
-  const candidates = uniqueJobs([...threadHits, ...workOrderHits, ...addressHits, ...addressCluster]);
+  const boundHits=event.boundJobId?pool.filter(j=>compactId(j.jobId)===compactId(event.boundJobId)):[];
+  const calendarHits=event.calendarEventId?pool.filter(j=>j.calendarEventId===event.calendarEventId):[];
+  const candidates = event.calendarEventId||event.boundJobId?uniqueJobs([...boundHits,...calendarHits]):uniqueJobs([...threadHits, ...workOrderHits, ...addressHits, ...addressCluster]);
 
   const sameAddressMulti = addressCluster.length > 1;
   const dualCompany = dualCompanySimilarAddress(addressCluster.length > 0 ? addressCluster : candidates);
-  const ambiguous = sameAddressMulti || dualCompany || candidates.length > 1;
+  const ambiguous = (event.calendarEventId||event.boundJobId?false:sameAddressMulti || dualCompany) || candidates.length > 1 || candidates.some(j=>j.business!==event.business);
 
   let matchStatus: WorkbenchMatchStatus = "unmatched";
   let matchedJobId: string | null = null;
@@ -148,8 +150,11 @@ export function calendarEventMatchesJob(
   event: WorkbenchCalendarEvent,
   job: JobCoreRecord,
 ): boolean {
-  if (event.jobId && compactId(event.jobId) === compactId(job.jobId) && event.business === job.business) return true;
-  if (event.address && similarAddress(event.address, job.address) && event.business === job.business) return true;
+  if(event.business!==job.business||event.verification==="unverified"||event.verification==="tentative")return false;
+  if(event.jobId&&compactId(event.jobId)!==compactId(job.jobId))return false;
+  if(job.calendarEventId)return event.eventId===job.calendarEventId;
+  if (event.jobId) return compactId(event.jobId) === compactId(job.jobId);
+  // Identical street addresses are not proof of the same unit, tenant or visit.
   return false;
 }
 
@@ -208,16 +213,19 @@ export function reconcileWorkbenchEvidence(input: {
 
   for (const job of input.jobs) {
     displayedStatus[job.jobId] = job.status;
+    displayedStatus[job.business+":"+job.jobId] = job.status;
+    if(job.calendarEventId&&input.calendarEvents.some(e=>e.business===job.business&&e.eventId===job.calendarEventId&&e.verification==="unverified"))unverifiedJobIds.push(job.jobId,job.business+":"+job.jobId);
   }
 
   for (const [index, match] of matches.entries()) {
     const event = input.evidence[index]!;
     const job = match.matchedJobId
-      ? input.jobs.find((row) => row.jobId === match.matchedJobId)
+      ? input.jobs.find((row) => row.jobId === match.matchedJobId&&row.business===event.business)
       : undefined;
 
     if (job && match.inferredStatus) {
       displayedStatus[job.jobId] = resolveDisplayedStatus(job, match.inferredStatus);
+      displayedStatus[job.business+":"+job.jobId] = resolveDisplayedStatus(job, match.inferredStatus);
     }
 
     if (match.matchStatus === "ambiguous_manual") {
@@ -241,10 +249,17 @@ export function reconcileWorkbenchEvidence(input: {
     }
 
     const target = job ?? (match.candidateJobIds.length === 1
-      ? input.jobs.find((row) => row.jobId === match.candidateJobIds[0])
+      ? input.jobs.find((row) => row.jobId === match.candidateJobIds[0]&&row.business===event.business)
       : undefined);
+    if(match.matchStatus==="unmatched"&&event.source==="gmail"&&event.direction==="inbound"&&/\b(?:work\s*order|maintenance request|repair request)\b/i.test(event.summary)){
+      reviewItems.push(buildReviewItem({jobId:null,business:event.business,kind:"ambiguous_match",priority:"normal",title:"New work email — needs job matching",summary:event.summary,evidenceSource:"gmail",conflictWarnings:["No existing job matched; no job created"],evidenceSnapshotHash:match.payloadHash,createdAt:now,payload:{externalId:event.externalId,threadId:event.threadId,sends:false}}));
+    }
+    if (event.calendarStatus==="cancelled"&&job){
+      unverifiedJobIds.push(job.jobId,job.business+":"+job.jobId);
+      reviewItems.push(buildReviewItem({jobId:job.jobId,business:job.business,kind:"booking_conflict",priority:"urgent",title:"Calendar cancellation — review",summary:"Calendar explicitly reports cancellation of the linked visit. Confirm the platform job; no status was changed.",evidenceSource:"calendar",conflictWarnings:["Explicit cancellation; manual confirmation"],evidenceSnapshotHash:match.payloadHash,createdAt:now,payload:{externalId:match.externalId}}));
+    }
     if (bookingUnverified(match, target, input.calendarEvents)) {
-      if (target) unverifiedJobIds.push(target.jobId);
+      if (target) unverifiedJobIds.push(target.jobId,target.business+":"+target.jobId);
       reviewItems.push(buildReviewItem({
         jobId: target?.jobId ?? null,
         business: event.business,
