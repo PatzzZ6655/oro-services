@@ -119,6 +119,9 @@ const CLOSED_REASONS = new Set([
   "migration_ledger_incomplete",
   "migration_ledger_unexpected",
   "migration_ledger_unavailable",
+  "schema_074_requires_073",
+  "schema_074_incomplete",
+  "schema_074_ledger_mismatch",
   "approval_plan_sha256_mismatch",
   "org_mismatch",
   "database_url_required",
@@ -254,6 +257,7 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST, "071_a11_link_persistence.sql"] as const;
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071, "072_a11b_formal_quote_pdf.sql"] as const;
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072, "073_a12_workbench_persistence.sql"] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_074 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073, "074_n2_authority_registry.sql"] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
 export function sha256Hex(bytes: Uint8Array | string): string {
@@ -552,7 +556,8 @@ export async function assertMigrationChecksumIntegrity(input: {
     const post071 = recordedIds.has("071_a11_link_persistence.sql");
     const post072 = recordedIds.has("072_a11b_formal_quote_pdf.sql");
     const post073=recordedIds.has("073_a12_workbench_persistence.sql");
-    const expectedList = post073?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073:post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
+    const post074=recordedIds.has("074_n2_authority_registry.sql");
+    const expectedList = post074?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_074:post073?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073:post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071
       : post070
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST
@@ -568,6 +573,7 @@ export async function assertMigrationChecksumIntegrity(input: {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
     if (post070 && !post069) return { ok: false, reason: "schema_070_requires_069" };
+    if(post074&&!post073)return {ok:false,reason:"schema_074_requires_073"};
     if(post073&&!post072)return {ok:false,reason:"schema_073_requires_072"};
     if (post072 && !post071) return {ok:false,reason:"schema_072_requires_071"};
     if (post071 && !post070) return {ok:false,reason:"schema_071_requires_070"};
@@ -594,6 +600,21 @@ export async function assertMigrationChecksumIntegrity(input: {
     if (!post070 && admission !== "absent") return { ok: false, reason: "schema_070_ledger_mismatch" };
     const consistent = await assertAdmissionLedgerConsistent(input.query);
     if (!consistent.ok) return consistent;
+    if (post073) {
+      // An additive N2 registry must not disable existing A9 safe-entry/recovery.
+      // The exact 074 ledger and formal schema are required together; no broad
+      // future-migration whitelist and no dependence on N2 runtime switches.
+      try {
+        if (post074) {
+          const { n2FormalSchemaReady } = await import("@/lib/platform/cutover/n2-formal-schema");
+          if (!await n2FormalSchemaReady(input.query)) return {ok:false,reason:"schema_074_incomplete"};
+        } else {
+          const rows=await input.query<{present:boolean}>(`SELECT EXISTS(SELECT 1 FROM unnest(ARRAY['job_source_authority','job_source_alias','job_source_authority_audit','job_calendar_historical_holds','job_source_automation_holds']) AS t(name) WHERE to_regclass('platform.'||name) IS NOT NULL) AS present`);
+          if (rows.length!==1 || typeof rows[0]?.present!=="boolean") return {ok:false,reason:"schema_074_incomplete"};
+          if (rows[0].present) return {ok:false,reason:"schema_074_ledger_mismatch"};
+        }
+      } catch { return {ok:false,reason:"schema_074_incomplete"}; }
+    }
     if(post072){const {a12SchemaStatus}=await import("@/lib/platform/workbench/a12/schema");const a12=await a12SchemaStatus(input.query);if(post073&&a12!=="ready")return {ok:false,reason:"schema_073_incomplete"};if(!post073&&a12!=="absent")return {ok:false,reason:"schema_073_ledger_mismatch"};}
     if (post071 && !post072) {
       const [{exists:formalTable}={exists:true}]=await input.query<{exists:boolean}>("SELECT to_regclass('platform.quote_formal_pdfs') IS NOT NULL AS exists");
