@@ -1,4 +1,4 @@
-import { chaseNextStatus, type ChaseStep } from "@/lib/job-status/chase";
+import { chaseNextStatus, type ChaseStep } from "@/lib/job-status/chase-shared";
 import { returnVisitStatus } from "@/lib/job-status/map";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
 

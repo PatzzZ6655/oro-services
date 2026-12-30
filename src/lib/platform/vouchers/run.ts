@@ -1,3 +1,4 @@
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { businessLabel, type ApplyVoucherResult, type Business, type JobsResult } from "@/lib/jobs-app/types";
 import { cleanVoucherCode, decideNativeVoucher, notionPageId } from "@/lib/jobs-app/voucher";
 import { normalizePhone } from "@/lib/jobs-app/phones";
@@ -118,6 +119,7 @@ export function voucherIsoDay(date: Date): string {
 
 /** True when this job already has a voucher row. A failed read counts as existing so a second row is not created. */
 export async function jobHasVoucher(business: Business, jobId: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  try{const guard=await openN2AutomationGuard();if(await guard?.(jobId))return true}catch{return true}
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobId)) {
     const opened = await openVoucherQuery();
@@ -126,7 +128,7 @@ export async function jobHasVoucher(business: Business, jobId: string, fetchImpl
       `SELECT code FROM platform.vouchers WHERE replace(job_id, '-', '') = replace($1, '-', '') LIMIT 1`,
       [jobId],
     ).catch(() => null);
-    if (!rows) return false;
+    if (!rows) return true;
     return rows.length > 0;
   }
   const headers = notionHeaders();
@@ -146,6 +148,7 @@ export async function jobHasVoucher(business: Business, jobId: string, fetchImpl
 }
 
 export async function createNotionVoucher(input: { code: string; business: Business; jobId: string; address: string; names: string; phones: string; now?: Date; fetchImpl?: typeof fetch }): Promise<boolean> {
+  try{const guard=await openN2AutomationGuard();if(await guard?.(input.jobId))return false}catch{return false}
   const headers = notionHeaders();
   if (!headers) return false;
   const now = input.now ?? new Date();
@@ -180,6 +183,7 @@ export async function recordIssuedVoucher(input: {
   recordCopy?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<{ saved: boolean }> {
+  try{const guard=await openN2AutomationGuard(undefined,input.env);if(await guard?.(input.jobId))return {saved:false}}catch{return {saved:false}}
   const code = cleanVoucherCode(input.code);
   const realLeave = input.recordCopy === true;
   if (!code || (!realLeave && !nativeVouchersAllowed(input.phones, input.env))) return { saved: false };
@@ -279,8 +283,9 @@ export async function redeemNativeVoucher(input: {
   env?: object;
   now?: Date;
 }): Promise<JobsResult<ApplyVoucherResult> | null> {
-  if (!nativeVouchersEnabled(input.env)) return null;
   const jobId = notionPageId(input.jobRef);
+  try{const guard=await openN2AutomationGuard(undefined,input.env);if(guard&&await guard(jobId))return {status:409,body:{ok:false,error:"upstream",message:"This historical job requires a reviewed voucher action."}}}catch{return {status:503,body:{ok:false,error:"upstream",message:"Job authority could not be verified."}}}
+  if (!nativeVouchersEnabled(input.env)) return null;
   const code = cleanVoucherCode(input.code);
   if (!jobId || !code) return null;
   const contacts = await smsJobContacts(input.business, jobId, input.fetchImpl, true);

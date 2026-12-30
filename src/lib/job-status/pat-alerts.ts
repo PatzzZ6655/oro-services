@@ -1,3 +1,5 @@
+import {n2PreviewQuery} from "@/lib/platform/cutover/n2-preview-query";
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import type { Query } from "@/lib/jobs/queries";
 import {
   chaseAlertWhen,
@@ -74,11 +76,13 @@ async function seedClock(query: Query): Promise<Date | null> {
  * and real visits whose start has already passed, so Pat is not sent the backlog.
  * Later runs leave that mark in place. Test jobs are not marked.
  */
-export async function ensurePatAlertSeed(input: { env: object; query: Query; now?: Date }): Promise<{ seeded: boolean; chases: number; visits: number; at: string }> {
+export async function ensurePatAlertSeed(input: { env: object; query: Query; now?: Date }): Promise<{ seeded: boolean; chases: number; visits: number; at: string;held?:number }> {
   if (!patAlertsRealJobs(input.env)) return { seeded: false, chases: 0, visits: 0, at: "" };
   const now = input.now ?? new Date();
   const existing = await seedClock(input.query);
   if (existing) return { seeded: false, chases: 0, visits: 0, at: existing.toISOString() };
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env);
+  if(authorityGuard)throw Error("N2 requires the existing verified Pat-alert seed; do not reseed legacy history.");
   const chases = await input.query<ChaseRow>(chaseOpenSql);
   let chaseCount = 0;
   for (const row of chases) {
@@ -111,20 +115,24 @@ export async function ensurePatAlertSeed(input: { env: object; query: Query; now
 export async function previewPatAlerts(input: { env: object; query: Query; now?: Date }): Promise<{
   patAlertsRealJobs: boolean;
   seeded: boolean;
+  held?:number;
   suppressed: { chases: number; visits: number };
   now: PatAlertItem[];
   next24h: PatAlertItem[];
 }> {
   const now = input.now ?? new Date();
-  const stored = await seedClock(input.query);
+  const query=n2PreviewQuery(input.query);
+  const authorityGuard=await openN2AutomationGuard(query,input.env);
+  const stored = await seedClock(query);
   const seededAt = stored ?? now;
-  const chases = await input.query<ChaseRow>(chaseOpenSql);
-  const visits = await input.query<VisitRow>(visitAlertSql);
+  const chases = await query<ChaseRow>(chaseOpenSql);
+  const visits = await query<VisitRow>(visitAlertSql);
   const dueNow: PatAlertItem[] = [];
   const later: PatAlertItem[] = [];
   let suppressedChases = 0;
-  let suppressedVisits = 0;
+  let suppressedVisits = 0,held=0;
   for (const row of chases) {
+    if(await authorityGuard?.(row.job_id)){held++;continue}
     if (isTestJob(row.phone)) continue;
     const recordedAt = iso(row.recorded_at);
     if (chaseBacklog({ phone: row.phone, flow: row.flow, recordedAt, seededAt })) {
@@ -153,6 +161,7 @@ export async function previewPatAlerts(input: { env: object; query: Query; now?:
     (plan.when === "now" ? dueNow : later).push(item);
   }
   for (const row of visits) {
+    if(await authorityGuard?.(row.job_id)){held++;continue}
     const start = visitStart(row);
     if (!start) continue;
     const phones = phonesOf(row.tenants ?? "");
@@ -174,5 +183,5 @@ export async function previewPatAlerts(input: { env: object; query: Query; now?:
     };
     (plan.when === "now" ? dueNow : later).push(item);
   }
-  return { patAlertsRealJobs: patAlertsRealJobs(input.env), seeded: stored !== null, suppressed: { chases: suppressedChases, visits: suppressedVisits }, now: dueNow, next24h: later };
+  return { patAlertsRealJobs: patAlertsRealJobs(input.env), seeded: stored !== null, suppressed: { chases: suppressedChases, visits: suppressedVisits }, now: dueNow, next24h: later,...(held?{held}:{}) };
 }

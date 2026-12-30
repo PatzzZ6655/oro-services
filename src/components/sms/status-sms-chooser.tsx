@@ -6,7 +6,7 @@ import { firstName } from "@/lib/jobs-app/contact-groups";
 import { smsSendPhones } from "@/lib/jobs-app/temporary-contact";
 import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
-import { chaseSmsKind } from "@/lib/job-status/chase";
+import { chaseSmsKind } from "@/lib/job-status/chase-shared";
 import { MessageSentButton } from "@/components/sms/message-sent-button";
 import { scheduleHref } from "@/lib/job-status/booking-plan";
 import { quoteFirstChosen } from "@/lib/jobs-app/job-details";

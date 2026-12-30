@@ -1,3 +1,5 @@
+import {openN2AutomationGuard,reportN2AutomationHolds} from "@/lib/platform/cutover/n2-automation";
+import {neonOnlyOn} from "@/lib/platform/cutover/flags";
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { platformSources } from "@/lib/platform/catalog";
@@ -19,6 +21,7 @@ export type AftercareReminderSummary = {
   skipped: string;
   sent: number;
   failed: number;
+  held?:number;
   warranties: { id: string; result: "sent" | "would send" | "skipped" | "failed"; reason?: string }[];
 };
 
@@ -114,6 +117,7 @@ export async function runAftercareReminders(input: {
   env: Record<string, string | undefined>;
   today: string;
   dryRun: boolean;
+  fixtureHoldCapture?:boolean;
   now?: Date;
   query: Query | null;
   fetchImpl: typeof fetch;
@@ -122,58 +126,73 @@ export async function runAftercareReminders(input: {
   if (!nativeAftercareRunEnabled(input.env)) return { skipped: "off", sent: 0, failed: 0, warranties: [] };
   if (!aftercareReminderOpen(input.now ?? new Date())) return { skipped: "outside 07:30-17:30", sent: 0, failed: 0, warranties: [] };
   if (!input.query) return { skipped: "no database", sent: 0, failed: 0, warranties: [] };
-  const token = input.env.NOTION_TOKEN?.trim() ?? "";
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env,input.fixtureHoldCapture===true,true);
+  const onlyNeon=neonOnlyOn(input.env);
+  const token = onlyNeon?"":input.env.NOTION_TOKEN?.trim() ?? "";
   const start = warrantyStartForReminder(input.today);
   if (!start) return { skipped: "no date", sent: 0, failed: 0, warranties: [] };
   const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
   const { neonOwnsJob } = await import("@/lib/platform/cutover/source");
-  const ownedDue = neonPrimaryOn(input.env) && input.query
-    ? await input.query<{ notion_id: string; start_date: string | null; title: string | null; address: string | null; created_at: string | Date | null }>(
-      `SELECT w.notion_id, w.start_date, j.title, j.address, j.notion_created_at AS created_at
+  if(authorityGuard&&!onlyNeon&&!token)throw Error("N2 mixed warranty source unavailable");
+  const ownedDue = (neonPrimaryOn(input.env)||authorityGuard||onlyNeon) && input.query
+    ? await input.query<{ notion_id: string; job_id:string; start_date: string | null; title: string | null; address: string | null; created_at: string | Date | null }>(
+      `SELECT w.notion_id, w.start_date, j.title, j.address, j.notion_created_at AS created_at,w.job_id
        FROM platform.warranties w
        JOIN platform.jobs j ON j.notion_id = w.job_id
        WHERE w.start_date = $1`,
       [start],
-    ).catch(() => [])
+    ).catch(e=>{if(authorityGuard)throw e;return []})
     : [];
-  const ownedIds = new Set(ownedDue.filter((row) => neonOwnsJob(row.created_at, input.env)).map((row) => row.notion_id.replace(/-/g, "")));
-  if (!token && ownedIds.size === 0) return { skipped: "no notion", sent: 0, failed: 0, warranties: [] };
+  const ownedIds = new Set(ownedDue.filter((row) => onlyNeon||neonOwnsJob(row.created_at, input.env)).map((row) => row.notion_id.replace(/-/g, "")));
+  if (!token && ownedIds.size === 0&&!authorityGuard) return { skipped: "no notion", sent: 0, failed: 0, warranties: [] };
   const summary: AftercareReminderSummary = { skipped: "", sent: 0, failed: 0, warranties: [] };
+  const held=new Set<string>();
+  const candidates:{id:string;started:string;title:string;address:string}[]=[];
+  const isHeld=async(jobId:string|undefined,id:string)=>{
+   if(await authorityGuard?.(jobId,{flow:"warranty-reminder",eventIdentity:JSON.stringify([id,start,input.today]),dryRun:input.dryRun})){
+    const key=id.replace(/-/g,"");
+    if(!held.has(key))summary.warranties.push({id,result:"skipped",reason:"n2_authority_review"});
+    held.add(key);return true;
+   }return false;
+  };
   for (const row of ownedDue) {
-    if (!neonOwnsJob(row.created_at, input.env)) continue;
-    await remindOne(input, summary, {
-      id: row.notion_id,
-      started: (row.start_date ?? "").slice(0, 10),
-      title: row.title ?? "",
-      address: row.address ?? "",
-    });
+    if(await isHeld(row.job_id,row.notion_id))continue;
+    if (!onlyNeon&&!neonOwnsJob(row.created_at, input.env)) continue;
+    candidates.push({id:row.notion_id,started:(row.start_date??"").slice(0,10),title:row.title??"",address:row.address??""});
   }
-  if (!token) return summary;
-  const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${platformSources.emoro.warranties}/query`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
-    body: JSON.stringify({ page_size: 20, filter: { property: "Start Date", date: { equals: start } } }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) return { skipped: "warranty read failed", sent: 0, failed: 0, warranties: [] };
-  const json = (await response.json()) as { results?: { id?: string; properties?: Record<string, unknown> }[] };
-  for (const page of json.results ?? []) {
-    const id = page.id ?? "";
-    if (ownedIds.has(id.replace(/-/g, ""))) continue;
-    const properties = page.properties ?? {};
-    const jobId = relationId(properties.Job);
-    const jobResponse = jobId ? await input.fetchImpl(`https://api.notion.com/v1/pages/${jobId}`, {
-      headers: { authorization: `Bearer ${token}`, "notion-version": notionVersion },
-      signal: AbortSignal.timeout(20_000),
-    }) : null;
-    const jobJson = jobResponse?.ok ? (await jobResponse.json()) as { properties?: Record<string, unknown> } : null;
-    const jobProps = jobJson?.properties ?? {};
-    await remindOne(input, summary, {
-      id,
-      started: dateStart(properties["Start Date"]),
-      title: plain(jobProps.Job),
-      address: plain(properties["Property (rollup)"]) || plain(jobProps["Property Address (rollup)"]) || plain(jobProps.Address),
+  // N2 consumes a verified complete legacy batch before any email/claim.
+  // Keep the former non-N2 behavior, including first-page size and order.
+  if(!authorityGuard){for(const row of candidates)await remindOne(input,summary,row);candidates.length=0;}
+  if(token){
+   let cursor="";
+   for(let pageNumber=0;pageNumber<(authorityGuard?20:1);pageNumber++){
+    const response = await input.fetchImpl(`https://api.notion.com/v1/data_sources/${platformSources.emoro.warranties}/query`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "notion-version": notionVersion },
+      body: JSON.stringify({page_size:authorityGuard?100:20,filter:{property:"Start Date",date:{equals:start}},...(cursor?{start_cursor:cursor}:{})}),signal:AbortSignal.timeout(20_000),
     });
+    if(!response.ok){if(authorityGuard)throw Error("N2 warranty source unavailable");return {...summary,skipped:"warranty read failed"}}
+    const json=await response.json() as {results?:{id?:string;properties?:Record<string,unknown>}[];has_more?:boolean;next_cursor?:string|null};
+    if(authorityGuard&&(!Array.isArray(json.results)||typeof json.has_more!=="boolean"))throw Error("N2 warranty pagination invalid");
+    for(const page of json.results??[]){
+      const id=page.id??"";
+      if(ownedIds.has(id.replace(/-/g,"")))continue;
+      const properties=page.properties??{};
+      const jobId=relationId(properties.Job);
+      if(await isHeld(jobId,id))continue;
+      const jobResponse=jobId?await input.fetchImpl(`https://api.notion.com/v1/pages/${jobId}`,{headers:{authorization:`Bearer ${token}`,"notion-version":notionVersion},signal:AbortSignal.timeout(20_000)}):null;
+      if(authorityGuard&&!jobResponse?.ok)throw Error("N2 warranty job proof unavailable");
+      const jobJson=jobResponse?.ok?await jobResponse.json() as {properties?:Record<string,unknown>}:null;
+      const jobProps=jobJson?.properties??{};
+      const row={id,started:dateStart(properties["Start Date"]),title:plain(jobProps.Job),address:plain(properties["Property (rollup)"])||plain(jobProps["Property Address (rollup)"])||plain(jobProps.Address)};
+      if(authorityGuard)candidates.push(row);else await remindOne(input,summary,row);
+    }
+    if(!json.has_more||!authorityGuard)break;
+    if(!json.next_cursor||json.next_cursor===cursor||pageNumber===19)throw Error("N2 warranty cursor incomplete");
+    cursor=json.next_cursor;
+   }
   }
-  return summary;
+  const seen=new Set<string>();
+  for(const row of candidates){const key=row.id.replace(/-/g,"");if(!key||seen.has(key))throw Error("N2 warranty duplicate identity");seen.add(key)}
+  for(const row of candidates)await remindOne(input,summary,row);
+  return {...summary,...reportN2AutomationHolds("warranty-reminder",held.size)};
 }

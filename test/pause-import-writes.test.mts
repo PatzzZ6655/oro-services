@@ -64,7 +64,11 @@ mock.module("@neondatabase/serverless", {
     neon: () => ({
       query: async (text: string) => {
         sqlCalls.push(text);
+        // This fixture models the pre-N2 schema. A missing/invalid result is
+        // intentionally a runtime hold, not evidence of a legacy database.
+        if(text.includes("to_regclass('platform.job_source_authority')"))return [{authority:false,aliases:false,audit:false,historical:false,ledger:true,holds:false,db:"neondb",host:"192.0.2.1",branch:testBranchId,project:"holy-heart-67062063",endpoint:"ep-floral-hill-a7fyjkwf"}];
         if (text.includes("neon.branch_id")) return [{ branch: testBranchId }];
+        if(text.includes("n2_authority_registry[.]sql"))return [{n:0}];
         return [];
       },
     }),
@@ -107,6 +111,7 @@ function withEnv(run: () => Promise<void>): Promise<void> {
     "GOOGLE_CLIENT_SECRET",
     "GOOGLE_DRIVE_REFRESH_TOKEN",
     "PLATFORM_NEON_ONLY",
+    "PLATFORM_N2_AUTHORITY_REQUIRED",
     "PLATFORM_AUTOMATION_LIVE",
   ] as const;
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
@@ -122,6 +127,7 @@ function withEnv(run: () => Promise<void>): Promise<void> {
   delete process.env.GOOGLE_CLIENT_SECRET;
   delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
   delete process.env.PLATFORM_NEON_ONLY;
+  delete process.env.PLATFORM_N2_AUTHORITY_REQUIRED;
   delete process.env.PLATFORM_AUTOMATION_LIVE;
   return run().finally(() => {
     for (const key of keys) {

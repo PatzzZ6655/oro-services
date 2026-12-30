@@ -1,8 +1,11 @@
+import {chaseWindow,chaseNextStatus,type ChaseStep} from "./chase-shared";
+export {testChasePhone,chaseNextStatus,chaseSmsKind,melbourneHour,chaseWindow,type ChaseStep} from "./chase-shared";
+import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime} from "@/lib/platform/cutover/n2-automation";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Query } from "@/lib/jobs/queries";
 import { emergencyHelpDraft, tenantChaseEmail, tenantChaseSms } from "@/lib/job-status/copy";
 import { bookingTargetStatus } from "@/lib/job-status/booking-plan";
-import { bookedStatus, contactingTenantStatusOrder } from "@/lib/job-status/map";
+import { bookedStatus } from "@/lib/job-status/map";
 import { isTestJob, logSkippedNotTest, patAlertsRealJobs, patTelegramAllowed } from "@/lib/platform/test-job";
 import { editOriginalReminder, pageUrlKeyboard } from "@/lib/job-status/telegram-handled";
 
@@ -10,48 +13,14 @@ import { editOriginalReminder, pageUrlKeyboard } from "@/lib/job-status/telegram
 export const chaseWaitMs = 24 * 60 * 60 * 1000;
 export const emergencyChaseWaitMs = 2 * 60 * 60 * 1000;
 
-export const testChasePhone = "0430016655";
-
 export const alertSkippedLog = "Telegram alert skipped: bot token or chat id is not set.";
 
 /** A Telegram page link stays valid for two hours from the moment the button is tapped. */
 export const chasePageTtlMs = 2 * 60 * 60 * 1000;
 
-export type ChaseStep = 1 | 2 | 3;
-
 /** Chase and key reminders. Feedback alerts stay on TELEGRAM_ALERTS_ENABLED and do not turn this on. */
 export function chaseEnabled(env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string } = {}): boolean {
   return (env as { CHASE_REMINDERS_ENABLED?: string }).CHASE_REMINDERS_ENABLED === "1";
-}
-
-const stageChaseStatuses = ["Quoting (Contacting Tenant)", "In Progress (Contacting Tenant)", "Aftercare (Contacting Tenant)"];
-
-/**
- * Direct jobs move Contacting Tenant 1, then 2, then 3 Cc PM.
- * Contacting Tenant 0 is only "created, not contacted".
- * A quote, in-progress, or aftercare contacting label stays put while the step number advances.
- */
-export function chaseNextStatus(step: ChaseStep, current = ""): string {
-  if (stageChaseStatuses.includes(current.trim())) return current.trim();
-  if (step === 1) return contactingTenantStatusOrder[1];
-  if (step === 2) return contactingTenantStatusOrder[2];
-  return contactingTenantStatusOrder[3];
-}
-
-export function chaseSmsKind(templateId: string): ChaseStep | null {
-  if (templateId === "first-visit") return 1;
-  if (templateId === "follow-up") return 2;
-  return null;
-}
-
-export function melbourneHour(now = new Date()): number {
-  return Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hourCycle: "h23" }).format(now));
-}
-
-/** Normal reminders only run from 08:00 through 20:59 Melbourne. */
-export function chaseWindow(now = new Date()): boolean {
-  const hour = melbourneHour(now);
-  return hour >= 8 && hour < 21;
 }
 
 export function chaseDue(recordedAt: string, statusNow: string, snapshot: string, now = new Date(), waitMs = chaseWaitMs): boolean {
@@ -453,9 +422,10 @@ export async function runChaseNag(input: {
   env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
   now?: Date;
   origin?: string;
+  fixtureHoldCapture?:boolean;
   query: Query;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
-}): Promise<{ sent: number; reason: string }> {
+}): Promise<{ sent: number; reason: string; held?:number }> {
   const env = input.env as { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
   if (!chaseEnabled(env)) return { sent: 0, reason: "disabled" };
   const now = input.now ?? new Date();
@@ -467,6 +437,7 @@ export async function runChaseNag(input: {
     return { sent: 0, reason: "unconfigured" };
   }
   if (secret.length < 16) return { sent: 0, reason: "secret" };
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env,input.fixtureHoldCapture===true,true);
   const seededAt = await readPatAlertSeed(input.query, env);
   const rows = await input.query<{
     id: string;
@@ -482,8 +453,10 @@ export async function runChaseNag(input: {
     reminder_paused_at: string | Date | null;
     flow: string | null;
   }>(chaseOpenSql);
-  let sent = 0;
+  let sent = 0,held=0;
   for (const row of rows) {
+    const observed=n2ObservationTime(row.recorded_at);
+    if(await authorityGuard?.(row.job_id,{flow:"chase",eventIdentity:JSON.stringify([row.id,observed,row.step,row.status_snapshot])})){held++;continue}
     if (row.reminder_paused_at) continue;
     const statusNow = (row.status_now ?? "").trim();
     const recordedAt = asIso(row.recorded_at);
@@ -500,7 +473,7 @@ export async function runChaseNag(input: {
     await input.query(`UPDATE platform.tenant_chases SET reminded_at = now() WHERE id = $1`, [row.id]);
     sent += 1;
   }
-  return { sent, reason: "done" };
+  return { sent, reason: "done",...reportN2AutomationHolds("chase",held) };
 }
 
 /** Forum topic for chase and key reminders. Unset or non-numeric leaves the message in the chat root. */

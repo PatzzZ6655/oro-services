@@ -1,3 +1,4 @@
+import { openN2Runtime,n2BackupHeld } from "./n2-runtime";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
@@ -121,6 +122,8 @@ export async function enqueueNotionBackup(input: {
     if (neonOnlyOn(input.env ?? process.env)) return { queued: false, skipped: "neon-only" };
     const db = input.query === undefined ? await openBackupQuery() : input.query;
     if (!db || !input.notionId.trim()) return { queued: false, skipped: "no-database" };
+    const n2=await openN2Runtime(db,input.env??process.env);
+    if(n2&&await n2BackupHeld(n2,{kind:input.kind,notionId:input.notionId,business:input.business}))return {queued:false,skipped:"n2-authority-hold"};
     const subject = { ...(input.subject ?? {}) };
     let skip = backupSkipReason(subject, input.env ?? process.env);
     if (skip === "not-test-job" && !subject.createdAt) {

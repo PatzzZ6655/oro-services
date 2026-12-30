@@ -1,3 +1,4 @@
+import {openN2AutomationGuard,type N2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { introBody, introSubject } from "@/lib/jobs-app/intro-email";
 import type { IntroEmailOutcome } from "@/lib/jobs-app/webhooks";
 import type { Business, JobsResult } from "@/lib/jobs-app/types";
@@ -183,6 +184,8 @@ export async function sendNativeIntro(
   if (!opened || opened.branch === productionBranchId || opened.branch.includes(productionBranchId) || (!realIntro && opened.branch !== testBranchId)) {
     return fail(503, "Refusing to write this database. Nothing was sent.");
   }
+  const authorityGuard=await openN2AutomationGuard(opened.query,deps.env);
+  if(await authorityGuard?.(jobId))return fail(409,"This historical job requires review before any introduction email action.");
   if (!deps.store) await ensureIntroSchema(opened.query);
   const store = deps.store ?? sqlIntroStore(opened.query);
   const notion = deps.notion ?? notionIntro(deps.fetchImpl);
@@ -237,7 +240,7 @@ export async function sendNativeIntro(
     const existing = await store.read(jobId);
     if (existing) await store.update(jobId, { status: "queued", subject: draft.subject, body: draft.body, html: draft.html, payload: draft.payload });
   }
-  const delivered = await deliverClaimed({ jobId, business: input.business, draft, stamp, store, notion, mail: deps.mail ?? sendIntroFromCompany, resend: bounced });
+  const delivered = await deliverClaimed({ jobId, business: input.business, draft, stamp, store, notion, mail: deps.mail ?? sendIntroFromCompany, resend: bounced,authorityGuard });
   if (bounced && delivered.body.ok && delivered.body.status === "sent") {
     const { clearIntroBounce } = await import("@/lib/platform/intro/bounce-store");
     await clearIntroBounce(jobId).catch(() => undefined);
@@ -254,7 +257,9 @@ export async function deliverClaimed(input: {
   notion: IntroNotion;
   mail: (message: IntroMail) => Promise<{ sent: boolean; messageId: string }>;
   resend?: boolean;
+  authorityGuard?: N2AutomationGuard|null;
 }): Promise<JobsResult<IntroEmailOutcome>> {
+  if(await input.authorityGuard?.(input.jobId))return fail(409,"This historical job requires review before email delivery.");
   const existing = await input.store.read(input.jobId);
   if (!input.resend && existing?.status === "sent") return done("alreadySent");
   if (existing?.status === "sending") return done("queued");

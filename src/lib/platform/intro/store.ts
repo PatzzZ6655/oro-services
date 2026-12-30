@@ -16,6 +16,7 @@ export type IntroRecord = {
   payload: string;
   toAddress: string;
   messageId: string;
+  queuedAt?:string|null;
 };
 
 export type IntroStore = {
@@ -36,6 +37,7 @@ type Stored = {
   payload: string | null;
   to_address: string | null;
   message_id: string | null;
+  queued_at?:string|Date|null;
 };
 
 function asRecord(row: Stored): IntroRecord | null {
@@ -52,10 +54,11 @@ function asRecord(row: Stored): IntroRecord | null {
     payload: row.payload ?? "",
     toAddress: row.to_address ?? "",
     messageId: row.message_id ?? "",
+    ...(row.queued_at?{queuedAt:row.queued_at instanceof Date?row.queued_at.toISOString():row.queued_at}:{}),
   };
 }
 
-const columns = "job_id, business, status, subject, body, html, payload, to_address, message_id";
+const columns = "job_id, business, status, subject, body, html, payload, to_address, message_id, queued_at";
 
 export async function ensureIntroSchema(query: Query): Promise<void> {
   const source = readFileSync(join(process.cwd(), "db/migrations/028_intro_emails.sql"), "utf8");

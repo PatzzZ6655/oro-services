@@ -1,3 +1,4 @@
+import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime,type N2HoldObservation,type N2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -49,7 +50,7 @@ export type CompletionMail = {
   references?: string;
 };
 
-type Row = { job_id: string; business: string; status: string; subject: string | null; html: string | null; message_id: string | null; to_address?: string | null };
+type Row = { job_id: string; business: string; status: string; subject: string | null; html: string | null; message_id: string | null; to_address?: string | null;queued_at?:string|Date|null };
 
 function completionRecipient(phones: readonly string[], emails: readonly string[] | undefined, env: object | undefined): string {
   return realMailTo({
@@ -83,6 +84,8 @@ export async function queueCompletionEmail(input: {
   resend?: boolean;
 }): Promise<{ status: "sent" | "queued" | "skipped" | "refused"; to: string }> {
   if (!nativeCompletionAllowed(input.phones, input.env)) return { status: "refused", to: "" };
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env);
+  if(await authorityGuard?.(input.letter.jobId))return {status:"refused",to:""};
   const to = completionRecipient(input.phones, input.letter.emails, input.env);
   if (!to) return { status: "skipped", to: "" };
   const realJob = !input.phones.some((phone) => isTestJob(phone));
@@ -120,7 +123,7 @@ export async function queueCompletionEmail(input: {
   return sendQueued({
     jobId: input.letter.jobId,
     business: input.letter.business,
-    query: input.query,
+    query: input.query,authorityGuard,
     mail: input.mail ?? sendIntroFromCompany,
     markEmailed: realJob ? (async () => true) : mark,
     clearEmailed: realJob ? clear : undefined,
@@ -136,7 +139,9 @@ async function sendQueued(input: {
   markEmailed: () => Promise<boolean>;
   clearEmailed?: () => Promise<boolean>;
   fallback: { subject: string; html: string; replyTo: string; fromName: string; alias: string };
+  authorityGuard?:N2AutomationGuard|null;
 }): Promise<{ status: "sent" | "queued" | "skipped"; to: string }> {
+  if(await input.authorityGuard?.(input.jobId))return {status:"queued",to:""};
   const claimed = await input.query<Row>(
     `UPDATE platform.completion_emails SET status = 'sending' WHERE job_id = $1 AND status = 'queued' RETURNING job_id, business, status, subject, html, message_id, to_address`,
     [input.jobId],
@@ -169,21 +174,26 @@ async function sendQueued(input: {
 
 export async function flushCompletionEmails(input: {
   dryRun?: boolean;
+  fixtureHoldCapture?:boolean;
   query: Query;
   mail?: (message: CompletionMail) => Promise<{ sent: boolean; messageId: string }>;
   markEmailed?: (jobId: string) => Promise<boolean>;
-} ): Promise<{ dryRun: boolean; queued: number; sent: number; jobs: { jobId: string; to: string; subject: string }[] }> {
-  const rows = await input.query<Row>(`SELECT job_id, business, status, subject, html, message_id FROM platform.completion_emails WHERE status = 'queued' ORDER BY queued_at`);
+} ): Promise<{ dryRun: boolean; queued: number; sent: number; held?:number; jobs: { jobId: string; to: string; subject: string }[] }> {
+  const authorityGuard=await openN2AutomationGuard(input.query,process.env,input.fixtureHoldCapture===true,true);
+  const rows = await input.query<Row>(`SELECT job_id, business, status, subject, html, message_id, queued_at FROM platform.completion_emails WHERE status = 'queued' ORDER BY queued_at`);
   const jobs = rows.map((row) => ({ jobId: row.job_id, to: completionTestInbox, subject: row.subject ?? "" }));
-  if (input.dryRun) return { dryRun: true, queued: rows.length, sent: 0, jobs };
-  let sent = 0;
+  let sent = 0,held=0;
   for (const row of rows) {
+    const dueAt=n2ObservationTime(row.queued_at);
+    const observation:N2HoldObservation={flow:"completion",eventIdentity:JSON.stringify([row.job_id,dueAt]),dueAt,dryRun:input.dryRun===true};
+    if(await authorityGuard?.(row.job_id,observation)){held++;continue}
+    if(input.dryRun)continue;
     const business: Business = row.business === "emporo" ? "emporo" : "emoro";
     const brand = completionBrand(business);
     const result = await sendQueued({
       jobId: row.job_id,
       business,
-      query: input.query,
+      query: input.query,authorityGuard:authorityGuard?jobId=>authorityGuard(jobId,observation):null,
       mail: input.mail ?? sendIntroFromCompany,
       markEmailed: () => (input.markEmailed ? input.markEmailed(row.job_id) : Promise.resolve(true)),
       clearEmailed: completionUntick(row.job_id),
@@ -191,7 +201,7 @@ export async function flushCompletionEmails(input: {
     });
     if (result.status === "sent") sent += 1;
   }
-  return { dryRun: false, queued: rows.length, sent, jobs };
+  return { dryRun: input.dryRun===true, queued: rows.length, sent, jobs,...reportN2AutomationHolds("completion",held) };
 }
 
 export async function openCompletionQuery(): Promise<{ query: Query; branch: string } | { refused: string }> {

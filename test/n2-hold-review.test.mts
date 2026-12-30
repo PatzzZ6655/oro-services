@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {openIsolatedPg} from "./isolated-pg";
+import {recordN2HoldEvidence,listN2HoldEvidence,deskN2HoldReview} from "@/lib/platform/cutover/n2-hold-review";
+import {transitionN2Authority} from "@/lib/platform/cutover/n2-authority";
+import type {Query} from "@/lib/jobs/queries";
+const id="a".repeat(32),alias="b".repeat(32),ordinary="d".repeat(32),history="e".repeat(32),sha="f".repeat(64);
+test("isolated N2 hold ledger preserves canonical brand, deduplicates source event, and retains ephemeral records",async()=>{
+ const d=await openIsolatedPg({lifecycle:false});
+ try{
+  await d.query("ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean DEFAULT false");
+  for(const file of ["n2-authority-candidate.sql","n2-automation-hold-candidate.sql"])await d.query(readFileSync(new URL("../db/drafts/"+file,import.meta.url),"utf8"));
+  await d.query("INSERT INTO platform.jobs(notion_id,business,title,status,contact_state) VALUES($1,'emporo','Fixture','Quoting','has_contact'),($2,'emoro','Fixture','Quoting','has_contact'),($3,'emporo','Fixture','Quoting','has_contact')",[id,ordinary,history]);
+  const req={jobId:id,business:"emporo" as const,expectedRevision:0,to:"prepared" as const,evidenceSha256:sha,approvalRef:"synthetic"};
+  await transitionN2Authority(d.query,{...req,aliases:[alias]});
+  await transitionN2Authority(d.query,{...req,expectedRevision:1,to:"promoted"});
+  await d.query("INSERT INTO platform.job_calendar_historical_holds VALUES($1,'emoro','emporo','historical','2026-11-20T10:00:00+11:00',0,$2)",[history,sha]);
+  const base={sourceJobId:alias,flow:"pre-visit" as const,eventIdentity:"synthetic-private-event-key",dueAt:"2026-12-30T13:25:00+11:00"};
+  assert.equal((await recordN2HoldEvidence(d.query,{...base,dryRun:true})).recorded,false);
+  assert.equal((await listN2HoldEvidence(d.query,"emporo")).items.length,0);
+  const a=await recordN2HoldEvidence(d.query,base);
+  assert.equal(a.recorded,true);
+  const again=await recordN2HoldEvidence(d.query,base);
+  assert.equal(again.recorded,false);
+  assert.ok("key" in again && "key" in a);
+  assert.equal(again.key,a.key);
+  await recordN2HoldEvidence(d.query,{...base,eventIdentity:"new-visit-synthetic",dueAt:"2026-12-31T13:25:00+11:00"});
+  await recordN2HoldEvidence(d.query,{sourceJobId:history,flow:"intro-bounce",eventIdentity:"synthetic-bounce-id"});
+  await assert.rejects(recordN2HoldEvidence(d.query,{...base,sourceJobId:ordinary}),/no unique canonical/);
+  const emoro=await listN2HoldEvidence(d.query,"emoro");assert.equal(emoro.items.length,0);
+  const emp=await listN2HoldEvidence(d.query,"emporo");
+  assert.equal(emp.items.length,3);
+  assert.equal(emp.items.filter(i=>i.job_id===id&&i.source_job_id===alias&&i.authority_revision===2).length,2);
+  assert.equal(emp.items.filter(i=>i.job_id===history&&i.authority_revision===0).length,1);
+  assert.doesNotMatch(JSON.stringify(emp),/synthetic-private-event-key|synthetic-bounce-id/);
+  const view=await deskN2HoldReview(d.query,"emporo");assert.equal(view.status,"ready");assert.equal(view.items.length,3);
+  assert.doesNotMatch(JSON.stringify(view),/authority_evidence_sha256|source_event_sha256|source_job_id|synthetic-private-event-key/);
+  const short=await listN2HoldEvidence(d.query,"emporo",1);assert.equal(short.items.length,1);assert.equal(short.more,true);
+  await assert.rejects(d.query("DELETE FROM platform.job_source_automation_holds"),/immutable/);
+  await assert.rejects(d.query("TRUNCATE platform.job_source_automation_holds"),/immutable/);
+  await assert.rejects(d.query("UPDATE platform.job_source_automation_holds SET flow='intro'"),/immutable/);
+  assert.equal((await listN2HoldEvidence(d.query,"emporo")).items.length,3);
+ }finally{await d.close()}
+});
+test("N2 hold review validates scope and dry run never needs the database",async()=>{
+ const query:Query=async()=>{throw Error("unexpected database access")};
+ assert.equal((await recordN2HoldEvidence(query,{sourceJobId:id,flow:"chase",eventIdentity:"fixture",dryRun:true})).recorded,false);
+ await assert.rejects(listN2HoldEvidence(query,"bad" as never),/invalid filter/);
+ await assert.rejects(listN2HoldEvidence(query,"emoro",201),/invalid filter/);
+ assert.deepEqual(await deskN2HoldReview(query,"emoro"),{business:"emoro",status:"unavailable",more:false,items:[]});
+});

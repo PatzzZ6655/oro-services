@@ -1,3 +1,4 @@
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { loadJob } from "@/lib/jobs-app/job-record";
 import { contactKind, planCompletion, type CompletionPlan } from "@/lib/jobs-app/contact-situation";
 import { withJobMutes } from "@/lib/platform/contacts/mute-store";
@@ -53,6 +54,7 @@ export async function sendCompletionMessage(input: {
   resend?: boolean;
 }): Promise<{ ok: true; channel: "email" | "sms"; message: string; sms?: string; phone?: string; to?: string } | { ok: false; message: string }> {
   if (!input.confirm) return { ok: false, message: "Confirm before sending. Nothing was sent." };
+  try{const guard=await openN2AutomationGuard();if(await guard?.(input.jobId))return {ok:false,message:"This historical job requires review before completing its communications. Nothing was sent."}}catch{return {ok:false,message:"Job authority could not be verified. Nothing was sent."}}
   const plan = await loadCompletionPlan(input);
   if (!plan) return { ok: false, message: "That job could not be read. Nothing was sent." };
   const loaded = await loadJob(input.business, input.jobId).catch(() => null);

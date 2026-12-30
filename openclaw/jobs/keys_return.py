@@ -50,37 +50,41 @@ def agency_info(customer_id: str | None) -> tuple[str, str]:
     return (company or title.strip()), oc.clean_address(office)
 
 
-def _own_keys_jobs() -> tuple[list[dict], set[str]]:
+def _own_keys_jobs() -> tuple[list[dict], set[str], bool]:
     """Post-7-Dec and native jobs from the own database, plus the ids they replace in Notion."""
-    listed = oc.fetch_cutoff_jobs()
-    own = [j for j in listed if j.get("source") == "own"]
+    listed, authoritative = oc.fetch_cutoff_snapshot()
+    own = listed if authoritative else [j for j in listed if j.get("source") == "own"]
     ids = {oc._id_key(j.get("id")) for j in own}
     items: list[dict] = []
     for j in own:
         if not j.get("vacantCollectKeys") and not j.get("vacant"):
             continue
         done = (j.get("completedAt") or "").strip()
-        if not done or j.get("keysReturned"):
+        if not j.get("migrationHold") and (not done or j.get("keysReturned")):
             continue
         title = j.get("title") or ""
         parsed = oc.parse_job_title(title)
         items.append({
             "brand": oc._brand_label(j.get("brand")),
+            "migrationHold": bool(j.get("migrationHold")),
             "title": title,
             "address": oc.clean_address(j.get("address") or parsed["address"]),
             "agency": (j.get("agency") or "").strip() or (parsed.get("customer") or "").strip(),
             "office": oc.clean_address(j.get("agencyAddress") or ""),
             "completed": done[:10],
         })
-    return items, ids
+    return items, ids, authoritative
 
 
 def keys_jobs() -> list[dict]:
     try:
-        items, own_ids = _own_keys_jobs()
+        items, own_ids, authoritative = _own_keys_jobs()
     except Exception as e:
         oc.job_log("keys_return", "own-database job list unavailable; this run stops without posting and the previous reminder is kept: " + oc.redact_secrets(str(e))[:200])
         oc.stop_without_posting()
+    if authoritative:
+        items.sort(key=lambda it: (it["brand"], it["completed"], it["address"]))
+        return items
     for brand, sid in oc.NOTION_JOBS.items():
         cursor = None
         while True:
@@ -128,6 +132,8 @@ def fmt_completed(iso: str) -> str:
 
 
 def format_line(it: dict) -> str:
+    if it.get("migrationHold"):
+        return f"• ⚠ Keys-return review required: {oc.slack_label_escape(oc.short_address(it['address']) or '(job)')}. Verify in ORO before action."
     addr = it["address"] or "（无地址）"
     short = oc.short_address(it["address"]) or addr
     place = oc.slack_label_escape(short)

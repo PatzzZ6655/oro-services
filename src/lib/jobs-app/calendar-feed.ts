@@ -5,7 +5,7 @@ import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/
 import { boardGroup } from "@/lib/job-status/map";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
 import { unscheduledJob, visitIcon, visitIconMark } from "@/lib/jobs-app/calendar-phase2";
-import { linkedJobFromDescription } from "@/lib/platform/calendar/own-event";
+import { linkedJobFromDescription } from "@/lib/platform/calendar/own-event-shared";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 import { mutedSet, mutePhoneKey, type ContactMute } from "@/lib/platform/contacts/mute";
 import { isMappedNativeCopy, loadNativeBackupPages } from "@/lib/platform/cutover/native-copy";

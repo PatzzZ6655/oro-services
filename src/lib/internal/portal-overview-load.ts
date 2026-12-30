@@ -1,3 +1,5 @@
+import {openN2AggregateRuntime} from "@/lib/platform/cutover/n2-runtime";
+import {loadN2RoutedJobs} from "@/lib/sms-reply-jobs";
 import "server-only";
 import { unstable_cache } from "next/cache";
 import { melbourneToday } from "@/lib/jobs-app/jobs-today";
@@ -11,8 +13,10 @@ export const portalOverviewCacheSeconds = 60;
 
 async function loadPortalOverview(): Promise<PortalOverview> {
   const today = melbourneToday();
-  if (!process.env.NOTION_TOKEN?.trim()) return buildPortalOverview([], today, false);
   try {
+    const n2=await openN2AggregateRuntime();
+    if(n2)return buildPortalOverview(await loadN2RoutedJobs(n2),today,true);
+    if (!process.env.NOTION_TOKEN?.trim()) return buildPortalOverview([], today, false);
     const load = async (business: "emoro" | "emporo") => {
       const notionJobs = await listDeskNotionJobs(business);
       if (!neonPrimaryOn()) return notionJobs;

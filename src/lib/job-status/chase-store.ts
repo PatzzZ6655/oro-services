@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
@@ -73,6 +74,8 @@ export async function loadChase(query: Query, id: string): Promise<ChaseContact 
 
 /** Records the booked time and the same shadow calendar plan the schedule flow would use. Google is not written. */
 export async function storeBooking(query: Query, chaseId: string, start: string, address: string, business: "emoro" | "emporo" = "emoro", jobId = ""): Promise<ReturnType<typeof confirmBooking> & { calendarPlan: ReturnType<typeof shadowVisitPlan> }> {
+  const n2=await openN2Runtime(query);
+  if(n2){if(!jobId)throw Error("N2 runtime hold: job identity required");await assertN2CalendarJob(n2,{jobId,business})}
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(start.trim());
   const existing = jobId
     ? await query<{ google_calendar_event_id: string | null; business: string | null; status: string | null }>(`SELECT google_calendar_event_id, business, status FROM platform.jobs WHERE notion_id = $1`, [jobId]).catch(() => [])

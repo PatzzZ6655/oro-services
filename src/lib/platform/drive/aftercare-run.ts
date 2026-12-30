@@ -1,3 +1,4 @@
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { patchJob } from "@/lib/jobs-app/job-record";
 import { aftercareDates } from "@/lib/platform/fields";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
@@ -140,6 +141,7 @@ export async function runAftercareAction(input: {
   notionToken: string;
   fetchImpl: typeof fetch;
 }): Promise<RunResult> {
+  try{const guard=await openN2AutomationGuard();if(await guard?.(input.jobId))return {ok:false,message:"This historical job requires a reviewed aftercare action. Nothing was changed.",http:409}}catch{return {ok:false,message:"Job authority is unavailable. Nothing was changed.",http:503}}
   if (!input.driveToken) return { ok: false, message: "Drive is not connected. Nothing was changed.", http: 503 };
   const { ownedAftercarePage, writeOwnedAftercare } = await import("@/lib/platform/drive/aftercare-owned");
   const owned = await ownedAftercarePage(input.jobId, input.pageId);

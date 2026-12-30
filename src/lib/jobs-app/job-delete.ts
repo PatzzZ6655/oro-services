@@ -1,3 +1,4 @@
+import {openN2Runtime,assertN2LegacyJobAction} from "@/lib/platform/cutover/n2-runtime";
 import type { Query } from "@/lib/jobs/queries";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { ownDatabaseLocalId } from "@/lib/jobs-app/next-step";
@@ -129,6 +130,7 @@ export async function deleteDeskJob(input: {
   const fetchImpl = input.fetchImpl ?? fetch;
   const token = (input.token ?? process.env.NOTION_TOKEN ?? "").trim();
   const query = input.query === undefined ? await openJobDeleteQuery() : input.query;
+  try{const n2=await openN2Runtime(query,env);if(n2)await assertN2LegacyJobAction(n2,{jobId,business:input.business})}catch{return {ok:false,status:409,message:"This job is under migration review. Nothing was deleted."}}
   const row = query ? await neonJobRow(query, jobId) : null;
   if (row && row.business !== input.business) return { ok: false, status: 404, message: "That job was not found." };
 

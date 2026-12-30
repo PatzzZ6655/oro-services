@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { addCalendarDays, melbourneDate, resolveClaim, visitInWindow } from "@/lib/platform/calendar/claim";
@@ -33,6 +34,7 @@ export type CalendarReconcile = {
   items: CalendarPlanItem[];
   testJobs: CalendarPlanItem[];
   notionFailures: CalendarNotionFailure[];
+  historicalHolds?: number;
 };
 
 type JobRow = {
@@ -95,6 +97,7 @@ export async function reconcileRealCalendars(input: {
   const report = empty(input.dryRun);
   if (input.branch === productionBranchId || input.branch.includes(productionBranchId) || input.branch !== testBranchId) return report;
   const env = input.env ?? process.env;
+  const n2=await openN2Runtime(input.query,env);
   const fetchImpl = input.fetchImpl ?? fetch;
   const today = melbourneDate(input.now);
   const until = addCalendarDays(today, 14);
@@ -111,6 +114,7 @@ export async function reconcileRealCalendars(input: {
   const token = real.some((row) => !realCalendarEventId(row.google_calendar_event_id ?? "")) ? await calendarToken(env, fetchImpl) : "";
   const writes = !input.dryRun && realSwitchOn(env, "calendar");
   for (const row of due) {
+    if(n2){try{await assertN2CalendarJob(n2,{jobId:row.notion_id,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined})}catch{report.historicalHolds=(report.historicalHolds??0)+1;continue}}
     const testJob = isTestJob(row.phones ?? "");
     const business = row.business === "emporo" ? "emporo" : "emoro";
     const calendar = business === "emporo" ? scheduleCalendars.emporo : scheduleCalendars.emoro;

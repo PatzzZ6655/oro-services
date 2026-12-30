@@ -1,3 +1,4 @@
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { connection } from "next/server";
 import { siteUrl } from "@/lib/content";
 import { applyReply } from "@/lib/job-status/booking-apply";
@@ -8,7 +9,7 @@ import { resumeWorkStatus } from "@/lib/job-status/keys";
 import { applyOpportunityCallback } from "@/lib/job-status/opportunity-remind";
 import { applyHandledCallback, applyKeyCallback, applyWaitCallback, callbackFamily, stampHandledMessage } from "@/lib/job-status/telegram-dispatch";
 import { receiveTelegramUpdate, webhookHeaderOk } from "@/lib/platform/feedback/telegram-live";
-import { markLowScoreHandled } from "@/lib/platform/pm-review/run";
+import { markLowScoreHandled,lowScoreHandledAllowed } from "@/lib/platform/pm-review/run";
 
 function callbackData(update: unknown): string {
   if (!update || typeof update !== "object") return "";
@@ -29,6 +30,7 @@ export async function POST(request: Request): Promise<Response> {
   const update = await request.json().catch(() => null);
   const family = callbackFamily(callbackData(update));
   if (family === "handled") {
+    if(!(await lowScoreHandledAllowed(callbackData(update)).catch(()=>false)))return Response.json({ok:false,reason:"authority_review"},{status:409});
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
     const chatId = process.env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
     const send = (method: string, body: Record<string, unknown>) => postTelegram(token, method, body, fetch);
@@ -59,6 +61,17 @@ export async function POST(request: Request): Promise<Response> {
     const opened = await openChaseQuery();
     if ("note" in opened) return Response.json({ ok: false }, { status: 503 });
     const query = opened.query;
+    // The signed callback helpers validate chat and signature before lookup.
+    // Once a job is held, retain a deduplicated review event before replying
+    // retryable failure; do not return a misleading 200/unknown to Telegram.
+    const authorityGuard=await openN2AutomationGuard(query,process.env,false,true);
+    const heldCallback=async(jobId:string)=>{
+      if(!authorityGuard)return;
+      const callbackId=(update as {callback_query?:{id?:unknown}}|null)?.callback_query?.id;
+      if(typeof callbackId!=="string"||!callbackId.trim())throw Error("N2 callback identity unavailable");
+      const eventIdentity=JSON.stringify(["telegram-callback",family,callbackId,callbackData(update)]);
+      if(await authorityGuard(jobId,{flow:family==="key"?"keys":"chase",eventIdentity}))throw Error("N2 callback held for explicit review");
+    };
     if (family === "wait") {
       const reason = await applyWaitCallback({
         update,
@@ -75,6 +88,7 @@ export async function POST(request: Request): Promise<Response> {
           );
           const row = found[0];
           if (!row) return null;
+          await heldCallback(row.job_id);
           return { jobId: row.job_id, business: row.business ?? "emoro", statusNow: row.status_raw ?? "" };
         },
         pause: async (jobId, chaseId, status, statusNow) => {
@@ -115,6 +129,7 @@ export async function POST(request: Request): Promise<Response> {
           );
           const row = found[0];
           if (!row) return null;
+          await heldCallback(row.job_id);
           return { jobId: row.job_id, flow: row.flow ?? "", address: row.address ?? "" };
         },
         saveStatus: async (id, status, stop) => {
@@ -133,7 +148,7 @@ export async function POST(request: Request): Promise<Response> {
       secret,
       expectedChatId: chatId,
       origin: siteUrl,
-      lookup: (id) => loadChase(query, id),
+      lookup: async (id) => {const chase=await loadChase(query,id);if(!chase)return null;await heldCallback(chase.jobId);return chase},
       send,
       onReplied: async (chase) => {
         const found = await query<{ status: string | null; business: string | null }>(

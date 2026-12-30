@@ -1,3 +1,4 @@
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
@@ -44,6 +45,7 @@ export async function POST(request: Request) {
   const pageId = typeof body?.pageId === "string" ? body.pageId.trim() : "";
   const title = typeof body?.title === "string" ? body.title : "";
   const action = body?.action;
+  if(jobId&&action!=="list"){try{const guard=await openN2AutomationGuard();if(await guard?.(jobId))return jobsJson({ok:false,error:"upstream",message:"This historical job requires a reviewed aftercare action."},409)}catch{return jobsJson({ok:false,error:"upstream",message:"Job authority could not be verified."},503)}}
   if (action === "list") {
     if (!isBusiness(business) || business !== "emoro" || !jobId) return jobsJson({ ok: true, warranties: [] });
     const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);

@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { connection } from "next/server";
 import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
@@ -49,6 +50,8 @@ export async function POST(request: Request): Promise<Response> {
       [page.chaseId],
     );
     const row = rows[0];
+    const n2=await openN2Runtime(opened.query);
+    if(n2){if(!row?.job_id)return Response.json({saved:false,message:"工单无法核实。没有保存。"},{status:503});await assertN2CalendarJob(n2,{jobId:row.job_id})}
     if (!row) return Response.json({ saved: false, message: "找不到这条跟进。" }, { status: 404 });
     const kind = row.flow === "return" ? "return" : "collect";
     const before: JobClock = {

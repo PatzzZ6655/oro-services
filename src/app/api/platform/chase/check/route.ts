@@ -34,11 +34,11 @@ export async function GET(request: Request): Promise<Response> {
     const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
     const branch = found[0]?.branch ?? "";
     assertShadowBranch(branch);
-    await applyPlatformMigrations(query, branch);
     if (new URL(request.url).searchParams.get("dryRun") === "1") {
       const preview = await previewPatAlerts({ env: process.env, query });
       return Response.json({ ok: true, dryRun: true, ...preview, hourlyNotEnabled: proposedHourlyChaseCron });
     }
+    await applyPlatformMigrations(query, branch);
     const patAlertSeed = await ensurePatAlertSeed({ env: process.env, query });
     const result = await runReminderCheck({
       env: process.env,

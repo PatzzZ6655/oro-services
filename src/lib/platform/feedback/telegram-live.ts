@@ -1,4 +1,5 @@
 import "server-only";
+import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime} from "@/lib/platform/cutover/n2-automation";
 import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
@@ -66,6 +67,8 @@ export async function sendFollowAlert(
     console.info(alertSkippedLog);
     return { sent: false, reason: "unconfigured" };
   }
+  const authorityGuard=await openN2AutomationGuard(query);
+  if(await authorityGuard?.(input.jobId))return {sent:false,reason:"n2_authority_review"};
   const secret = current.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
   await ensureFollowColumns(query);
   const id = newCallbackId();
@@ -113,9 +116,10 @@ export async function sendGoodReviewAlert(
   return { sent: true, reason: "sent" };
 }
 
-export async function nagFollowAlerts(query: Query, branchId: string, now = new Date(), fetchImpl: FetchLike = fetch): Promise<{ sent: number; reason: string }> {
+export async function nagFollowAlerts(query: Query, branchId: string, now = new Date(), fetchImpl: FetchLike = fetch,fixtureHoldCapture=false): Promise<{ sent: number; reason: string;held?:number }> {
   if (!alertsEnabled(env())) return { sent: 0, reason: "disabled" };
   if (!nagWindow(melbourneHour(now))) return { sent: 0, reason: "quiet" };
+  const authorityGuard=await openN2AutomationGuard(query,process.env,fixtureHoldCapture,true);
   await ensureFollowColumns(query);
   if (branchId === testBranchId) await ensureFeedbackTable(query);
   const rows = await query<{
@@ -139,10 +143,11 @@ export async function nagFollowAlerts(query: Query, branchId: string, now = new 
      WHERE j.needs_follow_up = true`,
   );
   const seen = new Set<string>();
-  let sent = 0;
+  let sent = 0,held=0;
   for (const row of rows) {
     if (seen.has(row.job_id)) continue;
     seen.add(row.job_id);
+    if(await authorityGuard?.(row.job_id,{flow:"feedback",eventIdentity:JSON.stringify([row.job_id,n2ObservationTime(row.received_at),n2ObservationTime(row.follow_alert_at)])})){held++;continue}
     const last = row.follow_alert_at instanceof Date ? row.follow_alert_at.toISOString() : row.follow_alert_at;
     if (!shouldNag(last, now)) continue;
     const business: FeedbackBusiness = row.business === "emporo" ? "emporo" : "emoro";
@@ -158,7 +163,7 @@ export async function nagFollowAlerts(query: Query, branchId: string, now = new 
     }, query, branchId, fetchImpl);
     if (result.sent) sent += 1;
   }
-  return { sent, reason: "done" };
+  return { sent, reason: "done",...reportN2AutomationHolds("feedback",held) };
 }
 
 export function webhookHeaderOk(header: string | null): boolean {
@@ -190,13 +195,16 @@ export async function receiveTelegramUpdate(update: unknown, fetchImpl: FetchLik
 export async function handleTelegramUpdate(update: unknown, query: Query, branchId: string, fetchImpl: FetchLike = fetch): Promise<{ ok: boolean; reason: string }> {
   const current = env();
   const creds = alertCredentials(current);
+  const authorityGuard=await openN2AutomationGuard(query);
   const reason = await applyResolveCallback({
     update,
     secret: current.TELEGRAM_WEBHOOK_SECRET ?? "",
     expectedChatId: creds?.chatId ?? "",
     lookup: async (id) => {
       const found = await query<{ job_id: string }>(`SELECT job_id FROM platform.telegram_callbacks WHERE id = $1`, [id]);
-      return found[0]?.job_id ?? null;
+      const jobId=found[0]?.job_id??null;
+      if(jobId&&await authorityGuard?.(jobId))return null;
+      return jobId;
     },
     clear: async (jobId) => {
       await restoreFollowUp(jobId, query, branchId);

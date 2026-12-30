@@ -1,3 +1,4 @@
+import {openN2FinancialScope,readN2QuoteList} from "@/lib/platform/cutover/n2-financial-view";
 import {listFormalArchives} from "@/lib/platform/quotes/online/formal-pdf/archive-list";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
@@ -212,6 +213,7 @@ export async function POST(request: Request) {
   const business = input.business;
   const jobId = cleanJobId(typeof input.jobId === "string" ? input.jobId : "") ?? "";
   if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
+  try{const scope=await openN2FinancialScope({jobId,business});if(scope){if(input.mode==="quoteList")return jobsJson({ok:true,mode:"quoteList",quotes:await readN2QuoteList(scope),sent:false,driveConnected:false,decision:false,variation:false,createEnabled:false,flourish:false,variationFile:false,aftercareRun:false,reviewRequired:true,message:"Historical quote documents are read-only pending action review."});return jobsJson({ok:false,error:"upstream",message:"This historical job requires a verified financial action. Nothing was changed."},409)}}catch{return jobsJson({ok:false,error:"upstream",message:"Historical financial authority or documents could not be verified. Nothing was changed."},503)}
   const kind = input.kind === "inspection" ? "inspection" : "rough";
   const pricing = input.pricing === "two" ? "two" : "one";
   const title = typeof input.title === "string" ? input.title : "";

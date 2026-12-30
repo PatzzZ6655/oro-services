@@ -1,3 +1,4 @@
+import {openN2FinancialScope,readN2InvoiceList} from "@/lib/platform/cutover/n2-financial-view";
 import { invoiceNumberForJob, invoiceTypeLabel, invoiceTypes, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
@@ -164,6 +165,8 @@ export async function POST(request: Request) {
   }
   const input = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const mode = input.mode;
+  const financialJob=typeof input.jobId==="string"?input.jobId.trim():"";
+  if(financialJob&&isBusiness(input.business)){try{const scope=await openN2FinancialScope({jobId:financialJob,business:input.business});if(scope){if(mode==="invoiceList")return jobsJson({ok:true,mode:"invoiceList",invoices:await readN2InvoiceList(scope),live:false,driveConnected:false,reviewRequired:true,message:"Historical invoice documents are read-only pending action review."});return jobsJson({ok:false,error:"upstream",message:"This historical job requires a verified financial action. Nothing was changed."},409)}}catch{return jobsJson({ok:false,error:"upstream",message:"Historical financial authority or documents could not be verified. Nothing was changed."},503)}}
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }

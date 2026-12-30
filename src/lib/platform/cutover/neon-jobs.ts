@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "./n2-runtime";
 import { notionExitGuardOn } from "./flags";
 import { N1OwnershipHold, n1Query, resolveN1Owner, strictPageId } from "./n1-ownership";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
@@ -205,9 +206,9 @@ async function ownJobNotionLink(query: Query, jobId: string): Promise<{ native?:
   };
 }
 
-export async function listNeonDeskJobs(business: Business, query?: Query | null, scope: DeskListScope | "all" = "all"): Promise<SmsOpenJob[]> {
+export async function listNeonDeskJobs(business: Business, query?: Query | null, scope: DeskListScope | "all" = "all",strict=false): Promise<SmsOpenJob[]> {
   const db = query === undefined ? await openCopy() : query;
-  if (!db) return [];
+  if (!db) {if(strict)throw Error("N2 Neon job list unavailable");return [];}
   const chosen = scope === "all" ? null : deskScopeStatusFilter(scope, business);
   const statusSql = "coalesce(nullif(j.status_raw, ''), nullif(j.status, ''), '')";
   const scopeSql = chosen?.include
@@ -216,8 +217,8 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
       ? ` AND NOT (${statusSql} = ANY($2::text[]))`
       : "";
   const params = chosen?.include || chosen?.exclude ? [business, chosen.include ?? chosen.exclude] : [business];
-  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; tenant_count: number | string | null; native_source: string | null }>(
-    `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at,
+  const rows = await db<JobRow & { tenant_name: string | null; tenant_phone: string | null; tenant_email: string | null; tenant_count: number | string | null; native_source: string | null; scheduled_end?:string|null }>(
+    `SELECT j.notion_id, j.business, j.title, j.address, j.status, j.status_raw, j.description, j.scheduled_at, ${strict?"j.scheduled_end,":""}
             j.departed_at, j.completed_at, j.key_pickup_on, j.keys_returned, j.key_email_status, j.contact_party,
             j.intro_email_status, j.notion_created_at, j.edited_at, j.native_source, c.name AS customer_name, c.email AS pm_email,
             t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email,
@@ -230,7 +231,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
      WHERE j.business = $1 AND coalesce(j.inactive, false) = false AND ${SQL_JOB_EXCLUDE_STAGE2C_J}${scopeSql}
      ORDER BY j.scheduled_at DESC NULLS LAST`,
     params,
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   const listed: SmsOpenJob[] = rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];
     const tenantCount = Number(row.tenant_count);
@@ -241,6 +242,7 @@ export async function listNeonDeskJobs(business: Business, query?: Query | null,
       address: row.address ?? "",
       status: (row.status_raw || row.status || "").trim(),
       scheduled: row.scheduled_at ?? "",
+      ...(strict?{scheduledEnd:row.scheduled_end??""}:{}),
       tenant: row.tenant_name ?? "",
       tenantPhone: row.tenant_phone ?? "",
       tenantEmail: row.tenant_email ?? "",
@@ -280,14 +282,16 @@ function notionText(value: unknown): string {
 
 /** Apply a Notion-shaped property patch onto the Neon job row. Empty values are left unchanged. */
 export async function writeNeonJobPatch(jobId:string,properties:Record<string,unknown>,query?:Query|null):Promise<boolean>{
- if(!notionExitGuardOn())return applyNeonJobPatch(jobId,properties,query);
  try{
-  const db=await n1Query(query);
+  const n2=await openN2Runtime(query);
+  if(!notionExitGuardOn()&&!n2)return applyNeonJobPatch(jobId,properties,query);
+  const db=await n1Query(n2??query);
   return await runQueryTransaction(db,async tx=>{
    const id=strictPageId(jobId);
    await tx("SELECT pg_advisory_xact_lock(hashtext($1))",["n1-copy:job:"+id]);
    const owner=await resolveN1Owner({jobId,query:tx});
    if(owner.source!=="neon"||strictPageId(owner.id)!==id)throw new N1OwnershipHold("not_canonical_neon_job");
+   if(n2&&["Scheduled Date","Google Calendar Event ID","Scheduled Email Send","Last Schedule Emailed"].some(k=>Object.prototype.hasOwnProperty.call(properties,k)))await assertN2CalendarJob(tx,{jobId:owner.id,business:owner.business});
    return applyNeonJobPatch(owner.id,properties,tx,owner.business);
   });
  }catch{return false}

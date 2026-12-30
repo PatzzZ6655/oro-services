@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction } from "@/lib/job-status/booking-plan";
 import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
@@ -447,6 +448,8 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
   const jobId = input.jobId.trim();
   const dated = /^\d{4}-\d{2}-\d{2}$/.test(input.date);
   if (!jobId || (!dated && input.action !== "cancel")) return { ok: false, message: "Choose a date.", mailed: false, stamp: "", status: "" };
+  const authority=await openN2Runtime(input.query);
+  if(authority)await assertN2CalendarJob(authority,{jobId,business:input.business});
   const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
   const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
   const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;

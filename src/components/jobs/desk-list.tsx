@@ -1,5 +1,8 @@
 "use client";
 
+import type {DeskN2HoldReview} from "@/lib/platform/cutover/n2-hold-review";
+import {N2HoldNotice} from "./n2-hold-notice";
+import {HistoricalFinancialPanel} from "./historical-financial-panel";
 import {FormalArchiveLinks} from "@/components/jobs/formal-archive-links";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
@@ -47,6 +50,8 @@ export function DeskList() {
   const [business, setBusiness] = useState<Business>("emoro");
   const [rows, setRows] = useState<DeskRow[] | null>(null);
   const [customerTitles, setCustomerTitles] = useState<Record<string, string>>({});
+  const [n2Reviews,setN2Reviews]=useState<Partial<Record<Business,DeskN2HoldReview>>>({});
+  const reviewRequests=useRef<Record<Business,number>>({emoro:0,emporo:0});
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState("");
@@ -134,10 +139,28 @@ export function DeskList() {
   }, []);
 
   const loadScope = useCallback((businessId: Business, scope: DeskListScope) => {
-    return postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string> }>("/jobs/api/desk", { business: businessId, scope }).then((result) => {
+    const seq=scope==="active"?++reviewRequests.current[businessId]:0;
+    const currentReview=()=>scope==="active"&&reviewRequests.current[businessId]===seq;
+    return postJobs<{ rows: DeskRow[]; customerTitles?: Record<string, string>; n2Review?:DeskN2HoldReview }>("/jobs/api/desk", { business: businessId, scope }).then((result) => {
       const shownRows = deskRowsShown(result.rows);
+      if(currentReview()){
+        setN2Reviews(previous=>{
+          if(result.n2Review?.business===businessId){
+            const existing=previous[businessId];
+            const review=result.n2Review;
+            // Retain known evidence during a source failure, but mark it stale.
+            const value=review.status==="unavailable"&&existing?{...existing,status:"unavailable" as const}:review;
+            return {...previous,[businessId]:value};
+          }
+          if(previous[businessId])return {...previous,[businessId]:{...previous[businessId]!,status:"unavailable" as const}};
+          return previous;
+        });
+      }
       rememberScope(businessId, scope, shownRows, result.customerTitles ?? titlesRef.current[businessId] ?? {});
       return shownRows;
+    }).catch(error=>{
+      if(currentReview())setN2Reviews(previous=>previous[businessId]?{...previous,[businessId]:{...previous[businessId]!,status:"unavailable" as const}}:previous);
+      throw error;
     });
   }, [rememberScope]);
 
@@ -267,6 +290,7 @@ export function DeskList() {
           </div>
           <ActionHint id="deskQuick" />
         </div>
+        <N2HoldNotice value={n2Reviews[business]} business={business} />
         {error ? <p className="px-4 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-4 py-3 text-base">{note}</p> : null}
         {find.trim() && !historyReady ? <p className="px-4 py-2 text-sm text-slate-700">Search is looking at open jobs. <button type="button" className="font-semibold underline" onClick={loadHistory} disabled={historyLoading}>{historyLoading ? "Loading Complete and Closed jobs" : "Load Complete and Closed to search history"}</button></p> : null}
@@ -321,6 +345,7 @@ export function DeskList() {
           </div>
           <ActionHint id="deskQuick" />
         </div>
+        <N2HoldNotice value={n2Reviews[business]} business={business} />
         {error ? <p className="px-6 py-3 text-base">{error}</p> : null}
         {note ? <p className="px-6 py-3 text-base">{note}</p> : null}
         {find.trim() && !historyReady ? <p className="px-6 py-2 text-sm text-slate-700">Search is looking at open jobs. <button type="button" className="font-semibold underline" onClick={loadHistory} disabled={historyLoading}>{historyLoading ? "Loading Complete and Closed jobs" : "Load Complete and Closed to search history"}</button></p> : null}
@@ -448,6 +473,8 @@ type LoadedJob = { title: string; address: string; customer: string; description
 
 function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }: { row: DeskRow; onNote: (note: string) => void; onError: (error: string) => void; onRefresh: () => void; onFenceQuote?: (jobId: string) => void; onDeleted: (jobId: string) => void }) {
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
+  const [financialReview,setFinancialReview]=useState(false);
+  const [financialError,setFinancialError]=useState("");
   const [decision, setDecision] = useState(false);
   const [variation, setVariation] = useState(false);
   const [flourish, setFlourish] = useState(false);
@@ -497,12 +524,13 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
   useEffect(() => {
     let cancel = false;
     void Promise.all([
-      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean; flourish?: boolean; variationFile?: boolean; aftercareRun?: boolean; createEnabled?: boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
-      postJobs<{ invoices?: ListedInvoice[]; live?: boolean }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean; flourish?: boolean; variationFile?: boolean; aftercareRun?: boolean; createEnabled?: boolean; reviewRequired?:boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ invoices?: ListedInvoice[]; live?: boolean; reviewRequired?:boolean }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
       postJobs<{ job: LoadedJob; nativeKeyEmail?: boolean }>("/jobs/api/job", { action: "load", business: row.business, jobId: row.jobId }),
-      postJobs<{ show?: boolean; excerpt?: string; autoAccepted?: boolean }>("/jobs/api/quote", { mode: "quoteApproval", business: row.business, jobId: row.jobId, title: row.title, address: row.address, description: row.title, from: row.title, subject: row.title }),
-    ]).then(([quoteList, invoiceList, loaded, approval]) => {
+    ]).then(async ([quoteList, invoiceList, loaded]) => {
       if (cancel) return;
+      const review=quoteList.reviewRequired===true||invoiceList.reviewRequired===true;
+      setFinancialReview(review);setFinancialError(Boolean(quoteList.reviewRequired)!==Boolean(invoiceList.reviewRequired)?"Financial ownership changed during loading. Please reload before acting.":"");
       setQuotes(quoteList.quotes ?? []);
       if ((quoteList.quotes ?? []).some((quote) => quote.fenceQuote === true || (Boolean(quote.fenceDocId) && !quote.docId))) onFenceQuote?.(row.jobId);
       setDecision(quoteList.decision === true);
@@ -518,10 +546,9 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
       setJob(loaded.job);
       setNativeKey(loaded.nativeKeyEmail === true);
       setPickup((loaded.job.keyPickupDate || "").slice(0, 10));
-      setBricks(approval.autoAccepted === true);
-      setPmReply(approval.show ? approval.excerpt || "Accepted" : "");
       setListsLoaded(true);
-    }).catch(() => { if (!cancel) onError("The job detail could not be loaded."); });
+      if(!review){const approval=await postJobs<{show?:boolean;excerpt?:string;autoAccepted?:boolean}>("/jobs/api/quote",{mode:"quoteApproval",business:row.business,jobId:row.jobId,title:row.title,address:row.address,description:row.title,from:row.title,subject:row.title}).catch(()=>null);if(!cancel&&approval){setBricks(approval.autoAccepted===true);setPmReply(approval.show?approval.excerpt||"Accepted":"")}}
+    }).catch(() => { if (!cancel){setFinancialError("The financial records could not be verified. No data was changed.");onError("The job detail could not be loaded.")} });
     return () => { cancel = true; };
   }, [onError, onFenceQuote, row.address, row.business, row.jobId, row.title]);
 
@@ -532,15 +559,16 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
 
   function reloadLists() {
     void Promise.all([
-      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean; flourish?: boolean; variationFile?: boolean; aftercareRun?: boolean; createEnabled?: boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
-      postJobs<{ invoices?: ListedInvoice[]; live?: boolean }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ quotes?: ListedQuote[]; decision?: boolean; variation?: boolean; flourish?: boolean; variationFile?: boolean; aftercareRun?: boolean; createEnabled?: boolean; reviewRequired?:boolean }>("/jobs/api/quote", { mode: "quoteList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
+      postJobs<{ invoices?: ListedInvoice[]; live?: boolean; reviewRequired?:boolean }>("/jobs/api/invoice", { mode: "invoiceList", business: row.business, jobId: row.jobId, title: row.title, address: row.address }),
     ]).then(([quoteList, invoiceList]) => {
+      setFinancialReview(quoteList.reviewRequired===true||invoiceList.reviewRequired===true);setFinancialError(Boolean(quoteList.reviewRequired)!==Boolean(invoiceList.reviewRequired)?"Financial ownership changed during loading. Please reload before acting.":"");
       setQuotes(quoteList.quotes ?? []);
       if ((quoteList.quotes ?? []).some((quote) => quote.fenceQuote === true || (Boolean(quote.fenceDocId) && !quote.docId))) onFenceQuote?.(row.jobId);
       setInvoices(invoiceList.invoices ?? []);
       setInvoiceLive(invoiceList.live === true);
       setCreateEnabled(quoteList.createEnabled === true);
-    }).catch(() => undefined);
+    }).catch(() => setFinancialError("The financial records could not be verified. No data was changed."));
     onRefresh();
   }
 
@@ -556,6 +584,7 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
     }).finally(() => setBusy(""));
   }
 
+  if(financialReview||financialError)return <HistoricalFinancialPanel quotes={quotes} invoices={invoices} error={financialError}/>;
   return (
     <div className="flex flex-col text-sm text-slate-900">
       {drawerNote ? <p className="text-sm text-slate-900">{drawerNote}</p> : null}

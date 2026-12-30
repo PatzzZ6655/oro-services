@@ -3,7 +3,7 @@ import { departReminderMinutes } from "@/lib/jobs-app/calendar-phase2";
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { planAction } from "@/lib/platform/automations/actions";
 import { addHours, calendarEventAction, scheduleEventBody } from "@/lib/platform/automations/flows";
-import { chaseWindow, melbourneHour } from "@/lib/job-status/chase";
+import { chaseWindow, melbourneHour } from "@/lib/job-status/chase-shared";
 import {
   collectKeyEmail,
   keyReturnedEmail,

@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { connection } from "next/server";
 import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
 import { openChaseQuery } from "@/lib/job-status/chase-store";
@@ -19,6 +20,8 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const opened = await openChaseQuery();
     if ("note" in opened) return Response.json({ saved: false, message: opened.note }, { status: 503 });
+    const n2=await openN2Runtime(opened.query);
+    if(n2)await assertN2CalendarJob(n2,{jobId:page.jobId});
     if (!date) {
       await opened.query(
         `UPDATE platform.jobs

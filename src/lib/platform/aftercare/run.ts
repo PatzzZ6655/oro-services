@@ -1,3 +1,5 @@
+import {openN2AutomationGuard,reportN2AutomationHolds} from "@/lib/platform/cutover/n2-automation";
+import {neonOnlyOn} from "@/lib/platform/cutover/flags";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -146,9 +148,9 @@ function notionText(value: unknown): string {
 }
 
 /** Mark as Job Finish from Notion. The copy database can lag these two fields. */
-export async function readFinishedJobs(fetchImpl: typeof fetch, env: object = process.env): Promise<MissedJob[]> {
+export async function readFinishedJobs(fetchImpl: typeof fetch, env: object = process.env,strict=false): Promise<MissedJob[]> {
   const token = (env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
-  if (!token) return [];
+  if (!token){if(strict)throw Error("N2 mixed finished source not configured");return []}
   const jobs: MissedJob[] = [];
   for (const business of ["emoro", "emporo"] as const satisfies readonly Business[]) {
     let cursor = "";
@@ -163,8 +165,9 @@ export async function readFinishedJobs(fetchImpl: typeof fetch, env: object = pr
         }),
         signal: AbortSignal.timeout(20_000),
       }).catch(() => null);
-      if (!response?.ok) break;
+      if (!response?.ok){if(strict)throw Error("N2 finished jobs list unavailable");break}
       const json = (await response.json()) as { results?: { id?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null };
+      if(strict&&(!Array.isArray(json.results)||typeof json.has_more!=="boolean"))throw Error("N2 finished jobs list incomplete");
       for (const item of json.results ?? []) {
         const id = (item.id ?? "").trim();
         if (!id) continue;
@@ -182,7 +185,8 @@ export async function readFinishedJobs(fetchImpl: typeof fetch, env: object = pr
           invoicePaid: false,
         });
       }
-      if (!json.has_more || !json.next_cursor) break;
+      if (!json.has_more) break;
+      if(!json.next_cursor||json.next_cursor===cursor||page===4){if(strict)throw Error("N2 finished jobs cursor incomplete");break}
       cursor = json.next_cursor;
     }
   }
@@ -226,14 +230,19 @@ export async function runMissedSteps(input: {
   query: Query;
   today: string;
   dryRun: boolean;
+  fixtureHoldCapture?:boolean;
   env?: object;
   send?: (alert: MissedAlert) => Promise<boolean>;
-}): Promise<{ ok: true; dryRun: boolean; flag: boolean; skipped?: string; thresholds: typeof missedStepThresholds; alerts: (MissedAlert & { reply_markup?: MissedReplyMarkup })[]; sent: number }> {
+}): Promise<{ ok: true; dryRun: boolean; flag: boolean; skipped?: string; thresholds: typeof missedStepThresholds; alerts: (MissedAlert & { reply_markup?: MissedReplyMarkup })[]; sent: number;held?:number }> {
   const env = input.env ?? process.env;
+  const authorityGuard=await openN2AutomationGuard(input.query,env,input.fixtureHoldCapture===true,true);
+  const held=new Set<string>();
   const flag = nativeAftercareEnabled(env);
-  const notionFinished = await readFinishedJobs(fetch).catch(() => []);
+  const isHeld=async(id:string,eventIdentity:string)=>{if(await authorityGuard?.(id,{flow:"missed-steps",eventIdentity,dryRun:input.dryRun||!flag})){held.add(id.replace(/-/g,"").toLowerCase());return true}return false};
+  const notionFinished = neonOnlyOn(env)?[]:await readFinishedJobs(fetch,env,!!authorityGuard).catch(e=>{if(authorityGuard)throw e;return []});
   const olderFinished = [];
   for (const job of notionFinished) {
+    if(await isHeld(job.id,JSON.stringify(["legacy-source-candidate",job.id])))continue;
     if (await neonOwnsJobId(job.id, input.query)) continue;
     olderFinished.push(job);
   }
@@ -242,10 +251,12 @@ export async function runMissedSteps(input: {
   try {
     await ensureDismissals(input.query);
     dismissed = await loadDismissedKeys(input.query);
-  } catch {
+  } catch(e) {
+    if(authorityGuard)throw e;
     dismissed = new Set();
   }
-  const alerts = withoutDismissed(findMissedSteps(jobs, input.today), dismissed);
+  const alerts:MissedAlert[]=[];
+  for(const alert of withoutDismissed(findMissedSteps(jobs,input.today),dismissed))if(!(await isHeld(alert.jobId,JSON.stringify([alert.kind,alert.occurrence]))))alerts.push(alert);
   if (input.dryRun) {
     const secret = typeof (env as { TELEGRAM_WEBHOOK_SECRET?: unknown }).TELEGRAM_WEBHOOK_SECRET === "string"
       ? (env as { TELEGRAM_WEBHOOK_SECRET: string }).TELEGRAM_WEBHOOK_SECRET
@@ -256,7 +267,7 @@ export async function runMissedSteps(input: {
       flag,
       thresholds: missedStepThresholds,
       alerts: alerts.map((alert) => ({ ...alert, reply_markup: missedStepReplyMarkup(alert, secret) })),
-      sent: 0,
+      sent: 0,...reportN2AutomationHolds("missed-steps",held.size),
     };
   }
   if (!flag) {
@@ -281,5 +292,5 @@ export async function runMissedSteps(input: {
     );
     sent += 1;
   }
-  return { ok: true, dryRun: false, flag, thresholds: missedStepThresholds, alerts, sent };
+  return { ok: true, dryRun: false, flag, thresholds: missedStepThresholds, alerts, sent,...reportN2AutomationHolds("missed-steps",held.size) };
 }

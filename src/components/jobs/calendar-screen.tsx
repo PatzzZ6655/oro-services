@@ -21,7 +21,7 @@ import { actionHint, calendarBadgeLabel } from "@/lib/job-action-hints";
 import { applyCalendarBadge, calendarBadgeSupported, calendarHomeScreenApp, enableCalendarBadge } from "@/lib/jobs-app/calendar-badge";
 import { calendarCompanyFill, calendarQueryMatch, calendarSources, durationLabel, holidayVisible, isoWeekNumber, melbourneGmtLabel, readHiddenCalendars, writeHiddenCalendars, type CalendarSource } from "@/lib/jobs-app/calendar-layout";
 import { slotChoiceHint, slotChoiceLabel, slotChoices, slotConfirmLine, slotStatusLine, type SlotChoice, type SlotSituation } from "@/lib/job-status/slot-ask";
-import { plusHour, reminderCalendarChoices, type ReminderCalendarKey } from "@/lib/platform/calendar/own-event";
+import { plusHour, reminderCalendarChoices, type ReminderCalendarKey } from "@/lib/platform/calendar/own-event-shared";
 import { melbourneOffset } from "@/lib/platform/calendar/zone";
 
 type View = "agenda" | "month" | "week" | "3" | "2" | "1";
