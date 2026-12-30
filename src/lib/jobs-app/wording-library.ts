@@ -1,5 +1,6 @@
 import type { Business } from "@/lib/jobs-app/types";
 import { loadNeonClauses, loadNeonWording } from "@/lib/platform/library/store";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 
 /**
  * Reads the invoice wording and clause libraries. Neon is used first.
@@ -185,14 +186,25 @@ export function notionWordingLibrary(fetchImpl: typeof fetch = fetch): WordingLi
 
 /** Neon wording and clauses first. Empty Neon tables fall back to Notion. */
 export function platformWordingLibrary(fetchImpl: typeof fetch = fetch): WordingLibrary {
+  const onlyNeon = neonOnlyOn();
   const notion = notionWordingLibrary(fetchImpl);
   return {
     async examples(brand, context) {
+      if (onlyNeon) {
+        const rows = await loadNeonWording(brand);
+        if (!rows.length) throw Error("Neon wording library is unavailable.");
+        return selectWordingExamples(rows, brand, context);
+      }
       const rows = await loadNeonWording(brand).catch(() => []);
       if (rows.length > 0) return selectWordingExamples(rows, brand, context);
       return notion.examples(brand, context);
     },
     async clauses(brand, context) {
+      if (onlyNeon) {
+        const rows = await loadNeonClauses();
+        if (!rows.length) throw Error("Neon clause library is unavailable.");
+        return selectClauses(rows, brand, context);
+      }
       const rows = await loadNeonClauses().catch(() => []);
       if (rows.length > 0) return selectClauses(rows, brand, context);
       return notion.clauses(brand, context);

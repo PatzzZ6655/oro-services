@@ -10,8 +10,8 @@ import {readOwnedContactGroups,editOwnedContactGroup,detachOwnedContactGroup} fr
 
 const job="1".repeat(32), another="2".repeat(32), promoted="3".repeat(32), contact="4".repeat(32), a="5".repeat(32), b="6".repeat(32);
 const ids=["7".repeat(32),"8".repeat(32),"9".repeat(32),"a".repeat(32)];
-const flagNames=["PLATFORM_NEON_ONLY","PLATFORM_NOTION_EXIT_GUARD_ENABLED","PLATFORM_N2_AUTHORITY_REQUIRED","PLATFORM_N2_AGGREGATES_ENABLED","PLATFORM_INVOICE_LIVE","NOTION_TOKEN","JOBS_ALLOWED_EMAILS","JOBS_SESSION_SECRET"] as const;
-const envValues=["1","1","1","1","1","fixture-notion-token","fixture@example.test","synthetic-test-session-neon-only-123456"] as const;
+const flagNames=["PLATFORM_NEON_ONLY","PLATFORM_NOTION_EXIT_GUARD_ENABLED","PLATFORM_N2_AUTHORITY_REQUIRED","PLATFORM_N2_AGGREGATES_ENABLED","PLATFORM_INVOICE_LIVE","NOTION_TOKEN","JOBS_ALLOWED_EMAILS","JOBS_SESSION_SECRET","PLATFORM_NEON_PRIMARY"] as const;
+const envValues=["1","1","1","1","1","fixture-notion-token","fixture@example.test","synthetic-test-session-neon-only-123456","1"] as const;
 
 test("Neon-only ordinary invoiceList returns all original paid links, preserves native billing files, and never contacts Notion",async t=>{
   const d=await openIsolatedPg({lifecycle:false,migrations:["013_platform_job_edits.sql","046_notion_backup_outbox.sql","051_flourish_quotes.sql","057_online_quotations.sql","053_job_contacts_note.sql"]});
@@ -70,6 +70,21 @@ test("Neon-only ordinary invoiceList returns all original paid links, preserves 
     }
     assert.equal(providerCalls,0);
     assert.equal(Number((await d.query<{n:string}>("SELECT count(*) n FROM platform.documents"))[0]!.n),12);
+    // Global financial list used to query discarded Notion rows even with
+    // ownership and N2 active, then fail when the legacy token was removed.
+    await d.query("UPDATE platform.invoices SET inactive=true WHERE notion_id=$1",["b".repeat(32)]);
+    t.mock.module("next/server.js",{namedExports:{connection:async()=>{}}});
+    const {POST:docsPOST}=await import("@/app/jobs/api/docs/route");
+    const listRequest=()=>new Request("http://localhost:3000/jobs/api/docs",{method:"POST",headers:{"content-type":"application/json",origin:"http://localhost:3000",cookie},body:JSON.stringify({kind:"invoice",business:"emoro"})});
+    delete process.env.NOTION_TOKEN;
+    const noToken=await docsPOST(listRequest());
+    const noTokenBody=await noToken.json();
+    assert.equal(noToken.status,200,JSON.stringify(noTokenBody));
+    assert.equal(noTokenBody.rows.length,4);
+    assert.equal(noTokenBody.rows.find((x:{number:string})=>x.number==="EMB_INV_0201").pdfUrl,"https://drive.google.com/file/d/original-pdf-1/view");
+    process.env.NOTION_TOKEN="fixture-notion-token";
+    const withToken=await docsPOST(listRequest());assert.equal(withToken.status,200);
+    assert.equal(providerCalls,0,"neither Notion nor external providers are called for this read-only list");
   }finally{globalThis.fetch=originalFetch;for(const k of flagNames){if(prev[k]===undefined)delete process.env[k];else process.env[k]=prev[k]}await d.close()}
 });
 
