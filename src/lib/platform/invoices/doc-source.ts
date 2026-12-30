@@ -1,3 +1,4 @@
+import {openN2FinancialScope,readN2InvoiceList,assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
 import { notionInvoiceFileProperties, notionSentInvoiceProperties } from "@/lib/platform/invoices/sent-status";
 import { invoiceDocProperty } from "@/lib/platform/real-switch";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
@@ -28,6 +29,7 @@ export async function readNotionInvoiceDoc(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<{ pageId: string; docId: string }> {
+  const scope=await openN2FinancialScope({jobId:input.jobId,business:input.business});if(scope){const rows=await readN2InvoiceList(scope);const row=rows.find(x=>x.invoiceNumber===input.number);return {pageId:row?.id??"",docId:row?.docId??""}}
   const rows = await queryNotionInvoicePages(input);
   if (!rows) return { pageId: "", docId: "" };
   const found = invoicePageForNumber(rows, input.number);
@@ -44,6 +46,7 @@ export async function writeNotionInvoiceDoc(input: {
   fetchImpl: typeof fetch;
 }): Promise<boolean> {
   if (!input.pageId || !input.docId.trim()) return false;
+  await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId});
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
   if (opened) {
@@ -91,6 +94,7 @@ export async function writeNotionInvoiceSent(input: {
   markSent?: boolean;
 }): Promise<{ ok: boolean; pageId: string; created: boolean; message: string }> {
   const failed = (message: string) => ({ ok: false, pageId: "", created: false, message });
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business})}catch{return failed("Historical job requires financial action review. Nothing was changed.")}
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(input.jobId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
@@ -414,6 +418,7 @@ export async function listNotionInvoicesForJob(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<NotionInvoiceRow[]> {
+  const scope=await openN2FinancialScope({jobId:input.jobId,business:input.business});if(scope){const rows=await readN2InvoiceList(scope);const wanted=input.type.trim().toLowerCase();return rows.filter(row=>!wanted||row.invoiceType.toLowerCase()===wanted||invoiceTypeFromNotion(row.invoiceType)===wanted).map(row=>({pageId:row.id,number:row.invoiceNumber,status:row.status,invoiceType:row.invoiceType,docId:row.docId,pdfId:row.pdfId,paidDate:row.paidAt==="paid"?"":row.paidAt}))}
   const owned = await listOwnedInvoicesForJob(input);
   if (owned) return owned;
   return (await queryNotionInvoicePages(input)) ?? [];
@@ -457,6 +462,8 @@ export async function ensureNotionInvoiceDraft(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<string> {
+  await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});
+  if(input.pageId)await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId,jobId:input.jobId,business:input.business});
   if (!input.token || !input.number.trim()) return "";
   if (input.pageId) {
     if (!input.docId.trim()) return input.pageId;

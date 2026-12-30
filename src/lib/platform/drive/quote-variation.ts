@@ -1,3 +1,4 @@
+import {assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
 import type { Business } from "@/lib/jobs-app/types";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
@@ -379,6 +380,7 @@ export async function runVariation(input: {
   driveToken: string | null;
   notionToken: string;
 }): Promise<VariationResult> {
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobId,business:input.business})}catch{return {ok:false,changed:false,status:"",message:"Historical quote authority requires review. Nothing was copied or moved.",http:409}}
   if (input.action === "next") {
     const loaded = await loadJob(input);
     if ("ok" in loaded) return loaded;

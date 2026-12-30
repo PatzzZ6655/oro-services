@@ -12,6 +12,7 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { clipContactNote, contactCopiesToJobTenants } from "@/lib/jobs-app/temporary-contact";
 import { neonOnlyOn, neonPrimaryOn, notionExitGuardOn } from "@/lib/platform/cutover/flags";
+import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
 import { resolveN1Owner } from "@/lib/platform/cutover/n1-ownership";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
@@ -305,11 +306,13 @@ async function withVisitSchedule(job: JobRecord): Promise<JobRecord> {
 export async function loadJob(business: Business, jobId: string, fetchImpl?: FetchLike, query?: Query | null): Promise<{ ok: true; job: JobRecord } | { ok: false; status: number; message: string }> {
   const id = cleanJobId(jobId);
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
-  const guarded = notionExitGuardOn();
-  const owner = guarded ? await resolveN1Owner({jobId:id,business,query,fetchImpl}).catch(() => null) : null;
+  let n2:Query|null=null;
+  try{n2=await openN2Runtime(query)}catch{return {ok:false,status:503,message:"Job data source could not be verified. Refresh before retrying."}}
+  const guarded = notionExitGuardOn()||Boolean(n2);
+  const owner = guarded ? await resolveN1Owner({jobId:id,business,query:n2??query,fetchImpl,mode:"read"}).catch(() => null) : null;
   if (guarded && !owner) return {ok:false,status:503,message:"Job ownership could not be verified. Refresh before retrying."};
   if(owner?.source==="neon"){
-    const owned=await loadNeonJob(business,owner.id,query).catch(()=>null);
+    const owned=await loadNeonJob(business,owner.id,n2??query).catch(()=>null);
     return owned?{ok:true,job:await withVisitSchedule(owned)}:{ok:false,status:503,message:"The own-database job could not be read."};
   }
   const copied = !guarded && (neonPrimaryOn() || neonOnlyOn()) ? await loadNeonJob(business, id, query).catch(() => null) : null;
@@ -584,11 +587,13 @@ async function notionCreatedAt(jobId: string, fetchImpl?: FetchLike): Promise<st
 }
 
 export async function patchJob(jobId: string, properties: Record<string, unknown>, fetchImpl?: FetchLike, query?: Query | null): Promise<boolean> {
-  if(notionExitGuardOn()){
-    const owner=await resolveN1Owner({jobId,query,fetchImpl}).catch(()=>null);
+  let n2:Query|null=null;
+  try{n2=await openN2Runtime(query)}catch{return false}
+  if(notionExitGuardOn()||n2){
+    const owner=await resolveN1Owner({jobId,query:n2??query,fetchImpl,mode:"write"}).catch(()=>null);
     if(!owner)return false;
     if(owner.source==="neon"){
-      const wrote=await writeNeonJobPatch(owner.id,properties,query).catch(()=>false);
+      const wrote=await writeNeonJobPatch(owner.id,properties,n2??query).catch(()=>false);
       if(!wrote)return false;
       const {sanitizeNotionDateProperties}=await import("@/lib/platform/notion-date");
       const meta=await loadNeonJobMeta(owner.id,query).catch(()=>null);

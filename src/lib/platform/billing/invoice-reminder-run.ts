@@ -1,3 +1,5 @@
+import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime} from "@/lib/platform/cutover/n2-automation";
+import {neonOnlyOn} from "@/lib/platform/cutover/flags";
 import { siteUrl } from "@/lib/content";
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
@@ -31,6 +33,7 @@ export type ReminderSummary = {
   sent: number;
   skipped: number;
   failed: number;
+  held?:number;
   invoices: { number: string; result: "sent" | "would send" | "skipped" | "failed"; reason?: string }[];
 };
 
@@ -47,18 +50,21 @@ export async function runInvoiceReminders(input: {
   env: object;
   today: string;
   dryRun: boolean;
+  fixtureHoldCapture?:boolean;
   loadPm: (business: QuoteCompany, jobId: string) => Promise<string>;
   send: (message: { to: string; cc: string; bcc?: string; subject: string; text: string; company: QuoteCompany; inReplyTo?: string; references?: string }) => Promise<boolean>;
 }): Promise<ReminderSummary> {
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env,input.fixtureHoldCapture===true,true);
+  let held=0;
   const live = invoiceLive(input.env);
   const stageReminders = stageRemindersLive(input.env);
   const finalLive = nativeFinalReminderEnabled(input.env as Record<string, string | undefined>);
   const hourOpen = finalReminderHourOpen(new Date(), input.env as Record<string, string | undefined>);
   const from = stageReminderFrom(input.env);
   const rows = await listFinalUnpaidInvoices(input.query);
-  const synced = await listSyncedStageInvoices(input.query).catch(() => []);
+  const synced = await listSyncedStageInvoices(input.query).catch(e => {if(authorityGuard)throw e;return []});
   const summary: ReminderSummary = { today: input.today, dryRun: input.dryRun, sent: 0, skipped: 0, failed: 0, invoices: [] };
-  const notionToken = (input.env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
+  const notionToken = neonOnlyOn(input.env)?"":(input.env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
   const notionPages = new Map<string, { number: string; status: string; paidDate: string }[]>();
   async function livePayment(business: QuoteCompany, jobId: string, number: string): Promise<{ status: string; paidDate: string } | null> {
     if (!notionToken || !jobId) return null;
@@ -96,6 +102,7 @@ export async function runInvoiceReminders(input: {
     const business = asBusiness(raw.business);
     const number = (raw.number ?? "").trim() || textOf(sections.invoiceNumber);
     if (!business || !number) continue;
+    if(await authorityGuard?.(raw.job_id,{flow:"invoice-reminder",eventIdentity:JSON.stringify([raw.source,raw.id,number,n2ObservationTime(raw.issue_date),textOf(sections.invoiceType)]),dryRun:input.dryRun||(!live&&!stageReminders&&!finalLive)})){held++;summary.skipped++;summary.invoices.push({number,result:"skipped",reason:"n2_authority_review"});continue}
     const address = (raw.property_address ?? "").trim() || textOf(sections.address);
     const testJob = raw.is_test === true || raw.is_test === "t" || raw.is_test === "true" || /^TEST_INV_/.test(number) || isDepartStyleTestJob({ title: address, address, phones: [] });
     const candidate: ReminderCandidate = {
@@ -236,7 +243,7 @@ export async function runInvoiceReminders(input: {
       continue;
     }
     if (!notion) await recordInvoiceReminder({ query: input.query, id: candidate.id, sentAt: input.today }).catch(() => undefined);
-    const token = (input.env as { NOTION_TOKEN?: string }).NOTION_TOKEN?.trim() ?? "";
+    const token = notionToken;
     await tickNotionReminder({
       business,
       jobId: candidate.jobId,
@@ -258,5 +265,5 @@ export async function runInvoiceReminders(input: {
     summary.sent += 1;
     summary.invoices.push({ number, result: "sent" });
   }
-  return summary;
+  return {...summary,...reportN2AutomationHolds("invoice-reminder",held)};
 }

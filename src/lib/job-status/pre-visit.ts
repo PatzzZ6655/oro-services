@@ -1,3 +1,4 @@
+import {openN2AutomationGuard,reportN2AutomationHolds} from "@/lib/platform/cutover/n2-automation";
 import type { Query } from "@/lib/jobs/queries";
 import { siteUrl } from "@/lib/content";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
@@ -184,23 +185,27 @@ export async function runPreVisitAlerts(input: {
   env: NodeJS.ProcessEnv | { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; PLATFORM_TEST_ONLY_JOBS?: string };
   now?: Date;
   origin?: string;
+  /** Offline rehearsal only; actual API never passes this. */
+  fixtureHoldCapture?:boolean;
   query: Query;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
-}): Promise<{ sent: number; reason: string }> {
+}): Promise<{ sent: number; reason: string;held?:number }> {
   const env = input.env as { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string };
   const token = env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
   const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
   if (!token || !chatId) return { sent: 0, reason: "unconfigured" };
   const now = input.now ?? new Date();
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env,input.fixtureHoldCapture===true,true);
   const seededAt = await readVisitSeed(input.query, input.env);
   const rows = await input.query<AlertRow>(visitAlertSql);
-  let sent = 0;
+  let sent = 0,held=0;
   for (const row of rows) {
     const business: Business | "" = row.business === "emporo" ? "emporo" : row.business === "emoro" ? "emoro" : "";
     const start = startOf(row);
     if (!business || !start || !preVisitDue(start.ms, now.getTime())) continue;
     const stamp = `${start.date}T${start.time}`;
     if ((row.alerted_start ?? "") === stamp) continue;
+    if(await authorityGuard?.(row.job_id,{flow:"pre-visit",eventIdentity:JSON.stringify([row.visit_key,stamp]),dueAt:new Date(start.ms).toISOString()})){held++;continue}
     const tenants = parseTenants(row.tenants ?? "");
     const phones = tenants.map((tenant) => tenant.phone).filter(Boolean);
     if (visitBacklog(start.ms, phones, seededAt)) continue;
@@ -223,7 +228,7 @@ export async function runPreVisitAlerts(input: {
     );
     sent += 1;
   }
-  return { sent, reason: "done" };
+  return { sent, reason: "done",...reportN2AutomationHolds("pre-visit",held) };
 }
 
 async function readVisitSeed(query: Query, env: object): Promise<Date | null> {

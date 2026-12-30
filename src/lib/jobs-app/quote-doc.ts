@@ -1,3 +1,4 @@
+import {openN2FinancialScope,readN2QuoteList,openN2ChildFinancialScope,assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
 import type { Business } from "@/lib/jobs-app/types";
 import { quotePlaceholderKeys, quoteReplaceRequests, type QuoteSections, type QuoteTextRequest } from "@/lib/jobs-app/draft-copy";
 import { quoteMoneyFields, quotePriceLine } from "@/lib/platform/billing/money";
@@ -788,6 +789,8 @@ async function recentQuotesForJob(business: Business, jobPageId: string, fetchIm
 }
 
 export async function findJobQuotes(business: Business, jobPageId: string, fetchImpl: typeof fetch): Promise<StoredQuote[]> {
+  const scoped=await openN2FinancialScope({business,jobId:jobPageId});
+  if(scoped)return (await readN2QuoteList(scoped)).map(row=>({...row,quotedEx:row.amountEx}));
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobPageId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
@@ -892,6 +895,7 @@ export async function createQuotePage(
   input: { business: Business; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<string> {
+  await assertN2LegacyFinancialJobWrite({jobId:input.jobPageId,business:input.business});
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(input.jobPageId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
@@ -939,6 +943,8 @@ export async function updateQuotePage(
   input: { business: Business; pageId: string; jobPageId: string; quoteId: string; pricing: "one" | "two"; issueDate: string; customerId: string; propertyId: string; quotedAmount?: number | null; optionA?: number | null; optionB?: number | null },
   fetchImpl: typeof fetch,
 ): Promise<void> {
+  await assertN2LegacyFinancialJobWrite({jobId:input.jobPageId,business:input.business});
+  await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobPageId,business:input.business});
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(input.jobPageId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
@@ -988,6 +994,7 @@ export async function saveQuotePdfLink(pageId: string, fileId: string, url: stri
 }
 
 async function patchQuote(pageId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<boolean> {
+  await assertN2LegacyFinancialChildWrite({kind:"quote",pageId});
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
   if (opened) {
@@ -1030,6 +1037,7 @@ async function patchQuote(pageId: string, properties: Record<string, unknown>, f
 }
 
 export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): Promise<string> {
+  const scope=await openN2ChildFinancialScope({kind:"quote",pageId});if(scope){const rows=await readN2QuoteList(scope);const id=pageId.replace(/-/g,"").toLowerCase();return rows.find(row=>row.pageId.replace(/-/g,"").toLowerCase()===id)?.docId??""}
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
   if (opened) {

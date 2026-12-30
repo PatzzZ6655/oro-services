@@ -1,3 +1,4 @@
+import { openN2Runtime,assertN2CalendarJob } from "./n2-runtime";
 import { notionExitGuardOn } from "./flags";
 import { resolveN1Owner, strictPageId, N1OwnershipHold } from "./n1-ownership";
 import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
@@ -48,14 +49,17 @@ type VisitPatchInput = {
   queueBackup?: boolean;
 };
 export async function writeOwnedVisitPatch(input:VisitPatchInput):Promise<boolean>{
- if(!notionExitGuardOn())return applyVisitPatch(input);
  try{
+  const n2=await openN2Runtime(input.query);
+  if(!notionExitGuardOn()&&!n2)return applyVisitPatch(input);
+  if(n2)await assertN2CalendarJob(n2,{jobId:input.jobId});
   const owner=await resolveN1Owner({jobId:input.jobId,query:input.query});
   if(owner.source==="notion")return input.notionPatch();
   return await runQueryTransaction(input.query,async tx=>{
    await tx("SELECT pg_advisory_xact_lock(hashtext($1))",["n1-copy:job:"+strictPageId(owner.id)]);
    const current=await resolveN1Owner({jobId:owner.id,business:owner.business,query:tx});
    if(current.source!=="neon")throw new N1OwnershipHold("visit_owner_changed");
+   if(n2)await assertN2CalendarJob(tx,{jobId:current.id,business:current.business});
    const visits=await tx<{id:string;job_id:string}>("SELECT id,job_id FROM platform.job_visits WHERE lower(replace(id,'-',''))=lower(replace($1,'-','')) AND coalesce(inactive,false)=false FOR UPDATE",[input.visitId]);
    if(visits.length!==1||strictPageId(visits[0]?.job_id)!==strictPageId(owner.id))throw new N1OwnershipHold("visit_ownership_unverified");
    return applyVisitPatch({...input,jobId:owner.id,visitId:visits[0]!.id,query:tx},true);
@@ -135,15 +139,18 @@ type VisitCreateInput={
   notionCreate: () => Promise<string | null>;
 };
 export async function writeOwnedVisitCreate(input:VisitCreateInput):Promise<string|null>{
- if(!notionExitGuardOn())return applyVisitCreate(input);
  if(input.business!=="emoro"&&input.business!=="emporo")return null;
  try{
+  const n2=await openN2Runtime(input.query);
+  if(!notionExitGuardOn()&&!n2)return applyVisitCreate(input);
+  if(n2)await assertN2CalendarJob(n2,{jobId:input.jobId,business:input.business});
   const owner=await resolveN1Owner({jobId:input.jobId,business:input.business,query:input.query});
   if(owner.source==="notion")return input.notionCreate();
   return await runQueryTransaction(input.query,async tx=>{
    await tx("SELECT pg_advisory_xact_lock(hashtext($1))",["n1-copy:job:"+strictPageId(owner.id)]);
    const current=await resolveN1Owner({jobId:owner.id,business:owner.business,query:tx});
    if(current.source!=="neon")throw new N1OwnershipHold("visit_owner_changed");
+   if(n2)await assertN2CalendarJob(tx,{jobId:current.id,business:current.business});
    return applyVisitCreate({...input,jobId:owner.id,query:tx},true);
   });
  }catch{return null}

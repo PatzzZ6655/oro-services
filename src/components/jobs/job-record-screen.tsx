@@ -1,5 +1,6 @@
 "use client";
 
+import {HistoricalFinancialPanel} from "./historical-financial-panel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
@@ -106,6 +107,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
+  const [financialReview,setFinancialReview]=useState(false);
+  const [financialError,setFinancialError]=useState("");
   const [invoices, setInvoices] = useState<ListedInvoice[]>([]);
   const [invoicesLoaded, setInvoicesLoaded] = useState(false);
   const [invoiceLive, setInvoiceLive] = useState(false);
@@ -126,7 +129,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   const refreshInvoices = useCallback((loaded: JobRecord) => {
     const test = isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) });
-    const invoicesRequest = postJobs<{ invoices?: ListedInvoice[]; live?: boolean }>("/jobs/api/invoice", {
+    const invoicesRequest = postJobs<{ invoices?: ListedInvoice[]; live?: boolean; reviewRequired?:boolean }>("/jobs/api/invoice", {
       mode: "invoiceList",
       business,
       jobId: id,
@@ -135,9 +138,9 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       phones: loaded.contacts.map((contact) => contact.phone),
     }).then((listed) => {
       setInvoiceLive(listed.live === true);
-      return listed.invoices ?? [];
-    }).catch(() => [] as ListedInvoice[]);
-    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean; decision?: boolean; variation?: boolean }>("/jobs/api/quote", {
+      return listed;
+    }).catch(() => null);
+    const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean; decision?: boolean; variation?: boolean; reviewRequired?:boolean }>("/jobs/api/quote", {
       mode: "quoteList",
       business,
       jobId: id,
@@ -145,8 +148,10 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       address: loaded.address,
       phones: loaded.contacts.map((contact) => contact.phone),
     }).then((listed) => listed).catch(() => null);
-    void Promise.all([invoicesRequest, quotesRequest]).then(([invoiceRows, quoteList]) => {
-      setInvoices(invoiceRows);
+    void Promise.all([invoicesRequest, quotesRequest]).then(([invoiceList, quoteList]) => {
+      setFinancialReview(invoiceList?.reviewRequired===true||quoteList?.reviewRequired===true);
+      setFinancialError(!invoiceList||!quoteList?"The financial records could not be verified. No data was changed.":Boolean(quoteList.reviewRequired)!==Boolean(invoiceList.reviewRequired)?"Financial ownership changed during loading. Please reload before acting.":"");
+      setInvoices(invoiceList?.invoices??[]);
       setInvoicesLoaded(true);
       if (quoteList) {
         setQuotes(quoteList.quotes ?? []);
@@ -195,12 +200,12 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [business, id, refreshInvoices]);
 
   useEffect(() => {
-    if (!invoiceAsked || invoiceWasOpen.current || !job) return;
+    if (!invoiceAsked || invoiceWasOpen.current || !job||!quotesLoaded||!invoicesLoaded||financialReview||financialError) return;
     const ready = invoiceLive || isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
     if (!ready) return;
     invoiceWasOpen.current = true;
     setInvoiceOpen(true);
-  }, [invoiceAsked, invoiceLive, job]);
+  }, [invoiceAsked, invoiceLive, job,quotesLoaded,invoicesLoaded,financialReview,financialError]);
 
   useEffect(() => {
     if (invoiceOpen) {
@@ -277,7 +282,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     );
   }
 
-  if (invoiceOpen && (testInvoice || invoiceLive)) {
+  if (invoiceOpen && (testInvoice || invoiceLive) && !financialReview && !financialError) {
     return (
       <InvoiceWizard
         key={invoiceKey}
@@ -370,13 +375,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           quoteFirst,
           quoteState: quoteProgress(job.status, quotes, quoteVariation),
           invoiceState: invoiceProgress(invoices),
-          invoiceReady: testInvoice || invoiceLive,
+          invoiceReady: (testInvoice || invoiceLive)&&!financialReview&&!financialError,
           smsHref: tenantSmsHref(job, business),
           vacant: family?.access === "vacant",
           neighbour: family?.neighbour === true,
         }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed, native: job.native === true, notionPageId: job.notionPageId }))}
       />
-      {listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
+      {financialReview||financialError?<HistoricalFinancialPanel quotes={quotes} invoices={invoices} error={financialError}/>:null}
+      {!financialReview&&!financialError&&listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Quotes</h2>
           {listPlaceholder(quotesLoaded, quotes.length) === "loading" ? <p className="text-sm">Loading quotes</p> : <label className="flex flex-col gap-1 text-base">
@@ -443,7 +449,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           )) : null}
         </section>
       ) : null}
-      {testInvoice || invoiceLive ? (
+      {!financialReview&&!financialError&&(testInvoice || invoiceLive) ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Invoices</h2>
           {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
@@ -460,11 +466,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           ))}
         </section>
       ) : null}
-      <QuoteEntry
+      {!financialReview&&!financialError?<QuoteEntry
         prominent={quotingStatus(job.status)}
         href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(withoutScreenshotNote(job.description))}`}
         busy={Boolean(busy)}
-      />
+      />:null}
       <section className="flex flex-col gap-2 rounded-2xl border border-black p-4">
         <p className="text-base font-semibold">Change status</p>
         <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} />

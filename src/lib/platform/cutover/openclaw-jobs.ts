@@ -1,9 +1,11 @@
+import {openN2Runtime} from "./n2-runtime";
+import {loadN2DeskRegistry,validateN2DeskPromoted} from "./n2-desk-source";
 import type { Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { platformSources } from "@/lib/platform/catalog";
-import { listAllNotionJobs } from "@/lib/sms-reply-jobs";
+import { listAllNotionJobs,loadN2RoutedJobs } from "@/lib/sms-reply-jobs";
 import type { SmsOpenJob } from "@/lib/sms-reply-jobs";
 import { jobNotionHref } from "@/lib/jobs-app/next-step";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
@@ -42,6 +44,8 @@ export type OpenClawJob = {
   createdAt: string;
   native: boolean;
   source: "own" | "notion";
+  migrationHold?: boolean;
+  authorityAliases?: string[];
   tenants: OpenClawContact[];
   contacts: OpenClawContact[];
 };
@@ -83,7 +87,7 @@ function plain(value: unknown): string {
   return parts.map((part) => part.plain_text ?? "").join("").trim();
 }
 
-async function notionPages(source: string, token: string): Promise<{ id?: string; properties?: Record<string, unknown> }[]> {
+async function notionPages(source: string, token: string,strict=false): Promise<{ id?: string; properties?: Record<string, unknown> }[]> {
   const pages: { id?: string; properties?: Record<string, unknown> }[] = [];
   let cursor = "";
   for (let page = 0; page < 8; page += 1) {
@@ -94,12 +98,15 @@ async function notionPages(source: string, token: string): Promise<{ id?: string
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
-    if (!response?.ok) break;
+    if (!response?.ok){if(strict)throw Error("N2 OpenClaw Notion list incomplete");break}
     const json = (await response.json().catch(() => null)) as { results?: { id?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null } | null;
+    if(strict&&(!json||!Array.isArray(json.results)||typeof json.has_more!=="boolean"))throw Error("N2 OpenClaw Notion page malformed");
     pages.push(...(json?.results ?? []));
-    if (!json?.has_more || !json.next_cursor) break;
+    if (!json?.has_more) return pages;
+    if(!json.next_cursor||json.next_cursor===cursor){if(strict)throw Error("N2 OpenClaw Notion cursor incomplete");break}
     cursor = json.next_cursor;
   }
+  if(strict)throw Error("N2 OpenClaw Notion page limit");
   return pages;
 }
 
@@ -149,18 +156,30 @@ function neonOpenClawOn(): boolean {
 }
 
 /** Read-only OpenClaw job list. Post-cutoff and native jobs come from the own database. */
-export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true; jobs: OpenClawJob[] } | { ok: false; status: number; message: string }> {
+export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true; jobs: OpenClawJob[]; authoritySnapshot?: "n2-v1" } | { ok: false; status: number; message: string }> {
   const onlyNeon = neonOnlyOn();
-  const listed = onlyNeon ? { status: 200, body: { ok: true as const, jobs: [] as SmsOpenJob[] } } : await listAllNotionJobs();
+  let n2:Query|null=null;
+  try{n2=await openN2Runtime(query)}catch{return {ok:false,status:503,message:"Job data authority could not be verified."}}
+  const registry=n2?await loadN2DeskRegistry(n2,"emoro"):[];
+  const promoted=new Set(registry.filter(r=>r.phase==="promoted").map(r=>sameId(r.job_id)));
+  const holds=new Set(registry.filter(r=>r.phase!=="promoted").map(r=>sameId(r.job_id)));
+  if(n2){
+   try{for(const b of ["emoro","emporo"] as const)await validateN2DeskPromoted(n2,registry,b);
+    for(const h of await n2<{job_id:string}>("SELECT job_id FROM platform.job_calendar_historical_holds"))holds.add(sameId(h.job_id));
+   }catch{return {ok:false,status:503,message:"Job data authority could not be verified."}}
+  }
+  let listed:Awaited<ReturnType<typeof listAllNotionJobs>>;
+  try{listed=onlyNeon?{status:200,body:{ok:true,jobs:[]}}:n2?{status:200,body:{ok:true,jobs:await loadN2RoutedJobs(n2)}}:await listAllNotionJobs()}
+  catch{return {ok:false,status:503,message:"Job data source list could not be verified."}}
   const notionJobs = listed.body.ok ? listed.body.jobs : [];
-  if (!listed.body.ok && !neonOpenClawOn()) {
+  if (!listed.body.ok && (!neonOpenClawOn()||n2)) {
     return { ok: false, status: listed.status, message: listed.body.ok ? "" : listed.body.message };
   }
-  const opened = query === undefined ? await openBillingQuery().catch(() => null) : query ? { query, branch: "" } : null;
+  const opened = n2?{query:n2,branch:""}:query === undefined ? await openBillingQuery().catch(() => null) : query ? { query, branch: "" } : null;
   const owned = new Map<string, OpenClawJob>();
   const nativeByPage = new Map<string, string>();
   const token = onlyNeon ? "" : (process.env.NOTION_TOKEN?.trim() ?? "");
-  if (opened && neonOpenClawOn()) {
+  if (opened && (neonOpenClawOn()||n2)) {
     const rows = await opened.query<{
       notion_id: string;
       business: string;
@@ -194,7 +213,7 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
        FROM platform.jobs j
        LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
        WHERE coalesce(j.inactive, false) = false`,
-    ).catch(() => null);
+    ).catch(e=>{if(n2)throw e;return null});
     const jobRows = rows ?? await opened.query<{
       notion_id: string;
       business: string;
@@ -231,21 +250,21 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
     ).catch(() => []);
     const tenants = await opened.query<{ id: string; job_id: string; name: string | null; phone: string | null; email: string | null }>(
       `SELECT id, job_id, name, phone, email FROM platform.job_tenants`,
-    ).catch(() => []);
+    ).catch(e=>{if(n2)throw e;return []});
     const links = await opened.query<{ job_id: string; contact_id: string; role: string; name: string | null; phone: string | null; email: string | null; note: string | null }>(
       `SELECT jc.job_id, jc.contact_id, jc.role, c.name, c.phone, c.email, COALESCE(jc.note, '') AS note
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
-    ).catch(() => opened.query<{ job_id: string; contact_id: string; role: string; name: string | null; phone: string | null; email: string | null }>(
+    ).catch(e=>{if(n2)throw e;return opened.query<{ job_id: string; contact_id: string; role: string; name: string | null; phone: string | null; email: string | null }>(
       `SELECT jc.job_id, jc.contact_id, jc.role, c.name, c.phone, c.email
        FROM platform.job_contacts jc
        LEFT JOIN platform.contacts c ON c.notion_id = jc.contact_id`,
-    ).then((rows) => rows.map((row) => ({ ...row, note: "" }))).catch(() => []));
+    ).then((rows) => rows.map((row) => ({ ...row, note: "" }))).catch(() => [])});
     const { loadNotionPageMap } = await import("@/lib/platform/cutover/backup");
     const nativeRows = await opened.query<{ notion_id: string }>(
       `SELECT notion_id FROM platform.jobs WHERE native_source = 'native'`,
-    ).catch(() => []);
-    const nativePages = await loadNotionPageMap(opened.query, nativeRows.map((row) => row.notion_id)).catch(() => new Map<string, string>());
+    ).catch(e=>{if(n2)throw e;return []});
+    const nativePages = await loadNotionPageMap(opened.query, nativeRows.map((row) => row.notion_id)).catch(e=>{if(n2)throw e;return new Map<string,string>()});
     for (const [localId, pageId] of nativePages) {
       const pageKey = sameId(pageId);
       if (pageKey) nativeByPage.set(pageKey, localId);
@@ -254,7 +273,8 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
       const createdAt = row.notion_created_at instanceof Date ? row.notion_created_at.toISOString() : (row.notion_created_at ?? "");
       const native = row.native_source === "native";
       if (!native && nativeByPage.has(sameId(row.notion_id))) continue;
-      if (!native && !neonOwnsJob(createdAt) && !onlyNeon) continue;
+      if (!native && !neonOwnsJob(createdAt) && !onlyNeon && !promoted.has(sameId(row.notion_id))) continue;
+      if(n2&&registry.some(r=>sameId(r.job_id)===sameId(row.notion_id)&&r.phase!=="promoted"))continue;
       const jobTenants = tenants.filter((tenant) => sameId(tenant.job_id) === sameId(row.notion_id)).map((tenant) => ({
         id: tenant.id,
         name: tenant.name ?? "",
@@ -301,6 +321,7 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
         createdAt,
         native,
         source: "own",
+        ...(holds.has(sameId(row.notion_id))?{migrationHold:true}:{}),
         tenants: jobTenants,
         contacts: jobContacts,
       });
@@ -310,7 +331,7 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
   const customers = new Map<string, { name: string; phone: string; company: string; address: string; email: string }>();
   if (token && listed.body.ok) {
     for (const business of ["emoro", "emporo"] as const) {
-      const contactPages = await notionPages(platformSources[business].contacts, token);
+      const contactPages = await notionPages(platformSources[business].contacts, token, Boolean(n2));
       for (const page of contactPages) {
         const id = page.id ?? "";
         if (!id) continue;
@@ -326,7 +347,7 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
           role,
         });
       }
-      const customerPages = await notionPages(platformSources[business].customers, token);
+      const customerPages = await notionPages(platformSources[business].customers, token, Boolean(n2));
       for (const page of customerPages) {
         const id = page.id ?? "";
         if (!id) continue;
@@ -355,11 +376,30 @@ export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true
         continue;
       }
       if (!listed.body.ok) continue;
-      jobs.push(notionJob(job, contacts, customers));
+      if(promoted.has(key))return {ok:false,status:503,message:"Promoted job could not be read from Neon."};
+      jobs.push({...notionJob(job, contacts, customers),...(holds.has(key)?{migrationHold:true}:{})});
     }
   }
+  for(const id of promoted)if(!owned.has(id))return {ok:false,status:503,message:"Promoted job could not be read from Neon."};
   for (const job of owned.values()) {
     if (!seen.has(sameId(job.id))) jobs.push(job);
+  }
+  if(n2){
+    // The VM must consume this complete, already-routed snapshot as a unit.
+    // Alias IDs are also delivery dedupe keys, not alternate mutation targets.
+    const identities=new Set<string>();
+    const registryById=new Map(registry.map(r=>[sameId(r.job_id),r]));
+    for(const job of jobs){
+      const id=sameId(job.id);
+      const aliases=new Set((registryById.get(id)?.aliases??[]).map(sameId));
+      for(const [page,local] of nativeByPage)if(sameId(local)===id&&page!==id)aliases.add(page);
+      for(const key of [id,...aliases]){
+        if(!/^[0-9a-f]{32}$/.test(key)||identities.has(key))return {ok:false,status:503,message:"Job identity snapshot could not be verified."};
+        identities.add(key);
+      }
+      job.authorityAliases=[...aliases].sort();
+    }
+    return {ok:true,jobs,authoritySnapshot:"n2-v1"};
   }
   return { ok: true, jobs };
 }

@@ -1,5 +1,5 @@
 import { landlordChaseSms } from "@/lib/job-status/copy";
-import { testChasePhone } from "@/lib/job-status/chase";
+import { testChasePhone } from "@/lib/job-status/chase-shared";
 
 export const landlordStartStatus = "Contacting Tenant 0";
 

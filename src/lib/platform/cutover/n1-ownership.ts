@@ -63,9 +63,22 @@ async function assertOwnedRelations(query:Query,id:string,business:Business){
 }
 /** Preserve the historical date policy, but distinguish unavailable/ambiguous
  * from verified Notion ownership. A native backup page resolves to its local job. */
-export async function resolveN1Owner(input:{jobId:string;business?:Business;query?:Query|null;env?:object;fetchImpl?:FetchLike}):Promise<N1Owner>{
+export async function resolveN1Owner(input:{jobId:string;business?:Business;query?:Query|null;env?:object;fetchImpl?:FetchLike;mode?:"read"|"write"}):Promise<N1Owner>{
   const id=strictPageId(input.jobId),env=input.env??process.env;
   const db=await n1Query(input.query);
+  const {n2SchemaInstalled}=await import("./n2-runtime");
+  const registry=await n2SchemaInstalled(db,env);
+  const authority=registry?await (await import("./n2-authority")).lookupN2Authority(db,id,input.business):null;
+  if(authority?.phase==="promoted"){
+    const promoted=await db<OwnershipRow>(`SELECT notion_id,business,notion_created_at,native_source,inactive FROM platform.jobs WHERE ${idSql}=$1`,[authority.job_id]);
+    if(promoted.length!==1||promoted[0]!.business!==authority.business||promoted[0]!.inactive)throw new N1OwnershipHold("n2_promoted_job_unavailable");
+    const row=promoted[0]!;
+    await assertOwnedRelations(db,row.notion_id,authority.business);
+    return {source:"neon",id:row.notion_id,business:authority.business,createdAt:cmp(row.notion_created_at)};
+  }
+  if(authority&&input.mode!=="read")throw new N1OwnershipHold("n2_prepared_or_held");
+  if(authority&&authority.job_id!==id)throw new N1OwnershipHold("n2_unpromoted_alias");
+
   const rows=await db<OwnershipRow>(
     `SELECT notion_id,business,notion_created_at,native_source,inactive FROM platform.jobs WHERE ${idSql}=$1`,[id]);
   const aliases=await db<OwnershipRow>(
@@ -80,6 +93,7 @@ export async function resolveN1Owner(input:{jobId:string;business?:Business;quer
     if(rows.some(r=>r.business!==b))throw new N1OwnershipHold("cross_business_alias");
     const created=cmp(row.notion_created_at);
     if(neonOnlyOn(env)||row.native_source==="native"||(neonPrimaryOn(env)&&ownDatabaseForCreatedAt(created))){
+      if(authority)throw new N1OwnershipHold("n2_unpromoted_source_conflict");
       await assertOwnedRelations(db,row.notion_id,b);
       return {source:"neon",id:row.notion_id,business:b,createdAt:created};
     }
@@ -91,7 +105,7 @@ export async function resolveN1Owner(input:{jobId:string;business?:Business;quer
     if(neonPrimaryOn(env)&&ownDatabaseForCreatedAt(notion.createdAt))throw new N1OwnershipHold("neon_job_unavailable");
     return {source:"notion",id,business:b,createdAt:notion.createdAt};
   }
-  if(neonOnlyOn(env))throw new N1OwnershipHold("neon_job_unavailable");
+  if(neonOnlyOn(env)||authority)throw new N1OwnershipHold("neon_job_unavailable");
   const notion=await readN1NotionIdentity(id,input.fetchImpl,env);
   if(input.business&&notion.business!==input.business)throw new N1OwnershipHold("cross_business_job");
   if(neonPrimaryOn(env)&&ownDatabaseForCreatedAt(notion.createdAt))throw new N1OwnershipHold("neon_job_unavailable");

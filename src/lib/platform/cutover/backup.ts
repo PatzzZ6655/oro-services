@@ -1,3 +1,4 @@
+import { openN2Runtime,n2BackupHeld } from "./n2-runtime";
 import type { Query } from "@/lib/jobs/queries";
 import { backupSkipReason } from "@/lib/platform/cutover/skip";
 import { neonOnlyOn, notionBackupOn } from "@/lib/platform/cutover/flags";
@@ -262,9 +263,11 @@ export async function runNotionBackup(input: {
 }): Promise<{ ok: true; dryRun: boolean; wrote: boolean; planned: BackupPlan[]; done: number; skipped: number; failed: number; exhausted: { id: string; notionId: string; attempts: number; lastError: string }[] }> {
   const env = input.env ?? process.env;
   const live = !(input.dryRun || !notionBackupOn(env) || neonOnlyOn(env));
+  const n2=await openN2Runtime(input.query,env);
   if (live) await recoverStuckBackups(input.query);
   const rows = await listPendingBackups(input.query, input.limit ?? 20);
-  const planned = rows.map((row) => planBackup(row, env));
+  const plans=await Promise.all(rows.map(async row=>n2&&await n2BackupHeld(n2,row)?{id:row.id,kind:row.kind,notionId:row.notionId,action:"skip" as const,reason:"n2-authority-hold"}:planBackup(row,env)));
+  const planned=plans;
   if (!live) {
     const exhausted = exhaustedView(await listExhaustedBackups(input.query));
     if (exhausted.length > 0) console.error("notion backup exhausted", exhausted.map((row) => `${row.notionId}:${row.attempts}:${row.lastError}`).join(" | "));
@@ -276,6 +279,9 @@ export async function runNotionBackup(input: {
   let skipped = 0;
   let failed = 0;
   for (const row of rows) {
+    // Do not consume or mark a held pending row as permanently skipped: it
+    // remains available for independent review, but never calls Notion here.
+    if(n2&&await n2BackupHeld(n2,row)){skipped++;continue}
     if (row.status === "failed" && await supersededByLaterBackup(input.query, row, env)) {
       await markBackup(input.query, row.id, "skipped", "superseded");
       skipped += 1;

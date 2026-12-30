@@ -1,3 +1,5 @@
+import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
+import {notionPageId} from "@/lib/job-status/edit";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { applyVoucher } from "@/lib/jobs-app/webhooks";
@@ -21,7 +23,10 @@ export async function POST(request: Request) {
   if (typeof jobRef !== "string" || typeof code !== "string" || !isBusiness(business)) {
     return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
   }
+  let guarded=false;
+  try{const guard=await openN2AutomationGuard();guarded=!!guard;if(await guard?.(notionPageId(jobRef)))return jobsJson({ok:false,error:"upstream",message:"This historical job requires a reviewed voucher action."},409)}catch{return jobsJson({ok:false,error:"upstream",message:"Job authority could not be verified."},503)}
   const native = await redeemNativeVoucher({ jobRef, code, business }).catch(() => null);
+  if(guarded&&!native)return jobsJson({ok:false,error:"upstream",message:"The native voucher path is unavailable. Legacy fallback is not permitted."},503);
   const result = native ?? await applyVoucher(jobRef, code, business);
   return jobsJson(result.body, result.status);
 }

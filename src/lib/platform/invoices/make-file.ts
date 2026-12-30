@@ -1,3 +1,4 @@
+import {assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
 import { notionPaidStatus } from "@/lib/platform/billing/invoice-paid";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
@@ -61,6 +62,8 @@ export function notionReminderSentProperties(overdue: boolean): Record<string, u
 
 /** Marks reminder_send for an owned invoice inside one locked transaction. A rejection rolls back and never clears another workflow's committed mark. */
 export async function markOwnedInvoiceReminder(query: Query, notionId: string, business: string): Promise<boolean> {
+  if(business!=="emoro"&&business!=="emporo")return false;
+  try{await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:notionId,business,query})}catch{return false}
   try {
     return await runQueryTransaction(query, async (tx) => {
       const locked = await tx<{ notion_id: string; reminder_send: boolean | null }>(
@@ -129,6 +132,7 @@ export async function tickNotionReminder(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<boolean> {
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business})}catch{return false}
   if (!input.token || !input.number.trim()) return false;
   const rows = await listNotionInvoicesForJob({
     business: input.business,
@@ -189,6 +193,7 @@ async function patchInvoicePage(input: {
   fetchImpl: typeof fetch;
   properties: Record<string, unknown>;
 }): Promise<boolean> {
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business})}catch{return false}
   if (!input.token || !input.number.trim()) return false;
   const rows = await listNotionInvoicesForJob({
     business: input.business,
@@ -296,6 +301,7 @@ export async function tickPdfMoved(input: {
   token: string;
   fetchImpl: typeof fetch;
 }): Promise<boolean> {
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business})}catch{return false}
   if (!input.token || !input.number.trim()) return false;
   const rows = await listNotionInvoicesForJob({
     business: input.business,

@@ -1,3 +1,4 @@
+import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime} from "@/lib/platform/cutover/n2-automation";
 import type { Query } from "@/lib/jobs/queries";
 import { chaseEnabled, chaseWindow, newChaseId, runChaseNag, signedCallback } from "@/lib/job-status/chase";
 import { keyCheckKeyboard, keyCheckText, keyReminderDue, resumeKeyboard, shouldResume, vacantAskDue, vacantKeyboard, visitWhenLabel, returnPromptDue, waitingFollowUpDue, type KeyFlow } from "@/lib/job-status/keys";
@@ -26,23 +27,27 @@ async function jobPhones(query: Query, jobId: string): Promise<string[]> {
 export async function runReminderCheck(input: {
   env: NodeJS.ProcessEnv | { CHASE_REMINDERS_ENABLED?: string; TELEGRAM_ALERTS_ENABLED?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
   now?: Date;
+  fixtureHoldCapture?:boolean;
   query: Query;
   send: (method: string, body: Record<string, unknown>) => Promise<boolean>;
-}): Promise<{ sent: number; reason: string; chase: number; keys: number; opportunities?: number; quoteApproved: number }> {
+}): Promise<{ sent: number; reason: string; chase: number; keys: number; opportunities?: number; quoteApproved: number;held?:number }> {
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env,input.fixtureHoldCapture===true,true);
   const now = input.now ?? new Date();
   const envRecord = input.env as { NOTION_TOKEN?: string };
   const approved = await advanceApprovedQuotes({
     query: input.query,
     env: input.env,
     token: envRecord.NOTION_TOKEN,
-  }).catch(() => ({ advanced: [], repeated: 0, skipped: 0, notion: 0 }));
-  const nag = await runChaseNag({ env: input.env, now, query: input.query, send: input.send });
-  if (nag.reason !== "done") return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length };
-  if (!chaseEnabled(input.env) || !chaseWindow(now)) return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length };
+    fixtureHoldCapture:input.fixtureHoldCapture,
+  }).catch(e => {if(authorityGuard)throw e;return { advanced: [], repeated: 0, skipped: 0, notion: 0,held:0 }});
+  const nag = await runChaseNag({ env: input.env, now, query: input.query, send: input.send,fixtureHoldCapture:input.fixtureHoldCapture });
+  if (nag.reason !== "done") return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length,...reportN2AutomationHolds("reminder-check",(nag.held??0)+(approved.held??0)) };
+  if (!chaseEnabled(input.env) || !chaseWindow(now)) return { sent: nag.sent, reason: nag.reason, chase: nag.sent, keys: 0, quoteApproved: approved.advanced.length,...reportN2AutomationHolds("reminder-check",(nag.held??0)+(approved.held??0)) };
   const env = input.env as { TELEGRAM_ALERT_CHAT_ID?: string; TELEGRAM_WEBHOOK_SECRET?: string };
   const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() ?? "";
   const secret = env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? "";
-  let keys = 0;
+  let keys = 0,held=0;
+  const isHeld=async(jobId:string|null,eventIdentity:string)=>{if(await authorityGuard?.(jobId,{flow:"keys",eventIdentity})){held++;return true}return false};
   const due = await input.query<{
     id: string;
     flow: string;
@@ -64,6 +69,7 @@ export async function runReminderCheck(input: {
      WHERE c.stopped_at IS NULL AND c.flow IN ('collect', 'return')`,
   );
   for (const row of due) {
+    if(await isHeld(row.job_id,JSON.stringify(["key-check",row.id,row.flow,row.when_date,row.when_time,n2ObservationTime(row.asked_at)])))continue;
     const askedAt = row.asked_at instanceof Date ? row.asked_at.toISOString() : row.asked_at ?? "";
     const stoppedAt = row.stopped_at instanceof Date ? row.stopped_at.toISOString() : row.stopped_at ?? "";
     if (!keyReminderDue({ id: row.id, flow: row.flow, whenDate: row.when_date ?? "", whenTime: row.when_time ?? "", askedAt, stoppedAt, paused: Boolean(row.reminder_paused_at) }, now)) continue;
@@ -84,6 +90,7 @@ export async function runReminderCheck(input: {
        AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`,
   );
   for (const job of vacant) {
+    if(await isHeld(job.id,JSON.stringify(["vacant",job.id,job.status,job.asked])))continue;
     if (isMappedNativeCopy(job.id, backupPages)) continue;
     if (!vacantAskDue({ contactState: job.contact_state ?? "", status: job.status ?? "", alreadyAsked: Boolean(job.asked), paused: Boolean(job.reminder_paused_at) })) continue;
     if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
@@ -109,6 +116,7 @@ export async function runReminderCheck(input: {
        AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`,
   );
   for (const job of finished) {
+    if(await isHeld(job.id,JSON.stringify(["return-prompt",job.id,job.status,job.asked])))continue;
     if (isMappedNativeCopy(job.id, backupPages)) continue;
     if (!returnPromptDue({ status: job.status ?? "", contactState: job.contact_state ?? "", keysReturned: Boolean(job.keys_returned), alreadyAsked: Boolean(job.asked), paused: Boolean(job.reminder_paused_at) })) continue;
     if (!reminderAllowed(await jobPhones(input.query, job.id), input.env)) continue;
@@ -144,6 +152,7 @@ export async function runReminderCheck(input: {
      WHERE j.reminder_paused_at IS NOT NULL`,
   );
   for (const job of paused) {
+    if(await isHeld(job.id,JSON.stringify(["waiting",job.id,job.status_raw,n2ObservationTime(job.paused_at),job.follow_date,job.follow_time,n2ObservationTime(job.reminded_at)])))continue;
     if (isMappedNativeCopy(job.id, backupPages)) continue;
     const statusNow = job.status_raw ?? "";
     const statusAtPause = job.status_at_pause ?? "";
@@ -178,5 +187,5 @@ export async function runReminderCheck(input: {
   } catch {
     opportunities = 0;
   }
-  return { sent: nag.sent + keys + opportunities, reason: "done", chase: nag.sent, keys, opportunities, quoteApproved: approved.advanced.length };
+  return { sent: nag.sent + keys + opportunities, reason: "done", chase: nag.sent, keys, opportunities, quoteApproved: approved.advanced.length,...reportN2AutomationHolds("reminder-check",held+(nag.held??0)+(approved.held??0)) };
 }

@@ -1,3 +1,4 @@
+import {assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
 import type { Business } from "@/lib/jobs-app/types";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { jobAddressKey } from "@/lib/jobs-app/job-address-key";
@@ -159,6 +160,7 @@ export async function runQuoteDecision(input: {
   driveToken: string | null;
   notionToken: string;
 }): Promise<QuoteDecisionResult> {
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobId,business:input.business})}catch{return {ok:false,changed:false,status:"",message:"Historical quote authority requires review. Nothing was moved.",http:409}}
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   const owned = await neonOwnsJobId(input.jobId);
   let facts: QuotePageFacts;

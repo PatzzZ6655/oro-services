@@ -1,3 +1,5 @@
+import {openN2AutomationGuard,reportN2AutomationHolds} from "@/lib/platform/cutover/n2-automation";
+import {neonOnlyOn} from "@/lib/platform/cutover/flags";
 import { notionPageId, notionStatusBody } from "@/lib/job-status/edit";
 import { insertChase, newChaseId } from "@/lib/job-status/chase";
 import { mapStatus } from "@/lib/job-status/map";
@@ -31,6 +33,7 @@ export type AdvanceResult = {
   repeated: number;
   skipped: number;
   notion: number;
+  held?:number;
 };
 
 /** Only an exact Quote (Approved) moves. Every other status, including the invoicing ones, stays. */
@@ -73,7 +76,7 @@ function pageJob(page: unknown, business: Business): ApprovedJob | null {
   return { id, business, status, address, phone, name: titleText(properties.Job) };
 }
 
-async function readNotionApproved(token: string, fetchImpl: FetchLike): Promise<ApprovedJob[] | null> {
+async function readNotionApproved(token: string, fetchImpl: FetchLike,strict=false): Promise<ApprovedJob[] | null> {
   const jobs: ApprovedJob[] = [];
   try {
     for (const business of ["emoro", "emporo"] as const) {
@@ -89,28 +92,31 @@ async function readNotionApproved(token: string, fetchImpl: FetchLike): Promise<
           }),
           cache: "no-store",
         });
-        if (!response.ok) return null;
+        if (!response.ok){if(strict)throw Error("N2 approved list unavailable");return null}
         const payload = (await response.json().catch(() => null)) as { results?: unknown; has_more?: unknown; next_cursor?: unknown } | null;
+        if(strict&&(!Array.isArray(payload?.results)||typeof payload?.has_more!=="boolean"))throw Error("N2 approved list incomplete");
         const results = Array.isArray(payload?.results) ? payload.results : [];
         for (const item of results) {
           const job = pageJob(item, business);
           if (job) jobs.push(job);
         }
-        if (payload?.has_more !== true || typeof payload.next_cursor !== "string" || !payload.next_cursor) break;
+        if(payload?.has_more!==true)break;
+        if(typeof payload.next_cursor!=="string"||!payload.next_cursor||payload.next_cursor===cursor||page===4){if(strict)throw Error("N2 approved pagination incomplete");break}
         cursor = payload.next_cursor;
       }
     }
     return jobs;
-  } catch {
+  } catch(e) {
+    if(strict)throw e;
     return null;
   }
 }
 
-async function platformApproved(query: Query): Promise<ApprovedJob[]> {
+async function platformApproved(query: Query,strict=false): Promise<ApprovedJob[]> {
   const rows = await query<{ notion_id: string; business: string | null; status: string | null; address: string | null }>(
     `SELECT notion_id, business, status, address FROM platform.jobs WHERE status = $1 OR status_raw = $1`,
     [quoteApprovedStatus],
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   return rows.flatMap((row) => {
     const business = row.business === "emporo" ? "emporo" : row.business === "emoro" ? "emoro" : "";
     if (!business || quoteApprovedTransition(row.status ?? "") === null) return [];
@@ -198,21 +204,28 @@ export async function advanceApprovedQuotes(input: {
   query: Query;
   env?: object;
   token?: string;
+  fixtureHoldCapture?:boolean;
   fetchImpl?: FetchLike;
 }): Promise<AdvanceResult> {
   const result: AdvanceResult = { advanced: [], repeated: 0, skipped: 0, notion: 0 };
-  const token = input.token?.trim() ?? "";
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env,input.fixtureHoldCapture===true,true);
+  const token = neonOnlyOn(input.env)?"":input.token?.trim() ?? "";
   const fetchImpl = input.fetchImpl ?? fetch;
-  const fromNotion = token ? await readNotionApproved(token, fetchImpl) : null;
-  const copied = await platformApproved(input.query);
+  if(authorityGuard&&!token&&!neonOnlyOn(input.env))throw Error("N2 mixed approved source not configured");
+  const fromNotion = token ? await readNotionApproved(token, fetchImpl,!!authorityGuard) : null;
+  const copied = await platformApproved(input.query,!!authorityGuard);
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   const owned: ApprovedJob[] = [];
+  const held=new Set<string>();
+  const isHeld=async(job:ApprovedJob)=>{if(await authorityGuard?.(job.id,{flow:"quote-approved",eventIdentity:JSON.stringify([job.id,job.status])})){held.add(job.id.replace(/-/g,"").toLowerCase());return true}return false};
   for (const job of copied) {
+    if(await isHeld(job))continue;
     if (await neonOwnsJobId(job.id)) owned.push(job);
   }
   const older = (fromNotion ?? []).filter((job) => !owned.some((item) => item.id.replace(/-/g, "") === job.id.replace(/-/g, "")));
   const jobs = fromNotion ? [...owned, ...older] : copied;
   for (const job of jobs) {
+    if(await isHeld(job))continue;
     if (quoteApprovedTransition(job.status) === null) continue;
     const phone = await phonesFor(input.query, job.id, job.phone);
     if (!passesTestJobGate(phone, input.env)) {
@@ -239,5 +252,5 @@ export async function advanceApprovedQuotes(input: {
     console.info(`quote-approved ${job.business} ${job.id} -> ${quoteApprovedNext}`);
     result.advanced.push(job.id);
   }
-  return result;
+  return {...result,...reportN2AutomationHolds("quote-approved",held.size)};
 }

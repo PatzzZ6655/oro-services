@@ -1,3 +1,6 @@
+import {deskN2HoldReview} from "@/lib/platform/cutover/n2-hold-review";
+import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
+import {loadN2DeskRegistry,mergeN2DeskJobs,mergeN2DeskDocuments,validateN2DeskPromoted} from "@/lib/platform/cutover/n2-desk-source";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listNeonDeskJobs } from "@/lib/platform/cutover/neon-jobs";
@@ -23,9 +26,9 @@ const sources: Record<Business, { quote: string; invoice: string }> = {
   emporo: { quote: "ee091037-f9ca-8218-b523-87b16fdf4085", invoice: "d4e91037-f9ca-82ce-891a-87e75d0b6490" },
 };
 
-async function recentDocs(business: Business, kind: "quote" | "invoice"): Promise<DeskDoc[]> {
+async function recentDocs(business: Business, kind: "quote" | "invoice",strict=false): Promise<DeskDoc[]> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return [];
+  if (!token){if(strict)throw Error("N2 Notion document list unconfigured");return []}
   const found: DeskDoc[] = [];
   let cursor = "";
   for (let page = 0; page < 20; page += 1) {
@@ -38,15 +41,18 @@ async function recentDocs(business: Business, kind: "quote" | "invoice"): Promis
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
-    if (!response?.ok) break;
+    if (!response?.ok){if(strict)throw Error("N2 Notion document list incomplete");break}
     const json = (await response.json()) as { results?: { id?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null };
+    if(strict&&(!Array.isArray(json.results)||typeof json.has_more!=="boolean"))throw Error("N2 Notion document page malformed");
     for (const item of json.results ?? []) {
       const doc = kind === "quote" ? deskQuoteFromPage(item) : deskInvoiceFromPage(item);
       if (doc) found.push(doc);
     }
-    if (json.has_more !== true || !json.next_cursor) break;
+    if (json.has_more !== true) return found;
+    if(!json.next_cursor||json.next_cursor===cursor){if(strict)throw Error("N2 Notion document cursor incomplete");break}
     cursor = json.next_cursor;
   }
+  if(strict)throw Error("N2 Notion document page limit");
   return found;
 }
 
@@ -141,19 +147,23 @@ function deskJobsFromLoaded(
 
 /** Desktop /jobs/list payload. Neon-only skips every Notion job and document read. */
 export async function loadDeskPayload(business: Business, scope: DeskListScope, query?: Query | null) {
+  const n2=await openN2Runtime(query);
   const onlyNeon = neonOnlyOn();
-  const neonOn = neonDeskOn();
+  const neonOn = neonDeskOn()||Boolean(n2);
+  const registry=n2?await loadN2DeskRegistry(n2,business):[];
+  if(n2)await validateN2DeskPromoted(n2,registry,business);
   const [notionJobs, copied, createdByJob, customerTitles, quoteRows, invoiceRows, neonQuotes, neonInvoices] = await Promise.all([
-    onlyNeon ? Promise.resolve([]) : listDeskNotionJobs(business, undefined, scope),
-    neonOn ? listNeonDeskJobs(business, query, scope).catch(() => []) : Promise.resolve([]),
+    onlyNeon ? Promise.resolve([]) : n2 ? listDeskNotionJobs(business, undefined, "all", true) : listDeskNotionJobs(business, undefined, scope),
+    neonOn ? n2 ? listNeonDeskJobs(business, n2, "all", true) : listNeonDeskJobs(business, query, scope).catch(() => []) : Promise.resolve([]),
     neonOn ? loadJobCreatedAtMap(query).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     loadCustomerEmailTitles(business),
-    onlyNeon ? Promise.resolve([]) : recentDocs(business, "quote"),
-    onlyNeon ? Promise.resolve([]) : recentDocs(business, "invoice"),
-    neonOn ? loadNeonDeskDocs(business, "quote", query).catch(() => []) : Promise.resolve([]),
-    neonOn ? loadNeonDeskDocs(business, "invoice", query).catch(() => []) : Promise.resolve([]),
+    onlyNeon ? Promise.resolve([]) : recentDocs(business, "quote",Boolean(n2)),
+    onlyNeon ? Promise.resolve([]) : recentDocs(business, "invoice",Boolean(n2)),
+    neonOn ? loadNeonDeskDocs(business, "quote", n2??query,Boolean(n2)).catch(e=>{if(n2)throw e;return []}) : Promise.resolve([]),
+    neonOn ? loadNeonDeskDocs(business, "invoice", n2??query,Boolean(n2)).catch(e=>{if(n2)throw e;return []}) : Promise.resolve([]),
   ]);
-  const loaded = deskJobsInScope(chooseDeskJobs(notionJobs, copied), scope);
+  const routing=n2?mergeN2DeskJobs({business,registry,notion:notionJobs,neon:copied}):null;
+  const loaded = deskJobsInScope(routing?.jobs??chooseDeskJobs(notionJobs, copied), scope);
   const jobIds = loaded.map((job) => job.jobId);
   const [marks, mutes, bounces, stepLogs, keysCollected, firstBooking] = await Promise.all([
     loadJobStepMarks(jobIds),
@@ -170,15 +180,19 @@ export async function loadDeskPayload(business: Business, scope: DeskListScope, 
       if (job.createdAt) createdByJob.set(job.jobId.replace(/-/g, "").toLowerCase(), job.createdAt);
     }
   }
-  const [quotes, invoices] = await Promise.all([
-    deskQuotes(quoteRows, neonQuotes, createdByJob, loaded),
-    deskInvoices(invoiceRows, neonInvoices, createdByJob, loaded),
+  const ordinary=routing?loaded.filter(j=>!routing.promoted.has(j.jobId.replace(/-/g,"").toLowerCase())):loaded;
+  const [legacyQuotes, legacyInvoices] = await Promise.all([
+    deskQuotes(quoteRows, neonQuotes, createdByJob, ordinary),
+    deskInvoices(invoiceRows, neonInvoices, createdByJob, ordinary),
   ]);
+  const quotes=routing?deskDocsForJobs(mergeN2DeskDocuments({legacy:legacyQuotes,neon:neonQuotes,promoted:routing.promoted,aliases:routing.aliases}),loaded):legacyQuotes;
+  const invoices=routing?deskDocsForJobs(mergeN2DeskDocuments({legacy:legacyInvoices,neon:neonInvoices,promoted:routing.promoted,aliases:routing.aliases}),loaded):legacyInvoices;
   return {
     ok: true as const,
     business,
     scope,
     customerTitles,
+    ...(n2&&scope==="active"?{n2Review:await deskN2HoldReview(n2,business)}:{}),
     rows: joinDeskRows(jobs, quotes, invoices).map((row) => ({
       ...row,
       address: row.address || row.title,

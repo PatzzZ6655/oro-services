@@ -1,3 +1,4 @@
+import {openN2Runtime,assertN2LegacyJobAction} from "@/lib/platform/cutover/n2-runtime";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import { jobDetailStoredText, type JobDetails } from "@/lib/jobs-app/job-details";
 import { planVisitMail, planVisitSteps, cleanVisitPlace, type JobVisit, type VisitMail } from "@/lib/platform/jobs/visits";
@@ -170,6 +171,7 @@ export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly Sto
 export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string; drafts?: TimeSync[]; mail?: VisitMail | null }> {
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return { recorded: false, reason: guarded.reason };
+  try{const n2=await openN2Runtime(guarded.query);if(n2)await assertN2LegacyJobAction(n2,{jobId:row.jobId,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined})}catch{return {recorded:false,reason:"Job is under migration review; no changes were saved."}}
   const previous = await readStoredTimes(guarded.query, row.jobId);
   const createdAt = await createdAtForOwnJob(row.jobId);
   await guarded.query(

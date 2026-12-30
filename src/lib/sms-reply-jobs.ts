@@ -534,9 +534,9 @@ export function deskJobsQuery(business: Business, scope: DeskListScope | "all" =
   };
 }
 
-async function pageJobs(business: Business, first: { url: string; body: string }, pages: number, fetchImpl?: FetchLike): Promise<SmsOpenJob[]> {
+async function pageJobs(business: Business, first: { url: string; body: string }, pages: number, fetchImpl?: FetchLike, strict=false): Promise<SmsOpenJob[]> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return [];
+  if (!token) {if(strict)throw Error("N2 Notion job list unconfigured");return []}
   const call = fetchImpl ?? globalThis.fetch;
   let cursor = "";
   const jobs: SmsOpenJob[] = [];
@@ -549,20 +549,23 @@ async function pageJobs(business: Business, first: { url: string; body: string }
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
-    if (!response?.ok) break;
+    if (!response?.ok) {if(strict)throw Error("N2 Notion job list incomplete");break}
     const payload = (await response.json().catch(() => null)) as unknown;
+    if(strict&&(!payload||typeof payload!=="object"||!Array.isArray((payload as {results?:unknown}).results)||typeof (payload as {has_more?:unknown}).has_more!=="boolean"))throw Error("N2 Notion job page malformed");
     jobs.push(...jobsFromNotion(payload, business));
     const row = payload && typeof payload === "object" ? (payload as { has_more?: unknown; next_cursor?: unknown }) : {};
     const next = typeof row.next_cursor === "string" ? row.next_cursor : "";
-    if (row.has_more !== true || !next) break;
+    if (row.has_more !== true) return jobs;
+    if(!next||next===cursor){if(strict)throw Error("N2 Notion pagination incomplete");break}
     cursor = next;
   }
+  if(strict)throw Error("N2 Notion job list page limit");
   return jobs;
 }
 
 /** Desktop list: newest first. Twenty pages is 2,000 jobs. Default keeps every status for docs and the portal. */
-export async function listDeskNotionJobs(business: Business, fetchImpl?: FetchLike, scope: DeskListScope | "all" = "all"): Promise<SmsOpenJob[]> {
-  return pageJobs(business, deskJobsQuery(business, scope), 20, fetchImpl);
+export async function listDeskNotionJobs(business: Business, fetchImpl?: FetchLike, scope: DeskListScope | "all" = "all", strict=false): Promise<SmsOpenJob[]> {
+  return pageJobs(business, deskJobsQuery(business, scope), 20, fetchImpl, strict);
 }
 
 /** TEST-titled jobs for the desktop list. The day-to-day status filter is not applied. */
@@ -616,7 +619,29 @@ async function ownedJobsWhenNotionFails(): Promise<SmsOpenJob[] | null> {
   return copied.filter((job) => job.native === true || neonOwnsJob(job.createdAt || ""));
 }
 
+/** N2 full provider pagination before filtering. Never let a partial list
+ * look like a complete active-job set to callers or automated notifications. */
+export async function loadN2RoutedJobs(query:import("@/lib/jobs/queries").Query,fetchImpl?:FetchLike):Promise<SmsOpenJob[]>{
+ const {loadN2DeskRegistry,mergeN2DeskJobs,validateN2DeskPromoted}=await import("@/lib/platform/cutover/n2-desk-source");
+ const {listNeonDeskJobs}=await import("@/lib/platform/cutover/neon-jobs");
+ const {neonOnlyOn}=await import("@/lib/platform/cutover/flags");
+ const registry=await loadN2DeskRegistry(query,"emoro");
+ const all=await Promise.all((["emoro","emporo"] as const).map(async business=>{
+  await validateN2DeskPromoted(query,registry,business);
+  const [notion,neon]=await Promise.all([neonOnlyOn()?Promise.resolve([]):listDeskNotionJobs(business,fetchImpl,"all",true),listNeonDeskJobs(business,query,"all",true)]);
+  return mergeN2DeskJobs({business,registry,notion,neon}).jobs;
+ }));
+ return all.flat();
+}
+async function n2RoutedList(fetchImpl?:FetchLike):Promise<SmsOpenJob[]|null>{
+ const {openN2Runtime}=await import("@/lib/platform/cutover/n2-runtime");
+ const query=await openN2Runtime();
+ if(!query)return null;
+ return loadN2RoutedJobs(query,fetchImpl);
+}
 export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
+  try{const routed=await n2RoutedList(fetchImpl);if(routed)return {status:200,body:{ok:true,jobs:routed}}}
+  catch{return {status:503,body:{ok:false,error:"upstream",message:"The job data sources could not be verified."}}}
   const { neonOnlyOn } = await import("@/lib/platform/cutover/flags");
   if (neonOnlyOn()) {
     const { chooseDeskJobs } = await import("@/lib/platform/cutover/source");
@@ -645,6 +670,8 @@ export async function listAllNotionJobs(fetchImpl?: FetchLike): Promise<{ status
 }
 
 export async function listSmsJobs(fetchImpl?: FetchLike, includeTest = false, depart = false): Promise<{ status: number; body: { ok: true; jobs: SmsOpenJob[] } | JobsError }> {
+  try{const routed=await n2RoutedList(fetchImpl);if(routed)return {status:200,body:{ok:true,jobs:keepActiveSmsJobs(routed,includeTest,depart).sort(compareSmsJobs)}}}
+  catch{return {status:503,body:{ok:false,error:"upstream",message:"The job data sources could not be verified."}}}
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
   const call = fetchImpl ?? globalThis.fetch;
   try {

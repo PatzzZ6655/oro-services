@@ -1,3 +1,5 @@
+import type { Query } from "@/lib/jobs/queries";
+import { openN2Runtime,assertN2CalendarEvent } from "@/lib/platform/cutover/n2-runtime";
 import { resolveClaim } from "@/lib/platform/calendar/claim";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { calendarSyncRealJobs, logSkippedNotTest, passesTestJobGate, skippedNotTest } from "@/lib/platform/test-job";
@@ -91,7 +93,7 @@ async function accessToken(creds: { clientId: string; clientSecret: string; refr
 }
 
 /** Inserts a new event or patches the stored id. Off unless CALENDAR_SYNC_ENABLED=1. Does not read PLATFORM_AUTOMATION_LIVE. */
-export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; CALENDAR_SYNC_REAL_JOBS?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env): Promise<CalendarWrite> {
+export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; CALENDAR_SYNC_REAL_JOBS?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env, guardQuery?:Query): Promise<CalendarWrite> {
   const eventId = realCalendarEventId(payload?.event ?? "");
   if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
   const realJobs = calendarSyncRealJobs(env) || realSwitchOn(env, "calendar");
@@ -105,6 +107,8 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
     return { action: "skipped", created: false, eventId, reason: "Calendar credentials are not set." };
   }
   try {
+    const n2=await openN2Runtime(guardQuery,env);
+    if(n2)await assertN2CalendarEvent(n2,eventId);
     const token = await accessToken(creds, fetchImpl);
     const calendar = encodeURIComponent(payload.calendar);
     if (payload.action === "delete") {
@@ -142,6 +146,7 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
       target = resolved.eventId;
       claimed = resolved.claimed;
     }
+    if(n2)await assertN2CalendarEvent(n2,target);
     const patching = Boolean(target);
     const url = patching
       ? `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(target)}`

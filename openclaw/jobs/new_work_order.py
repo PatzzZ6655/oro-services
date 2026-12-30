@@ -39,6 +39,7 @@ def job_page_url(job: dict) -> str:
 def to_item(job: dict) -> dict:
     return {
         "brand": job.get("brand") or "Emoro",
+        "migrationHold": bool(job.get("migrationHold")),
         "address": job.get("address") or "",
         "tenants": oc.tenants_for_job(job),
         "vacant": bool(job.get("vacant")),
@@ -59,7 +60,7 @@ def build_payload(job: dict) -> dict:
         oc._header_block("🆕 New Work Order"),
         oc._context_block(oc.slack_mrkdwn_escape(company)),
         oc._section_block(oc.format_job_section_mrkdwn(item)),
-        oc._section_block(f"<{job_page_url(job)}|完善 / 修改>"),
+        *([] if job.get("migrationHold") else [oc._section_block(f"<{job_page_url(job)}|完善 / 修改>")]),
     ]
     addr = oc.short_address(item["address"]) or item["address"] or job.get("title") or ""
     return {"text": f"New Work Order · {company} · {addr}".strip(" ·"), "blocks": blocks}
@@ -81,13 +82,14 @@ def main() -> int:
 
     state = oc.load_state(STATE_FILE, None)
     if not isinstance(state, dict) or not state.get("seeded"):
-        ids = sorted({j["id"] for j in current})
-        real = [j for j in current if not is_test(j)]
+        eligible = [j for j in current if not j.get("migrationHold")]
+        ids = sorted({j["id"] for j in eligible})
+        real = [j for j in eligible if not is_test(j)]
         summary = {"seeded": True, "posted": ids, "seeded_total": len(ids),
-                   "seeded_real": len(real), "seeded_test": len(current) - len(real),
+                   "seeded_real": len(real), "seeded_test": len(eligible) - len(real),
                    "seeded_at": oc.melbourne_now().isoformat()}
         print(f"new_work_order: seed state with {len(ids)} current New Work Order jobs "
-              f"({len(real)} real, {len(current) - len(real)} TEST); nothing posted", file=sys.stderr)
+              f"({len(real)} real, {len(eligible) - len(real)} TEST); nothing posted", file=sys.stderr)
         if not oc.DRY_RUN:
             oc.save_state(STATE_FILE, summary)
         return oc.emit(None)
@@ -96,7 +98,15 @@ def main() -> int:
         return oc.emit(None)
 
     posted = set(state.get("posted") or [])
-    todo = [j for j in current if j["id"] not in posted and not is_test(j)]
+    posted_keys = {oc._id_key(x) for x in posted}
+    def already_posted(job):
+        return bool(posted_keys.intersection(oc._id_key(x) for x in [job["id"], *job.get("authorityAliases", [])]))
+    # Held jobs are visible in active-jobs review cards, never consume their
+    # new-job notification identity or issue a premature contact action.
+    held = [j for j in current if j.get("migrationHold") and not is_test(j)]
+    if held:
+        oc.job_log("new_work_order", f"migration review required for {len(held)} held job(s); retained for next cycle")
+    todo = [j for j in current if not j.get("migrationHold") and not already_posted(j) and not is_test(j)]
     if not todo:
         return oc.emit(None)
 

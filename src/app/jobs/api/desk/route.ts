@@ -19,5 +19,5 @@ export async function POST(request: Request) {
   const input = body && typeof body === "object" ? body as { business?: unknown; scope?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
   const scope: DeskListScope = deskListScope(input.scope);
-  return jobsJson(await loadDeskPayload(business, scope));
+  try{return jobsJson(await loadDeskPayload(business, scope))}catch{return jobsJson({ok:false,message:"The job data sources could not be verified. Refresh before retrying."},503)}
 }

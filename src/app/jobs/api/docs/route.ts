@@ -1,3 +1,6 @@
+import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
+import { loadN2DeskRegistry,validateN2DeskPromoted,splitN2FinancialRows } from "@/lib/platform/cutover/n2-desk-source";
+import type { Query } from "@/lib/jobs/queries";
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { isBusiness, type Business } from "@/lib/jobs-app/types";
@@ -31,9 +34,9 @@ function stamp(value: string | Date | null | undefined): string {
   return typeof value === "string" ? value : "";
 }
 
-async function notionDocs(business: Business, kind: DocListKind): Promise<DocListRow[]> {
+async function notionDocs(business: Business, kind: DocListKind,strict=false): Promise<DocListRow[]> {
   const token = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!token) return [];
+  if (!token){if(strict)throw Error("N2 Notion financial list unconfigured");return []}
   const found: DocListRow[] = [];
   let cursor = "";
   for (let page = 0; page < 20; page += 1) {
@@ -46,20 +49,23 @@ async function notionDocs(business: Business, kind: DocListKind): Promise<DocLis
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
-    if (!response?.ok) break;
+    if (!response?.ok){if(strict)throw Error("N2 Notion financial list incomplete");break}
     const json = (await response.json()) as { results?: { id?: string; created_time?: string; properties?: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string | null };
+    if(strict&&(!Array.isArray(json.results)||typeof json.has_more!=="boolean"))throw Error("N2 Notion financial page malformed");
     for (const item of json.results ?? []) {
       const row = kind === "quote" ? quoteRowFromNotion(item, business) : invoiceRowFromNotion(item, business);
       if (row) found.push(row);
     }
-    if (json.has_more !== true || !json.next_cursor) break;
+    if (json.has_more !== true) return found;
+    if(!json.next_cursor||json.next_cursor===cursor){if(strict)throw Error("N2 Notion financial cursor incomplete");break}
     cursor = json.next_cursor;
   }
+  if(strict)throw Error("N2 Notion financial page limit");
   return found;
 }
 
-async function billingDocs(kind: DocListKind, business: Business | "all"): Promise<BillingDocListRow[]> {
-  const opened = await openBillingQuery();
+async function billingDocs(kind: DocListKind, business: Business | "all",query?:Query): Promise<BillingDocListRow[]> {
+  const opened = query?{query}:await openBillingQuery();
   if (!opened) return [];
   const rows = await opened.query<{
     id: string;
@@ -86,7 +92,7 @@ async function billingDocs(kind: DocListKind, business: Business | "all"): Promi
        AND ${SQL_BILLING_DOC_EXCLUDE_STAGE2C}
      ORDER BY d.created_at DESC`,
     [kind, business],
-  ).catch(() => []);
+  ).catch(e=>{if(query)throw e;return []});
   return rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];
     const sections = row.sections && typeof row.sections === "object" ? row.sections as Record<string, unknown> : {};
@@ -129,15 +135,23 @@ export async function POST(request: Request) {
   const kind: DocListKind = input.kind === "invoice" ? "invoice" : "quote";
   const business = input.business === "all" ? "all" : isBusiness(input.business) ? input.business : "emoro";
   const companies: Business[] = business === "all" ? ["emoro", "emporo"] : [business];
-  const notionRows = (await Promise.all(companies.map((company) => notionDocs(company, kind)))).flat();
-  const neonRows = neonPrimaryOn() ? await neonDocList(kind, business) : [];
+  try{
+  const n2=await openN2Runtime();
+  const registry=n2?await loadN2DeskRegistry(n2,"emoro"):[];
+  if(n2)for(const company of companies)await validateN2DeskPromoted(n2,registry,company);
+  const notionRows = (await Promise.all(companies.map((company) => notionDocs(company, kind,Boolean(n2))))).flat();
+  const allNeonRows = neonPrimaryOn()||n2 ? await neonDocList(kind, business,n2??undefined,Boolean(n2)) : [];
+  const allBilling=await billingDocs(kind,business,n2??undefined);
+  const split=n2?splitN2FinancialRows({registry,notion:notionRows,neon:allNeonRows,billing:allBilling}):null;
+  const neonRows=split?.ordinaryNeon??allNeonRows;
   const createdByJob = neonPrimaryOn() ? await loadJobCreatedAtMap() : new Map<string, string>();
   if (neonPrimaryOn()) {
     const notionJobs = (await Promise.all(companies.map((company) => listDeskNotionJobs(company)))).flat();
     fillMissingJobCreatedAt(createdByJob, notionJobs);
   }
-  const notion = neonPrimaryOn() ? applyCutoffDocList(notionRows, neonRows, createdByJob) : notionRows;
-  const billing = await billingDocs(kind, business);
+  const ordinaryNotion=split?.ordinaryNotion??notionRows;
+  const notion = neonPrimaryOn() ? applyCutoffDocList(ordinaryNotion, neonRows, createdByJob) : ordinaryNotion;
+  const billing = allBilling.filter(row=>!split||split.ordinaryBilling.includes(row));
   const merged = neonPrimaryOn()
     ? keepNeonOwnedDocList(mergeDocListRows(notion, billing), neonRows, createdByJob)
     : mergeDocListRows(notion, billing);
@@ -145,6 +159,9 @@ export async function POST(request: Request) {
   const cached = await applyStoredDocumentAmounts(typed);
   const filled = kind !== "quote" && input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
   const owned = neonPrimaryOn() ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
-  const rows = kind === "quote" ? await applyLatestDocumentAmounts(owned) : owned;
+  const ordinary = kind === "quote" ? await applyLatestDocumentAmounts(owned) : owned;
+  if(split)return jobsJson({ok:true,kind,business,rows:[...ordinary,...split.canonical],remaining:remainingDocumentAmountReads(ordinary)});
+  const rows=ordinary;
   return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });
+  }catch{return jobsJson({ok:false,message:"Financial document sources could not be verified. Please retry."},503)}
 }

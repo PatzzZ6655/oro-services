@@ -1,3 +1,4 @@
+import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime,type N2HoldObservation,type N2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -107,7 +108,8 @@ async function deliver(input: {
   return true;
 }
 
-async function claimAndSend(jobId: string, query: Query, mail: (message: PmReviewMail) => Promise<{ sent: boolean; messageId: string }>): Promise<boolean> {
+async function claimAndSend(jobId: string, query: Query, mail: (message: PmReviewMail) => Promise<{ sent: boolean; messageId: string }>,authorityGuard?:N2AutomationGuard|null): Promise<boolean> {
+  if(await authorityGuard?.(jobId))return false;
   const claimed = await query<Row>(
     `UPDATE platform.pm_review_emails SET status = 'sending' WHERE job_id = $1 AND status = 'queued' RETURNING job_id, business, status, score, comment, subject, body, reply_to, kind, phone, to_address`,
     [jobId],
@@ -144,8 +146,10 @@ export async function placePmReview(input: {
   if (!emails && !lowScore) return { status: "refused" };
   if (band === "tenant" && !input.tenantEmail.includes("@")) return { status: "skipped" };
   if (band === "pm" && (input.vacant || !input.pmEmail.includes("@"))) return { status: "skipped" };
-  await ensurePmReviewTable(input.query);
   const jobId = input.jobId.trim();
+  const authorityGuard=await openN2AutomationGuard(input.query,input.env);
+  if(await authorityGuard?.(jobId))return {status:"refused"};
+  await ensurePmReviewTable(input.query);
   const existing = await input.query<Row>(`SELECT job_id, status FROM platform.pm_review_emails WHERE job_id = $1`, [jobId]);
   if (existing[0]) return { status: "already" };
   const now = input.now ?? new Date();
@@ -191,7 +195,7 @@ export async function placePmReview(input: {
   if (!inserted[0]) return { status: "already" };
   if (!pmReviewInWindow(now)) return { status: "queued" };
   const mail = input.mail ?? sendIntroFromCompany;
-  const sent = await claimAndSend(jobId, input.query, mail);
+  const sent = await claimAndSend(jobId, input.query, mail,authorityGuard);
   return { status: sent ? "sent" : "queued" };
 }
 
@@ -217,11 +221,13 @@ async function pushLowScore(input: {
 
 export async function flushPmReviewEmails(input: {
   dryRun?: boolean;
+  fixtureHoldCapture?:boolean;
   now?: Date;
   query: Query;
   mail?: (message: PmReviewMail) => Promise<{ sent: boolean; messageId: string }>;
   alert?: (message: LowAlert) => Promise<boolean>;
-}): Promise<{ dryRun: boolean; queued: number; sent: number; reminded: number }> {
+}): Promise<{ dryRun: boolean; queued: number; sent: number; reminded: number; held?:number }> {
+  const authorityGuard=await openN2AutomationGuard(input.query,process.env,input.fixtureHoldCapture===true,true);
   const now = input.now ?? new Date();
   const rows = await input.query<Row>(`SELECT job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at, reminded_at, handled_at FROM platform.pm_review_emails WHERE status = 'queued' ORDER BY queued_at`);
   const lows = await input.query<Row>(`SELECT job_id, business, status, score, comment, subject, body, reply_to, kind, phone, queued_at, reminded_at, handled_at FROM platform.pm_review_emails WHERE kind = 'low' AND status IN ('pending', 'alerted') AND handled_at IS NULL`);
@@ -231,17 +237,31 @@ export async function flushPmReviewEmails(input: {
     const queued = row.queued_at instanceof Date ? row.queued_at : new Date(String(row.queued_at ?? ""));
     return Number.isFinite(queued.getTime()) && lowScoreReminderDue(queued, now);
   });
-  if (input.dryRun) return { dryRun: true, queued: rows.length, sent: 0, reminded: due.length };
+  let held=0;
   const mail = input.mail ?? sendIntroFromCompany;
   let sent = 0;
   for (const row of rows) {
-    if (await claimAndSend(row.job_id, input.query, mail)) sent += 1;
+    const dueAt=n2ObservationTime(row.queued_at);
+    const observation:N2HoldObservation={flow:"pm-review",eventIdentity:JSON.stringify([row.job_id,dueAt]),dueAt,dryRun:input.dryRun===true};
+    if(await authorityGuard?.(row.job_id,observation)){held++;continue}
+    if(!input.dryRun&&await claimAndSend(row.job_id, input.query, mail,authorityGuard?jobId=>authorityGuard(jobId,observation):null)) sent += 1;
   }
   let reminded = 0;
   for (const row of due) {
-    if (await pushLowScore({ row, reminder: row.status === "alerted", query: input.query, alert: input.alert })) reminded += 1;
+    const dueAt=n2ObservationTime(row.queued_at);
+    const observation:N2HoldObservation={flow:"low-score",eventIdentity:JSON.stringify([row.job_id,dueAt,row.status]),dueAt:row.status==="pending"?dueAt:null,dryRun:input.dryRun===true};
+    if(await authorityGuard?.(row.job_id,observation)){held++;continue}
+    if(input.dryRun||await pushLowScore({ row, reminder: row.status === "alerted", query: input.query, alert: input.alert })) reminded += 1;
   }
-  return { dryRun: false, queued: rows.length, sent, reminded };
+  return { dryRun: input.dryRun===true, queued: rows.length, sent, reminded,...reportN2AutomationHolds("pm-review",held) };
+}
+
+export async function lowScoreHandledAllowed(data:string):Promise<boolean>{
+ const match=/^hd\.low\.([0-9a-f]{32})$/.exec(data.trim());
+ if(!match)return true;
+ const opened=await openPmReviewQuery();if("refused" in opened)return false;
+ const guard=await openN2AutomationGuard(opened.query);
+ return !(await guard?.(match[1]));
 }
 
 export async function markLowScoreHandled(data: string): Promise<void> {
@@ -249,6 +269,8 @@ export async function markLowScoreHandled(data: string): Promise<void> {
   if (!match) return;
   const opened = await openPmReviewQuery();
   if ("refused" in opened) return;
+  const guard=await openN2AutomationGuard(opened.query);
+  if(await guard?.(match[1]))return;
   await opened.query(
     `UPDATE platform.pm_review_emails SET status = 'handled', handled_at = now() WHERE replace(job_id, '-', '') = $1 AND kind = 'low' AND handled_at IS NULL`,
     [match[1]],

@@ -11,6 +11,7 @@ import { ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
 import { keepJobCreatedAtSql } from "@/lib/platform/jobs/created-at";
 import { quoteKeepsDocumentAmount } from "@/lib/jobs-app/quote-amount-store";
 import { N1OwnershipHold, strictPageId } from "@/lib/platform/cutover/n1-ownership";
+import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
 import { guardN1Copy } from "./n1-copy-guard";
 import { runQueryTransaction, queryTransactionRunner } from "@/lib/platform/invoices/query-transaction";
 import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
@@ -510,7 +511,9 @@ export async function runCopySync(input: {
   const env=input.env??process.env;
   if(neonOnlyOn(env))return {status:200,body:{ok:true,skipped:true,dryRun:input.dryRun,wrote:false,resumed:false,done:false,counts:emptyCounts(),source:"neon-only",watermark:""}};
   if (!input.token.trim()) return { status: 503, body: { ok: false, message: "Notion is not connected. Nothing was copied." } };
-  if(notionExitGuardOn(env))return runStrictCopySync({...input,now,hour,env});
+  let n2:Query|null=null;
+  try{n2=await openN2Runtime(input.query,env)}catch{return {status:409,body:{ok:false,message:"Notion copy safety hold: authority unavailable"}}}
+  if(notionExitGuardOn(env)||n2)return runStrictCopySync({...input,now,hour,env});
   const sources = input.sources ?? syncSources;
   const budget = input.budgetMs ?? syncBudgetMs;
   const started = Date.now();

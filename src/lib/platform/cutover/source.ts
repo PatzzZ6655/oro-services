@@ -259,11 +259,11 @@ function amountIncFromEx(value: string | number | null | undefined): string {
 
 type StoredDoc = { parent_id: string; label: string; external_id: string | null; url: string | null };
 
-async function loadStoredDocs(db: Query, kind: "quote" | "invoice"): Promise<Map<string, StoredDoc[]>> {
+async function loadStoredDocs(db: Query, kind: "quote" | "invoice",strict=false): Promise<Map<string, StoredDoc[]>> {
   const rows = await db<StoredDoc>(
     `SELECT parent_id, label, external_id, url FROM platform.documents WHERE parent_kind = $1`,
     [kind],
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   const grouped = new Map<string, StoredDoc[]>();
   for (const row of rows) {
     const key = sameId(row.parent_id);
@@ -312,7 +312,7 @@ function billingDocNumber(kind: "quote" | "invoice", row: { number: string | nul
 }
 
 /** Copied quote and invoice tables do not store a due date. The own platform keeps it on billing_docs. */
-async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promise<Map<string, string>> {
+async function loadBillingDueDates(db: Query, kind: "quote" | "invoice",strict=false): Promise<Map<string, string>> {
   const rows = await db<{
     business: string;
     number: string | null;
@@ -326,7 +326,7 @@ async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promis
      WHERE kind = $1
      ORDER BY created_at DESC`,
     [kind],
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   const due = new Map<string, string>();
   for (const row of rows) {
     const sections = typeof row.sections === "string" ? (() => { try { return JSON.parse(row.sections) as unknown; } catch { return {}; } })() : row.sections;
@@ -341,7 +341,7 @@ async function loadBillingDueDates(db: Query, kind: "quote" | "invoice"): Promis
 }
 
 /** Newest billing document time for each quote or invoice number. */
-async function loadBillingCreatedAt(db: Query, kind: "quote" | "invoice"): Promise<Map<string, string>> {
+async function loadBillingCreatedAt(db: Query, kind: "quote" | "invoice",strict=false): Promise<Map<string, string>> {
   const rows = await db<{
     business: string;
     number: string | null;
@@ -354,7 +354,7 @@ async function loadBillingCreatedAt(db: Query, kind: "quote" | "invoice"): Promi
      WHERE kind = $1
      ORDER BY created_at DESC`,
     [kind],
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   const created = new Map<string, string>();
   for (const row of rows) {
     const number = billingDocNumber(kind, row);
@@ -390,11 +390,11 @@ function fileFields(docs: readonly StoredDoc[], kind: "quote" | "invoice"): { do
   };
 }
 
-export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invoice", query?: Query | null): Promise<DeskDoc[]> {
+export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invoice", query?: Query | null,strict=false): Promise<DeskDoc[]> {
   const db = query === undefined ? await openCopy() : query;
-  if (!db) return [];
-  const files = await loadStoredDocs(db, kind);
-  const dueDates = await loadBillingDueDates(db, kind);
+  if (!db) {if(strict)throw Error("N2 Neon docs unavailable");return []}
+  const files = await loadStoredDocs(db, kind,strict);
+  const dueDates = await loadBillingDueDates(db, kind,strict);
   if (kind === "quote") {
     const rows = await db<{ notion_id: string; quote_number: string; job_id: string | null; status: string | null; quoted_amount_ex_gst: string | number | null; issue_date: string | Date | null; customer_name: string | null }>(
       `SELECT q.notion_id, q.quote_number, q.job_id, q.status, q.quoted_amount_ex_gst, q.issue_date, c.name AS customer_name
@@ -402,7 +402,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
        LEFT JOIN platform.contacts c ON c.notion_id = q.customer_id
        WHERE q.business = $1 AND coalesce(q.inactive, false) = false`,
       [business],
-    ).catch(() => []);
+    ).catch(e=>{if(strict)throw e;return []});
     return rows.flatMap((row) => {
       if (!row.job_id || !row.quote_number) return [];
       const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "quote");
@@ -429,7 +429,7 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
      LEFT JOIN platform.contacts c ON c.notion_id = i.customer_id
      WHERE i.business = $1 AND coalesce(i.inactive, false) = false AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%'`,
     [business],
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   return rows.flatMap((row) => {
     if (!row.job_id || !row.invoice_number) return [];
     const stored = fileFields(files.get(sameId(row.notion_id)) ?? [], "invoice");
@@ -453,12 +453,12 @@ export async function loadNeonDeskDocs(business: Business, kind: "quote" | "invo
   });
 }
 
-export async function neonDocList(kind: DocListKind, business: Business | "all", query?: Query | null): Promise<DocListRow[]> {
+export async function neonDocList(kind: DocListKind, business: Business | "all", query?: Query | null,strict=false): Promise<DocListRow[]> {
   const db = query === undefined ? await openCopy() : query;
-  if (!db) return [];
-  const files = await loadStoredDocs(db, kind);
-  const dueDates = await loadBillingDueDates(db, kind);
-  const billingCreated = await loadBillingCreatedAt(db, kind);
+  if (!db) {if(strict)throw Error("N2 Neon doc list unavailable");return []}
+  const files = await loadStoredDocs(db, kind,strict);
+  const dueDates = await loadBillingDueDates(db, kind,strict);
+  const billingCreated = await loadBillingCreatedAt(db, kind,strict);
   if (kind === "quote") {
     const rows = await db<{
       notion_id: string;
@@ -478,7 +478,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
        WHERE coalesce(q.inactive, false) = false AND ($1 = 'all' OR q.business = $1)
        ORDER BY COALESCE(q.notion_created_at, q.copied_at) DESC NULLS LAST`,
       [business],
-    ).catch(() => []);
+    ).catch(e=>{if(strict)throw e;return []});
     return rows.flatMap((row) => {
       if (row.business !== "emoro" && row.business !== "emporo") return [];
       const status = row.status ?? "";
@@ -529,7 +529,7 @@ export async function neonDocList(kind: DocListKind, business: Business | "all",
      WHERE coalesce(i.inactive, false) = false AND coalesce(i.invoice_number, '') NOT LIKE 'TEST_INV_S%' AND ($1 = 'all' OR i.business = $1)
      ORDER BY COALESCE(i.notion_created_at, i.copied_at) DESC NULLS LAST`,
     [business],
-  ).catch(() => []);
+  ).catch(e=>{if(strict)throw e;return []});
   return rows.flatMap((row) => {
     if (row.business !== "emoro" && row.business !== "emporo") return [];
     const status = row.status ?? "";

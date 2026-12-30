@@ -1,3 +1,5 @@
+import {openN2Runtime} from "@/lib/platform/cutover/n2-runtime";
+import {loadN2RoutedJobs} from "@/lib/sms-reply-jobs";
 import type { Query } from "@/lib/jobs/queries";
 import type { Business, JobsError, JobsResult, TodayJob } from "@/lib/jobs-app/types";
 import { saveTodayDiffs, todayDiffs, type TodayDiff } from "@/lib/jobs-app/today-diff";
@@ -213,6 +215,20 @@ export type TodayList = { ok: true; date: string; jobs: TodayJob[]; message?: st
 
 const makeDown: JobsError = { ok: false, error: "upstream", message: "The server did not reply. Try again." };
 
+/** In registered mode Today's list derives from exactly the same verified
+ * whole job selection. Make is not allowed to resurrect a stale promoted row.
+ * Preserve the existing multi-day window and test filtering. */
+export async function n2TodayFromAuthority(query:Query,now:Date,testOnly:boolean):Promise<TodayList>{
+ const selected=await loadN2RoutedJobs(query);
+ const db=await loadTodayRows(query);
+ const byId=new Map(db.map(r=>[sameJob(r.id),r]));
+ const rows=selected.map(job=>{
+  const prior=byId.get(sameJob(job.jobId));
+  return {id:job.jobId,business:job.business,title:job.title,address:job.address,status:job.status,scheduled_at:job.scheduled,scheduled_end:job.scheduledEnd??"",phones:prior?.business===job.business?[prior.phones,job.tenantPhone].filter(Boolean).join(","):job.tenantPhone??""};
+ });
+ const today=melbourneToday(now);
+ return {ok:true,date:today,jobs:todayJobsFromRows(rows,today,testOnly)};
+}
 /** The copy-database list. A real list also reads Notion and does not write either one. It does not call Make. */
 export async function listNativeJobsToday(
   now = new Date(),
@@ -220,6 +236,7 @@ export async function listNativeJobsToday(
   notion: (today: string) => Promise<{ rows: TodayRow[]; capped: boolean }> = (today) => notionTodayRows(today),
 ): Promise<{ status: number; body: TodayList | JobsError }> {
   const today = melbourneToday(now);
+  try{const n2=await openN2Runtime();if(n2)return {status:200,body:await n2TodayFromAuthority(n2,now,testOnly)}}catch{return {status:503,body:{ok:false,error:"upstream",message:"Today’s job data could not be verified."}}}
   const opened = await openBillingQuery();
   let rows: TodayRow[] = [];
   let copyFailed = !opened;
@@ -260,6 +277,7 @@ export async function listJobsToday(
     record?: (day: string, diffs: TodayDiff[]) => Promise<void>;
   } = {},
 ): Promise<{ status: number; body: TodayList | JobsError }> {
+  try{const n2=await openN2Runtime();if(n2)return {status:200,body:await n2TodayFromAuthority(n2,now,false)}}catch{return {status:503,body:{ok:false,error:"upstream",message:"Today’s job data could not be verified."}}}
   const includeReal = load.includeReal === true || realSwitchOn(process.env, "jobsToday");
   if (includeReal) {
     const [native, make] = await Promise.all([

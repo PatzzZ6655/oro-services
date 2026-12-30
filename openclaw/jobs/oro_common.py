@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -860,6 +861,8 @@ def format_active_job_lines(item: dict, *, status_note: str | None = None,
     Placeholder tenants (Unknown / 0400 000 000 and similar) are omitted entirely.
     Numbered description lines are protected so Slack does not auto-list them.
     """
+    if item.get("migrationHold"):
+        return [f"• {slack_label_escape(short_address(item.get('address') or '') or '(job)')} · ⚠ Migration review required; do not act on this card"]
     addr = (item.get("address") or "").strip()
     short = short_address(addr) or addr
     if short:
@@ -972,7 +975,7 @@ def _id_key(value: Any) -> str:
     return str(value or "").replace("-", "").lower()
 
 
-def fetch_cutoff_jobs() -> list[dict]:
+def fetch_cutoff_snapshot() -> tuple[list[dict], bool]:
     secret = read_secret_text("cron_secret")
     req = urllib.request.Request(
         CUTOFF_JOBS_URL,
@@ -985,7 +988,54 @@ def fetch_cutoff_jobs() -> list[dict]:
         raise RuntimeError(f"cutoff-jobs HTTP {e.code}")
     if not isinstance(data, dict) or not data.get("ok"):
         raise RuntimeError("cutoff-jobs did not return ok")
-    return list(data.get("jobs") or [])
+    jobs = data.get("jobs")
+    if not isinstance(jobs, list) or any(not isinstance(j, dict) for j in jobs):
+        raise RuntimeError("cutoff-jobs invalid list")
+    marker = data.get("authoritySnapshot")
+    latch_file = "n2-authority-snapshot.json"
+    latch_exists = (STATE_DIR / latch_file).exists()
+    if latch_exists and load_state(latch_file, None) != {"version": "n2-v1"}:
+        raise RuntimeError("cutoff-jobs authority latch invalid")
+    if marker is None:
+        if latch_exists:
+            raise RuntimeError("cutoff-jobs authority snapshot cannot downgrade")
+        if any("authorityAliases" in j or j.get("migrationHold") for j in jobs):
+            raise RuntimeError("cutoff-jobs missing authority snapshot marker")
+        return jobs, False
+    if marker != "n2-v1":
+        raise RuntimeError("cutoff-jobs unsupported authority snapshot")
+    seen = set()
+    for j in jobs:
+        aliases = j.get("authorityAliases")
+        if (not isinstance(aliases, list) or j.get("source") not in ("own", "notion")
+                or str(j.get("brand") or "").lower() not in ("emoro", "emporo")
+                or ("migrationHold" in j and not isinstance(j["migrationHold"], bool))):
+            raise RuntimeError("cutoff-jobs invalid authority row")
+        for raw in [j.get("id"), *aliases]:
+            key = _id_key(raw)
+            if not re.fullmatch(r"[0-9a-f]{32}", key) or key in seen:
+                raise RuntimeError("cutoff-jobs duplicate or invalid authority identity")
+            seen.add(key)
+    if not latch_exists and not DRY_RUN:
+        # All five independent tasks can discover the snapshot simultaneously.
+        # Atomic unique temp files avoid a shared .tmp collision between them.
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=STATE_DIR, prefix=".n2-authority-", delete=False, mode="w", encoding="utf-8") as f:
+                tmp = Path(f.name)
+                json.dump({"version": "n2-v1"}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(STATE_DIR / latch_file)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+    return jobs, True
+
+
+def fetch_cutoff_jobs() -> list[dict]:
+    return fetch_cutoff_snapshot()[0]
 
 
 def _brand_label(brand: Any) -> str:
@@ -1072,6 +1122,9 @@ def _own_job_to_common(job: dict) -> dict:
         "_source": "own",
         "_created": job.get("createdAt") or "",
         "_native": bool(job.get("native")),
+        "migrationHold": bool(job.get("migrationHold")),
+        "authorityAliases": list(job.get("authorityAliases") or []),
+        "_authority_source": job.get("source"),
     }
 
 
@@ -1112,7 +1165,12 @@ def iter_cutoff_jobs() -> list[dict]:
     """Jobs for the Slack lists: older jobs from Notion, post-7-Dec and native jobs from the own database."""
     global _OWN_JOB_IDS
     try:
-        listed = fetch_cutoff_jobs()
+        listed, authoritative = fetch_cutoff_snapshot()
+        if authoritative:
+            # The server has validated full pagination, brand and ownership for
+            # both sources. A second Notion query can reintroduce stale aliases.
+            _OWN_JOB_IDS = {_id_key(j.get("id")) for j in listed if j.get("source") == "own"}
+            return [_own_job_to_common(j) for j in listed]
         own: list[dict] | None = [j for j in listed if j.get("source") == "own"]
     except Exception as e:
         job_log("cutoff_jobs", "own-database job list unavailable; this run stops without posting and the previous Slack lists are kept: " + redact_secrets(str(e))[:200])
@@ -1132,6 +1190,8 @@ def own_job_ids() -> set[str]:
 def tenants_for_job(job: dict | None) -> list[dict]:
     """Tenants shown on a job card. Own-database jobs use only the endpoint's tenant list."""
     job = job or {}
+    if job.get("migrationHold"):
+        return []
     if job.get("_source") == "own":
         return [dict(t) for t in _OWN_TENANTS.get(_id_key(job.get("id")), [])]
     return tenants_from_contact_ids(job.get("contact_ids") or [])
@@ -1230,7 +1290,7 @@ def is_test_job(job: dict | None, ev: dict | None = None) -> bool:
         (job or {}).get("customer"),
         (ev or {}).get("summary"),
     ]))
-    return bool(re.search(r"\bTEST\b", text)) or (job or {}).get("customer", "").strip().upper() == "TEST"
+    return bool(re.search(r"(?<![A-Za-z0-9])TEST(?![A-Za-z0-9])", text)) or (job or {}).get("customer", "").strip().upper() == "TEST"
 
 
 def scheduled_on(job: dict, day: date) -> datetime | None:
@@ -1267,6 +1327,7 @@ def build_stops(day: date, jobs: list[dict] | None = None) -> list[dict]:
             addr = (ev.get("summary") or "").strip()
         stops.append({
             "source": "calendar",
+            "migrationHold": bool((job or {}).get("migrationHold")),
             "brand": ev.get("_brand") or (job or {}).get("brand") or "Emoro",
             "start": event_start(ev),
             "end": event_end(ev),
@@ -1306,6 +1367,7 @@ def build_stops(day: date, jobs: list[dict] | None = None) -> list[dict]:
         addr = job.get("address") or ""
         stops.append({
             "source": "notion",
+            "migrationHold": bool(job.get("migrationHold")),
             "brand": job["brand"],
             "start": start,
             "end": end,
@@ -1440,6 +1502,7 @@ def contacting_tenant_jobs(jobs: list[dict] | None = None) -> list[dict]:
         addr = job.get("address") or ""
         out.append({
             "brand": job.get("brand") or "Emoro",
+            "migrationHold": bool(job.get("migrationHold")),
             "address": addr,
             "maps": maps_search_url(addr) if addr else None,
             "tenants": tenants_for_job(job),
@@ -1562,6 +1625,7 @@ def format_contact_tenants_message(day: date, items: list[dict]) -> str | None:
 # Digest groups for #在跑工单, in the approved display order.
 # "prefix" matches the exact label and any status starting with that label.
 ACTIVE_JOB_GROUP_SPECS: list[tuple[str, str, str]] = [
+    ("Migration Review", "exact", "Migration Review"),
     ("New Work Order", "exact", "New Work Order"),
     ("Quoting", "prefix", "Quoting"),
     ("Quote (Approved)", "exact", "Quote (Approved)"),
@@ -1576,6 +1640,7 @@ ACTIVE_JOB_GROUP_SPECS: list[tuple[str, str, str]] = [
 
 # Emoji for status headings in #active-jobs / #contacting-tenant.
 STATUS_HEADING_EMOJI = {
+    "Migration Review": "⚠️",
     "New Work Order": "🆕",
     "Quoting": "📝",
     "Quote (Approved)": "✅",
@@ -1656,12 +1721,13 @@ def active_jobs_by_group(jobs: list[dict] | None = None) -> tuple[list[tuple[str
         if is_test_job(job):
             continue
         st = (job.get("status") or "").strip()
-        if is_closed_status(st):
+        if is_closed_status(st) and not job.get("migrationHold"):
             continue
         # Tenants come only from the Job's Contacts relation, never Customer/PM or Property.
         tenants = tenants_for_job(job)
         item = {
             "brand": job.get("brand") or "Emoro",
+            "migrationHold": bool(job.get("migrationHold")),
             "address": job.get("address") or "",
             "maps": maps_search_url(job["address"]) if job.get("address") else None,
             "tenants": tenants,
@@ -1674,7 +1740,7 @@ def active_jobs_by_group(jobs: list[dict] | None = None) -> tuple[list[tuple[str
             "description": job.get("description") or job.get("work") or "",
             "status": st or None,
         }
-        group = match_active_job_group(st)
+        group = "Migration Review" if job.get("migrationHold") else match_active_job_group(st)
         if group:
             buckets[group].append(item)
         else:
@@ -1780,6 +1846,8 @@ def format_job_section_mrkdwn(item: dict, *, status_note: str | None = None,
     description in a quote block with numbering protected. index is accepted
     for old callers and ignored (no running numbers any more).
     """
+    if item.get("migrationHold"):
+        return f"⚠ {slack_label_escape(short_address(item.get('address') or '') or '(job)')} · Migration review required; do not act on this card"
     dot = brand_dot(item.get("brand") or "Emoro")
     addr = (item.get("address") or "").strip()
     short = short_address(addr) or addr

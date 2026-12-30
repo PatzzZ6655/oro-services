@@ -26,5 +26,6 @@ export async function GET(request: Request): Promise<Response> {
     cutoff: "2026-12-07",
     timezone: "Australia/Melbourne",
     jobs: listed.jobs,
+    ...(listed.authoritySnapshot?{authoritySnapshot:listed.authoritySnapshot}:{}),
   });
 }
