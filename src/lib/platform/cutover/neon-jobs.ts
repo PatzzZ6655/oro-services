@@ -1,3 +1,6 @@
+import { notionExitGuardOn } from "./flags";
+import { N1OwnershipHold, n1Query, resolveN1Owner, strictPageId } from "./n1-ownership";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import type { JobContact, JobRecord } from "@/lib/jobs-app/job-record";
@@ -276,7 +279,20 @@ function notionText(value: unknown): string {
 }
 
 /** Apply a Notion-shaped property patch onto the Neon job row. Empty values are left unchanged. */
-export async function writeNeonJobPatch(jobId: string, properties: Record<string, unknown>, query?: Query | null): Promise<boolean> {
+export async function writeNeonJobPatch(jobId:string,properties:Record<string,unknown>,query?:Query|null):Promise<boolean>{
+ if(!notionExitGuardOn())return applyNeonJobPatch(jobId,properties,query);
+ try{
+  const db=await n1Query(query);
+  return await runQueryTransaction(db,async tx=>{
+   const id=strictPageId(jobId);
+   await tx("SELECT pg_advisory_xact_lock(hashtext($1))",["n1-copy:job:"+id]);
+   const owner=await resolveN1Owner({jobId,query:tx});
+   if(owner.source!=="neon"||strictPageId(owner.id)!==id)throw new N1OwnershipHold("not_canonical_neon_job");
+   return applyNeonJobPatch(owner.id,properties,tx,owner.business);
+  });
+ }catch{return false}
+}
+async function applyNeonJobPatch(jobId: string, properties: Record<string, unknown>, query?: Query | null, strictBusiness?:Business): Promise<boolean> {
   const db = query === undefined ? await openCopy() : query;
   const id = cleanJobId(jobId) ?? "";
   if (!db || !id) return false;
@@ -306,17 +322,18 @@ export async function writeNeonJobPatch(jobId: string, properties: Record<string
        email_msg_id = CASE WHEN $10 <> '' THEN $10 ELSE email_msg_id END,
        google_calendar_event_id = CASE WHEN $11 <> '' THEN $11 ELSE google_calendar_event_id END,
        edited_at = now()
-     WHERE notion_id = $1 OR notion_id = $7
+     WHERE ${strictBusiness ? "notion_id=$1 AND business=$13 AND $7::text IS NOT NULL AND coalesce(inactive,false)=false" : "notion_id = $1 OR notion_id = $7"}
      RETURNING notion_id`,
-    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar, scheduledClear ? "clear-scheduled" : ""],
-  ).catch(() => []);
+    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar, scheduledClear ? "clear-scheduled" : "",...(strictBusiness?[strictBusiness]:[])],
+  ).catch(error=>{if(strictBusiness)throw error;return []});
+  if(strictBusiness&&rows.length!==1)throw new N1OwnershipHold("owned_job_patch_not_written");
   if (rows.length > 0 && firstBookingAt) {
     await db(
       `UPDATE platform.jobs
        SET first_booking_sms_at = COALESCE(first_booking_sms_at, $3::timestamptz), edited_at = now()
-       WHERE notion_id = $1 OR notion_id = $2`,
-      [forms[0], forms[1], firstBookingAt],
-    ).catch(() => []);
+       WHERE ${strictBusiness ? "notion_id=$1 AND business=$4 AND $2::text IS NOT NULL AND coalesce(inactive,false)=false" : "notion_id = $1 OR notion_id = $2"}${strictBusiness?" RETURNING notion_id":""}`,
+      [forms[0],forms[1],firstBookingAt,...(strictBusiness?[strictBusiness]:[])],
+    ).then(result=>{if(strictBusiness&&result.length!==1)throw new N1OwnershipHold("owned_booking_mark_not_written");return result}).catch(error=>{if(strictBusiness)throw error;return []});
   }
   return rows.length > 0;
 }
