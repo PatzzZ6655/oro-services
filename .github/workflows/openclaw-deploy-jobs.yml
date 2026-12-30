@@ -87,17 +87,43 @@ jobs:
           )
           TARGET="${OPENCLAW_USER}@${OPENCLAW_HOST}"
 
+          # This script currently contains VM-only payroll configuration. Preserve it
+          # until a separately reviewed private-config migration has completed.
+          # Do not print its hash or contents to the public workflow log.
+          salary_fingerprint() {
+            ssh "${SSH_OPTS[@]}" "${TARGET}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          script="$HOME/.openclaw/jobs/remind-salary.sh"
+          if [ ! -f "$script" ] || [ -L "$script" ] || [ ! -x "$script" ] || ! bash -n "$script" >/dev/null 2>&1; then
+            echo "VM-only payroll script is missing, unsafe, or invalid" >&2
+            exit 1
+          fi
+          printf '%s:%s\n' "$(sha256sum < "$script" | cut -d ' ' -f 1)" "$(stat -c '%a:%u:%g' "$script")"
+          REMOTE
+          }
+          salary_before="$(salary_fingerprint)"
+          if [[ ! "$salary_before" =~ ^[0-9a-f]{64}:[0-7]{3,4}:[0-9]+:[0-9]+$ ]]; then
+            echo "Cannot verify VM-only payroll script; refusing sync"
+            exit 1
+          fi
+
           echo "Backing up existing ~/.openclaw/jobs/ on the VM"
           ssh "${SSH_OPTS[@]}" "${TARGET}" 'bash -s' <<'REMOTE'
           set -euo pipefail
+          umask 077
           mkdir -p "$HOME/.openclaw/backups" "$HOME/.openclaw/jobs"
           if [ -d "$HOME/.openclaw/jobs" ] && [ "$(ls -A "$HOME/.openclaw/jobs" 2>/dev/null || true)" ]; then
             stamp="$(TZ=Australia/Melbourne date +%Y%m%d-%H%M%S)"
             dest="$HOME/.openclaw/backups/jobs-before-gha-deploy-${stamp}"
-            cp -a "$HOME/.openclaw/jobs" "$dest"
+            # Copy into a private parent so existing source permissions cannot
+            # expose VM-only payroll or life-reminder configuration.
+            mkdir -m 700 "$dest"
+            cp -a "$HOME/.openclaw/jobs" "$dest/jobs"
+            cmp -s "$HOME/.openclaw/jobs/remind-salary.sh" "$dest/jobs/remind-salary.sh"
             echo "Backup written"
           else
-            echo "No existing jobs to back up"
+            echo "No existing jobs to back up; refusing sync"
+            exit 1
           fi
           REMOTE
 
@@ -106,15 +132,27 @@ jobs:
           # crontab invokes several .sh files directly and they must stay executable.
           # Do not use --delete: VM-only files (life.yaml, data/, backups/) stay on the VM.
           rsync -avp \
+            --exclude='/remind-salary.sh' \
             -e "ssh -i ${OPENCLAW_KEY_FILE} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15" \
             openclaw/jobs/ \
             "${TARGET}:.openclaw/jobs/"
+
+          salary_after="$(salary_fingerprint)"
+          if [ "$salary_before" != "$salary_after" ]; then
+            echo "Protected VM-only payroll script changed; deployment verification failed"
+            exit 1
+          fi
+          echo "VM-only payroll script preserved"
 
           echo "Verifying syntax of synced scripts on the VM"
           ssh "${SSH_OPTS[@]}" "${TARGET}" 'bash -s' <<'REMOTE'
           set -euo pipefail
           fail=0
           while IFS= read -r -d '' script; do
+            # Already fingerprinted and checked privately; never echo payroll text.
+            if [ "$script" = "$HOME/.openclaw/jobs/remind-salary.sh" ]; then
+              continue
+            fi
             if ! bash -n "$script"; then
               echo "bash -n failed: $script"
               fail=1
