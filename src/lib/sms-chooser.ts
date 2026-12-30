@@ -28,9 +28,9 @@ export type SmsChooserFields = {
  * Slack and OpenClaw open Messages from these links. Nothing is sent.
  *
  * Status link (no Notion lookup):
- * https://www.orosvc.com/sms?status=In%20Progress&name=Sam&addr=12%20Test%20Street&brand=Emoro%20Building&to=0430016655&pm=Alex&pmto=0391234567&vacant=0&agency=Alex
+ * https://www.orosvc.com/sms?status=In%20Progress&name=Fixture%20Tenant&addr=99%20Fictional%20Road&brand=Emoro%20Building&to=0491570006&pm=Fixture%20PM&pmto=0491570007&vacant=0&agency=Fixture%20PM
  *
- * Job link (one Notion page, read only):
+ * Job link (authoritative job lookup, read only):
  * https://www.orosvc.com/sms?job=<notion page id>
  *
  * Both stay on /sms and open /sms/choose with the same query.
@@ -108,7 +108,20 @@ export function smsChooserFromParams(params: URLSearchParams): SmsChooserFields 
 }
 
 /** Notion wins when it has at least as many tenants. Stored chips win over the link. */
-export function mergeSmsChooser(fromLink: SmsChooserFields, fromJob: SmsChooserFields, stored: { area?: string; time?: string; visits?: string }): SmsChooserFields {
+export function mergeSmsChooser(fromLink: SmsChooserFields, fromJob: SmsChooserFields, stored: { area?: string; time?: string; visits?: string }, authoritative = false): SmsChooserFields {
+  // An old shortcut can contain a removed/muted recipient or the old brand.
+  // In Neon-only mode absence is meaningful: never restore identity from the URL.
+  if (authoritative) {
+    const tenants = (fromJob.tenants ?? []).filter(person => person.phone.trim());
+    const temporaryContacts = (fromJob.temporaryContacts ?? []).filter(person => person.phone.trim());
+    const storedChosen = Boolean(stored.area || stored.time || stored.visits);
+    return { ...fromJob, tenants, temporaryContacts,
+      name: tenants[0]?.name || fromJob.name,
+      tenantPhone: tenants[0]?.phone || fromJob.tenantPhone,
+      area: storedChosen ? stored.area ?? "" : fromLink.area ?? "",
+      time: storedChosen ? stored.time ?? "" : fromLink.time ?? "",
+      visits: storedChosen ? stored.visits ?? "" : fromLink.visits ?? "" };
+  }
   const linkPeople = (fromLink.tenants ?? []).filter((person) => person.phone.trim());
   const jobPeople = (fromJob.tenants ?? []).filter((person) => person.phone.trim());
   const tenants = jobPeople.length >= linkPeople.length && jobPeople.length > 0 ? jobPeople : linkPeople.length > 0 ? linkPeople : jobPeople;

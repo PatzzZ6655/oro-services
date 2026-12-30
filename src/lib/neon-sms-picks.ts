@@ -40,7 +40,7 @@ export async function smsPicksFromNeonRoster(query: Query, roster: readonly SmsO
   query<Customer>(`SELECT j.notion_id AS job_id,j.business,c.name,c.phone
     FROM platform.jobs j LEFT JOIN platform.contacts c ON c.notion_id=j.customer_id AND c.business=j.business AND c.role='customer'
     WHERE lower(replace(j.notion_id,'-',''))=ANY($1::text[]) AND coalesce(j.inactive,false)=false`,[ids]),
-  query<Mute>(`SELECT job_id,kind,value FROM platform.contact_mutes WHERE job_id=ANY($1::text[])`,[ids]),
+  query<Mute>(`SELECT job_id,kind,value FROM platform.contact_mutes WHERE lower(replace(job_id,'-',''))=ANY($1::text[])`,[ids]),
  ]);
  const exact=(row:{job_id:string;business:string})=>{const job=map.get(compact(row.job_id));if(!job||row.business!==job.business)throw Error("SMS contact brand mismatch.");return job;};
  for(const row of [...linked,...tenants,...customers])exact(row);

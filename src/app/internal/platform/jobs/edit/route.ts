@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { neon } from "@neondatabase/serverless";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
   await connection();
   const user = await currentUser();
   if (!user) return Response.json({ recorded: false, reason: "Sign in first." }, { status: 401 });
+  if (neonOnlyOn()) return Response.json({ recorded: false, reason: "This old job editor is retired. Use the current job list." }, { status: 410 });
   const body = (await request.json().catch(() => null)) as Body | null;
   if (!body?.jobId || !body.business || !body.fields || !body.what || !body.reason || !body.before || !body.after) {
     return Response.json({ recorded: false, reason: "The edit needs a reason." }, { status: 400 });

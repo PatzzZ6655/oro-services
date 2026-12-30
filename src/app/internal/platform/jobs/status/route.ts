@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { staffRole } from "@/lib/auth/session";
@@ -12,6 +13,7 @@ export async function POST(request: Request) {
   if (!user || staffRole(user.email) !== "owner") {
     return Response.json({ ok: false, message: "Only the owner can change a job status." }, { status: 403 });
   }
+  if (neonOnlyOn()) return Response.json({ ok: false, message: "This old status editor is retired. Use the current job list." }, { status: 410 });
   const body = (await request.json().catch(() => null)) as Partial<StatusEditInput> | null;
   if (!body || (body.business !== "emoro" && body.business !== "emporo") || typeof body.jobId !== "string" || typeof body.to !== "string") {
     return Response.json({ ok: false, message: "That status change was not valid." }, { status: 400 });

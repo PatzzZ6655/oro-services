@@ -50,3 +50,13 @@ export const portalActions = [
 export function portalHrefs(): string[] {
   return [...portalActions.map((item) => item.href), ...portalGroups.flatMap((group) => group.links.map((link) => link.href))];
 }
+
+/** In production Neon-only mode, link directly to the actual workflow rather than the retired preview. */
+export function portalGroupsFor(neonOnly: boolean): readonly PortalGroup[] {
+  if (!neonOnly) return portalGroups;
+  return portalGroups.map(group => ({ ...group, links: group.links.map(link => {
+    if (link.href === "/internal/platform/schedule") return { ...link, href: "/jobs/calendar", hint: "打开当前日程和预约。" };
+    if (link.href === "/internal/platform/invoices") return { ...link, href: "/jobs/invoices", hint: "打开正式发票列表。" };
+    return link;
+  }) }));
+}

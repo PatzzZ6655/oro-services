@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
@@ -37,7 +38,7 @@ async function Chooser({ searchParams }: { searchParams: Promise<Record<string, 
     if (!resolved.job) note = resolved.message || "That job was not found.";
     else {
       found = true;
-      fields = mergeSmsChooser(fields, { ...smsPickToChooser(resolved.job), jobId: resolved.job.id, business: resolved.job.business }, await loadIntroDetails(resolved.job.id));
+      fields = mergeSmsChooser(fields, { ...smsPickToChooser(resolved.job), jobId: resolved.job.id, business: resolved.job.business }, await loadIntroDetails(resolved.job.id), neonOnlyOn());
     }
   }
   return (
