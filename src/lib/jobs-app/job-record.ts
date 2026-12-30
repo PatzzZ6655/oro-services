@@ -12,7 +12,7 @@ import { normalizePhone } from "@/lib/jobs-app/phones";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
 import { clipContactNote, contactCopiesToJobTenants } from "@/lib/jobs-app/temporary-contact";
 import { neonOnlyOn, neonPrimaryOn, notionExitGuardOn } from "@/lib/platform/cutover/flags";
-import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
+import { openN2JobRuntime } from "@/lib/platform/cutover/n2-runtime";
 import { resolveN1Owner } from "@/lib/platform/cutover/n1-ownership";
 import { neonOwnsJob } from "@/lib/platform/cutover/source";
 import { loadNeonJob, loadNeonJobMeta, writeNeonJobPatch } from "@/lib/platform/cutover/neon-jobs";
@@ -307,7 +307,7 @@ export async function loadJob(business: Business, jobId: string, fetchImpl?: Fet
   const id = cleanJobId(jobId);
   if (!id || !isBusiness(business)) return { ok: false, status: 400, message: "Choose a job." };
   let n2:Query|null=null;
-  try{n2=await openN2Runtime(query)}catch{return {ok:false,status:503,message:"Job data source could not be verified. Refresh before retrying."}}
+  try{n2=await openN2JobRuntime({jobId:id,business,query})}catch{return {ok:false,status:503,message:"Job data source could not be verified. Refresh before retrying."}}
   const guarded = notionExitGuardOn()||Boolean(n2);
   const owner = guarded ? await resolveN1Owner({jobId:id,business,query:n2??query,fetchImpl,mode:"read"}).catch(() => null) : null;
   if (guarded && !owner) return {ok:false,status:503,message:"Job ownership could not be verified. Refresh before retrying."};
@@ -588,7 +588,7 @@ async function notionCreatedAt(jobId: string, fetchImpl?: FetchLike): Promise<st
 
 export async function patchJob(jobId: string, properties: Record<string, unknown>, fetchImpl?: FetchLike, query?: Query | null): Promise<boolean> {
   let n2:Query|null=null;
-  try{n2=await openN2Runtime(query)}catch{return false}
+  try{n2=await openN2JobRuntime({jobId,query})}catch{return false}
   if(notionExitGuardOn()||n2){
     const owner=await resolveN1Owner({jobId,query:n2??query,fetchImpl,mode:"write"}).catch(()=>null);
     if(!owner)return false;

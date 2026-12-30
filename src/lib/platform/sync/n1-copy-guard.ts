@@ -2,7 +2,7 @@ import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import { N1OwnershipHold, strictPageId } from "@/lib/platform/cutover/n1-ownership";
 import { melbourneCreatedDay, ownDatabaseForCreatedAt } from "@/lib/platform/cutover/cutoff";
-import { n2SchemaInstalled } from "@/lib/platform/cutover/n2-runtime";
+import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
 import { lookupN2Authority } from "@/lib/platform/cutover/n2-authority";
 import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
 
@@ -35,7 +35,7 @@ function knownCreation(row:Row,sourceCreated?:string){
 export async function guardN1Copy(input:{query:Query;kind:Kind;business:Business;id:string;jobId?:string;sourceCreated?:string;env?:object}):Promise<{skip:boolean;id:string;jobId?:string}>{
  const {query,kind,business}=input,id=canon(input.id),jobId=kind==="job"?id:canon(input.jobId??"");
  await lock(query,["job:"+jobId,kind+":"+id]);
- if(await n2SchemaInstalled(query,input.env??process.env)){
+ if(await openN2Runtime(query,input.env??process.env)){
   const registered=await lookupN2Authority(query,jobId,business);
   if(registered)return {skip:true,id,jobId:registered.job_id};
  }

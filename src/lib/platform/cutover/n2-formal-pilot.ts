@@ -2,7 +2,7 @@ import "server-only";
 import {createHash} from "node:crypto";
 import type {Query} from "@/lib/jobs/queries";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
-import {n2FormalSchemaReady,n2WorkingIdentity,n2LoopbackIdentity,readN2DatabaseIdentity} from "./n2-formal-schema";
+import {n2FormalSchemaReady,n2WorkingIdentity,n2LoopbackIdentity,readN2DatabaseIdentity,n2RuntimeActivationProved,type N2RuntimeActivationProof} from "./n2-formal-schema";
 import {readN2TransferSnapshot,n2FormalTransferTables} from "./n2-transfer-snapshot";
 import {n2PreviewQuery} from "./n2-preview-query";
 import {n2CanonicalId} from "./n2-formal-transfer-proof";
@@ -15,7 +15,7 @@ export type N2PilotSource={
  documents:DocumentPointer[];sourceEvidenceSha256:string;pdfSha256:string;pdfNumberMatches:true;
 };
 export type N2PilotEvidence={source:N2PilotSource;observedAt:string;jobRowHash:string;quoteRowHash:string;dependencyDigest:string;contactGraphDigest:string};
-export type N2PilotApproval={approvalRef:string;pilotDigest:string;codeSha:string;notBefore:string;notAfter:string;backupVerifiedAt:string;backupCiphertextSha256:string;fenceEvidenceSha256:string};
+export type N2PilotApproval={approvalRef:string;pilotDigest:string;codeSha:string;notBefore:string;notAfter:string;backupVerifiedAt:string;backupCiphertextSha256:string;fenceEvidenceSha256:string;runtimeActivation?:N2RuntimeActivationProof};
 const fail=(reason:string):never=>{throw Error("N2 pilot refused: "+reason)};
 const sha=(v:string)=>/^[a-f0-9]{64}$/.test(v);
 const digest=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -75,7 +75,7 @@ export async function buildN2PilotEvidence(query:Query,source:N2PilotSource,mode
 }
 const windowValid=(a:N2PilotApproval,now:string,pilotDigest:string,codeSha?:string)=>{
  const start=Date.parse(a.notBefore),end=Date.parse(a.notAfter),backup=Date.parse(a.backupVerifiedAt),t=Date.parse(now);
- return a.pilotDigest===pilotDigest&&a.codeSha===codeSha&&/^[a-f0-9]{40}$/.test(a.codeSha)&&Boolean(a.approvalRef.trim())&&sha(a.backupCiphertextSha256)&&sha(a.fenceEvidenceSha256)&&[start,end,backup,t].every(Number.isFinite)&&start<=t&&t<end&&end-start<=3600000&&backup<=t&&t-backup<=1800000;
+ return a.pilotDigest===pilotDigest&&n2RuntimeActivationProved(a.runtimeActivation,a.codeSha)&&a.codeSha===codeSha&&/^[a-f0-9]{40}$/.test(a.codeSha)&&Boolean(a.approvalRef.trim())&&sha(a.backupCiphertextSha256)&&sha(a.fenceEvidenceSha256)&&[start,end,backup,t].every(Number.isFinite)&&start<=t&&t<end&&end-start<=3600000&&backup<=t&&t-backup<=1800000;
 };
 /** Existing-brand pilot only. A separately approved, drained maintenance
  * transaction writes only the N2 registry and its two immutable audit rows.

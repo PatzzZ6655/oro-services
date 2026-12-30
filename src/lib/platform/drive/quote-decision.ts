@@ -160,7 +160,7 @@ export async function runQuoteDecision(input: {
   driveToken: string | null;
   notionToken: string;
 }): Promise<QuoteDecisionResult> {
-  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobId,business:input.business})}catch{return {ok:false,changed:false,status:"",message:"Historical quote authority requires review. Nothing was moved.",http:409}}
+  try{await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobId,business:input.business,fetchImpl:input.fetchImpl,token:input.notionToken})}catch{return {ok:false,changed:false,status:"",message:"Historical quote authority requires review. Nothing was moved.",http:409}}
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   const owned = await neonOwnsJobId(input.jobId);
   let facts: QuotePageFacts;

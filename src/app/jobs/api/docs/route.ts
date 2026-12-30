@@ -1,4 +1,4 @@
-import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
+import { openN2AggregateRuntime } from "@/lib/platform/cutover/n2-runtime";
 import { loadN2DeskRegistry,validateN2DeskPromoted,splitN2FinancialRows } from "@/lib/platform/cutover/n2-desk-source";
 import type { Query } from "@/lib/jobs/queries";
 import { connection } from "next/server";
@@ -136,7 +136,7 @@ export async function POST(request: Request) {
   const business = input.business === "all" ? "all" : isBusiness(input.business) ? input.business : "emoro";
   const companies: Business[] = business === "all" ? ["emoro", "emporo"] : [business];
   try{
-  const n2=await openN2Runtime();
+  const n2=await openN2AggregateRuntime();
   const registry=n2?await loadN2DeskRegistry(n2,"emoro"):[];
   if(n2)for(const company of companies)await validateN2DeskPromoted(n2,registry,company);
   const notionRows = (await Promise.all(companies.map((company) => notionDocs(company, kind,Boolean(n2))))).flat();

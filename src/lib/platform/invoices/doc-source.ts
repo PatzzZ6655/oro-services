@@ -46,7 +46,7 @@ export async function writeNotionInvoiceDoc(input: {
   fetchImpl: typeof fetch;
 }): Promise<boolean> {
   if (!input.pageId || !input.docId.trim()) return false;
-  await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId});
+  await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId,fetchImpl:input.fetchImpl,token:input.token});
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
   if (opened) {
@@ -463,7 +463,7 @@ export async function ensureNotionInvoiceDraft(input: {
   fetchImpl: typeof fetch;
 }): Promise<string> {
   await assertN2LegacyFinancialJobWrite({jobId:input.jobId,business:input.business});
-  if(input.pageId)await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId,jobId:input.jobId,business:input.business});
+  if(input.pageId)await assertN2LegacyFinancialChildWrite({kind:"invoice",pageId:input.pageId,jobId:input.jobId,business:input.business,fetchImpl:input.fetchImpl,token:input.token});
   if (!input.token || !input.number.trim()) return "";
   if (input.pageId) {
     if (!input.docId.trim()) return input.pageId;

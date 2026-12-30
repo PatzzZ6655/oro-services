@@ -1,4 +1,4 @@
-import {openN2Runtime} from "./n2-runtime";
+import {openN2AggregateRuntime} from "./n2-runtime";
 import {loadN2DeskRegistry,validateN2DeskPromoted} from "./n2-desk-source";
 import type { Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
@@ -159,7 +159,7 @@ function neonOpenClawOn(): boolean {
 export async function loadOpenClawJobs(query?: Query | null): Promise<{ ok: true; jobs: OpenClawJob[]; authoritySnapshot?: "n2-v1" } | { ok: false; status: number; message: string }> {
   const onlyNeon = neonOnlyOn();
   let n2:Query|null=null;
-  try{n2=await openN2Runtime(query)}catch{return {ok:false,status:503,message:"Job data authority could not be verified."}}
+  try{n2=await openN2AggregateRuntime(query)}catch{return {ok:false,status:503,message:"Job data authority could not be verified."}}
   const registry=n2?await loadN2DeskRegistry(n2,"emoro"):[];
   const promoted=new Set(registry.filter(r=>r.phase==="promoted").map(r=>sameId(r.job_id)));
   const holds=new Set(registry.filter(r=>r.phase!=="promoted").map(r=>sameId(r.job_id)));

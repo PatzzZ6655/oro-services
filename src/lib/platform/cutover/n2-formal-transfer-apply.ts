@@ -2,12 +2,12 @@ import "server-only";
 import {createHash,randomUUID} from "node:crypto";
 import type {Query} from "@/lib/jobs/queries";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
-import {n2FormalSchemaReady,n2WorkingIdentity,n2LoopbackIdentity,readN2DatabaseIdentity} from "./n2-formal-schema";
+import {n2FormalSchemaReady,n2WorkingIdentity,n2LoopbackIdentity,readN2DatabaseIdentity,n2RuntimeActivationProved,type N2RuntimeActivationProof} from "./n2-formal-schema";
 import {readN2TransferSnapshot,n2FormalTransferTables} from "./n2-transfer-snapshot";
 import {n2RequiredDependencies} from "./n2-transfer-proof";
 import {prepareN2FormalTransferPair,canonicalN2ContactPayload,n2CanonicalId,type N2FormalTransferItem,type N2VerifiedContactPayload} from "./n2-formal-transfer-proof";
 
-export type N2TransferApproval={approvalRef:string;pairDigest:string;codeSha:string;notBefore:string;notAfter:string;backupVerifiedAt:string;backupCiphertextSha256:string;fenceEvidenceSha256:string};
+export type N2TransferApproval={approvalRef:string;pairDigest:string;codeSha:string;notBefore:string;notAfter:string;backupVerifiedAt:string;backupCiphertextSha256:string;fenceEvidenceSha256:string;runtimeActivation?:N2RuntimeActivationProof};
 type PairInput={items:[N2FormalTransferItem,N2FormalTransferItem];customer:N2VerifiedContactPayload;contact:N2VerifiedContactPayload;observedNow?:string;mode:"working"|"fixture-rehearsal";approval?:N2TransferApproval;observedCodeSha?:string};
 const fail=(reason:string):never=>{throw Error("N2 formal transfer refused: "+reason)};
 const hex64=(s:string)=>/^[a-f0-9]{64}$/.test(s);
@@ -24,7 +24,7 @@ const amount=(v:unknown)=>{
 };
 const windowValid=(a:N2TransferApproval,now:string,pairDigest:string,codeSha?:string)=>{
  const start=Date.parse(a.notBefore),end=Date.parse(a.notAfter),backup=Date.parse(a.backupVerifiedAt),t=Date.parse(now);
- return a.pairDigest===pairDigest&&a.codeSha===codeSha&&/^[a-f0-9]{40}$/.test(a.codeSha)&&Boolean(a.approvalRef.trim())&&hex64(a.backupCiphertextSha256)&&hex64(a.fenceEvidenceSha256)&&[start,end,backup,t].every(Number.isFinite)&&start<=t&&t<end&&end-start<=3600000&&backup<=t&&t-backup<=1800000;
+ return a.pairDigest===pairDigest&&n2RuntimeActivationProved(a.runtimeActivation,a.codeSha)&&a.codeSha===codeSha&&/^[a-f0-9]{40}$/.test(a.codeSha)&&Boolean(a.approvalRef.trim())&&hex64(a.backupCiphertextSha256)&&hex64(a.fenceEvidenceSha256)&&[start,end,backup,t].every(Number.isFinite)&&start<=t&&t<end&&end-start<=3600000&&backup<=t&&t-backup<=1800000;
 };
 async function readContact(q:Query,id:string){
  const rows=await q<{data:Record<string,unknown>;digest:string}>(`SELECT to_jsonb(c) data,${rowHash("c")} digest FROM platform.contacts c WHERE lower(replace(c.notion_id,'-',''))=$1`,[id]);

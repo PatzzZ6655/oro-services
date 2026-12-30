@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {openIsolatedPg} from "./isolated-pg";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
 import {N2_MIGRATION_ID,N2_MIGRATION_SHA256,N2_PREVIOUS_MIGRATION,N2_PREVIOUS_SHA256,N2_WORKING_TARGET,n2FormalSchemaReady} from "@/lib/platform/cutover/n2-formal-schema";
-import {n2SchemaInstalled} from "@/lib/platform/cutover/n2-runtime";
+import {n2SchemaInstalled,openN2Runtime,openN2AggregateRuntime} from "@/lib/platform/cutover/n2-runtime";
 import {transitionN2Authority} from "@/lib/platform/cutover/n2-authority";
 import {recordN2FormalHoldEvidence,deskN2HoldReview} from "@/lib/platform/cutover/n2-hold-review";
 import {runPreVisitAlerts,melbourneStart,visitAlertSql} from "@/lib/job-status/pre-visit";
@@ -41,6 +41,8 @@ test("formal N2 074 is transactionally admitted and atomic stateless hold writer
   await d.query("SELECT platform.register_schema_migration($1,$2,'fixture','isolated prerequisite only')",[N2_PREVIOUS_MIGRATION,N2_PREVIOUS_SHA256]);
   await localApply(true);
   assert.equal(await n2FormalSchemaReady(d.query),true);
+  assert.equal(await openN2Runtime(d.query,{PLATFORM_N2_AUTHORITY_REQUIRED:"1"}),null);
+  assert.equal(await openN2AggregateRuntime(d.query,{PLATFORM_N2_AUTHORITY_REQUIRED:"1",PLATFORM_N2_AGGREGATES_ENABLED:"1"}),null);
   await assert.rejects(localApply(true),/already registered/);
   await d.query("INSERT INTO platform.jobs(notion_id,business,title,status,contact_state) VALUES($1,'emporo','Fixture','Quoting','has_contact'),($2,'emoro','Fixture','Quoting','has_contact')",[id,ordinary]);
   const base={jobId:id,business:"emporo" as const,expectedRevision:0,to:"prepared" as const,evidenceSha256:evidence,approvalRef:"synthetic"};
@@ -106,4 +108,14 @@ test("074 apply executor requires exact prior ledger, refuses working on loopbac
 test("074 working executor defaults off before interacting with a database",async()=>{
  const query:Query=async()=>{throw Error("unexpected database interaction")};
  await assert.rejects(applyN2Authority074(query,{mode:"working"}),/approval_window_or_hash/);
+});
+
+test("Production enrolment requires separate verified runtime activation bound to exact code",async()=>{
+ const {n2RuntimeActivationProved}=await import("@/lib/platform/cutover/n2-formal-schema");
+ const code="a".repeat(40),proof={deploymentCodeSha:code,authorityEnabled:true as const,aggregatesEnabled:true as const,evidenceSha256:"b".repeat(64)};
+ assert.equal(n2RuntimeActivationProved(undefined,code),false);
+ assert.equal(n2RuntimeActivationProved(proof,code),true);
+ assert.equal(n2RuntimeActivationProved({...proof,deploymentCodeSha:"c".repeat(40)},code),false);
+ assert.equal(n2RuntimeActivationProved({...proof,aggregatesEnabled:false as never},code),false);
+ assert.equal(n2RuntimeActivationProved({...proof,evidenceSha256:"bad"},code),false);
 });

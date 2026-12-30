@@ -2,8 +2,9 @@ import type {Query} from "@/lib/jobs/queries";
 import type {Business} from "@/lib/jobs-app/types";
 import {openN2Runtime} from "./n2-runtime";
 import {lookupN2Authority} from "./n2-authority";
-import {resolveN1Owner,strictPageId} from "./n1-ownership";
+import {resolveN1Owner,strictPageId,readN1NotionIdentity} from "./n1-ownership";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
+import {platformSources} from "@/lib/platform/catalog";
 import {notionInvoiceDeskState} from "@/lib/platform/invoices/sent-status";
 
 const hold=(reason:string):never=>{throw Error("N2 financial review: "+reason)};
@@ -95,21 +96,48 @@ export async function readN2InvoiceList(scope:N2FinancialScope){
   return {id:row.notion_id,invoiceNumber:row.number,docId:doc.id,docUrl:docHref(doc),pdfUrl:pdfHref(pdf),pdfId:pdf.id,amountEx:amount(row.amount_ex),amountInc:"",issueDate:row.issue_date??"",dueDate:"",sent:state.sent,sentAt:"",paidAt:state.paidAt,invoiceType:row.invoice_type??"",reminderSentAt:"",status:row.status??"",documentStatus:row.document_status??"",deliveryStatus:row.delivery_status??"",paymentStatus:row.payment_status??"",reviewRequired:true};
  });
 }
-/** Direct legacy child-only helpers must not use a stale page id to patch
- * Notion or a different company's document. Unknown ownership is not absence. */
-export async function openN2ChildFinancialScope(input:{kind:"quote"|"invoice";pageId:string;jobId?:string;business?:Business;query?:Query|null;env?:object}):Promise<N2FinancialScope|null>{
+type ChildScopeInput={kind:"quote"|"invoice";pageId:string;jobId?:string;business?:Business;query?:Query|null;env?:object;fetchImpl?:typeof fetch;token?:string};
+/** A freshly created legacy Notion child may not yet be copied into Neon.
+ * Verify the exact live page, data source, one complete Job relation, and the
+ * parent job's actual source/brand; a supplied job id alone is not proof. */
+async function verifiedUncopiedChild(input:ChildScopeInput){
+ const env=input.env??process.env,token=(input.token??(env as {NOTION_TOKEN?:string}).NOTION_TOKEN??"").trim();
+ if(!token)hold("unverified_legacy_child");
+ const id=key(input.pageId),fetchImpl=input.fetchImpl??fetch;
+ const response=await fetchImpl(`https://api.notion.com/v1/pages/${id}`,{method:"GET",headers:{authorization:`Bearer ${token}`,"notion-version":"2025-09-03"},signal:AbortSignal.timeout(8000)}).catch(()=>null);
+ if(!response?.ok)hold("unverified_legacy_child");
+ const page=await response!.json().catch(()=>null) as {id?:string;archived?:boolean;in_trash?:boolean;parent?:{data_source_id?:string};properties?:{Job?:{relation?:{id?:string}[];has_more?:boolean}}}|null;
+ if(!page?.id||key(page.id)!==id||page.archived||page.in_trash||!page.parent?.data_source_id)hold("unverified_legacy_child");
+ const source=key(page!.parent!.data_source_id!),kind=input.kind==="quote"?"quotes":"invoices";
+ const brands=(["emoro","emporo"] as const).filter(b=>key(platformSources[b][kind])===source);
+ const rel=page!.properties?.Job;
+ if(brands.length!==1||rel?.has_more===true||!Array.isArray(rel?.relation)||rel.relation.length!==1||!rel.relation[0]?.id)hold("unverified_legacy_child");
+ const business=brands[0]!,jobId=key(rel!.relation![0]!.id!);
+ if(input.business&&input.business!==business)hold("child_brand_mismatch");
+ if(input.jobId&&key(input.jobId)!==jobId)hold("child_job_mismatch");
+ const parent=await readN1NotionIdentity(jobId,fetchImpl,{...env,NOTION_TOKEN:token});
+ if(parent.business!==business)hold("child_parent_brand_mismatch");
+ return {job_id:jobId,business};
+}
+/** Direct child-only helpers may use ordinary uncopied legacy documents only
+ * after positive provider proof. A registered/held parent remains guarded. */
+export async function openN2ChildFinancialScope(input:ChildScopeInput):Promise<N2FinancialScope|null>{
  const q=await openN2Runtime(input.query,input.env??process.env);if(!q)return null;
  const table=input.kind==="quote"?"quotes":"invoices";
  const rows=await q<{job_id:string|null;business:string}>(`SELECT job_id,business FROM platform.${table} WHERE ${normSql("notion_id")}=$1`,[key(input.pageId)]);
- if(rows.length!==1||!rows[0]?.job_id||!['emoro','emporo'].includes(rows[0].business))hold("unverified_legacy_child");
- const row=rows[0]!;
+ if(rows.length>1||rows.length===1&&(!rows[0]?.job_id||!['emoro','emporo'].includes(rows[0].business)))hold("unverified_legacy_child");
+ const row=rows[0]??await verifiedUncopiedChild(input);
  if(input.business&&row.business!==input.business)hold("child_brand_mismatch");
  if(input.jobId&&key(row.job_id!)!==key(input.jobId))hold("child_job_mismatch");
- return openN2FinancialScope({jobId:row.job_id!,business:row.business as Business,query:q,env:input.env});
+ const scope=await openN2FinancialScope({jobId:row.job_id!,business:row.business as Business,query:q,env:input.env});
+ // A child absent from the authoritative registry's financial rows cannot be
+ // represented as an empty successful read or patched in Notion.
+ if(!rows.length&&scope)hold("uncopied_registered_child");
+ return scope;
 }
 export async function assertN2LegacyFinancialJobWrite(input:{jobId:string;business:Business;query?:Query|null;env?:object}){
  if(await openN2FinancialScope(input))hold("legacy_financial_action_requires_review");
 }
-export async function assertN2LegacyFinancialChildWrite(input:{kind:"quote"|"invoice";pageId:string;jobId?:string;business?:Business;query?:Query|null;env?:object}){
+export async function assertN2LegacyFinancialChildWrite(input:ChildScopeInput){
  if(await openN2ChildFinancialScope(input))hold("legacy_financial_child_action_requires_review");
 }

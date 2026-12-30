@@ -634,8 +634,8 @@ export async function loadN2RoutedJobs(query:import("@/lib/jobs/queries").Query,
  return all.flat();
 }
 async function n2RoutedList(fetchImpl?:FetchLike):Promise<SmsOpenJob[]|null>{
- const {openN2Runtime}=await import("@/lib/platform/cutover/n2-runtime");
- const query=await openN2Runtime();
+ const {openN2AggregateRuntime}=await import("@/lib/platform/cutover/n2-runtime");
+ const query=await openN2AggregateRuntime();
  if(!query)return null;
  return loadN2RoutedJobs(query,fetchImpl);
 }

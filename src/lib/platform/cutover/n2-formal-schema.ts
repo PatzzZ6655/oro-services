@@ -42,3 +42,12 @@ export async function n2FormalSchemaReady(query:Query):Promise<boolean>{
  WHERE n.nspname='platform' AND pn.nspname='platform' AND c.relname=ANY($1::text[]) AND NOT t.tgisinternal`,[tables]);
  return got.length===triggers.length&&triggers.every(([table,name,fn])=>got.some(r=>r.table_name===table&&r.trigger_name===name&&r.function_name===fn&&["O","A"].includes(r.enabled)));
 }
+
+/** External production deployment evidence must be independently collected
+ * before enrolment. This validates the supplied claim; it does not authenticate
+ * Vercel configuration or authorize a write. The actual runtime flags are not
+ * inferred from a local process or from the presence of migration 074. */
+export type N2RuntimeActivationProof={deploymentCodeSha:string;authorityEnabled:true;aggregatesEnabled:true;evidenceSha256:string};
+export function n2RuntimeActivationProved(proof:N2RuntimeActivationProof|undefined,codeSha:string){
+ return Boolean(proof&&/^[a-f0-9]{40}$/.test(codeSha)&&proof.deploymentCodeSha===codeSha&&proof.authorityEnabled===true&&proof.aggregatesEnabled===true&&/^[a-f0-9]{64}$/.test(proof.evidenceSha256));
+}

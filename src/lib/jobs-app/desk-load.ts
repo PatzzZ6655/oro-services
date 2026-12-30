@@ -1,5 +1,5 @@
 import {deskN2HoldReview} from "@/lib/platform/cutover/n2-hold-review";
-import { openN2Runtime } from "@/lib/platform/cutover/n2-runtime";
+import { openN2AggregateRuntime } from "@/lib/platform/cutover/n2-runtime";
 import {loadN2DeskRegistry,mergeN2DeskJobs,mergeN2DeskDocuments,validateN2DeskPromoted} from "@/lib/platform/cutover/n2-desk-source";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
@@ -147,7 +147,7 @@ function deskJobsFromLoaded(
 
 /** Desktop /jobs/list payload. Neon-only skips every Notion job and document read. */
 export async function loadDeskPayload(business: Business, scope: DeskListScope, query?: Query | null) {
-  const n2=await openN2Runtime(query);
+  const n2=await openN2AggregateRuntime(query);
   const onlyNeon = neonOnlyOn();
   const neonOn = neonDeskOn()||Boolean(n2);
   const registry=n2?await loadN2DeskRegistry(n2,business):[];

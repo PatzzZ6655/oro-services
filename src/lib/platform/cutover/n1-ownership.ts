@@ -66,9 +66,10 @@ async function assertOwnedRelations(query:Query,id:string,business:Business){
 export async function resolveN1Owner(input:{jobId:string;business?:Business;query?:Query|null;env?:object;fetchImpl?:FetchLike;mode?:"read"|"write"}):Promise<N1Owner>{
   const id=strictPageId(input.jobId),env=input.env??process.env;
   const db=await n1Query(input.query);
-  const {n2SchemaInstalled}=await import("./n2-runtime");
-  const registry=await n2SchemaInstalled(db,env);
+  const {openN2Runtime}=await import("./n2-runtime");
+  const registry=await openN2Runtime(db,env);
   const authority=registry?await (await import("./n2-authority")).lookupN2Authority(db,id,input.business):null;
+  if(registry&&!authority&&input.mode!=="read"&&(await db("SELECT job_id FROM platform.job_calendar_historical_holds WHERE job_id=$1",[id])).length)throw new N1OwnershipHold("n2_historical_job_requires_review");
   if(authority?.phase==="promoted"){
     const promoted=await db<OwnershipRow>(`SELECT notion_id,business,notion_created_at,native_source,inactive FROM platform.jobs WHERE ${idSql}=$1`,[authority.job_id]);
     if(promoted.length!==1||promoted[0]!.business!==authority.business||promoted[0]!.inactive)throw new N1OwnershipHold("n2_promoted_job_unavailable");

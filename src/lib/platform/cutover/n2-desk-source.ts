@@ -40,9 +40,9 @@ export function mergeN2DeskDocuments(input:{legacy:DeskDoc[];neon:DeskDoc[];prom
  const seen=new Set<string>();for(const d of fresh){const key=strictPageId(d.jobId)+":"+d.number.trim().toLowerCase();if(seen.has(key))fail("duplicate_promoted_document");seen.add(key)}
  return [...old,...fresh];
 }
-export async function validateN2DeskPromoted(query:Query,records:Registry[],business:Business){
+export async function validateN2DeskPromoted(query:Query,records:Registry[],business:Business,env:object=process.env){
  for(const reg of records.filter(r=>r.phase==="promoted"&&r.business===business)){
-  const owner=await resolveN1Owner({jobId:reg.job_id,business,query,mode:"read"});
+  const owner=await resolveN1Owner({jobId:reg.job_id,business,query,mode:"read",env});
   if(owner.source!=="neon"||strictPageId(owner.id)!==reg.job_id)fail("promoted_owner_unverified");
   const ids=[reg.job_id,...reg.aliases].map(strictPageId);
   const checked=await query<{bad:boolean}>(`SELECT (

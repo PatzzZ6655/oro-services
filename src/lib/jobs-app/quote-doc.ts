@@ -944,7 +944,7 @@ export async function updateQuotePage(
   fetchImpl: typeof fetch,
 ): Promise<void> {
   await assertN2LegacyFinancialJobWrite({jobId:input.jobPageId,business:input.business});
-  await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobPageId,business:input.business});
+  await assertN2LegacyFinancialChildWrite({kind:"quote",pageId:input.pageId,jobId:input.jobPageId,business:input.business,fetchImpl});
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(input.jobPageId)) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
@@ -994,7 +994,7 @@ export async function saveQuotePdfLink(pageId: string, fileId: string, url: stri
 }
 
 async function patchQuote(pageId: string, properties: Record<string, unknown>, fetchImpl: typeof fetch, token: string): Promise<boolean> {
-  await assertN2LegacyFinancialChildWrite({kind:"quote",pageId});
+  await assertN2LegacyFinancialChildWrite({kind:"quote",pageId,fetchImpl,token});
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
   if (opened) {
@@ -1037,7 +1037,7 @@ async function patchQuote(pageId: string, properties: Record<string, unknown>, f
 }
 
 export async function readQuoteDocId(pageId: string, fetchImpl: typeof fetch): Promise<string> {
-  const scope=await openN2ChildFinancialScope({kind:"quote",pageId});if(scope){const rows=await readN2QuoteList(scope);const id=pageId.replace(/-/g,"").toLowerCase();return rows.find(row=>row.pageId.replace(/-/g,"").toLowerCase()===id)?.docId??""}
+  const scope=await openN2ChildFinancialScope({kind:"quote",pageId,fetchImpl});if(scope){const rows=await readN2QuoteList(scope);const id=pageId.replace(/-/g,"").toLowerCase();return rows.find(row=>row.pageId.replace(/-/g,"").toLowerCase()===id)?.docId??""}
   const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
   const opened = await openBillingQuery().catch(() => null);
   if (opened) {

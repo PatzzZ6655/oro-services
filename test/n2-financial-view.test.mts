@@ -42,14 +42,33 @@ test("N2 financial rows fail closed on wrong child brand, relationship or PDF po
   await transitionN2Authority(d.query,{...req,expectedRevision:1,to:"promoted"});
   const scope=(await openN2FinancialScope({jobId:job,business:"emporo",query:d.query,env}))!;
   await d.query("UPDATE platform.documents SET url='https://drive.google.com/file/d/other-fixture/view' WHERE id='3'");await assert.rejects(readN2QuoteList(scope),/conflicting_pdf_pointers/);
-  await d.query("UPDATE platform.documents SET url='https://drive.google.com/file/d/fixture-pdf/view',business='emoro' WHERE id='3'");await assert.rejects(readN2QuoteList(scope),/document_brand/);await assert.rejects(validateN2DeskPromoted(d.query,await loadN2DeskRegistry(d.query,"emporo"),"emporo"),/child_brand/);
+  await d.query("UPDATE platform.documents SET url='https://drive.google.com/file/d/fixture-pdf/view',business='emoro' WHERE id='3'");await assert.rejects(readN2QuoteList(scope),/document_brand/);await assert.rejects(validateN2DeskPromoted(d.query,await loadN2DeskRegistry(d.query,"emporo"),"emporo",env),/child_brand/);
   await d.query("UPDATE platform.documents SET business='emporo' WHERE id='3'");
   await d.query("UPDATE platform.quotes SET business='emoro' WHERE notion_id=$1",[quote]);await assert.rejects(readN2QuoteList(scope),/child_identity_or_brand/);
   await d.query("UPDATE platform.quotes SET business='emporo' WHERE notion_id=$1",[quote]);
   await d.query("INSERT INTO platform.contacts(notion_id,business,name,role) VALUES('wrong-fixture','emoro','Fixture','customer')");
-  await d.query("UPDATE platform.quotes SET customer_id='wrong-fixture' WHERE notion_id=$1",[quote]);await assert.rejects(readN2QuoteList(scope),/child_relationship_brand/);await assert.rejects(validateN2DeskPromoted(d.query,await loadN2DeskRegistry(d.query,"emporo"),"emporo"),/child_brand/);
+  await d.query("UPDATE platform.quotes SET customer_id='wrong-fixture' WHERE notion_id=$1",[quote]);await assert.rejects(readN2QuoteList(scope),/child_relationship_brand/);await assert.rejects(validateN2DeskPromoted(d.query,await loadN2DeskRegistry(d.query,"emporo"),"emporo",env),/child_brand/);
   await d.query("UPDATE platform.quotes SET customer_id=NULL WHERE notion_id=$1",[quote]);
   await d.query("INSERT INTO platform.quote_links(org_id,legal_entity_id,business,quote_id,job_id,token_hash) VALUES('oro','emporo','emporo','EMP_Q_FIXTURE',$1,'fixture-token-hash')",[ordinary]);await assert.rejects(readN2QuoteList(scope),/unreconciled_financial_number_or_link/);
   await d.query("UPDATE platform.quote_links SET job_id=$1 WHERE token_hash='fixture-token-hash'",[job]);await assert.rejects(readN2QuoteList(scope),/unreconciled_billing_or_links/);
+ }finally{await d.close()}
+});
+
+test("Fresh uncopied ordinary Notion quote/invoice positively verifies source and Job relation without blocking legacy; wrong or held parent refuses",async()=>{
+ const d=await seed();try{
+  await transitionN2Authority(d.query,{...req,expectedRevision:1,to:"promoted"});
+  const {platformSources}=await import("@/lib/platform/catalog");
+  const child="9".repeat(32);let parent=ordinary,brand:"emoro"|"emporo"="emoro",kind:"quote"|"invoice"="quote",hasMore=false,missing=false;
+  const fetchImpl:typeof fetch=async(url)=>{
+   const id=String(url).split("/").at(-1);
+   if(id===child){if(missing)return new Response("{}",{status:404});return Response.json({id:child,parent:{data_source_id:platformSources[brand][kind==="quote"?"quotes":"invoices"]},properties:{Job:{relation:[{id:parent}],has_more:hasMore}}})}
+   if(id===parent)return Response.json({id:parent,created_time:"2026-11-20T00:00:00Z",parent:{data_source_id:platformSources[brand].jobs}});
+   throw Error("unexpected provider call");
+  };
+  const call=()=>openN2ChildFinancialScope({kind,pageId:child,query:d.query,env,fetchImpl,token:"synthetic"});
+  assert.equal(await call(),null);kind="invoice";assert.equal(await call(),null);
+  await assert.rejects(openN2ChildFinancialScope({kind,pageId:child,jobId:job,query:d.query,env,fetchImpl,token:"synthetic"}),/child_job_mismatch/);
+  parent=job;brand="emporo";await assert.rejects(call(),/uncopied_registered_child/);
+  parent=ordinary;brand="emoro";hasMore=true;await assert.rejects(call(),/unverified_legacy_child/);hasMore=false;missing=true;await assert.rejects(call(),/unverified_legacy_child/);
  }finally{await d.close()}
 });

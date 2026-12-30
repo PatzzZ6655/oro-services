@@ -1,8 +1,8 @@
 import "server-only";
-/** Candidate runtime admission. The deployed schema, rather than a feature
- * flag, is the persistent latch. False only means all candidate tables are
- * explicitly absent. A partial schema, outage, or missing required schema holds.
- * No writes, external requests, or automatic promotion in this module. */
+/** N2 production admission is explicit. A deployed candidate and an empty 074
+ * registry do not opt ordinary work into N2. Once admitted, schema/identity
+ * checks fail closed. The activation flag must remain enabled after enrolment;
+ * never unset it or roll back code while an authority row exists. */
 import type { Query } from "@/lib/jobs/queries";
 import {openBillingQuery} from "@/lib/platform/billing/quote-store";
 import {N2_IDENTITY_SQL,n2WorkingIdentity,n2LoopbackIdentity,n2FormalSchemaReady,type N2DatabaseIdentity} from "./n2-formal-schema";
@@ -41,12 +41,18 @@ export async function n2SchemaInstalled(query:Query,env:object=process.env):Prom
  }else if((env as {NODE_ENV?:string}).NODE_ENV==="production")held("ledger_missing");
  return false;
 }
+/** Distinguish an installed but empty registry from actual authority. No
+ * automatic activation; an empty registry must not replace legacy lists, copy,
+ * financial or automation paths even with admission configured. */
+async function n2HasAuthority(query:Query):Promise<boolean>{
+ const rows=await query<{active:boolean}>(`SELECT (EXISTS(SELECT 1 FROM platform.job_source_authority) OR EXISTS(SELECT 1 FROM platform.job_calendar_historical_holds) OR EXISTS(SELECT 1 FROM platform.job_source_alias)) AS active`);
+ if(rows.length!==1||typeof rows[0]?.active!=="boolean")held("authority_presence_unverified");
+ return rows[0]!.active;
+}
 export async function openN2Runtime(query?:Query|null,env:object=process.env):Promise<Query|null>{
- const config=env as {PLATFORM_DATABASE_URL?:string;NODE_ENV?:string};
- const mustCheck=n2Required(env)||Boolean(config.PLATFORM_DATABASE_URL?.trim())||config.NODE_ENV==="production";
- // Existing isolated unit tests with no configured app database still use the
- // historical code path. Real production with a missing URL always fails closed.
- if(!mustCheck)return null;
+ // Critical: neither NODE_ENV=production nor a configured database is consent
+ // to N2. Off means no connection, no probe, and no legacy-path changes.
+ if(!n2Required(env))return null;
  let q=query;
  if(q===undefined){
   const opened=await openBillingQuery();
@@ -54,7 +60,26 @@ export async function openN2Runtime(query?:Query|null,env:object=process.env):Pr
   q=opened!.query;
  }
  if(!q)held("database_unavailable");
- return await n2SchemaInstalled(q!,env)?q!:null;
+ if(!await n2SchemaInstalled(q!,env))held("schema_missing_or_partial");
+ return await n2HasAuthority(q!)?q!:null;
+}
+/** Global projections (Desk, Today, OpenClaw, docs) have a separate explicit
+ * activation. Never return stale legacy lists for enrolled rows: a mismatched
+ * rollout holds rather than silently downgrades. Enable and validate both
+ * flags with an empty registry before any real enrolment. */
+export const n2AggregatesEnabled=(env:object=process.env)=>(env as {PLATFORM_N2_AGGREGATES_ENABLED?:string}).PLATFORM_N2_AGGREGATES_ENABLED==="1";
+export async function openN2AggregateRuntime(query?:Query|null,env:object=process.env):Promise<Query|null>{
+ const q=await openN2Runtime(query,env);
+ if(q&&!n2AggregatesEnabled(env))held("aggregate_activation_required");
+ return q;
+}
+/** Scope the N2 job-specific changes to registered or held identities only. */
+export async function openN2JobRuntime(input:{jobId:string;business?:Business;query?:Query|null;env?:object}):Promise<Query|null>{
+ const q=await openN2Runtime(input.query,input.env??process.env);if(!q)return null;
+ const {lookupN2Authority}=await import("./n2-authority");
+ const row=await lookupN2Authority(q,input.jobId,input.business);
+ const history=await q("SELECT job_id FROM platform.job_calendar_historical_holds WHERE job_id=$1",[canonical(input.jobId)]);
+ return row||history.length?q:null;
 }
 const canonical=(value:string)=>{const compact=value.trim().toLowerCase().replace(/-/g,"");if(!/^[0-9a-f]{32}$/.test(compact))held("invalid_job_identity");return compact};
 export async function assertN2CalendarJob(query:Query,input:{jobId:string;business?:Business}){
