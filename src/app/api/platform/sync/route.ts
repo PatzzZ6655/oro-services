@@ -4,6 +4,8 @@ import { createNeonQuery } from "@/lib/platform/neon-query";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { melbourneHour, syncAllowed } from "@/lib/platform/parallel/report";
 import { reconcileRealCalendars } from "@/lib/platform/calendar/reconcile";
+import { neonOnlyOn, notionExitGuardOn, independentCalendarOn } from "@/lib/platform/cutover/flags";
+import { testBranchId } from "@/lib/platform/automations/types";
 import { runCopySync } from "@/lib/platform/sync/copy";
 
 export const maxDuration = 10;
@@ -36,9 +38,14 @@ export async function POST(request: Request): Promise<Response> {
     const query = createNeonQuery(databaseConnectionString(database));
     const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
     const branch = found[0]?.branch ?? "";
+    if(branch!==testBranchId)return json({ok:false,message:"Wrong working database target."},503);
     const token = process.env.NOTION_TOKEN?.trim() ?? "";
     const result = await runCopySync({ dryRun, branch, query, fetchImpl: fetch, token, hour: melbourneHour() });
-    if (result.status !== 200 || !("ok" in result.body) || result.body.ok !== true || result.body.skipped) return json(result.body, result.status);
+    const neonOnly=neonOnlyOn();
+    // When Neon is authoritative, the existing scheduled call must not lose
+    // Calendar merely because Notion import was intentionally disabled.
+    if(neonOnly&&notionExitGuardOn()&&independentCalendarOn())return json({...result.body,calendar:"independent_schedule_required"},result.status);
+    if(result.status!==200||result.body.ok!==true||(!neonOnly&&result.body.skipped))return json(result.body,result.status);
     const calendar = await reconcileRealCalendars({ dryRun, branch, query, env: process.env, fetchImpl: fetch }).catch(() => null);
     return json({ ...result.body, calendar });
   } catch {

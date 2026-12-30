@@ -6,7 +6,7 @@ import { applyCalendarPlan, calendarOAuthClient, realCalendarEventId } from "@/l
 import { addHours, scheduleCalendars, scheduleColors } from "@/lib/platform/automations/flows";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
-import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import { neonOnlyOn, notionExitGuardOn } from "@/lib/platform/cutover/flags";
 import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
 export type CalendarPlanItem = {
@@ -100,7 +100,9 @@ export async function reconcileRealCalendars(input: {
   const until = addCalendarDays(today, 14);
   const rows: JobRow[] = [];
   for (let offset = 0; ; offset += pageSize) {
-    const page = await input.query<JobRow>(jobSql, [today, until, pageSize, offset]).catch(() => []);
+    const strict=notionExitGuardOn(env);
+    const sql=strict?jobSql.replace("WHERE substring","WHERE coalesce(j.inactive,false)=false AND j.business IN ('emoro','emporo') AND substring"):jobSql;
+    const page = strict?await input.query<JobRow>(sql,[today,until,pageSize,offset]):await input.query<JobRow>(sql, [today, until, pageSize, offset]).catch(() => []);
     rows.push(...page);
     if (page.length < pageSize) break;
   }

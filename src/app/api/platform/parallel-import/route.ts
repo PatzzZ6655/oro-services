@@ -11,6 +11,7 @@ import { importWindow, melbourneHour, parallelSummary, scheduleCopyCheck } from 
 import { recentInvoiceNote } from "@/lib/platform/invoices/recent-live";
 import { postTelegram } from "@/lib/job-status/chase";
 import { runReminderCheck } from "@/lib/job-status/reminders";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { nagFollowAlerts } from "@/lib/platform/feedback/telegram-live";
 
 export const maxDuration = 60;
@@ -39,10 +40,11 @@ export async function GET(request: Request): Promise<Response> {
     assertShadowBranch(branch);
     await applyPlatformMigrations(query, branch);
     const token = process.env.NOTION_TOKEN?.trim() ?? "";
-    const board = token ? await readNotionBoard(token, melbourneToday()) : { status: "unconfigured" as const };
+    const board = token && !neonOnlyOn() ? await readNotionBoard(token, melbourneToday()).catch(()=>({status:"unconfigured" as const})) : { status: "unconfigured" as const };
     const jobs = board.status === "ready" ? board.read.jobs : [];
     const imported = await importUneditedJobs(jobs, query, branch);
-    if (!imported.ok) return json({ ok: false, message: imported.reason }, 503);
+    // Reminders are independent of the paused shadow importer.
+    if (!imported.ok) console.info("Paused import unavailable; independent reminders remain enabled.");
     try {
       await nagFollowAlerts(query, branch);
     } catch {
@@ -59,7 +61,7 @@ export async function GET(request: Request): Promise<Response> {
     }
     if (report) {
       const edited = await loadEditedJobs(query);
-      const invoices = await recentInvoiceNote();
+      const invoices = neonOnlyOn() ? {headline:"Notion historical comparison retired in Neon-only mode.",lines:[]} : await recentInvoiceNote();
       const schedule = scheduleCopyCheck();
       const summary = parallelSummary({ imported: jobs.length, edited: edited.length, invoiceHeadline: invoices.headline, scheduleOk: schedule.ok });
       const detail = [invoices.headline, ...invoices.lines, schedule.ok ? "Schedule email text matches." : `Schedule email text differs: ${schedule.missing.join(", ")}`].join("\n");

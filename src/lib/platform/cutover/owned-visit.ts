@@ -1,3 +1,6 @@
+import { notionExitGuardOn } from "./flags";
+import { resolveN1Owner, strictPageId, N1OwnershipHold } from "./n1-ownership";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 import type { Query } from "@/lib/jobs/queries";
 import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
@@ -36,15 +39,31 @@ function stampOrEmpty(value: string | Date | null | undefined): string {
 }
 
 /** Write a visit change for a post-cutoff job to the own database and queue the Notion backup. */
-export async function writeOwnedVisitPatch(input: {
+type VisitPatchInput = {
   jobId: string;
   visitId: string;
   properties: Record<string, unknown>;
   query: Query;
   notionPatch: () => Promise<boolean>;
   queueBackup?: boolean;
-}): Promise<boolean> {
-  if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionPatch();
+};
+export async function writeOwnedVisitPatch(input:VisitPatchInput):Promise<boolean>{
+ if(!notionExitGuardOn())return applyVisitPatch(input);
+ try{
+  const owner=await resolveN1Owner({jobId:input.jobId,query:input.query});
+  if(owner.source==="notion")return input.notionPatch();
+  return await runQueryTransaction(input.query,async tx=>{
+   await tx("SELECT pg_advisory_xact_lock(hashtext($1))",["n1-copy:job:"+strictPageId(owner.id)]);
+   const current=await resolveN1Owner({jobId:owner.id,business:owner.business,query:tx});
+   if(current.source!=="neon")throw new N1OwnershipHold("visit_owner_changed");
+   const visits=await tx<{id:string;job_id:string}>("SELECT id,job_id FROM platform.job_visits WHERE lower(replace(id,'-',''))=lower(replace($1,'-','')) AND coalesce(inactive,false)=false FOR UPDATE",[input.visitId]);
+   if(visits.length!==1||strictPageId(visits[0]?.job_id)!==strictPageId(owner.id))throw new N1OwnershipHold("visit_ownership_unverified");
+   return applyVisitPatch({...input,jobId:owner.id,visitId:visits[0]!.id,query:tx},true);
+  });
+ }catch{return false}
+}
+async function applyVisitPatch(input:VisitPatchInput,strict=false):Promise<boolean>{
+  if (!strict && !(await neonOwnsJobId(input.jobId, input.query))) return input.notionPatch();
   const departed = notionDate(input.properties["Departed At"]);
   const leftAt = notionDate(input.properties["Left At"]);
   const photos = notionUrl(input.properties.Photos);
@@ -56,11 +75,12 @@ export async function writeOwnedVisitPatch(input: {
     ? JSON.stringify({ notes, checklist, issues })
     : "";
   if (departed) {
-    await writeNeonJobPatch(input.jobId, { "Departed At": input.properties["Departed At"] }, input.query).catch(() => false);
+    const wrote=await writeNeonJobPatch(input.jobId, { "Departed At": input.properties["Departed At"] }, input.query).catch(() => false);
+    if(strict&&!wrote)throw new N1OwnershipHold("visit_job_patch_failed");
     const visits = await input.query<{ position: number | null }>(
       `SELECT position FROM platform.job_visits WHERE replace(id, '-', '') = replace($1, '-', '') LIMIT 1`,
       [input.visitId],
-    ).catch(() => []);
+    ).catch(e=>{if(strict)throw e;return []});
     await input.query(
       `INSERT INTO platform.departures (job_id, visit_number, departed_at, notion_visit_id, result_text)
        VALUES ($1, $2, $3, $4, $5)
@@ -69,24 +89,26 @@ export async function writeOwnedVisitPatch(input: {
          notion_visit_id = EXCLUDED.notion_visit_id,
          result_text = CASE WHEN EXCLUDED.result_text <> '' THEN EXCLUDED.result_text ELSE platform.departures.result_text END`,
       [input.jobId, visits[0]?.position ?? 0, departed, input.visitId, resultText],
-    ).catch(() => undefined);
+    ).catch(e=>{if(strict)throw e});
   } else if (resultText) {
     await input.query(
       `UPDATE platform.departures SET result_text = $2 WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
       [input.jobId, resultText],
-    ).catch(() => undefined);
+    ).catch(e=>{if(strict)throw e});
   }
   if (leftAt || outcome || photos || resultText) {
-    await input.query(
+    const rows=await input.query<{visit_id:string}>(
       `INSERT INTO platform.leaves (visit_id, job_id, outcome, left_at, result_text, photo_links)
        VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (visit_id) DO UPDATE SET
          outcome = CASE WHEN EXCLUDED.outcome <> '' THEN EXCLUDED.outcome ELSE platform.leaves.outcome END,
          left_at = CASE WHEN EXCLUDED.left_at > '1970-01-01'::timestamptz THEN EXCLUDED.left_at ELSE platform.leaves.left_at END,
          result_text = CASE WHEN EXCLUDED.result_text <> '' THEN EXCLUDED.result_text ELSE platform.leaves.result_text END,
-         photo_links = CASE WHEN EXCLUDED.photo_links <> '' THEN EXCLUDED.photo_links ELSE platform.leaves.photo_links END`,
+         photo_links = CASE WHEN EXCLUDED.photo_links <> '' THEN EXCLUDED.photo_links ELSE platform.leaves.photo_links END
+         ${strict?"WHERE platform.leaves.job_id=EXCLUDED.job_id RETURNING visit_id":""}`,
       [input.visitId, input.jobId, outcome, leftAt || "1970-01-01T00:00:00.000Z", resultText, photos],
-    ).catch(() => undefined);
+    ).catch(e=>{if(strict)throw e;return []});
+    if(strict&&rows.length!==1)throw new N1OwnershipHold("visit_leave_identity_conflict");
   }
   if (input.queueBackup !== false) {
     await enqueueNotionBackup({
@@ -105,38 +127,59 @@ const visitSources: Record<string, string> = {
 };
 
 /** Create a visit row for a post-cutoff job and queue the Notion backup. */
-export async function writeOwnedVisitCreate(input: {
+type VisitCreateInput={
   business: string;
   jobId: string;
   properties: Record<string, unknown>;
   query: Query;
   notionCreate: () => Promise<string | null>;
-}): Promise<string | null> {
-  if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionCreate();
+};
+export async function writeOwnedVisitCreate(input:VisitCreateInput):Promise<string|null>{
+ if(!notionExitGuardOn())return applyVisitCreate(input);
+ if(input.business!=="emoro"&&input.business!=="emporo")return null;
+ try{
+  const owner=await resolveN1Owner({jobId:input.jobId,business:input.business,query:input.query});
+  if(owner.source==="notion")return input.notionCreate();
+  return await runQueryTransaction(input.query,async tx=>{
+   await tx("SELECT pg_advisory_xact_lock(hashtext($1))",["n1-copy:job:"+strictPageId(owner.id)]);
+   const current=await resolveN1Owner({jobId:owner.id,business:owner.business,query:tx});
+   if(current.source!=="neon")throw new N1OwnershipHold("visit_owner_changed");
+   return applyVisitCreate({...input,jobId:owner.id,query:tx},true);
+  });
+ }catch{return null}
+}
+async function applyVisitCreate(input:VisitCreateInput,strict=false):Promise<string|null>{
+  if (!strict && !(await neonOwnsJobId(input.jobId, input.query))) return input.notionCreate();
   const visitId = crypto.randomUUID();
   const number = input.properties["Visit #"] && typeof input.properties["Visit #"] === "object"
     ? (input.properties["Visit #"] as { number?: unknown }).number
     : 0;
   const departed = notionDate(input.properties["Departed At"]);
+  if(strict){
+    if(typeof number!=="number"||!Number.isInteger(number)||number<1)throw new N1OwnershipHold("visit_position_unverified");
+    const old=await input.query("SELECT id FROM platform.job_visits WHERE lower(replace(job_id,'-',''))=lower(replace($1,'-','')) AND position=$2 AND coalesce(inactive,false)=false FOR UPDATE",[input.jobId,number]);
+    if(old.length!==0)throw new N1OwnershipHold("visit_position_already_occupied");
+  }
   await input.query(
     `INSERT INTO platform.job_visits (id, job_id, position, visit_date, visit_time, place, event_id)
      VALUES ($1, $2, $3, $4, '', '', '')`,
     [visitId, input.jobId, typeof number === "number" ? number : 0, departed.slice(0, 10)],
-  ).catch(() => undefined);
+  ).catch(e=>{if(strict)throw e});
   if (departed) {
     await input.query(
       `UPDATE platform.departures SET notion_visit_id = $2, departed_at = $3 WHERE replace(job_id, '-', '') = replace($1, '-', '')`,
       [input.jobId, visitId, departed],
-    ).catch(() => undefined);
+    ).catch(e=>{if(strict)throw e});
   }
-  await writeOwnedVisitPatch({
+  const patched=await (strict?applyVisitPatch:writeOwnedVisitPatch)({
     jobId: input.jobId,
     visitId,
     properties: input.properties,
     query: input.query,
     notionPatch: async () => true,
     queueBackup: false,
-  });
+  },strict);
+  if(strict&&!patched)throw new N1OwnershipHold("visit_create_patch_failed");
   await enqueueNotionBackup({
     kind: "visit",
     business: input.business,
