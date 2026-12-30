@@ -84,7 +84,7 @@ function SaveNow({ jobId, live }: { jobId: string; live: boolean }) {
   );
 }
 
-export function ContactsScreen({ preview, plan, connection, notice, autosaveLive }: { preview: ContactPreview; plan: ContactPlan; connection: ContactsConnectionView; notice: string; autosaveLive: boolean }) {
+export function ContactsScreen({ preview, plan, connection, notice, autosaveLive, directoryOnly = false }: { preview: ContactPreview; plan: ContactPlan; connection: ContactsConnectionView; notice: string; autosaveLive: boolean; directoryOnly?: boolean }) {
   const [query, setQuery] = useState("");
   const planned = plan.planned.filter((row) => contactMatches(row, query));
   const reformat = plan.reformat.filter((row) => contactMatches(row, query));
@@ -93,7 +93,7 @@ export function ContactsScreen({ preview, plan, connection, notice, autosaveLive
   return (
     <div className="mx-auto max-w-3xl px-4 py-6">
       <p className="text-sm"><Link href="/internal/platform/automations" className="font-semibold text-brand-navy underline">Automations</Link></p>
-      <h1 className="mt-2 text-2xl font-semibold text-brand-navy">Tenant contacts</h1>
+      <h1 className="mt-2 text-2xl font-semibold text-brand-navy">{directoryOnly ? "Google Contacts" : "Tenant contacts"}</h1>
       {connection.connected ? (
         <div className="mt-3">
           <p className="text-sm font-semibold text-brand-navy">Connected{connection.count === null ? "" : ` · ${connection.count} Google contacts`}</p>
@@ -107,6 +107,7 @@ export function ContactsScreen({ preview, plan, connection, notice, autosaveLive
       {notice === "failed" || notice === "denied" || notice === "state" ? (
         <p className="mt-2 text-sm text-slate-600">{notice === "denied" ? "Google Contacts access was not granted." : notice === "state" ? "The connect link expired. Try again." : "Google Contacts could not be connected."}</p>
       ) : null}
+      {directoryOnly ? <p className="mt-6 text-sm text-slate-600">For job contacts, use the <Link href="/jobs/list" className="font-semibold text-brand-navy underline">job list</Link>. Manual contact saving is retired.</p> : <>
       <label className="mt-4 block text-sm font-semibold" htmlFor="contact-search">Search street number, street, suburb, or tenant</label>
       <input id="contact-search" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3 text-base" />
       <ul className="mt-4 space-y-2">
@@ -149,6 +150,7 @@ export function ContactsScreen({ preview, plan, connection, notice, autosaveLive
           <p>Old contacts to reformat stay a list. They are not written.</p>
         </div>
       </details>
+      </>}
     </div>
   );
 }

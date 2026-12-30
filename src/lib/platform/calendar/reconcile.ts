@@ -3,7 +3,7 @@ import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
 import { addCalendarDays, melbourneDate, resolveClaim, visitInWindow } from "@/lib/platform/calendar/claim";
 import { makeCalendarDescription, saveCalendarNotion, type CalendarNotionFailure } from "@/lib/platform/calendar/notion";
-import { applyCalendarPlan, calendarOAuthClient, realCalendarEventId } from "@/lib/platform/calendar/write";
+import { applyCalendarPlan, calendarOAuthClient, calendarSyncEnabled, realCalendarEventId } from "@/lib/platform/calendar/write";
 import { addHours, scheduleCalendars, scheduleColors } from "@/lib/platform/automations/flows";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
@@ -35,6 +35,9 @@ export type CalendarReconcile = {
   testJobs: CalendarPlanItem[];
   notionFailures: CalendarNotionFailure[];
   historicalHolds?: number;
+  writeEnabled: boolean;
+  failedWrites: number;
+  skippedWrites: number;
 };
 
 type JobRow = {
@@ -77,7 +80,7 @@ async function calendarToken(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): P
 }
 
 function empty(dryRun: boolean): CalendarReconcile {
-  return { dryRun, wrote: false, wouldCreate: 0, wouldUpdate: 0, wouldClaim: 0, created: 0, updated: 0, claimed: 0, items: [], testJobs: [], notionFailures: [] };
+  return { dryRun, wrote: false, wouldCreate: 0, wouldUpdate: 0, wouldClaim: 0, created: 0, updated: 0, claimed: 0, items: [], testJobs: [], notionFailures: [], writeEnabled: false, failedWrites: 0, skippedWrites: 0 };
 }
 
 function companyName(business: string): string {
@@ -113,6 +116,7 @@ export async function reconcileRealCalendars(input: {
   const real = due.filter((row) => !isTestJob(row.phones ?? ""));
   const token = real.some((row) => !realCalendarEventId(row.google_calendar_event_id ?? "")) ? await calendarToken(env, fetchImpl) : "";
   const writes = !input.dryRun && realSwitchOn(env, "calendar");
+  report.writeEnabled = writes && calendarSyncEnabled(env);
   for (const row of due) {
     if(n2){try{await assertN2CalendarJob(n2,{jobId:row.notion_id,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined})}catch{report.historicalHolds=(report.historicalHolds??0)+1;continue}}
     const testJob = isTestJob(row.phones ?? "");
@@ -178,7 +182,8 @@ export async function reconcileRealCalendars(input: {
       ...(eventId ? {} : { colorId: scheduleColors[business] }),
       phone,
     }, fetchImpl, env);
-    if (!written.eventId || written.action === "failed" || written.action === "skipped") continue;
+    if (written.action === "skipped") { report.skippedWrites += 1; continue; }
+    if (!written.eventId || written.action === "failed") { report.failedWrites += 1; continue; }
     report.wrote = true;
     if (written.action === "insert") report.created += 1;
     else if (claimed) report.claimed += 1;
@@ -187,7 +192,7 @@ export async function reconcileRealCalendars(input: {
       await input.query(`UPDATE platform.jobs SET google_calendar_event_id = $2 WHERE notion_id = $1`, [row.notion_id, written.eventId]);
       await input.query(`UPDATE platform.job_visits SET event_id = $2 WHERE job_id = $1 AND position = 1`, [row.notion_id, written.eventId]);
     } catch {
-      console.info(`The copy did not store the calendar event for ${row.address ?? row.notion_id}.`);
+      console.info("Calendar reconcile: the copy did not store a calendar event.");
       report.notionFailures.push({ jobId: row.notion_id, address: row.address ?? "", eventId: written.eventId, reason: "The copy did not store the calendar event." });
       continue;
     }

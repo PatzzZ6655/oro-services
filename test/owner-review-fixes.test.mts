@@ -50,7 +50,7 @@ test("office pages share navigation and keep secondary actions available", () =>
   const nav = readFileSync(new URL("../src/components/jobs/desk-nav.tsx", import.meta.url), "utf8");
   const home = readFileSync(new URL("../src/components/jobs/home-screen.tsx", import.meta.url), "utf8");
   const calendar = readFileSync(new URL("../src/components/jobs/calendar-screen.tsx", import.meta.url), "utf8");
-  const contacts = readFileSync(new URL("../src/components/jobs/contacts-preview.tsx", import.meta.url), "utf8");
+  const contacts = readFileSync(new URL("../src/app/jobs/contacts/page.tsx", import.meta.url), "utf8");
   const docs = readFileSync(new URL("../src/components/jobs/doc-list.tsx", import.meta.url), "utf8");
   assert.match(nav, /Calendar/);
   assert.match(home, /More actions/);
@@ -72,7 +72,7 @@ test("office pages share navigation and keep secondary actions available", () =>
   assert.match(grant, /productionBranchId/);
   assert.match(calendar, /current="calendar"/);
   assert.match(calendar, /Hours −/);
-  assert.match(contacts, /DeskNav current="contacts"/);
+  assert.ok(contacts.includes('redirect("/jobs/list")'));
   assert.match(docs, /Undo paid/);
   assert.match(docs, /deskConfirmAsk\("Mark as paid"\)/);
   assert.equal(docs.includes("New job"), false);

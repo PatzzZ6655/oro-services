@@ -53,6 +53,6 @@ test("phone lists use cards, quotes wait to show a count, and library prices are
   assert.match(calendar, /Reload/);
   assert.match(calendar, /scrollbar-width:none/);
   assert.match(calendar, /calendarHold/);
-  assert.match(nav, /Contact preview/);
+  assert.doesNotMatch(nav, /Contact preview/);
   assert.match(nav, /Notes library/);
 });

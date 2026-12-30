@@ -9,11 +9,10 @@ const links = [
   { href: "/jobs/invoices/editor", label: "Invoice editor", id: "editor" },
   { href: "/jobs/reports/plumbing", label: "Plumbing reports", id: "reports" },
   { href: "/jobs/calendar", label: "Calendar", id: "calendar" },
-  { href: "/jobs/contacts", label: "Contact preview", id: "contacts" },
   { href: "/jobs/library", label: "Notes library", id: "library" },
 ] as const;
 
-export function DeskNav({ current }: { current: "jobs" | "workbench" | "sweep" | "quotes" | "invoices" | "editor" | "reports" | "calendar" | "contacts" | "library" }) {
+export function DeskNav({ current }: { current: "jobs" | "workbench" | "sweep" | "quotes" | "invoices" | "editor" | "reports" | "calendar" | "library" }) {
   return (
     <nav className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Desktop lists">
       {links.map((link, index) => {

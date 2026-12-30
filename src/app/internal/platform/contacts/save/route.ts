@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { currentUser } from "@/lib/auth/current";
 import { loadContactPreview } from "@/lib/platform/contacts/load";
 import { jobForPlan, saveHttpResult } from "@/lib/platform/contacts/upsert";
@@ -8,6 +9,7 @@ export async function POST(request: Request) {
   await connection();
   const user = await currentUser();
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
+  if (neonOnlyOn()) return Response.json({ error: "Manual contact saving is retired. Nothing was changed." }, { status: 410, headers: { "cache-control": "no-store" } });
   let jobId = "";
   try {
     const body = (await request.json()) as { jobId?: unknown };

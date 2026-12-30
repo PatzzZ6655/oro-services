@@ -1,16 +1,6 @@
-import { Suspense } from "react";
-import type { Metadata } from "next";
-import { Authed } from "@/app/jobs/authed";
-import { ContactsPreview } from "@/components/jobs/contacts-preview";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Contact preview" };
-
+// Old bookmarks remain useful. The job list enforces its normal login gate.
 export default function Page() {
-  return (
-    <Suspense fallback={<p className="px-6 py-16 text-base">Opening</p>}>
-      <Authed>
-        <ContactsPreview />
-      </Authed>
-    </Suspense>
-  );
+  redirect("/jobs/list");
 }
