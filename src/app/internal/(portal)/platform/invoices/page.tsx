@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { InvoiceShadowScreen } from "@/components/platform/invoices";
@@ -15,7 +17,7 @@ export const maxDuration = 60;
 
 export default function Page() {
   return (
-    <Suspense fallback={<p className="px-4 py-16 text-sm text-slate-600">Loading jobs from Notion…</p>}>
+    <Suspense fallback={<p className="px-4 py-16 text-sm text-slate-600">Loading jobs…</p>}>
       <Screen />
     </Suspense>
   );
@@ -23,6 +25,7 @@ export default function Page() {
 
 async function Screen() {
   await requireUser();
+  if (neonOnlyOn()) redirect("/jobs/invoices");
   const [load, compare, databaseNote, feedback] = await Promise.all([loadCachedBoard(melbourneToday()), loadCachedInvoiceCompare(), platformConnectionNote(), loadFeedback()]);
   const reviews = feedback.rows.filter((row) => rowKind(row) === "good");
   return <InvoiceShadowScreen jobs={invoiceJobsFromBoard(load)} compare={compare} databaseNote={databaseNote} reviews={reviews} />;

@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
 import { staffRole } from "@/lib/auth/session";
@@ -78,6 +79,7 @@ export async function POST(request: Request): Promise<Response> {
   let people = asPeople(body?.people);
   let historyNote = "";
   if (body?.history === 1 || body?.history === true) {
+    if (neonOnlyOn()) return json({ ok: false, dryRun: true, written: false, message: "Legacy history is retired. Use an explicitly supplied, reviewed people list." }, 410);
     const history = await loadHistoryPeople().catch(() => ({ people: [] as CleanupPerson[], note: "History could not be read. Nothing was written." }));
     people = mergePeople(history.people, people);
     historyNote = history.note;

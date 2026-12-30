@@ -26,7 +26,7 @@ test("Neon SMS picker preserves both brand identities, deduplicates tenant mirro
   await d.query("INSERT INTO platform.jobs(notion_id,business,title,contact_state,customer_id) VALUES($1,'emoro','Fixture job','has_contact',$3),($2,'emporo','Fixture job','has_contact',$4)",[a,b,pmA,pmB]);
   await d.query("INSERT INTO platform.job_contacts(job_id,contact_id,role,note) VALUES($1,$3,'tenant',''),($1,$4,'other','Fixture temporary access'),($1,$5,'tenant',''),($1,$6,'tenant',''),($2,$7,'tenant','')",[a,b,tenantA,temp,muted,wrong,tenantB]);
   await d.query("INSERT INTO platform.job_tenants(id,job_id,business,name,phone,email) VALUES('mirror-one',$1,'emoro','Fixture Tenant Alpha','+61491570008','alpha@example.test'),('mirror-two',$1,'emporo','Fixture Wrong Brand','0491570012','wrong@example.test')",[a]);
-  await d.query("INSERT INTO platform.contact_mutes(job_id,kind,value) VALUES($1,'phone',$2)",[a,mutePhoneKey("0491570011")]);
+  await d.query("INSERT INTO platform.contact_mutes(job_id,kind,value) VALUES($1,'phone',$2)",["11111111-1111-4111-8111-111111111111",mutePhoneKey("0491570011")]);
   const rows=await smsPicksFromNeonRoster(d.query,[job(a,"emoro"),job(b,"emporo")]);
   assert.equal(rows.length,2);
   assert.deepEqual(rows[0]!.tenants,[{name:"Fixture Tenant Alpha",phone:"+61491570008"}]);

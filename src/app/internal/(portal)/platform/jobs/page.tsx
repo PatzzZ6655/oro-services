@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { Suspense } from "react";
 import { requireUser } from "@/lib/auth/current";
 import { staffRole } from "@/lib/auth/session";
@@ -24,7 +26,7 @@ export default function Page() {
 function JobsFallback() {
   return (
     <div className="min-h-screen bg-slate-50">
-      <p className="px-4 py-16 text-sm text-slate-600">Loading jobs from Notion…</p>
+      <p className="px-4 py-16 text-sm text-slate-600">Loading jobs…</p>
     </div>
   );
 }
@@ -52,6 +54,7 @@ function boardProblem(load: BoardLoad): string {
 
 async function Board() {
   const user = await requireUser();
+  if (neonOnlyOn()) redirect("/jobs/list");
   const today = melbourneToday();
   const load = await loadCachedBoard(today);
   const loaded: SampleJob[] = load.status === "ready" ? load.read.jobs : [];

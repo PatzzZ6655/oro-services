@@ -25,6 +25,7 @@ function share(job: SmsPick) {
     tenantName: job.tenantName,
     tenantPhone: job.tenantPhone,
     tenants: job.tenants ?? [],
+    temporaryContacts: job.temporaryContacts ?? [],
     description: job.description ?? "",
     area: job.area ?? "",
     time: job.time ?? "",

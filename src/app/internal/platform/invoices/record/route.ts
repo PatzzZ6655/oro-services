@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { neon } from "@neondatabase/serverless";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
@@ -10,6 +11,7 @@ export async function POST(request: Request) {
   await connection();
   const user = await currentUser();
   if (!user) return Response.json({ recorded: false, reason: "Sign in first." }, { status: 401 });
+  if (neonOnlyOn()) return Response.json({ recorded: false, reason: "This old invoice preview is read-only. Use Tax Invoices." }, { status: 410 });
   const body = (await request.json().catch(() => null)) as Partial<ShadowRow> | null;
   if (!body?.number || !body.business || !body.amount || !body.kind || !body.jobId) {
     return Response.json({ recorded: false, reason: "The preview is missing a number." }, { status: 400 });

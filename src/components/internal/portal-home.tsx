@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { deskMainTone } from "@/lib/jobs-app/desk-list";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { mainStatusLabels } from "@/lib/job-status/map";
-import { portalActions, portalGroups } from "@/lib/internal/portal-links";
+import { portalActions, portalGroupsFor } from "@/lib/internal/portal-links";
 import { portalCountEntries, type PortalOverview } from "@/lib/internal/portal-overview";
 
 function Hint({ children }: { children: string }) {
@@ -54,7 +55,7 @@ export function PortalHome({ overview }: { overview: PortalOverview }) {
           ))}
         </div>
       </section>
-      {portalGroups.map((group) => (
+      {portalGroupsFor(neonOnlyOn()).map((group) => (
         <section key={group.title}>
           <h2 className="text-sm font-semibold text-slate-500">{group.title}</h2>
           <ul className="mt-2 grid gap-3 sm:grid-cols-2">
