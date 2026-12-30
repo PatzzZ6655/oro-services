@@ -239,3 +239,30 @@ test("A12 review endpoint denies requests with no authenticated staff session or
  const anon=await POST(new Request("https://www.orosvc.com/jobs/api/workbench/review",{method:"POST",body}));assert.equal(anon.status,401);
  const bad=await POST(new Request("https://www.orosvc.com/jobs/api/workbench/review",{method:"POST",body,headers:{origin:"https://example.invalid"}}));assert.equal(bad.status,403);
 });
+
+test("A9 production admission remains valid after exact 074 schema-only migration; tampered registry fails closed",async()=>{
+ const d=await db();try{
+  const {N2_MIGRATION_ID,N2_MIGRATION_SHA256,N2_WORKING_TARGET}=await import("@/lib/platform/cutover/n2-formal-schema");
+  const {runN2OwnerPreflight}=await import("@/lib/platform/cutover/n2-owner-preflight");
+  const query:typeof d.query=async(sql,params)=>sql.includes("current_setting('neon.branch_id'")?[{...N2_WORKING_TARGET,host:"192.0.2.1"}] as never[]:d.query(sql,params);
+  const env={VERCEL_ENV:"production",VERCEL_GIT_COMMIT_SHA:"a".repeat(40)};
+  const probe=(flags:Record<string,string>={})=>runN2OwnerPreflight({env:{...env,...flags},open:async()=>({query,branch:N2_WORKING_TARGET.branch})});
+  assert.deepEqual(await probe(),{wrote:false,deploymentSha:env.VERCEL_GIT_COMMIT_SHA,authorityEnabled:false,aggregatesEnabled:false,ok:true,identityVerified:true,registry:"not_installed"});
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:true});
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.n2_apply_approved='1'");await q(readFileSync(new URL("../db/migrations/"+N2_MIGRATION_ID,import.meta.url),"utf8"));await q("SELECT platform.register_schema_migration($1,$2,'fixture','synthetic')",[N2_MIGRATION_ID,N2_MIGRATION_SHA256])});
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:true});
+  const enabled=await probe({PLATFORM_N2_AUTHORITY_REQUIRED:"1",PLATFORM_N2_AGGREGATES_ENABLED:"1"});
+  assert.deepEqual(enabled,{wrote:false,deploymentSha:env.VERCEL_GIT_COMMIT_SHA,authorityEnabled:true,aggregatesEnabled:true,ok:true,identityVerified:true,registry:"empty"});
+  await d.query("ALTER TABLE platform.job_source_automation_holds DISABLE TRIGGER n2_holds_no_truncate");
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_074_incomplete"});
+  assert.equal((await probe()).ok,false);
+ }finally{await d.close()}
+});
+
+
+test("A9 production admission refuses an orphan N2 registry without 074 ledger",async()=>{
+ const d=await db();try{
+  await d.query("CREATE TABLE platform.job_source_alias (id text)");
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_074_ledger_mismatch"});
+ }finally{await d.close()}
+});

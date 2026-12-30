@@ -113,7 +113,7 @@ function kept(message: string, page: { pageId: string; quoteId?: string; docId?:
   );
 }
 
-function rememberQuote(input: {
+async function rememberQuote(input: {
   business: "emoro" | "emporo";
   jobId: string;
   title: string;
@@ -126,7 +126,7 @@ function rememberQuote(input: {
   quoteId: string;
   amountEx?: string;
 }) {
-  scheduleBillingTee(() => runBillingTee({
+  await scheduleBillingTee(() => runBillingTee({
     env: process.env,
     job: { title: input.title, address: input.address },
     doc: {
@@ -814,10 +814,10 @@ export async function POST(request: Request) {
     let docId = "";
     let pendingRecord: Parameters<typeof rememberQuote>[0] | null = null;
     let recorded = false;
-    const recordOnce = () => {
+    const recordOnce = async () => {
       if (recorded || !pendingRecord) return;
       recorded = true;
-      rememberQuote(pendingRecord);
+      await rememberQuote(pendingRecord);
     };
     try {
       const job = await readJobQuoteContext(business, jobId, fetch);
@@ -949,7 +949,7 @@ export async function POST(request: Request) {
           address: quoteAddress,
           amountEx,
         });
-        recordOnce();
+        await recordOnce();
         return jobsJson({
           ok: true,
           mode: "quoteCreate",
@@ -1003,7 +1003,7 @@ export async function POST(request: Request) {
             address: quoteAddress,
             amountEx,
           });
-          recordOnce();
+          await recordOnce();
           return jobsJson({
             ok: true,
             mode: "quoteCreate",
@@ -1040,7 +1040,7 @@ export async function POST(request: Request) {
         address: quoteAddress,
         amountEx,
       });
-      recordOnce();
+      await recordOnce();
       return jobsJson({
         ok: true,
         mode: "quoteCreate",
@@ -1049,7 +1049,7 @@ export async function POST(request: Request) {
         message: "Quote draft is ready.",
       });
     } catch (error) {
-      recordOnce();
+      await recordOnce();
       const message = error instanceof Error ? error.message : "The quote could not be created.";
       if (pageId) return kept(message, { pageId, quoteId, docId });
       return jobsJson({ ok: false, error: "upstream", message }, 502);

@@ -969,7 +969,7 @@ export async function POST(request: Request) {
     });
     if (result.body.ok && (result.body.status === "created" || result.body.status === "exists")) {
       const created = result.body;
-      scheduleBillingTee(() => runBillingTee({
+      await scheduleBillingTee(() => runBillingTee({
         env: process.env,
         job: {
           title: typeof input.title === "string" ? input.title : "",

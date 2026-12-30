@@ -62,7 +62,7 @@ export async function POST(request: Request): Promise<Response> {
     if (saved.ok) {
       const title = saved.visit.title;
       const business = row.business;
-      void attachSkippedPhotoFolder({ jobId, business, title }).catch(() => undefined);
+      await attachSkippedPhotoFolder({ jobId, business, title }).catch(() => undefined);
     }
     return json(saved, saved.ok ? 200 : 502);
   }
