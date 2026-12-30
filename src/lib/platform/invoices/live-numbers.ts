@@ -1,6 +1,9 @@
 import { draftInvoiceFolder } from "@/lib/platform/billing/invoice-copy";
 import { receivedInvoiceFolder, recentInvoiceFolder } from "@/lib/platform/drive/quote-pdf";
 import type { InvoiceBusiness } from "@/lib/platform/invoices/numbering";
+import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { ownedDocumentNumbers } from "@/lib/platform/cutover/owned-document-numbers";
+import { testBranchId } from "@/lib/platform/automations/types";
 
 export const invoiceScanFailure = "Couldn't check existing invoice numbers. Nothing was copied. Try again.";
 
@@ -71,11 +74,18 @@ async function notionNames(secret: string, source: string, fetchImpl: typeof fet
 /** Notion invoice titles, plus Drive names when a token is present. A Notion read error refuses the scan. */
 export async function invoiceNumberTexts(input: { business: InvoiceBusiness; driveToken?: string | null; fetchImpl?: typeof fetch }): Promise<string[]> {
   const fetchImpl = input.fetchImpl ?? fetch;
-  const notion = process.env.NOTION_TOKEN?.trim() ?? "";
-  if (!notion) throw new Error(invoiceScanFailure);
-  const names = await notionNames(notion, invoices[input.business], fetchImpl);
-  const { neonPrimaryOn } = await import("@/lib/platform/cutover/flags");
-  if (neonPrimaryOn()) {
+  let names:string[] = [];
+  if (neonOnlyOn()) {
+    const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
+    const opened = await openBillingQuery().catch(() => null);
+    if (!opened || opened.branch!==testBranchId) throw new Error(invoiceScanFailure);
+    names = await ownedDocumentNumbers(opened.query,input.business,"invoice");
+  } else {
+    const notion = process.env.NOTION_TOKEN?.trim() ?? "";
+    if (!notion) throw new Error(invoiceScanFailure);
+    names = await notionNames(notion, invoices[input.business], fetchImpl);
+  }
+  if (neonPrimaryOn() && !neonOnlyOn()) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);
     const rows = opened

@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import {openN2FinancialScope,readN2InvoiceList} from "@/lib/platform/cutover/n2-financial-view";
 import { invoiceNumberForJob, invoiceTypeLabel, invoiceTypes, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
@@ -178,6 +179,16 @@ export async function POST(request: Request) {
     const phones = phonesOf(input);
     if (!isBusiness(business) || !jobId) return jobsJson({ ok: false, error: "bad_request", message: "Choose a job." }, 400);
     const job = { title, address, phones };
+    // Two historical copies of one invoice number must not authorize a
+    // mutation or a send by arbitrary first-row selection in Neon-only mode.
+    const guardedNumber = typeof input.number === "string" ? input.number.trim() : "";
+    if (neonOnlyOn() && guardedNumber && ["invoiceSend","invoiceRefresh","invoicePaid","invoiceUndoPaid","invoiceReminderSend","invoiceMarkOutside","invoiceStatus"].includes(String(mode))) {
+      try {
+        const rows=await listNotionInvoicesForJob({business,jobId,type:"",token:"",fetchImpl:fetch});
+        if (rows.filter(row=>row.number===guardedNumber).length>1)
+          return jobsJson({ok:false,mode,message:"This invoice number has more than one historical record. Review is required; nothing was changed or sent."},409);
+      } catch { return jobsJson({ok:false,mode,message:"Invoice identity could not be verified. Nothing was changed or sent."},503); }
+    }
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
     if (mode === "invoiceTemplates") {
       const testJob = isDepartStyleTestJob(job);
@@ -545,17 +556,29 @@ export async function POST(request: Request) {
     }
     if (mode === "invoiceList") {
       if (!invoiceModuleOpen(isDepartStyleTestJob(job))) return jobsJson({ ok: true, mode: "invoiceList", invoices: [], live: false });
+      const onlyNeon = neonOnlyOn();
       const opened = await openBillingQuery();
-      const invoices = opened ? await listJobInvoices(opened.query, jobId).catch(() => []) : [];
+      if (onlyNeon && !opened) return jobsJson({ok:false,mode:"invoiceList",message:"Invoice database unavailable. Nothing was changed."},503);
+      const invoices = opened ? await listJobInvoices(opened.query, jobId, onlyNeon ? business : undefined).catch(error => { if (onlyNeon) throw error; return []; }) : [];
       const token = process.env.NOTION_TOKEN?.trim() ?? "";
-      const pages = token ? await listNotionInvoicesForJob({ business, jobId, type: "", token, fetchImpl: fetch }).catch(() => []) : [];
+      const loadPages = () => listNotionInvoicesForJob({ business, jobId, type: "", token, fetchImpl: fetch });
+      const pages = onlyNeon ? await loadPages() : token ? await loadPages().catch(() => []) : [];
       const current = invoices.map((invoice) => {
-        const page = pages.find((item) => item.number === invoice.invoiceNumber);
-        const href = currentInvoicePdfUrl(page?.pdfId ?? "") || invoice.pdfUrl;
+        const matches = pages.filter(item=>item.number===invoice.invoiceNumber);
+        // A native document can identify the matching legacy mirror for
+        // display; without that evidence no arbitrary source row is used.
+        const exact = onlyNeon && matches.length>1 ? matches.filter(item=>Boolean(invoice.docId)&&item.docId===invoice.docId) : matches;
+        const page = onlyNeon ? (exact.length===1?exact[0]:undefined) : matches[0];
+        const docId = invoice.docId || page?.docId || "";
+        const nativePdf = Boolean(invoice.pdfId || invoice.pdfUrl);
+        const pdfId = onlyNeon && nativePdf ? invoice.pdfId : page?.pdfId || invoice.pdfId || "";
+        const href = onlyNeon && nativePdf ? invoice.pdfUrl || currentInvoicePdfUrl(invoice.pdfId) : currentInvoicePdfUrl(page?.pdfId ?? "") || invoice.pdfUrl;
         const desk = page ? notionInvoiceDeskState(page.status, page.paidDate ?? "") : null;
         return {
           ...invoice,
-          pdfId: page?.pdfId || invoice.pdfId || "",
+          docId,
+          docUrl: invoice.docUrl || (docId ? `https://docs.google.com/document/d/${docId}` : ""),
+          pdfId,
           pdfUrl: href,
           sent: invoice.sent || desk?.sent === true,
           paidAt: invoice.paidAt || desk?.paidAt || "",
@@ -565,6 +588,9 @@ export async function POST(request: Request) {
       const seen = new Set(current.map((invoice) => invoice.invoiceNumber));
       for (const page of pages) {
         if (!page.number || seen.has(page.number)) continue;
+        if (onlyNeon && /^invoice$/i.test(page.number.trim()) && !page.docId && !page.pdfId && !page.status.trim()) continue;
+        if (onlyNeon && pages.filter(item=>item.number===page.number).length>1)
+          return jobsJson({ok:false,mode:"invoiceList",message:"A historical invoice number has conflicting records. Review is required."},409);
         const desk = notionInvoiceDeskState(page.status, page.paidDate ?? "");
         current.push({
           id: page.pageId,
@@ -938,6 +964,7 @@ export async function POST(request: Request) {
       }
       return jobsJson(created.body, created.status);
     }
+    if (neonOnlyOn()) return jobsJson({ok:false,message:"The native invoice module is unavailable. Nothing was sent to Make."},503);
     let invoiceNumber = typeof input.invoiceNumber === "string" ? input.invoiceNumber : "";
     if (isBillingTestJob(shadowJob)) {
       const requested = invoiceNumber.trim();
