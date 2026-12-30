@@ -68,6 +68,7 @@ export type CalendarDiff = {
   added: WorkbenchCalendarEvent[];
   rescheduled: Array<WorkbenchCalendarEvent & { previousStart: string }>;
   cancelled: KnownCalendarVisit[];
+  unverified?:KnownCalendarVisit[];
 };
 
 export type PlatformReadResult = {

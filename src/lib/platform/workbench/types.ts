@@ -82,6 +82,10 @@ export type TrackerJobCard = {
   invoiceHref: string;
   reportHref: string;
   jobHref: string;
+  workOrderNumber?:string;
+  scheduledAt?:string;
+  emailDeadlineHint?:string;
+  emailDeadlineEvidence?:string;
 };
 
 export type WorkbenchEvidenceEvent = {
@@ -98,6 +102,11 @@ export type WorkbenchEvidenceEvent = {
   occurredAt: string;
   claimsBooked?: boolean;
   inferredStatus?: string;
+  direction?:"inbound"|"outbound";
+  boundJobId?:string;
+  calendarEventId?:string;
+  calendarStatus?:"confirmed"|"tentative"|"cancelled"|"unverified";
+  deadlineHint?:string;
 };
 
 export type WorkbenchCalendarEvent = {
@@ -107,6 +116,7 @@ export type WorkbenchCalendarEvent = {
   address?: string;
   start: string;
   summary: string;
+  verification?:"confirmed"|"tentative"|"unverified";
 };
 
 export type WorkbenchSyncCursor = {
@@ -196,6 +206,10 @@ export type WorkbenchSnapshot = {
   liveSend: false;
   writesDatabase: false;
   generatedAt: string;
+  durable?:boolean;
+  revision?:number;
+  unrouted?:number;
+  unroutedEvidence?:{id:string;threadId:string;subject:string;occurredAt:string}[];
   generatedLabel: string;
   business: WorkbenchBusinessFilter;
   dataStale: boolean;

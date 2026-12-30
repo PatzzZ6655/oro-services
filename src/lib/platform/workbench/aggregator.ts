@@ -68,8 +68,8 @@ export function buildWorkbenchSnapshot(input: {
   const trackerJobs = sortTrackerCards(
     filterTrackerJobs(input.jobs, business).map((job) => {
       const card = toTrackerJobCard(
-        { ...job, status: reconciled.displayedStatus[job.jobId] ?? job.status },
-        { bookingUnverified: unverified.has(job.jobId) },
+        { ...job, status: reconciled.displayedStatus[job.business+":"+job.jobId] ?? job.status },
+        { bookingUnverified: unverified.has(job.business+":"+job.jobId) },
       );
       return card;
     }),
@@ -79,7 +79,7 @@ export function buildWorkbenchSnapshot(input: {
       .filter((item) => business === "all" || item.business === business),
   );
   const evidenceActivity = reconciled.matches.map((match) => ({
-    id: `evidence-${match.source}-${match.externalId}`,
+    id: `evidence-${match.source}-${match.business}-${match.externalId}`,
     kind: "evidence" as const,
     sourceTable: "platform.workbench_evidence_events",
     jobId: match.matchedJobId,

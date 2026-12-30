@@ -253,6 +253,7 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST = [
 ] as const;
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST, "071_a11_link_persistence.sql"] as const;
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071, "072_a11b_formal_quote_pdf.sql"] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072, "073_a12_workbench_persistence.sql"] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
 export function sha256Hex(bytes: Uint8Array | string): string {
@@ -550,7 +551,8 @@ export async function assertMigrationChecksumIntegrity(input: {
     const post069 = recordedIds.has(STAGE2CD_SESSION_RECOVERY_MIGRATION_ID);
     const post071 = recordedIds.has("071_a11_link_persistence.sql");
     const post072 = recordedIds.has("072_a11b_formal_quote_pdf.sql");
-    const expectedList = post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
+    const post073=recordedIds.has("073_a12_workbench_persistence.sql");
+    const expectedList = post073?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073:post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071
       : post070
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST
@@ -566,6 +568,7 @@ export async function assertMigrationChecksumIntegrity(input: {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
     if (post070 && !post069) return { ok: false, reason: "schema_070_requires_069" };
+    if(post073&&!post072)return {ok:false,reason:"schema_073_requires_072"};
     if (post072 && !post071) return {ok:false,reason:"schema_072_requires_071"};
     if (post071 && !post070) return {ok:false,reason:"schema_071_requires_070"};
     for (const migrationId of expectedList) {
@@ -591,6 +594,7 @@ export async function assertMigrationChecksumIntegrity(input: {
     if (!post070 && admission !== "absent") return { ok: false, reason: "schema_070_ledger_mismatch" };
     const consistent = await assertAdmissionLedgerConsistent(input.query);
     if (!consistent.ok) return consistent;
+    if(post072){const {a12SchemaStatus}=await import("@/lib/platform/workbench/a12/schema");const a12=await a12SchemaStatus(input.query);if(post073&&a12!=="ready")return {ok:false,reason:"schema_073_incomplete"};if(!post073&&a12!=="absent")return {ok:false,reason:"schema_073_ledger_mismatch"};}
     if (post071 && !post072) {
       const [{exists:formalTable}={exists:true}]=await input.query<{exists:boolean}>("SELECT to_regclass('platform.quote_formal_pdfs') IS NOT NULL AS exists");
       if (formalTable) return {ok:false,reason:"schema_072_ledger_mismatch"};

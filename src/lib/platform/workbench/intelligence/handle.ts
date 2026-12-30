@@ -1,3 +1,7 @@
+import {a12Enabled} from "@/lib/platform/workbench/a12/schema";
+import {openA12Query} from "@/lib/platform/workbench/a12/runtime";
+import {loadA12State,emptyA12State} from "@/lib/platform/workbench/a12/store";
+import {a12Intelligence} from "@/lib/platform/workbench/a12/sync";
 import { parseWorkbenchBusiness } from "@/lib/platform/workbench/aggregator";
 import { readPlatformWorkbench } from "@/lib/platform/workbench/connectors/platform-reader";
 import { lastWorkbenchSyncState } from "@/lib/platform/workbench/sync";
@@ -134,6 +138,18 @@ export async function runWorkbenchIntelligence(
 ): Promise<WorkbenchIntelligenceResult> {
   const now = options.now ?? new Date().toISOString();
   const business = parseWorkbenchBusiness(request.business);
+  if(a12Enabled()){
+    const state=await openA12Query().then(q=>loadA12State(q,"oro",now)).catch(()=>emptyA12State());
+    const {summaries,stale}=await a12Intelligence(state,business,now);
+    const items=state.reviews.filter(i=>i.status!=="dismissed"&&(business==="all"||i.business===business));
+    const preconditions=items.map(item=>{
+     const job=state.jobs.find(j=>j.jobId===item.jobId&&j.business===item.business);
+     const sum=summaries.find(j=>j.jobId===item.jobId&&j.business===item.business);
+     const result=stale?{ok:false as const,reasons:["Blocked: source evidence stale"]}:checkApprovalPreconditions(item,job?{jobId:job.jobId,status:job.status}:null,item.evidenceSource==="intelligence"?(sum?.evidenceSnapshotHash??""):item.evidenceSnapshotHash,[]);
+     return {reviewItemId:item.id,idempotencyKey:item.idempotencyKey,result,label:preconditionLabel(result)};
+    });
+    return {ok:true,dryRun:true,liveSend:false,writesDatabase:false,writesExternal:false,generatedAt:now,dataStale:stale,sourceMode:"rules_only",summaries,reviewItems:items,preconditions};
+  }
   const loaded = await loadWorkbench(business);
   const inputs = jobInputs(loaded, asStringArray(request.jobIds), now);
   const summaries = [];

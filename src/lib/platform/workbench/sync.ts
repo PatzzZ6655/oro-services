@@ -120,11 +120,11 @@ function mergeEvidence(
   source: WorkbenchSource,
   business: Business,
 ): WorkbenchEvidenceEvent[] {
-  const kept = prior.filter((event) => !(event.source === source && event.business === business));
+  const kept = prior.filter((event) => !(event.source === source && event.business === business && incoming.some(n=>n.externalId===event.externalId)));
   const seen = new Set<string>();
   const next: WorkbenchEvidenceEvent[] = [];
   for (const event of [...kept, ...incoming]) {
-    const key = `${event.source}:${event.externalId}`;
+    const key = `${event.source}:${event.business}:${event.externalId}`;
     if (seen.has(key)) continue;
     seen.add(key);
     next.push(event);
@@ -140,6 +140,7 @@ async function fetchAdapter(
 ): Promise<{ result: ConnectorFetchResult; cursor: WorkbenchSyncCursor }> {
   const prior = readWorkbenchCursor(adapter.source, business) ?? defaultCursor(adapter.source, business, now, windowFor(now).windowStart);
   const window = windowFor(now, prior);
+  if(adapter.source==="calendar")window.windowEnd=new Date(Date.parse(now)+45*86400000).toISOString();
   try {
     const result = await withTimeout(adapter.fetchWindow({
       windowStart: window.windowStart,
@@ -275,7 +276,7 @@ export async function runWorkbenchSync(input: {
         timeoutMs,
       );
       if (fetched.result.ok) {
-        evidence = mergeEvidence(evidence, fetched.result.evidence.filter((event) => event.business === company || adapter.business === "all"), "gmail", company);
+        evidence = mergeEvidence(evidence, fetched.result.evidence.filter((event) => event.business === company), "gmail", company);
         pendingCommits.push({ cursor: fetched.cursor, seenIds: fetched.result.seenIds });
       } else {
         gmailFailed = true;
@@ -293,8 +294,10 @@ export async function runWorkbenchSync(input: {
       const fetched = await fetchAdapter(adapter, company, now, timeoutMs);
       if (fetched.result.ok) {
         evidence = mergeEvidence(evidence, fetched.result.evidence.filter((event) => event.business === company), "calendar", company);
-        const kept = calendarEvents.filter((event) => event.business !== company);
-        calendarEvents = [...kept, ...fetched.result.calendarEvents.filter((event) => event.business === company)];
+        const confirmed=fetched.result.calendarEvents.filter(event=>event.business===company);
+        const explicitCancelled=new Set(fetched.result.evidence.filter(e=>e.business===company&&e.calendarStatus==="cancelled").map(e=>e.calendarEventId));
+        const kept=calendarEvents.filter(event=>event.business!==company||(!explicitCancelled.has(event.eventId)&&!confirmed.some(v=>v.eventId===event.eventId)));
+        calendarEvents=[...kept,...confirmed];
         pendingCommits.push({ cursor: fetched.cursor, seenIds: fetched.result.seenIds });
       } else {
         calendarFailed = true;
