@@ -16,7 +16,7 @@ import {
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { invoiceCountsAsSent } from "@/lib/platform/billing/invoice-doc";
 import { applyLatestDocumentAmounts, applyStoredDocumentAmounts, fillMissingDocumentAmounts, remainingDocumentAmountReads } from "@/lib/jobs-app/doc-amount-read";
-import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { applyCutoffDocList, fillMissingJobCreatedAt, keepNeonOwnedDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
 import { SQL_BILLING_DOC_EXCLUDE_STAGE2C } from "@/lib/platform/invoices/synthetic-isolation";
@@ -139,26 +139,30 @@ export async function POST(request: Request) {
   const n2=await openN2AggregateRuntime();
   const registry=n2?await loadN2DeskRegistry(n2,"emoro"):[];
   if(n2)for(const company of companies)await validateN2DeskPromoted(n2,registry,company);
-  const notionRows = (await Promise.all(companies.map((company) => notionDocs(company, kind,Boolean(n2))))).flat();
-  const allNeonRows = neonPrimaryOn()||n2 ? await neonDocList(kind, business,n2??undefined,Boolean(n2)) : [];
+  const onlyNeon = neonOnlyOn();
+  const useNeon = onlyNeon || neonPrimaryOn();
+  // In Neon-only mode, Notion is not a prerequisite for even a read-only
+  // financial list. Do not fetch rows only to discard them after cutover.
+  const notionRows = onlyNeon ? [] : (await Promise.all(companies.map((company) => notionDocs(company, kind,Boolean(n2))))).flat();
+  const allNeonRows = useNeon||n2 ? await neonDocList(kind, business,n2??undefined,onlyNeon||Boolean(n2)) : [];
   const allBilling=await billingDocs(kind,business,n2??undefined);
   const split=n2?splitN2FinancialRows({registry,notion:notionRows,neon:allNeonRows,billing:allBilling}):null;
   const neonRows=split?.ordinaryNeon??allNeonRows;
-  const createdByJob = neonPrimaryOn() ? await loadJobCreatedAtMap() : new Map<string, string>();
-  if (neonPrimaryOn()) {
+  const createdByJob = !onlyNeon && neonPrimaryOn() ? await loadJobCreatedAtMap() : new Map<string, string>();
+  if (!onlyNeon && neonPrimaryOn()) {
     const notionJobs = (await Promise.all(companies.map((company) => listDeskNotionJobs(company)))).flat();
     fillMissingJobCreatedAt(createdByJob, notionJobs);
   }
   const ordinaryNotion=split?.ordinaryNotion??notionRows;
-  const notion = neonPrimaryOn() ? applyCutoffDocList(ordinaryNotion, neonRows, createdByJob) : ordinaryNotion;
+  const notion = useNeon ? applyCutoffDocList(ordinaryNotion, neonRows, createdByJob) : ordinaryNotion;
   const billing = allBilling.filter(row=>!split||split.ordinaryBilling.includes(row));
-  const merged = neonPrimaryOn()
+  const merged = useNeon
     ? keepNeonOwnedDocList(mergeDocListRows(notion, billing), neonRows, createdByJob)
     : mergeDocListRows(notion, billing);
   const typed = merged.map((row) => ({ ...row, kind: row.kind }));
   const cached = await applyStoredDocumentAmounts(typed);
   const filled = kind !== "quote" && input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
-  const owned = neonPrimaryOn() ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
+  const owned = useNeon ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
   const ordinary = kind === "quote" ? await applyLatestDocumentAmounts(owned) : owned;
   if(split)return jobsJson({ok:true,kind,business,rows:[...ordinary,...split.canonical],remaining:remainingDocumentAmountReads(ordinary)});
   const rows=ordinary;
