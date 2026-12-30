@@ -4,6 +4,7 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { copyPlatform } from "@/lib/platform/copy";
 import { attachPgPoolTransaction } from "@/lib/platform/invoices/query-transaction";
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { assertCopyTarget } from "@/lib/platform/guard";
 
 export const maxDuration = 300;
@@ -17,6 +18,7 @@ function safeMessage(error: unknown): string {
 export async function POST(request: Request): Promise<Response> {
   const user = await requireDrawingUser(request);
   if (user instanceof Response) return user;
+  if (neonOnlyOn()) return drawingsJson({ ok: false, message: "Legacy Notion import is disabled in Neon-only mode. Nothing was changed." }, 410);
   const target = process.env.PLATFORM_DATABASE_URL ?? "";
   try {
     assertCopyTarget(target, process.env.DATABASE_URL ?? "");

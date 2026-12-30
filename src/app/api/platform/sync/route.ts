@@ -3,6 +3,7 @@ import { databaseConnectionString } from "@/lib/jobs/connection";
 import { createNeonQuery } from "@/lib/platform/neon-query";
 import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import { melbourneHour, syncAllowed } from "@/lib/platform/parallel/report";
+import { calendarReconcileHealth } from "@/lib/platform/calendar/reconcile-health";
 import { reconcileRealCalendars } from "@/lib/platform/calendar/reconcile";
 import { neonOnlyOn, notionExitGuardOn, independentCalendarOn } from "@/lib/platform/cutover/flags";
 import { testBranchId } from "@/lib/platform/automations/types";
@@ -47,6 +48,13 @@ export async function POST(request: Request): Promise<Response> {
     if(neonOnly&&notionExitGuardOn()&&independentCalendarOn())return json({...result.body,calendar:"independent_schedule_required"},result.status);
     if(result.status!==200||result.body.ok!==true||(!neonOnly&&result.body.skipped))return json(result.body,result.status);
     const calendar = await reconcileRealCalendars({ dryRun, branch, query, env: process.env, fetchImpl: fetch }).catch(() => null);
+    if (neonOnly) {
+      const calendarHealth = calendarReconcileHealth(calendar);
+      // The existing job logs the HTTP status; incomplete work must not look
+      // successful. No retry is added and intentional dry runs/holds are not errors.
+      if (!calendarHealth.ok) return json({ ...result.body, ok: false, calendar: null, calendarHealth }, 503);
+      return json({ ...result.body, calendar, calendarHealth });
+    }
     return json({ ...result.body, calendar });
   } catch {
     return json({ ok: false, message: "The copy sync did not finish. Nothing was sent." }, 500);
