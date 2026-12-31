@@ -1,4 +1,4 @@
-import { plainJobId, visitDepartedToday, type ActiveVisit } from "@/lib/jobs-app/visit";
+import { leaveVisitForRequest, plainJobId, visitDepartedToday, type ActiveVisit } from "@/lib/jobs-app/visit";
 
 export type OpenDeparture = ActiveVisit;
 
@@ -55,12 +55,11 @@ export function pickOpenDeparture(rows: readonly OpenDeparture[], input: { jobId
     if (!jobId && !visitDepartedToday(row.departedAt, now)) return false;
     return true;
   });
+  if (jobId && !business && new Set(matched.map(row => row.business)).size > 1) return null;
   matched.sort((left, right) => Date.parse(right.departedAt) - Date.parse(left.departedAt));
   return matched[0] ?? null;
 }
 
-export function leaveNeedsServerVisit(visit: { jobId: string } | null, requestedJob: string): boolean {
-  if (!visit) return true;
-  const requested = plainJobId(requestedJob);
-  return Boolean(requested) && plainJobId(visit.jobId) !== requested;
+export function leaveNeedsServerVisit(visit: { jobId: string; business?: string } | null, requestedJob: string, requestedBusiness = ""): boolean {
+  return !leaveVisitForRequest(visit, requestedJob, requestedBusiness);
 }

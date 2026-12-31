@@ -16,6 +16,7 @@ import {
   amountLayouts,
   invoiceDictationHint,
   invoiceDraftKey,
+  scopedInvoiceDraftKey,
   invoiceLeavePrompt,
   invoiceNumberToShow,
   invoiceTypeLabel,
@@ -189,13 +190,13 @@ function blank(jobId: string, clientName: string, address: string): Saved {
   };
 }
 
-function readSaved(jobId: string, clientName: string, address: string, draftKey: string): Saved {
+function readSaved(jobId: string, business: Business, clientName: string, address: string, draftKey: string): Saved {
   const fresh = blank(jobId, clientName, address);
   try {
-    const raw = sessionStorage.getItem(draftKey);
-    if (!raw) return fresh;
-    const value = JSON.parse(raw) as Partial<Saved>;
-    if (!value || value.jobId !== jobId) return fresh;
+    const raw = sessionStorage.getItem(scopedInvoiceDraftKey(draftKey, business, jobId));
+    if (!raw) return fresh; // Never assume the company of an unscoped legacy draft.
+    const value = JSON.parse(raw) as Partial<Saved> & { business?: Business };
+    if (!value || value.jobId?.replace(/-/g, "") !== jobId.replace(/-/g, "") || value.business !== business) return fresh;
     return {
       ...fresh,
       ...value,
@@ -231,7 +232,11 @@ function readSaved(jobId: string, clientName: string, address: string, draftKey:
   }
 }
 
-export function InvoiceWizard({
+export function InvoiceWizard(props: Parameters<typeof InvoiceWizardForJob>[0]) {
+  return <InvoiceWizardForJob key={scopedInvoiceDraftKey(props.draftKey ?? invoiceDraftKey, props.business, props.jobId)} {...props} />;
+}
+
+function InvoiceWizardForJob({
   business,
   jobId,
   clientName,
@@ -275,7 +280,7 @@ export function InvoiceWizard({
   const checkClass = desk ? "flex items-center gap-2 text-sm text-slate-900" : "flex min-h-14 items-center gap-3 text-base";
   const linkClass = desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline";
   const choiceClass = (on: boolean, off = false) => choiceButtonClass(on, desk ? "desk" : "jobs", off);
-  const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, clientName, address, draftKey)));
+  const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, business, clientName, address, draftKey)));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);
@@ -288,11 +293,11 @@ export function InvoiceWizard({
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(draftKey, JSON.stringify(form));
+      sessionStorage.setItem(scopedInvoiceDraftKey(draftKey,business,jobId), JSON.stringify({ ...form, business }));
     } catch {
       // A blocked store must not stop the invoice.
     }
-  }, [form]);
+  }, [form, draftKey, business, jobId]);
 
   useEffect(() => {
     if (!native) return;
@@ -341,7 +346,7 @@ export function InvoiceWizard({
       const existing = context.existingInvoice?.number
         ? `An invoice is already on this job: ${context.existingInvoice.number}${context.existingInvoice.status ? ` (${context.existingInvoice.status})` : ""}.${context.reuseExistingPage ? " Generating again reuses that page." : ""}`
         : "";
-      const handoff = readInvoiceHandoff(jobId);
+      const handoff = readInvoiceHandoff(jobId, business);
       const carried = native
         ? [handoff?.notes, handoff?.issues].filter((item) => item && item.trim()).join("\n\n")
         : [handoff?.notes, handoff?.issues, context.photoNotes].filter((item) => item && item.trim()).join("\n\n");
@@ -380,7 +385,7 @@ export function InvoiceWizard({
     setBusy("Drafting the invoice");
     setError("");
     try {
-      const handoff = readInvoiceHandoff(jobId);
+      const handoff = readInvoiceHandoff(jobId, business);
       const result = await postJobs<DraftBody & { differences?: { label: string; quote: string; invoice: string }[]; amountSuggestion?: string }>("/jobs/api/invoice", {
         mode: "invoiceDraft",
         business,

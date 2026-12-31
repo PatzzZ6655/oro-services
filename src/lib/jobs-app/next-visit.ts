@@ -1,3 +1,5 @@
+import { isBusiness, type Business } from "@/lib/jobs-app/types";
+import { plainJobId, sameJobId } from "@/lib/jobs-app/visit";
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { formatTenantSms } from "@/lib/jobs-app/sms-layout";
 
@@ -5,6 +7,7 @@ export const leaveNextKey = "oro.jobs.leave.next";
 
 export type LeaveNext = {
   jobId: string;
+  business?: Business;
   date: string;
   time: string;
 };
@@ -75,7 +78,7 @@ export function parseLeaveNext(raw: string | null): LeaveNext | null {
     const date = typeof value.date === "string" && melbourneDay(value.date) ? value.date.trim() : "";
     const time = typeof value.time === "string" && wallTime(value.time) ? value.time.trim() : "";
     if (!jobId || !date) return null;
-    return { jobId, date, time };
+    return { jobId, ...(isBusiness(value.business) ? { business: value.business } : {}), date, time };
   } catch {
     return null;
   }
@@ -90,32 +93,39 @@ function store(): Storage | null {
   }
 }
 
-export function readLeaveNext(): string {
+type NextVisitScope = { jobId: string; business: Business };
+function nextVisitScopeKey(scope: NextVisitScope): string {
+  return `${leaveNextKey}:${scope.business}:${plainJobId(scope.jobId)}`;
+}
+
+export function readLeaveNext(scope: NextVisitScope): string {
   try {
-    const raw = store()?.getItem(leaveNextKey);
-    return raw && raw.length > 0 ? raw : "\0";
+    const raw = store()?.getItem(nextVisitScopeKey(scope));
+    const value = parseLeaveNext(raw ?? null);
+    return value?.business === scope.business && sameJobId(value.jobId, scope.jobId) ? raw! : "\0";
   } catch {
     return "\0";
   }
 }
 
-export function writeLeaveNext(next: LeaveNext): void {
+export function writeLeaveNext(next: LeaveNext & { business: Business }): void {
   const memory = store();
   if (!memory) return;
   try {
+    const key = nextVisitScopeKey(next);
     if (!next.date && !next.time) {
-      memory.removeItem(leaveNextKey);
+      memory.removeItem(key);
       return;
     }
-    memory.setItem(leaveNextKey, JSON.stringify(next));
+    memory.setItem(key, JSON.stringify(next));
   } catch {
     // A blocked store must not stop the SMS preview.
   }
 }
 
-export function clearLeaveNext(): void {
+export function clearLeaveNext(scope: NextVisitScope | null): void {
   try {
-    store()?.removeItem(leaveNextKey);
+    if (scope) store()?.removeItem(nextVisitScopeKey(scope));
   } catch {
     // Ignore a blocked store.
   }

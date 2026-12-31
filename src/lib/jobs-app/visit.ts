@@ -1,4 +1,4 @@
-import type { Business } from "@/lib/jobs-app/types";
+import { isBusiness, type Business } from "@/lib/jobs-app/types";
 
 const KEY = "oro.jobs.visit.v1";
 
@@ -31,11 +31,17 @@ export function loadVisit(): ActiveVisit | null {
 }
 
 export function saveVisit(visit: ActiveVisit): void {
-  window.localStorage.setItem(KEY, JSON.stringify(visit));
+  try { window.localStorage.setItem(KEY, JSON.stringify(visit)); } catch { /* current session can still use the returned visit */ }
 }
 
 export function clearVisit(): void {
-  window.localStorage.removeItem(KEY);
+  try { window.localStorage.removeItem(KEY); } catch { /* blocked local storage must not undo recorded work */ }
+}
+
+/** Finishing or clearing one job must not clear a newer visit in another tab. */
+export function clearVisitIfMatches(target: { jobId: string; business: Business } | null): void {
+  const current = loadVisit();
+  if (target && current && current.business === target.business && sameJobId(current.jobId,target.jobId)) clearVisit();
 }
 
 /** Notion ids are compared with the dashes removed, the same way Depart and Photos do. */
@@ -80,10 +86,11 @@ export function visitDepartedLabel(departedAt: string): string {
 export type LeaveVisitState = "none" | "mismatch" | "stale" | "checklist";
 
 /** A named job ignores a stored visit for a different job. An unnamed Leave page keeps that visit. */
-export function leaveVisitForRequest<T extends { jobId: string }>(visit: T | null, requestedJob: string): T | null {
+export function leaveVisitForRequest<T extends { jobId: string; business?: string }>(visit: T | null, requestedJob: string, requestedBusiness = ""): T | null {
   if (!visit) return null;
   const requested = plainJobId(requestedJob);
   if (requested && plainJobId(visit.jobId) !== requested) return null;
+  if (isBusiness(requestedBusiness) && visit.business !== requestedBusiness) return null;
   return visit;
 }
 
@@ -93,12 +100,13 @@ export function leaveVisitForRequest<T extends { jobId: string }>(visit: T | nul
  * An unnamed page keeps the stored visit, including the stale continue-or-switch choice.
  */
 export function leaveVisitState(input: {
-  visit: { jobId: string; departedAt: string } | null;
+  visit: { jobId: string; departedAt: string; business?: string } | null;
   requestedJob: string;
+  requestedBusiness?: string;
   continuedStale: boolean;
   now?: Date;
 }): LeaveVisitState {
-  const visit = leaveVisitForRequest(input.visit, input.requestedJob);
+  const visit = leaveVisitForRequest(input.visit, input.requestedJob, input.requestedBusiness);
   if (!visit) return "none";
   if (!input.continuedStale && !visitDepartedToday(visit.departedAt, input.now ?? new Date())) return "stale";
   return "checklist";

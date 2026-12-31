@@ -22,7 +22,7 @@ test("a departure is today only on the Melbourne calendar day", () => {
 });
 
 test("leave keeps a matching job and refuses a different stored visit", () => {
-  const visit = { jobId: "abc-def-123", departedAt: today, title: "Jane_Unit 2/7 Ronald Av, Bulleen_Backyard Tile" };
+  const visit = { jobId: "abc-def-123", departedAt: today, title: "Fixture_Apartment_Backyard Tile" };
   assert.equal(plainJobId(visit.jobId), "abcdef123");
   assert.equal(sameJobId("abc-def-123", "abcdef123"), true);
   assert.equal(sameJobId("abc-def-123", "zzz"), false);
@@ -43,9 +43,9 @@ test("leave uses a stored visit, a server departure, or neither", () => {
   assert.equal(leaveNeedsServerVisit(local, "job-1"), false);
   assert.equal(leaveNeedsServerVisit(null, "job-1"), true);
   assert.equal(leaveNeedsServerVisit(local, "other"), true);
-  const open: OpenDeparture = { business: "emoro", jobId: "job-1", title: "9 Para St", address: "9 Para St, Balwyn", departedAt: today };
+  const open: OpenDeparture = { business: "emoro", jobId: "job-1", title: "9 Fictional Road", address: "9 Fictional Road, Example", departedAt: today };
   const older: OpenDeparture = { ...open, jobId: "job-2", title: "Older", departedAt: yesterday };
-  assert.equal(pickOpenDeparture([open], { jobId: "job-1", now })?.title, "9 Para St");
+  assert.equal(pickOpenDeparture([open], { jobId: "job-1", now })?.title, "9 Fictional Road");
   assert.equal(pickOpenDeparture([older, open], { now })?.jobId, "job-1");
   assert.equal(pickOpenDeparture([older], { now }), null);
   assert.equal(pickOpenDeparture([], { jobId: "job-1", now }), null);
@@ -80,8 +80,8 @@ test("leave and the home card can switch or clear without submitting", () => {
   assert.match(open, /linkNow: false/);
   assert.match(open, /attachSkippedPhotoFolder/);
   assert.match(leave, /useSearchParams\(\)\.get\("job"\)/);
-  assert.match(leave, /function clearDeparture\(\) \{\s*clearVisit\(\);\s*clearStoredLeaveDraft\(\);/);
-  assert.match(home, /function clearDeparture\(\) \{\s*clearVisit\(\);\s*clearStoredLeaveDraft\(\);/);
+  assert.match(leave, /function clearDeparture\(\) \{[\s\S]*?clearVisitIfMatches\(target\);\s*clearStoredLeaveDraft\(target, initialVisit.current\);/);
+  assert.match(home, /function clearDeparture\(\) \{\s*clearVisitIfMatches\(visit\);\s*clearStoredLeaveDraft\(visit, visit\);/);
   const clear = leave.slice(leave.indexOf("function clearDeparture"), leave.indexOf("function leaveDone"));
   assert.equal(clear.includes("postJobsForm"), false);
   assert.equal(clear.includes("invoiceDraftKey"), false);
@@ -102,7 +102,7 @@ test("a stored skip stays successful when the folder step throws, and a retry do
     if (text.includes("UPDATE platform.jobs") || text.includes("INSERT INTO platform.job_visits")) throw new Error("later step");
     return [];
   };
-  const input = { jobId: "job-1", business: "emoro" as const, title: "108 Test St", address: "108 Test St", status: "In Progress", departedAt: "2026-12-14T03:00:00+11:00" };
+  const input = { jobId: "job-1", business: "emoro" as const, title: "108 Synthetic Street", address: "108 Synthetic Street", status: "In Progress", departedAt: "2026-12-14T03:00:00+11:00" };
   const first = await writeSkippedDeparture(query, input, async () => {
     folders += 1;
     throw new Error("drive");
@@ -116,22 +116,22 @@ test("a stored skip stays successful when the folder step throws, and a retry do
   assert.equal(rows.size, 1);
   assert.match(rows.get("job-1")?.note ?? "", /"skipped":true/);
   assert.equal(folders, 2);
-  assert.equal(leaveJobHeading({ address: "108 Test St", tenant: "Zhu Yu", business: "emoro" }).address, "108 Test St");
-  assert.equal(leaveJobHeading({ address: "108 Test St", tenant: "Zhu Yu", business: "emoro" }).detail, "Zhu · Emoro Building");
+  assert.equal(leaveJobHeading({ address: "108 Synthetic Street", tenant: "Fixture Person", business: "emoro" }).address, "108 Synthetic Street");
+  assert.equal(leaveJobHeading({ address: "108 Synthetic Street", tenant: "Fixture Person", business: "emoro" }).detail, "Fixture · Emoro Building");
   const choices = leaveJobChoices({
     today: "2026-12-14",
-    calendar: [{ business: "emoro", jobId: "job-1", title: "Today", address: "108 Test St", tenant: "", status: "Scheduled", scheduled: "2026-12-14" }],
+    calendar: [{ business: "emoro", jobId: "job-1", title: "Today", address: "108 Synthetic Street", tenant: "", status: "Scheduled", scheduled: "2026-12-14" }],
     jobs: [
-      { business: "emoro", jobId: "job-1", title: "Today", address: "108 Test St", tenant: "Zhu Yu", status: "In Progress", scheduled: "2026-12-14" },
-      { business: "emoro", jobId: "job-2", title: "Open", address: "9 Para St", tenant: "Barry", status: "In Progress", scheduled: "" },
-      { business: "emoro", jobId: "job-3", title: "Quoted", address: "1 Quiet St", tenant: "Sam", status: "Quoting", scheduled: "2026-12-01" },
+      { business: "emoro", jobId: "job-1", title: "Today", address: "108 Synthetic Street", tenant: "Fixture Person", status: "In Progress", scheduled: "2026-12-14" },
+      { business: "emoro", jobId: "job-2", title: "Open", address: "9 Fictional Road", tenant: "Barry", status: "In Progress", scheduled: "" },
+      { business: "emoro", jobId: "job-3", title: "Quoted", address: "1 Synthetic Street", tenant: "Sam", status: "Quoting", scheduled: "2026-12-01" },
     ],
   });
   assert.deepEqual(choices.map((job) => job.jobId), ["job-1", "job-2"]);
-  assert.equal(choices[0]?.tenant, "Zhu Yu");
-  assert.equal(completionStatusLine("queued", "zhuyubskl@gmail.com"), "Completion email queued for 07:30 to zhuyubskl@gmail.com");
-  assert.equal(completionStatusLine("sent", "zhuyubskl@gmail.com"), "Completion email sent to zhuyubskl@gmail.com");
-  assert.equal(completionStatusLine("skipped", "zhuyubskl@gmail.com"), "");
+  assert.equal(choices[0]?.tenant, "Fixture Person");
+  assert.equal(completionStatusLine("queued", "fixture@example.test"), "Completion email queued for 07:30 to fixture@example.test");
+  assert.equal(completionStatusLine("sent", "fixture@example.test"), "Completion email sent to fixture@example.test");
+  assert.equal(completionStatusLine("skipped", "fixture@example.test"), "");
   const marks = new Map<string, JobStepMarks>();
   mergeDepartSkips(marks, [{ id: "job-1", departed_at: "2026-12-14T01:00:00.000Z" }]);
   assert.equal(marks.get("job1")?.departSkippedAt, "2026-12-14T01:00:00.000Z");

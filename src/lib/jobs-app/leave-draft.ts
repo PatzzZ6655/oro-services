@@ -1,4 +1,6 @@
 import { OPTIONAL_ITEMS, REQUIRED_ITEMS } from "@/lib/jobs-app/checklist";
+import { isBusiness, type Business } from "@/lib/jobs-app/types";
+import { sameJobId, plainJobId } from "@/lib/jobs-app/visit";
 
 export const leaveDraftKey = "oro.jobs.leave.draft";
 
@@ -7,6 +9,7 @@ const noteLimit = 4000;
 
 export type LeaveDraft = {
   jobId: string;
+  business?: Business;
   step: "checklist" | "outcome" | "details";
   checked: string[];
   outcome: "return" | "complete" | "";
@@ -40,11 +43,12 @@ export function parseLeaveDraft(raw: string | null): LeaveDraft | null {
     const count = typeof value.photoCount === "number" ? value.photoCount : Number(value.photoCount);
     const draft: LeaveDraft = {
       jobId,
+      ...(isBusiness(value.business) ? { business: value.business } : {}),
       step: value.step === "outcome" || value.step === "details" ? value.step : "checklist",
       checked,
       outcome: value.outcome === "return" || value.outcome === "complete" ? value.outcome : "",
-      notes: clip(value.notes, noteLimit),
-      issues: clip(value.issues, noteLimit),
+      notes: typeof value.notes === "string" ? value.notes.slice(0, noteLimit) : "",
+      issues: typeof value.issues === "string" ? value.issues.slice(0, noteLimit) : "",
       photoCount: Number.isFinite(count) ? Math.max(0, Math.min(20, Math.floor(count))) : 0,
       includeVoucher: value.includeVoucher === true || value.includeVoucher === "1",
       includeReview: value.includeReview === true || value.includeReview === "1",
@@ -64,10 +68,40 @@ function store(): Storage | null {
   }
 }
 
-export function readLeaveSnapshot(): string {
+export type LeaveDraftScope = { jobId: string; business: Business };
+
+export function leaveDraftScopeKey(scope: LeaveDraftScope): string {
+  return `${leaveDraftKey}:${scope.business}:${plainJobId(scope.jobId)}`;
+}
+
+function draftMatches(draft: LeaveDraft | null, scope: LeaveDraftScope, legacyVisit?: LeaveDraftScope | null): draft is LeaveDraft {
+  if (!draft || !sameJobId(draft.jobId, scope.jobId)) return false;
+  if (draft.business) return draft.business === scope.business;
+  // Older unbranded drafts may only be restored if the pre-existing local
+  // departure independently identifies this exact job and brand.
+  return Boolean(legacyVisit && legacyVisit.business === scope.business && sameJobId(legacyVisit.jobId, scope.jobId));
+}
+
+/** Scoped drafts coexist when switching jobs; never borrow another job's text. */
+export function readLeaveSnapshot(scope?: LeaveDraftScope, legacyVisit?: LeaveDraftScope | null): string {
   try {
-    const raw = store()?.getItem(leaveDraftKey);
-    return raw && raw.length > 0 ? raw : "\0";
+    const memory = store();
+    if (!memory) return "\0";
+    if (!scope) return memory.getItem(leaveDraftKey) || "\0";
+    const scoped = memory.getItem(leaveDraftScopeKey(scope));
+    if (scoped) {
+      const draft = parseLeaveDraft(scoped);
+      return draftMatches(draft, scope) ? scoped : "\0";
+    }
+    const legacy = parseLeaveDraft(memory.getItem(leaveDraftKey));
+    if (!draftMatches(legacy, scope, legacyVisit)) return "\0";
+    const migrated = JSON.stringify({ ...legacy, business: scope.business });
+    // Only remove the legacy record after successfully transferring it.
+    try {
+      memory.setItem(leaveDraftScopeKey(scope), migrated);
+      memory.removeItem(leaveDraftKey);
+    } catch { /* keep the original; this in-memory restoration still works */ }
+    return migrated;
   } catch {
     return "\0";
   }
@@ -75,14 +109,15 @@ export function readLeaveSnapshot(): string {
 
 export function writeStoredLeaveDraft(draft: LeaveDraft): void {
   const memory = store();
-  if (!memory) return;
+  if (!memory || !draft.jobId.trim()) return;
   try {
+    const key = draft.business ? leaveDraftScopeKey({ jobId: draft.jobId, business: draft.business }) : leaveDraftKey;
     if (!leaveDraftDirty(draft)) {
-      const existing = parseLeaveDraft(memory.getItem(leaveDraftKey));
-      if (existing?.jobId === draft.jobId) memory.removeItem(leaveDraftKey);
+      const existing = parseLeaveDraft(memory.getItem(key));
+      if (existing && sameJobId(existing.jobId, draft.jobId) && (!draft.business || existing.business === draft.business)) memory.removeItem(key);
       return;
     }
-    memory.setItem(leaveDraftKey, JSON.stringify(draft));
+    memory.setItem(key, JSON.stringify(draft));
   } catch {
     // A full or blocked store must not stop the checklist.
   }
@@ -90,14 +125,17 @@ export function writeStoredLeaveDraft(draft: LeaveDraft): void {
 
 export const invoiceHandoffKey = "oro.jobs.invoice.handoff";
 
-export type InvoiceHandoff = { jobId: string; notes: string; issues: string; outcome: string };
+export type InvoiceHandoff = { jobId: string; business: Business; notes: string; issues: string; outcome: string };
+
+function invoiceHandoffScopeKey(scope: LeaveDraftScope): string { return `${invoiceHandoffKey}:${scope.business}:${plainJobId(scope.jobId)}`; }
 
 export function writeInvoiceHandoff(value: InvoiceHandoff): void {
   const memory = store();
-  if (!memory || !value.jobId.trim()) return;
+  if (!memory || !value.jobId.trim() || !isBusiness(value.business)) return;
   try {
-    memory.setItem(invoiceHandoffKey, JSON.stringify({
+    memory.setItem(invoiceHandoffScopeKey(value), JSON.stringify({
       jobId: value.jobId.trim(),
+      business: value.business,
       notes: clip(value.notes, noteLimit),
       issues: clip(value.issues, noteLimit),
       outcome: value.outcome === "complete" || value.outcome === "return" ? value.outcome : "",
@@ -107,15 +145,16 @@ export function writeInvoiceHandoff(value: InvoiceHandoff): void {
   }
 }
 
-export function readInvoiceHandoff(jobId: string): InvoiceHandoff | null {
+export function readInvoiceHandoff(jobId: string, business: Business): InvoiceHandoff | null {
   try {
-    const raw = store()?.getItem(invoiceHandoffKey);
+    const raw = store()?.getItem(invoiceHandoffScopeKey({ jobId, business }));
     if (!raw) return null;
     const value = JSON.parse(raw) as Record<string, unknown>;
     const stored = clip(value.jobId, 120);
-    if (!stored || stored !== jobId) return null;
+    if (!stored || !sameJobId(stored,jobId) || value.business !== business) return null;
     return {
       jobId: stored,
+      business,
       notes: clip(value.notes, noteLimit),
       issues: clip(value.issues, noteLimit),
       outcome: value.outcome === "complete" || value.outcome === "return" ? value.outcome : "",
@@ -125,9 +164,13 @@ export function readInvoiceHandoff(jobId: string): InvoiceHandoff | null {
   }
 }
 
-export function clearStoredLeaveDraft(): void {
+export function clearStoredLeaveDraft(scope?: LeaveDraftScope | null, legacyVisit?: LeaveDraftScope | null): void {
   try {
-    store()?.removeItem(leaveDraftKey);
+    const memory = store();
+    if (!memory) return;
+    if (!scope) return; // no verified target: leave drafts untouched
+    memory.removeItem(leaveDraftScopeKey(scope));
+    if (draftMatches(parseLeaveDraft(memory.getItem(leaveDraftKey)),scope,legacyVisit)) memory.removeItem(leaveDraftKey);
   } catch {
     // Ignore a blocked store.
   }

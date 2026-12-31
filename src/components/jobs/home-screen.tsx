@@ -19,7 +19,7 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { clearVisit, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
+import { clearVisitIfMatches, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
 
 export function HomeScreen() {
   const ready = useClientReady();
@@ -100,8 +100,8 @@ export function HomeScreen() {
   }, [refreshHome]);
 
   function clearDeparture() {
-    clearVisit();
-    clearStoredLeaveDraft();
+    clearVisitIfMatches(visit);
+    clearStoredLeaveDraft(visit, visit);
     setGone(true);
   }
 

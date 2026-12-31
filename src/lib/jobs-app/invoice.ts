@@ -1,6 +1,11 @@
 export const invoiceDraftKey = "oro.jobs.invoice";
 export const invoiceDeskDraftKey = "oro.jobs.invoice.desk";
 
+/** Draft isolation by UI entry point, company and normalized job identity. */
+export function scopedInvoiceDraftKey(base: string, business: "emoro" | "emporo", jobId: string): string {
+  return `${base}:${business}:${jobId.replace(/-/g, "")}`;
+}
+
 export const invoiceTypes = ["general", "final", "deposit", "stage1", "stage2"] as const;
 export type InvoiceType = (typeof invoiceTypes)[number];
 

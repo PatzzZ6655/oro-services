@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, getJobs, postJobs, postJobsForm } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
@@ -20,10 +20,11 @@ import { savedPhotoCount, type PhotoBook } from "@/lib/jobs-app/photo-book";
 import type { DepartResult } from "@/lib/jobs-app/types";
 import { Alert, BackLink, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { OPTIONAL_ITEMS, REQUIRED_ITEMS, checklistText } from "@/lib/jobs-app/checklist";
-import { invoiceDraftKey } from "@/lib/jobs-app/invoice";
+import { invoiceDraftKey, scopedInvoiceDraftKey } from "@/lib/jobs-app/invoice";
 import {
   clearStoredLeaveDraft,
   leaveDraftDirty,
+  leaveDraftScopeKey,
   parseLeaveDraft,
   readLeaveSnapshot,
   writeInvoiceHandoff,
@@ -37,15 +38,21 @@ import { leaveJobChoices, type LeaveChoice } from "@/lib/jobs-app/leave-heading"
 import { leaveDepartCatchHidden, leaveSmsReplyHref } from "@/lib/jobs-app/sms-reply-link";
 import { leaveNeedsServerVisit } from "@/lib/jobs-app/open-departure-pick";
 import { isBusiness, type Business, type Contact } from "@/lib/jobs-app/types";
-import { clearVisit, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, sameJobId, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
+import { clearVisitIfMatches, leaveVisitForRequest, leaveVisitState, loadVisit, saveVisit, visitDepartedLabel, type ActiveVisit } from "@/lib/jobs-app/visit";
 import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
 
 type Step = "checklist" | "outcome" | "details";
 
 export function LeaveScreen() {
-  const router = useRouter();
   const requestedJob = useSearchParams().get("job") ?? "";
   const requestedBusiness = useSearchParams().get("business") ?? "";
+  // A route change must remount the entire editor, not retain the previous
+  // job's selected files, notes, outcome, contacts or approval state.
+  return <LeaveForRequest key={JSON.stringify([requestedBusiness, requestedJob])} requestedJob={requestedJob} requestedBusiness={requestedBusiness} />;
+}
+
+function LeaveForRequest({requestedJob, requestedBusiness}: {requestedJob: string; requestedBusiness: string}) {
+  const router = useRouter();
   const ready = useClientReady();
   const [gone, setGone] = useState(false);
   const [continuedStale, setContinuedStale] = useState(false);
@@ -57,9 +64,12 @@ export function LeaveScreen() {
   const [catchBusy, setCatchBusy] = useState(false);
   const [invoiceLive, setInvoiceLive] = useState(false);
   const [invoiceChecked, setInvoiceChecked] = useState(false);
-  const loaded = ready && !gone ? loadVisit() : null;
-  const visit = leaveVisitForRequest(fetched ?? loaded, requestedJob);
-  const visitState = leaveVisitState({ visit, requestedJob, continuedStale });
+  // Pin the visit to this editor instance; another tab can change localStorage.
+  const initialVisit = useRef<ActiveVisit | null | undefined>(undefined);
+  if (ready && initialVisit.current === undefined) initialVisit.current = loadVisit();
+  const loaded = ready && !gone ? initialVisit.current ?? null : null;
+  const visit = gone ? null : leaveVisitForRequest(fetched ?? loaded, requestedJob, requestedBusiness);
+  const visitState = leaveVisitState({ visit, requestedJob, requestedBusiness, continuedStale });
   const [profile, setProfile] = useState<{ address: string; tenant: string; business: Business; status: string; departedAt: string; visitDepartedAt: string; departSkippedAt: string } | null>(null);
   const [tenants, setTenants] = useState<Contact[]>([]);
   const [reviewLink, setReviewLink] = useState("");
@@ -77,7 +87,9 @@ export function LeaveScreen() {
   const [photos, setPhotos] = useState<File[]>([]);
   const [photoCount, setPhotoCount] = useState(0);
   const [photosCleared, setPhotosCleared] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
+  const [hydratedKey, setHydratedKey] = useState("");
+  const [switchConfirm, setSwitchConfirm] = useState(false);
+  const [clearConfirm, setClearConfirm] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [marks, setMarks] = useState<Record<string, string>>({});
@@ -90,67 +102,38 @@ export function LeaveScreen() {
   const [nextDate, setNextDate] = useState("");
   const [nextTime, setNextTime] = useState("");
   const [nextReady, setNextReady] = useState(false);
-  const requestKey = `${requestedJob}\n${requestedBusiness}`;
-  const requestSeen = useRef(requestKey);
-  if (requestSeen.current !== requestKey) {
-    requestSeen.current = requestKey;
-    setPicking(false);
-    setFetched(null);
-    setFetchDone(false);
-    setProfile(null);
-    setProfileMiss(false);
-    setResult(null);
-    setFinished(null);
-    setGone(false);
-  }
   const current = finished ?? visit;
-  const draftCache = useRef<string | null>(null);
-  const nextCache = useRef<string | null>(null);
-  const stored = useSyncExternalStore(
-    () => () => {},
-    () => {
-      if (draftCache.current === null) draftCache.current = readLeaveSnapshot();
-      return draftCache.current;
-    },
-    () => "",
-  );
-  const nextStored = useSyncExternalStore(
-    () => () => {},
-    () => {
-      if (nextCache.current === null) nextCache.current = readLeaveNext();
-      return nextCache.current;
-    },
-    () => "",
-  );
-  if (ready && !hydrated && stored !== "") {
-    setHydrated(true);
-    if (stored !== "\0" && visit && visitState !== "mismatch") {
-      const draft = parseLeaveDraft(stored);
-      if (draft && draft.jobId === visit.jobId) {
-        setChecked(draft.checked);
-        setStep(draft.step);
-        setOutcome(draft.outcome || null);
-        setNotes(draft.notes);
-        setIssues(draft.issues);
-        setIncludeVoucher(draft.includeVoucher);
-        setIncludeReview(draft.includeReview);
-        setPhotoCount(draft.photoCount);
-        setPhotosCleared(draft.photoCount > 0);
-      }
-    }
-  }
-  if (hydrated && result?.outcome === "return" && current && !nextReady && nextStored !== "") {
+  const scopeKey = visit ? leaveDraftScopeKey(visit) : "";
+  const hydrated = ready && fetchDone && (!visit || hydratedKey === scopeKey);
+  // Hydrate only once the actual visit and brand are known. The old draft is
+  // read from its own scope and can't overwrite a different visit's input.
+  useEffect(() => {
+    if (!ready || !fetchDone || !visit || hydratedKey === scopeKey) return;
+    const saved = parseLeaveDraft(readLeaveSnapshot(visit, initialVisit.current));
+    setChecked(saved?.checked ?? []);
+    setStep(saved?.step ?? "checklist");
+    setOutcome(saved?.outcome || null);
+    setNotes(saved?.notes ?? "");
+    setIssues(saved?.issues ?? "");
+    setIncludeVoucher(saved?.includeVoucher ?? false);
+    setIncludeReview(saved?.includeReview ?? false);
+    setPhotoCount(saved?.photoCount ?? 0);
+    setPhotos([]);
+    setPhotosCleared(Boolean(saved?.photoCount));
+    setHydratedKey(scopeKey);
+  }, [ready, fetchDone, scopeKey, hydratedKey, visit?.jobId, visit?.business]);
+
+  useEffect(() => {
+    if (!hydrated || result?.outcome !== "return" || !current || nextReady) return;
+    const saved = parseLeaveNext(readLeaveNext(current));
+    if (saved) { setNextDate(saved.date); setNextTime(saved.time); }
     setNextReady(true);
-    const saved = nextStored === "\0" ? null : parseLeaveNext(nextStored);
-    if (saved?.jobId === current.jobId) {
-      setNextDate(saved.date);
-      setNextTime(saved.time);
-    }
-  }
+  }, [hydrated, result, current?.jobId, current?.business, nextReady]);
 
   const currentDraft = useCallback((): LeaveDraft => {
     return {
       jobId: visit?.jobId ?? "",
+      business: visit?.business,
       step,
       checked,
       outcome: outcome ?? "",
@@ -160,12 +143,12 @@ export function LeaveScreen() {
       includeVoucher,
       includeReview,
     };
-  }, [visit?.jobId, step, checked, outcome, notes, issues, photoCount, includeVoucher, includeReview]);
+  }, [visit?.jobId, visit?.business, step, checked, outcome, notes, issues, photoCount, includeVoucher, includeReview]);
 
   useEffect(() => {
     if (!ready) return;
-    const local = loadVisit();
-    if (!leaveNeedsServerVisit(local, requestedJob)) {
+    const local = initialVisit.current ?? null;
+    if (!leaveNeedsServerVisit(local, requestedJob, requestedBusiness)) {
       setFetchDone(true);
       return;
     }
@@ -176,7 +159,7 @@ export function LeaveScreen() {
     getJobs<{ visit: ActiveVisit | null }>(`/jobs/api/leave/open?${query}`)
       .then((body) => {
         if (cancel || !body.visit) return;
-        if (requestedJob && !sameJobId(body.visit.jobId, requestedJob)) return;
+        if (!leaveVisitForRequest(body.visit, requestedJob, requestedBusiness)) return;
         saveVisit(body.visit);
         setFetched(body.visit);
       })
@@ -203,14 +186,17 @@ export function LeaveScreen() {
     return () => { cancel = true; };
   }, [visit?.jobId, visit?.business, visit?.title]);
 
+  const profileJobId = visit?.jobId || requestedJob;
+  const profileBusiness = visit?.business || (isBusiness(requestedBusiness) ? requestedBusiness : "");
   useEffect(() => {
-    const jobId = visit?.jobId || requestedJob;
-    const business = visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
+    const jobId = profileJobId;
+    const business = profileBusiness;
     if (!jobId || !isBusiness(business)) return;
     let cancel = false;
     postJobs<{ job: { address?: string; title?: string; customer?: string; status?: string; business: Business; departedAt?: string; visitDepartedAt?: string; departSkippedAt?: string; contacts?: { name?: string; role?: string; phone?: string }[] } }>("/jobs/api/job", { action: "load", business, jobId })
       .then((body) => {
         if (cancel) return;
+        if (body.job.business !== business) { setProfileMiss(true); return; }
         const listed = body.job.contacts ?? [];
         const tenant = listed.find((contact) => contact.role === "tenant")?.name || body.job.customer || "";
         setTenants(listed.flatMap((contact) => {
@@ -230,7 +216,7 @@ export function LeaveScreen() {
       })
       .catch(() => { if (!cancel) setProfileMiss(true); });
     return () => { cancel = true; };
-  }, [visit?.jobId, visit?.business, requestedJob, requestedBusiness]);
+  }, [profileJobId, profileBusiness]);
 
   useEffect(() => {
     if (!fetchDone || (!picking && (requestedJob || visit))) return;
@@ -287,7 +273,8 @@ export function LeaveScreen() {
   }
 
   async function catchDepart() {
-    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    if (!isBusiness(requestedBusiness)) { setError("Choose the job and its company first. Nothing was sent."); return; }
+    const business = requestedBusiness;
     setCatchBusy(true);
     setError("");
     try {
@@ -308,7 +295,8 @@ export function LeaveScreen() {
   }
 
   async function catchSkipToSms() {
-    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    if (!isBusiness(requestedBusiness)) { setError("Choose the job and its company first. Nothing was sent."); return; }
+    const business = requestedBusiness;
     setCatchBusy(true);
     setError("");
     try {
@@ -330,7 +318,8 @@ export function LeaveScreen() {
   }
 
   async function catchSkipDepart() {
-    const business = requestedBusiness === "emporo" ? "emporo" : "emoro";
+    if (!isBusiness(requestedBusiness)) { setError("Choose the job and its company first. Nothing was sent."); return; }
+    const business = requestedBusiness;
     setCatchBusy(true);
     setError("");
     try {
@@ -358,8 +347,9 @@ export function LeaveScreen() {
   }
 
   function clearDeparture() {
-    clearVisit();
-    clearStoredLeaveDraft();
+    const target = visit ?? leaveVisitForRequest(loaded, requestedJob, requestedBusiness);
+    clearVisitIfMatches(target);
+    clearStoredLeaveDraft(target, initialVisit.current);
     setGone(true);
     router.push("/jobs");
     router.refresh();
@@ -367,18 +357,22 @@ export function LeaveScreen() {
 
   function leaveDone() {
     try {
-      sessionStorage.removeItem(invoiceDraftKey);
+      if (invoiceOpen && current) {
+        const key = scopedInvoiceDraftKey(invoiceDraftKey, current.business, current.jobId);
+        const stored = JSON.parse(sessionStorage.getItem(key) ?? "null") as { jobId?: string; business?: string } | null;
+        if (stored?.jobId?.replace(/-/g,"") === current.jobId.replace(/-/g,"") && stored?.business === current.business) sessionStorage.removeItem(key);
+      }
     } catch {
       // Ignore a blocked store.
     }
-    clearLeaveNext();
+    clearLeaveNext(current);
     router.push("/jobs");
     router.refresh();
   }
 
   useEffect(() => {
     if (!nextReady || result?.outcome !== "return" || !current) return;
-    writeLeaveNext({ jobId: current.jobId, date: nextDate, time: nextTime });
+    writeLeaveNext({ jobId: current.jobId, business: current.business, date: nextDate, time: nextTime });
   }, [nextReady, result, current, nextDate, nextTime]);
 
   const headerBusiness: Business | "" = profile?.business || visit?.business || (requestedBusiness === "emporo" || requestedBusiness === "emoro" ? requestedBusiness : "");
@@ -394,14 +388,39 @@ export function LeaveScreen() {
       .catch(() => undefined);
     return () => { cancel = true; };
   }, [outcome, visit?.jobId, visit?.address, requestedJob, headerBusiness, profile?.address]);
+  function requestClear() {
+    if (busy || catchBusy) return;
+    if (visit && leaveDraftDirty(currentDraft())) { setClearConfirm(true); return; }
+    clearDeparture();
+  }
+
+  function requestSwitch() {
+    if (busy || catchBusy) return;
+    if (picking) { setPicking(false); return; }
+    if (photos.length > 0) { setSwitchConfirm(true); return; }
+    setPicking(true);
+  }
+
   const jobHeader = (
+    <>
     <LeaveJobHeader
       address={profile?.address || result?.address || visit?.address || ""}
       title={result?.jobTitle || visit?.title || ""}
       tenant={profile?.tenant || result?.tenant || ""}
       business={headerBusiness}
-      onSwitch={requestedJob || visit ? () => setPicking((open) => !open) : undefined}
+      onSwitch={(requestedJob || visit) && !busy && !catchBusy ? requestSwitch : undefined}
     />
+    {clearConfirm ? <section className="rounded-2xl border border-neutral-300 p-3 space-y-2" role="alert">
+      <p>Clearing this departure will also discard this job's unsaved checklist, notes and selected photos. Other jobs stay untouched.</p>
+      <JobsButton type="button" variant="outline" onClick={() => setClearConfirm(false)}>Keep this draft</JobsButton>
+      <JobsButton type="button" onClick={clearDeparture}>Clear this departure and draft</JobsButton>
+    </section> : null}
+    {switchConfirm ? <section className="rounded-2xl border border-neutral-300 p-3 space-y-2" role="alert">
+      <p>Your notes and checklist stay with this job. Selected photos cannot be retained when switching; you will need to select them again.</p>
+      <JobsButton type="button" variant="outline" onClick={() => setSwitchConfirm(false)}>Stay on this job</JobsButton>
+      <JobsButton type="button" onClick={() => { setSwitchConfirm(false); setPicking(true); }}>Switch job</JobsButton>
+    </section> : null}
+    </>
   );
 
   if (picking && (ready && hydrated && fetchDone)) {
@@ -529,8 +548,9 @@ export function LeaveScreen() {
       <KeepPage>
       <Screen title="Leave" back={<BackLink href="/jobs" />}>
         {requestedJob || blocked ? jobHeader : null}
-        {!blocked && requestedJob && !profile && !profileMiss ? <Spinner label="Opening" /> : null}
-        {!blocked && requestedJob && (profileMiss || (profile && !leaveDepartCatchHidden(profile))) ? (
+        {!blocked && requestedJob && !isBusiness(requestedBusiness) ? <Alert>Choose this job from Jobs so its company can be confirmed. Nothing was sent.</Alert> : null}
+        {!blocked && requestedJob && isBusiness(requestedBusiness) && !profile && !profileMiss ? <Spinner label="Opening" /> : null}
+        {!blocked && requestedJob && isBusiness(requestedBusiness) && (profileMiss || (profile && !leaveDepartCatchHidden(profile))) ? (
           <>
             <button type="button" disabled={catchBusy} onClick={() => void catchSkipToSms()} className="min-h-11 rounded-full bg-black px-4 text-left text-base font-semibold text-white disabled:opacity-40">{leaveSkipSmsLabel}</button>
             <ActionHint id="leaveSkipSms" />
@@ -558,7 +578,7 @@ export function LeaveScreen() {
         ) : (
           <LeaveJobPicker jobs={choices} />
         )}
-        {blocked ? <VisitSwitch onClear={clearDeparture} /> : null}
+        {blocked ? <VisitSwitch onClear={requestClear} onSwitch={requestSwitch} /> : null}
       </Screen>
       </KeepPage>
     );
@@ -571,7 +591,7 @@ export function LeaveScreen() {
           {jobHeader}
           <Alert>This page was opened for a different job. The open visit is still {visit.title}.</Alert>
           <p className="text-base">{visit.address}</p>
-          <VisitSwitch onClear={clearDeparture} />
+          <VisitSwitch onClear={requestClear} onSwitch={requestSwitch} />
         </Screen>
       </KeepPage>
     );
@@ -588,7 +608,7 @@ export function LeaveScreen() {
           <JobsButton type="button" onClick={() => setContinuedStale(true)}>
             Continue
           </JobsButton>
-          <VisitSwitch onClear={clearDeparture} />
+          <VisitSwitch onClear={requestClear} onSwitch={requestSwitch} />
         </Screen>
       </KeepPage>
     );
@@ -615,6 +635,7 @@ export function LeaveScreen() {
   }
 
   async function send(files: File[]) {
+    if (!visit) return;
     setDrop(null);
     setBusy("Sending");
     setError("");
@@ -633,9 +654,9 @@ export function LeaveScreen() {
     try {
       const next = await postJobsForm<LeaveResult>("/jobs/api/leave", form);
       if (visit) setFinished(visit);
-      writeInvoiceHandoff({ jobId: visit?.jobId ?? "", notes, issues, outcome: outcome ?? "" });
-      clearVisit();
-      clearStoredLeaveDraft();
+      writeInvoiceHandoff({ jobId: visit.jobId, business: visit.business, notes, issues, outcome: outcome ?? "" });
+      clearVisitIfMatches(visit);
+      clearStoredLeaveDraft(visit, initialVisit.current);
       setResult(next);
     } catch (reason) {
       if (reason instanceof JobsClientError && reason.status === 401) {
@@ -655,7 +676,7 @@ export function LeaveScreen() {
   async function submit(allowDrop: boolean) {
     setError("");
     setDrop(null);
-    if (!outcome) return;
+    if (!outcome || (photosCleared && photos.length === 0)) return;
     try {
       setBusy("Compressing photos");
       const compressed = photos.length > 0 ? await compressJobPhotos(photos) : [];
@@ -714,7 +735,7 @@ export function LeaveScreen() {
           allowManual={departOffer.contacts.length === 0}
         />
       ) : null}
-      <VisitSwitch onClear={clearDeparture} />
+      {!busy && !catchBusy ? <VisitSwitch onClear={requestClear} onSwitch={requestSwitch} /> : null}
       {summary ? <ErrorBanner message={summary} /> : null}
       {busy ? <Spinner label={busy} /> : null}
 
@@ -788,7 +809,7 @@ export function LeaveScreen() {
             <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className={`${fieldClass} py-3`} />
           </label>
           <label className="flex flex-col gap-2 text-base">
-            Other issues found (optional, saved to Notion only, not in the SMS or the property-manager email)
+            Other issues found (optional, recorded with the visit; not in the SMS or property-manager email)
             <textarea value={issues} onChange={(event) => setIssues(event.target.value)} rows={3} className={`${fieldClass} py-3`} />
           </label>
           <Marked active={Object.keys(marks)[0] === "photos"} className="flex flex-col gap-2">
@@ -815,10 +836,13 @@ export function LeaveScreen() {
             <FieldReason message={marks.photos ?? ""} />
           </Marked>
           {photos.length === 0 && photosCleared ? (
-            <p>The photos were cleared when the page reloaded. Add them again if you still want them with this visit.</p>
+            <section className="rounded-2xl border border-neutral-300 p-3 space-y-2" role="alert">
+              <p>Previously selected photos were not retained. Select them again, or explicitly continue without those photos.</p>
+              <JobsButton type="button" variant="outline" onClick={() => { setPhotosCleared(false); setPhotoCount(0); }}>Continue without these photos</JobsButton>
+            </section>
           ) : null}
           <ErrorBanner message={error} />
-          <JobsButton type="button" onClick={() => submit(false)}>
+          <JobsButton type="button" disabled={photosCleared && photos.length === 0} onClick={() => submit(false)}>
             Submit
           </JobsButton>
           <ActionHint id="leaveSubmit" />
