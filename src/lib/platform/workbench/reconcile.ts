@@ -1,11 +1,12 @@
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
-import { sha256Hex } from "@/lib/platform/quotes/online/hash";
+import { canonicalJson, sha256Hex } from "@/lib/platform/quotes/online/hash";
 import type {
   EvidenceMatchResult,
   JobCoreRecord,
   WorkbenchCalendarEvent,
   WorkbenchEvidenceEvent,
   WorkbenchMatchStatus,
+  WorkbenchMatchChoice,
   WorkbenchReviewItem,
   WorkbenchSyncCursor,
   WorkbenchSyncHealth,
@@ -68,9 +69,9 @@ function jobMatchesAddressOrContact(job: JobCoreRecord, event: WorkbenchEvidence
   if (event.address && similarAddress(job.address, event.address)) return true;
   const phone = (event.contactPhone ?? "").replace(/\D/g, "");
   const jobPhone = job.tenantPhone.replace(/\D/g, "");
-  if (phone && jobPhone && phone.slice(-8) === jobPhone.slice(-8)) return true;
+  if (phone.length>=8 && jobPhone.length>=8 && !/^(\d)\1+$/.test(phone) && !/^(\d)\1+$/.test(jobPhone) && phone.slice(-8) === jobPhone.slice(-8)) return true;
   const name = (event.contactName ?? "").trim().toLowerCase();
-  if (name && job.tenantName.trim().toLowerCase() === name) return true;
+  if (name && !/^(unknown|unknow|vacant|n\/?a)(?:\b|$)/i.test(name) && job.tenantName.trim().toLowerCase() === name) return true;
   return false;
 }
 
@@ -103,16 +104,22 @@ export function matchEvidenceToJobs(
 ): EvidenceMatchResult {
   const pool = jobs.filter((job) => job.business === event.business || !event.business);
   const threadHits = uniqueJobs(pool.filter((job) => jobMatchesThread(job, event.threadId)));
-  const workOrderHits = uniqueJobs(pool.filter((job) => jobMatchesWorkOrder(job, event.workOrderNumber)));
+  const workOrderHits = uniqueJobs(jobs.filter((job) => jobMatchesWorkOrder(job, event.workOrderNumber)));
   const addressHits = uniqueJobs(jobs.filter((job) => jobMatchesAddressOrContact(job, event)));
   const addressCluster = sameAddressCluster(jobs, event.address ?? "");
   const boundHits=event.boundJobId?pool.filter(j=>compactId(j.jobId)===compactId(event.boundJobId)):[];
   const calendarHits=event.calendarEventId?pool.filter(j=>j.calendarEventId===event.calendarEventId):[];
-  const candidates = event.calendarEventId||event.boundJobId?uniqueJobs([...boundHits,...calendarHits]):uniqueJobs([...threadHits, ...workOrderHits, ...addressHits, ...addressCluster]);
+  // A previously bound Gmail thread cannot hide a contradictory work order.
+  // Calendar IDs remain authoritative only for the specific linked visit.
+  const exactHits=uniqueJobs([...boundHits,...calendarHits,...threadHits,...workOrderHits]);
+  const candidates = event.calendarEventId?uniqueJobs([...boundHits,...calendarHits]):event.boundJobId?exactHits:uniqueJobs([...exactHits,...addressHits,...addressCluster]);
 
   const sameAddressMulti = addressCluster.length > 1;
   const dualCompany = dualCompanySimilarAddress(addressCluster.length > 0 ? addressCluster : candidates);
-  const ambiguous = (event.calendarEventId||event.boundJobId?false:sameAddressMulti || dualCompany) || candidates.length > 1 || candidates.some(j=>j.business!==event.business);
+  // Being the sole search result is not itself reliable proof. A weak match
+  // needs a deliberate choice even when only one candidate is currently known.
+  const soleWeak=candidates.length===1&&!exactHits.some(j=>j.business===candidates[0]!.business&&j.jobId===candidates[0]!.jobId);
+  const ambiguous = (event.calendarEventId||event.boundJobId?false:sameAddressMulti || dualCompany) || candidates.length > 1 || candidates.some(j=>j.business!==event.business)||soleWeak;
 
   let matchStatus: WorkbenchMatchStatus = "unmatched";
   let matchedJobId: string | null = null;
@@ -144,6 +151,38 @@ export function matchEvidenceToJobs(
     claimsBooked: event.claimsBooked === true,
     inferredStatus: event.inferredStatus ?? "",
   };
+}
+
+/** For identifying one email, only that company's Platform and Gmail need to be fresh. */
+export function matchChoiceSourcesFresh(cursors:readonly WorkbenchSyncCursor[],business:string,now:string):boolean{
+ return ["platform","gmail"].every(source=>cursors.some(c=>c.source===source&&c.business===business&&c.status==="healthy"&&c.lastSuccessAt&&Number.isFinite(Date.parse(c.lastSuccessAt))&&Date.parse(now)>=Date.parse(c.lastSuccessAt)&&Date.parse(now)-Date.parse(c.lastSuccessAt)<=30*60000));
+}
+export function matchChoiceSourceHash(event:WorkbenchEvidenceEvent):string{
+  return sha256Hex(canonicalJson(event));
+}
+export function matchChoiceCandidatesHash(event:WorkbenchEvidenceEvent,jobs:readonly JobCoreRecord[]):string{
+  const ids=new Set(matchEvidenceToJobs(event,jobs).candidateJobIds);
+  const identity=jobs.filter(j=>ids.has(j.jobId)).map(j=>({
+    business:j.business,id:j.jobId,address:addressKey(j.address),title:j.title??"",workOrderNumber:j.workOrderNumber??"",
+    threadId:j.emailThreadId??"",
+  })).sort((a,b)=>canonicalJson(a).localeCompare(canonicalJson(b)));
+  return sha256Hex(canonicalJson(identity));
+}
+/** A staff choice is scoped to one immutable message and exact candidate set.
+ * Invalidated choices require review again even if a different unique match appears. */
+export function resolvedEvidenceMatch(event:WorkbenchEvidenceEvent,jobs:readonly JobCoreRecord[],choices:readonly WorkbenchMatchChoice[]=[]):EvidenceMatchResult{
+  const raw=matchEvidenceToJobs(event,jobs);
+  const applicable=choices.filter(c=>c.source===event.source&&c.business===event.business&&c.externalId===event.externalId).sort((a,b)=>b.version-a.version);
+  if(!applicable.length)return raw;
+  const c=applicable[0]!;
+  if(!Number.isSafeInteger(c.version)||c.version<1)return raw;
+  const changed={...raw,matchedJobId:null,matchStatus:"ambiguous_manual" as const,choiceState:"changed" as const,choiceVersion:c.version};
+  if(applicable.length>1&&applicable[1]!.version===c.version)return changed;
+  if(c.reopenedAt||c.sourceHash!==matchChoiceSourceHash(event)||c.candidateHash!==matchChoiceCandidatesHash(event,jobs))return changed;
+  if(c.jobId===null)return {...raw,matchedJobId:null,matchStatus:"unmatched",choiceState:"none",choiceVersion:c.version};
+  const exact=jobs.filter(j=>j.jobId===c.jobId&&j.business===c.business);
+  if(exact.length!==1||!raw.candidateJobIds.includes(c.jobId))return changed;
+  return {...raw,matchedJobId:c.jobId,matchStatus:"matched",choiceState:"selected",choiceVersion:c.version};
 }
 
 export function calendarEventMatchesJob(
@@ -197,6 +236,7 @@ export function reconcileWorkbenchEvidence(input: {
   evidence: readonly WorkbenchEvidenceEvent[];
   calendarEvents: readonly WorkbenchCalendarEvent[];
   cursors: readonly WorkbenchSyncCursor[];
+  choices?:readonly WorkbenchMatchChoice[];
   now?: string;
 }): {
   matches: EvidenceMatchResult[];
@@ -206,7 +246,7 @@ export function reconcileWorkbenchEvidence(input: {
   sync: WorkbenchSyncHealth;
 } {
   const now = input.now ?? new Date().toISOString();
-  const matches = input.evidence.map((event) => matchEvidenceToJobs(event, input.jobs));
+  const matches = input.evidence.map((event) => resolvedEvidenceMatch(event, input.jobs,input.choices));
   const reviewItems: WorkbenchReviewItem[] = [];
   const unverifiedJobIds: string[] = [];
   const displayedStatus: Record<string, string> = {};
@@ -238,8 +278,9 @@ export function reconcileWorkbenchEvidence(input: {
         business: event.business,
         kind: "ambiguous_match",
         priority: safety ? "urgent" : "normal",
-        title: "Ambiguous Match",
-        summary: event.summary || "Email or calendar evidence matches more than one job.",
+        draftVersion:(match.choiceVersion??0)+1,
+        title: match.choiceState==="changed"?"Matching evidence changed — review again":match.candidateJobIds.length===1?"Possible match — verify":"Choose matching job",
+        summary: event.summary || "Email or calendar evidence does not identify a single verified job.",
         evidenceSource: event.source,
         conflictWarnings: ["Ambiguous Match"],
         evidenceSnapshotHash: match.payloadHash,
@@ -252,10 +293,10 @@ export function reconcileWorkbenchEvidence(input: {
       }));
     }
 
-    const target = job ?? (match.candidateJobIds.length === 1
-      ? input.jobs.find((row) => row.jobId === match.candidateJobIds[0]&&row.business===event.business)
-      : undefined);
-    if(match.matchStatus==="unmatched"&&event.source==="gmail"&&event.direction==="inbound"&&/\b(?:work\s*order|maintenance request|repair request)\b/i.test(event.summary)){
+    // A plausible but unverified candidate must not inherit the evidence or
+    // calendar badge. Leave the conflict unbound until confirmed.
+    const target = job;
+    if(match.matchStatus==="unmatched"&&match.choiceState!=="none"&&event.source==="gmail"&&event.direction==="inbound"&&/\b(?:work\s*order|maintenance request|repair request)\b/i.test(event.summary)){
       reviewItems.push(buildReviewItem({jobId:null,business:event.business,kind:"ambiguous_match",priority:"normal",title:"New work email — needs job matching",summary:event.summary,evidenceSource:"gmail",conflictWarnings:["No existing job matched; no job created"],evidenceSnapshotHash:match.payloadHash,createdAt:now,payload:{externalId:event.externalId,threadId:event.threadId,sends:false}}));
     }
     if (event.calendarStatus==="cancelled"&&job){

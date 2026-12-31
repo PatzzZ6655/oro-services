@@ -78,6 +78,8 @@ export type RuleEvaluation = {
 export type IntelligenceJobInput = {
   job: JobCoreRecord;
   evidence: readonly WorkbenchEvidenceEvent[];
+  /** Server-only verified full-pool matches, not accepted from browser requests. */
+  verifiedEvidenceIds?:readonly string[];
   calendarEvents: readonly WorkbenchCalendarEvent[];
   dataStale: boolean;
   now?: string;

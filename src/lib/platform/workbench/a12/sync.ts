@@ -1,14 +1,15 @@
+import {withMatchOptions} from "../match-options";
 import type {Business} from "@/lib/jobs-app/types";
 import type {Query} from "@/lib/jobs/queries";
 import {buildWorkbenchSnapshot,parseWorkbenchBusiness} from "@/lib/platform/workbench/aggregator";
 import {readPlatformWorkbench} from "@/lib/platform/workbench/connectors/platform-reader";
 import {type PlatformReadResult,type SourceHealthChip,defaultCursor} from "@/lib/platform/workbench/connectors/types";
-import {reconcileWorkbenchEvidence,matchEvidenceToJobs} from "@/lib/platform/workbench/reconcile";
+import {reconcileWorkbenchEvidence,resolvedEvidenceMatch} from "@/lib/platform/workbench/reconcile";
 import {buildReviewItem,uniqueReviewItems,sortReviewQueue} from "@/lib/platform/workbench/review";
 import {summarizeJobIntelligence} from "@/lib/platform/workbench/intelligence/summarizer";
 import {canonicalJson} from "@/lib/platform/quotes/online/hash";
 import {filterTrackerJobs,isUrgentJob} from "@/lib/platform/workbench/job-facade";
-import type {WorkbenchCalendarEvent,WorkbenchEvidenceEvent,WorkbenchReviewItem,WorkbenchSource,WorkbenchSyncCursor,WorkbenchSnapshot} from "@/lib/platform/workbench/types";
+import type {WorkbenchCalendarEvent,WorkbenchEvidenceEvent,WorkbenchMatchChoice,WorkbenchReviewItem,WorkbenchSource,WorkbenchSyncCursor,WorkbenchSnapshot} from "@/lib/platform/workbench/types";
 import {createA12CalendarClient,mergeCalendarBatch,type A12CalendarClient} from "./calendar";
 import {createA12GmailClient,evidenceFromGmail,type A12GmailClient} from "./gmail";
 import {commitA12State,emptyA12State,loadA12State,type A12State} from "./store";
@@ -43,9 +44,9 @@ function calendarView(s:A12State,now=new Date().toISOString()):WorkbenchCalendar
 export function a12Snapshot(state:A12State,business:unknown="all",now=new Date().toISOString()):WorkbenchSnapshot{
  const sources=chips(state,now),stale=sources.some(c=>c.dataStale);
  const snapshot=buildWorkbenchSnapshot({jobs:state.jobs,evidence:state.evidence,calendarEvents:calendarView(state,now),cursors:state.cursors,activity:state.activity,
-   seedReviews:state.reviews,business:parseWorkbenchBusiness(business),now,sourceMode:stale?"stale":"live",sources});
+   seedReviews:state.reviews,choices:state.matchChoices,business:parseWorkbenchBusiness(business),now,sourceMode:stale?"stale":"live",sources});
  // Authoritative durable queue only: dismissed/superseded items do not reappear from preview recomputation.
- snapshot.review.items=sortReviewQueue(state.reviews.filter(i=>i.status!=="dismissed"&&(snapshot.business==="all"||i.business===snapshot.business)));
+ snapshot.review.items=withMatchOptions(sortReviewQueue(state.reviews.filter(i=>i.status!=="dismissed"&&(snapshot.business==="all"||i.business===snapshot.business))),state.jobs,state.evidence,state.matchChoices,state.cursors,now);
  snapshot.review.empty=snapshot.review.items.length===0;
  snapshot.durable=true;snapshot.revision=state.revision;snapshot.unrouted=state.unrouted;
  if(snapshot.business==="all")snapshot.unroutedEvidence=state.unroutedMessages.slice(0,50).map(m=>({id:m.id,threadId:m.threadId,subject:(m.headers.subject??"Work message").slice(0,200),occurredAt:m.internalDate}));
@@ -55,7 +56,7 @@ export function a12Snapshot(state:A12State,business:unknown="all",now=new Date()
  for(const card of snapshot.tracker.jobs){
    const job=state.jobs.find(j=>j.jobId===card.jobId&&j.business===card.business);
    if(!job)continue;
-   const hints=state.evidence.filter(e=>e.business===job.business&&e.deadlineHint&&matchEvidenceToJobs(e,state.jobs).matchedJobId===job.jobId).sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt));
+   const hints=state.evidence.filter(e=>e.business===job.business&&e.deadlineHint&&resolvedEvidenceMatch(e,state.jobs,state.matchChoices).matchedJobId===job.jobId).sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt));
    if(hints.length){card.emailDeadlineHint=hints[0]!.deadlineHint;card.emailDeadlineEvidence=hints[0]!.externalId}
  }
  return snapshot;
@@ -63,11 +64,14 @@ export function a12Snapshot(state:A12State,business:unknown="all",now=new Date()
 export async function a12Intelligence(state:A12State,business:unknown,now=new Date().toISOString()){
  const stale=chips(state,now).some(x=>x.dataStale);
  const jobs=filterTrackerJobs(state.jobs,parseWorkbenchBusiness(business));
- const summaries=await Promise.all(jobs.map(job=>summarizeJobIntelligence({job,evidence:state.evidence.filter(e=>e.business===job.business&&matchEvidenceToJobs(e,state.jobs).matchedJobId===job.jobId),calendarEvents:calendarView(state,now),dataStale:stale,now},{env:{}})));
+ const summaries=await Promise.all(jobs.map(job=>{
+   const evidence=state.evidence.filter(e=>e.business===job.business&&resolvedEvidenceMatch(e,state.jobs,state.matchChoices).matchedJobId===job.jobId);
+   return summarizeJobIntelligence({job,evidence,verifiedEvidenceIds:evidence.map(e=>e.source+":"+e.business+":"+e.externalId),calendarEvents:calendarView(state,now),dataStale:stale,now},{env:{}});
+ }));
  return {summaries,stale};
 }
 async function deriveReviews(state:A12State,now:string):Promise<WorkbenchReviewItem[]>{
- const cv=calendarView(state,now);const r=reconcileWorkbenchEvidence({jobs:state.jobs,evidence:state.evidence,calendarEvents:cv,cursors:state.cursors,now});
+ const cv=calendarView(state,now);const r=reconcileWorkbenchEvidence({jobs:state.jobs,evidence:state.evidence,calendarEvents:cv,cursors:state.cursors,choices:state.matchChoices,now});
  const {summaries,stale}=await a12Intelligence(state,"all",now);
  const derived:WorkbenchReviewItem[]=[];
  for(const s of summaries){
@@ -89,7 +93,15 @@ async function deriveReviews(state:A12State,now:string):Promise<WorkbenchReviewI
  }
  // One live queue item per job and review kind. Distinct unbound emails are
  // retained individually; explicit cancellations outrank less certain claims.
- const ranked=uniqueReviewItems([...r.reviewItems,...derived]);
+ const resolved=state.reviews.filter(i=>{
+   if(i.kind!=="ambiguous_match"||i.status!=="approved"||!i.payload.matchChoice)return false;
+   const c=i.payload.matchChoice as WorkbenchMatchChoice;
+   const e=state.evidence.find(event=>event.source===c.source&&event.business===c.business&&event.externalId===c.externalId);
+   if(!e)return false;
+   const m=resolvedEvidenceMatch(e,state.jobs,state.matchChoices);
+   return (m.choiceState==="selected"||m.choiceState==="none")&&m.choiceVersion===c.version;
+ });
+ const ranked=uniqueReviewItems([...r.reviewItems,...derived,...resolved]);
  const evidenceTime=(item:WorkbenchReviewItem)=>{const id=item.payload.externalId;return typeof id==="string"?Date.parse(state.evidence.find(e=>e.business===item.business&&e.externalId===id)?.occurredAt??"")||0:Date.parse(item.createdAt)||0};
  const priority=(i:WorkbenchReviewItem)=>/explicit|cancellation|urgent job/i.test(i.title+" "+i.summary)?2:i.priority==="urgent"?1:0;
  ranked.sort((a,b)=>priority(b)-priority(a)||evidenceTime(b)-evidenceTime(a)||a.idempotencyKey.localeCompare(b.idempotencyKey));
@@ -153,6 +165,6 @@ export async function runA12Sync(input:A12SyncInput){
  next.sources=chips(next,now);next.reviews=await deriveReviews(next,now);
  const committed=await commitA12State(input.query,prior.revision,next,org);
  const snapshot=a12Snapshot(committed,input.business,now);
- const rec=reconcileWorkbenchEvidence({jobs:committed.jobs,evidence:committed.evidence,calendarEvents:calendarView(committed,now),cursors:committed.cursors,now});
+ const rec=reconcileWorkbenchEvidence({jobs:committed.jobs,evidence:committed.evidence,calendarEvents:calendarView(committed,now),cursors:committed.cursors,choices:committed.matchChoices,now});
  return {ok:true as const,dryRun:true as const,liveSend:false as const,writesDatabase:true as const,writesExternal:false as const,dataStale:snapshot.dataStale,sourceMode:snapshot.sourceMode,counts:{matched:rec.matches.filter(m=>m.matchStatus==="matched").length,ambiguous:rec.matches.filter(m=>m.matchStatus==="ambiguous_manual").length,unmatched:rec.matches.filter(m=>m.matchStatus==="unmatched").length,conflict:rec.reviewItems.length},cursors:snapshot.sync.cursors,sources:snapshot.sources,snapshot};
 }

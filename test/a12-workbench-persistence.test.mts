@@ -266,3 +266,63 @@ test("A9 production admission refuses an orphan N2 registry without 074 ledger",
   assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_074_ledger_mismatch"});
  }finally{await d.close()}
 });
+
+test("A12 staff match choice is exact, revision-bound, durable through sync and invalidated when the candidate scope changes",async()=>{
+ const d=await db();try{
+  const {emptyA12State,chooseA12Match,reopenA12Match}=await import("@/lib/platform/workbench/a12/store");
+  const {reconcileWorkbenchEvidence,resolvedEvidenceMatch}=await import("@/lib/platform/workbench/reconcile");
+  const first={...job1,calendarEventId:undefined,bookingConfirmed:false,scheduled:undefined,address:"1 Synthetic St"},other={...job2,address:first.address,calendarEventId:undefined,bookingConfirmed:false,scheduled:undefined};
+  const jobs=[first,other];
+  await d.query("ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS status_raw text,ADD COLUMN IF NOT EXISTS inactive boolean DEFAULT false,ADD COLUMN IF NOT EXISTS edited_at timestamptz,ADD COLUMN IF NOT EXISTS email_thread_id text");
+  for(const j of jobs)await d.query("INSERT INTO platform.jobs(notion_id,business,title,status,status_raw,contact_state,address,work_order_number,email_thread_id,edited_at) VALUES($1,$2,'Synthetic',$3,$3,'contact_pending',$4,$5,$6,$7)",[j.jobId,j.business,j.status,j.address,j.workOrderNumber,j.emailThreadId,now]);
+  const ev:WorkbenchEvidenceEvent={source:"gmail",business:"emoro",externalId:"choice-1",threadId:"new-fixture",address:first.address,summary:"Quote follow-up",occurredAt:now};
+  const none={...ev,externalId:"choice-none",summary:"Unrelated correspondence"};
+  const initial=emptyA12State();initial.updatedAt=now;initial.jobs=jobs;initial.evidence=[ev,none];
+  initial.cursors=(["platform","gmail"] as const).map(source=>({source,business:"emoro",windowStart:now,windowEnd:later,cursorToken:"fixture",lastSuccessAt:now,lastError:"",status:"healthy"}));
+  initial.reviews=reconcileWorkbenchEvidence({jobs,evidence:initial.evidence,calendarEvents:[],cursors:initial.cursors,now}).reviewItems;
+  const seeded=await commitA12State(d.query,0,initial);
+  const item=seeded.reviews.find(i=>i.payload.externalId===ev.externalId)!;
+  const args={revision:seeded.revision,business:"emoro" as const,idempotencyKey:item.idempotencyKey,evidenceSnapshotHash:item.evidenceSnapshotHash,now};
+  const beforeJobs=await d.query("SELECT to_jsonb(j) AS j FROM platform.jobs j ORDER BY notion_id"),beforeEv=await d.query("SELECT external_id,payload_hash,payload_json FROM platform.workbench_evidence_events ORDER BY external_id");
+  await assert.rejects(chooseA12Match(d.query,{...args,jobId:other.jobId}),A12Conflict);
+  await assert.rejects(chooseA12Match(d.query,{...args,jobId:"not-a-candidate"}),A12Conflict);
+  await assert.rejects(chooseA12Match(d.query,{...args,jobId:first.jobId,evidenceSnapshotHash:"changed"}),A12Conflict);
+  const chosen=await chooseA12Match(d.query,{...args,jobId:first.jobId});
+  assert.equal(chosen.matchChoices.length,1);assert.equal(chosen.matchChoices[0].jobId,first.jobId);
+  assert.equal(resolvedEvidenceMatch(ev,jobs,chosen.matchChoices).matchedJobId,first.jobId);
+  assert.equal(chosen.reviews.find(i=>i.id===item.id)?.status,"approved");
+  await assert.rejects(chooseA12Match(d.query,{...args,jobId:first.jobId}),A12Conflict);
+  const otherItem=chosen.reviews.find(i=>i.payload.externalId===none.externalId)!;
+  const noMatch=await chooseA12Match(d.query,{revision:chosen.revision,business:"emoro",idempotencyKey:otherItem.idempotencyKey,evidenceSnapshotHash:otherItem.evidenceSnapshotHash,jobId:null,now});
+  assert.equal(resolvedEvidenceMatch(none,jobs,noMatch.matchChoices).choiceState,"none");
+  assert.deepEqual(await d.query("SELECT to_jsonb(j) AS j FROM platform.jobs j ORDER BY notion_id"),beforeJobs);
+  assert.deepEqual(await d.query("SELECT external_id,payload_hash,payload_json FROM platform.workbench_evidence_events ORDER BY external_id"),beforeEv);
+  const gmail:A12GmailClient={configured:true,async read(){return {messages:[],historyId:"100",full:true,expired:false}}};
+  const calendar:A12CalendarClient={configured:true,async read(){return {events:[],nextToken:"cal",full:true,expired:false}}};
+  await runA12Sync({query:d.query,now:later,platformReader:async()=>platform(jobs),gmail,calendar});
+  const synced=await loadA12State(d.query,"oro",later);
+  assert.equal(synced.matchChoices.length,2);assert.equal(synced.reviews.some(i=>i.kind==="ambiguous_match"&&i.status==="pending"),false);
+  assert.equal(resolvedEvidenceMatch(ev,jobs,synced.matchChoices).matchedJobId,first.jobId);
+  assert.deepEqual(await d.query("SELECT matched_job_id,match_status FROM platform.workbench_evidence_events WHERE external_id=$1",[ev.externalId]),[{matched_job_id:first.jobId,match_status:"matched"}]);
+  const approved=synced.reviews.find(i=>i.payload.externalId===ev.externalId&&i.status==="approved")!;
+  assert.ok(approved);
+  const reopened=await reopenA12Match(d.query,{revision:synced.revision,business:"emoro",idempotencyKey:approved.idempotencyKey,evidenceSnapshotHash:approved.evidenceSnapshotHash,now:later});
+  assert.equal(resolvedEvidenceMatch(ev,jobs,reopened.matchChoices).choiceState,"changed");
+  const again=reopened.reviews.find(i=>i.status==="pending"&&i.payload.externalId===ev.externalId)!;
+  assert.equal(again.draftVersion,2);
+  const corrected=await chooseA12Match(d.query,{revision:reopened.revision,business:"emoro",idempotencyKey:again.idempotencyKey,evidenceSnapshotHash:again.evidenceSnapshotHash,jobId:first.jobId,now:later});
+  assert.equal(resolvedEvidenceMatch(ev,jobs,corrected.matchChoices).choiceState,"selected");
+  assert.equal(corrected.matchChoices.filter(c=>c.externalId===ev.externalId).length,2);
+  assert.ok(corrected.matchChoices.find(c=>c.externalId===ev.externalId&&c.version===1)?.reopenedAt);
+  const extra={...first,jobId:"another-fixture",workOrderNumber:"EMB-extra",emailThreadId:"another"};
+  const changedJobs=[...jobs,extra];
+  await runA12Sync({query:d.query,now:later,platformReader:async()=>platform(changedJobs),gmail,calendar});
+  const changed=await loadA12State(d.query,"oro",later);
+  assert.equal(resolvedEvidenceMatch(ev,changedJobs,changed.matchChoices).choiceState,"changed");
+  const reviewAgain=changed.reviews.find(i=>i.payload.externalId===ev.externalId);
+  assert.ok(reviewAgain);assert.equal(reviewAgain.draftVersion,3);assert.equal(reviewAgain.status,"pending");
+  assert.deepEqual(await d.query("SELECT matched_job_id,match_status FROM platform.workbench_evidence_events WHERE external_id=$1",[ev.externalId]),[{matched_job_id:null,match_status:"ambiguous_manual"}]);
+  assert.deepEqual(await d.query("SELECT external_id,payload_hash,payload_json FROM platform.workbench_evidence_events ORDER BY external_id"),beforeEv);
+  assert.deepEqual(await d.query("SELECT to_jsonb(j) AS j FROM platform.jobs j ORDER BY notion_id"),beforeJobs);
+ }finally{await d.close()}
+});

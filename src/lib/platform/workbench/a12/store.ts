@@ -2,18 +2,19 @@ import type {Query} from "@/lib/jobs/queries";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
 import {canonicalJson,sha256Hex} from "@/lib/platform/quotes/online/hash";
 import type {Business} from "@/lib/jobs-app/types";
-import type {JobCoreRecord,WorkbenchActivityEvent,WorkbenchEvidenceEvent,WorkbenchReviewItem,WorkbenchSyncCursor} from "@/lib/platform/workbench/types";
+import type {JobCoreRecord,WorkbenchActivityEvent,WorkbenchEvidenceEvent,WorkbenchMatchChoice,WorkbenchReviewItem,WorkbenchSyncCursor} from "@/lib/platform/workbench/types";
 import type {SourceHealthChip} from "@/lib/platform/workbench/connectors/types";
 import type {A12GmailMessage} from "./gmail";
 import type {StoredCalendarEvent} from "./calendar";
-import {matchEvidenceToJobs,reconcileWorkbenchEvidence} from "@/lib/platform/workbench/reconcile";
+import {isActiveJob} from "../job-facade";
+import {matchChoiceCandidatesHash,matchChoiceSourceHash,matchChoiceSourcesFresh,resolvedEvidenceMatch,reconcileWorkbenchEvidence} from "@/lib/platform/workbench/reconcile";
 
 export type A12State={
  revision:number;updatedAt:string;jobs:JobCoreRecord[];activity:Omit<WorkbenchActivityEvent,"occurredLabel">[];
- cursors:WorkbenchSyncCursor[];evidence:WorkbenchEvidenceEvent[];calendar:StoredCalendarEvent[];reviews:WorkbenchReviewItem[];
+ cursors:WorkbenchSyncCursor[];evidence:WorkbenchEvidenceEvent[];calendar:StoredCalendarEvent[];reviews:WorkbenchReviewItem[];matchChoices:WorkbenchMatchChoice[];
  sources:SourceHealthChip[];unrouted:number;unroutedMessages:A12GmailMessage[];acknowledgedUnrouted:{id:string;at:string}[];
 };
-export const emptyA12State=():A12State=>({revision:0,updatedAt:"",jobs:[],activity:[],cursors:[],evidence:[],calendar:[],reviews:[],sources:[],unrouted:0,unroutedMessages:[],acknowledgedUnrouted:[]});
+export const emptyA12State=():A12State=>({revision:0,updatedAt:"",jobs:[],activity:[],cursors:[],evidence:[],calendar:[],reviews:[],matchChoices:[],sources:[],unrouted:0,unroutedMessages:[],acknowledgedUnrouted:[]});
 export class A12Conflict extends Error{constructor(){super("Workbench changed during sync. Refresh and retry.");this.name="A12Conflict"}}
 function arr<T>(v:unknown):T[]{return Array.isArray(v)?v as T[]:[]}
 function iso(v:unknown){if(v instanceof Date)return v.toISOString();return typeof v==="string"&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():""}
@@ -35,6 +36,14 @@ async function loadInside(q:Query,org:string,now:string,lock=false):Promise<A12S
  state.calendar=cal.map(r=>r.payload_json);
  const reviews=await q<{payload_json:WorkbenchReviewItem;status:WorkbenchReviewItem["status"];created_at:Date;updated_at:Date}>("SELECT payload_json,status,created_at,updated_at FROM platform.workbench_review_items WHERE org_id=$1 AND active=true",[org]);
  state.reviews=reviews.map(r=>({...r.payload_json,status:r.status,createdAt:iso(r.created_at),updatedAt:iso(r.updated_at)}));
+ // Include the retained history even after a confirmed match leaves the active queue.
+ const choices=await q<{choice:WorkbenchMatchChoice}>(`SELECT payload_json->'payload'->'matchChoice' AS choice FROM platform.workbench_review_items
+    WHERE org_id=$1 AND kind='ambiguous_match' AND status='approved' AND updated_at>=$2
+      AND (payload_json->'payload') ? 'matchChoice' ORDER BY updated_at LIMIT 6001`,[org,from]);
+ if(choices.length>6000)throw Error("Workbench choice history cap exceeded.");
+ state.matchChoices=choices.map(r=>r.choice);
+ if(state.matchChoices.some(c=>!c||c.source!=="gmail"||!["emoro","emporo"].includes(c.business)||!c.externalId||!Number.isSafeInteger(c.version)||c.version<1||
+  !/^[a-f0-9]{64}$/.test(c.sourceHash)||!/^[a-f0-9]{64}$/.test(c.candidateHash)||(c.jobId!==null&&typeof c.jobId!=="string")))throw Error("Invalid workbench choice history.");
  return state;
 }
 export async function loadA12State(query:Query,org="oro",now=new Date().toISOString()):Promise<A12State>{
@@ -56,7 +65,7 @@ export async function commitA12State(query:Query,expected:number,next:A12State,o
  return runQueryTransaction(query,async tx=>{
   await lockRevision(tx,org,expected);
   const now=next.updatedAt;
-  const ev=next.evidence.map(e=>{const m=matchEvidenceToJobs(e,next.jobs);return {...e,matchedJobId:m.matchedJobId,matchStatus:m.matchStatus,payloadHash:sha256Hex(canonicalJson(e)),payload:e}});
+  const ev=next.evidence.map(e=>{const m=resolvedEvidenceMatch(e,next.jobs,next.matchChoices);return {...e,matchedJobId:m.matchedJobId,matchStatus:m.matchStatus,payloadHash:sha256Hex(canonicalJson(e)),payload:e}});
   if(new Set(ev.map(e=>e.source+":"+e.business+":"+e.externalId)).size!==ev.length)throw new Error("Duplicate evidence.");
   // Message/calendar evidence is immutable by identity. A changed provider payload
   // with the same identity is an anomaly: roll back, never silently replace.
@@ -103,6 +112,82 @@ export async function reviewA12Item(query:Query,input:{revision:number;business:
   if(result.length!==1)throw new A12Conflict();
   await tx("UPDATE platform.workbench_a12_state SET revision=revision+1,updated_at=$2 WHERE org_id=$1",[org,now]);
   return loadInside(tx,org,now);
+ });
+}
+
+/** An explicit staff decision binds only this workbench evidence, never a real
+ * job, payment, booking, Gmail message or business status. Review history is
+ * the durable authority; the original evidence payload and hash remain intact. */
+export async function chooseA12Match(query:Query,input:{revision:number;business:Business;idempotencyKey:string;evidenceSnapshotHash:string;jobId:string|null;now?:string},org="oro"):Promise<A12State>{
+ requireOrg(org);const now=input.now??new Date().toISOString();
+ return runQueryTransaction(query,async tx=>{
+  await lockRevision(tx,org,input.revision);
+  const state=await loadInside(tx,org,now);
+  const item=state.reviews.find(i=>i.business===input.business&&i.idempotencyKey===input.idempotencyKey);
+  if(!item||item.kind!=="ambiguous_match"||item.evidenceSource!=="gmail"||item.status!=="pending"||item.evidenceSnapshotHash!==input.evidenceSnapshotHash)throw new A12Conflict();
+  // Only relevant sources must be current. Calendar and unrelated company mail
+  // do not need to be healthy merely to identify the job for this one email.
+  const fresh=matchChoiceSourcesFresh(state.cursors,input.business,now);
+  if(!fresh)throw new A12Conflict();
+  const event=state.evidence.find(e=>e.source==="gmail"&&e.business===input.business&&e.externalId===item.payload.externalId);
+  if(!event)throw new A12Conflict();
+  const match=resolvedEvidenceMatch(event,state.jobs,state.matchChoices);
+  if(match.payloadHash!==item.evidenceSnapshotHash||match.choiceState==="selected"||match.choiceState==="none"||
+    (match.matchStatus!=="ambiguous_manual"&&match.matchStatus!=="unmatched")||item.draftVersion!==(match.choiceVersion??0)+1)throw new A12Conflict();
+  if(input.jobId!==null){
+   const stored=Array.isArray(item.payload.candidateJobIds)?item.payload.candidateJobIds:[];
+   const candidates=state.jobs.filter(j=>j.business===input.business&&j.jobId===input.jobId);
+   if(candidates.length!==1||!isActiveJob(candidates[0]!)||!stored.includes(input.jobId)||!match.candidateJobIds.includes(input.jobId))throw new A12Conflict();
+   const selected=candidates[0]!;
+   const live=await tx<{notion_id:string;business:string;status:string|null;status_raw:string|null;edited_at:Date|string|null;address:string|null;work_order_number:string|null;email_thread_id:string|null}>(`SELECT notion_id,business,status,status_raw,edited_at,address,work_order_number,email_thread_id FROM platform.jobs
+      WHERE notion_id=$1 AND business=$2 AND coalesce(inactive,false)=false FOR SHARE`,[input.jobId,input.business]);
+   if(live.length!==1||(live[0]!.status_raw||live[0]!.status||"").trim()!==selected.status.trim()||
+    (live[0]!.address??"")!==selected.address||(live[0]!.work_order_number??"")!==(selected.workOrderNumber??"")||(live[0]!.email_thread_id??"")!==(selected.emailThreadId??"")||
+    (selected.updatedAt&&live[0]!.edited_at&&iso(live[0]!.edited_at)!==selected.updatedAt))throw new A12Conflict();
+  }
+  const choice:WorkbenchMatchChoice={source:"gmail",business:input.business,externalId:event.externalId,sourceHash:matchChoiceSourceHash(event),candidateHash:matchChoiceCandidatesHash(event,state.jobs),jobId:input.jobId,version:item.draftVersion,confirmedAt:now};
+  const actual=resolvedEvidenceMatch(event,state.jobs,[...state.matchChoices,choice]);
+  if(actual.choiceState!==(input.jobId===null?"none":"selected"))throw new A12Conflict();
+  const evidence=await tx<{external_id:string}>(`UPDATE platform.workbench_evidence_events SET matched_job_id=$5,match_status=$6
+    WHERE org_id=$1 AND business=$2 AND source='gmail' AND external_id=$3 AND payload_hash=$4 RETURNING external_id`,[org,input.business,event.externalId,choice.sourceHash,actual.matchedJobId,actual.matchStatus]);
+  if(evidence.length!==1)throw new A12Conflict();
+  const saved=await tx<{idempotency_key:string}>(`UPDATE platform.workbench_review_items SET status='approved',payload_json=jsonb_set(payload_json,'{payload,matchChoice}',$4::jsonb,true),updated_at=$5
+    WHERE org_id=$1 AND business=$2 AND idempotency_key=$3 AND active=true AND status='pending' RETURNING idempotency_key`,[org,input.business,input.idempotencyKey,JSON.stringify(choice),now]);
+  if(saved.length!==1)throw new A12Conflict();
+  await tx("UPDATE platform.workbench_a12_state SET revision=revision+1,updated_at=$2 WHERE org_id=$1",[org,now]);
+  return loadInside(tx,org,now);
+ });
+}
+
+/** Undo a workbench-only association without erasing its original decision.
+ * Reopen into the same review queue with a new draft version. */
+export async function reopenA12Match(query:Query,input:{revision:number;business:Business;idempotencyKey:string;evidenceSnapshotHash:string;now?:string},org="oro"):Promise<A12State>{
+ requireOrg(org);const now=input.now??new Date().toISOString();
+ return runQueryTransaction(query,async tx=>{
+   await lockRevision(tx,org,input.revision);
+   const state=await loadInside(tx,org,now);
+   const item=state.reviews.find(i=>i.business===input.business&&i.idempotencyKey===input.idempotencyKey);
+   if(!item||item.kind!=="ambiguous_match"||item.status!=="approved"||item.evidenceSnapshotHash!==input.evidenceSnapshotHash)throw new A12Conflict();
+   const choice=item.payload.matchChoice as WorkbenchMatchChoice|undefined;
+   const event=state.evidence.find(e=>e.source==="gmail"&&e.business===input.business&&e.externalId===choice?.externalId);
+   if(!choice||!event||choice.reopenedAt||choice.business!==input.business||choice.sourceHash!==matchChoiceSourceHash(event))throw new A12Conflict();
+   const current=resolvedEvidenceMatch(event,state.jobs,state.matchChoices);
+   if((current.choiceState!=="selected"&&current.choiceState!=="none")||current.choiceVersion!==choice.version)throw new A12Conflict();
+   const saved=await tx<{idempotency_key:string}>(`UPDATE platform.workbench_review_items SET active=false,payload_json=jsonb_set(payload_json,'{payload,matchChoice,reopenedAt}',to_jsonb($4::text),true),updated_at=$4::timestamptz
+       WHERE org_id=$1 AND business=$2 AND idempotency_key=$3 AND active=true AND status='approved' RETURNING idempotency_key`,[org,input.business,input.idempotencyKey,now]);
+   if(saved.length!==1)throw new A12Conflict();
+   const reopened={...choice,reopenedAt:now};
+   const choices=state.matchChoices.map(c=>c.business===choice.business&&c.externalId===choice.externalId&&c.source===choice.source&&c.version===choice.version?reopened:c);
+   const reopenedMatch=resolvedEvidenceMatch(event,state.jobs,choices);
+   const next=reconcileWorkbenchEvidence({jobs:state.jobs,evidence:[event],calendarEvents:[],cursors:state.cursors,choices,now}).reviewItems.find(i=>i.kind==="ambiguous_match");
+   if(reopenedMatch.choiceState!=="changed"||!next||next.draftVersion!==choice.version+1)throw new A12Conflict();
+   const evidence=await tx<{external_id:string}>(`UPDATE platform.workbench_evidence_events SET matched_job_id=NULL,match_status='ambiguous_manual' WHERE org_id=$1 AND business=$2 AND source='gmail' AND external_id=$3 AND payload_hash=$4 RETURNING external_id`,[org,input.business,event.externalId,choice.sourceHash]);
+   if(evidence.length!==1)throw new A12Conflict();
+   const inserted=await tx<{idempotency_key:string}>(`INSERT INTO platform.workbench_review_items(org_id,legal_entity_id,business,idempotency_key,job_id,kind,status,priority,evidence_snapshot_hash,payload_json,active,created_at,updated_at)
+      VALUES($1,$2,$2,$3,NULL,'ambiguous_match','pending',$4,$5,$6::jsonb,true,$7,$7) ON CONFLICT DO NOTHING RETURNING idempotency_key`,[org,input.business,next.idempotencyKey,next.priority,next.evidenceSnapshotHash,JSON.stringify(next),now]);
+   if(inserted.length!==1)throw new A12Conflict();
+   await tx("UPDATE platform.workbench_a12_state SET revision=revision+1,updated_at=$2 WHERE org_id=$1",[org,now]);
+   return loadInside(tx,org,now);
  });
 }
 
