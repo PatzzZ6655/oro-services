@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { dailyQueueScope } from "@/lib/jobs-app/daily-queue-scope";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -115,6 +116,7 @@ export function HomeScreen() {
     <Screen
       wide
       title="Today"
+      titleIcon={<Image src="/jobs/icons/apple-touch-icon-jobs.png" alt="" width={28} height={28} className="size-7 shrink-0 rounded-md" />}
       compact
       action={
         <form action="/jobs/api/logout" method="post">
