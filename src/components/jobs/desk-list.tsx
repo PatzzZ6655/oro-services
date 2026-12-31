@@ -47,7 +47,8 @@ function deskCachedRows(cache: DeskScopeCache): DeskRow[] {
 }
 
 export function DeskList() {
-  const [business, setBusiness] = useState<Business>("emoro");
+  const search = useSearchParams();
+  const [business, setBusiness] = useState<Business>(search.get("business") === "emporo" ? "emporo" : "emoro");
   const [rows, setRows] = useState<DeskRow[] | null>(null);
   const [customerTitles, setCustomerTitles] = useState<Record<string, string>>({});
   const [n2Reviews,setN2Reviews]=useState<Partial<Record<Business,DeskN2HoldReview>>>({});
@@ -57,7 +58,7 @@ export function DeskList() {
   const [openId, setOpenId] = useState("");
   const cacheRef = useRef<Partial<Record<Business, DeskScopeCache>>>({});
   const titlesRef = useRef<Partial<Record<Business, Record<string, string>>>>({});
-  const businessRef = useRef<Business>("emoro");
+  const businessRef = useRef<Business>(business);
   useEffect(() => {
     businessRef.current = business;
   }, [business]);
@@ -78,7 +79,6 @@ export function DeskList() {
   const [sort, setSort] = useState<DeskSort>("status");
   const [find, setFind] = useState("");
   const today = deskMelbourneDay(new Date());
-  const search = useSearchParams();
   const [showTest, setShowTest] = useState(false);
   const [scopeLoad, setScopeLoad] = useState<"" | DeskListScope | "history">("");
   const [loadedScopes, setLoadedScopes] = useState<Record<DeskListScope, boolean>>({ active: false, complete: false, closed: false });
@@ -250,8 +250,8 @@ export function DeskList() {
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="flex items-center justify-between gap-3 border-b border-black px-4 py-3">
           <div>
-            <a href="/jobs" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold underline">Jobs</a>
-            <h1 className="text-xl font-semibold">Jobs</h1>
+            <DeskNav current="jobs" />
+            <h1 className="text-xl font-semibold">Jobs list</h1>
           </div>
         </header>
         <div className="flex flex-col gap-2 border-b border-black px-4 py-3">

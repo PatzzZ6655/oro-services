@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
+import {jobWorkspaceHref} from "@/lib/jobs-app/job-workspace-route";
 import { Alert, JobsButton, Spinner } from "@/components/jobs/ui";
 import { checkApprovalPreconditions, preconditionLabel } from "@/lib/platform/workbench/intelligence/preconditions";
 import { confirmationNeededLabel, type JobIntelligenceSummary, type WorkbenchIntelligenceResult } from "@/lib/platform/workbench/intelligence/types";
@@ -54,12 +56,6 @@ function chipClass(chip: WorkbenchSourceChip): string {
   return "border-amber-700 bg-amber-50 text-amber-950";
 }
 
-function confidenceClass(confidence: JobIntelligenceSummary["confidence"]): string {
-  if (confidence === "high") return "bg-emerald-100 text-emerald-950";
-  if (confidence === "medium") return "bg-sky-100 text-sky-950";
-  return "bg-amber-100 text-amber-950";
-}
-
 function TrackerCard({ job, summary, actionable }: { job: TrackerJobCard; summary?: JobIntelligenceSummary; actionable: boolean }) {
   return (
     <article className={`rounded-2xl border bg-white p-4 ${job.urgent ? "border-red-700" : "border-neutral-200"}`}>
@@ -72,11 +68,6 @@ function TrackerCard({ job, summary, actionable }: { job: TrackerJobCard; summar
         {job.bookingBadgeLabel ? (
           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${job.bookingBadge === "unverified" ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-950"}`}>
             {job.bookingBadgeLabel}
-          </span>
-        ) : null}
-        {summary ? (
-          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${confidenceClass(summary.confidence)}`}>
-            {summary.confidence} confidence
           </span>
         ) : null}
         {summary?.needsConfirmation ? (
@@ -99,11 +90,12 @@ function TrackerCard({ job, summary, actionable }: { job: TrackerJobCard; summar
       <p className="mt-2 text-sm"><span className="font-semibold">Next step:</span> {job.nextStep}</p>
       {summary ? (
         <div className="mt-2 rounded-xl bg-neutral-50 px-3 py-2 text-sm">
-          <p><span className="font-semibold">Blocker:</span> {summary.currentBlocker}</p>
+          {!(summary.needsConfirmation && summary.currentBlocker === confirmationNeededLabel) ? <p><span className="font-semibold">Blocker:</span> {summary.currentBlocker}</p> : null}
           <p className="mt-1"><span className="font-semibold">Suggested next step:</span> {summary.suggestedNextStep}</p>
           {summary.evidenceIds.length > 0 ? (
             <details className="mt-2 text-xs text-neutral-600">
               <summary className="cursor-pointer font-semibold">Evidence ({summary.evidenceIds.length})</summary>
+              <p className="mt-2">{summary.confidence} confidence</p>
               <ul className="mt-2 space-y-1 break-all">
                 {summary.evidenceIds.map(id => <li key={id}>{id.startsWith("gmail:") ? "Email" : id.startsWith("calendar:") ? "Calendar" : "Platform"} · {id}</li>)}
               </ul>
@@ -113,7 +105,7 @@ function TrackerCard({ job, summary, actionable }: { job: TrackerJobCard; summar
       ) : null}
       {job.lastUpdatedLabel ? <p className="mt-1 text-xs text-neutral-500">Updated {job.lastUpdatedLabel}</p> : null}
       {actionable ? <div className="mt-4 flex flex-wrap items-center gap-3 text-sm font-semibold">
-        <a href={job.jobHref} className="inline-flex min-h-11 items-center rounded-xl bg-black px-4 text-white">Open job</a>
+        <a href={jobWorkspaceHref(job.jobId, job.business, "workbench")} className="inline-flex min-h-11 items-center rounded-xl bg-black px-4 text-white">Open job</a>
         {!job.hideTenant && job.smsHref ? <a href={job.smsHref} className="inline-flex min-h-11 items-center underline">SMS</a> : null}
         {job.mapsHref ? <a href={job.mapsHref} className="inline-flex min-h-11 items-center underline">Map</a> : null}
         <details className="text-sm">
@@ -184,7 +176,7 @@ function ReviewCard({
       <h3 className="mt-3 text-lg font-semibold">{item.title}</h3>
       <p className="mt-1 text-sm text-neutral-700">{item.summary}</p>
       {item.kind==="ambiguous_match"&&choice&&item.status==="approved"?<div className="mt-3 space-y-2"><p className="text-sm text-emerald-800">{typeof choice.jobId==="string"?"Matching job recorded for this email.":"No existing job matched — decision recorded."} No official work order was changed.</p>
-        {!sampleOnly&&typeof choice.jobId==="string"?<a className="block underline text-sm" href={`/jobs/job/${encodeURIComponent(choice.jobId)}?business=${encodeURIComponent(item.business)}`}>Open selected job</a>:null}
+        {!sampleOnly&&typeof choice.jobId==="string"?<a className="block underline text-sm" href={jobWorkspaceHref(choice.jobId, item.business, "review")}>Open selected job</a>:null}
         {durable&&!sampleOnly?<JobsButton type="button" variant="outline" disabled={busy} onClick={()=>onReopen(item.id)}>Review again</JobsButton>:null}
       </div>:null}
       {item.kind==="ambiguous_match"&&item.status==="pending" ? <section aria-label="Possible matching jobs" className="mt-3 space-y-2">
@@ -196,11 +188,11 @@ function ReviewCard({
             {option.title&&option.title!==option.address?<p className="text-sm">{option.title}</p>:null}{option.createdLabel?<p className="text-xs text-neutral-500">Created {option.createdLabel}</p>:null}
             <p className="text-xs text-neutral-600">{option.reasons.join(" · ")||"Possible match; evidence needs review"}</p>
             <div className="mt-1 flex flex-wrap items-center gap-3">
-              {!sampleOnly?<a className="inline-flex min-h-11 items-center text-sm underline" href={option.jobHref}>Open job</a>:null}
+              {!sampleOnly?<a className="inline-flex min-h-11 items-center text-sm underline" href={jobWorkspaceHref(option.jobId, option.business, "review")}>Open job</a>:null}
               {canChoose&&option.business===item.business&&option.active?<JobsButton type="button" onClick={()=>onChoose(item.id,option.jobId)}>Match this job</JobsButton>:null}
             </div>
           </div>)}
-          {item.matchOptions.length>3?<details className="text-sm"><summary className="cursor-pointer">Other {item.matchOptions.length-3} possible jobs</summary>{item.matchOptions.slice(3).map(option=><div key={option.business+":"+option.jobId} className="py-2"><p>{option.business} · {option.workOrderNumber} · {option.status}</p><p>{option.address}</p><p>{option.title} {option.createdLabel}</p><p>{option.reasons.join(" · ")}</p>{!sampleOnly?<a className="underline" href={option.jobHref}>Open job</a>:null}{canChoose&&option.business===item.business&&option.active?<JobsButton type="button" onClick={()=>onChoose(item.id,option.jobId)}>Match this job</JobsButton>:null}</div>)}</details>:null}
+          {item.matchOptions.length>3?<details className="text-sm"><summary className="cursor-pointer">Other {item.matchOptions.length-3} possible jobs</summary>{item.matchOptions.slice(3).map(option=><div key={option.business+":"+option.jobId} className="py-2"><p>{option.business} · {option.workOrderNumber} · {option.status}</p><p>{option.address}</p><p>{option.title} {option.createdLabel}</p><p>{option.reasons.join(" · ")}</p>{!sampleOnly?<a className="underline" href={jobWorkspaceHref(option.jobId, option.business, "review")}>Open job</a>:null}{canChoose&&option.business===item.business&&option.active?<JobsButton type="button" onClick={()=>onChoose(item.id,option.jobId)}>Match this job</JobsButton>:null}</div>)}</details>:null}
         </>:<p className="text-sm">No reliable existing candidate. Keep this item for review.</p>}
         {canChoose?<JobsButton type="button" variant="outline" onClick={()=>onChoose(item.id,null)}>None of these jobs</JobsButton>:null}
         {!sampleOnly&&item.evidenceSource==="gmail"&&typeof item.payload.threadId==="string"&&item.payload.threadId?<a className="inline-flex min-h-11 items-center text-sm underline" href={"https://mail.google.com/mail/u/0/#all/"+encodeURIComponent(item.payload.threadId)} target="_blank" rel="noopener noreferrer">Open original Gmail thread</a>:null}
@@ -259,7 +251,8 @@ function ActivityRow({ event }: { event: WorkbenchActivityEvent }) {
 }
 
 export function WorkbenchScreen() {
-  const [tab, setTab] = useState<WorkbenchTab>("tracker");
+  const requestedTab = useSearchParams().get("tab");
+  const [tab, setTab] = useState<WorkbenchTab>(requestedTab === "review" ? "review" : "tracker");
   const [business, setBusiness] = useState<WorkbenchBusinessFilter>("all");
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const [reviews, setReviews] = useState<WorkbenchReviewItem[]>([]);
@@ -407,10 +400,7 @@ export function WorkbenchScreen() {
     <div className="min-h-dvh bg-white text-black">
       <header className="border-b border-black px-4 py-3 min-[1100px]:px-6">
         <div className="mx-auto flex max-w-6xl flex-col gap-2">
-          <div className="flex items-center justify-between gap-3">
-            <a href="/jobs" className="text-sm font-semibold underline">Jobs</a>
-            <span className="hidden min-[1100px]:flex"><DeskNav current="workbench" /></span>
-          </div>
+          <DeskNav current="workbench" />
           <h1 className="text-xl font-semibold min-[1100px]:text-2xl">Workbench</h1>
           <p className="text-sm text-neutral-600">Tracker, review, and activity for Emoro and Emporo. No messages are sent from review.</p>
         </div>
@@ -426,10 +416,10 @@ export function WorkbenchScreen() {
         {snapshot?.unrouted?<p className="text-sm text-amber-800">{snapshot.unrouted} work messages need company/job confirmation. No automatic routing.</p>:null}
         {error ? <Alert>{error}</Alert> : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <JobsButton type="button" className="w-auto px-4 text-base" onClick={() => void refreshSync()} disabled={syncing}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" className="order-last min-h-11 rounded-xl border border-neutral-300 px-3 text-sm font-semibold active:bg-neutral-100 disabled:opacity-50" onClick={() => void refreshSync()} disabled={syncing} aria-busy={syncing}>
             {syncing ? "Refreshing…" : snapshot?.durable?"Refresh evidence":"Refresh Sync (Read-Only)"}
-          </JobsButton>
+          </button>
           {snapshot?.sourceMode ? (
             <span className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
               Source: {snapshot.sourceMode}
@@ -476,7 +466,7 @@ export function WorkbenchScreen() {
 
         {loading ? <Spinner label="Opening workbench" /> : null}
 
-        {!loading&&tab==="tracker"?<div className="flex gap-2"><input className="min-h-11 flex-1 rounded-xl border border-neutral-300 px-3" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs or work order"/><select aria-label="Status filter" className="min-h-11 rounded-xl border border-neutral-300 px-2" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="today">Today</option>{[...new Set(allTrackerJobs.map(j=>j.statusLabel))].map(s=><option key={s} value={s}>{s}</option>)}</select></div>:null}
+        {!loading&&tab==="tracker"?<div className="flex flex-wrap gap-2"><input className="min-h-11 min-w-0 flex-1 basis-40 rounded-xl border border-neutral-300 px-3" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs or work order"/><select aria-label="Status filter" className="min-h-11 rounded-xl border border-neutral-300 px-2" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="today">Today</option>{[...new Set(allTrackerJobs.map(j=>j.statusLabel))].map(s=><option key={s} value={s}>{s}</option>)}</select></div>:null}
         {!loading && tab === "tracker" ? (
           trackerJobs.length === 0 ? (
             <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">No active jobs in this filter.</p>

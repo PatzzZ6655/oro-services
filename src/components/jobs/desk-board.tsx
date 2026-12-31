@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Key, X } from "lucide-react";
+import Link from "next/link";
+import { jobWorkspaceHref } from "@/lib/jobs-app/job-workspace-route";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { catchUpDoLabel, copyJobLabel, deskBookLabel, deskChangeTimeLabel, deskWorkLabel } from "@/lib/job-action-hints";
 import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
@@ -131,6 +133,7 @@ export function DeskBoard({
           <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-3xl min-[1100px]:max-w-6xl flex-col bg-white shadow-2xl">
             <DeskPanelHead row={open} today={today} titleId={titleId} closeRef={closeRef} onClose={onClose} showMaps={false} />
             <div className="desk-panel min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <Link href={jobWorkspaceHref(open.jobId,open.business,"list")} className="mb-4 inline-flex min-h-11 items-center rounded-xl bg-black px-4 text-sm font-semibold text-white">Open job workspace</Link>
               <DeskSummary key={open.jobId} row={open} today={today} customerTitles={customerTitles} showDocuments={false} showKeys={false} editStatus interactiveSteps onStatusSaved={(status) => onStatus?.(open.jobId, status)} onNote={onNote} onRefresh={onRefresh} onJobPatch={onJobPatch} />
               {panel(open)}
             </div>
@@ -151,9 +154,9 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
         <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
         <div className="pl-2">
           {row.test ? <span className="mb-1 inline-flex rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
-          <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }} className="block break-words text-left text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
+          <Link href={jobWorkspaceHref(row.jobId,row.business,"list")} onClick={(event) => event.stopPropagation()} className="block break-words text-left text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">
             {row.address || row.title}
-          </button>
+          </Link>
           <div className="mt-1.5"><CompanyBadge business={row.business} /></div>
         </div>
       </td>
@@ -477,7 +480,7 @@ export function PhoneBoard({ rows, today, customerTitles = {} }: { rows: readonl
               <section className="flex flex-col gap-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</h3>
                 <div className="flex flex-col">
-                  <a href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-slate-900 underline">Open job</a>
+                  <Link href={`/jobs/job/${encodeURIComponent(open.jobId)}?business=${open.business}&from=list`} className="inline-flex min-h-11 w-fit items-center rounded-xl bg-black px-4 text-sm font-semibold text-white">Open job</Link>
                   <ActionHint id="phoneOpenJob" />
                 </div>
                 <div className="flex flex-col">
@@ -502,14 +505,15 @@ function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen
   return (
     <article className={`relative overflow-hidden rounded-2xl border border-slate-200 shadow-sm ${overdue ? "bg-rose-50" : "bg-white"}`}>
       <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1.5 ${row.main ? deskMainBar[row.main] : "bg-slate-300"}`} />
-      <button type="button" aria-label={`Open ${place}`} onClick={onOpen} className="absolute inset-0" />
+      <button type="button" aria-label={`Quick details for ${place}`} onClick={onOpen} className="absolute inset-0" />
       <div className="pointer-events-none relative z-10 py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBlock status={row.status} main={row.main} />
           <CompanyBadge business={row.business} />
           {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
         </div>
-        <a href={mapsHref(place)} target="_blank" rel="noopener noreferrer" className="pointer-events-auto mt-2 block break-words text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">{place}</a>
+        <Link href={jobWorkspaceHref(row.jobId,row.business,"list")} className="pointer-events-auto mt-2 block break-words text-sm font-semibold text-brand-navy underline decoration-slate-300 underline-offset-2">{place}</Link>
+        <a href={mapsHref(place)} target="_blank" rel="noopener noreferrer" className="pointer-events-auto inline-flex min-h-11 items-center text-xs font-semibold underline">Map</a>
         <p className="mt-1 text-sm text-slate-800">
           <span className="font-semibold">{tenant || "—"}</span>
           {dial ? <> · <a href={dial} className="pointer-events-auto inline-flex min-h-11 items-center font-medium underline">{formatPhone(row.tenantPhone ?? "")}</a></> : row.tenantPhone ? <span> · {formatPhone(row.tenantPhone)}</span> : null}

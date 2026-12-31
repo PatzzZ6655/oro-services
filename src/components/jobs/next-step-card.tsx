@@ -35,6 +35,7 @@ export function NextStepCard({
   onSent,
   onSkip,
   schedule = false,
+  actionBusy = false,
 }: {
   view: JobNextView;
   jobId?: string;
@@ -42,6 +43,7 @@ export function NextStepCard({
   onSent?: () => void;
   onSkip?: (step: "intro" | "sms" | "book") => void;
   schedule?: boolean;
+  actionBusy?: boolean;
 }) {
   if (view.items.length === 0 && !view.action) return null;
   const sms = view.items.find((item) => item.id === "sms");
@@ -82,7 +84,7 @@ export function NextStepCard({
                   </a>
                 ) : null}
                 {item.skippable && onSkip && (item.id === "intro" || item.id === "sms" || item.id === "book") ? (
-                  <button type="button" className={flowPillAction} onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
+                  <button type="button" className={`${flowPillAction} disabled:opacity-40`} disabled={actionBusy} onClick={() => { if (item.id === "intro" || item.id === "sms" || item.id === "book") onSkip(item.id); }}>Skip</button>
                 ) : null}
                 {item.redo && item.href ? <a href={item.href} target="_blank" rel="noopener noreferrer" className={flowPillAction}>{catchUpDoLabel}</a> : null}
                 {item.id === "sms" && smsNext && jobId && business ? (
