@@ -48,6 +48,7 @@ async function QuotePage({
         initialNotes={blindQuoteBrief({ photoNotes: customerFacingBrief(photoNotes), pmText: customerFacingBrief(query.pm ?? "") })}
         photos={query.from === "before" ? "before" : ""}
         pmText={query.pm ?? ""}
+        jobContext={query.description ?? ""}
         createEnabled={quoteCreateEnabled()}
         formalPairEnabled={formalPdfEnabled()&&process.env.PLATFORM_LINK_PERSISTENCE_ENABLED==="1"}
       />

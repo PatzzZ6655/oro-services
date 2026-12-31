@@ -1,3 +1,7 @@
+import type { QuoteSections } from "@/lib/jobs-app/draft-copy";
+import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
+import { amountsReady, notesWithPrice } from "@/lib/platform/billing/quote-flow";
+
 /** Turns an AI draft into the Description box. Several items use a bullet. One item has no marker. */
 export function quoteDescriptionFromDraft(sections: {
   serviceOverview?: string;
@@ -22,4 +26,25 @@ export function quoteAskGap(input: { description: string; amount: string; amount
   if (!input.amountOk) return "bad";
   if (input.formal && !input.createEnabled) return "off";
   return "";
+}
+
+/** Pure manual quote request: only explicitly entered customer-facing content and prices.
+ * No model, raw job notes, automatic recipient, or send action. */
+export function manualFormalQuoteFields(input: {
+  description: string;
+  pricing: "one" | "two";
+  totalEx: string;
+}): { pricing: "one" | "two"; amount: string; optionB: string; sections: QuoteSections } | null {
+  const description = input.description.trim();
+  // Two-option documents have distinct range placeholders; never silently use
+  // the single-price formatter for them. Keep this path closed until those
+  // source templates and PDFs are verified.
+  if (input.pricing !== "one" || !description || !amountsReady("one", { one: input.totalEx, a: "", b: "" })) return null;
+  const amount = input.totalEx;
+  if (!bricksInclusiveAmount(amount)) return null;
+  const priceLine = `Total: ${bricksInclusiveAmount(amount)} including GST.`;
+  return { pricing: "one", amount, optionB: "", sections: {
+    serviceOverview: description, workItems: [{ title: "", desc: "" }, { title: "", desc: "" }, { title: "", desc: "" }],
+    materials: "", notes: notesWithPrice(["", "", ""], priceLine),
+  } };
 }
