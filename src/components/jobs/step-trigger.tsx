@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { withExclusiveAction } from "@/lib/jobs-app/action-gate";
 import { NextStepChecklist } from "@/components/jobs/next-step-checklist";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { flowCard, flowPillAction, flowPillDone } from "@/components/jobs/flow-style";
@@ -47,6 +48,7 @@ export function StepTriggerPrompt({
   title,
   outcomes,
   onSkip,
+  onRecorded,
 }: {
   business: Business;
   jobId: string;
@@ -56,31 +58,36 @@ export function StepTriggerPrompt({
   title: string;
   outcomes: { id: string; label: string; stepKey?: string }[];
   onSkip?: () => void;
+  onRecorded?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
   const [error, setError] = useState("");
   const [logged, setLogged] = useState<{ logId: string; stepKey: string } | null>(null);
 
   async function choose(outcome: { id: string; label: string; stepKey?: string }) {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const key = outcome.stepKey || stepKey;
-      const saved = await postJobs<{ log?: StepLogEntry }>("/jobs/api/job", {
-        action: "appendStepLog",
-        business,
-        jobId,
-        stepKey: key,
-        outcome: outcome.id,
-        source,
-      });
-      setLogged({ logId: saved.log?.id ?? "", stepKey: key });
-    } catch (reason) {
-      setError(reason instanceof JobsClientError ? reason.message : "The step was not recorded.");
-    } finally {
-      setBusy(false);
-    }
+    await withExclusiveAction(lock, async () => {
+      setBusy(true);
+      setError("");
+      try {
+        const key = outcome.stepKey || stepKey;
+        const saved = await postJobs<{ log?: StepLogEntry }>("/jobs/api/job", {
+          action: "appendStepLog",
+          business,
+          jobId,
+          stepKey: key,
+          outcome: outcome.id,
+          source,
+        });
+        if (!saved.log?.id) throw new Error("The step was not verified.");
+        setLogged({ logId: saved.log.id, stepKey: key });
+        onRecorded?.();
+      } catch (reason) {
+        setError(reason instanceof JobsClientError ? reason.message : "The step was not recorded.");
+      } finally {
+        setBusy(false);
+      }
+    });
   }
 
   if (logged) {
@@ -118,10 +125,12 @@ export function CallReturnPrompt({
   jobId: string;
   job: StepJobContext;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openFor, setOpenFor] = useState("");
+  const key = `${business}:${jobId}`;
   useEffect(() => {
     const reveal = () => {
-      if (readCallPending(jobId)) setOpen(true);
+      const pending = readCallPending(jobId);
+      if (pending?.business === business && pending.jobId.replace(/-/g, "") === jobId.replace(/-/g, "")) setOpenFor(key);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") reveal();
@@ -135,10 +144,11 @@ export function CallReturnPrompt({
       window.removeEventListener("pageshow", reveal);
       window.removeEventListener("focus", reveal);
     };
-  }, [jobId]);
-  if (!open) return null;
+  }, [business, jobId, key]);
+  if (openFor !== key) return null;
   return (
     <StepTriggerPrompt
+      key={key}
       business={business}
       jobId={jobId}
       job={job}
@@ -150,9 +160,10 @@ export function CallReturnPrompt({
         { id: "no_answer", label: "No answer", stepKey: "no_answer_access" },
         { id: "booked", label: "Booked", stepKey: "book_1" },
       ]}
+      onRecorded={() => clearCallPending(jobId)}
       onSkip={() => {
         clearCallPending(jobId);
-        setOpen(false);
+        setOpenFor("");
       }}
     />
   );
