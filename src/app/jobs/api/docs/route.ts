@@ -160,10 +160,10 @@ export async function POST(request: Request) {
     ? keepNeonOwnedDocList(mergeDocListRows(notion, billing), neonRows, createdByJob)
     : mergeDocListRows(notion, billing);
   const typed = merged.map((row) => ({ ...row, kind: row.kind }));
-  const cached = await applyStoredDocumentAmounts(typed);
+  const cached = kind === "quote" ? typed : await applyStoredDocumentAmounts(typed);
   const filled = kind !== "quote" && input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
   const owned = useNeon ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
-  const ordinary = kind === "quote" ? await applyLatestDocumentAmounts(owned) : owned;
+  const ordinary = kind === "quote" ? (input.fill === true ? await applyLatestDocumentAmounts(owned, true) : await applyLatestDocumentAmounts(owned)) : owned;
   if(split)return jobsJson({ok:true,kind,business,rows:[...ordinary,...split.canonical],remaining:remainingDocumentAmountReads(ordinary)});
   const rows=ordinary;
   return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });

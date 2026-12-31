@@ -153,19 +153,30 @@ test("DB cache batch-loads and upserts amounts in one ANY query", async () => {
   assert.equal(rows[1]?.amountInc, "220.00");
 });
 
-test("a stored quote amount is replaced by the document amount", async () => {
-  useDocumentAmountCacheQueryForTests(null);
-  const previous = process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
-  process.env.GOOGLE_DRIVE_REFRESH_TOKEN = "refresh";
-  process.env.GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "client";
-  process.env.GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || "secret";
-  const rows = [{ amountInc: "330.00", docId: "calvin-doc", pdfUrl: "", amountNote: "" }];
-  await applyLatestDocumentAmounts(rows, driveFetch({
+test("recorded quote amounts and frozen data do not fetch mutable documents; missing values are labelled hints", async () => {
+  const store = memoryStore();
+  useDocumentAmountCacheQueryForTests(store.query);
+  const calls: string[] = [];
+  const known = { amountInc: "330.00", docId: "synthetic-known", pdfUrl: "", amountNote: "" };
+  const missing = { amountInc: "", docId: "synthetic-missing", pdfUrl: "", amountNote: "" };
+  await applyLatestDocumentAmounts([known, missing], true, driveFetch({
     doc: { status: 200, text: "Estimated Total (incl. GST): $480.00" },
+    onCall: url => calls.push(url),
   }));
-  assert.equal(rows[0]?.amountInc, "480.00");
-  if (previous === undefined) delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
-  else process.env.GOOGLE_DRIVE_REFRESH_TOKEN = previous;
+  assert.equal(known.amountInc, "330.00");
+  assert.equal(known.amountNote, "");
+  assert.equal(missing.amountInc, "");
+  assert.match(missing.amountNote, /Document only.*480.00/);
+  assert.equal(calls.some(url => url.includes("synthetic-known")), false);
+  assert.equal(calls.some(url => url.includes("synthetic-missing")), true);
+  const cached = { amountInc: "", docId: "synthetic-missing", pdfUrl: "", amountNote: "" };
+  await applyLatestDocumentAmounts([cached], false, (async()=>{throw Error("must not fetch")}) as typeof fetch);
+  assert.equal(cached.amountInc, "");
+  assert.equal(cached.amountNote, missing.amountNote);
+  const desk={kind:"quote" as const,amountInc:"",docId:"synthetic-missing",pdfUrl:"",amountNote:""};
+  await applyStoredDocumentAmounts([desk]);
+  assert.equal(desk.amountInc,"");
+  assert.equal(desk.amountNote,missing.amountNote);
 });
 
 test("readable empty files cache none, failed reads do not", async () => {
