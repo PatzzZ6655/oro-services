@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
-import { DeskNav } from "@/components/jobs/desk-nav";
+import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import { fieldClass } from "@/components/jobs/ui";
 import { PriceHistoryPanel } from "@/components/jobs/price-history-panel";
 import { categoryDisplayLabel, categoryGroupKey, filterSnippets, snippetCategories, type LibraryBusiness, type LibraryKind, type LibrarySnippet } from "@/lib/jobs-app/notes-library";
@@ -114,6 +114,7 @@ export function LibraryDesk() {
   }
 
   return (
+    <WorkspaceFrame current="library">
     <div className="min-h-dvh bg-white text-black">
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="border-b border-black px-4 py-3">
@@ -126,7 +127,7 @@ export function LibraryDesk() {
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
-            <DeskNav current="library" />
+
             <h1 className="mt-1 text-2xl font-semibold">Notes library</h1>
           </div>
           <button type="button" className="min-h-11 rounded-full border border-black px-4 text-sm font-semibold" onClick={() => { setForm(emptyForm); setFormOpen(true); }}>Add snippet</button>
@@ -213,5 +214,6 @@ export function LibraryDesk() {
         ) : null}
       </div>
     </div>
+    </WorkspaceFrame>
   );
 }

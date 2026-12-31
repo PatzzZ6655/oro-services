@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
-import { DeskNav } from "@/components/jobs/desk-nav";
+import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import {jobWorkspaceHref} from "@/lib/jobs-app/job-workspace-route";
 import { Alert, JobsButton, Spinner } from "@/components/jobs/ui";
 import { checkApprovalPreconditions, preconditionLabel } from "@/lib/platform/workbench/intelligence/preconditions";
@@ -252,7 +252,8 @@ function ActivityRow({ event }: { event: WorkbenchActivityEvent }) {
 
 export function WorkbenchScreen() {
   const requestedTab = useSearchParams().get("tab");
-  const [tab, setTab] = useState<WorkbenchTab>(requestedTab === "review" ? "review" : "tracker");
+  const [tab, setTab] = useState<WorkbenchTab>(requestedTab === "review" || requestedTab === "activity" ? requestedTab : "tracker");
+  useEffect(() => { setTab(requestedTab === "review" || requestedTab === "activity" ? requestedTab : "tracker"); }, [requestedTab]);
   const [business, setBusiness] = useState<WorkbenchBusinessFilter>("all");
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot | null>(null);
   const [reviews, setReviews] = useState<WorkbenchReviewItem[]>([]);
@@ -397,10 +398,11 @@ export function WorkbenchScreen() {
   }
 
   return (
+    <WorkspaceFrame current={tab === "review" ? "review" : "workbench"}>
     <div className="min-h-dvh bg-white text-black">
       <header className="border-b border-black px-4 py-3 min-[1100px]:px-6">
         <div className="mx-auto flex max-w-6xl flex-col gap-2">
-          <DeskNav current="workbench" />
+
           <h1 className="text-xl font-semibold min-[1100px]:text-2xl">Workbench</h1>
           <p className="text-sm text-neutral-600">Tracker, review, and activity for Emoro and Emporo. No messages are sent from review.</p>
         </div>
@@ -457,7 +459,13 @@ export function WorkbenchScreen() {
               role="tab"
               aria-selected={tab === item.id}
               className={`min-h-11 rounded-full px-2 text-sm font-semibold ${tab === item.id ? "bg-black text-white" : "bg-white"}`}
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                setTab(item.id);
+                const url = new URL(window.location.href);
+                if (item.id === "tracker") url.searchParams.delete("tab");
+                else url.searchParams.set("tab", item.id);
+                window.history.replaceState(null, "", url);
+              }}
             >
               {item.label}{item.id === "review" && pendingCount > 0 ? ` (${pendingCount})` : ""}
             </button>
@@ -502,5 +510,6 @@ export function WorkbenchScreen() {
         ) : null}
       </div>
     </div>
+    </WorkspaceFrame>
   );
 }

@@ -5,7 +5,7 @@ import {useSearchParams} from "next/navigation";
 import Link from "next/link";
 import { jobWorkspaceHref } from "@/lib/jobs-app/job-workspace-route";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
-import { DeskNav } from "@/components/jobs/desk-nav";
+import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { deskShortDate } from "@/lib/jobs-app/desk-list";
@@ -109,10 +109,11 @@ export function DocList({ kind }: { kind: DocListKind }) {
   }, [rows]);
 
   return (
+    <WorkspaceFrame current={kind === "quote" ? "quotes" : "invoices"}>
     <div className="min-h-dvh bg-white text-black">
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="border-b border-black px-4 py-3">
-          <DeskNav current={kind === "quote" ? "quotes" : "invoices"} />
+
           <h1 className="text-xl font-semibold">{title}</h1>
           {kind === "invoice" ? <a href="/jobs/invoices/editor" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Open invoice editor</a> : null}
         </header>
@@ -157,7 +158,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
-            <DeskNav current={kind === "quote" ? "quotes" : "invoices"} />
+
             <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
             {kind === "invoice" ? <a href="/jobs/invoices/editor" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Open invoice editor</a> : null}
           </div>
@@ -219,6 +220,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
         ) : null}
       </div>
     </div>
+    </WorkspaceFrame>
   );
 }
 

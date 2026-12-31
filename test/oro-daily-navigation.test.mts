@@ -61,9 +61,9 @@ test("shared daily navigation preserves every original destination while groupin
   assert.match(source,/group: "documents"/);
   assert.match(source,/group: "more"/);
   const home=readFileSync(new URL("../src/components/jobs/home-screen.tsx",import.meta.url),"utf8");
-  assert.match(home,/<DeskNav current="today"/);
+  assert.match(home,/<WorkspaceFrame current="today"/);
   const workbench=readFileSync(new URL("../src/components/jobs/workbench-screen.tsx",import.meta.url),"utf8");
-  assert.match(workbench,/<DeskNav current="workbench"/);
+  assert.match(workbench,/<WorkspaceFrame current=\{tab === "review" \? "review" : "workbench"\}/);
 });
 
 

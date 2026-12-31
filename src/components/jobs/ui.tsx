@@ -52,21 +52,23 @@ export function Screen({
   action,
   children,
   wide = false,
+  compact = false,
 }: {
   title: string;
   back?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
   wide?: boolean;
+  compact?: boolean;
 }) {
   return (
     <main className={`mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] ${wide ? "min-[1100px]:max-w-6xl" : "min-[1100px]:max-w-5xl"}`}>
-      <header className="grid grid-cols-[4.5rem_1fr_4.5rem] items-center">
-        <div className="flex items-center">{back}</div>
-        <h1 className="truncate text-center text-xl font-semibold">{title}</h1>
+      <header className={compact ? "flex items-center justify-between gap-2" : "grid grid-cols-[4.5rem_1fr_4.5rem] items-center"}>
+        {compact && !back ? null : <div className="flex items-center">{back}</div>}
+        <h1 className={`truncate text-xl font-semibold ${compact ? "text-left" : "text-center"}`}>{title}</h1>
         <div className="flex justify-end">{action}</div>
       </header>
-      <div className="mt-6 flex flex-1 flex-col gap-4">{children}</div>
+      <div className={`flex flex-1 flex-col ${compact ? "mt-3 gap-3" : "mt-6 gap-4"}`}>{children}</div>
     </main>
   );
 }
