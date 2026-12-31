@@ -1,4 +1,4 @@
-import { redactSensitiveText, redactedEvidenceSummary, isSensitiveDocument } from "@/lib/platform/sweep/redact";
+import { redactSensitiveText, redactedEvidenceSummary, isSensitiveDocument, normalizeSweepText } from "@/lib/platform/sweep/redact";
 import type {
   BoxPersonalFolder,
   CompanyFolder,
@@ -13,7 +13,8 @@ const certIvPattern =
 const bpcPattern = /\b(bpc|domestic\s+builder(?:\s+exam)?|building\s+practitioner)\b/i;
 const jobNumberPattern = /\b((?:EMB|EMP)[-_ ]?[A-Z]?[-_ ]?\d{3,}[A-Z0-9-]*)\b/i;
 const workOrderPattern = /\b(?:work\s*order|w\/o|quote|tax\s*invoice|invoice|plumbing\s+report|site\s+photo)\b/i;
-const vehiclePlatePattern = /\b(2EX6YY|1FL4ID)\b/i;
+const vehiclePlatePattern = /\b([0-9][A-Z]{2}[0-9][A-Z]{2})\b/i;
+const vehicleRecordPattern = /\b(vehicle|rego|service[\s_-]+record)\b/i;
 const expiredPattern = /\b(expired|expiry|archive)\b/i;
 const personalIdentityPattern =
   /\b(passport|visa|citizenship|driver'?s?[\s_-]*licen[cs]e|birth\s+certificate|identity)\b/i;
@@ -25,7 +26,7 @@ const lifePattern = /\b(travel|warranty|itinerary|boarding\s+pass|life\s+insuran
 const emoroPattern = /\b(emoro(?:\s+building)?|info\.emoro@)\b/i;
 const emporoPattern = /\b(emporo(?:\s+plumbing)?|info\.emporo@)\b/i;
 const companyDocPattern =
-  /\b(company\s+registration|asic|abn|trade\s*mark|plumbing\s+licence|builder\s+licence|public\s+liability|contract\s+template|company\s+vehicle|rego|registration\s+certificate)\b/i;
+  /\b(company[\s_-]+registration|asic|abn|trade\s*mark|plumbing\s+licence|builder\s+licence|public\s+liability|contract\s+template|company\s+vehicle|rego|registration\s+certificate)\b/i;
 const personalOwnerPattern = /\b(personal|private|pat(?:'s)?\s+personal)\b/i;
 
 function haystack(input: SweepRouteInput): string {
@@ -95,13 +96,22 @@ function companyFromText(text: string): "emoro" | "emporo" | "both" | "none" {
   return "none";
 }
 
-function companyFolderFor(text: string, plate: boolean): CompanyFolder {
-  if (plate || /\b(vehicle|rego|registration\s+certificate|service\s+record)\b/i.test(text)) return "03_Vehicles";
+function companyFolderFor(text: string, owner: "emoro" | "emporo", vehicle: boolean): CompanyFolder | null {
+  // There is no verified general Vehicles folder. Vehicle documents without a
+  // clear existing category must be reviewed rather than inventing a folder.
+  if (/\b(insurance|policy|public\s+liability)\b/i.test(text)) return "04_Insurance";
+  if (/\b(bank|tax|bas|payroll|ato|superannuation)\b/i.test(text)) return "05_Banking_Tax_Super";
+  if (vehicle) return null;
   if (/\b(contract|template)\b/i.test(text)) return "06_Contracts_Templates";
-  if (/\b(bank|tax|bas|payroll|ato)\b/i.test(text)) return "04_Bank_Tax";
-  if (/\b(licence|license|insurance|policy)\b/i.test(text)) return "02_Licences_Insurance";
-  if (/\b(engineering|drawing|specification|ncc)\b/i.test(text)) return "05_Engineering_Reference";
-  return "01_Company_Registration";
+  if (/\b(trade\s*mark|intellectual\s+property)\b/i.test(text)) return "02_Trademarks_IP";
+  if (/\b(licence|license|certificate)\b/i.test(text) && !/\b(registration|asic|abn)\b/i.test(text)) return "03_Licences_Certificates";
+  if (/\b(engineering|drawing|specification|ncc|trade\s+reference)\b/i.test(text)) {
+    if (owner === "emoro" && !/\btrade\s+reference\b/i.test(text)) return "07_Projects_Drawings";
+    if (owner === "emporo" && /\btrade\s+reference\b/i.test(text)) return "07_Trade_References";
+    return null;
+  }
+  if (/\b(company[\s_-]+registration|asic|abn)\b/i.test(text)) return "01_Company_Registration";
+  return null;
 }
 
 function personalFolderFor(text: string): { folder: BoxPersonalFolder; archive: boolean; docType: string } {
@@ -158,7 +168,8 @@ function looksJob(text: string): boolean {
  * Expired identity documents go to Archive. Deletion is never recommended.
  */
 export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
-  const text = haystack(input);
+  const raw = haystack(input);
+  const text = normalizeSweepText(raw);
   const sensitive = sensitiveFor(text);
   const personal = looksPersonal(text);
   const company = looksCompany(text);
@@ -167,7 +178,12 @@ export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
   const plateMatch = vehiclePlatePattern.exec(text);
   const plate = plateMatch?.[1]?.toUpperCase() ?? "";
   const companyOwner = companyFromText(text);
-  const businessRef = extractBusinessRef(text, input.filename);
+  const explicitOwner = companyFromText(normalizeSweepText([input.filename, input.subject, input.snippet, input.textHint].filter(Boolean).join(" ")));
+  const vehicle = Boolean(plate) || vehicleRecordPattern.test(text);
+  const businessRef = extractBusinessRef(raw, input.filename);
+  if (job && sensitive) {
+    return finish({ suggestedDestination: "manual_review", suggestedFolderPath: "", confidence: "low", sensitiveRequiresManual: true, scope: "unknown", docType: "sensitive_job_conflict", businessRef: "sensitive-review", kind: "Sensitive file and job reference need confirmation" });
+  }
 
   if ((personal && company) || companyOwner === "both" || (study && (personal || company || job) && !certIvPattern.test(text) && !bpcPattern.test(text))) {
     return finish({
@@ -183,13 +199,16 @@ export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
     });
   }
 
-  if (job && !personal && !study && !companyDocPattern.test(text) && !plate) {
-    const jobRef = jobNumberPattern.exec(text)?.[1]?.replace(/\s+/g, "").toUpperCase() ?? businessRef;
+  if (job && !personal && !study && !companyDocPattern.test(text) && !vehicle) {
+    const jobRef = jobNumberPattern.exec(raw)?.[1]?.replace(/\s+/g, "").replace(/-+$/, "").toUpperCase();
+    if (!jobRef || (companyOwner === "emoro" && jobRef.startsWith("EMP")) || (companyOwner === "emporo" && jobRef.startsWith("EMB"))) {
+      return finish({ suggestedDestination: "manual_review", suggestedFolderPath: "", confidence: "low", sensitiveRequiresManual: sensitive, scope: "unknown", docType: "ambiguous_job", businessRef, kind: "Job reference needs confirmation" });
+    }
     return finish({
       suggestedDestination: "platform_job",
       suggestedFolderPath: jobRef ? `Google Drive/ORO Jobs/${jobRef}` : "Google Drive/ORO Jobs",
       confidence: jobNumberPattern.test(text) ? "high" : "medium",
-      sensitiveRequiresManual: false,
+      sensitiveRequiresManual: sensitive,
       scope: "job",
       docType: /\binvoice\b/i.test(text) ? "invoice" : /\bquote\b/i.test(text) ? "quote" : /\breport\b/i.test(text) ? "plumbing_report" : "job_file",
       businessRef: jobRef,
@@ -197,44 +216,17 @@ export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
     });
   }
 
-  if (plate || (company && !personal && !study && !job)) {
-    if (companyOwner === "none" && !plate) {
-      return finish({
-        suggestedDestination: "manual_review",
-        suggestedFolderPath: "",
-        confidence: "low",
-        sensitiveRequiresManual: sensitive,
-        scope: "unknown",
-        docType: "company_unspecified",
-        businessRef,
-        kind: "Company document without Emoro or Emporo owner",
-      });
+  if (vehicle || (company && !personal && !study && !job)) {
+    if (explicitOwner !== "emoro" && explicitOwner !== "emporo" || (companyOwner !== explicitOwner)) {
+      return finish({ suggestedDestination: "manual_review", suggestedFolderPath: "", confidence: "low", sensitiveRequiresManual: sensitive, scope: "unknown", docType: vehicle ? "vehicle" : "company_unspecified", businessRef, kind: "Company ownership needs confirmation" });
     }
-    const owner: "emoro" | "emporo" = companyOwner === "emporo" || plate === "1FL4ID" ? "emporo" : "emoro";
-    if (companyOwner === "none" && plate && plate !== "2EX6YY" && plate !== "1FL4ID") {
-      return finish({
-        suggestedDestination: "manual_review",
-        suggestedFolderPath: "",
-        confidence: "low",
-        sensitiveRequiresManual: sensitive,
-        scope: "unknown",
-        docType: "vehicle",
-        businessRef: plate,
-        kind: "Company vehicle with unclear Emoro or Emporo owner",
-      });
+    const owner = explicitOwner;
+    const folder = companyFolderFor(text, owner, vehicle);
+    if (!folder) {
+      return finish({ suggestedDestination: "manual_review", suggestedFolderPath: "", confidence: "low", sensitiveRequiresManual: sensitive, scope: owner, docType: vehicle ? "vehicle" : "company_record", businessRef, kind: "Existing company folder needs confirmation" });
     }
-    const folder = companyFolderFor(text, Boolean(plate));
-    const destination: SweepDestination = owner === "emporo" ? "dropbox_emporo" : "dropbox_emoro";
-    return finish({
-      suggestedDestination: destination,
-      suggestedFolderPath: companyPath(owner, folder),
-      confidence: plate || companyOwner !== "none" ? "high" : "medium",
-      sensitiveRequiresManual: sensitive,
-      scope: owner,
-      docType: plate ? "vehicle" : "company_record",
-      businessRef: plate || businessRef,
-      kind: plate ? `Company vehicle ${plate}` : `${owner === "emoro" ? "Emoro" : "Emporo"} company record`,
-    });
+    const destination: SweepDestination = owner === "emoro" ? "dropbox_emoro" : "dropbox_emporo";
+    return finish({ suggestedDestination: destination, suggestedFolderPath: companyPath(owner, folder), confidence: "high", sensitiveRequiresManual: sensitive, scope: owner, docType: vehicle ? "vehicle" : "company_record", businessRef, kind: "Company record" });
   }
 
   if (study && !personal && !company) {

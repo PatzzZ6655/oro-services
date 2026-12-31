@@ -328,13 +328,12 @@ export async function readSweepAdapter(adapter: SweepReadAdapter, fallback: Swee
   try {
     const items = await adapter.listItems();
     return { source: adapter.source, status: "live", items, error: "", writesExternal: false };
-  } catch (caught) {
-    const items = await fallback.listItems();
+  } catch {
     return {
       source: adapter.source,
       status: "error",
-      items,
-      error: caught instanceof Error ? caught.message : "Sweep source read failed.",
+      items: [],
+      error: "Source could not be read. Check the connection and retry.",
       writesExternal: false,
     };
   }
