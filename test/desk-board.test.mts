@@ -245,7 +245,7 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(desk, />Tax Invoice</);
   assert.equal(desk.indexOf(">Quote<") < desk.indexOf("Create quote"), true);
   assert.equal(desk.indexOf('quotes.filter((quote) => quote.source !== "flourish")') < desk.indexOf("Create quote"), true);
-  assert.equal(desk.indexOf("{invoices.map") < desk.indexOf(">Create Tax Invoice</summary>"), true);
+  assert.equal(desk.indexOf(">Create Tax Invoice</button>") < desk.indexOf("{invoices.map"), true);
   assert.equal(desk.includes("rounded-2xl border border-black p-3"), false);
   const more = desk.slice(desk.indexOf("More actions"));
   assert.match(more, /copyJobLabel/);

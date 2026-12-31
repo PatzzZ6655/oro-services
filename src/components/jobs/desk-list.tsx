@@ -11,6 +11,7 @@ import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { actionHint, copyJobLabel, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes, deskSortEditedLabel, deskSortHint, deskSortScheduledLabel, deskSortStatusLabel, keyEmailConfirmText, keyEmailForceText, keyEmailLabel, quoteImportEmptyLabel } from "@/lib/job-action-hints";
 import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
+import { InvoiceWorkspaceDialog } from "@/components/jobs/invoice-workspace-dialog";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { amountsReady } from "@/lib/platform/billing/quote-flow";
 import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
@@ -507,7 +508,6 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
   const [invoiceLive, setInvoiceLive] = useState(false);
   const [createEnabled, setCreateEnabled] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
-  const [invoiceAsk, setInvoiceAsk] = useState(false);
   const [createdInvoice, setCreatedInvoice] = useState<{ docId: string; docUrl: string; pdfUrl: string; invoiceNumber: string } | null>(null);
   const [emailInvoice, setEmailInvoice] = useState<ListedInvoice | null>(null);
   const [quoteText, setQuoteText] = useState("");
@@ -931,7 +931,10 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
       </div>
       </section>
       <section className="desk-section">
-      <h3 className={deskHeading}>Tax Invoice</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className={deskHeading}>Tax Invoice</h3>
+        <button type="button" className="choice-on min-h-11 rounded-xl bg-black px-4 text-sm font-semibold text-white disabled:opacity-40" disabled={!listsLoaded || Boolean(busy)} onClick={() => { setInvoiceOpen(true); setCreatedInvoice(null); }}>Create Tax Invoice</button>
+      </div>
       <div className="mt-2 flex flex-col gap-3">
       {listsLoaded && invoices.length === 0 ? <p className="text-sm text-slate-500">No invoice on this job.</p> : null}
       {invoices.map((invoice) => (
@@ -980,37 +983,27 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
           ) : null}
         </div>
       ))}
-      <details open={/invoice|complete|finish|progress/i.test(row.status) || invoices.length > 0}>
-        <summary className="desk-subgroup cursor-pointer">Create Tax Invoice</summary>
-        <div className="mt-2 flex flex-col gap-2">
-        {invoiceAsk ? (
-          <div className="flex flex-col gap-2">
-            <p>{deskConfirmAsk("Create Tax Invoice")}</p>
-            <p className="text-xs text-slate-500">{actionHint("deskInvoice")}</p>
-            <button type="button" className={quoteAction} onClick={() => { setInvoiceAsk(false); setInvoiceOpen(true); setCreatedInvoice(null); }}>{deskConfirmYes}</button>
-            <button type="button" className={quoteAction} onClick={() => setInvoiceAsk(false)}>{deskConfirmNo}</button>
-          </div>
-        ) : (
-          <button type="button" className={quoteAction} onClick={() => setInvoiceAsk(true)}>Create Tax Invoice</button>
-        )}
         {invoiceOpen ? (
-          <InvoiceWizard
-            business={row.business}
-            jobId={row.jobId}
-            clientName={job?.customer || row.title}
-            address={row.address || row.title}
-            pmEmail={job?.pmEmail}
-            testJob={row.test}
-            liveInvoice={invoiceLive && !row.test}
-            fresh
-            draftKey={invoiceDeskDraftKey}
-            hideEmail
-            tone="desk"
-            showFinal={jobHasInstalment(invoices.map((invoice) => invoice.invoiceType ?? ""))}
-            onBack={() => setInvoiceOpen(false)}
-            onDone={() => { setInvoiceOpen(false); reloadLists(); }}
-            onCreated={(created) => { setCreatedInvoice(created); reloadLists(); }}
-          />
+          <InvoiceWorkspaceDialog business={row.business} address={row.address || row.title} testJob={row.test} onClose={() => setInvoiceOpen(false)}>
+            {(stateChanged, requestClose) => <InvoiceWizard
+              business={row.business}
+              jobId={row.jobId}
+              clientName={job?.customer || row.title}
+              address={row.address || row.title}
+              pmEmail={job?.pmEmail}
+              testJob={row.test}
+              liveInvoice={invoiceLive && !row.test}
+              fresh
+              draftKey={invoiceDeskDraftKey}
+              hideEmail
+              inWorkspace
+              onWorkspaceState={stateChanged}
+              showFinal={jobHasInstalment(invoices.map((invoice) => invoice.invoiceType ?? ""))}
+              onBack={requestClose}
+              onDone={() => { setInvoiceOpen(false); reloadLists(); }}
+              onCreated={(created) => { setCreatedInvoice(created); reloadLists(); }}
+            />}
+          </InvoiceWorkspaceDialog>
         ) : null}
         {createdInvoice && !invoices.some((invoice) => invoice.invoiceNumber === createdInvoice.invoiceNumber) ? (
           <div className="flex flex-col gap-1">
@@ -1046,8 +1039,6 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
             onSent={() => { setEmailInvoice(null); reloadLists(); }}
           />
         ) : null}
-        </div>
-      </details>
       </div>
       </section>
       <details className="desk-section">
