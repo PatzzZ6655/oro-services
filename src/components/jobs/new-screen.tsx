@@ -188,7 +188,7 @@ export function NewJobScreen() {
   const [screenshotCount, setScreenshotCount] = useState(0);
   const [screenshotsCleared, setScreenshotsCleared] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const [busy, setBusy] = useState<"read" | "create" | null>(null);
+  const [busy, setBusy] = useState<"read" | "prepare" | "create" | null>(null);
   const pending = useRef(false);
   const clientChosen = useRef(false);
   const [error, setError] = useState("");
@@ -439,7 +439,9 @@ export function NewJobScreen() {
     return { agency, hint: "", name: pmName, email: pmEmail, phone: pmPhone };
   }
 
-  async function continueToCheck() {
+  function continueToCheck() { void checkWithMode("read"); }
+
+  async function checkWithMode(mode: "read" | "manual") {
     if (pending.current) return;
     if (!isBusiness(business)) {
       showMarks({ company: chooseCompany });
@@ -457,13 +459,26 @@ export function NewJobScreen() {
     }
     pending.current = true;
     setError("");
-    setBusy("read");
+    setBusy(mode === "manual" ? "prepare" : "read");
     let compressed: File[] = [];
     try {
       compressed = await compressFiles(files.slice(0, NEW_JOB_MAX_IMAGES), NEW_JOB_MAX_EDGE, NEW_JOB_QUALITIES);
       const count = keptCount(compressed.map((file) => file.size));
       if (count === 0 || count < compressed.length) {
         showMarks({ photos: "The photos are too large. Choose fewer." });
+        return;
+      }
+      if (mode === "manual") {
+        // Retain attachments and typed fields without sending images to an AI provider.
+        setReadyFiles(compressed);
+        setReadSnapshot(null);
+        setTenants(tenantsAfterCapture(tenants, tenantName, phone));
+        setScreenshotCount(compressed.length);
+        setScreenshotsCleared(false);
+        setMarks({});
+        setSummary("");
+        void matchClients(customerScan());
+        setStep("check");
         return;
       }
       const form = new FormData();
@@ -1149,6 +1164,12 @@ export function NewJobScreen() {
             </div>
             <FieldReason message={marks.photos ?? ""} />
           </Marked>
+          {files.length > 0 ? <div className="flex flex-col gap-1">
+            <p className="text-sm text-neutral-600">Done reads screenshots with AI. You can also keep the attachments and enter the details yourself.</p>
+            <JobsButton type="button" variant="outline" disabled={busy !== null} onClick={() => void checkWithMode("manual")}>
+              Continue without reading screenshots
+            </JobsButton>
+          </div> : null}
           {files.length === 0 && screenshotsCleared ? <p className="text-base">{screenshotsClearedOnCapture}</p> : null}
           <DetailFields
             tenantName={tenantName}
@@ -1200,14 +1221,14 @@ export function NewJobScreen() {
           />
       </div>
       <ErrorBanner message={error} />
-      <ActionNotice message="" busyLabel={busy === "read" ? "Reading the screenshot, about 10 seconds" : ""} />
+      <ActionNotice message="" busyLabel={busy === "read" ? "Reading the screenshot, about 10 seconds" : busy === "prepare" ? "Preparing attachments" : ""} />
       <JobsButton type="button" variant="outline" onClick={resetForm} disabled={busy !== null}>
         {clearNewJobLabel()}
       </JobsButton>
       <ActionHint id="clearForm" />
       {files.length === 0 ? (
         <>
-          <JobsButton type="button" onClick={continueToCheck} disabled={busy !== null}>
+          <JobsButton type="button" onClick={() => void continueToCheck()} disabled={busy !== null}>
             Continue
           </JobsButton>
           <ActionHint id="continueNewJob" />
