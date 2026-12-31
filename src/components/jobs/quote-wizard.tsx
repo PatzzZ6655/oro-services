@@ -16,7 +16,7 @@ import { insertSnippetNotes } from "@/lib/jobs-app/notes-library";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
 import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platform/billing/quote-link";
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
-import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
+import { manualFormalQuoteFields, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
 import { actionHint } from "@/lib/job-action-hints";
 import type { Business } from "@/lib/jobs-app/types";
 import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
@@ -47,7 +47,7 @@ function openQuotePdf(base64: string, name: string) {
   window.open(url, "_blank", "noopener");
 }
 
-export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", createEnabled = false, formalPairEnabled=false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; createEnabled?: boolean; formalPairEnabled?:boolean }) {
+export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", jobContext = "", createEnabled = false, formalPairEnabled=false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; jobContext?: string; createEnabled?: boolean; formalPairEnabled?:boolean }) {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("rough");
   const [pricing, setPricing] = useState<Pricing>("one");
@@ -85,6 +85,9 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [error, setError] = useState("");
   const [errorLink, setErrorLink] = useState("");
   const [formalRecipient,setFormalRecipient]=useState("");
+  const [deliveryChecked, setDeliveryChecked] = useState(false);
+  const testQuote = showsQuotePdfCheck(title, address);
+  const manualFields = manualFormalQuoteFields({ description, pricing, totalEx });
   const [formalPair,setFormalPair]=useState<{quoteLinkId:string;onlineUrl:string;pdfPath:string;quoteNumber:string;recipientEmail:string;emailText:string;emailHtml:string}|null>(null);
 
   function fail(reason: unknown) {
@@ -93,8 +96,8 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       return;
     }
     setErrorLink(reason instanceof JobsClientError ? reason.notionUrl : "");
-    setQuoteId(reason instanceof JobsClientError ? reason.quoteId : "");
-    setDocUrl(reason instanceof JobsClientError ? reason.docUrl : "");
+    if (reason instanceof JobsClientError && reason.quoteId) setQuoteId(reason.quoteId);
+    if (reason instanceof JobsClientError && reason.docUrl) setDocUrl(reason.docUrl);
     setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
   }
 
@@ -126,29 +129,48 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   }
 
   async function createFormalFromWords() {
+    if (!manualFields || !createEnabled) return;
     setBusy("Creating the quote");
     setError("");
     try {
-      const priceLine = `Total: ${bricksInclusiveAmount(totalEx)} including GST.`;
-      const next = { ...empty(), serviceOverview: description.trim(), notes: notesWithPrice(["", "", ""], priceLine) };
       const result = await postJobs<{ quoteId?: string; docId?: string; docUrl: string; message: string }>("/jobs/api/quote", {
-        mode: "quoteCreate",
-        business,
-        jobId,
-        title,
-        address,
-        customer,
-        pricing: "one",
-        amount: totalEx,
-        sections: next,
+        mode: "quoteCreate", business, jobId, title, address, customer,
+        ...manualFields,
       });
-      setSections(next);
+      setSections(manualFields.sections);
       setQuoteId(result.quoteId ?? "");
       setDocId(result.docId ?? "");
       setDocUrl(result.docUrl);
       setOffer("formal");
-      setMessage("The Google Doc is ready. Edit it there. Nothing was sent.");
+      setDeliveryChecked(false);
+      setMessage(result.message + " Review the document before preparing delivery. Nothing was sent.");
       setStep("ready");
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  // Read-only delivery preview after the draft exists. Never copy a newly typed
+  // amount into the cover email: a reused/edited document may have different totals.
+  async function checkFormalDelivery() {
+    setBusy("Checking delivery method");
+    setError("");
+    try {
+      const result = await postJobs<{ text: string; subject: string; bricks?: boolean; tradeUrl?: string }>("/jobs/api/quote", {
+        mode: "quotePreview", business, jobId, title, address, kind: "formal",
+        threadId, subject: subject || `Quote for ${address}`,
+        description: [jobContext, brief].filter(Boolean).join("\n\n"),
+      });
+      if (typeof result.bricks !== "boolean") throw new Error("Delivery method could not be verified.");
+      setBricks(result.bricks);
+      setTradeUrl(result.tradeUrl ?? "");
+      setDeliveryChecked(true);
+      if (!result.bricks) {
+        setEmailText(result.text);
+        setSubject(result.subject);
+      }
     } catch (reason) {
       fail(reason);
     } finally {
@@ -393,7 +415,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     setBusy("Preparing formal PDF and online link");setError("");
     try{
       const pair=await postJobs<{quoteLinkId:string;onlineUrl:string;pdfPath:string;quoteNumber:string;recipientEmail:string;emailText:string;emailHtml:string;subject:string;message:string}>("/jobs/api/quotes/online/formal",{business,jobId,quoteId,docId,recipientEmail:formalRecipient});
-      setFormalPair(pair);setMessage(pair.message);setEmailText(pair.emailText);setSubject(pair.subject);
+      setFormalPair(pair);setPdfUrl("");setMessage(pair.message);setEmailText(pair.emailText);setSubject(pair.subject);
     }catch(reason){fail(reason)}finally{setBusy("")}
   }
 
@@ -445,6 +467,12 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     }));
   }
 
+  const readyEmail = offer !== "formal" || Boolean(formalPair || pdfUrl);
+  const formalPairPanel = (formalPairEnabled&&!testQuote&&offer==="formal"&&docId&&quoteId&&pricing==="one"&&!bricks?<section className="rounded-2xl border border-neutral-300 p-4 space-y-3">
+            <p className="font-semibold">Formal PDF + online confirmation</p>
+            {formalPair?<><p className="text-sm">Prepared for {formalPair.recipientEmail}. Nothing was emailed.</p><a className="block underline" href={formalPair.pdfPath} download>Download {formalPair.quoteNumber}.pdf</a><a className="block underline" href={formalPair.onlineUrl} referrerPolicy="no-referrer">Online quotation</a><JobsButton type="button" variant="outline" onClick={()=>void navigator.clipboard.writeText(formalPair.emailText)}>Copy email with online link</JobsButton><JobsButton type="button" onClick={()=>void downloadFormalEmail()}>Download email draft + PDF</JobsButton><p className="text-sm">Open the EML in a compatible mail app; otherwise copy the email and attach the frozen PDF above. Nothing has been sent.</p></>:<><label className="block text-sm">Confirm recipient email<input type="email" className={fieldClass} value={formalRecipient} onChange={e=>setFormalRecipient(e.target.value)} placeholder="PM email"/></label><JobsButton type="button" variant="outline" onClick={()=>void prepareFormalPair()} disabled={!formalRecipient.includes("@")}>Prepare PDF + online link</JobsButton><p className="text-sm">Use after final edits. Original formal PDF and online link are tied to this version.</p></>}
+          </section>:null);
+
   return (
     <Screen title="Quote" back={<a href={`/jobs/job/${jobId}?business=${business}`} target="_blank" rel="noopener noreferrer" className="min-h-11 text-base font-semibold underline">Job</a>}>
       {busy ? <Spinner label={busy} /> : null}
@@ -474,30 +502,34 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="What this quote covers. Type it here. It is not taken from the job." />
           </label>
           <PriceHintLine business={business} text={`${description} ${brief}`} />
-          <label className="flex flex-col gap-2 text-base">
+          <div className="grid grid-cols-2 gap-2">
+            <JobsButton type="button" aria-pressed={pricing === "one"} variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
+            <JobsButton type="button" aria-pressed={pricing === "two"} variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
+          </div>
+          {pricing === "one" ? <label className="flex flex-col gap-2 text-base">
             Amount ex GST
             <input value={totalEx} onChange={(event) => setTotalEx(event.target.value)} inputMode="decimal" className={fieldClass} placeholder="300.00" />
             {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
-          </label>
+          </label> : <p className="rounded-xl bg-neutral-100 p-3 text-sm">Two-option documents require the existing range template to be checked. Manual creation is paused for this format to prevent incorrect prices. Select One price to continue, or use your existing two-option template separately.</p>}
           <DictateButton onText={(said) => setDescription((current) => appendDictation(current, said))} />
-          <JobsButton type="button" disabled={!description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void writeSimple()}>Write email quote</JobsButton>
-          {quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) ? <p className="text-xs text-neutral-500">{actionHint(quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) === "text" ? "quoteNeedText" : quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: false }) === "amount" ? "quoteNeedAmount" : "quoteBadAmount")}</p> : null}
-          <JobsButton type="button" variant="outline" disabled={!createEnabled || !description.trim() || !amountsReady("one", { one: totalEx, a: "", b: "" })} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
-          {quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: true }) ? <p className="text-xs text-neutral-500">{actionHint(({ text: "quoteNeedText", amount: "quoteNeedAmount", bad: "quoteBadAmount", off: "quoteCreateOff" } as const)[quoteAskGap({ description, amount: totalEx, amountOk: amountsReady("one", { one: totalEx, a: "", b: "" }), createEnabled, formal: true }) as "text" | "amount" | "bad" | "off"])}</p> : null}
+          <JobsButton type="button" disabled={!createEnabled || !manualFields} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
+          {!createEnabled ? <p className="text-xs text-neutral-500">{actionHint("quoteCreateOff")}</p> : pricing === "one" && !manualFields ? <p className="text-xs text-neutral-500">Enter the description and amount.</p> : null}
+          {testQuote && pricing === "one" ? <JobsButton type="button" variant="outline" disabled={!manualFields} onClick={() => void writeSimple()}>Write TEST email quote</JobsButton> : null}
           {draftFilled ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftDone")}</p> : null}
           <p className="text-base">You send the email yourself. Nothing is emailed from here.</p>
+          <details className="space-y-3">
+            <summary className="cursor-pointer text-sm font-semibold">Optional drafting assistance</summary>
           <JobsButton type="button" aria-pressed={kind === "rough"} variant={kind === "rough" ? "solid" : "outline"} onClick={() => setKind("rough")}>Rough quote</JobsButton>
           <JobsButton type="button" aria-pressed={kind === "inspection"} variant={kind === "inspection" ? "solid" : "outline"} onClick={() => setKind("inspection")}>After inspection</JobsButton>
-          <JobsButton type="button" aria-pressed={pricing === "one"} variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
-          <JobsButton type="button" aria-pressed={pricing === "two"} variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
           <label className="flex flex-col gap-2 text-base">
             Notes
             <textarea value={brief} onChange={(event) => setBrief(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="Work order, photos, or what you saw. Chinese or English is fine." />
           </label>
           <DictateButton onText={(said) => setBrief((current) => appendDictation(current, said))} />
-          <JobsButton type="button" disabled={!description.trim() && !brief.trim() && !photos && !pmText.trim()} onClick={() => void draft()}>Draft with AI</JobsButton>
+          <JobsButton type="button" disabled={!description.trim() && !brief.trim() && !photos && !pmText.trim()} onClick={() => void draft()}>Draft with AI (optional)</JobsButton>
           {!description.trim() && !brief.trim() && !photos && !pmText.trim() ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftNeed")}</p> : null}
           <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
+          </details>
         </div>
       ) : null}
       {step === "edit" && !busy ? (
@@ -586,10 +618,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <p className="text-base">{previewReply || "New email"}</p>
           {previewFile ? <p className="text-base">Attachment: {previewFile}</p> : null}
           {offer === "formal" && docUrl ? <JobsLink href={docUrl} variant="outline">{formalPair?"View source document (issued PDF stays frozen)":"Open in Google Docs"}</JobsLink> : null}
-          {formalPairEnabled&&offer==="formal"&&docId&&quoteId&&pricing==="one"&&!bricks?<section className="rounded-2xl border border-neutral-300 p-4 space-y-3">
-            <p className="font-semibold">Formal PDF + online confirmation</p>
-            {formalPair?<><p className="text-sm">Prepared for {formalPair.recipientEmail}. Nothing was emailed.</p><a className="block underline" href={formalPair.pdfPath} download>Download {formalPair.quoteNumber}.pdf</a><a className="block underline" href={formalPair.onlineUrl} referrerPolicy="no-referrer">Online quotation</a><JobsButton type="button" variant="outline" onClick={()=>void navigator.clipboard.writeText(formalPair.emailText)}>Copy email with online link</JobsButton><JobsButton type="button" onClick={()=>void downloadFormalEmail()}>Download email draft + PDF</JobsButton><p className="text-sm">Open the EML in a compatible mail app; otherwise copy the email and attach the frozen PDF above. Nothing has been sent.</p></>:<><label className="block text-sm">Confirm recipient email<input type="email" className={fieldClass} value={formalRecipient} onChange={e=>setFormalRecipient(e.target.value)} placeholder="PM email"/></label><JobsButton type="button" variant="outline" onClick={()=>void prepareFormalPair()} disabled={!formalRecipient.includes("@")}>Prepare PDF + online link</JobsButton><p className="text-sm">Use after final edits. Original formal PDF and online link are tied to this version.</p></>}
-          </section>:null}
+          {formalPairPanel}
           <p className="text-base">Read it first. You send it yourself. Nothing is emailed from here.</p>
           <textarea readOnly value={emailText} rows={12} className={`${fieldClass} py-3`} />
           <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} html={formalPair?.emailHtml} />
@@ -605,13 +634,17 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       {step === "ready" && !busy ? (
         <div className="flex flex-col gap-4">
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
-          {emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
-          <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} />
+          {readyEmail && emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
+          {readyEmail && emailText ? <EmailHtmlPreview text={emailText} company={business === "emporo" ? "emporo" : "emoro"} html={formalPair?.emailHtml} /> : null}
           {quoteId ? <p className="text-base">{quoteId}</p> : null}
-          {emailText ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
-          {docUrl ? <JobsLink href={docUrl} variant="outline">Edit doc</JobsLink> : null}
-          {pdfUrl ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
-          {docUrl ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
+          {readyEmail && emailText && !formalPair ? <JobsButton type="button" variant="outline" onClick={() => void navigator.clipboard?.writeText(emailText)}>Copy email</JobsButton> : null}
+          {docUrl ? <JobsLink href={docUrl} variant="outline">{formalPair ? "View source document (issued PDF stays frozen)" : "Edit doc"}</JobsLink> : null}
+          {pdfUrl && !formalPair ? <JobsLink key={pdfUrl} href={pdfUrl} variant="outline">PDF</JobsLink> : null}
+          {docUrl && !formalPair ? <JobsButton type="button" variant="outline" className="touch-manipulation" onPointerDown={(event) => { event.currentTarget.dataset.tapY = String(event.clientY); }} onPointerUp={(event) => { if (quoteUpdateTap(Number(event.currentTarget.dataset.tapY ?? event.clientY), event.clientY)) updateFromDoc(); }} onClick={() => updateFromDoc()}>Update</JobsButton> : null}
+          {offer === "formal" && docUrl && !deliveryChecked && !formalPair ? <JobsButton type="button" variant="outline" onClick={() => void checkFormalDelivery()}>Prepare delivery</JobsButton> : null}
+          {offer === "formal" && deliveryChecked && bricks ? <p className="text-sm">This job uses B+A. Review the document and use the existing B+A quotation workflow. No online link has been prepared.</p> : null}
+          {offer === "formal" && deliveryChecked && !bricks ? formalPairPanel : null}
+          {offer === "formal" && deliveryChecked && !bricks && !formalPair && !pdfUrl ? <p className="text-sm">Use Update to generate the PDF for manual delivery. A verified PDF and online link can also be prepared when available.</p> : null}
           {quoteId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message || "Saved as accepted.")).catch((reason) => fail(reason))}>Mark accepted</JobsButton> : null}
           {offer === "email" && quoteId ? <><JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton><ActionHint id="quoteMarkSent" /></> : null}
           <FieldStepChecklist business={business} jobId={jobId} stepKey="quote_sent" />

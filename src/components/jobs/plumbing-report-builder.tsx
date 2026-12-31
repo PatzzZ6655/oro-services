@@ -395,7 +395,7 @@ export function PlumbingReportBuilder() {
           <textarea className={`${field} py-3`} rows={4} value={draft.recommendations} onChange={(event) => patch({ recommendations: event.target.value })} />
         </label>
         <div className="mt-4 rounded-2xl border border-neutral-300 p-3">
-          <p className="text-base font-semibold">AI polish</p>
+          <p className="text-base font-semibold">AI polish (optional)</p>
           <p className="mt-1 text-sm text-neutral-600">Only narrative prose can change. Entity, ABN, licence details, report number, job id, inspection date, agency, trade, modules, and specialist figures stay locked.</p>
           <label className={`${labelClass} mt-3`}>
             Revision instruction
