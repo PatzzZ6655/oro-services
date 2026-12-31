@@ -10,7 +10,7 @@ import type {
   WorkbenchSyncCursor,
   WorkbenchSyncHealth,
 } from "@/lib/platform/workbench/types";
-import { officialJobStatus } from "@/lib/platform/workbench/job-facade";
+import { isUrgentJob, officialJobStatus } from "@/lib/platform/workbench/job-facade";
 import { buildReviewItem } from "@/lib/platform/workbench/review";
 
 const streetWords: Record<string, string> = {
@@ -229,11 +229,15 @@ export function reconcileWorkbenchEvidence(input: {
     }
 
     if (match.matchStatus === "ambiguous_manual") {
+      // Ambiguity itself is not a safety emergency. Keep genuine safety signals
+      // urgent without promoting every shared-address invoice or routine email.
+      const safety = /\b(?:urgent|emergency|gas leak|gas smell|smell of gas|electrical hazard|fire hazard|flooding|unsafe|safety)\b/i.test(`${event.summary}\n${event.body ?? ""}`) ||
+        input.jobs.some(row => match.candidateJobIds.includes(row.jobId) && isUrgentJob(row));
       reviewItems.push(buildReviewItem({
         jobId: null,
         business: event.business,
         kind: "ambiguous_match",
-        priority: "urgent",
+        priority: safety ? "urgent" : "normal",
         title: "Ambiguous Match",
         summary: event.summary || "Email or calendar evidence matches more than one job.",
         evidenceSource: event.source,

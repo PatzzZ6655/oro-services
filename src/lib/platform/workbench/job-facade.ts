@@ -60,12 +60,34 @@ function smsHelperHref(job: JobCoreRecord): string {
   return `/sms/choose?job=${encodeURIComponent(job.jobId)}&business=${encodeURIComponent(job.business)}`;
 }
 
-function nextStepLabel(job: JobCoreRecord): string {
+/** Workbench suggestions respect the current official workflow stage without
+ * inventing completed historical steps. The job detail retains its full checklist. */
+export function workbenchNextStepLabel(job: JobCoreRecord): string {
+  const status = job.status.trim();
+  const main = deskMainOf(status);
+  if (!status || !main) return "Confirm job status";
+  if (main === "invoicing") {
+    if (/_received$/i.test(status)) return "Review next project stage";
+    if (job.invoiceState === "paid") return "Review payment and job status";
+    if (job.invoiceState === "sent" || /^overdue/i.test(status)) return "Review outstanding payment";
+    if (job.invoiceState === "draft") return "Review invoice draft";
+    return "Verify invoice and payment status";
+  }
+  if (main === "finished") return "Review completion and invoice";
+  if (main === "closed" || main === "complete") return "Review job status";
+  if (/^awaiting approval$/i.test(status) || job.quoteState === "sent" && main === "quoting") return "Review quotation approval";
+  if (/^quote \(approved\)$/i.test(status)) return "Review booking and access";
+  if (/^(?:scheduled|.*\(scheduled\))$/i.test(status)) return "Review scheduled visit";
+  if (main === "in_progress") return /contacting tenant|time confirming|collect key/i.test(status) ? "Review access and booking" : "Review work progress";
+  if (main === "quoting") return /contacting tenant|time confirming|collect key/i.test(status) ? "Review quotation visit access" : "Prepare or review quotation";
+  if (/^draft$/i.test(status)) return "Complete job details";
   const view = jobNextView(
     {
       status: job.status,
       createdAt: job.createdAt,
       introStatus: job.introStatus,
+      emailThreadId: job.emailThreadId,
+      hasTenantEmail: Boolean(job.tenantEmail?.trim()),
       scheduled: job.scheduled,
       quoteState: job.quoteState === "draft" || job.quoteState === "sent" || job.quoteState === "accepted" || job.quoteState === "variation" || job.quoteState === "none" ? job.quoteState : "",
       invoiceState: job.invoiceState === "draft" || job.invoiceState === "sent" || job.invoiceState === "paid" || job.invoiceState === "none" ? job.invoiceState : "",
@@ -99,7 +121,7 @@ export function toTrackerJobCard(
     statusLabel: statusDisplayLabel(job.status) || job.status,
     statusMain: main,
     statusTone: main ? deskMainTone[main] : "bg-slate-200 text-slate-800",
-    nextStep: nextStepLabel(job),
+    nextStep: workbenchNextStepLabel(job),
     addressDisplay: displayAddress,
     mapsHref: addressUsable ? mapsHref(job.address.trim() || rawAddress) : "",
     tenantFirstName: hideTenant ? "" : firstName(job.tenantName),

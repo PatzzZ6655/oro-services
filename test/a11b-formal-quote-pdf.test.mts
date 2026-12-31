@@ -16,6 +16,10 @@ import {parseFormalRef,handlePublicFormalPdf,handlePrepareFormalPair} from "@/li
 import {invoiceEditorEntity} from "@/lib/platform/invoices/editor/entities";
 import {readFormalArchives} from "@/lib/platform/quotes/online/formal-pdf/archive-list";
 import {planFormalPairMail,renderFormalPairEml} from "@/lib/platform/quotes/online/formal-pdf/mail-plan";
+import {applyLatestDocumentAmounts,clearDocumentAmountCache} from "@/lib/jobs-app/doc-amount-read";
+import {persistQuoteDocumentAmounts,useQuoteAmountStoreForTests} from "@/lib/jobs-app/quote-amount-store";
+import {useDocumentAmountCacheQueryForTests} from "@/lib/jobs-app/doc-amount-cache";
+import {testBranchId} from "@/lib/platform/automations/types";
 import {setOnlineQuoteStoreForTests} from "@/lib/platform/quotes/online/runtime";
 const now=new Date("2026-12-29T03:00:00Z");
 const qref=(business:"emoro"|"emporo"="emoro"):FormalQuoteRef=>({business,jobId:"synthetic-job",quoteId:business==="emoro"?"EMB_Q_9999":"EMP_Q_9999",docId:"synthetic-doc-id-1",recipientEmail:"pm@example.invalid"});
@@ -171,4 +175,78 @@ test("A11B PDF-bound decision uses exact immutable snapshot, no second acceptanc
   assert.equal((await publishFormalPair(s,store,now)).ok,false);
   assert.equal((await acceptQuoteLink({token:pair.value.token,signerName:"Synthetic PM",signerEmail:ref.recipientEmail,otp:code},{store,secret,now})).ok,false);
  }finally{await database.close()}
+});
+
+test("A11B staff amounts remain frozen for both brands after editable Docs change, ordinary quotes still update", async () => {
+ const database=await db();
+ await database.query(readFileSync(new URL("../db/migrations/013_platform_job_edits.sql",import.meta.url),"utf8"));
+ const previous=process.env.PLATFORM_NEON_ONLY;
+ process.env.PLATFORM_NEON_ONLY="1";
+ useQuoteAmountStoreForTests({query:database.query,branch:testBranchId});
+ useDocumentAmountCacheQueryForTests(null);
+ try {
+   for(const business of ["emoro","emporo"] as const){
+     const ref={...qref(business),jobId:business+"-synthetic-job"};
+     await addQuote(database,ref);
+     await database.query("UPDATE platform.jobs SET notion_created_at='2026-12-20T00:00:00Z', amount_ex_gst=500 WHERE notion_id=$1",[ref.jobId]);
+     const store=createSqlOnlineQuoteStore(database.query,{orgId:"oro",requireTransaction:true,formalPdf:true});
+     assert.ok((await publishFormalPair(await source(ref),store,now)).ok);
+     const row={id:business+"-quote",business,jobId:ref.jobId,number:ref.quoteId,docId:ref.docId,pdfUrl:"",amountInc:"999.00",amountEx:"900.00",amountNote:"stale"};
+     await applyLatestDocumentAmounts([row],(async()=>{throw Error("Frozen quote must not fetch Drive")}) as typeof fetch);
+     assert.equal(row.amountInc,"550.00");assert.equal(row.amountEx,"500.00");assert.equal(row.amountNote,"");
+     await persistQuoteDocumentAmounts([{...row,amountInc:"999.00",amountEx:"900.00"}]);
+     assert.equal((await database.query<{quoted_amount_ex_gst:string}>("SELECT quoted_amount_ex_gst FROM platform.quotes WHERE notion_id=$1",[row.id]))[0]?.quoted_amount_ex_gst,"500.00");
+     assert.equal((await database.query<{amount_ex_gst:string}>("SELECT amount_ex_gst FROM platform.jobs WHERE notion_id=$1",[ref.jobId]))[0]?.amount_ex_gst,"500.00");
+     await assert.rejects(applyLatestDocumentAmounts([{...row,jobId:"wrong-job"}]),/identity/);
+   }
+   const ordinary={...qref(),jobId:"ordinary-job",quoteId:"EMB_Q_9998",docId:"ordinary-doc"};
+   await database.query("INSERT INTO platform.jobs(notion_id,business,contact_state,title,notion_created_at,amount_ex_gst) VALUES($1,'emoro','contact_pending','Synthetic job','2026-12-20T00:00:00Z',500)",[ordinary.jobId]);
+   await database.query("INSERT INTO platform.quotes(notion_id,business,quote_number,job_id,status,quoted_amount_ex_gst) VALUES('ordinary-quote','emoro',$1,$2,'Draft',500)",[ordinary.quoteId,ordinary.jobId]);
+   await database.query("INSERT INTO platform.documents(id,business,parent_kind,parent_id,label,external_id) VALUES('ordinary-doc-row','emoro','quote','ordinary-quote','quote_doc',$1)",[ordinary.docId]);
+   await persistQuoteDocumentAmounts([{id:"ordinary-quote",jobId:ordinary.jobId,business:"emoro",number:ordinary.quoteId,docId:ordinary.docId,amountInc:"660.00",amountEx:"600.00"}]);
+   assert.equal((await database.query<{quoted_amount_ex_gst:string}>("SELECT quoted_amount_ex_gst FROM platform.quotes WHERE notion_id='ordinary-quote'"))[0]?.quoted_amount_ex_gst,"600.00");
+   assert.equal((await database.query<{amount_ex_gst:string}>("SELECT amount_ex_gst FROM platform.jobs WHERE notion_id='ordinary-job'"))[0]?.amount_ex_gst,"600.00");
+   useQuoteAmountStoreForTests(null);
+   await assert.rejects(applyLatestDocumentAmounts([{id:"ordinary-quote",docId:"ordinary-doc",pdfUrl:"",amountInc:"660.00"}]),/authority unavailable/);
+ }finally{
+   if(previous===undefined)delete process.env.PLATFORM_NEON_ONLY;else process.env.PLATFORM_NEON_ONLY=previous;
+   useQuoteAmountStoreForTests(undefined);useDocumentAmountCacheQueryForTests(undefined);clearDocumentAmountCache();
+   await database.close();
+ }
+});
+
+test("A11B a background amount write racing publication waits for the quote lock and preserves the signed amount", async () => {
+ const database=await db();
+ await database.query(readFileSync(new URL("../db/migrations/013_platform_job_edits.sql",import.meta.url),"utf8"));
+ const prior=process.env.PLATFORM_NEON_ONLY;
+ process.env.PLATFORM_NEON_ONLY="1";
+ useQuoteAmountStoreForTests({query:database.query,branch:testBranchId});
+ let pending:Promise<void>|undefined;
+ try{
+   const ref=qref();await addQuote(database,ref);
+   await database.query("UPDATE platform.jobs SET notion_created_at='2026-12-20T00:00:00Z',amount_ex_gst=500 WHERE notion_id=$1",[ref.jobId]);
+   const s=await source(ref);
+   const row={id:"emoro-quote",business:"emoro",jobId:ref.jobId,number:ref.quoteId,docId:ref.docId,amountInc:"660.00",amountEx:"600.00"};
+   await runQueryTransaction(database.query,async tx=>{
+     await tx("SELECT notion_id FROM platform.quotes WHERE notion_id='emoro-quote' FOR UPDATE");
+     pending=persistQuoteDocumentAmounts([row]);
+     let waiting=false;
+     for(let i=0;i<60;i++){
+       const [status]=await database.query<{n:number}>(`SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT notion_id FROM platform.quotes WHERE notion_id=%FOR UPDATE'`);
+       if(Number(status?.n)>0){waiting=true;break;}
+       await new Promise(resolve=>setTimeout(resolve,10));
+     }
+     assert.ok(waiting,"background writer must actually wait on the same row lock");
+     const store=createSqlOnlineQuoteStore(tx,{orgId:"oro",requireTransaction:true,formalPdf:true});
+     assert.ok((await publishFormalPair(s,store,now)).ok);
+   });
+   await pending;
+   assert.equal((await database.query<{quoted_amount_ex_gst:string}>("SELECT quoted_amount_ex_gst FROM platform.quotes WHERE notion_id='emoro-quote'"))[0]?.quoted_amount_ex_gst,"500.00");
+   assert.equal((await database.query<{amount_ex_gst:string}>("SELECT amount_ex_gst FROM platform.jobs WHERE notion_id=$1",[ref.jobId]))[0]?.amount_ex_gst,"500.00");
+ }finally{
+   await pending?.catch(()=>undefined);
+   if(prior===undefined)delete process.env.PLATFORM_NEON_ONLY;else process.env.PLATFORM_NEON_ONLY=prior;
+   useQuoteAmountStoreForTests(undefined);
+   await database.close();
+ }
 });

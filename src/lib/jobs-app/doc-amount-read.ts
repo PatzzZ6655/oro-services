@@ -1,10 +1,10 @@
 import { amountFromDocumentText, documentAmountCacheCurrent, documentAmountCacheSource, driveFileId, type DocumentAmount, type DocumentAmountKind } from "@/lib/jobs-app/doc-amount";
 import { loadDocumentAmountCache, upsertDocumentAmountCache } from "@/lib/jobs-app/doc-amount-cache";
-import { persistQuoteDocumentAmounts } from "@/lib/jobs-app/quote-amount-store";
+import { persistQuoteDocumentAmounts, loadFrozenQuoteAmounts, frozenQuoteAmountKey } from "@/lib/jobs-app/quote-amount-store";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 
 type CacheEntry = { modified: string; amount: DocumentAmount; cacheSource: string; checkedAt: number };
-type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string; fenceQuote?: boolean; kind?: DocumentAmountKind; id?: string; pageId?: string; jobId?: string };
+type AmountRow = { amountInc: string; docId: string; pdfUrl: string; amountEx?: string; amountNote?: string; fenceQuote?: boolean; kind?: DocumentAmountKind; id?: string; pageId?: string; jobId?: string; number?: string; business?: string };
 type DriveRead = { ok: boolean; text: string };
 
 const amountCache = new Map<string, CacheEntry>();
@@ -257,20 +257,35 @@ export async function applyLatestDocumentAmounts<T extends AmountRow>(
   rows: T[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<T[]> {
-  const ids = rows.flatMap(fileIds);
+  const frozen = await loadFrozenQuoteAmounts(rows);
+  const mutable = rows.filter(row => row.kind === "invoice" || !frozen.has(frozenQuoteAmountKey(row)));
+  const applyFrozen = (amounts: typeof frozen) => {
+    for (const row of rows) {
+      const amount = row.kind === "invoice" ? undefined : amounts.get(frozenQuoteAmountKey(row));
+      if (amount) {
+        row.amountInc = amount.amountInc;
+        row.amountEx = amount.amountEx;
+        row.amountNote = "";
+      }
+    }
+  };
+  applyFrozen(frozen);
+  if (!mutable.length) return rows;
+  const ids = mutable.flatMap(fileIds);
   const stored = await loadDocumentAmountCache(ids);
-  for (const row of rows) {
+  for (const row of mutable) {
     const kind = rowKind(row);
     for (const [fileId, cached] of stored) applyCacheRow(fileId, kind, cached);
   }
   const token = await googleToken(fetchImpl);
   if (!token) {
-    for (const row of rows) applyCurrentCache(row);
-    await persistQuoteDocumentAmounts(rows);
+    for (const row of mutable) applyCurrentCache(row);
+    await persistQuoteDocumentAmounts(mutable);
+    applyFrozen(await loadFrozenQuoteAmounts(mutable));
     return rows;
   }
   const deadline = Date.now() + fillBudgetMs;
-  await mapPool(rows.filter((row) => fileIds(row).length > 0), fillConcurrency, deadline, async (row) => {
+  await mapPool(mutable.filter((row) => fileIds(row).length > 0), fillConcurrency, deadline, async (row) => {
     if (Date.now() >= deadline) return;
     const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), rowKind(row), token, fetchImpl).catch(() => emptyAmount);
     if (found.amountInc) row.amountInc = found.amountInc;
@@ -278,7 +293,9 @@ export async function applyLatestDocumentAmounts<T extends AmountRow>(
     if (found.amountEx) row.amountEx = found.amountEx;
     if (found.fenceQuote) row.fenceQuote = true;
   });
-  await persistQuoteDocumentAmounts(rows);
+  await persistQuoteDocumentAmounts(mutable);
+  // A link may have been published while Drive was being read.
+  applyFrozen(await loadFrozenQuoteAmounts(mutable));
   return rows;
 }
 
