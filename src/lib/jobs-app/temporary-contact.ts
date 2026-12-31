@@ -1,5 +1,6 @@
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { placeholderKind } from "@/lib/platform/fields";
+import { usableContactPhone } from "@/lib/jobs-app/contact-review";
 
 export const temporaryContactLabel = "Temporary contact";
 export const temporaryContactBadge = "临时";
@@ -152,13 +153,16 @@ export function smsSendPhones(input: {
   tenants: readonly SmsTenantPerson[];
   pmPhone: string;
 }): { phones: string[]; temporary: boolean; name: string; note: string } {
-  const temps = input.temporary.filter((person) => person.phone.trim());
-  const selected = input.audience === "pm" ? undefined : temps.find((person) => input.pick === `temp:${person.phone}`);
-  if (selected) return { phones: [selected.phone], temporary: true, name: selected.name, note: selected.note ?? "" };
   if (input.audience === "pm") {
     const phone = input.pmPhone.trim();
-    return { phones: phone ? [phone] : [], temporary: false, name: "", note: "" };
+    return { phones: usableContactPhone({phone}) ? [phone] : [], temporary: false, name: "", note: "" };
   }
-  const tenants = input.tenants.filter((person) => person.phone.trim());
+  if (input.pick.startsWith("temp:")) {
+    const selected = input.temporary.find((person) => input.pick === `temp:${person.phone}` && usableContactPhone(person));
+    // A removed or invalid selection must not silently switch to another recipient.
+    return selected ? { phones: [selected.phone], temporary: true, name: selected.name, note: selected.note ?? "" }
+      : { phones: [], temporary: true, name: "", note: "" };
+  }
+  const tenants = input.tenants.filter(usableContactPhone);
   return { phones: tenants.map((person) => person.phone), temporary: false, name: tenants[0]?.name ?? "", note: "" };
 }

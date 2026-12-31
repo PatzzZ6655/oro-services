@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { onTheWayChoices, onTheWayMinuteChips } from "@/lib/sms-on-the-way";
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { smsSendPhones } from "@/lib/jobs-app/temporary-contact";
+import { usableContactPhone } from "@/lib/jobs-app/contact-review";
 import { TemporaryBadge } from "@/components/jobs/temporary-badge";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { chaseSmsKind } from "@/lib/job-status/chase-shared";
@@ -84,16 +85,20 @@ export function StatusSmsChooser({
   const choiceGroups = picked?.id === "on-the-way" ? onTheWayChoices(picked.variant) : [];
   const template = picked ? smsTemplateById(picked.id) : null;
   const audience = template?.audience ?? "tenant";
-  const people = (job.tenants ?? []).filter((person) => person.phone.trim());
-  const tenantPeople = people.length > 0 ? people : job.tenantPhone ? [{ name: job.name, phone: job.tenantPhone }] : [];
-  const temporaryPeople = (job.temporaryContacts ?? []).filter((person) => person.phone.trim());
+  const roster = job.tenants ?? [];
+  const people = roster.length ? roster : job.tenantPhone ? [{ name: job.name, phone: job.tenantPhone }] : [];
+  const tenantPeople = people.filter(usableContactPhone);
+  const temporaryPeople = (job.temporaryContacts ?? []).filter(usableContactPhone);
   const defaultPick = audience === "pm" ? "tenants" : temporaryPeople[0]?.phone ? `temp:${temporaryPeople[0].phone}` : "tenants";
   const [recipientPick, setRecipientPick] = useState(defaultPick);
-  const [seenRecipients, setSeenRecipients] = useState(`${job.jobId ?? ""}\n${temporaryPeople.map((person) => person.phone).join(",")}`);
-  const recipientKey = `${job.jobId ?? ""}\n${temporaryPeople.map((person) => person.phone).join(",")}`;
+  const recipientContext = `${job.business ?? ""}\n${job.jobId ?? ""}\n`;
+  const recipientKey = `${recipientContext}${temporaryPeople.map((person) => person.phone).join(",")}`;
+  const [seenRecipients, setSeenRecipients] = useState(recipientKey);
   if (seenRecipients !== recipientKey) {
     setSeenRecipients(recipientKey);
-    setRecipientPick(defaultPick);
+    // Reuse the same deliberate selection for this exact job, never switch
+    // to a different recipient just because the saved roster changed.
+    if (!seenRecipients.startsWith(recipientContext)) setRecipientPick(defaultPick);
   }
   const send = smsSendPhones({
     audience,
@@ -132,13 +137,14 @@ export function StatusSmsChooser({
     : "";
   const draft = quoted || plain;
   const missingTime = needs.time && !time.trim() && !clock.trim();
-  const href = !missingTime && draft ? (phones.length >= 2 ? smsGroupOpenHref(phones, draft) : smsComposeHref(phone, draft)) : "";
+  const missingRecipient = (Boolean(job.jobId) || recipientPick.startsWith("temp:")) && phones.length === 0;
+  const href = !missingRecipient && !missingTime && draft ? (phones.length >= 2 ? smsGroupOpenHref(phones, draft) : smsComposeHref(phone, draft)) : "";
   const audienceLabel = send.temporary
     ? `Text temporary contact${send.name ? ` · ${send.name}` : ""}${phone ? ` · ${phone}` : ""}`
     : phones.length >= 2 ? `Text the tenants · ${phones.join(", ")}` : `${audience === "pm" ? "Text the property manager" : "Text the tenant"}${phone ? ` · ${phone}` : " · no number on the job"}`;
   useEffect(() => {
-    onDraft?.(draft);
-  }, [draft, onDraft]);
+    onDraft?.(missingRecipient ? "" : draft);
+  }, [draft, missingRecipient, onDraft]);
 
   function chooseSuggestion(next: number) {
     setIndex(next);
@@ -304,7 +310,8 @@ export function StatusSmsChooser({
         </div>
       ) : null}
       <p className="text-sm text-slate-600">{audienceLabel}</p>
-      {draft && !onDraft ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
+      {draft && !onDraft && !missingRecipient ? <p className="whitespace-pre-wrap rounded-2xl bg-slate-100 px-4 py-3 text-base text-slate-900">{draft}</p> : null}
+      {missingRecipient ? <p role="alert" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">No usable recipient. Review the selected contact on the work order before opening Messages.</p> : null}
       {missingTime ? <p className="text-sm text-slate-700">Choose a time before opening Messages.</p> : null}
       {href && !onDraft && picked?.id === "first-visit" ? (
         <a href={href} onClick={() => purpose.markOpened()} className={`flex min-h-14 items-center justify-center rounded-2xl px-4 text-lg font-semibold text-white ${tone === "jobs" ? "bg-black" : "bg-brand-navy"}`}>
@@ -329,7 +336,7 @@ export function StatusSmsChooser({
           Open Messages
         </a>
       ) : null}
-      {picked?.id === "first-visit" && job.jobId && job.business ? (
+      {picked?.id === "first-visit" && job.jobId && job.business && !missingRecipient ? (
         <MessageSentButton language={tone === "jobs" ? "en" : "zh"} business={job.business} jobId={job.jobId} phone={phone} name={send.temporary ? send.name : job.name} />
       ) : null}
       {job.jobId ? (

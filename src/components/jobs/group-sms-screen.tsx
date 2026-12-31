@@ -18,6 +18,7 @@ import { SmsPurposeChecklist, SmsPurposeConfirm, SmsPurposeFields, SmsPurposeNot
 import { ErrorBanner } from "@/components/jobs/field-error";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { wrongPhoneLabel } from "@/lib/intro-chip";
+import { usableContactPhone } from "@/lib/jobs-app/contact-review";
 
 const sections: { role: ContactRole; title: string }[] = [
   { role: "other", title: "Temporary contact" },
@@ -60,7 +61,7 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
   const hidden = new Set<ContactRole>(job.vacant ? ["tenant", "owner"] : job.contacts.some((contact) => contact.role === "tenant") ? ["owner"] : []);
 
   function open(role: ContactRole, template: string) {
-    const people = job!.contacts.filter((contact) => contact.role === role && (override || contactSaved(contact.googleStatus)) && contact.phone);
+    const people = job!.contacts.filter((contact) => contact.role === role && (override || contactSaved(contact.googleStatus)) && usableContactPhone(contact));
     if (people.length === 0) {
       setError("No saved contact in this group yet. Tick the override only for a TEST number.");
       return;
@@ -106,7 +107,8 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
       {impact === "custom" ? <input value={customImpact} onChange={(event) => setCustomImpact(event.target.value)} placeholder="Custom impact line" className={fieldClass} /> : null}
       {present.filter((section) => !hidden.has(section.role)).map((section) => {
         const people = job.contacts.filter((contact) => contact.role === section.role);
-        const sample = fieldsFor(people[0]?.name ?? "", shared);
+        const available = people.filter((person) => usableContactPhone(person) && (override || contactSaved(person.googleStatus)));
+        const sample = fieldsFor(available[0]?.name ?? "", shared);
         const choices = templatesFor(section.role, sample, otherText);
         return (
           <section key={section.role} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
@@ -118,17 +120,18 @@ export function GroupSmsScreen({ id, business }: { id: string; business: Busines
               </p>
             ))}
             {section.role === "other" ? <textarea value={otherText} onChange={(event) => setOtherText(event.target.value)} rows={3} className={`${fieldClass} py-3`} /> : null}
+            {available.length === 0 ? <p role="alert" className="text-sm text-amber-950">No usable recipient. Verify the contact first.</p> : null}
             {choices.map((choice) => (
               <div key={choice.id} className="flex flex-wrap items-center gap-2">
-                <JobsButton type="button" variant="outline" onClick={() => open(section.role, choice.body)}>
+                <JobsButton type="button" variant="outline" disabled={available.length === 0} onClick={() => open(section.role, choice.body)}>
                   {choice.label}
                 </JobsButton>
-                {section.role === "tenant" && choice.id === "t1" ? (
-                  <MessageSentButton language="en" business={business} jobId={id} phone={people[0]?.phone ?? ""} name={people[0]?.name ?? ""} />
+                {section.role === "tenant" && choice.id === "t1" && available.length > 0 ? (
+                  <MessageSentButton language="en" business={business} jobId={id} phone={available[0]?.phone ?? ""} name={available[0]?.name ?? ""} />
                 ) : null}
               </div>
             ))}
-            <JobsButton type="button" onClick={() => open(section.role, choices[0]?.body ?? "")}>
+            <JobsButton type="button" disabled={available.length === 0} onClick={() => open(section.role, choices[0]?.body ?? "")}>
               Text all in {section.title}
             </JobsButton>
             {section.role === "neighbour" ? <p className="text-sm">Email this neighbour from the job on a desktop screen.</p> : null}

@@ -38,6 +38,7 @@ import { StatusCatchUp } from "@/components/jobs/status-catch-up";
 import { BackLink, JobsButton, Screen, Spinner, dateTimeFieldClass, fieldClass } from "@/components/jobs/ui";
 import { firstContactChooserHref } from "@/lib/jobs-app/skip-continue";
 import { scheduleSmsHref } from "@/lib/jobs-app/schedule-sms";
+import { contactBookingAction, contactReviewBeforeBooking, contactReviewLabel, usableContactEmail, usableContactPhone } from "@/lib/jobs-app/contact-review";
 import { PhoneValue } from "@/components/jobs/phone-value";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
@@ -343,6 +344,23 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const vacantAccess = job.vacant || family?.access === "vacant";
   const nextNeighbour = nextNeighbourProgress(job.neighbour);
   const scope = withoutScreenshotNote(job.description);
+  const tenantContacts = job.contacts.filter((contact) => contact.role === "tenant");
+  const smsHref = tenantSmsHref(job, business, vacantAccess);
+  const nextView = jobNextView(stepFacts(job, {
+    bookingAllowed,
+    quoteFirst,
+    quoteState: quoteProgress(job.status, quotes, quoteVariation),
+    invoiceState: invoiceProgress(invoices),
+    invoiceReady: (testInvoice || invoiceLive)&&!financialReview&&!financialError,
+    smsHref,
+    vacant: vacantAccess,
+    neighbour: family?.neighbour === true,
+  }), jobStepLinks({ jobId: id, business, smsHref, bookingAllowed, native: job.native === true, notionPageId: job.notionPageId }));
+  const reviewContact = contactBookingAction(nextView.action?.id) && contactReviewBeforeBooking({
+    ...job, vacant: vacantAccess,
+    hasPhone: tenantContacts.some(usableContactPhone),
+    hasEmail: tenantContacts.some(usableContactEmail),
+  });
 
   return (
     <WorkspaceFrame current="jobs">
@@ -386,24 +404,21 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       {workspace === "work" && vacantAccess ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-950">{guidedNext(job.status, true)?.text}</p> : null}
       <section id="job-workspace-work" aria-label="Work" className={workspace === "work" ? "grid gap-4 min-w-0 min-[1100px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[1100px]:items-start" : "hidden"}>
         <div className="flex min-w-0 flex-col gap-4">
-        <NextStepCard
+        {reviewContact ? (
+          <section className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-sm font-semibold text-amber-950">Contact details not confirmed</p>
+            <p className="text-sm text-amber-950">No usable tenant phone or email is recorded. Verify the contact, or confirm the correct access arrangement. Do not guess a recipient.</p>
+            <JobsButton type="button" disabled={Boolean(busy || quoteBusy)} onClick={() => setWorkspace("contacts")}>{contactReviewLabel}</JobsButton>
+          </section>
+        ) : <NextStepCard
           compact
           jobId={id}
           business={business}
           onSent={() => void load()}
           onSkip={(step) => { void run("skipStep", { step }, "Saving"); }}
           actionBusy={Boolean(busy)}
-          view={jobNextView(stepFacts(job, {
-            bookingAllowed,
-            quoteFirst,
-            quoteState: quoteProgress(job.status, quotes, quoteVariation),
-            invoiceState: invoiceProgress(invoices),
-            invoiceReady: (testInvoice || invoiceLive)&&!financialReview&&!financialError,
-            smsHref: tenantSmsHref(job, business),
-            vacant: family?.access === "vacant",
-            neighbour: family?.neighbour === true,
-          }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed, native: job.native === true, notionPageId: job.notionPageId }))}
-        />
+          view={nextView}
+        />}
         <details className="rounded-2xl border border-neutral-300 px-4 py-3">
           <summary className="min-h-11 cursor-pointer font-semibold">Step history and checklist</summary>
           <div className="mt-2">
@@ -418,8 +433,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                 contactParty: job.contactParty,
                 neighbour: family?.neighbour === true || job.contacts.some((contact) => contact.role === "neighbour"),
                 fence: /fence/i.test(`${job.title} ${job.description}`),
-                hasEmail: job.contacts.some((contact) => contact.email.includes("@") && !contact.emailMuted),
-                hasPhone: job.contacts.some((contact) => Boolean(contact.phone.trim()) && !contact.phoneMuted),
+                hasEmail: job.contacts.some(usableContactEmail),
+                hasPhone: job.contacts.some(usableContactPhone),
                 scheduled: job.scheduled,
               }}
               logs={job.stepLogs ?? []}
@@ -815,8 +830,9 @@ function ContactRow({
   );
 }
 
-function tenantSmsHref(job: JobRecord, business: Business): string {
-  if (job.vacant) {
+function tenantSmsHref(job: JobRecord, business: Business, vacant = job.vacant): string {
+  if (vacant) {
+    if (!usableContactPhone({name:job.customer,phone:job.pmPhone})) return "";
     return scheduleSmsHref({
       status: job.status,
       vacant: true,
@@ -832,7 +848,7 @@ function tenantSmsHref(job: JobRecord, business: Business): string {
       description: job.description,
     });
   }
-  const people = job.contacts.filter((contact) => contact.role === "tenant" && contact.phone.trim() && !contact.phoneMuted);
+  const people = job.contacts.filter((contact) => contact.role === "tenant" && usableContactPhone(contact));
   const first = people[0];
   if (!first) return "";
   return firstContactChooserHref({
@@ -895,7 +911,7 @@ function stepFacts(job: JobRecord, extra: {
     invoiceState: extra.invoiceState,
     bookingAllowed: extra.bookingAllowed,
     hasTenantPhone: Boolean(extra.smsHref),
-    hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && contact.email.includes("@") && !contact.emailMuted),
+    hasTenantEmail: job.contacts.some((contact) => contact.role === "tenant" && usableContactEmail(contact)),
     introBouncedAt: job.introBouncedAt,
     vacant: job.vacant || extra.vacant,
     contactParty: job.contactParty,

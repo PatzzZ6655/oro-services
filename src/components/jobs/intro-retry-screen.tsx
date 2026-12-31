@@ -21,6 +21,7 @@ import type { JobRecord } from "@/lib/jobs-app/job-record";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { businessLabel, type Business } from "@/lib/jobs-app/types";
 import { bouncedStepLabel } from "@/lib/intro-chip";
+import { usableContactEmail } from "@/lib/jobs-app/contact-review";
 
 export function IntroRetryScreen({ id, business }: { id: string; business: Business }) {
   const router = useRouter();
@@ -176,7 +177,7 @@ export function IntroRetryScreen({ id, business }: { id: string; business: Busin
 function introPeople(job: JobRecord): IntroTenant[] {
   return job.contacts
     .filter((contact) => contact.role === "tenant")
-    .map((contact) => ({ name: contact.name, email: contact.emailMuted ? "" : contact.email }));
+    .map((contact) => ({ name: contact.name, email: usableContactEmail(contact) ? contact.email : "" }));
 }
 
 function introPreview(job: JobRecord, business: Business, people: IntroTenant[]) {

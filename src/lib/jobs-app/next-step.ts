@@ -5,6 +5,7 @@ import { keptStepLabel } from "@/lib/job-action-hints";
 import { stepIsAfterStatus } from "@/lib/jobs-app/status-catch-up";
 import { stageLine } from "@/lib/job-status/stage";
 import { visitDepartedToday } from "@/lib/jobs-app/visit";
+import { contactBookingAction, contactReviewLabel } from "@/lib/jobs-app/contact-review";
 
 /**
  * Where a job is, and the one next action.
@@ -428,6 +429,8 @@ export type TodoJob = JobStepFacts & {
   title?: string;
   native?: boolean;
   notionPageId?: string;
+  /** The daily queue has no reliable tenant contact for a booking step. */
+  contactReview?: boolean;
 };
 
 export type TodoRow = {
@@ -522,7 +525,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       business: job.business,
       address: job.address || job.title || "Job",
       tenant: jobContactLine(job),
-      label: view.action?.label || text(job.status) || "Open job",
+      label: job.contactReview && contactBookingAction(view.action?.id) ? contactReviewLabel : view.action?.label || text(job.status) || "Open job",
       href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
       createdAt: text(job.createdAt),
       stage: view.stage,
