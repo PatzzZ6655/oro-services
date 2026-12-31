@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const id='11111111111141118111111111111111';
+
+test('native quote route without a Make URL holds before any allocation if disabled, then creates via current document path only',async t=>{
+ const keys=['PLATFORM_NEON_ONLY','QUOTE_CREATE_ENABLED','PLATFORM_NATIVE_QUOTE_WORD','PLATFORM_REAL_QUOTE_WORD','MAKE_QUOTE_EMORO_ONE_URL'];const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));const oldFetch=globalThis.fetch;
+ let provider=0,allocated=0,pages=0,copies=0,filled=0,declined=false;
+ Object.assign(process.env,{PLATFORM_NEON_ONLY:'1',QUOTE_CREATE_ENABLED:'1',PLATFORM_REAL_QUOTE_WORD:'1'});delete process.env.MAKE_QUOTE_EMORO_ONE_URL;delete process.env.PLATFORM_NATIVE_QUOTE_WORD;
+ globalThis.fetch=async()=>{provider++;throw Error('no external provider');};
+ try{
+  t.mock.module(new URL('../src/lib/jobs-app/guard.ts',import.meta.url).href,{namedExports:{requireJobsUser:async()=>null,jobsJson:(body:unknown,status=200)=>Response.json(body,{status})}});
+  const financial=await import('@/lib/platform/cutover/n2-financial-view');t.mock.module(new URL('../src/lib/platform/cutover/n2-financial-view.ts',import.meta.url).href,{namedExports:{...financial,openN2FinancialScope:async()=>null}});
+  const doc=await import('@/lib/jobs-app/quote-doc');t.mock.module(new URL('../src/lib/jobs-app/quote-doc.ts',import.meta.url).href,{namedExports:{...doc,readJobQuoteContext:async()=>({address:'99 Fictional Road',customerName:'Fixture PM',customerId:'',propertyId:''}),findJobQuotes:async()=>[],createQuotePage:async()=>{pages++;return '22222222222242228222222222222222';},writeQuoteDocId:async()=>{},fillQuotePlaceholders:async()=>{filled++;}}});
+  const contacts=await import('@/lib/sms-reply-jobs');t.mock.module(new URL('../src/lib/sms-reply-jobs.ts',import.meta.url).href,{namedExports:{...contacts,smsJobContacts:async()=>declined?{status:503,body:{ok:false}}:{status:200,body:{ok:true,contacts:[]}}}});
+  const billing=await import('@/lib/platform/billing/quote-store');t.mock.module(new URL('../src/lib/platform/billing/quote-store.ts',import.meta.url).href,{namedExports:{...billing,openBillingQuery:async()=>({query:async()=>[],branch:'fixture'}),allocateShadowNumber:async()=>{allocated++;return 'TEST_Q_S123';}}});
+  const token=await import('@/lib/platform/drive/token');t.mock.module(new URL('../src/lib/platform/drive/token.ts',import.meta.url).href,{namedExports:{...token,driveFullAccessToken:async()=> 'fixture'}});
+  const word=await import('@/lib/platform/drive/quote-word');t.mock.module(new URL('../src/lib/platform/drive/quote-word.ts',import.meta.url).href,{namedExports:{...word,copyQuoteWord:async()=>{copies++;return {id:'fixture-document-id'};},writeQuoteWordTokens:async()=>{}}});
+  t.mock.module(new URL('../src/lib/platform/billing/schedule.ts',import.meta.url).href,{namedExports:{scheduleBillingTee:async()=>{}}});
+  const {POST}=await import('@/app/jobs/api/quote/route');
+  const req=()=>new Request('http://localhost:3000/jobs/api/quote',{method:'POST',body:JSON.stringify({mode:'quoteCreate',business:'emoro',jobId:id,title:'TEST Fixture',address:'99 Fictional Road',pricing:'one',amount:'100'})});
+  const hold=await POST(req());assert.equal(hold.status,503);assert.match((await hold.json()).message,/Nothing was reserved/);assert.deepEqual([allocated,pages,copies,provider],[0,0,0,0]);
+  process.env.PLATFORM_NATIVE_QUOTE_WORD='1';declined=true;const noContacts=await POST(req());assert.equal(noContacts.status,503);assert.deepEqual([allocated,pages,copies,provider],[0,0,0,0]);
+  declined=false;const ready=await POST(req());const result=await ready.json();assert.equal(ready.status,200,JSON.stringify(result));assert.equal(result.status,'created');assert.equal(result.docId,'fixture-document-id');assert.deepEqual([allocated,pages,copies,filled,provider],[1,1,1,1,0]);
+ }finally{globalThis.fetch=oldFetch;for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
+});

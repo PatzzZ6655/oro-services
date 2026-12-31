@@ -226,6 +226,7 @@ export function flagOn(name: "JOB_CONTACT_SYNC" | "JOB_KEY_EMAIL" | "JOB_GROUP_E
 }
 
 function makeTarget(): { secret: string; url: string } | null {
+  if (neonOnlyOn()) return null;
   const secret = process.env.MAKE_SHORTCUTS_SECRET?.trim() ?? "";
   const url = process.env.MAKE_NEWJOB_URL?.trim() ?? "";
   if (!secret || !url) return null;
@@ -234,7 +235,7 @@ function makeTarget(): { secret: string; url: string } | null {
 
 async function postMake(payload: Record<string, unknown>, fetchImpl?: FetchLike): Promise<{ ok: true } | { ok: false; message: string }> {
   const target = makeTarget();
-  if (!target) return { ok: false, message: "The server is not set up yet." };
+  if (!target) return { ok: false, message: neonOnlyOn() ? "The legacy Make route is retired. Use the current workflow." : "The server is not set up yet." };
   const call = fetchImpl ?? globalThis.fetch;
   const response = await call(target.url, {
     method: "POST",
