@@ -26,10 +26,13 @@ export function HomeScreen() {
   const [gone, setGone] = useState(false);
   const [query, setQuery] = useState("");
   const [jobs, setJobs] = useState<TodoJob[] | null>(null);
+  const [jobsFailed, setJobsFailed] = useState(false);
+  const [showAllWaiting, setShowAllWaiting] = useState(false);
   const [money, setMoney] = useState<ReturnType<typeof invoiceMoneySummary> | null>(null);
   const [moneyFailed, setMoneyFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const loadSeq = useRef(0);
+  const jobLoad = useRef<Promise<void> | null>(null);
+  const moneyLoad = useRef<Promise<void> | null>(null);
   const refreshSeq = useRef(0);
   const loadedOnce = useRef(false);
   const visit = ready && !gone ? loadVisit() : null;
@@ -44,29 +47,41 @@ export function HomeScreen() {
   }));
 
   const loadJobs = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    try {
-      const data = await postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {});
-      if (seq !== loadSeq.current) return;
-      setJobs(data.jobs.map(asTodo));
-    } catch {
-      if (seq !== loadSeq.current) return;
-      setJobs((current) => current ?? []);
-    } finally {
-      if (seq === loadSeq.current) loadedOnce.current = true;
-    }
+    if (jobLoad.current) return jobLoad.current;
+    const task = (async () => {
+      try {
+        const data = await postJobs<{ jobs: NoteJob[] }>("/jobs/api/notes/jobs", {});
+        setJobs(data.jobs.map(asTodo));
+        setJobsFailed(false);
+      } catch {
+        // A failed request is not an empty work list; preserve last verified data.
+        setJobsFailed(true);
+      } finally {
+        loadedOnce.current = true;
+      }
+    })();
+    jobLoad.current = task;
+    try { await task; } finally { if (jobLoad.current === task) jobLoad.current = null; }
   }, []);
 
   const loadMoney = useCallback(async () => {
-    try {
-      const data = await postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all" });
-      setMoney(invoiceMoneySummary(data.rows));
-      setMoneyFailed(false);
-      const filled = await postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all", fill: true });
-      setMoney(invoiceMoneySummary(filled.rows));
-    } catch {
-      setMoneyFailed(true);
-    }
+    if (moneyLoad.current) return moneyLoad.current;
+    const task = (async () => {
+      try {
+        const data = await postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind: "invoice", business: "all" });
+        const summary = invoiceMoneySummary(data.rows);
+        setMoney(summary);
+        setMoneyFailed(false);
+        if (summary.missing > 0 && (data.remaining ?? 1) > 0) {
+          const filled = await postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all", fill: true });
+          setMoney(invoiceMoneySummary(filled.rows));
+        }
+      } catch {
+        setMoneyFailed(true);
+      }
+    })();
+    moneyLoad.current = task;
+    try { await task; } finally { if (moneyLoad.current === task) moneyLoad.current = null; }
   }, []);
 
   const refreshHome = useCallback(async (withMoney: boolean) => {
@@ -142,18 +157,37 @@ export function HomeScreen() {
           </div>
         </section>
       ) : null}
+      <nav aria-label="Quick work navigation" className="grid grid-cols-2 gap-2">
+        <a href="/jobs/new" target="_blank" rel="noopener noreferrer" className="col-span-2 flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white min-[1100px]:col-span-1">New job</a>
+        <a href="/jobs/workbench" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:hidden">Workbench</a>
+        <a href="/jobs/list" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:hidden">Jobs list</a>
+        <a href="/jobs/calendar" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:hidden">Calendar</a>
+        <a href="/jobs/schedule" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:min-h-14">Schedule</a>
+      </nav>
+      <details className="rounded-2xl border border-neutral-300 px-4 py-3">
+        <summary className="min-h-11 cursor-pointer font-semibold">More tools</summary>
+        <div className="grid grid-cols-2 gap-2">
+          <a href="/internal/sms-reply" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold">SMS reply</a>
+          <a href="/jobs/leave" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold">Leave</a>
+          <a href="/jobs/photos" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold">Photos</a>
+          <a href="/jobs/voucher" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold">Apply voucher</a>
+        </div>
+      </details>
       {money === null && !moneyFailed ? <p className="text-sm text-slate-600">Loading money owed</p> : null}
       {money ? (
         <section className="rounded-2xl border border-black px-4 py-3 text-sm">
           <p className="font-semibold">Money owed</p>
-          <p className="mt-1">Unpaid {money.unpaid}</p>
+          <p className="mt-1">Sent, unpaid {money.unpaid}</p>
           <p>Overdue {money.overdue}</p>
-          <p className="text-slate-600">{money.missing} invoice{money.missing === 1 ? "" : "s"} left out because the amount is missing.</p>
+          {money.missing > 0 ? <p className="text-slate-600">{money.missing} unpaid invoice{money.missing === 1 ? "" : "s"} left out because the amount is missing.</p> : null}
+          {money.ranged > 0 ? <p className="text-slate-600">{money.ranged} unpaid invoice{money.ranged === 1 ? " has" : "s have"} a non-exact amount and is not included.</p> : null}
         </section>
       ) : null}
+      {moneyFailed ? <p role="alert" className="text-sm text-amber-800">{money ? "Money owed refresh incomplete. Last available figures shown." : "Money owed could not load. Refresh to retry."}</p> : null}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">To do</h2>
+          {jobs && !jobsFailed ? <span className="text-sm text-neutral-600">{waiting.length} waiting</span> : null}
           <button
             type="button"
             className="min-h-11 text-base font-semibold underline disabled:opacity-40"
@@ -164,11 +198,12 @@ export function HomeScreen() {
             {jobsHomeRefreshLabel(refreshing)}
           </button>
         </div>
-        {jobs === null ? <p className="text-base">Loading</p> : null}
+        {jobs === null && !jobsFailed ? <p className="text-base">Loading</p> : null}
+        {jobsFailed ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{jobs ? "Could not refresh. Last available jobs shown; verify before acting." : "Jobs could not load. Refresh to retry."}</p> : null}
         {refreshing && jobs !== null ? <p className="text-sm" role="status">Refreshing</p> : null}
-        {jobs && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
+        {jobs && !jobsFailed && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
         <ul className="flex flex-col gap-2">
-          {waiting.slice(0, 12).map((item) => {
+          {(showAllWaiting ? waiting : waiting.slice(0, 12)).map((item) => {
             const job = (jobs ?? []).find((row) => row.jobId === item.jobId && row.business === item.business);
             const phone = job?.tenantPhone && !hiddenPhone(job.tenantPhone) ? normalizePhone(job.tenantPhone) : null;
             const tenant = hiddenName(job?.tenant ?? item.tenant ?? "") ? "" : (job?.tenant || item.tenant);
@@ -190,7 +225,7 @@ export function HomeScreen() {
                 <summary className="min-h-11 cursor-pointer text-sm font-semibold">More actions</summary>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {phone ? <a href={`tel:${phone}`} onClick={() => { try { sessionStorage.setItem(`oro.callReturn.${item.jobId.replace(/-/g, "")}`, JSON.stringify({ jobId: item.jobId, business: item.business })); } catch { /* Call still opens. */ } }} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
-                  <a href={mapsHref(item.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a>
+                  {job?.address && /[a-z]/i.test(job.address) ? <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a> : null}
                   <a href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</a>
                   <a href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</a>
                   <a href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</a>
@@ -201,6 +236,7 @@ export function HomeScreen() {
             );
           })}
         </ul>
+        {waiting.length > 12 ? <button type="button" className="min-h-11 text-sm font-semibold underline" onClick={() => setShowAllWaiting(current => !current)}>{showAllWaiting ? "Show fewer" : `Show all ${waiting.length} jobs`}</button> : null}
       </section>
       <label className="mt-2 flex flex-col gap-2 text-base">
         Find a job
@@ -217,7 +253,7 @@ export function HomeScreen() {
       </label>
       {query.trim() ? (
         <ul className="flex flex-col gap-2">
-          {matches.length === 0 ? <li className="text-base">No matching job.</li> : null}
+          {matches.length === 0 ? <li className="text-base">{jobsFailed ? "Search data unavailable. Refresh to retry." : jobs === null ? "Loading jobs" : "No matching job."}</li> : null}
           {matches.slice(0, 12).map((item) => (
             <li key={`${item.business}-${item.jobId}`}>
               <a href={`/jobs/job/${item.jobId}?business=${item.business}`} target="_blank" rel="noopener noreferrer" className="block rounded-2xl border border-black px-4 py-3">
@@ -228,29 +264,7 @@ export function HomeScreen() {
           ))}
         </ul>
       ) : null}
-      <div className="mt-2 flex flex-col gap-3">
-        <a href="/jobs/new" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          New job
-        </a>
-        <a href="/jobs/schedule" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          Schedule
-        </a>
-        <a href="/jobs/calendar" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          Calendar
-        </a>
-        <a href="/internal/sms-reply" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          SMS reply
-        </a>
-        <a href="/jobs/leave" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          Leave
-        </a>
-        <a href="/jobs/photos" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          Photos
-        </a>
-        <a href="/jobs/voucher" target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-center rounded-2xl bg-black text-xl font-semibold text-white">
-          Apply voucher
-        </a>
-      </div>
+
     </Screen>
   );
 }
