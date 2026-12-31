@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { NextStepChecklist } from "@/components/jobs/next-step-checklist";
 import { flowCard, flowLabel, flowPillAction, flowPillDone, flowPillLater, flowPillSkip } from "@/components/jobs/flow-style";
 import { boardRows, type InferredStepFacts, type StepLogEntry } from "@/lib/jobs-app/step-log";
 import { boardStepKeys, skipLabel, stepLibrary, suggestNextSteps, type StepJobContext } from "@/lib/jobs-app/step-library";
-import type { DeskStepChange } from "@/lib/jobs-app/desk-steps";
+import { deskStepChangeNote, type DeskStepChange } from "@/lib/jobs-app/desk-steps";
+import { withExclusiveAction } from "@/lib/jobs-app/action-gate";
 import type { Business } from "@/lib/jobs-app/types";
 
 export function StepsBoard({
@@ -35,43 +36,64 @@ export function StepsBoard({
   const [checklist, setChecklist] = useState<{ logId: string; stepKey: string } | null>(null);
   const [error, setError] = useState("");
   const [more, setMore] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState("");
+  const actionLock = useRef(false);
 
   async function logStep(stepKey: string, outcome: "done" | "skipped") {
-    setError("");
-    try {
-      const saved = await postJobs<{ log?: StepLogEntry }>("/jobs/api/job", {
-        action: "appendStepLog",
-        business,
-        jobId,
-        stepKey,
-        outcome,
-        source: job.vacant ? "vacant" : "manual",
-      });
-      if (saved.log) onLogged?.({ logId: saved.log.id, stepKey, outcome });
-      if (outcome === "done" && saved.log) setChecklist({ logId: saved.log.id, stepKey });
-      onChanged?.(outcome === "skipped" ? "skip" : "log");
-    } catch (reason) {
-      setError(reason instanceof JobsClientError ? reason.message : "The step was not recorded.");
-    }
+    await withExclusiveAction(actionLock, async () => {
+      setError("");
+      setNote("");
+      setSaving(true);
+      try {
+        const saved = await postJobs<{ log?: StepLogEntry }>("/jobs/api/job", {
+          action: "appendStepLog",
+          business,
+          jobId,
+          stepKey,
+          outcome,
+          source: job.vacant ? "vacant" : "manual",
+        });
+        if (!saved.log) throw new Error("The saved step could not be verified.");
+        onLogged?.({ logId: saved.log.id, stepKey, outcome });
+        if (outcome === "done") setChecklist({ logId: saved.log.id, stepKey });
+        const change = outcome === "skipped" ? "skip" : "log";
+        setNote(deskStepChangeNote(change));
+        setOpenKey("");
+        onChanged?.(change);
+      } catch (reason) {
+        setError(reason instanceof JobsClientError ? reason.message : "The step was not verified. Refresh before retrying.");
+      } finally {
+        setSaving(false);
+      }
+    });
   }
 
   async function undo(id: string) {
     if (id.startsWith("inferred:")) return;
-    setError("");
-    try {
-      await postJobs("/jobs/api/job", { action: "undoStepLog", business, jobId, logId: id });
-      onChanged?.("undo");
-    } catch (reason) {
-      setError(reason instanceof JobsClientError ? reason.message : "The step was not undone.");
-    }
+    await withExclusiveAction(actionLock, async () => {
+      setError("");
+      setNote("");
+      setSaving(true);
+      try {
+        await postJobs("/jobs/api/job", { action: "undoStepLog", business, jobId, logId: id });
+        setNote(deskStepChangeNote("undo"));
+        onChanged?.("undo");
+      } catch (reason) {
+        setError(reason instanceof JobsClientError ? reason.message : "The step was not undone.");
+      } finally {
+        setSaving(false);
+      }
+    });
   }
 
   const extra = stepLibrary.filter((step) => !keys.includes(step.key));
 
   return (
-    <section className={flowCard}>
+    <section className={flowCard} aria-busy={saving}>
       <p className={flowLabel}>Steps</p>
       <p className="text-sm text-neutral-600">A record of what happened. Skipping never blocks the job.</p>
+      {saving ? <p role="status" className="text-sm text-neutral-600">Saving…</p> : note ? <p role="status" className="text-sm font-medium text-emerald-800">{note}</p> : null}
       <ul className="flex flex-col gap-3">
         {rows.map((row) => {
           const chip = row.skipped ? flowPillSkip : row.done ? flowPillDone : flowPillLater;
@@ -84,13 +106,13 @@ export function StepsBoard({
                   <button type="button" className={flowPillAction} onClick={() => setHistoryKey(historyKey === row.stepKey ? "" : row.stepKey)}>History</button>
                 ) : null}
                 {row.latest && !row.inferred ? (
-                  <button type="button" className={flowPillAction} onClick={() => void undo(row.latest!.id)}>Undo</button>
+                  <button type="button" className={`${flowPillAction} disabled:opacity-40`} disabled={saving} onClick={() => void undo(row.latest!.id)}>Undo</button>
                 ) : null}
               </div>
               {openKey === row.stepKey ? (
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className={flowPillDone} onClick={() => void logStep(row.stepKey, "done")}>Log</button>
-                  <button type="button" className={flowPillAction} onClick={() => void logStep(row.stepKey, "skipped")}>{skipLabel}</button>
+                  <button type="button" className={`${flowPillDone} disabled:opacity-40`} disabled={saving} onClick={() => void logStep(row.stepKey, "done")}>Log</button>
+                  <button type="button" className={`${flowPillAction} disabled:opacity-40`} disabled={saving} onClick={() => void logStep(row.stepKey, "skipped")}>{skipLabel}</button>
                 </div>
               ) : null}
               {historyKey === row.stepKey ? (
@@ -110,8 +132,8 @@ export function StepsBoard({
           {extra.map((step) => (
             <li key={step.key} className="flex flex-wrap items-center gap-2">
               <span className={flowPillLater}>{step.label}</span>
-              <button type="button" className={flowPillDone} onClick={() => void logStep(step.key, "done")}>Log</button>
-              <button type="button" className={flowPillAction} onClick={() => void logStep(step.key, "skipped")}>{skipLabel}</button>
+              <button type="button" className={`${flowPillDone} disabled:opacity-40`} disabled={saving} onClick={() => void logStep(step.key, "done")}>Log</button>
+              <button type="button" className={`${flowPillAction} disabled:opacity-40`} disabled={saving} onClick={() => void logStep(step.key, "skipped")}>{skipLabel}</button>
             </li>
           ))}
         </ul>
@@ -126,7 +148,7 @@ export function StepsBoard({
           onDone={onChanged}
         />
       ) : null}
-      {error ? <p className="text-sm">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-red-800">{error}</p> : null}
     </section>
   );
 }

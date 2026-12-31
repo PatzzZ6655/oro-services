@@ -29,6 +29,8 @@ import { keyEmailConfirmText, keyEmailForceText, keyEmailLabel, neighbourEmailCo
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { StepsBoard } from "@/components/jobs/steps-board";
+import { JobWorkspaceNav } from "@/components/jobs/job-workspace-nav";
+import { jobWorkspaceBack, jobWorkspaceInitialSection, type JobWorkspaceSection } from "@/lib/jobs-app/job-workspace-route";
 import { CallReturnPrompt, writeCallPending } from "@/components/jobs/step-trigger";
 import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
 import { StatusCatchUp } from "@/components/jobs/status-catch-up";
@@ -85,7 +87,12 @@ type ListedQuote = {
 
 export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
   const router = useRouter();
-  const invoiceAsked = useSearchParams().get("invoice") === "1";
+  const searchParams = useSearchParams();
+  const invoiceAsked = searchParams.get("invoice") === "1";
+  const origin = searchParams.get("from");
+  const backHref = jobWorkspaceBack(origin, business);
+  const initialWorkspace = jobWorkspaceInitialSection(origin);
+  const [workspace, setWorkspace] = useState<JobWorkspaceSection>(initialWorkspace);
   const [job, setJob] = useState<JobRecord | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -106,6 +113,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [neighbourImpact, setNeighbourImpact] = useState("");
   const [confirmNeighbour, setConfirmNeighbour] = useState(false);
   const [busy, setBusy] = useState("");
+  const jobActionLock = useRef(false);
   const quoteActionLock = useRef(false);
   const [quoteBusy, setQuoteBusy] = useState("");
   const [failed, setFailed] = useState("");
@@ -191,6 +199,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
 
   useEffect(() => {
     let cancel = false;
+    setWorkspace(initialWorkspace);
     setInvoicesLoaded(false);
     setQuotesLoaded(false);
     load()
@@ -200,7 +209,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       })
       .catch((reason: unknown) => { if (!cancel) setError(reason instanceof JobsClientError ? reason.message : "That job could not be read."); });
     return () => { cancel = true; };
-  }, [business, id, refreshInvoices]);
+  }, [business, id, refreshInvoices, initialWorkspace]);
 
   useEffect(() => {
     if (!invoiceAsked || invoiceWasOpen.current || !job||!quotesLoaded||!invoicesLoaded||financialReview||financialError) return;
@@ -237,24 +246,29 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [refreshInvoices]);
 
   async function run(action: string, extra: Record<string, unknown>, label: string): Promise<boolean> {
-    setBusy(label);
-    setError("");
-    setFailed("");
-    setNote("");
-    try {
-      const result = await postJobs<{ skipped?: boolean | string; sync?: string; message?: string }>("/jobs/api/job", { action, business, jobId: id, ...extra });
-      if (action === "keyEmail" || action === "neighbourEmail") setNote(result.message || "Done.");
-      else if (result.skipped || result.sync === "skipped") setNote("Saved here. The Make connection is not switched on yet.");
-      else if (action === "add") setNote("Contact saved.");
-      await load();
-      return true;
-    } catch (reason) {
-      setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Try again.");
-      setFailed(action);
-      return false;
-    } finally {
-      setBusy("");
-    }
+    let saved = false;
+    await withExclusiveAction(jobActionLock, async () => {
+      setBusy(label);
+      setError("");
+      setFailed("");
+      setNote("");
+      try {
+        const result = await postJobs<{ skipped?: boolean | string; sync?: string; message?: string }>("/jobs/api/job", { action, business, jobId: id, ...extra });
+        if (action === "keyEmail" || action === "neighbourEmail") setNote(result.message || "Done.");
+        else if (result.skipped || result.sync === "skipped") setNote("Saved here. External sync was skipped.");
+        else if (action === "add") setNote("Contact saved.");
+        else setNote(result.message || "Saved.");
+        saved = true;
+        try { await load(); }
+        catch { setError("Saved, but the job could not refresh. Reopen the job to verify before another change."); }
+      } catch (reason) {
+        setError(reason instanceof JobsClientError ? reason.message : "The server did not reply. Verify before retrying.");
+        setFailed(action);
+      } finally {
+        setBusy("");
+      }
+    });
+    return saved;
   }
 
   async function updateQuote(quote: ListedQuote, payload: Record<string, unknown>, fallbackError: string, fallbackStatus?: string) {
@@ -276,7 +290,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }
 
   if (!job && !error) return <Screen title="Job"><Spinner label="Opening" /></Screen>;
-  if (!job) return <Screen title="Job" back={<BackLink href="/jobs" />}><ErrorBanner message={error || "That job could not be read."} /></Screen>;
+  if (!job) return <Screen title="Job" back={<BackLink href={backHref} />}><ErrorBanner message={error || "That job could not be read."} /></Screen>;
 
   const testInvoice = isDepartStyleTestJob({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone) });
   const emailInvoice = emailFor ? invoices.find((invoice) => invoice.id === emailFor) : undefined;
@@ -328,7 +342,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const nextNeighbour = nextNeighbourProgress(job.neighbour);
 
   return (
-    <Screen title="Job" back={<BackLink href="/jobs" />}>
+    <Screen title="Job" back={<BackLink href={backHref} />}>
       <header className="flex flex-col gap-1">
         <p className="text-sm">{businessLabel(business)}</p>
         <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="text-2xl font-semibold underline">{job.address || job.title}</a>
@@ -343,322 +357,347 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           </ul>
         ) : null}
       </header>
-      <StepsBoard
-        business={business}
-        jobId={id}
-        job={{
-          jobId: id,
-          business,
-          status: job.status,
-          vacant: job.vacant || family?.access === "vacant",
-          contactParty: job.contactParty,
-          neighbour: family?.neighbour === true || job.contacts.some((contact) => contact.role === "neighbour"),
-          fence: /fence/i.test(`${job.title} ${job.description}`),
-          hasEmail: job.contacts.some((contact) => contact.email.includes("@") && !contact.emailMuted),
-          hasPhone: job.contacts.some((contact) => Boolean(contact.phone.trim()) && !contact.phoneMuted),
-          scheduled: job.scheduled,
-        }}
-        logs={job.stepLogs ?? []}
-        inferred={{
-          introStatus: job.introEmailStatus,
-          introAt: job.introEmailAt,
-          introSkippedAt: job.introSkippedAt,
-          firstBookingAt: job.firstBookingAt,
-          smsSkippedAt: job.smsSkippedAt,
-          scheduled: job.scheduled,
-          bookSkippedAt: job.bookSkippedAt,
-          departedAt: job.departedAt,
-          visitDepartedAt: job.visitDepartedAt,
-          departSkippedAt: job.departSkippedAt,
-          completedAt: job.completedAt,
-          completionEmailed: job.completionEmailed,
-          keyPickupDate: job.keyPickupDate,
-          keysCollectedAt: job.keysCollectedAt,
-          keysReturned: job.keysReturned,
-          keysReturnedAt: job.keysReturnedAt,
-        }}
-        onChanged={() => void load()}
-      />
+      <JobWorkspaceNav current={workspace} onChange={setWorkspace} documents={quotesLoaded && invoicesLoaded ? quotes.length + invoices.length : null} contacts={job.contacts.length} disabled={Boolean(busy || quoteBusy)} />
+      {busy || quoteBusy ? <p role="status" className="rounded-xl bg-neutral-100 px-3 py-2 text-sm">{busy || "Saving…"}</p> : null}
+      {note ? <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">{note}</p> : null}
+      {error ? <ErrorBanner message={error} /> : null}
+      {(financialReview || financialError) && workspace !== "documents" ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm">Financial records need review before acting. Open Documents for details.</p> : null}
       <CallReturnPrompt
         business={business}
         jobId={id}
         job={{ jobId: id, business, status: job.status, vacant: job.vacant, hasEmail: job.contacts.some((contact) => contact.email.includes("@")) }}
       />
-      <NextStepCard
-        jobId={id}
-        business={business}
-        onSent={() => void load()}
-        onSkip={(step) => {
-          void postJobs("/jobs/api/job", { action: "skipStep", business, jobId: id, step }).then(() => load()).catch(() => setError("That step was not skipped. Nothing was sent."));
-        }}
-        view={jobNextView(stepFacts(job, {
-          bookingAllowed,
-          quoteFirst,
-          quoteState: quoteProgress(job.status, quotes, quoteVariation),
-          invoiceState: invoiceProgress(invoices),
-          invoiceReady: (testInvoice || invoiceLive)&&!financialReview&&!financialError,
-          smsHref: tenantSmsHref(job, business),
-          vacant: family?.access === "vacant",
-          neighbour: family?.neighbour === true,
-        }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed, native: job.native === true, notionPageId: job.notionPageId }))}
-      />
-      {financialReview||financialError?<HistoricalFinancialPanel quotes={quotes} invoices={invoices} error={financialError}/>:null}
-      {!financialReview&&!financialError&&listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">Quotes</h2>
-          {listPlaceholder(quotesLoaded, quotes.length) === "loading" ? <p className="text-sm">Loading quotes</p> : <label className="flex flex-col gap-1 text-base">
-            Search quotes
-            <input value={quoteQuery} onChange={(event) => setQuoteQuery(event.target.value)} placeholder="Quote number or description" className={fieldClass} />
-          </label>}
-          {quotesLoaded ? quotes.filter((quote) => {
-            const needle = quoteQuery.trim().toLowerCase();
-            if (!needle) return true;
-            return [quote.quoteId, quote.description, quote.emailText, job.address].join("\n").toLowerCase().includes(needle);
-          }).map((quote) => (
-            <div key={quote.pageId} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-              <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "draft"}</p>
-              {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
-              {quote.description ? <p className="text-base">{quote.description}</p> : null}
-              {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
-              {quote.docId ? <a href={`https://docs.google.com/document/d/${quote.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
-              <FormalArchiveLinks versions={quote.formalPdfVersions} onRefresh={()=>refreshInvoices(job)}/>
-              {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-              {quoteDecision && quote.source === "formal" ? (
-                <label className="flex flex-col gap-1 text-base">
-                  Accepted / Rejected
-                  <select disabled={Boolean(busy || quoteBusy)} aria-busy={quoteBusy === quote.pageId} value={quoteDecisionMark(quote.status)} onChange={(event) => {
-                    const value = event.target.value;
-                    if (value !== "approve" && value !== "reject") return;
-                    void updateQuote(quote, { mode: "quoteDecision", decision: value, pageId: quote.pageId, title: job.title, address: job.address }, "The quote was not filed.");
-                  }} className={fieldClass}>
-                    <option value="">Not marked</option>
-                    <option value="approve">Accepted</option>
-                    <option value="reject">Rejected</option>
-                  </select>
-                  <ActionHint id="quoteAccept" />
-                  {quoteBusy === quote.pageId ? <span role="status" className="text-sm text-neutral-500">Saving…</span> : null}
-                </label>
-              ) : null}
-              {quoteVariation && quote.source === "formal" ? (
-                variationAsk === quote.pageId ? (
-                  <div className="flex flex-col gap-2">
-                    <p className="text-base">{deskConfirmAsk("Variation")}</p>
-                    <p className="text-xs text-neutral-500">{actionHint("deskConfirm")}</p>
-                    <JobsButton type="button" disabled={Boolean(busy || quoteBusy)} onClick={() => {
-                      void withExclusiveAction(quoteActionLock, async () => {
-                        setBusy("variation");
-                        setError("");
-                        setNote("");
-                        try {
-                          const result = await postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address });
-                          setNote(result.message); setVariationAsk(""); refreshInvoices(job);
-                        } catch { setError("The variation was not filed."); }
-                        finally { setBusy(""); }
-                      });
-                    }}>{busy === "variation" ? deskBusyLabel : deskConfirmYes}</JobsButton>
-                    <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => setVariationAsk("")}>{deskConfirmNo}</JobsButton>
-                  </div>
-                ) : (
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => setVariationAsk(quote.pageId)}>Variation</JobsButton>
-                )
-              ) : null}
-              {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status !== "accepted" ? (
-                <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => void updateQuote(quote, { mode: "quoteAccept", title: job.title, address: job.address, number: quote.quoteId }, "The quote was not marked accepted.", "accepted")}>
-                  {quoteBusy === quote.pageId ? deskBusyLabel : "Mark accepted"}
-                </JobsButton>
-              ) : null}
-              {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status === "draft" ? (
-                <>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => void updateQuote(quote, { mode: "quoteMarkSent", title: job.title, address: job.address, number: quote.quoteId }, "The shadow quote was not updated.", "sent")}>
-                    {quoteBusy === quote.pageId ? deskBusyLabel : "Mark sent"}
-                  </JobsButton>
-                  <ActionHint id="quoteMarkSent" />
-                </>
-              ) : null}
-            </div>
-          )) : null}
-        </section>
-      ) : null}
-      {!financialReview&&!financialError&&(testInvoice || invoiceLive) ? (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">Invoices</h2>
-          {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
-          {listPlaceholder(invoicesLoaded, invoices.length) === "empty" ? <p className="text-sm">No invoice yet.</p> : null}
-          <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>Tax Invoice</JobsButton>
-          <ActionHint id="openInvoice" />
-          {invoices.map((invoice) => (
-            <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
-              <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : " · Draft"}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
-              {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
-              {invoice.docId ? <a href={`https://docs.google.com/document/d/${invoice.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
-              {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
-            </div>
-          ))}
-        </section>
-      ) : null}
-      {!financialReview&&!financialError?<QuoteEntry
-        prominent={quotingStatus(job.status)}
-        href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(withoutScreenshotNote(job.description))}`}
-        busy={Boolean(busy)}
-      />:null}
-      <section className="flex flex-col gap-2 rounded-2xl border border-black p-4">
-        <p className="text-base font-semibold">Change status</p>
-        <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} />
-      </section>
-      {guide ? (
-        <section className="rounded-2xl border border-black p-4">
-          <p className="text-base">{guide.text}</p>
-          {guide.nextStatus ? (
-            <div className="mt-3">
-              <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} preset={guide.nextStatus} onSaved={() => void load()} />
-              <ActionHint id="confirmChase" />
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-      <section className="flex flex-col gap-2">
-        <p className="text-sm font-semibold">Neighbour contacted: {job.neighbour}</p>
-        {nextNeighbour ? (
-          <>
-          <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run("neighbour", { current: job.neighbour }, "Saving")}>
-            Confirm {nextNeighbour}
-          </JobsButton>
-          <ActionHint id="neighbour" />
-          </>
-        ) : null}
-      </section>
-      {groups.map((group) => {
-        const people = job.contacts.filter((contact) => contact.role === group.role);
-        if (job.vacant && (group.role === "tenant" || group.role === "owner")) return null;
-        return (
-          <section key={group.role} className="flex flex-col gap-2">
-            <h2 className="text-lg font-semibold">{group.title}</h2>
-            {people.length === 0 ? <p className="text-base">None yet.</p> : null}
-            {people.map((contact) => (
-              <ContactRow
-                key={contact.pageId}
-                contact={contact}
-                address={job.address}
-                busy={busy}
-                business={business}
-                jobId={id}
-                pmEmail={job.pmEmail}
-                bounced={Boolean(job.introBouncedAt)}
-                onMute={() => void load()}
-                onSave={(fields) => void run("edit", { pageId: contact.pageId, address: job.address, ...fields }, "Saving")}
-                onRemove={() => void run("remove", { pageId: contact.pageId }, "Removing")}
-              />
-            ))}
-          </section>
-        );
-      })}
-      <form
-        className={failed === "add" ? "flex flex-col gap-3 rounded-2xl border border-red-600 p-4" : "flex flex-col gap-3"}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run("add", { role, name, phone, email, note: role === "other" ? relation : "", address: job.address }, "Saving").then((saved) => {
-            if (!saved) return;
-            setName("");
-            setPhone("");
-            setEmail("");
-            setRelation("");
-          });
-        }}
-      >
-        <h2 className="text-lg font-semibold">Add contact</h2>
-        <select value={role} onChange={(event) => setRole(contactRoleValue(event.target.value))} className={redBorder(fieldClass, failed === "add")}>
-          {contactRoles.map((item) => <option key={item} value={item}>{contactRoleTitle(item)}</option>)}
-        </select>
-        {role === "other" && suggestions.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-sm text-slate-600">Reuse from same address</p>
-            {suggestions.map((item) => (
-              <button
-                key={`${item.phone}-${item.name}`}
-                type="button"
-                disabled={Boolean(busy)}
-                className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-black bg-white px-3 text-left text-base font-semibold"
-                onClick={() => void run("add", { role: "other", name: item.name, phone: item.phone, email: item.email, note: item.note, address: job.address }, "Saving")}
-              >
-                <TemporaryBadge business={business} note={item.note} />
-                <span>{item.name || "Temporary contact"}{item.phone ? ` · ${item.phone}` : ""}</span>
-              </button>
-            ))}
+      <section id="job-workspace-work" aria-label="Work" className={workspace === "work" ? "grid gap-4 min-w-0 min-[1100px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[1100px]:items-start" : "hidden"}>
+        <div className="flex min-w-0 flex-col gap-4">
+        <NextStepCard
+          jobId={id}
+          business={business}
+          onSent={() => void load()}
+          onSkip={(step) => { void run("skipStep", { step }, "Saving"); }}
+          actionBusy={Boolean(busy)}
+          view={jobNextView(stepFacts(job, {
+            bookingAllowed,
+            quoteFirst,
+            quoteState: quoteProgress(job.status, quotes, quoteVariation),
+            invoiceState: invoiceProgress(invoices),
+            invoiceReady: (testInvoice || invoiceLive)&&!financialReview&&!financialError,
+            smsHref: tenantSmsHref(job, business),
+            vacant: family?.access === "vacant",
+            neighbour: family?.neighbour === true,
+          }), jobStepLinks({ jobId: id, business, smsHref: tenantSmsHref(job, business), bookingAllowed, native: job.native === true, notionPageId: job.notionPageId }))}
+        />
+        <details className="rounded-2xl border border-neutral-300 px-4 py-3">
+          <summary className="min-h-11 cursor-pointer font-semibold">Step history and checklist</summary>
+          <div className="mt-2">
+            <StepsBoard
+              business={business}
+              jobId={id}
+              job={{
+                jobId: id,
+                business,
+                status: job.status,
+                vacant: job.vacant || family?.access === "vacant",
+                contactParty: job.contactParty,
+                neighbour: family?.neighbour === true || job.contacts.some((contact) => contact.role === "neighbour"),
+                fence: /fence/i.test(`${job.title} ${job.description}`),
+                hasEmail: job.contacts.some((contact) => contact.email.includes("@") && !contact.emailMuted),
+                hasPhone: job.contacts.some((contact) => Boolean(contact.phone.trim()) && !contact.phoneMuted),
+                scheduled: job.scheduled,
+              }}
+              logs={job.stepLogs ?? []}
+              inferred={{
+                introStatus: job.introEmailStatus,
+                introAt: job.introEmailAt,
+                introSkippedAt: job.introSkippedAt,
+                firstBookingAt: job.firstBookingAt,
+                smsSkippedAt: job.smsSkippedAt,
+                scheduled: job.scheduled,
+                bookSkippedAt: job.bookSkippedAt,
+                departedAt: job.departedAt,
+                visitDepartedAt: job.visitDepartedAt,
+                departSkippedAt: job.departSkippedAt,
+                completedAt: job.completedAt,
+                completionEmailed: job.completionEmailed,
+                keyPickupDate: job.keyPickupDate,
+                keysCollectedAt: job.keysCollectedAt,
+                keysReturned: job.keysReturned,
+                keysReturnedAt: job.keysReturnedAt,
+              }}
+              onChanged={() => void load()}
+            />
           </div>
-        ) : null}
-        <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className={redBorder(fieldClass, failed === "add")} />
-        <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Mobile" inputMode="tel" className={redBorder(fieldClass, failed === "add")} />
-        <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className={redBorder(fieldClass, failed === "add")} />
-        {role === "other" ? <input value={relation} onChange={(event) => setRelation(event.target.value)} placeholder="Note / relation (optional)" className={redBorder(fieldClass, failed === "add")} /> : null}
-        <JobsButton type="submit" disabled={Boolean(busy)}>Add</JobsButton>
-        <ActionHint id="addContact" />
-        {failed === "add" ? <ErrorBanner message={error} /> : null}
-      </form>
-      <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
-        <label className="flex min-h-14 items-center gap-3 text-base">
-          <input type="checkbox" className="h-6 w-6 accent-black" checked={job.vacant} onChange={(event) => void run("vacant", { vacant: event.target.checked, date: pickup }, "Saving")} />
-          Vacant, collect keys
-        </label>
-        <ActionHint id="vacant" />
-        {job.vacant ? (
-          <>
-            <input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className={dateTimeFieldClass} />
-            {nativeKey ? (
-              <div className="hidden flex-col gap-2 min-[1100px]:flex">
-                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => setConfirmKey(true)}>{keyEmailLabel}</JobsButton>
-                <ActionHint id="keyEmail" />
-                {confirmKey ? (
-                  <div className="flex flex-col gap-2">
-                    <p className="text-sm">{keyEmailConfirmText}</p>
-                    <p className="text-sm">To: {keyMailShownTo({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), pmEmail: job.pmEmail }) || "no property manager email"}</p>
-                    {job.keyEmailStatus.trim().toLowerCase() === "sent" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={forceKey} onChange={(event) => setForceKey(event.target.checked)} />{keyEmailForceText}</label> : null}
-                    <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { pickupDate: pickup, confirm: true, force: forceKey }, "Sending").then(() => setConfirmKey(false))}>Confirm</JobsButton>
-                    <JobsButton type="button" variant="outline" onClick={() => setConfirmKey(false)}>Cancel</JobsButton>
-                  </div>
-                ) : null}
+        </details>
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+        <details className="rounded-xl border border-neutral-300 px-4 py-3">
+          <summary className="min-h-11 cursor-pointer font-semibold">Change status</summary>
+          <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} />
+        </details>
+        {guide ? (
+          <section className="rounded-2xl border border-black p-4">
+            <p className="text-base">{guide.text}</p>
+            {guide.nextStatus ? (
+              <div className="mt-3">
+                <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} preset={guide.nextStatus} onSaved={() => void load()} />
+                <ActionHint id="confirmChase" />
               </div>
             ) : null}
-            <p className="text-sm">Key email: {job.keyEmailStatus || "none"}</p>
-            <label className="flex min-h-14 items-center gap-3 text-base">
-              <input type="checkbox" className="h-6 w-6 accent-black" checked={Boolean(job.keysCollectedAt)} onChange={(event) => void run("keysCollected", { collected: event.target.checked }, "Saving")} />
-              Keys collected{job.keysCollectedAt ? ` · ${job.keysCollectedAt.slice(0, 16).replace("T", " ")}` : ""}
-            </label>
-            {job.keysCollectedAt ? <FieldStepChecklist business={business} jobId={id} stepKey="keys_collected" status={job.status} vacant record={false} /> : null}
-            <label className="flex min-h-14 items-center gap-3 text-base">
-              <input type="checkbox" className="h-6 w-6 accent-black" checked={job.keysReturned} onChange={(event) => void run("keys", { returned: event.target.checked }, "Saving")} />
-              Keys returned{job.keysReturnedAt ? ` · ${job.keysReturnedAt.slice(0, 16).replace("T", " ")}` : ""}
-            </label>
-          </>
+          </section>
         ) : null}
-      </section>
-      {nativeNeighbour ? (
-        <section className="hidden flex-col gap-3 rounded-2xl border border-black p-4 min-[1100px]:flex">
-          <h2 className="text-lg font-semibold">{neighbourEmailLabel}</h2>
-          <select value={neighbourId} onChange={(event) => setNeighbourId(event.target.value)} className={fieldClass}>
-            <option value="">Neighbour</option>
-            {job.contacts.filter((contact) => contact.role === "neighbour" && contact.email).map((contact) => <option key={contact.pageId} value={contact.pageId}>{contact.name || contact.email}</option>)}
-          </select>
-          <input value={neighbourSummary} onChange={(event) => setNeighbourSummary(event.target.value)} placeholder="Work summary" className={fieldClass} />
-          <input type="date" value={neighbourDate} onChange={(event) => setNeighbourDate(event.target.value)} className={dateTimeFieldClass} />
-          <input value={neighbourImpact} onChange={(event) => setNeighbourImpact(event.target.value)} placeholder="Impact, optional" className={fieldClass} />
-          <JobsButton type="button" variant="outline" disabled={Boolean(busy) || !neighbourId} onClick={() => setConfirmNeighbour(true)}>{neighbourEmailLabel}</JobsButton>
-          <ActionHint id="neighbourEmail" />
-          {confirmNeighbour ? (
-            <div className="flex flex-col gap-2">
-              <p className="text-sm">{neighbourEmailConfirmText}</p>
-              <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("neighbourEmail", { contactId: neighbourId, summary: neighbourSummary, date: neighbourDate, impactLine: neighbourImpact, confirm: true }, "Sending").then(() => setConfirmNeighbour(false))}>Confirm</JobsButton>
-              <JobsButton type="button" variant="outline" onClick={() => setConfirmNeighbour(false)}>Cancel</JobsButton>
-            </div>
+        <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
+          <label className="flex min-h-14 items-center gap-3 text-base">
+            <input type="checkbox" className="h-6 w-6 accent-black" checked={job.vacant} disabled={Boolean(busy)} onChange={(event) => void run("vacant", { vacant: event.target.checked, date: pickup }, "Saving")} />
+            Vacant, collect keys
+          </label>
+          <ActionHint id="vacant" />
+          {job.vacant ? (
+            <>
+              <input type="date" value={pickup} onChange={(event) => setPickup(event.target.value)} className={dateTimeFieldClass} />
+              {nativeKey ? (
+                <div className="hidden flex-col gap-2 min-[1100px]:flex">
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => setConfirmKey(true)}>{keyEmailLabel}</JobsButton>
+                  <ActionHint id="keyEmail" />
+                  {confirmKey ? (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-sm">{keyEmailConfirmText}</p>
+                      <p className="text-sm">To: {keyMailShownTo({ title: job.title, address: job.address, phones: job.contacts.map((contact) => contact.phone), pmEmail: job.pmEmail }) || "no property manager email"}</p>
+                      {job.keyEmailStatus.trim().toLowerCase() === "sent" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={forceKey} onChange={(event) => setForceKey(event.target.checked)} />{keyEmailForceText}</label> : null}
+                      <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("keyEmail", { pickupDate: pickup, confirm: true, force: forceKey }, "Sending").then(() => setConfirmKey(false))}>Confirm</JobsButton>
+                      <JobsButton type="button" variant="outline" onClick={() => setConfirmKey(false)}>Cancel</JobsButton>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <p className="text-sm">Key email: {job.keyEmailStatus || "none"}</p>
+              <label className="flex min-h-14 items-center gap-3 text-base">
+                <input type="checkbox" className="h-6 w-6 accent-black" checked={Boolean(job.keysCollectedAt)} disabled={Boolean(busy)} onChange={(event) => void run("keysCollected", { collected: event.target.checked }, "Saving")} />
+                Keys collected{job.keysCollectedAt ? ` · ${job.keysCollectedAt.slice(0, 16).replace("T", " ")}` : ""}
+              </label>
+              {job.keysCollectedAt ? <FieldStepChecklist business={business} jobId={id} stepKey="keys_collected" status={job.status} vacant record={false} /> : null}
+              <label className="flex min-h-14 items-center gap-3 text-base">
+                <input type="checkbox" className="h-6 w-6 accent-black" checked={job.keysReturned} disabled={Boolean(busy)} onChange={(event) => void run("keys", { returned: event.target.checked }, "Saving")} />
+                Keys returned{job.keysReturnedAt ? ` · ${job.keysReturnedAt.slice(0, 16).replace("T", " ")}` : ""}
+              </label>
+            </>
           ) : null}
         </section>
-      ) : null}
-      <a href={`/jobs/job/${id}/sms?business=${business}`} target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">
-        Text this job
-      </a>
-      <ActionHint id="textJob" />
-      {note ? <p className="text-base">{note}</p> : null}
-      {failed !== "add" ? <ErrorBanner message={error} /> : null}
-      {busy ? <p className="text-base">{busy}</p> : null}
+        <a href={`/jobs/job/${id}/sms?business=${business}`} target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-xl border border-neutral-300 bg-white text-base font-semibold text-black">
+          Text this job
+        </a>
+        <ActionHint id="textJob" />
+        </div>
+      </section>
+      <section id="job-workspace-documents" aria-label="Documents" className={workspace === "documents" ? "flex flex-col gap-4 min-w-0" : "hidden"}>
+        {financialReview||financialError?<HistoricalFinancialPanel quotes={quotes} invoices={invoices} error={financialError}/>:null}
+        <div className="grid gap-6 min-[1100px]:grid-cols-2 min-[1100px]:items-start">
+          <div className="min-w-0 space-y-4">
+        {!financialReview&&!financialError&&listPlaceholder(quotesLoaded, quotes.length) !== "empty" ? (
+          <section className="flex flex-col gap-3">
+            <h2 className="text-lg font-semibold">Quotes</h2>
+            {listPlaceholder(quotesLoaded, quotes.length) === "loading" ? <p className="text-sm">Loading quotes</p> : <label className="flex flex-col gap-1 text-base">
+              Search quotes
+              <input value={quoteQuery} onChange={(event) => setQuoteQuery(event.target.value)} placeholder="Quote number or description" className={fieldClass} />
+            </label>}
+            {quotesLoaded ? quotes.filter((quote) => {
+              const needle = quoteQuery.trim().toLowerCase();
+              if (!needle) return true;
+              return [quote.quoteId, quote.description, quote.emailText, job.address].join("\n").toLowerCase().includes(needle);
+            }).map((quote) => (
+              <div key={quote.pageId} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
+                <p className="text-base font-semibold">{quote.quoteId || "Draft"} · {quote.status || "draft"}</p>
+                {quote.amountEx ? <p className="text-base">${quote.amountEx} ex GST · ${quote.amountInc} incl GST</p> : null}
+                {quote.description ? <p className="text-base">{quote.description}</p> : null}
+                {quote.emailText ? <textarea readOnly value={quote.emailText} rows={8} className={`${fieldClass} py-3`} /> : null}
+                {quote.docId ? <a href={`https://docs.google.com/document/d/${quote.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
+                <FormalArchiveLinks versions={quote.formalPdfVersions} onRefresh={()=>refreshInvoices(job)}/>
+                {quote.pdfUrl ? <a key={quote.pdfUrl} href={quote.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+                {quoteDecision && quote.source === "formal" ? (
+                  <label className="flex flex-col gap-1 text-base">
+                    Accepted / Rejected
+                    <select disabled={Boolean(busy || quoteBusy)} aria-busy={quoteBusy === quote.pageId} value={quoteDecisionMark(quote.status)} onChange={(event) => {
+                      const value = event.target.value;
+                      if (value !== "approve" && value !== "reject") return;
+                      void updateQuote(quote, { mode: "quoteDecision", decision: value, pageId: quote.pageId, title: job.title, address: job.address }, "The quote was not filed.");
+                    }} className={fieldClass}>
+                      <option value="">Not marked</option>
+                      <option value="approve">Accepted</option>
+                      <option value="reject">Rejected</option>
+                    </select>
+                    <ActionHint id="quoteAccept" />
+                    {quoteBusy === quote.pageId ? <span role="status" className="text-sm text-neutral-500">Saving…</span> : null}
+                  </label>
+                ) : null}
+                {quoteVariation && quote.source === "formal" ? (
+                  variationAsk === quote.pageId ? (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-base">{deskConfirmAsk("Variation")}</p>
+                      <p className="text-xs text-neutral-500">{actionHint("deskConfirm")}</p>
+                      <JobsButton type="button" disabled={Boolean(busy || quoteBusy)} onClick={() => {
+                        void withExclusiveAction(quoteActionLock, async () => {
+                          setBusy("variation");
+                          setError("");
+                          setNote("");
+                          try {
+                            const result = await postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address });
+                            setNote(result.message); setVariationAsk(""); refreshInvoices(job);
+                          } catch { setError("The variation was not filed."); }
+                          finally { setBusy(""); }
+                        });
+                      }}>{busy === "variation" ? deskBusyLabel : deskConfirmYes}</JobsButton>
+                      <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => setVariationAsk("")}>{deskConfirmNo}</JobsButton>
+                    </div>
+                  ) : (
+                    <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => setVariationAsk(quote.pageId)}>Variation</JobsButton>
+                  )
+                ) : null}
+                {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status !== "accepted" ? (
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => void updateQuote(quote, { mode: "quoteAccept", title: job.title, address: job.address, number: quote.quoteId }, "The quote was not marked accepted.", "accepted")}>
+                    {quoteBusy === quote.pageId ? deskBusyLabel : "Mark accepted"}
+                  </JobsButton>
+                ) : null}
+                {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status === "draft" ? (
+                  <>
+                    <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => void updateQuote(quote, { mode: "quoteMarkSent", title: job.title, address: job.address, number: quote.quoteId }, "The shadow quote was not updated.", "sent")}>
+                      {quoteBusy === quote.pageId ? deskBusyLabel : "Mark sent"}
+                    </JobsButton>
+                    <ActionHint id="quoteMarkSent" />
+                  </>
+                ) : null}
+              </div>
+            )) : null}
+          </section>
+        ) : null}
+        {!financialReview&&!financialError?<QuoteEntry
+          prominent={quotingStatus(job.status)}
+          href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(withoutScreenshotNote(job.description))}`}
+          busy={Boolean(busy)}
+        />:null}
+          </div>
+          <div className="min-w-0 space-y-4">
+        {!financialReview&&!financialError&&(testInvoice || invoiceLive) ? (
+          <section className="flex flex-col gap-3">
+            <h2 className="text-lg font-semibold">Invoices</h2>
+            {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
+            {listPlaceholder(invoicesLoaded, invoices.length) === "empty" ? <p className="text-sm">No invoice yet.</p> : null}
+            <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>Tax Invoice</JobsButton>
+            <ActionHint id="openInvoice" />
+            {invoices.map((invoice) => (
+              <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
+                <p className="text-base font-semibold">{invoice.invoiceNumber || "Invoice"}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}{invoice.paidAt ? ` · ${invoicePaidPhrase(invoice.paidAt)}` : invoice.sent ? ` · ${invoiceSentPhrase(invoice.sentAt)}` : " · Draft"}{overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) }) ? ` · ${overdueLabel({ dueDate: invoice.dueDate, today: melbourneIssueDate(new Date()), sent: invoice.sent === true, paid: Boolean(invoice.paidAt) })}` : ""}{invoice.reminderSentAt ? ` · Reminder sent ${invoice.reminderSentAt}` : ""}</p>
+                {invoice.amountEx || invoice.amountInc ? <p className="text-base">{invoice.amountEx ? `${invoice.amountEx} ex GST` : ""}{invoice.amountInc ? ` · ${invoice.amountInc} incl GST` : ""}</p> : null}
+                {invoice.docId ? <a href={`https://docs.google.com/document/d/${invoice.docId}`} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">Edit doc</a> : null}
+                {invoice.pdfUrl ? <a key={invoice.pdfUrl} href={invoice.pdfUrl} className="inline-flex min-h-11 w-fit items-center self-start text-base font-semibold underline" target="_blank" rel="noopener noreferrer">PDF</a> : null}
+              </div>
+            ))}
+          </section>
+        ) : null}
+          </div>
+        </div>
+      </section>
+      <section id="job-workspace-contacts" aria-label="Contacts" className={workspace === "contacts" ? "grid gap-6 min-w-0 min-[1100px]:grid-cols-2 min-[1100px]:items-start" : "hidden"}>
+        <div className="flex min-w-0 flex-col gap-4">
+        <section className="flex flex-col gap-2">
+          <p className="text-sm font-semibold">Neighbour contacted: {job.neighbour}</p>
+          {nextNeighbour ? (
+            <>
+            <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run("neighbour", { current: job.neighbour }, "Saving")}>
+              Confirm {nextNeighbour}
+            </JobsButton>
+            <ActionHint id="neighbour" />
+            </>
+          ) : null}
+        </section>
+        {groups.map((group) => {
+          const people = job.contacts.filter((contact) => contact.role === group.role);
+          if (job.vacant && (group.role === "tenant" || group.role === "owner")) return null;
+          return (
+            <section key={group.role} className="flex flex-col gap-2">
+              <h2 className="text-lg font-semibold">{group.title}</h2>
+              {people.length === 0 ? <p className="text-base">None yet.</p> : null}
+              {people.map((contact) => (
+                <ContactRow
+                  key={contact.pageId}
+                  contact={contact}
+                  address={job.address}
+                  busy={busy}
+                  business={business}
+                  jobId={id}
+                  pmEmail={job.pmEmail}
+                  bounced={Boolean(job.introBouncedAt)}
+                  onMute={() => void load()}
+                  onSave={(fields) => void run("edit", { pageId: contact.pageId, address: job.address, ...fields }, "Saving")}
+                  onRemove={() => void run("remove", { pageId: contact.pageId }, "Removing")}
+                />
+              ))}
+            </section>
+          );
+        })}
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+        <form
+          className={failed === "add" ? "flex flex-col gap-3 rounded-2xl border border-red-600 p-4" : "flex flex-col gap-3"}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run("add", { role, name, phone, email, note: role === "other" ? relation : "", address: job.address }, "Saving").then((saved) => {
+              if (!saved) return;
+              setName("");
+              setPhone("");
+              setEmail("");
+              setRelation("");
+            });
+          }}
+        >
+          <h2 className="text-lg font-semibold">Add contact</h2>
+          <select value={role} onChange={(event) => setRole(contactRoleValue(event.target.value))} className={redBorder(fieldClass, failed === "add")}>
+            {contactRoles.map((item) => <option key={item} value={item}>{contactRoleTitle(item)}</option>)}
+          </select>
+          {role === "other" && suggestions.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-slate-600">Reuse from same address</p>
+              {suggestions.map((item) => (
+                <button
+                  key={`${item.phone}-${item.name}`}
+                  type="button"
+                  disabled={Boolean(busy)}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-black bg-white px-3 text-left text-base font-semibold"
+                  onClick={() => void run("add", { role: "other", name: item.name, phone: item.phone, email: item.email, note: item.note, address: job.address }, "Saving")}
+                >
+                  <TemporaryBadge business={business} note={item.note} />
+                  <span>{item.name || "Temporary contact"}{item.phone ? ` · ${item.phone}` : ""}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className={redBorder(fieldClass, failed === "add")} />
+          <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Mobile" inputMode="tel" className={redBorder(fieldClass, failed === "add")} />
+          <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email (optional)" inputMode="email" className={redBorder(fieldClass, failed === "add")} />
+          {role === "other" ? <input value={relation} onChange={(event) => setRelation(event.target.value)} placeholder="Note / relation (optional)" className={redBorder(fieldClass, failed === "add")} /> : null}
+          <JobsButton type="submit" disabled={Boolean(busy)}>Add</JobsButton>
+          <ActionHint id="addContact" />
+        </form>
+        {nativeNeighbour ? (
+          <section className="hidden flex-col gap-3 rounded-2xl border border-black p-4 min-[1100px]:flex">
+            <h2 className="text-lg font-semibold">{neighbourEmailLabel}</h2>
+            <select value={neighbourId} onChange={(event) => setNeighbourId(event.target.value)} className={fieldClass}>
+              <option value="">Neighbour</option>
+              {job.contacts.filter((contact) => contact.role === "neighbour" && contact.email).map((contact) => <option key={contact.pageId} value={contact.pageId}>{contact.name || contact.email}</option>)}
+            </select>
+            <input value={neighbourSummary} onChange={(event) => setNeighbourSummary(event.target.value)} placeholder="Work summary" className={fieldClass} />
+            <input type="date" value={neighbourDate} onChange={(event) => setNeighbourDate(event.target.value)} className={dateTimeFieldClass} />
+            <input value={neighbourImpact} onChange={(event) => setNeighbourImpact(event.target.value)} placeholder="Impact, optional" className={fieldClass} />
+            <JobsButton type="button" variant="outline" disabled={Boolean(busy) || !neighbourId} onClick={() => setConfirmNeighbour(true)}>{neighbourEmailLabel}</JobsButton>
+            <ActionHint id="neighbourEmail" />
+            {confirmNeighbour ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-sm">{neighbourEmailConfirmText}</p>
+                <JobsButton type="button" disabled={Boolean(busy)} onClick={() => void run("neighbourEmail", { contactId: neighbourId, summary: neighbourSummary, date: neighbourDate, impactLine: neighbourImpact, confirm: true }, "Sending").then(() => setConfirmNeighbour(false))}>Confirm</JobsButton>
+                <JobsButton type="button" variant="outline" onClick={() => setConfirmNeighbour(false)}>Cancel</JobsButton>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+        </div>
+      </section>
     </Screen>
   );
 }

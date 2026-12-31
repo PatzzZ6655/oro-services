@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
+import { dailyQueueScope } from "@/lib/jobs-app/daily-queue-scope";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
@@ -37,7 +39,7 @@ export function HomeScreen() {
   const loadedOnce = useRef(false);
   const visit = ready && !gone ? loadVisit() : null;
   const matches = filterJobSearch((jobs ?? []).map((job) => ({ ...job, title: job.title ?? "" })), query);
-  const waiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
+  const allWaiting = jobsToDo(jobs ?? [], (job) => jobStepLinks({
     jobId: job.jobId,
     business: job.business,
     smsHref: job.vacant || job.hasTenantPhone !== false ? "group" : "",
@@ -45,6 +47,11 @@ export function HomeScreen() {
     native: job.native === true,
     notionPageId: job.notionPageId,
   }));
+  const jobByKey = new Map((jobs ?? []).map(job => [`${job.business}:${job.jobId}`, job]));
+  const scopeOf = (item: (typeof allWaiting)[number]) => dailyQueueScope(jobByKey.get(`${item.business}:${item.jobId}`) ?? {});
+  const waiting = allWaiting.filter(item => scopeOf(item) === "work");
+  const incomplete = allWaiting.filter(item => scopeOf(item) === "review");
+  const testWaiting = allWaiting.filter(item => scopeOf(item) === "test");
 
   const loadJobs = useCallback(async () => {
     if (jobLoad.current) return jobLoad.current;
@@ -136,12 +143,12 @@ export function HomeScreen() {
         </form>
       }
     >
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Image src="/jobs/icons/apple-touch-icon-jobs.png" alt="" width={48} height={48} preload className="h-12 w-12" />
         <p className="text-lg font-semibold">ORO Jobs</p>
-        <span className="ml-auto hidden min-[1100px]:flex">
-          <DeskNav current="jobs" />
-        </span>
+        <div className="w-full min-[1100px]:ml-auto min-[1100px]:w-auto">
+          <DeskNav current="today" />
+        </div>
       </div>
       {visit ? (
         <section className="rounded-2xl border border-black px-4 py-4">
@@ -158,11 +165,8 @@ export function HomeScreen() {
         </section>
       ) : null}
       <nav aria-label="Quick work navigation" className="grid grid-cols-2 gap-2">
-        <a href="/jobs/new" target="_blank" rel="noopener noreferrer" className="col-span-2 flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white min-[1100px]:col-span-1">New job</a>
-        <a href="/jobs/workbench" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:hidden">Workbench</a>
-        <a href="/jobs/list" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:hidden">Jobs list</a>
-        <a href="/jobs/calendar" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:hidden">Calendar</a>
-        <a href="/jobs/schedule" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold min-[1100px]:min-h-14">Schedule</a>
+        <a href="/jobs/new" target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-2xl bg-black text-lg font-semibold text-white">New job</a>
+        <a href="/jobs/schedule" target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold">Schedule</a>
       </nav>
       <details className="rounded-2xl border border-neutral-300 px-4 py-3">
         <summary className="min-h-11 cursor-pointer font-semibold">More tools</summary>
@@ -184,60 +188,6 @@ export function HomeScreen() {
         </section>
       ) : null}
       {moneyFailed ? <p role="alert" className="text-sm text-amber-800">{money ? "Money owed refresh incomplete. Last available figures shown." : "Money owed could not load. Refresh to retry."}</p> : null}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">To do</h2>
-          {jobs && !jobsFailed ? <span className="text-sm text-neutral-600">{waiting.length} waiting</span> : null}
-          <button
-            type="button"
-            className="min-h-11 text-base font-semibold underline disabled:opacity-40"
-            aria-busy={refreshing}
-            disabled={refreshing}
-            onClick={() => void refreshHome(true)}
-          >
-            {jobsHomeRefreshLabel(refreshing)}
-          </button>
-        </div>
-        {jobs === null && !jobsFailed ? <p className="text-base">Loading</p> : null}
-        {jobsFailed ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{jobs ? "Could not refresh. Last available jobs shown; verify before acting." : "Jobs could not load. Refresh to retry."}</p> : null}
-        {refreshing && jobs !== null ? <p className="text-sm" role="status">Refreshing</p> : null}
-        {jobs && !jobsFailed && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
-        <ul className="flex flex-col gap-2">
-          {(showAllWaiting ? waiting : waiting.slice(0, 12)).map((item) => {
-            const job = (jobs ?? []).find((row) => row.jobId === item.jobId && row.business === item.business);
-            const phone = job?.tenantPhone && !hiddenPhone(job.tenantPhone) ? normalizePhone(job.tenantPhone) : null;
-            const tenant = hiddenName(job?.tenant ?? item.tenant ?? "") ? "" : (job?.tenant || item.tenant);
-            const contact = jobContactLine({
-              tenant,
-              customer: job?.customer,
-              contactParty: job?.contactParty,
-              vacant: job?.vacant,
-            });
-            return (
-            <li key={`${item.business}-${item.jobId}`} className="rounded-2xl border border-black px-4 py-3">
-              <a href={item.href} target="_blank" rel="noopener noreferrer" className="block">
-                <span className="block text-base font-semibold">{item.address}</span>
-                <span className="block text-sm">{contact}</span>
-                <span className="mt-1 block text-sm">{item.stage}</span>
-                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
-              </a>
-              <details className="mt-3">
-                <summary className="min-h-11 cursor-pointer text-sm font-semibold">More actions</summary>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {phone ? <a href={`tel:${phone}`} onClick={() => { try { sessionStorage.setItem(`oro.callReturn.${item.jobId.replace(/-/g, "")}`, JSON.stringify({ jobId: item.jobId, business: item.business })); } catch { /* Call still opens. */ } }} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
-                  {job?.address && /[a-z]/i.test(job.address) ? <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a> : null}
-                  <a href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</a>
-                  <a href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</a>
-                  <a href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</a>
-                  <a href={`/sms?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">SMS</a>
-                </div>
-              </details>
-            </li>
-            );
-          })}
-        </ul>
-        {waiting.length > 12 ? <button type="button" className="min-h-11 text-sm font-semibold underline" onClick={() => setShowAllWaiting(current => !current)}>{showAllWaiting ? "Show fewer" : `Show all ${waiting.length} jobs`}</button> : null}
-      </section>
       <label className="mt-2 flex flex-col gap-2 text-base">
         Find a job
         <input
@@ -256,14 +206,79 @@ export function HomeScreen() {
           {matches.length === 0 ? <li className="text-base">{jobsFailed ? "Search data unavailable. Refresh to retry." : jobs === null ? "Loading jobs" : "No matching job."}</li> : null}
           {matches.slice(0, 12).map((item) => (
             <li key={`${item.business}-${item.jobId}`}>
-              <a href={`/jobs/job/${item.jobId}?business=${item.business}`} target="_blank" rel="noopener noreferrer" className="block rounded-2xl border border-black px-4 py-3">
-                <span className="block text-base font-semibold">{item.address || item.title}</span>
+              <Link href={`/jobs/job/${item.jobId}?business=${item.business}`} className="block rounded-2xl border border-black px-4 py-3">
+                <span className="block text-base font-semibold">{item.address || item.title || "Incomplete job"}</span>
+                {dailyQueueScope(item) !== "work" ? <span className="block text-xs font-semibold text-amber-800">{dailyQueueScope(item) === "test" ? "Test job" : "Needs record review"}</span> : null}
                 <span className="block text-sm">{hiddenName(item.tenant ?? "") ? (item.customer || item.title) : (item.tenant || item.customer || item.title)}</span>
-              </a>
+              </Link>
             </li>
           ))}
         </ul>
       ) : null}
+
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">To do</h2>
+          {jobs && !jobsFailed ? <span className="text-sm text-neutral-600">{waiting.length} waiting</span> : null}
+          <button
+            type="button"
+            className="min-h-11 text-base font-semibold underline disabled:opacity-40"
+            aria-busy={refreshing}
+            disabled={refreshing}
+            onClick={() => void refreshHome(true)}
+          >
+            {jobsHomeRefreshLabel(refreshing)}
+          </button>
+        </div>
+        {jobs === null && !jobsFailed ? <p className="text-base">Loading</p> : null}
+        {jobsFailed ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{jobs ? "Could not refresh. Last available jobs shown; verify before acting." : "Jobs could not load. Refresh to retry."}</p> : null}
+        {refreshing && jobs !== null ? <p className="text-sm" role="status">Refreshing</p> : null}
+        {jobs && !jobsFailed && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
+        {incomplete.length > 0 ? <details className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+          <summary className="min-h-11 cursor-pointer font-semibold text-sm text-amber-950">Records to verify ({incomplete.length})</summary>
+          <p className="text-sm text-amber-950">Address or status is missing. Inspect before taking action.</p>
+          <ul className="mt-2 space-y-2">{incomplete.map(item => <li key={`${item.business}-${item.jobId}`}><Link className="block min-h-11 text-sm underline" href={`/jobs/job/${item.jobId}?business=${item.business}`}>{item.address || "Incomplete job"} · {businessLabel(item.business === "emporo" ? "emporo" : "emoro")}</Link></li>)}</ul>
+        </details> : null}
+        <ul className="grid gap-2 min-[1100px]:grid-cols-2">
+          {(showAllWaiting ? waiting : waiting.slice(0, 12)).map((item) => {
+            const job = (jobs ?? []).find((row) => row.jobId === item.jobId && row.business === item.business);
+            const phone = job?.tenantPhone && !hiddenPhone(job.tenantPhone) ? normalizePhone(job.tenantPhone) : null;
+            const tenant = hiddenName(job?.tenant ?? item.tenant ?? "") ? "" : (job?.tenant || item.tenant);
+            const contact = jobContactLine({
+              tenant,
+              customer: job?.customer,
+              contactParty: job?.contactParty,
+              vacant: job?.vacant,
+            });
+            return (
+            <li key={`${item.business}-${item.jobId}`} className="rounded-xl border border-neutral-300 px-4 py-3">
+              <Link href={item.href} {...(item.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="block">
+                <span className="block text-base font-semibold">{item.address}</span>
+                <span className="block text-sm">{contact}</span>
+                <span className="mt-1 block text-sm">{item.stage}</span>
+                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
+              </Link>
+              <details className="mt-2">
+                <summary className="min-h-11 cursor-pointer text-sm font-semibold">More actions</summary>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {phone ? <a href={`tel:${phone}`} onClick={() => { try { sessionStorage.setItem(`oro.callReturn.${item.jobId.replace(/-/g, "")}`, JSON.stringify({ jobId: item.jobId, business: item.business })); } catch { /* Call still opens. */ } }} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
+                  {job?.address && /[a-z]/i.test(job.address) ? <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Navigate</a> : null}
+                  <a href={`/jobs/depart?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Depart</a>
+                  <a href={`/jobs/photos?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Photos</a>
+                  <a href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</a>
+                  <a href={`/sms?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">SMS</a>
+                </div>
+              </details>
+            </li>
+            );
+          })}
+        </ul>
+        {waiting.length > 12 ? <button type="button" className="min-h-11 text-sm font-semibold underline" onClick={() => setShowAllWaiting(current => !current)}>{showAllWaiting ? "Show fewer" : `Show all ${waiting.length} jobs`}</button> : null}
+        {testWaiting.length > 0 ? <details className="rounded-xl border border-neutral-200 px-3 py-2">
+          <summary className="min-h-11 cursor-pointer text-sm font-semibold text-neutral-600">Test jobs ({testWaiting.length})</summary>
+          <ul className="space-y-2">{testWaiting.map(item => <li key={`${item.business}-${item.jobId}`}><Link className="block min-h-11 text-sm underline" href={`/jobs/job/${item.jobId}?business=${item.business}`}>{item.address || "Test job"}</Link></li>)}</ul>
+        </details> : null}
+      </section>
 
     </Screen>
   );

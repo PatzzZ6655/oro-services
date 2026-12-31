@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {useSearchParams} from "next/navigation";
+import Link from "next/link";
+import { jobWorkspaceHref } from "@/lib/jobs-app/job-workspace-route";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
@@ -16,7 +19,8 @@ import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billin
 import { invoiceStatusChoices, invoiceStatusIsPaid, invoiceStatusJobStatus } from "@/lib/jobs-app/invoice-status";
 
 export function DocList({ kind }: { kind: DocListKind }) {
-  const [business, setBusiness] = useState<DocListBusiness>("emoro");
+  const brand = useSearchParams().get("business");
+  const [business, setBusiness] = useState<DocListBusiness>(brand === "emporo" || brand === "all" ? brand : "emoro");
   const [rows, setRows] = useState<ScopedDocRow[] | null>(null);
   const [chip, setChip] = useState("all");
   const [query, setQuery] = useState("");
@@ -108,7 +112,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
     <div className="min-h-dvh bg-white text-black">
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="border-b border-black px-4 py-3">
-          <a href="/jobs" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold underline">Jobs</a>
+          <DeskNav current={kind === "quote" ? "quotes" : "invoices"} />
           <h1 className="text-xl font-semibold">{title}</h1>
           {kind === "invoice" ? <a href="/jobs/invoices/editor" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Open invoice editor</a> : null}
         </header>
@@ -135,7 +139,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
         <ul className="flex flex-col gap-3 px-4 py-4">
           {shown.map((row) => (
             <li key={`${row.business}:${row.id}`} className="rounded-2xl border border-slate-200 px-4 py-3">
-              <a href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} target="_blank" rel="noopener noreferrer" className="text-base font-semibold underline">{row.number || "—"}</a>
+              <DocumentJobLink row={row} className="text-base font-semibold underline">{row.number || "—"}</DocumentJobLink>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
               {row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={setNote} onError={setError} onRefresh={() => void load()} /> : <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>}
               {row.quoteJobScope === "history" ? <p className="text-xs text-slate-500">Historical job</p> : row.quoteJobScope === "unverified" ? <p className="text-xs text-amber-800">Job status unverified</p> : null}
@@ -143,7 +147,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
               {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
               {(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1 ? <p className="mt-1 text-xs font-semibold text-amber-800">Same number on another row</p> : null}
               <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
-                <a href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} target="_blank" rel="noopener noreferrer" className="underline">Job</a>
+                <DocumentJobLink row={row} className="underline">Job</DocumentJobLink>
                 {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="underline">PDF</a> : <span className="font-medium text-slate-500">No PDF</span>}
               </div>
             </li>
@@ -291,6 +295,11 @@ function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocLis
   );
 }
 
+function DocumentJobLink({row,className,children}:{row:ScopedDocRow;className:string;children:ReactNode}) {
+  const href = jobWorkspaceHref(row.jobId,row.business,row.kind === "quote" ? "quotes" : "invoices");
+  return href ? <Link href={href} className={className}>{children}</Link> : <span title="Job link unavailable" className="text-neutral-500">{children}</span>;
+}
+
 function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: ScopedDocRow; duplicate: boolean; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState("");
@@ -298,7 +307,6 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
   const [payOn, setPayOn] = useState("");
   const [payComplete, setPayComplete] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
-  const jobHref = `/jobs/list?job=${encodeURIComponent(row.jobId)}`;
   const testJob = isDepartStyleTestJob({ title: row.title, address: row.address });
 
   function run(id: string, work: () => Promise<string>) {
@@ -320,19 +328,19 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
   return (
     <tr className="align-top">
       <td className="border-b border-slate-200 px-3 py-3 text-sm font-semibold">
-        <a href={jobHref} target="_blank" rel="noopener noreferrer" className="underline">{row.number || "—"}</a>
+        <DocumentJobLink row={row} className="underline">{row.number || "—"}</DocumentJobLink>
         {row.business === "emporo" ? <span className="mt-1 block text-xs font-medium text-slate-500">Emporo</span> : <span className="mt-1 block text-xs font-medium text-slate-500">Emoro</span>}
         {duplicate ? <span className="mt-1 block text-xs font-semibold text-amber-800">Same number on another row</span> : null}
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
-        <a href={jobHref} target="_blank" rel="noopener noreferrer" className="underline">{row.address || "—"}</a>
+        <DocumentJobLink row={row} className="underline">{row.address || "—"}</DocumentJobLink>
       </td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={onNote} onError={onError} onRefresh={onRefresh} /> : <>{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}{row.quoteJobScope === "history" ? <span className="mt-1 block text-xs text-slate-500">Historical job</span> : row.quoteJobScope === "unverified" ? <span className="mt-1 block text-xs text-amber-800">Job status unverified</span> : null}</>}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <div className="flex flex-col gap-1">
-          <a href={jobHref} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Job</a>
+          <DocumentJobLink row={row} className="font-semibold underline">Job</DocumentJobLink>
           {row.pdfUrl ? <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">PDF</a> : <span className="text-slate-500">No PDF</span>}
           {row.docId ? (
             <details>
