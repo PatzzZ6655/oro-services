@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PlumbingReportBuilder,type ReportPhotoChoice } from "@/components/jobs/plumbing-report-builder";
+import type { PlumbingReportDraft } from "@/lib/platform/reports/plumbing/types";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { ActionHint } from "@/components/jobs/action-hint";
@@ -20,6 +22,16 @@ import {
   type InvoiceMailVariant,
 } from "@/lib/platform/billing/invoice-mail";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
+
+type ReportContext={draft:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean};
+type ReviewedReport={liveEnabled:boolean;reviewHash:string;recipient:string;subject:string;text:string;reportPdfBase64:string;invoicePdfUrl:string;attachments:{kind:string;filename:string;byteSize:number;sha256:string}[]};
+function openReviewedReport(report:ReviewedReport){
+  const bytes=Uint8Array.from(atob(report.reportPdfBase64),c=>c.charCodeAt(0));
+  const url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+  const link=document.createElement("a");
+  link.href=url;link.download=report.attachments.find(item=>item.kind==="companion")?.filename??"Plumbing_Report.pdf";
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);
+}
 
 export function InvoiceEmailReview({
   business,
@@ -66,6 +78,14 @@ export function InvoiceEmailReview({
   const [ticks, setTicks] = useState<InvoiceMailTicks>(() => invoiceMailDefaults(showToggle ? "complete" : "non-complete"));
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState("");
+  const actionLock=useRef(false);
+  const [reportContext,setReportContext]=useState<ReportContext|null>(null);
+  const [reportDraft,setReportDraft]=useState<PlumbingReportDraft|null>(null);
+  const [reportEditing,setReportEditing]=useState(false);
+  const [reportReview,setReportReview]=useState<{key:string;review:ReviewedReport}|null>(null);
+  const canAddReport=!testJob&&!alreadySent&&invoiceType==="general"&&Boolean(pmEmail)&&Boolean(pdfUrl);
+  const reportKey=JSON.stringify({business,jobId,invoiceNumber,address,pmEmail,variant,ticks,reportDraft});
+  const reviewed=reportReview?.key===reportKey?reportReview.review:null;
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
   const [dryNote, setDryNote] = useState("");
@@ -80,8 +100,12 @@ export function InvoiceEmailReview({
     date,
     ticks,
     type: invoiceType,
-  }), [address, business, date, greetingName, invoiceType, ticks, variant]);
+    includePlumbingReport:Boolean(reportDraft),
+  }), [address, business, date, greetingName, invoiceType, ticks, variant,reportDraft]);
 
+  useEffect(()=>{
+    setReportContext(null);setReportDraft(null);setReportReview(null);setReportEditing(false);setConfirm(false);
+  },[business,jobId,invoiceNumber]);
   useEffect(() => {
     let cancel = false;
     postJobs<{ url?: string }>("/jobs/api/invoice", {
@@ -104,6 +128,28 @@ export function InvoiceEmailReview({
     return () => { cancel = true; };
   }, [address, business, jobId, title]);
 
+  function begin(action:string){if(actionLock.current)return false; actionLock.current=true;setBusy(action);setError("");return true}
+  function finish(){actionLock.current=false;setBusy("")}
+  const common={business,jobId,title,address,number:invoiceNumber,pdfUrl,variant,greetingName,date,ticks,type:invoiceType};
+  async function editReport(){
+    if(!canAddReport||!begin("Opening report"))return;
+    setConfirm(false);
+    try{
+      const context=reportContext??await postJobs<ReportContext>("/jobs/api/invoice",{mode:"invoiceReportContext",...common});
+      setReportContext(context);setReportEditing(true);
+    }catch(reason){setError(reason instanceof JobsClientError?reason.message:"A report could not be prepared for this invoice.")}
+    finally{finish()}
+  }
+  async function reviewReport(draft:PlumbingReportDraft){
+    if(!begin("Preparing PDFs"))return;
+    setReportDraft(draft);setReportReview(null);setConfirm(false);setReportEditing(false);
+    try{
+      const review=await postJobs<ReviewedReport>("/jobs/api/invoice",{mode:"invoiceReportPreview",...common,reportDelivery:{draft}});
+      if(!review.reviewHash||review.attachments?.length!==2||!review.reportPdfBase64||review.recipient.toLowerCase()!==pmEmail.toLowerCase())throw new Error("The report review was incomplete.");
+      setReportReview({key:JSON.stringify({business,jobId,invoiceNumber,address,pmEmail,variant,ticks,reportDraft:draft}),review});
+    }catch(reason){setError(reason instanceof Error?reason.message:"The two attachments could not be verified.")}
+    finally{finish()}
+  }
   function choose(next: InvoiceMailVariant) {
     setVariant(next);
     setTicks((current) => {
@@ -125,8 +171,7 @@ export function InvoiceEmailReview({
   }
 
   async function suggest(key: keyof InvoiceMailTicks, label: string) {
-    setBusy("Writing");
-    setError("");
+    if(!begin("Writing"))return;
     try {
       const result = await postJobs<{ text: string }>("/jobs/api/invoice", {
         mode: "invoiceEmailSuggest",
@@ -141,14 +186,13 @@ export function InvoiceEmailReview({
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The line could not be written.");
     } finally {
-      setBusy("");
+      finish();
     }
   }
 
   async function dryRun() {
     if (!testJob || sent || busy || alreadySent) return;
-    setBusy("Checking");
-    setError("");
+    if(!begin("Checking"))return;
     try {
       const result = await postJobs<{ message: string }>("/jobs/api/invoice", {
         mode: "invoiceSend",
@@ -169,14 +213,13 @@ export function InvoiceEmailReview({
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The dry run did not finish. Nothing was emailed.");
     } finally {
-      setBusy("");
+      finish();
     }
   }
 
   async function send() {
-    if (!confirm || sent || busy || alreadySent) return;
-    setBusy("Sending");
-    setError("");
+    if (!confirm || sent || busy || alreadySent || (reportDraft&&!reviewed?.liveEnabled)) return;
+    if(!begin("Sending"))return;
     try {
       const result = await postJobs<{ message: string; sent: boolean }>("/jobs/api/invoice", {
         mode: "invoiceSend",
@@ -192,14 +235,16 @@ export function InvoiceEmailReview({
         ticks,
         type: invoiceType,
         confirm: true,
+        ...(reportDraft&&reviewed?{reportDelivery:{draft:reportDraft,reviewHash:reviewed.reviewHash}}:{}),
       });
+      if(!result.sent)throw new Error(result.message||"The message was not sent.");
       setSent(result.message);
       onSent?.();
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The email was not sent.");
       setConfirm(false);
     } finally {
-      setBusy("");
+      finish();
     }
   }
 
@@ -216,10 +261,11 @@ export function InvoiceEmailReview({
   const action = (label: string, onClick: () => void, disabled = false) => desk
     ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={disabled} onClick={onClick}>{label}</button>
     : <JobsButton type="button" variant="outline" disabled={disabled} onClick={onClick}>{label}</JobsButton>;
+  if(reportEditing&&reportContext&&reportContext.draft.billingEntity===business&&reportContext.draft.jobId.replace(/-/g,"")===jobId.replace(/-/g,""))return <PlumbingReportBuilder embedded={{initial:reportDraft??reportContext.draft,photos:reportContext.photos,photoGalleryAvailable:reportContext.photoGalleryAvailable,onUse:draft=>void reviewReport(draft),onCancel:()=>setReportEditing(false)}}/>;
   const body = (
       <div className={desk ? "flex flex-col gap-3" : "flex flex-col gap-4"}>
         <p className={textClass}>To: {testJob ? invoiceTestRecipient : pmEmail || "No property manager email"}</p>
-        <p className={textClass}>Subject: {preview.subject}</p>
+        <p className={textClass}>Subject: {reviewed?.subject??preview.subject}</p>
         {showToggle ? <div className="flex gap-2">
           {desk ? <button type="button" aria-pressed={variant === "complete"} className={choiceButtonClass(variant === "complete", "desk")} onClick={() => choose("complete")}>Complete</button> : <JobsButton type="button" aria-pressed={variant === "complete"} variant={variant === "complete" ? "solid" : "outline"} onClick={() => choose("complete")}>Complete</JobsButton>}
           {desk ? <button type="button" aria-pressed={variant === "non-complete"} className={choiceButtonClass(variant === "non-complete", "desk")} onClick={() => choose("non-complete")}>Non-complete</button> : <JobsButton type="button" aria-pressed={variant === "non-complete"} variant={variant === "non-complete" ? "solid" : "outline"} onClick={() => choose("non-complete")}>Non-complete</JobsButton>}
@@ -239,11 +285,28 @@ export function InvoiceEmailReview({
             ) : null}
           </div>
         ))}
-        <p className={textClass}>Attachment: {invoiceNumber || "tax invoice"}.pdf</p>
+        <section className="rounded-xl border border-slate-200 p-3">
+          <p className="text-sm font-semibold">Attachments</p>
+          <p className={textClass}>Tax Invoice: {invoiceNumber || "tax invoice"}.pdf</p>
+          {canAddReport&&!reportDraft? action("Add service report",()=>void editReport(),Boolean(busy)):null}
+          {reportDraft? <>
+            <p className={textClass}>Service report selected. Both PDFs must be reviewed before sending.</p>
+            {action("Edit report",()=>void editReport(),Boolean(busy))}
+            {action("Remove report (invoice only)",()=>{if(window.confirm("Remove the report and send only the invoice?")){setReportDraft(null);setReportReview(null);setConfirm(false)}},Boolean(busy))}
+            {!reviewed?action("Review both PDFs",()=>void reviewReport(reportDraft),Boolean(busy)):null}
+          </>:null}
+          {reviewed? <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-2">
+            {reviewed.attachments.map(att=><div key={att.kind} className="text-sm"><p className="break-all font-semibold">{att.filename}</p><p>{Math.ceil(att.byteSize/1024)} KB</p></div>)}
+            <a className="block text-sm underline" target="_blank" rel="noreferrer" href={reviewed.invoicePdfUrl}>Open verified Tax Invoice PDF</a>
+            {action("Download reviewed report PDF",()=>openReviewedReport(reviewed),Boolean(busy))}
+            <p className="text-sm">Verified recipient: {reviewed.recipient}</p>
+            {!reviewed.liveEnabled?<p role="status" className="text-sm text-amber-800">Preview only: companion sending is not enabled. No email is sent.</p>:null}
+          </div>:null}
+        </section>
         <label className={desk ? "flex flex-col gap-1 text-xs font-medium text-slate-500" : "flex flex-col gap-2 text-base"}>
           Email
-          <textarea readOnly value={preview.text} rows={16} className={field} />
-          <EmailHtmlPreview text={preview.text} company={business} html={invoiceBodyHtml(preview.text, business)} />
+          <textarea readOnly value={reviewed?.text??preview.text} rows={16} className={field} />
+          <EmailHtmlPreview text={reviewed?.text??preview.text} company={business} html={invoiceBodyHtml(reviewed?.text??preview.text, business)} />
         </label>
         {error ? <p className={textClass}>{error}</p> : null}
         {alreadySent ? <p className={textClass}>Already sent{invoiceSentLabel(sentAt) ? ` ${invoiceSentLabel(sentAt)}` : ""}. Nothing else will be sent.</p> : null}
@@ -251,11 +314,11 @@ export function InvoiceEmailReview({
         {sent ? <p className={textClass}>{sent}</p> : null}
         {!testJob && !pmEmail ? <p className={textClass}>This job has no property manager email. Send is off.</p> : null}
         {testJob && !alreadySent && !sent ? action("Dry run", () => void dryRun(), busy !== "") : null}
-        {(testJob || pmEmail) && !alreadySent && !sent && !confirm ? (desk ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</button> : <JobsButton type="button" disabled={busy !== "" || !pdfUrl} onClick={() => setConfirm(true)}>Send</JobsButton>) : null}
+        {(testJob || pmEmail) && !alreadySent && !sent && !confirm ? (desk ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={busy !== "" || !pdfUrl || Boolean(reportDraft&&!reviewed?.liveEnabled)} onClick={() => setConfirm(true)}>Send</button> : <JobsButton type="button" disabled={busy !== "" || !pdfUrl || Boolean(reportDraft&&!reviewed?.liveEnabled)} onClick={() => setConfirm(true)}>Send</JobsButton>) : null}
         {(testJob || pmEmail) && !alreadySent && !sent && confirm ? (
           <>
-            <p className={textClass}>Send once to {testJob ? invoiceTestRecipient : pmEmail}?</p>
-            {desk ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={busy !== ""} onClick={() => void send()}>Send this email</button> : <JobsButton type="button" disabled={busy !== ""} onClick={() => void send()}>Send this email</JobsButton>}
+            <p className={textClass}>Send {reportDraft?"both PDFs":"the tax invoice"} once to {testJob ? invoiceTestRecipient : pmEmail}?</p>
+            {desk ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={busy !== ""||Boolean(reportDraft&&!reviewed?.liveEnabled)} onClick={() => void send()}>Send this email</button> : <JobsButton type="button" disabled={busy !== ""||Boolean(reportDraft&&!reviewed?.liveEnabled)} onClick={() => void send()}>Send this email</JobsButton>}
             <ActionHint id="invoiceSend" />
             {action("Back", () => setConfirm(false))}
           </>

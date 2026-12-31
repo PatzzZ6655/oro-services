@@ -198,7 +198,7 @@ export async function planDualPdfEmailBundle(input: DualPdfBundleInput): Promise
 
   if (draft.reportMode === "formal") {
     let reportBytes = input.reportPdfBytes;
-    let reportFilename = plumbingReportPdfFilename(draft.reportNumber);
+    let reportFilename = plumbingReportPdfFilename(draft.reportNumber,draft.trade);
     if (!reportBytes) {
       const reportPdf = await renderPlumbingReportPdf(preview);
       if (!reportPdf.ok) {

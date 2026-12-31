@@ -575,10 +575,10 @@ export async function markInvoiceSentOutside(input: { query: Query; id: string; 
 }
 
 /** Records Sent after the mailbox accepted the email. Stores the message id so a later reminder can reply on that email. Notion is not written. */
-export async function markInvoiceSent(input: { query: Query; id: string; number: string; messageId?: string; subject?: string }): Promise<void> {
+export async function markInvoiceSent(input: { query: Query; id: string; number: string; messageId?: string; subject?: string; reportAttachmentReview?: { reviewHash: string; storeKey: string; reportNumber: string; taxSha256: string; reportSha256: string; reportFilename: string } }): Promise<void> {
   await input.query(
     `INSERT INTO platform.billing_events (doc_id, actor, action, detail) VALUES ($1::uuid, 'billing-shadow', 'sent', $2::jsonb)`,
-    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true, messageId: input.messageId?.trim() ?? "" })],
+    [input.id, JSON.stringify({ number: input.number.trim(), emailed: true, messageId: input.messageId?.trim() ?? "", ...(input.reportAttachmentReview ? { reportAttachmentReview: input.reportAttachmentReview } : {}) })],
   );
   const messageId = input.messageId?.trim() ?? "";
   if (!messageId) return;

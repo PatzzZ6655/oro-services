@@ -5,7 +5,7 @@ import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { attachPhotoFacts, libraryPrompt, suggestAdditions, type DraftSections } from "@/lib/jobs-app/draft-copy";
 import { draftFormalInvoice, reviseInvoiceSections, suggestInvoiceEmailLine } from "@/lib/jobs-app/draft-ai";
 import { englishInvoiceDictation, invoicePhotoDictation, invoicePhotoOptions, loadJobPhotoFacts } from "@/lib/jobs-app/photo-facts";
-import { photoJobId } from "@/lib/jobs-app/photo-drive";
+import { photoJobId,listBoundReportPhotoChoices,readBoundReportPhotos } from "@/lib/jobs-app/photo-drive";
 import { platformWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { invoiceContext, invoiceCreate, invoiceDraft } from "@/lib/jobs-app/webhooks";
 import { isBusiness } from "@/lib/jobs-app/types";
@@ -47,6 +47,13 @@ import { readQuoteDocText, quoteDriveToken } from "@/lib/platform/billing/quote-
 import { testOnlyJobs } from "@/lib/platform/test-job";
 import { claimLegacySmtpFamilySend, completeLegacySmtpFamilySend, failLegacySmtpFamilySend } from "@/lib/platform/gmail-production/legacy-barrier";
 import { resolveRootInvoiceId } from "@/lib/platform/gmail-production/family-key";
+import { loadAuthoritativeInvoiceRecord } from "@/lib/platform/gmail-production/source-record";
+import { readGeneralInvoiceForReport } from "@/lib/platform/reports/plumbing/real-invoice-report-source";
+import { prepareVerifiedInvoiceReportBundle, type VerifiedInvoiceReportBundle } from "@/lib/platform/reports/plumbing/verified-invoice-bundle";
+import { blankPlumbingReportEditorDraft } from "@/lib/platform/reports/plumbing/draft";
+import { invoiceReportEmailReviewHash, storeReviewedReportPair } from "@/lib/platform/reports/plumbing/invoice-report-review";
+import { createPostgresDurableAttachmentStore, type DurableAttachmentRecord } from "@/lib/platform/gmail-production/attachment-store";
+import { runQueryTransaction } from "@/lib/platform/invoices/query-transaction";
 
 export const maxDuration = 60;
 
@@ -171,7 +178,7 @@ export async function POST(request: Request) {
   if (mode === "invoiceFinish") {
     return jobsJson({ ok: false, error: "finish_disabled", message: "finish disabled" }, 403);
   }
-  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend" || mode === "invoiceMarkOutside" || mode === "invoiceStatus") {
+  if (mode === "invoiceList" || mode === "invoiceRefresh" || mode === "invoiceSend" || mode === "invoiceReportPreview" || mode === "invoiceReportContext" || mode === "invoiceEmailSuggest" || mode === "invoiceGallery" || mode === "invoiceTemplates" || mode === "invoicePaid" || mode === "invoiceUndoPaid" || mode === "invoiceReminderSend" || mode === "invoiceMarkOutside" || mode === "invoiceStatus") {
     const business = input.business;
     const jobId = typeof input.jobId === "string" ? input.jobId.trim() : "";
     const title = typeof input.title === "string" ? input.title : "";
@@ -182,7 +189,7 @@ export async function POST(request: Request) {
     // Two historical copies of one invoice number must not authorize a
     // mutation or a send by arbitrary first-row selection in Neon-only mode.
     const guardedNumber = typeof input.number === "string" ? input.number.trim() : "";
-    if (neonOnlyOn() && guardedNumber && ["invoiceSend","invoiceRefresh","invoicePaid","invoiceUndoPaid","invoiceReminderSend","invoiceMarkOutside","invoiceStatus"].includes(String(mode))) {
+    if (neonOnlyOn() && guardedNumber && ["invoiceSend","invoiceReportPreview","invoiceReportContext","invoiceRefresh","invoicePaid","invoiceUndoPaid","invoiceReminderSend","invoiceMarkOutside","invoiceStatus"].includes(String(mode))) {
       try {
         const rows=await listNotionInvoicesForJob({business,jobId,type:"",token:"",fetchImpl:fetch});
         if (rows.filter(row=>row.number===guardedNumber).length>1)
@@ -410,7 +417,8 @@ export async function POST(request: Request) {
         return jobsJson({ ok: false, mode: "invoiceEmailSuggest", message }, 502);
       }
     }
-    if (mode === "invoiceSend") {
+    if (mode === "invoiceSend" || mode === "invoiceReportPreview" || mode === "invoiceReportContext") {
+      const reportRequested = mode === "invoiceReportPreview" || mode === "invoiceReportContext" || Object.hasOwn(input, "reportDelivery");
       const testJob = isDepartStyleTestJob(job);
       if (!invoiceModuleOpen(testJob)) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "Real-job invoice email is off. Nothing was sent." }, 403);
       const loaded = await loadJob(business, jobId).catch(() => null);
@@ -426,7 +434,7 @@ export async function POST(request: Request) {
       const invoiceType = paymentPreview?.invoiceType || (typeof input.type === "string" ? input.type : "") || "general";
       const requestedVariant: InvoiceMailVariant = isInvoiceMailVariant(input.variant) ? input.variant : "complete";
       const variant: InvoiceMailVariant = invoiceShowsCompleteToggle(invoiceType) ? requestedVariant : "non-complete";
-      const mail = buildInvoiceEmail({
+      let mail = buildInvoiceEmail({
         company: business,
         variant,
         type: invoiceType,
@@ -434,7 +442,52 @@ export async function POST(request: Request) {
         address,
         date: invoiceMailDate(typeof input.date === "string" ? input.date : ""),
         ticks: mailTicks(variant, input.ticks),
+        includePlumbingReport: reportRequested,
       });
+      let reportPair: Extract<VerifiedInvoiceReportBundle, {ok:true}> | null = null;
+      let reportOrgId = "";
+      let reportReviewHash = "";
+      let reportBinding:{version:string;invoiceId:string;pdfId:string}|null=null;
+      if (reportRequested) {
+        const reportLiveEnabled=process.env.PLATFORM_REPORT_COMPANION_ENABLED==="1";
+        if(mode==="invoiceSend"&&!reportLiveEnabled)return jobsJson({ok:false,mode,sent:false,message:"Report companion sending is not enabled. The tax invoice and report were not sent."},403);
+        // First production-candidate scope: General invoices only, real source
+        // identity + verified amount, existing exact PDF, explicit report review.
+        const delivery = input.reportDelivery && typeof input.reportDelivery === "object" ? input.reportDelivery as Record<string, unknown> : null;
+        if ((mode!=="invoiceReportContext"&&!delivery?.draft) || !number || testJob || invoiceType !== "general" || !invoiceLive() ||
+          (mode === "invoiceSend" && (input.confirm !== true || input.dryRun === true || typeof delivery?.reviewHash !== "string"))) {
+          return jobsJson({ok:false,mode,sent:false,message:"Report delivery requires a verified General invoice and explicit review. Nothing was sent."},409);
+        }
+        const source = await readGeneralInvoiceForReport({query:opened.query,business,jobId,invoiceNumber:number});
+        if (!source.ok || source.source.invoiceId !== existing.id || source.source.recipient.trim().toLowerCase() !== pmEmail.trim().toLowerCase()) {
+          return jobsJson({ok:false,mode,sent:false,message:"The invoice PDF or recipient could not be verified. Nothing was sent."},409);
+        }
+        if(mode==="invoiceReportContext"){
+          const initial={...blankPlumbingReportEditorDraft(),orgId:source.source.orgId,billingEntity:source.source.business,jobId:source.source.jobId,propertySummary:source.source.address,agencyCompanyName:source.source.agencyCompanyName};
+          // No photo is selected by default, even when a work order has a gallery.
+          const choices=await listBoundReportPhotoChoices({business,jobId:source.source.jobId});
+          return jobsJson({ok:true,mode,sent:false,draft:initial,photos:choices??[],photoGalleryAvailable:choices!==null,liveEnabled:reportLiveEnabled});
+        }
+        const draft=delivery?.draft as Record<string,unknown>;
+        if(variant==="complete"&&(draft.outcome==="further_action"||draft.outcome==="inconclusive"))return jobsJson({ok:false,mode,sent:false,message:"The report records an outstanding issue. Choose Non-complete email or review the outcome. Nothing was sent."},409);
+        // The report email uses the exact authoritative property, not a caller-provided address.
+        mail=buildInvoiceEmail({company:business,variant,type:invoiceType,greetingName:pmName,address:source.source.address,date:invoiceMailDate(typeof input.date==="string"?input.date:""),ticks:mailTicks(variant,input.ticks),includePlumbingReport:true});
+        const pair = await prepareVerifiedInvoiceReportBundle(source.source,{mode:"invoice_and_report",draft},new Date(),ids=>readBoundReportPhotos({business:source.source.business,jobId:source.source.jobId,fileIds:ids}));
+        if (!pair.ok) return jobsJson({ok:false,mode,sent:false,error:pair.reason,message:pair.reason.startsWith("report_photo")?"Selected job photos are missing, ambiguous or too large. Select fewer current job photos and review again. Nothing was sent.":pair.reason==="report_location_incomplete"?"Review location details, measurements and linked photos. Record the reason if a photo could not be taken. Nothing was sent.":pair.reason==="report_checklist_incomplete"?"Confirm the report scope, record all selected checks and closeout results, and add notes for observed issues. Mark limitations explicitly. Nothing was sent.":pair.reason==="report_outcome_conflict"?"The outcome says rectified but a check still records an issue. Review the outcome. Nothing was sent.":"Review the report's scope, evidence and invoice identity. Nothing was sent."},422);
+        const reviewHash = invoiceReportEmailReviewHash({pair,business,recipient:pmEmail,subject:mail.subject,text:mail.text});
+        if (mode === "invoiceReportPreview") {
+          const report = pair.attachments.find(item=>item.kind==="companion");
+          if (!report || report.byteSize > 2 * 1024 * 1024) return jobsJson({ok:false,mode,sent:false,message:"The report preview is unavailable. Nothing was sent."},422);
+          return jobsJson({ok:true,mode,sent:false,reviewHash,recipient:pmEmail,subject:mail.subject,text:mail.text,
+            attachments:pair.attachments.map(({kind,filename,byteSize,sha256})=>({kind,filename,byteSize,sha256})),
+            reportPdfBase64:report.content.toString("base64"),reportNumber:pair.reportNumber,invoicePdfUrl:`https://drive.google.com/file/d/${paymentPreview?.pdfId??""}/view`,liveEnabled:reportLiveEnabled});
+        }
+        if (delivery?.reviewHash !== reviewHash) return jobsJson({ok:false,mode,sent:false,message:"The invoice, report, recipient or email changed. Review both attachments again. Nothing was sent."},409);
+        reportPair = pair;
+        reportOrgId = source.source.orgId;
+        reportReviewHash = reviewHash;
+        reportBinding={version:source.source.version,invoiceId:source.source.invoiceId,pdfId:paymentPreview?.pdfId??""};
+      }
       if (input.dryRun === true && !testJob) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "A real job is not emailed from a dry run. Nothing was sent." }, 403);
       if (testJob && input.dryRun === true) {
         const payment = await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null);
@@ -450,11 +503,13 @@ export async function POST(request: Request) {
           message: `Dry run only. Nothing was emailed, and this invoice is not marked sent. A real send would use ${status}.`,
         });
       }
-      const pdfUrl = typeof input.pdfUrl === "string" ? input.pdfUrl : "";
-      const pdfId = invoicePdfFileId(pdfUrl);
-      const token = pdfId ? await driveFullAccessToken(fetch).catch(() => null) : null;
-      let pdf: Uint8Array | undefined;
-      if (token && pdfId) {
+      // Legacy invoice-only behavior is unchanged. A reviewed pair can only use
+      // the trusted registered PDF ID and the exact reviewed bytes.
+      const pdfId = reportPair ? paymentPreview?.pdfId ?? "" : invoicePdfFileId(typeof input.pdfUrl === "string" ? input.pdfUrl : "");
+      const pdfUrl = reportPair ? `https://drive.google.com/file/d/${pdfId}/view` : typeof input.pdfUrl === "string" ? input.pdfUrl : "";
+      const token = !reportPair && pdfId ? await driveFullAccessToken(fetch).catch(() => null) : null;
+      let pdf: Uint8Array | undefined = reportPair?.attachments.find(item=>item.kind==="tax_invoice")?.content;
+      if (!reportPair && token && pdfId) {
         const downloaded = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(pdfId)}?alt=media&supportsAllDrives=true`, {
           headers: { authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(30_000),
@@ -485,6 +540,37 @@ export async function POST(request: Request) {
           message: "This invoice send is blocked until manual verification. Nothing was sent.",
         }, 409);
       }
+      let companion: DurableAttachmentRecord | undefined;
+      if (reportPair) {
+        // Use the existing duplicate-send barrier and durable attachment storage.
+        // On any storage or read-back failure, release the clean claim before
+        // returning; neither PDF is ever sent alone on the dual path.
+        if (!familyBarrier.row) return jobsJson({ok:false,mode,sent:false,message:"Report delivery protection is not available. Nothing was sent."},409);
+        // Recheck the official invoice identity and registered file after claiming
+        // the family barrier; do not send a reviewed pair after a concurrent edit.
+        const authority=await loadAuthoritativeInvoiceRecord({query:opened.query,jobId,invoiceNumber:number}).catch(()=>null);
+        const currentPayment=await loadInvoicePayment({query:opened.query,jobId,number}).catch(()=>null);
+        if(!reportBinding||!authority?.ok||authority.record.liveVersion!==reportBinding.version||authority.record.invoiceId!==reportBinding.invoiceId||
+          authority.record.alreadySent||authority.record.inactive||!currentPayment||currentPayment.id!==reportBinding.invoiceId||currentPayment.pdfId!==reportBinding.pdfId||currentPayment.sent||currentPayment.paidAt){
+          await failLegacySmtpFamilySend({query:opened.query,business,row:familyBarrier.row}).catch(()=>undefined);
+          return jobsJson({ok:false,mode,sent:false,message:"The invoice changed during confirmation. Review both attachments again. Nothing was sent."},409);
+        }
+        const stored = await runQueryTransaction(opened.query,async tx=> {
+          const result = await storeReviewedReportPair({store:createPostgresDurableAttachmentStore(tx),orgId:reportOrgId,business,pair:reportPair!});
+          if (!result.ok) throw Error("report_attachment_store_failed");
+          return result;
+        }).catch(()=>null);
+        if (!stored) {
+          await failLegacySmtpFamilySend({query:opened.query,business,row:familyBarrier.row}).catch(()=>undefined);
+          return jobsJson({ok:false,mode,sent:false,message:"The reviewed attachments could not be retained and verified. Nothing was sent."},502);
+        }
+        pdf = stored.tax.content;
+        companion = stored.companion;
+      }
+      const reportAttachmentReview = reportPair && companion ? {
+        reviewHash:reportReviewHash,storeKey:companion.storeKey,reportNumber:reportPair.reportNumber,
+        taxSha256:reportPair.attachments[0]!.sha256,reportSha256:companion.sha256,reportFilename:companion.filename,
+      } : undefined;
       let invoiceMessageId = "";
       let smtpAttempted = false;
       let smtpUncertain = false;
@@ -497,7 +583,8 @@ export async function POST(request: Request) {
         subject: mail.subject,
         text: mail.text,
         pdf,
-        filename: invoicePdfName(number),
+        filename: reportPair?.attachments[0]?.filename || invoicePdfName(number),
+        ...(companion ? {companionPdf:companion.content,companionFilename:companion.filename} : {}),
         send: async (message) => {
           smtpAttempted = true;
           try {
@@ -526,7 +613,7 @@ export async function POST(request: Request) {
           query: opened.query,
           business,
           row: familyBarrier.row,
-          persistInvoiceSent: () => markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject }),
+          persistInvoiceSent: () => markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject, reportAttachmentReview }),
         });
         if (!persisted.ok) {
           return jobsJson({
@@ -537,7 +624,7 @@ export async function POST(request: Request) {
           }, 502);
         }
       } else {
-        await markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject }).catch(() => undefined);
+        await markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject, reportAttachmentReview }).catch(() => undefined);
       }
       const payment = paymentPreview;
       const listed = await listJobInvoices(opened.query, jobId).catch(() => []);

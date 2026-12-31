@@ -19,6 +19,8 @@ export const plumbingReportModuleIds = [
   "fixtures_tapware_toilet",
   "stormwater_roof_gutter",
   "specialist_partner_referral",
+  "fence_gate_condition",
+  "building_defects",
   "recommendations_compliance",
 ] as const;
 export type PlumbingReportModuleId = (typeof plumbingReportModuleIds)[number];
@@ -46,10 +48,35 @@ export type PlumbingReportModuleDef = {
 
 export type PlumbingReportPhotoSlot = {
   id: string;
+  fileId?: string;
   caption: string;
   evidenceNote: string;
   moduleId: PlumbingReportModuleId | "";
+  locationRecordId?: string;
 };
+
+export const reportCheckResults = ["observed", "satisfactory", "issue_noted", "rectified", "not_tested", "not_accessed", "not_applicable"] as const;
+export type ReportCheckResult = (typeof reportCheckResults)[number];
+export const reportPriorities=["routine","urgent","critical"] as const;
+export type ReportPriority=(typeof reportPriorities)[number];
+export type ReportLayout = "compact" | "detailed";
+export type ReportPurpose = "service" | "assessment";
+export const reportMeasurementKinds=["none","fence","crack","opening","other"] as const;
+export type ReportMeasurementKind=(typeof reportMeasurementKinds)[number];
+export type ReportLocationDetail={
+  id:string;
+  moduleId:PlumbingReportModuleId|"general"|"";
+  level:string;
+  area:string;
+  element:string;
+  observation:string;
+  result?:ReportCheckResult;
+  priority?:ReportPriority;
+  measurementKind:ReportMeasurementKind;
+  measurements:Record<string,string>;
+  noPhotoReason:string;
+};
+export type ReportOutcome = "rectified" | "further_action" | "inconclusive" | "not_assessed";
 
 export type PlumbingReportDraft = {
   orgId: string;
@@ -66,6 +93,13 @@ export type PlumbingReportDraft = {
   selectedModules: PlumbingReportModuleId[];
   sections: Record<string, Record<string, string>>;
   photos: PlumbingReportPhotoSlot[];
+  locationDetails?: ReportLocationDetail[];
+  reportLayout?: ReportLayout;
+  reportPurpose?: ReportPurpose;
+  generalScopeConfirmed?: boolean;
+  outcome?: ReportOutcome;
+  checkResults?: Record<string, Record<string, ReportCheckResult>>;
+  checkPriorities?: Record<string, Record<string, ReportPriority>>;
   findingsSummary: string;
   workCompleted: string;
   recommendations: string;
@@ -99,11 +133,12 @@ export type PlumbingReportLockedFields = {
 export type PlumbingReportSectionView = {
   moduleId: PlumbingReportModuleId;
   title: string;
-  fields: { key: string; label: string; value: string; formatted: string }[];
+  fields: { key: string; label: string; value: string; formatted: string; result?: ReportCheckResult; priority?:ReportPriority }[];
 };
 
 export type PlumbingReportPrintable = {
   title: string;
+  reportSubtitle?: string;
   entity: PlumbingReportEntity;
   reportNumber: string;
   jobId: string;
@@ -113,11 +148,15 @@ export type PlumbingReportPrintable = {
   trade: PlumbingReportTrade;
   reportMode: PlumbingReportMode;
   selectedModules: PlumbingReportModuleId[];
+  reportLayout?: ReportLayout;
+  reportPurpose?: ReportPurpose;
+  outcome?: ReportOutcome;
   findingsSummary: string;
   workCompleted: string;
   recommendations: string;
   sections: PlumbingReportSectionView[];
   photos: PlumbingReportPhotoSlot[];
+  locationDetails?: ReportLocationDetail[];
   specialistReferral: {
     included: boolean;
     rangeLabel: string;

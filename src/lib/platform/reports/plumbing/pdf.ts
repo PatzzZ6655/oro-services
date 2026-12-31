@@ -3,10 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
+import type { BoundReportPhoto } from "@/lib/jobs-app/photo-drive";
 import { bookingTimezoneAbbreviation } from "@/lib/platform/bookings/card/time";
 import { melbourneDateTime } from "@/lib/platform/calendar/zone";
 import { formatAuDate } from "@/lib/reports/dates";
 import { formatFindingBlock } from "@/lib/platform/reports/plumbing/format";
+import { locationGroup,locationLabel,locationMeasurements } from "@/lib/platform/reports/plumbing/locations";
+import { isChecklistField } from "@/lib/platform/reports/plumbing/checklist";
+import { technicalReportNotes } from "@/lib/platform/reports/plumbing/report-notes";
 import { STANDARD_INSPECTION_LIMITATIONS } from "@/lib/platform/reports/plumbing/modules";
 import { buildDualPdfReadyPayload } from "@/lib/platform/reports/plumbing/payload";
 import { HANDYMAN_NO_FORMAL_REPORT_NOTICE } from "@/lib/platform/reports/plumbing/policy";
@@ -29,6 +33,17 @@ const emoroOchre = rgb(196 / 255, 163 / 255, 90 / 255);
 const grey = rgb(82 / 255, 82 / 255, 91 / 255);
 const greyLine = rgb(212 / 255, 212 / 255, 216 / 255);
 const greyFill = rgb(244 / 255, 244 / 255, 245 / 255);
+const darkInk = rgb(13 / 255, 41 / 255, 73 / 255);
+const statusLabel = {
+  observed: "Recorded / observed",
+  satisfactory: "Satisfactory", issue_noted: "Issue noted", rectified: "Rectified",
+  not_tested: "Not tested", not_accessed: "Not accessed", not_applicable: "Not applicable",
+} as const;
+const priorityLabel={routine:"Routine",urgent:"Urgent",critical:"Critical"} as const;
+const outcomeLabel = {
+  rectified: "Rectified at attendance", further_action: "Further action required",
+  inconclusive: "Investigation inconclusive", not_assessed: "Outcome not recorded",
+} as const;
 
 export const FORMAL_REPORT_PDF_REQUIRED = "formal_report_required";
 
@@ -72,8 +87,8 @@ export function sanitizePdfFilename(stem: string, suffix: string): string {
   return `${safeStem}_${safeSuffix}.pdf`;
 }
 
-export function plumbingReportPdfFilename(reportNumber: string): string {
-  return sanitizePdfFilename(reportNumber, "Plumbing_Report");
+export function plumbingReportPdfFilename(reportNumber: string, trade: "plumbing"|"handyman" = "plumbing"): string {
+  return sanitizePdfFilename(reportNumber, trade==="handyman"?"Maintenance_Report":"Plumbing_Report");
 }
 
 export function taxInvoicePdfFilename(invoiceNumber: string): string {
@@ -149,6 +164,7 @@ function refuseFormalPdf(): PlumbingReportPdfFailure {
  */
 export async function renderPlumbingReportPdf(
   draftOrPreview: PlumbingReportDraft | DualPdfReadyPayload,
+  evidence: readonly BoundReportPhoto[] = [],
 ): Promise<PlumbingReportPdfResult> {
   const preview = "report" in draftOrPreview && "locked" in draftOrPreview
     ? draftOrPreview
@@ -156,19 +172,21 @@ export async function renderPlumbingReportPdf(
   if (preview.report.reportMode === "none" || preview.locked.reportMode === "none") {
     return refuseFormalPdf();
   }
-  return renderFormalPlumbingReportPdf(preview.report);
+  return renderFormalPlumbingReportPdf(preview.report,evidence);
 }
 
-export async function renderFormalPlumbingReportPdf(report: PlumbingReportPrintable): Promise<PlumbingReportPdfResult> {
+export async function renderFormalPlumbingReportPdf(report: PlumbingReportPrintable, evidence: readonly BoundReportPhoto[] = []): Promise<PlumbingReportPdfResult> {
   if (report.reportMode === "none") return refuseFormalPdf();
 
+  const selected=report.photos.flatMap(photo=>photo.fileId?[photo.fileId]:[]);
+  if(selected.length!==evidence.length||new Set(selected).size!==selected.length||selected.some((id,index)=>evidence[index]?.fileId!==id)) throw new Error("Verified job photo evidence is required.");
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const regular = await doc.embedFont(readAsset("regular"), { subset: true });
   const semibold = await doc.embedFont(readAsset("semibold"), { subset: true });
   const logo = await doc.embedPng(readAsset(report.entity.business === "emoro" ? "emoro" : "emporo"));
   const accent = report.entity.business === "emoro" ? emoroOchre : emporoBlue;
-  const filename = plumbingReportPdfFilename(report.reportNumber);
+  const filename = plumbingReportPdfFilename(report.reportNumber,report.trade);
 
   doc.setTitle(`${report.reportNumber} Plumbing Report`);
   doc.setAuthor(report.entity.legalName);
@@ -282,55 +300,134 @@ export async function renderFormalPlumbingReportPdf(report: PlumbingReportPrinta
     drawLines(value || "—", 11, semibold, black, 6);
   };
 
+  const metadataRow=(left:{label:string;value:string},right:{label:string;value:string})=>{
+    const col=(CONTENT_WIDTH-18)/2, leftLines=wrap(left.value||"Not recorded",regular,10.5,col-12),rightLines=wrap(right.value||"Not recorded",regular,10.5,col-12);
+    const height=Math.max(leftLines.length,rightLines.length)*14+34;ensure(height);
+    page.drawRectangle({x:MARGIN,y:y-height+7,width:CONTENT_WIDTH,height,color:greyFill});
+    for(const [index,item] of [left,right].entries()){
+      const x=MARGIN+10+index*(col+18);
+      page.drawText(item.label.toUpperCase(),{x,y:y-5,size:8,font:semibold,color:grey});
+      for(const [i,row] of (index?rightLines:leftLines).entries())page.drawText(row,{x,y:y-20-i*14,size:10.5,font:regular,color:black});
+    }
+    y-=height+6;
+  };
+  const tableHeader=(left:string,right:string)=>{
+    ensure(39);page.drawRectangle({x:MARGIN,y:y-23,width:CONTENT_WIDTH,height:30,color:darkInk});
+    page.drawText(left,{x:MARGIN+9,y:y-10,size:9,font:semibold,color:rgb(1,1,1)});
+    page.drawText(right,{x:MARGIN+204,y:y-10,size:9,font:semibold,color:rgb(1,1,1)});
+    y-=32;
+  };
+  const tableRow=(label:string,value:string,alternate:boolean,status?:keyof typeof statusLabel)=>{
+    const labelLines=wrap(label,semibold,10.3,183),lines=wrap(value,regular,10.3,CONTENT_WIDTH-214);
+    const n=Math.max(labelLines.length,lines.length);
+    let lineIndex=0;
+    while(lineIndex<n){
+      ensure(47);
+      const count=Math.min(n-lineIndex,Math.max(1,Math.floor((y-FOOTER_TOP-25)/15)));
+      const height=count*15+22;
+      if(alternate)page.drawRectangle({x:MARGIN,y:y-height+7,width:CONTENT_WIDTH,height,color:greyFill});
+      if(status)page.drawRectangle({x:MARGIN,y:y-height+7,width:2,height,color:status==="rectified"||status==="satisfactory"?rgb(.13,.42,.30):status==="issue_noted"?rgb(.64,.36,.10):greyLine});
+      for(let i=0;i<count;i++){
+        const pos=y-i*15-5;
+        if(labelLines[lineIndex+i])page.drawText(labelLines[lineIndex+i],{x:MARGIN+9,y:pos,size:10.3,font:semibold,color:black});
+        if(lines[lineIndex+i])page.drawText(lines[lineIndex+i],{x:MARGIN+204,y:pos,size:10.3,font:regular,color:black});
+      }
+      line({start:{x:MARGIN,y:y-height+7},end:{x:PAGE_WIDTH-MARGIN,y:y-height+7},thickness:.5,color:greyLine});
+      y-=height;lineIndex+=count;
+      if(lineIndex<n)newPage();
+    }
+  };
+  // Draw table rule through the actual PDFPage API; no mutable layout state in data model.
+  function line(options:Parameters<PDFPage["drawLine"]>[0]){page.drawLine(options)}
   y = paintHeader(page, false);
-  page.drawText(report.title, { x: MARGIN, y, size: 16, font: semibold, color: black });
-  y -= 22;
-
-  page.drawRectangle({
-    x: MARGIN,
-    y: y - 78,
-    width: CONTENT_WIDTH,
-    height: 86,
-    color: greyFill,
-  });
-  const boxTop = y - 8;
-  page.drawText("Report No", { x: MARGIN + 10, y: boxTop, size: 8, font: regular, color: grey });
-  page.drawText(report.reportNumber, { x: MARGIN + 10, y: boxTop - 13, size: 11, font: semibold, color: black });
-  page.drawText("Inspection date", { x: MARGIN + 250, y: boxTop, size: 8, font: regular, color: grey });
-  page.drawText(melbourneInspectionDateLabel(report.inspectionDate), {
-    x: MARGIN + 250,
-    y: boxTop - 13,
-    size: 11,
-    font: semibold,
-    color: black,
-  });
-  page.drawText("Job", { x: MARGIN + 10, y: boxTop - 34, size: 8, font: regular, color: grey });
-  page.drawText(report.jobId || "—", { x: MARGIN + 10, y: boxTop - 47, size: 11, font: semibold, color: black });
-  page.drawText("Agency", { x: MARGIN + 250, y: boxTop - 34, size: 8, font: regular, color: grey });
-  page.drawText(report.agencyCompanyName || "—", { x: MARGIN + 250, y: boxTop - 47, size: 11, font: semibold, color: black });
-  page.drawText("Trade", { x: MARGIN + 10, y: boxTop - 66, size: 8, font: regular, color: grey });
-  page.drawText(report.trade === "handyman" ? "Handyman" : "Plumbing", {
-    x: MARGIN + 48,
-    y: boxTop - 66,
-    size: 10,
-    font: regular,
-    color: black,
-  });
-  y -= 98;
-
-  heading("Property summary");
-  drawLines(report.propertySummary || "Property summary not recorded.", 11, regular, black, 8);
+  if (report.reportLayout === "detailed") {
+    const cover = await doc.embedJpg(new Uint8Array(readFileSync(join(process.cwd(),"assets/reports","melbourne-cover.jpg"))));
+    const bandTop = PAGE_HEIGHT - 115, photoHeight = 300, bandBottom = bandTop-photoHeight;
+    page.drawImage(cover,{x:0,y:bandBottom,width:PAGE_WIDTH,height:photoHeight});
+    page.drawSvgPath(`M 0 0 L 48 0 L 202 300 L 154 300 Z`,{x:0,y:bandTop,color:accent});
+    page.drawRectangle({x:0,y:bandBottom-180,width:PAGE_WIDTH,height:180,color:darkInk});
+    page.drawText("TECHNICAL REPORT",{x:MARGIN,y:bandBottom-31,size:10,font:semibold,color:rgb(.86,.91,.98)});
+    let titleY=bandBottom-71;
+    for(const line of wrap(report.title.replace(/^Plumbing /,"Plumbing\n"),semibold,36,CONTENT_WIDTH)){
+      page.drawText(line,{x:MARGIN,y:titleY,size:36,font:semibold,color:rgb(1,1,1)});titleY-=48;
+    }
+    if(report.reportSubtitle)page.drawText(report.reportSubtitle,{x:MARGIN,y:bandBottom-144,size:11,font:regular,color:rgb(.86,.91,.98)});
+    page.drawText("Cover photo: Melbourne residential architecture, Troy Mortier / Unsplash. Not the inspected property.",{x:MARGIN,y:bandBottom-164,size:8,font:regular,color:rgb(.84,.89,.95)});
+    y=bandBottom-203;
+    pair("Property",report.propertySummary.length>150?report.propertySummary.slice(0,147)+"…":report.propertySummary || "Property not recorded");
+    pair("Report reference",report.reportNumber);
+    pair("Inspection date",melbourneInspectionDateLabel(report.inspectionDate));
+    newPage();
+  }
+  drawLines(report.reportLayout === "detailed" ? "Findings & recommended action" : report.title, 19, semibold, darkInk, 9);
+  if(report.reportSubtitle)drawLines(report.reportSubtitle, 11, semibold, grey, 6);
+  if(report.reportNumber.endsWith("_DRAFT"))drawLines("DRAFT · for review before issue", 10, semibold, grey, 6);
+  metadataRow({label:"Report reference",value:report.reportNumber},{label:"Attendance date",value:melbourneInspectionDateLabel(report.inspectionDate)});
+  metadataRow({label:"Property",value:report.propertySummary},{label:"Agency / work order",value:[report.agencyCompanyName,report.jobId].filter(Boolean).join(" / ")});
+  const outcome = report.outcome ?? "not_assessed";
+  ensure(37);
+  page.drawRectangle({x:MARGIN,y:y-24,width:CONTENT_WIDTH,height:32,color:greyFill});
+  page.drawText(outcomeLabel[outcome],{x:MARGIN+10,y:y-6,size:11,font:semibold,color:outcome==="further_action" || outcome==="inconclusive" ? rgb(.50,.30,.08) : black});
+  y -= 44;
 
   if (report.findingsSummary) {
     heading("Findings summary");
     drawLines(formatFindingBlock(report.findingsSummary), 11, regular, black, 8);
   }
+  const overview = report.sections.flatMap(section=>section.fields.filter(item=>item.result).map(item=>({label:item.label,result:item.result!,priority:item.priority})));
+  if(overview.length){
+    const order=(item:typeof overview[number])=>item.priority==="critical"?0:item.priority==="urgent"?1:item.result==="issue_noted"?2:item.result==="rectified"?3:4;
+    overview.sort((left,right)=>order(left)-order(right));
+    heading("Report at a glance");
+    tableHeader("Inspection item","Recorded result");
+    for(const [i,item] of overview.slice(0,8).entries())tableRow(item.label,statusLabel[item.result]+(item.priority?` · ${priorityLabel[item.priority]}`:""),i%2===0,item.result);
+    if(overview.length>8)drawLines("Additional recorded results are listed in the inspection record.",9,regular,grey,6);
+  }
+  if (report.workCompleted) {
+    heading("Work completed");
+    drawLines(formatFindingBlock(report.workCompleted), 11, regular, black, 8);
+  }
+  if (report.recommendations) {
+    heading("Recommendations / next action");
+    drawLines(formatFindingBlock(report.recommendations), 11, regular, black, 8);
+  }
+  if (report.reportLayout === "detailed" && y < PAGE_HEIGHT - 230) newPage();
+  if (report.sections.some(section => section.moduleId !== "specialist_partner_referral")) {
+    drawLines("Inspection record", 17, semibold, darkInk, 8);
+  }
 
   for (const section of report.sections) {
     if (section.moduleId === "specialist_partner_referral") continue;
     heading(section.title);
-    for (const field of section.fields) {
-      pair(field.label, field.formatted || field.value);
+    tableHeader("Item","Observation / result");
+    for(const [index,field] of section.fields.entries()){
+      const value=field.result?`${statusLabel[field.result]}${field.priority?` · ${priorityLabel[field.priority]}`:""} · ${field.formatted || field.value}`:isChecklistField(section.moduleId,field.key)?`Not reviewed · ${field.formatted||field.value}`:field.formatted||field.value;
+      tableRow(field.label,value,index%2===0,field.result);
+    }
+    y-=7;
+  }
+
+  const details=report.locationDetails??[];
+  if(details.length){
+    newPage();
+    drawLines("Location-specific findings",17,semibold,darkInk,8);
+    const groups=new Map<string,typeof details>();
+    for(const detail of details){const key=locationGroup(detail);groups.set(key,[...(groups.get(key)??[]),detail]);}
+    for(const [group,records] of groups){
+      heading(group);
+      for(const detail of records){
+        const index=details.indexOf(detail)+1;
+        ensure(65);
+        drawLines(`Record ${index} | ${detail.element||"Element not recorded"}`,12,semibold,black,5);
+        pair("Recorded result",detail.result?statusLabel[detail.result]+(detail.priority?` · ${priorityLabel[detail.priority]}`:""):"Not recorded");
+        pair("Observation",detail.observation||"Not recorded");
+        const dimensions=locationMeasurements(detail);
+        if(dimensions.length)pair("Approximate dimensions",dimensions.join("\n"));
+        const refs=evidence.flatMap((item,i)=>report.photos.some(slot=>slot.fileId===item.fileId&&slot.locationRecordId===detail.id)?[`Figure ${i+1}`]:[]);
+        if(refs.length)pair("Photo evidence",refs.join(", "));
+        else pair("Photo evidence",detail.noPhotoReason?`No photo provided: ${detail.noPhotoReason}`:"No verified photo attached");
+        y-=8;
+      }
     }
   }
 
@@ -340,19 +437,29 @@ export async function renderFormalPlumbingReportPdf(report: PlumbingReportPrinta
     pair("Indicative range", report.specialistReferral.rangeLabel || SPECIALIST_LEAK_RANGE_LABEL);
   }
 
-  if (report.workCompleted) {
-    heading("Work completed");
-    drawLines(formatFindingBlock(report.workCompleted), 11, regular, black, 8);
+  if(evidence.length){
+    // Photo bytes are supplied only by server job-folder verification, never the browser.
+    heading("Site photo evidence");
+    for(const [index,item] of evidence.entries()){
+      const slot=report.photos.find(photo=>photo.fileId===item.fileId)!;
+      const photo=await doc.embedJpg(Uint8Array.from(item.bytes));
+      if(photo.width>12000||photo.height>12000||photo.width*photo.height>50_000_000)throw new Error("Photo dimensions exceed the report limit.");
+      const maxHeight=245,maxWidth=CONTENT_WIDTH;
+      const scale=Math.min(maxWidth/photo.width,maxHeight/photo.height);
+      const width=photo.width*scale,height=photo.height*scale;
+      const caption=`Figure ${index+1} | ${item.side==="before"?"Before":"After"} | ${item.location}`;
+      ensure(height+60);drawLines(caption,10,semibold,black,3);
+      page.drawImage(photo,{x:MARGIN,y:y-height,width,height});y-=height+12;
+      const linked=details.find(record=>record.id===slot.locationRecordId);
+      if(linked)drawLines(`Linked record ${details.indexOf(linked)+1}: ${locationLabel(linked)}`,10,semibold,black,4);
+      if(slot.caption)drawLines(slot.caption,10,regular,black,4);
+      if(slot.evidenceNote)drawLines(slot.evidenceNote,9,regular,grey,5);
+      y-=10;
+    }
   }
-
-  if (report.recommendations) {
-    heading("Recommendations");
-    drawLines(formatFindingBlock(report.recommendations), 11, regular, black, 8);
-  }
-
-  const captionedPhotos = report.photos.filter((photo) => photo.caption || photo.evidenceNote);
+  const captionedPhotos = report.photos.filter((photo) => !photo.fileId&&(photo.caption || photo.evidenceNote));
   if (captionedPhotos.length > 0) {
-    heading("Photo evidence");
+    heading("Photo notes (images not attached)");
     const captions = captionedPhotos.map((photo, index) => {
       const caption = photo.caption || `Photo ${index + 1}`;
       return photo.evidenceNote ? `${caption} — ${photo.evidenceNote}` : caption;
@@ -360,9 +467,16 @@ export async function renderFormalPlumbingReportPdf(report: PlumbingReportPrinta
     drawLines(formatFindingBlock(captions.join("\n")), 11, regular, black, 8);
   }
 
-  if (!report.selectedModules.includes("recommendations_compliance")) {
-    heading("Inspection limitations");
-    drawLines(report.limitations || STANDARD_INSPECTION_LIMITATIONS, 10, regular, grey, 6);
+  newPage();
+  heading("Report Terms, Scope & Limitations");
+  if (!report.selectedModules.includes("recommendations_compliance")) drawLines(report.limitations || STANDARD_INSPECTION_LIMITATIONS, 9.2, regular, grey, 6);
+  for(const note of technicalReportNotes){
+    const rows=wrap(note.body,regular,9,CONTENT_WIDTH-18);
+    ensure(Math.min(rows.length*12+44,PAGE_HEIGHT-90));
+    page.drawRectangle({x:MARGIN,y:y-14,width:CONTENT_WIDTH,height:20,color:accent});
+    page.drawText(note.heading,{x:MARGIN+9,y:y-6,size:9,font:semibold,color:report.entity.business==="emoro"?black:rgb(1,1,1)});
+    y-=29;
+    drawLines(note.body,9,regular,grey,14,9);
   }
 
   const pages = doc.getPages();

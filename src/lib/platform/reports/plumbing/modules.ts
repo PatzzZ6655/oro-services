@@ -7,6 +7,8 @@ export const STANDARD_INSPECTION_LIMITATIONS = [
   "Recommendations describe the next practical step. They are not a compliance certificate.",
 ].join(" ");
 
+export const MAINTENANCE_ASSESSMENT_LIMITATIONS = "This report records visible observations of identified, safely accessible building elements at the stated attendance. It does not establish structural adequacy, load capacity, building-code compliance, the legal boundary, or the cause of a defect. Concealed construction and inaccessible areas are outside this visual assessment. Where structural movement, significant damage or an unresolved safety concern is suspected, further assessment by an appropriately qualified professional may be required. No item marked not tested, not accessed or not applicable is represented as verified.";
+
 export const SPECIALIST_REFERRAL_WORDING =
   `If a concealed supply leak still needs pinpointing, a specialist electronic leak detection partner can be engaged. Indicative range ${SPECIALIST_LEAK_RANGE_LABEL}, depending on the detection equipment required. Remedial repair is quoted separately after the leak is located.`;
 
@@ -180,12 +182,50 @@ export const plumbingReportModules: readonly PlumbingReportModuleDef[] = [
     ],
   },
   {
+    id: "fence_gate_condition",
+    title: "Fence & Gate Condition",
+    summary: "Visible lean, damage, posts, connections, gate operation and access.",
+    optional: false,
+    defaultEnabledForPlumbing: false,
+    fields: [
+      {key:"locationExtent",label:"Fence location and affected extent",defaultValue:"",multiline:true},
+      {key:"alignmentCondition",label:"Visible alignment, lean and damage",defaultValue:"",multiline:true},
+      {key:"postsConnections",label:"Observable post, panel and fixing condition",defaultValue:"",multiline:true},
+      {key:"gateAccess",label:"Gate, access and visible safety concerns",defaultValue:"",multiline:true},
+    ],
+  },
+  {
+    id: "building_defects",
+    title: "Building Defects & Visible Condition",
+    summary: "Visible cracks, movement or damage to beams, walls, ceilings and accessible building fabric.",
+    optional: false,
+    defaultEnabledForPlumbing: false,
+    fields: [
+      {key:"affectedArea",label:"Affected element and location",defaultValue:"",multiline:true},
+      {key:"visibleCracking",label:"Visible cracking, damage and extent",defaultValue:"",multiline:true},
+      {key:"associatedSigns",label:"Associated visible signs and access limits",defaultValue:"",multiline:true},
+      {key:"riskReferral",label:"Immediate concerns and specialist assessment",defaultValue:"",multiline:true},
+    ],
+  },
+  {
     id: "recommendations_compliance",
-    title: "Recommendations and Limitations",
-    summary: "Works completed, next-step recommendations, and the standard non-invasive inspection disclaimer.",
+    title: "Completion, handover and limitations",
+    summary: "Final verification, make-safe / handover and any remaining action.",
     optional: false,
     defaultEnabledForPlumbing: true,
     fields: [
+      {
+        key: "verification",
+        label: "Final operational / repair verification",
+        defaultValue: "",
+        multiline: true,
+      },
+      {
+        key: "handover",
+        label: "Site left safe / outstanding issues communicated",
+        defaultValue: "",
+        multiline: true,
+      },
       {
         key: "worksCompleted",
         label: "Works completed",
@@ -218,6 +258,13 @@ export function plumbingReportModule(id: PlumbingReportModuleId): PlumbingReport
 
 export function isPlumbingReportModuleId(value: unknown): value is PlumbingReportModuleId {
   return typeof value === "string" && moduleById.has(value as PlumbingReportModuleId);
+}
+
+/** Building condition modules are not plumbing checks; shared closeout applies to both. */
+export function reportModuleAppliesToTrade(id:PlumbingReportModuleId,trade:"plumbing"|"handyman"):boolean {
+  if(id==="recommendations_compliance")return true;
+  const maintenance=id==="fence_gate_condition"||id==="building_defects";
+  return trade==="handyman"?maintenance:!maintenance;
 }
 
 export function defaultSelectedModules(trade: "plumbing" | "handyman"): PlumbingReportModuleId[] {

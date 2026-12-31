@@ -28,7 +28,7 @@ function draft(overrides: Record<string, unknown> = {}) {
   });
 }
 
-test("the module registry exposes the seven composable plumbing report modules", () => {
+test("the module registry exposes the nine composable report modules", () => {
   assert.deepEqual(plumbingReportModules.map((module) => module.id), [
     "leak_investigation",
     "blocked_drain_cctv",
@@ -36,6 +36,8 @@ test("the module registry exposes the seven composable plumbing report modules",
     "fixtures_tapware_toilet",
     "stormwater_roof_gutter",
     "specialist_partner_referral",
+    "fence_gate_condition",
+    "building_defects",
     "recommendations_compliance",
   ]);
   assert.equal(plumbingReportModules[0]?.fields.some((field) => field.key === "meterPressureIsolation"), true);
