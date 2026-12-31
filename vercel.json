@@ -8,6 +8,6 @@
     }
   },
   "crons": [
-    { "path": "/api/platform/parallel-import?report=1", "schedule": "0 7 * * *" }
+    { "path": "/api/platform/chase/check?feedback=1", "schedule": "0 7 * * *" }
   ]
 }

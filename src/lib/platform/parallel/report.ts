@@ -16,7 +16,8 @@ export function syncAllowed(dryRun: boolean, hour: number): boolean {
 }
 
 /**
- * The only Notion-to-copy writer on a schedule is the Vercel cron at 07:00 UTC, once a day.
+ * Historical pre-Neon-only schedule description (archive, no longer active).
+ * The former Notion-to-copy writer was the Vercel cron at 07:00 UTC, once a day.
  * In December that is 18:00 Melbourne, inside the 07:00–19:00 window. It copies unedited jobs and does not refresh invoices.
  * A 15-minute writer is not enabled. Lists that must be current read Notion at the moment they are opened.
  */

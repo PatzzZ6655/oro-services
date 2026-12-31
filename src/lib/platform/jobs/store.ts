@@ -32,12 +32,12 @@ export async function platformConnectionNote(): Promise<string> {
   }
 }
 
-export async function latestParallelSummary(): Promise<{ summary: string; detail: string } | null> {
+export async function latestParallelSummary(): Promise<{ summary: string; detail: string; at: string } | null> {
   try {
     const opened = await openTestQuery();
     if ("note" in opened) return null;
-    const rows = await opened.query<{ summary: string; detail: string }>(
-      `SELECT summary, detail FROM platform.parallel_reports ORDER BY at DESC LIMIT 1`,
+    const rows = await opened.query<{ summary: string; detail: string; at: string }>(
+      `SELECT summary, detail, at::text AS at FROM platform.parallel_reports ORDER BY at DESC LIMIT 1`,
     );
     return rows[0] ?? null;
   } catch {

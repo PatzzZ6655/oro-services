@@ -64,27 +64,27 @@ test("a date-only key visit is an all-day calendar plan and does not mention a t
   const updated = shadowVisitPlan({ id: "job-1", business: "emoro", address: "TEST 1 Test Street", date: "2026-12-04", time: "09:00", eventId: "event-1" });
   assert.equal(updated.allDay, false);
   assert.equal(updated.summary, "TEST 1 Test Street_Schedule Updated");
-  const email = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "", brand: "Emoro Building", subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.com", reschedule: false });
+  const email = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "", brand: "Emoro Building", subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.test", reschedule: false });
   assert.match(email.body, /on Friday 4 December/);
   assert.equal(/time slot/i.test(email.body), false);
   assert.equal(/\b(am|pm)\b/.test(email.body), false);
   assert.equal(email.sends, false);
   assert.equal(email.inReplyTo, "thread-1");
-  const timed = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "09:00", brand: "Emoro Building", subject: "Repair Request", threadId: "thread-1", pmEmail: "pm@example.com", reschedule: false });
+  const timed = collectKeyDraft({ address: "TEST 1 Test Street", date: "2026-12-04", time: "09:00", brand: "Emoro Building", subject: "Repair Request", threadId: "thread-1", pmEmail: "pm@example.test", reschedule: false });
   assert.match(timed.body, /at 9:00 am/);
 });
 
 test("landlord wording is separate from the tenant chase", () => {
-  const fields = { name: "Lumi", brand: "Emoro Building", address: "TEST 1 Test Street", agency: "Stone Core" };
+  const fields = { name: "Fixture Tenant", brand: "Emoro Building", address: "TEST 1 Test Street", agency: "Example Agency" };
   const landlord = landlordChaseSms(1, fields);
   const tenant = tenantChaseSms(1, fields);
   assert.notEqual(landlord, tenant);
   assert.match(landlord, /asked us to get in touch/);
   assert.equal(/called a few times|couldn't reach|could not reach/i.test(landlord), false);
   assert.equal(/called a few times|couldn't reach/i.test(landlordChaseSms(2, fields)), false);
-  const letter = landlordChaseEmail({ ...fields, subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.com", to: "owner@example.com" });
+  const letter = landlordChaseEmail({ ...fields, subject: "Repair Request At TEST 1 Test Street – Emoro Building", threadId: "thread-1", pmEmail: "pm@example.test", to: "owner@example.test" });
   assert.equal(letter.sends, false);
-  assert.equal(letter.cc, "pm@example.com");
+  assert.equal(letter.cc, "pm@example.test");
   assert.match(letter.body, /whenever is convenient/);
   assert.equal(/time slot|couldn't reach/i.test(letter.body), false);
 });
@@ -125,5 +125,5 @@ test("every progress reminder can pause, and Waiting opens a date page", async (
   assert.equal(waitRows[1]?.[0]?.text, "可以开工 / Resume");
   const cron = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8")) as { crons: { path: string }[] };
   assert.equal(cron.crons.length, 1);
-  assert.equal(cron.crons.some((row) => row.path.includes("/api/platform/chase/check")), false);
+  assert.deepEqual(cron.crons.map(row => row.path), ["/api/platform/chase/check?feedback=1"]);
 });
