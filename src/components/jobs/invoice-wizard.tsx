@@ -9,6 +9,7 @@ import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
+import type { InvoiceWorkspaceState } from "@/lib/jobs-app/invoice-workspace";
 import { choiceButtonClass } from "@/components/jobs/choice-style";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import {
@@ -249,6 +250,8 @@ function InvoiceWizardForJob({
   draftKey = invoiceDraftKey,
   hideEmail = false,
   tone = "jobs",
+  inWorkspace = false,
+  onWorkspaceState,
   onBack,
   onDone,
   onEmailed,
@@ -266,6 +269,8 @@ function InvoiceWizardForJob({
   draftKey?: string;
   hideEmail?: boolean;
   tone?: "jobs" | "desk";
+  inWorkspace?: boolean;
+  onWorkspaceState?: (state: InvoiceWorkspaceState) => void;
   onBack: () => void;
   onDone: () => void;
   onEmailed?: () => void;
@@ -290,6 +295,11 @@ function InvoiceWizardForJob({
   const [emailOpen, setEmailOpen] = useState(false);
   const [typeChoices, setTypeChoices] = useState<{ type: string; available: boolean; note: string }[]>([]);
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
+  const workspaceDirty = form.step !== "ready" && (form.step !== "type" || Boolean(form.dictation.trim() || form.primaryObjective.trim() || form.tasks.some((task) => task.text.trim() || task.label.trim())));
+  useEffect(() => {
+    onWorkspaceState?.({ step: form.step, busy: Boolean(busy), dirty: workspaceDirty });
+  }, [onWorkspaceState, form.step, busy, workspaceDirty]);
+
 
   useEffect(() => {
     try {
@@ -596,7 +606,8 @@ function InvoiceWizardForJob({
   const back = (
     <button
       type="button"
-      className={desk ? "w-fit text-sm font-semibold text-slate-900 underline" : "min-h-11 text-base font-semibold underline"}
+      disabled={Boolean(busy)}
+      className={desk ? "w-fit text-sm font-semibold text-slate-900 underline disabled:opacity-40" : "min-h-11 text-base font-semibold underline disabled:opacity-40"}
       onClick={() => {
         setError("");
         if (form.step === "type") onBack();
@@ -610,7 +621,7 @@ function InvoiceWizardForJob({
   );
 
   return (
-    <InvoiceFrame desk={desk} back={back}>
+    <InvoiceFrame desk={desk} inWorkspace={inWorkspace} back={back}>
       {busy ? (desk ? <p className="text-sm text-slate-500">{busy}</p> : <Spinner label={busy} />) : null}
       {error ? (desk ? <p className="text-sm text-slate-900">{error}</p> : <Alert>{error}</Alert>) : null}
       {form.step === "type" && !busy ? (
@@ -901,7 +912,8 @@ function InvoiceWizardForJob({
   );
 }
 
-function InvoiceFrame({ desk, back, children }: { desk: boolean; back: ReactNode; children: ReactNode }) {
+function InvoiceFrame({ desk, inWorkspace, back, children }: { desk: boolean; inWorkspace: boolean; back: ReactNode; children: ReactNode }) {
+  if (inWorkspace) return <div className="flex flex-col gap-4">{back}{children}</div>;
   if (desk) return <div className="flex flex-col gap-3 text-sm text-slate-900">{back}{children}</div>;
   return <Screen title="Tax invoice" back={back}>{children}</Screen>;
 }
