@@ -16,10 +16,11 @@ export async function writeOwnedJobPatch(input: {
   properties: Record<string, unknown>;
   notionPatch: () => Promise<boolean>;
   query?: Query | null;
+  expectedStatus?: string;
 }): Promise<boolean> {
   if (!(await neonOwnsJobId(input.jobId, input.query))) return input.notionPatch();
   const properties = sanitizeNotionDateProperties(input.properties);
-  const wrote = await writeNeonJobPatch(input.jobId, properties, input.query).catch(() => false);
+  const wrote = await writeNeonJobPatch(input.jobId, properties, input.query, input.expectedStatus).catch(() => false);
   if (!wrote) return false;
   const meta = await loadNeonJobMeta(input.jobId, input.query).catch(() => null);
   const createdAt = meta?.createdAt || await cutoffCreatedAtForJob(input.jobId, input.query);

@@ -641,7 +641,9 @@ export async function POST(request: Request) {
             const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, folderId: recentInvoiceFolder[business], fetchImpl: fetch });
             pdfId = replaced.fileId;
             pdfUrl = quoteFileLink(replaced.fileId, replaced.webViewLink);
-            pdfNote = replaced.trashed === 0
+            pdfNote = replaced.retained > 0
+              ? `Saved ${replaced.fileName} in Recently. ${replaced.retained} older PDF(s) could not be moved to trash; check before another update.`
+              : replaced.trashed === 0
               ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
           }

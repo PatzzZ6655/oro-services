@@ -79,7 +79,7 @@ test("a refresh token without the Drive scope is refused, and storage round-trip
   process.env.INTERNAL_SESSION_SECRET = previous.session;
 });
 
-test("same-name PDFs are trashed, then one new PDF is uploaded, including when none exist", async () => {
+test("one new PDF is uploaded before same-name PDFs are trashed, including when none exist", async () => {
   const title = "EMB_Q_0063_Unit 3/62 Rathmullen Qdrt";
   const fileName = quotePdfFileName(title);
   assert.equal(fileName, "EMB_Q_0063_Unit 3 62 Rathmullen Qdrt.pdf");
@@ -98,12 +98,13 @@ test("same-name PDFs are trashed, then one new PDF is uploaded, including when n
     if (url.includes("/export")) return new Response(pdf, { status: 200 });
     if (url.includes("/drive/v3/files?") && method === "GET") return jsonResponse({ files: listed });
     if (method === "PATCH") {
-      listed = listed.filter((file) => !url.includes(file.id));
+      listed = listed.filter((file) => !url.includes("/" + file.id + "?"));
       return jsonResponse({ id: "trashed" });
     }
     if (url.includes("/upload/")) {
-      listed = [{ id: "new-pdf", name: fileName }];
-      return jsonResponse({ id: "new-pdf", webViewLink: "https://drive.google.com/file/d/new-pdf/view" });
+      const id = listed.some(file=>file.id === "new-pdf") ? "new-pdf-next" : "new-pdf";
+      listed.push({ id, name: fileName });
+      return jsonResponse({ id, webViewLink: `https://drive.google.com/file/d/${id}/view` });
     }
     return jsonResponse({}, 404);
   };
@@ -124,6 +125,8 @@ test("same-name PDFs are trashed, then one new PDF is uploaded, including when n
   calls.length = 0;
   const second = await replaceQuotePdf({ token: "access", docId: "doc-1", title, business: "emoro", fetchImpl });
   assert.equal(second.trashed, 1);
+  assert.equal(second.fileId, "new-pdf-next");
+  assert.ok(calls.findIndex(call=>call.url.includes("/upload/")) < calls.findIndex(call=>call.method==="PATCH"));
   assert.equal(calls.filter((call) => call.method === "PATCH")[0]?.url.includes("new-pdf"), true);
   assert.equal(calls.some((call) => call.method === "DELETE"), false);
 
@@ -145,4 +148,30 @@ test("same-name PDFs are trashed, then one new PDF is uploaded, including when n
     }),
     /not exported/,
   );
+});
+
+test("a failed or uncertain upload never trashes the previous PDF; failed cleanup returns the new file", async () => {
+  for(const uploadStatus of [500, 200, 201]){
+    const calls:string[]=[];
+    const fakeFetch:typeof fetch=async(input,init)=>{
+      const url=String(input),method=init?.method??"GET";calls.push(method);
+      if(url.includes("/export"))return new Response(pdf,{status:200});
+      if(url.includes("/upload/"))return Response.json(uploadStatus===200?{}:uploadStatus===201?{id:"old-pdf"}:{error:"upload failed"},{status:uploadStatus});
+      if(method==="PATCH")throw Error("old PDF must survive");
+      return Response.json({files:[{id:"old-pdf",name:"Synthetic quote.pdf"}]});
+    };
+    await assert.rejects(replaceQuotePdf({token:"fixture",docId:"synthetic-doc",title:"Synthetic quote",business:"emoro",fetchImpl:fakeFetch}),/not saved/);
+    assert.equal(calls.includes("PATCH"),false);
+  }
+  const calls:string[]=[];
+  const fakeFetch:typeof fetch=async(input,init)=>{
+    const url=String(input),method=init?.method??"GET";calls.push(method);
+    if(url.includes("/export"))return new Response(pdf,{status:200});
+    if(url.includes("/upload/"))return Response.json({id:"new-pdf"});
+    if(method==="PATCH")return Response.json({error:"cleanup refused"},{status:403});
+    return Response.json({files:[{id:"old-pdf",name:"Synthetic quote.pdf"}]});
+  };
+  const saved=await replaceQuotePdf({token:"fixture",docId:"synthetic-doc",title:"Synthetic quote",business:"emporo",fetchImpl:fakeFetch});
+  assert.equal(saved.fileId,"new-pdf");assert.equal(saved.trashed,0);assert.equal(saved.retained,1);
+  assert.ok(calls.indexOf("POST")<calls.indexOf("PATCH"));
 });

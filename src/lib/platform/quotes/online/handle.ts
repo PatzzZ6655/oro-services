@@ -64,6 +64,7 @@ async function rawhandlePublicQuoteOtp(request: Request, token: string): Promise
 }
 
 async function rawhandlePublicQuoteAccept(request: Request, token: string): Promise<Response> {
+  if (!QUOTE_PUBLIC_DECISION_ENABLED) return quotePublicJson({ok:false,message:"Online confirmation is not available yet. Please reply to the quotation email."},503);
   if (!allowQuotePublicHit(publicKey(request, token, "accept"))) {
     return quotePublicJson({ ok: false, message: "Please wait before trying again." }, 429);
   }
@@ -82,6 +83,7 @@ async function rawhandlePublicQuoteAccept(request: Request, token: string): Prom
 }
 
 async function rawhandlePublicQuoteDecline(request: Request, token: string): Promise<Response> {
+  if (!QUOTE_PUBLIC_DECISION_ENABLED) return quotePublicJson({ok:false,message:"Online confirmation is not available yet. Please reply to the quotation email."},503);
   if (!allowQuotePublicHit(publicKey(request, token, "decline"))) {
     return quotePublicJson({ ok: false, message: "Please wait before trying again." }, 429);
   }

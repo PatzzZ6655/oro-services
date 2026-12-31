@@ -1,4 +1,5 @@
 import {assertN2LegacyFinancialJobWrite,assertN2LegacyFinancialChildWrite} from "@/lib/platform/cutover/n2-financial-view";
+import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import { isJobsTodayTest } from "@/lib/jobs-app/jobs-today";
 import { jobAddressKey } from "@/lib/jobs-app/job-address-key";
@@ -99,6 +100,43 @@ export function quoteParentMove(parents: readonly string[], to: string): { add: 
   return { add: to, remove: parents.join(",") };
 }
 
+type OwnedQuoteDecision = { id: string; jobId: string; business: Business; status: string | null; pdfId: string };
+const decisionId = (value:string) => {
+  const normalized = value.trim().toLowerCase();
+  return /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(normalized) ? normalized.replace(/-/g,"") : "";
+};
+
+/** Read the exact main quote PDF, never a source Doc, side document or another brand.
+ * Ambiguous duplicate compact/dashed identities fail closed. */
+export async function readOwnedQuoteDecision(query:Query,input:{business:Business;jobId:string;pageId:string}):Promise<OwnedQuoteDecision|null>{
+  const page=decisionId(input.pageId),job=decisionId(input.jobId);
+  if(!page||!job)return null;
+  const quotes=await query<{notion_id:string;business:string;job_id:string|null;status:string|null;inactive:boolean|null}>(
+    "SELECT notion_id,business,job_id,status,inactive FROM platform.quotes WHERE lower(replace(notion_id,'-',''))=$1",[page]);
+  if(quotes.length!==1)return null;
+  const q=quotes[0];
+  if(q.inactive===true||q.business!==input.business||decisionId(q.job_id??"")!==job)return null;
+  const docs=await query<{business:string;external_id:string|null}>(
+    "SELECT business,external_id FROM platform.documents WHERE parent_kind='quote' AND label='quote_pdf' AND lower(replace(parent_id,'-',''))=$1",[page]);
+  if(docs.length!==1||docs[0].business!==input.business||!docs[0].external_id||!/^[A-Za-z0-9_-]+$/.test(docs[0].external_id))return null;
+  return {id:q.notion_id,jobId:q.job_id!,business:input.business,status:q.status,pdfId:docs[0].external_id};
+}
+
+/** Compare the exact quote and PDF authority again when saving. A failed or stale
+ * write must not be represented as success after a Drive move. */
+export async function saveOwnedQuoteDecision(query:Query,quote:OwnedQuoteDecision,status:string):Promise<boolean>{
+  try {
+    const rows=await query<{notion_id:string}>(`UPDATE platform.quotes q SET status=$1
+      WHERE q.notion_id=$2 AND q.business=$3 AND q.job_id=$4 AND q.status IS NOT DISTINCT FROM $5
+        AND q.inactive IS NOT TRUE
+        AND (SELECT count(*) FROM platform.quotes z WHERE lower(replace(z.notion_id,'-',''))=$6)=1
+        AND (SELECT count(*) FROM platform.documents d WHERE d.parent_kind='quote' AND d.label='quote_pdf' AND lower(replace(d.parent_id,'-',''))=$6)=1
+        AND EXISTS(SELECT 1 FROM platform.documents d WHERE d.parent_kind='quote' AND d.label='quote_pdf' AND lower(replace(d.parent_id,'-',''))=$6 AND d.business=$3 AND d.external_id=$7)
+      RETURNING q.notion_id`,[status,quote.id,quote.business,quote.jobId,quote.status,decisionId(quote.id),quote.pdfId]);
+    return rows.length===1&&rows[0].notion_id===quote.id;
+  } catch {return false;}
+}
+
 export type QuoteDecisionResult = { ok: boolean; changed: boolean; status: string; message: string; http: number };
 
 const notionVersion = "2025-09-03";
@@ -164,29 +202,20 @@ export async function runQuoteDecision(input: {
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   const owned = await neonOwnsJobId(input.jobId);
   let facts: QuotePageFacts;
+  let ownedQuote:OwnedQuoteDecision|null=null;
+  let ownedJobStatus="";
   let job: { title: string; address: string; phones: string[] };
   if (owned) {
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
     const opened = await openBillingQuery().catch(() => null);
     if (!opened) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
-    const quotes = await opened.query<{ job_id: string | null; status: string | null }>(
-      `SELECT job_id, status FROM platform.quotes WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '') LIMIT 1`,
-      [input.pageId],
-    ).catch(() => []);
-    const quote = quotes[0];
-    if (!quote) return { ok: false, changed: false, status: "", message: "The quote could not be read. Nothing was changed.", http: 502 };
-    const docs = await opened.query<{ external_id: string | null }>(
-      `SELECT external_id FROM platform.documents WHERE parent_kind = 'quote' AND (parent_id = $1 OR replace(parent_id, '-', '') = replace($1, '-', '')) LIMIT 1`,
-      [input.pageId],
-    ).catch(() => []);
-    facts = {
-      pdfId: docs[0]?.external_id ?? "",
-      fileMoved: (quote.status ?? "") === quoteApprovedWebhook,
-      jobPageId: quote.job_id ?? "",
-    };
+    ownedQuote=await readOwnedQuoteDecision(opened.query,input).catch(()=>null);
+    if(!ownedQuote)return {ok:false,changed:false,status:"",message:"The exact quote and its main PDF could not be verified. Nothing was moved.",http:409};
+    facts={pdfId:ownedQuote.pdfId,fileMoved:ownedQuote.status===quoteApprovedWebhook,jobPageId:ownedQuote.jobId};
     const ownedJob = await loadNeonJob(input.business, input.jobId);
     if (!ownedJob) return { ok: false, changed: false, status: "", message: "The job could not be read. Nothing was changed.", http: 502 };
+    ownedJobStatus=ownedJob.status;
     job = { title: ownedJob.title, address: ownedJob.address, phones: ownedJob.contacts.map((contact) => contact.phone).filter(Boolean) };
   } else {
     const quoteProps = await readNotionPage(input.pageId, input.notionToken, input.fetchImpl);
@@ -202,7 +231,10 @@ export async function runQuoteDecision(input: {
   if (!quoteDecisionTestJob(job) && !realSwitchOn(process.env, "quoteDecision")) {
     return { ok: false, changed: false, status: "", message: "Only a TEST job can approve or reject a quote here. Nothing was moved.", http: 403 };
   }
-  if (input.decision === "approve" && facts.fileMoved) {
+  if(owned&&input.decision==="approve"&&!/^Quoting(?:$|\s)/.test(ownedJobStatus)&&ownedJobStatus!==jobQuoteApproved){
+    return {ok:false,changed:false,status:ownedQuote?.status??"",message:"The job is no longer at the quoting stage. Review its status before filing this quotation. Nothing was moved.",http:409};
+  }
+  if (!owned && input.decision === "approve" && facts.fileMoved) {
     return { ok: true, changed: false, status: quoteApprovedWebhook, message: "This quote is already filed. Nothing was moved.", http: 200 };
   }
   if (!facts.pdfId) {
@@ -212,8 +244,11 @@ export async function runQuoteDecision(input: {
     return { ok: false, changed: false, status: "", message: "Drive is not connected. Nothing was changed.", http: 503 };
   }
   const file = await readDriveFile(input.driveToken, facts.pdfId, input.fetchImpl);
-  if (!file) return { ok: false, changed: false, status: "", message: "The PDF could not be read. Nothing was changed.", http: 502 };
+  if (!file || file.id !== facts.pdfId) return { ok: false, changed: false, status: "", message: "The PDF could not be verified. Nothing was changed.", http: 502 };
   const to = quoteDecisionFolder(input.business, input.decision);
+  if(owned&&facts.fileMoved&&input.decision==="approve"&&ownedJobStatus===jobQuoteApproved&&file.parents.includes(to)) {
+    return {ok:true,changed:false,status:quoteApprovedWebhook,message:"This quote is already filed and the job is approved. Nothing was moved.",http:200};
+  }
   const moved = await moveQuotePdf({ token: input.driveToken, fileId: file.id, parents: file.parents, to, fetchImpl: input.fetchImpl });
   if (!moved.ok) return { ok: false, changed: false, status: "", message: moved.message, http: 502 };
   const writes = quoteDecisionProperties(input.decision);
@@ -226,7 +261,7 @@ export async function runQuoteDecision(input: {
       const status = typeof (writes.quote.Status as { select?: { name?: string } } | undefined)?.select?.name === "string"
         ? (writes.quote.Status as { select: { name: string } }).select.name
         : "";
-      if (status) await opened.query(`UPDATE platform.quotes SET status = $2 WHERE notion_id = $1 OR replace(notion_id, '-', '') = replace($1, '-', '')`, [input.pageId, status]).catch(() => undefined);
+      if(!status||!ownedQuote||!await saveOwnedQuoteDecision(opened.query,ownedQuote,status))return false;
       await enqueueNotionBackup({ kind: "quote", business: input.business, notionId: input.pageId, payload: { properties: writes.quote }, query: opened.query });
       return true;
     })()
@@ -240,11 +275,16 @@ export async function runQuoteDecision(input: {
       ? await (async () => {
         const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
         const { writeOwnedJobPatch } = await import("@/lib/platform/cutover/owned");
+        const { loadNeonJob } = await import("@/lib/platform/cutover/neon-jobs");
         const opened = await openBillingQuery().catch(() => null);
         if (!opened) return false;
+        const current=await loadNeonJob(input.business,input.jobId,opened.query).catch(()=>null);
+        if(!current||!/^Quoting(?:$|\s)/.test(current.status)&&current.status!==jobQuoteApproved)return false;
+        if(current.status===jobQuoteApproved)return true;
         return writeOwnedJobPatch({
           jobId: input.jobId,
           properties: writes.job ?? {},
+          expectedStatus:current.status,
           query: opened.query,
           notionPatch: async () => false,
         });

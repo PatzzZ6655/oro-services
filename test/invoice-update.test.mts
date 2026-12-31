@@ -80,7 +80,7 @@ test("an invoice PDF uses the Doc title and the invoice Recently folder", async 
   const upload = calls.find((call) => call.url.includes("/upload/"));
   assert.equal(upload?.body.includes(recentInvoiceFolder.emoro), true);
   assert.equal(upload?.body.includes(recentQuoteFolder.emoro), false);
-  assert.equal(calls.findIndex((call) => call.method === "PATCH") < calls.findIndex((call) => call.url.includes("/upload/")), true);
+  assert.equal(calls.findIndex((call) => call.method === "PATCH") > calls.findIndex((call) => call.url.includes("/upload/")), true);
 });
 
 test("updating an invoice merges the read figures and leaves the draft wording", async () => {

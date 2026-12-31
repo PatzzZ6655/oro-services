@@ -43,9 +43,9 @@ export function sameNamePdfIds(files: readonly { id?: string; name?: string }[],
   return files.flatMap((file) => (file.id && file.name === fileName ? [file.id] : []));
 }
 
-export type QuotePdfReplace = { fileId: string; webViewLink: string; trashed: number; fileName: string };
+export type QuotePdfReplace = { fileId: string; webViewLink: string; trashed: number; retained: number; fileName: string };
 
-/** Exports the Doc, trashes same-name PDFs in Recently, then uploads. Trash is not a permanent delete. */
+/** Upload the verified new export before touching any existing file. A cleanup failure leaves the old copy recoverable. */
 export async function replaceQuotePdf(input: {
   token: string;
   docId: string;
@@ -87,15 +87,6 @@ export async function replaceQuotePdf(input: {
     pageToken = typeof page.nextPageToken === "string" ? page.nextPageToken : "";
   } while (pageToken);
   const trashIds = sameNamePdfIds(files, fileName);
-  for (const id of trashIds) {
-    const trashed = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true`, {
-      method: "PATCH",
-      headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ trashed: true }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!trashed.ok) throw new Error("An older PDF could not be moved to trash.");
-  }
   const boundary = "oroquote";
   const meta = JSON.stringify({ name: fileName, parents: [folderId], mimeType: "application/pdf" });
   const headBytes = new TextEncoder().encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/pdf\r\n\r\n`);
@@ -112,11 +103,26 @@ export async function replaceQuotePdf(input: {
   });
   if (!uploaded.ok) throw new Error("The new PDF was not saved.");
   const saved = (await uploaded.json()) as { id?: unknown; webViewLink?: unknown };
-  if (typeof saved.id !== "string" || !saved.id) throw new Error("The new PDF was not saved.");
+  if (typeof saved.id !== "string" || !saved.id || trashIds.includes(saved.id)) throw new Error("The new PDF was not saved with a distinct file ID.");
+  // Never touch an old file until Drive acknowledges a new file ID. A
+  // provider error or missing ID above leaves every existing PDF unchanged.
+  let trashed = 0;
+  let retained = 0;
+  for (const id of new Set(trashIds)) {
+    const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ trashed: true }),
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    if (response?.ok) trashed++;
+    else retained++;
+  }
   return {
     fileId: saved.id,
     webViewLink: typeof saved.webViewLink === "string" ? saved.webViewLink : `https://drive.google.com/file/d/${saved.id}/view`,
-    trashed: trashIds.length,
+    trashed,
+    retained,
     fileName,
   };
 }

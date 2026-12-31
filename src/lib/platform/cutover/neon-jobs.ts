@@ -282,10 +282,10 @@ function notionText(value: unknown): string {
 }
 
 /** Apply a Notion-shaped property patch onto the Neon job row. Empty values are left unchanged. */
-export async function writeNeonJobPatch(jobId:string,properties:Record<string,unknown>,query?:Query|null):Promise<boolean>{
+export async function writeNeonJobPatch(jobId:string,properties:Record<string,unknown>,query?:Query|null,expectedStatus?:string):Promise<boolean>{
  try{
   const n2=await openN2Runtime(query);
-  if(!notionExitGuardOn()&&!n2)return applyNeonJobPatch(jobId,properties,query);
+  if(!notionExitGuardOn()&&!n2)return applyNeonJobPatch(jobId,properties,query,undefined,expectedStatus);
   const db=await n1Query(n2??query);
   return await runQueryTransaction(db,async tx=>{
    const id=strictPageId(jobId);
@@ -293,11 +293,11 @@ export async function writeNeonJobPatch(jobId:string,properties:Record<string,un
    const owner=await resolveN1Owner({jobId,query:tx});
    if(owner.source!=="neon"||strictPageId(owner.id)!==id)throw new N1OwnershipHold("not_canonical_neon_job");
    if(n2&&["Scheduled Date","Google Calendar Event ID","Scheduled Email Send","Last Schedule Emailed"].some(k=>Object.prototype.hasOwnProperty.call(properties,k)))await assertN2CalendarJob(tx,{jobId:owner.id,business:owner.business});
-   return applyNeonJobPatch(owner.id,properties,tx,owner.business);
+   return applyNeonJobPatch(owner.id,properties,tx,owner.business,expectedStatus);
   });
  }catch{return false}
 }
-async function applyNeonJobPatch(jobId: string, properties: Record<string, unknown>, query?: Query | null, strictBusiness?:Business): Promise<boolean> {
+async function applyNeonJobPatch(jobId: string, properties: Record<string, unknown>, query?: Query | null, strictBusiness?:Business, expectedStatus?:string): Promise<boolean> {
   const db = query === undefined ? await openCopy() : query;
   const id = cleanJobId(jobId) ?? "";
   if (!db || !id) return false;
@@ -327,9 +327,10 @@ async function applyNeonJobPatch(jobId: string, properties: Record<string, unkno
        email_msg_id = CASE WHEN $10 <> '' THEN $10 ELSE email_msg_id END,
        google_calendar_event_id = CASE WHEN $11 <> '' THEN $11 ELSE google_calendar_event_id END,
        edited_at = now()
-     WHERE ${strictBusiness ? "notion_id=$1 AND business=$13 AND $7::text IS NOT NULL AND coalesce(inactive,false)=false" : "notion_id = $1 OR notion_id = $7"}
+     WHERE (${strictBusiness ? "notion_id=$1 AND business=$13 AND $7::text IS NOT NULL AND coalesce(inactive,false)=false" : "notion_id = $1 OR notion_id = $7"})
+       ${expectedStatus===undefined?"":`AND btrim(coalesce(nullif(status_raw,''),status,''))=$${strictBusiness?14:13}${strictBusiness?"":" AND (SELECT count(*) FROM platform.jobs z WHERE z.notion_id=$1 OR z.notion_id=$7)=1"}`}
      RETURNING notion_id`,
-    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar, scheduledClear ? "clear-scheduled" : "",...(strictBusiness?[strictBusiness]:[])],
+    [forms[0], status, description, scheduled, departed, completed, forms[1], intro, thread, message, calendar, scheduledClear ? "clear-scheduled" : "",...(strictBusiness?[strictBusiness]:[]),...(expectedStatus===undefined?[]:[expectedStatus])],
   ).catch(error=>{if(strictBusiness)throw error;return []});
   if(strictBusiness&&rows.length!==1)throw new N1OwnershipHold("owned_job_patch_not_written");
   if (rows.length > 0 && firstBookingAt) {
