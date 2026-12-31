@@ -32,7 +32,7 @@ import { driveFullAccessToken, driveIsConnected } from "@/lib/platform/drive/tok
 import { quotePdfAction, recentInvoiceFolder, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
 import { findJobQuotes } from "@/lib/jobs-app/quote-doc";
 import { movePdfParent, readDriveFile } from "@/lib/platform/drive/invoice-move";
-import { currentInvoicePdfUrl, invoicePaidJobStatus, notionPaidStatus, paidDateOrToday, paidFolderPair, paidPdfResult } from "@/lib/platform/billing/invoice-paid";
+import { currentInvoicePdfUrl, invoicePaidJobStatus, notionPaidStatus, confirmedInvoicePaidDate, paidFolderPair, paidPdfResult } from "@/lib/platform/billing/invoice-paid";
 import { highestInvoiceSequence, highestTestInvoiceSequence, nextRealInvoiceNumber, realNumberHint } from "@/lib/platform/billing/invoice-number";
 import { readSequenceNext } from "@/lib/platform/invoices/sequence";
 import { ensureNotionInvoiceDraft, findNotionInvoiceDraft, listNotionInvoicesForJob, writeNotionInvoiceSent } from "@/lib/platform/invoices/doc-source";
@@ -247,12 +247,16 @@ export async function POST(request: Request) {
       if (!number) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Choose an invoice. Nothing was marked sent." }, 400);
       const opened = await openBillingQuery();
       const payment = opened ? await loadInvoicePayment({ query: opened.query, jobId, number }).catch(() => null) : null;
-      const pages = await listNotionInvoicesForJob({ business, jobId, type: "", token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => []);
-      const page = pages.find((item) => item.number === number);
+      const pages = await listNotionInvoicesForJob({ business, jobId, type: "", token: process.env.NOTION_TOKEN?.trim() ?? "", fetchImpl: fetch }).catch(() => null);
+      if (!pages) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Invoice identity could not be verified. Nothing was marked sent." }, 503);
+      const matches = pages.filter((item) => item.number === number);
+      if (matches.length > 1) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "Invoice identity is ambiguous. Nothing was marked sent." }, 409);
+      const page = matches[0];
+      if (!page?.pdfId && !payment?.pdfId) return jobsJson({ ok: false, mode, sent: false, emailed: false, message: "The invoice PDF is not ready. Nothing was marked sent." }, 400);
       const desk = page ? notionInvoiceDeskState(page.status, page.paidDate ?? "") : null;
       const invoiceType = payment?.invoiceType || page?.invoiceType || (typeof input.type === "string" ? input.type : "") || "general";
       const plan = invoiceOutsideSendPlan({
-        status: page?.status ?? "",
+        status: page?.status ?? (payment?.pdfId ? "Draft" : ""),
         paidAt: payment?.paidAt || desk?.paidAt || "",
         sent: payment?.sent === true || desk?.sent === true,
         invoiceType,
@@ -294,8 +298,10 @@ export async function POST(request: Request) {
       }
       if (!row?.pdfId) return jobsJson({ ok: false, mode, message: "The invoice PDF is not ready. Nothing was moved." }, 404);
       const paying = mode === "invoicePaid";
+      const actualPaidDate = paying ? confirmedInvoicePaidDate(typeof input.paidOn === "string" ? input.paidOn : "") : null;
       if (paying && row.paidAt) return jobsJson({ ok: true, mode, already: true, paidAt: row.paidAt, message: "This invoice is already paid. Nothing else was changed." });
       if (!paying && !row.paidAt) return jobsJson({ ok: true, mode, already: true, message: "This invoice is not paid. Nothing was changed." });
+      if (paying && !actualPaidDate) return jobsJson({ ok: false, mode, message: "Choose the actual payment date. Nothing was moved." }, 400);
       if (paying && !row.sent) return jobsJson({ ok: false, mode, message: "Send the invoice before marking it paid. Nothing was moved." }, 400);
       const token = await driveFullAccessToken(fetch).catch(() => null);
       if (!token) return jobsJson({ ok: false, mode, message: "Drive is not connected. Nothing was moved." }, 503);
@@ -315,7 +321,7 @@ export async function POST(request: Request) {
         const statusLine = restored ? "Status restored. Paid Date cleared." : "The invoice status was not updated.";
         return jobsJson({ ok: true, mode, message: `Paid was removed. ${pdfLine} ${statusLine}` });
       }
-      const paidAt = paidDateOrToday(typeof input.paidOn === "string" ? input.paidOn : "");
+      const paidAt = actualPaidDate!;
       const nextStatus = invoicePaidJobStatus(row.invoiceType, input.completeJob === true);
       const previous = nextStatus ? await setPlatformJobStatus({ query: opened.query, jobId, business, title, status: nextStatus, protectComplete: true }).catch(() => "") : "";
       const changedJob = Boolean(nextStatus && invoiceStatusWriteAllowed(previous, nextStatus) && previous !== nextStatus);

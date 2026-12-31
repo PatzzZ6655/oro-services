@@ -12,10 +12,10 @@ import { deskShortDate } from "@/lib/jobs-app/desk-list";
 import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { amountFillHint, amountFillMaxRounds, shouldContinueAmountFill } from "@/lib/jobs-app/doc-amount-fill";
-import { docListChips, docListMatchesSearch, docListRefreshJob, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
+import { docListChips, docListMatchesSearch, docListRefreshJob, invoiceListActions, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
 import { quoteRowsInWorkScope, type ScopedDocRow } from "@/lib/jobs-app/quote-list-work-scope";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
-import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
+import { confirmedInvoicePaidDate, invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { invoiceStatusChoices, invoiceStatusIsPaid, invoiceStatusJobStatus } from "@/lib/jobs-app/invoice-status";
 
 export function DocList({ kind }: { kind: DocListKind }) {
@@ -141,7 +141,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
             <li key={`${row.business}:${row.id}`} className="rounded-2xl border border-slate-200 px-4 py-3">
               <DocumentJobLink row={row} className="text-base font-semibold underline">{row.number || "—"}</DocumentJobLink>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
-              {row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={setNote} onError={setError} onRefresh={() => void load()} /> : <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>}
+              {row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} duplicate={(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1} onNote={setNote} onError={setError} onRefresh={() => void load()} /> : <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>}
               {row.quoteJobScope === "history" ? <p className="text-xs text-slate-500">Historical job</p> : row.quoteJobScope === "unverified" ? <p className="text-xs text-amber-800">Job status unverified</p> : null}
               <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</p>
               {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
@@ -222,16 +222,20 @@ export function DocList({ kind }: { kind: DocListKind }) {
   );
 }
 
-function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocListRow; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
+function InvoiceStatusControl({ row, duplicate = false, onNote, onError, onRefresh }: { row: DocListRow; duplicate?: boolean; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
   const [choice, setChoice] = useState(row.status);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [completeJob, setCompleteJob] = useState(false);
+  const [paidOn, setPaidOn] = useState("");
+  const needsPaidDate = invoiceStatusIsPaid(choice);
+  const actions = invoiceListActions(row, duplicate);
   const choices = invoiceStatusChoices(row.business, row.invoiceType, row.status);
   const nextJob = invoiceStatusJobStatus(row.invoiceType, choice, completeJob);
 
   function apply() {
+    if (!actions.identified || busy || (needsPaidDate && !confirmedInvoicePaidDate(paidOn))) return;
     setBusy(true);
     setFeedback("");
     onError("");
@@ -248,7 +252,7 @@ function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocLis
       status: choice,
       currentStatus: row.status,
       completeJob,
-      paidOn: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
+      paidOn: needsPaidDate ? paidOn : "",
     }).then((result) => {
       setFeedback(result.message);
       onNote(result.message);
@@ -261,6 +265,9 @@ function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocLis
     }).finally(() => setBusy(false));
   }
 
+  if (!actions.identified) return <p className="text-sm text-amber-800">Review required · {row.status || "Draft"}</p>;
+  if (invoiceStatusIsPaid(row.status) || row.paidAt.trim()) return <p className="text-sm font-semibold">{row.status || "Paid"}</p>;
+
   return (
     <div className="flex min-w-48 flex-col gap-1">
       <select
@@ -272,6 +279,7 @@ function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocLis
           setChoice(next);
           setFeedback("");
           setCompleteJob(false);
+          setPaidOn("");
           setConfirm(next !== row.status);
         }}
         className="min-h-11 rounded-xl border border-slate-300 bg-white px-2 text-sm"
@@ -282,11 +290,12 @@ function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocLis
         <div className="flex flex-col gap-1">
           <p>{deskConfirmAsk("Change invoice status")}</p>
           <p className="text-xs text-neutral-500">{actionHint("statusSave")}</p>
+          {needsPaidDate ? <label className="flex flex-col gap-1">Actual paid date<input type="date" value={paidOn} onChange={event => setPaidOn(event.target.value)} className="min-h-11 rounded-xl border border-slate-300 px-3" /></label> : null}
           {invoiceStatusIsPaid(choice) && invoiceCompleteTick(row.invoiceType) ? (
             <label className="flex items-center gap-2"><input type="checkbox" checked={completeJob} onChange={(event) => setCompleteJob(event.target.checked)} />Mark the platform job Complete</label>
           ) : null}
           {nextJob ? <p>The platform job will be set to {statusDisplayLabel(nextJob) || nextJob}.</p> : <p>The job status stays as it is.</p>}
-          <button type="button" className="w-fit underline" disabled={busy} onClick={() => apply()}>{busy ? deskBusyLabel : deskConfirmYes}</button>
+          <button type="button" className="w-fit underline" disabled={busy || (needsPaidDate && !confirmedInvoicePaidDate(paidOn))} onClick={() => apply()}>{busy ? deskBusyLabel : deskConfirmYes}</button>
           <button type="button" className="w-fit underline" onClick={() => { setChoice(row.status); setConfirm(false); }}>{deskConfirmNo}</button>
         </div>
       ) : null}
@@ -308,6 +317,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
   const [payComplete, setPayComplete] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const testJob = isDepartStyleTestJob({ title: row.title, address: row.address });
+  const actions = invoiceListActions(row, duplicate);
 
   function run(id: string, work: () => Promise<string>) {
     setBusy(id);
@@ -335,7 +345,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <DocumentJobLink row={row} className="underline">{row.address || "—"}</DocumentJobLink>
       </td>
-      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={onNote} onError={onError} onRefresh={onRefresh} /> : <>{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}{row.quoteJobScope === "history" ? <span className="mt-1 block text-xs text-slate-500">Historical job</span> : row.quoteJobScope === "unverified" ? <span className="mt-1 block text-xs text-amber-800">Job status unverified</span> : null}</>}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} duplicate={duplicate} onNote={onNote} onError={onError} onRefresh={onRefresh} /> : <>{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}{row.quoteJobScope === "history" ? <span className="mt-1 block text-xs text-slate-500">Historical job</span> : row.quoteJobScope === "unverified" ? <span className="mt-1 block text-xs text-amber-800">Job status unverified</span> : null}</>}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
@@ -369,7 +379,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
       {row.kind === "invoice" ? (
         <td className="border-b border-slate-200 px-3 py-3 text-sm">
           <div className="flex flex-col gap-2">
-            {!row.sent && !row.paidAt ? (
+            {actions.markOutside ? (
               <div>
                 <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => setConfirm(confirm === "outside" ? "" : "outside")}>Mark as sent (sent outside system)</button>
                 {confirm === "outside" ? (
@@ -382,9 +392,9 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
                 ) : null}
               </div>
             ) : null}
-            {row.sent && row.pdfUrl && !row.paidAt ? (
+            {actions.markPaid ? (
               <div>
-                <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => { setConfirm(confirm === "paid" ? "" : "paid"); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); setPayComplete(false); }}>Mark as paid</button>
+                <button type="button" className="w-fit rounded-full border border-amber-700 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-950" onClick={() => { setConfirm(confirm === "paid" ? "" : "paid"); setPayOn(""); setPayComplete(false); }}>Mark as paid</button>
                 {confirm === "paid" ? (
                   <div className="mt-1 flex flex-col gap-1">
                     <p>{deskConfirmAsk("Mark as paid")}</p>
@@ -392,13 +402,13 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
                     <label className="flex flex-col gap-1">Paid date<input type="date" value={payOn} onChange={(event) => setPayOn(event.target.value)} className="min-h-11 max-w-xs rounded-xl border border-black px-3" /></label>
                     {invoiceCompleteTick(row.invoiceType) ? <label className="flex items-center gap-2"><input type="checkbox" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
                     {invoicePaidJobStatus(row.invoiceType, false) ? <p>The platform job will be set to {statusDisplayLabel(invoicePaidJobStatus(row.invoiceType, false) ?? "")}.</p> : null}
-                    <button type="button" className="w-fit underline" disabled={Boolean(busy)} onClick={() => run("paid", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => result.message))}>{busy === "paid" ? deskBusyLabel : deskConfirmYes}</button>
+                    <button type="button" className="w-fit underline" disabled={Boolean(busy) || !confirmedInvoicePaidDate(payOn)} onClick={() => run("paid", () => postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: row.number, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => result.message))}>{busy === "paid" ? deskBusyLabel : deskConfirmYes}</button>
                     <button type="button" className="w-fit underline" onClick={() => setConfirm("")}>{deskConfirmNo}</button>
                   </div>
                 ) : null}
               </div>
             ) : null}
-            {row.paidAt ? (
+            {actions.undoPaid ? (
               <details>
                 <summary className="cursor-pointer font-semibold">More</summary>
                 <button type="button" className="mt-1 w-fit rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-950" onClick={() => setConfirm(confirm === "undo" ? "" : "undo")}>Undo paid</button>
@@ -412,7 +422,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
                 ) : null}
               </details>
             ) : null}
-            {row.pdfUrl ? (
+            {actions.prepareEmail ? (
               <div>
                 <button type="button" className="font-semibold underline" onClick={() => setConfirm(confirm === "email" ? "" : "email")}>Prepare email</button>
                 {confirm === "email" ? (

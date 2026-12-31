@@ -24,6 +24,14 @@ export function invoicePaidJobStatus(type: string, completeJob: boolean): string
   return label && mapStatus(label) ? label : null;
 }
 
+/** A historical receipt must have an explicitly chosen, real Melbourne calendar date. */
+export function confirmedInvoicePaidDate(value: string, now = new Date()): string | null {
+  const text = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || text > melbourneIssueDate(now)) return null;
+  const parsed = new Date(text + "T00:00:00Z");
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === text ? text : null;
+}
+
 export function paidDateOrToday(value: string, now = new Date()): string {
   const text = value.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;

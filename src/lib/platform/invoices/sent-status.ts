@@ -11,7 +11,7 @@ import { invoicePdfFields } from "@/lib/platform/invoices/notion-draft";
 /** A Notion invoice the desk can mark paid. Sent or Paid counts as sent. */
 export function notionInvoiceDeskState(status: string, paidDate: string): { sent: boolean; paidAt: string } {
   const paid = Boolean(paidDate.trim()) || /^Paid \(/i.test(status);
-  return { sent: paid || /^(?:Sent|Send) \(/i.test(status), paidAt: paid ? paidDate.trim() || "paid" : "" };
+  return { sent: paid || /^(?:Sent|Send) \(/i.test(status.trim()) || /^(?:Sent|Overdue)$/i.test(status.trim()), paidAt: paid ? paidDate.trim() || "paid" : "" };
 }
 
 export function notionSentInvoiceStatus(type: string): string {

@@ -1,7 +1,7 @@
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import { invoiceStatusAllowed, invoiceStatusIsPaid, invoiceStatusJobStatus } from "@/lib/jobs-app/invoice-status";
-import { paidDateOrToday } from "@/lib/platform/billing/invoice-paid";
+import { confirmedInvoicePaidDate } from "@/lib/platform/billing/invoice-paid";
 import { setPlatformJobStatus } from "@/lib/platform/billing/invoice-doc";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -9,6 +9,7 @@ import { neonOwnsJobId } from "@/lib/platform/cutover/owned-check";
 import { enqueueNotionBackup } from "@/lib/platform/cutover/outbox";
 import { invoiceStatusWriteAllowed } from "@/lib/platform/invoices/sent-status";
 import { listNotionInvoicesForJob } from "@/lib/platform/invoices/doc-source";
+import type { NotionInvoiceRow } from "@/lib/platform/invoices/notion-draft";
 import { patchJob } from "@/lib/jobs-app/job-record";
 import { writeInvoiceWithLifecycle } from "@/lib/platform/invoices/lifecycle-write";
 
@@ -40,15 +41,14 @@ function invoiceProperties(status: string, paidDate: string | null): Record<stri
   return properties;
 }
 
-async function notionInvoicePageId(input: {
+async function notionInvoicePageForStatus(input: {
   business: Business;
   jobId: string;
   number: string;
   pageId: string;
   token: string;
   fetchImpl: typeof fetch;
-}): Promise<string> {
-  if (input.pageId.trim()) return input.pageId.trim();
+}): Promise<NotionInvoiceRow | null> {
   const rows = await listNotionInvoicesForJob({
     business: input.business,
     jobId: input.jobId,
@@ -56,7 +56,11 @@ async function notionInvoicePageId(input: {
     token: input.token,
     fetchImpl: input.fetchImpl,
   }).catch(() => []);
-  return rows.find((row) => row.number === input.number.trim())?.pageId ?? "";
+  const matches = rows.filter((row) => row.number === input.number.trim());
+  if (matches.length !== 1) return null;
+  const found = matches[0].pageId;
+  const supplied = input.pageId.trim();
+  return supplied && supplied.replace(/-/g, "") !== found.replace(/-/g, "") ? null : matches[0];
 }
 
 async function patchNotionInvoice(pageId: string, properties: Record<string, unknown>, token: string, fetchImpl: typeof fetch): Promise<boolean> {
@@ -124,14 +128,12 @@ export async function writeInvoiceStatus(input: {
   const status = input.status.trim();
   const fail = (message: string): InvoiceStatusWrite => ({ ok: false, message, status: "", jobStatus: "", owned: false });
   if (!status) return fail("Choose a status. Nothing was changed.");
-  if (!invoiceStatusAllowed(input.business, input.invoiceType, status, input.currentStatus ?? "")) {
-    return fail("That status is not used for this invoice. Nothing was changed.");
-  }
   const paid = invoiceStatusIsPaid(status);
-  const paidDate = paid ? paidDateOrToday(input.paidOn ?? "") : null;
+  const paidDate = paid ? confirmedInvoicePaidDate(input.paidOn ?? "") : null;
+  if (paid && !paidDate) return fail("Choose the actual payment date. Nothing was changed.");
   const properties = invoiceProperties(status, paid ? paidDate : null);
   const owned = await neonOwnsJobId(input.jobId);
-  const pageId = await notionInvoicePageId({
+  const target = await notionInvoicePageForStatus({
     business: input.business,
     jobId: input.jobId,
     number: input.number,
@@ -139,10 +141,16 @@ export async function writeInvoiceStatus(input: {
     token: input.token,
     fetchImpl: input.fetchImpl,
   });
+  if (!target) return fail("This invoice could not be uniquely verified. Nothing was changed.");
+  const pageId = target.pageId;
+  const invoiceType = target.invoiceType || "general";
+  if (input.currentStatus?.trim() !== target.status.trim()) return fail("The invoice status changed. Refresh and review the current record.");
+  if (invoiceStatusIsPaid(target.status) || target.paidDate?.trim()) return fail("This invoice has recorded payment evidence. Use the dedicated payment review instead.");
+  if (!invoiceStatusAllowed(input.business, invoiceType, status, target.status)) return fail("That status is not used for this invoice. Nothing was changed.");
   if (owned) {
     const opened = await openCopy();
     if (!opened) return fail("The copy database is not connected. Nothing was changed.");
-    const id = pageId || input.pageId.trim();
+    const id = pageId;
     if (!id) return fail("This invoice could not be found. Nothing was changed.");
     try {
       const written = await writeOwnedInvoiceStatus({
@@ -174,7 +182,7 @@ export async function writeInvoiceStatus(input: {
     if (!wrote) return fail("The invoice status was not saved. Nothing was changed.");
   }
 
-  const nextJob = invoiceStatusJobStatus(input.invoiceType, status, input.completeJob === true);
+  const nextJob = invoiceStatusJobStatus(invoiceType, status, input.completeJob === true);
   let jobStatus = "";
   if (nextJob) {
     const opened = await openCopy();

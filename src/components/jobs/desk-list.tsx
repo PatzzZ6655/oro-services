@@ -19,7 +19,7 @@ import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision-mark";
 import { fenceDecisionMark, variationDecisionMark } from "@/lib/platform/drive/quote-variation-mark";
 import { showsQuotePdfCheck } from "@/lib/platform/billing/quote-flow";
-import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
+import { confirmedInvoicePaidDate, invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
@@ -962,7 +962,7 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
               {invoiceCompleteTick(invoice.invoiceType ?? "") ? <label className="flex items-center gap-2"><input type="checkbox" checked={payComplete} onChange={(event) => setPayComplete(event.target.checked)} />Mark the platform job Complete</label> : null}
               {invoicePaidJobStatus(invoice.invoiceType ?? "", false) ? <p>The platform job will be set to {invoicePaidJobStatus(invoice.invoiceType ?? "", false)}.</p> : null}
               <p>Move this PDF from Recently to Received?</p>
-              <button type="button" className={quoteAction} onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { say(result.message); setPaidLine({ id: invoice.id, text: result.message }); setPayFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: payOn } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid."))}>Confirm paid</button>
+              <button type="button" className={quoteAction} disabled={!confirmedInvoicePaidDate(payOn)} onClick={() => void postJobs<{ message: string }>("/jobs/api/invoice", { mode: "invoicePaid", business: row.business, jobId: row.jobId, title: row.title, address: row.address, number: invoice.invoiceNumber, paidOn: payOn, completeJob: payComplete, confirm: true }).then((result) => { say(result.message); setPaidLine({ id: invoice.id, text: result.message }); setPayFor(""); setInvoices((current) => current.map((item) => item.id === invoice.id ? { ...item, paidAt: payOn } : item)); }).catch((reason: unknown) => onError(reason instanceof JobsClientError ? reason.message : "The invoice was not marked paid."))}>Confirm paid</button>
               <button type="button" className={quoteAction} onClick={() => setPayFor("")}>Back</button>
             </div>
           ) : null}
@@ -1064,7 +1064,7 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
         {invoices.map((invoice) => (
           <div key={`more-${invoice.id}`} className="flex flex-wrap gap-2">
             {invoice.pdfUrl ? <button type="button" className={quoteAction} onClick={() => setEmailInvoice(invoice)}>Prepare email</button> : null}
-            {invoice.sent && invoice.pdfUrl && !invoice.paidAt ? <button type="button" className={quoteAction} onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())); }}>Mark as paid</button> : null}
+            {invoice.sent && invoice.pdfUrl && !invoice.paidAt ? <button type="button" className={quoteAction} onClick={() => { setPayFor(invoice.id); setUndoFor(""); setPayComplete(false); setPayOn(""); }}>Mark as paid</button> : null}
             {invoice.invoiceType === "final" || invoice.invoiceType === "general" ? <button type="button" className={quoteAction} onClick={() => setPreviewFor((current) => current === invoice.id ? "" : invoice.id)}>Reminder preview</button> : null}
             {invoice.paidAt ? <button type="button" className={quoteAction} onClick={() => { setUndoFor(invoice.id); setPayFor(""); }}>Undo paid</button> : null}
           </div>
