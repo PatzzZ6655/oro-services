@@ -324,8 +324,11 @@ export function invoiceOutsideSendPlan(input: { status: string; paidAt: string; 
   if (input.paidAt.trim() || /^Paid/i.test(input.status)) {
     return { ok: false, message: "This invoice is already paid. Nothing was marked sent.", notionStatus: "", jobStatus: "", emailed: false };
   }
-  if (input.sent || /^(?:Sent|Send) \(/i.test(input.status)) {
+  if (input.sent || /^(?:Sent|Send) \(/i.test(input.status.trim()) || /^(?:Sent|Overdue)$/i.test(input.status.trim())) {
     return { ok: false, message: "This invoice is already sent. Nothing was marked again.", notionStatus: "", jobStatus: "", emailed: false };
+  }
+  if (!["Draft", "Draft Send", "Ready to send (Deposit)_Webhook", "Ready ro send (Stage 1)", "Ready to send (Stage 2)", "Ready to send (Final)"].includes(input.status.trim())) {
+    return { ok: false, message: "This invoice status requires review. Nothing was marked sent.", notionStatus: "", jobStatus: "", emailed: false };
   }
   const type = input.invoiceType.trim() || "general";
   return {
@@ -334,5 +337,21 @@ export function invoiceOutsideSendPlan(input: { status: string; paidAt: string; 
     notionStatus: notionSentInvoiceStatus(type),
     jobStatus: notionInvoicingJobStatus(type),
     emailed: false,
+  };
+}
+
+/** Keep actions aligned with the document's recorded state, not a guessed sent flag. */
+export function invoiceListActions(row: Pick<DocListRow, "jobId" | "number" | "status" | "invoiceType" | "sent" | "paidAt" | "pdfUrl">, duplicate = false) {
+  const identified = Boolean(row.jobId.trim() && row.number.trim() && row.number.trim().toLowerCase() !== "invoice" && !duplicate);
+  const hasPdf = identified && Boolean(row.pdfUrl.trim());
+  const paid = Boolean(row.paidAt.trim() || /^Paid(?:\s|\(|$)/i.test(row.status.trim()));
+  const sent = row.sent || /^(?:Sent|Send) \(/i.test(row.status.trim()) || /^(?:Sent|Overdue)$/i.test(row.status.trim());
+  const closed = /^(?:Bad Debt|Refund|Combined|Void(?:ed)?|Superseded|Credited)$/i.test(row.status.trim());
+  return {
+    identified,
+    markOutside: hasPdf && !paid && !closed && invoiceOutsideSendPlan(row).ok,
+    markPaid: hasPdf && sent && !paid && !closed,
+    prepareEmail: hasPdf && !closed && (paid || sent || invoiceOutsideSendPlan(row).ok),
+    undoPaid: hasPdf && paid && Boolean(row.paidAt.trim()),
   };
 }
