@@ -30,6 +30,7 @@ import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { NextStepCard } from "@/components/jobs/next-step-card";
 import { StepsBoard } from "@/components/jobs/steps-board";
 import { JobWorkspaceNav } from "@/components/jobs/job-workspace-nav";
+import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import { jobWorkspaceBack, jobWorkspaceInitialSection, type JobWorkspaceSection } from "@/lib/jobs-app/job-workspace-route";
 import { CallReturnPrompt, writeCallPending } from "@/components/jobs/step-trigger";
 import { FieldStepChecklist } from "@/components/jobs/field-step-checklist";
@@ -339,22 +340,37 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }
 
   const guide = guidedNext(job.status, job.vacant);
+  const vacantAccess = job.vacant || family?.access === "vacant";
   const nextNeighbour = nextNeighbourProgress(job.neighbour);
+  const scope = withoutScreenshotNote(job.description);
 
   return (
-    <Screen title="Job" back={<BackLink href={backHref} />}>
-      <header className="flex flex-col gap-1">
-        <p className="text-sm">{businessLabel(business)}</p>
-        <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="text-2xl font-semibold underline">{job.address || job.title}</a>
-        <p className="text-base">{stageLine(job.status, { chaseStep: job.chaseStep })}{job.scheduled ? ` · ${job.scheduled.slice(0, 10)}` : ""}</p>
-        {job.vacant || family?.access === "vacant" ? <p className="text-sm font-semibold">Vacant</p> : null}
-        {family?.parent ? <a className="text-sm font-semibold underline" href={`/jobs/job/${family.parent.jobId}?business=${business}`} target="_blank" rel="noopener noreferrer">Parent · {family.parent.stage || family.parent.address || "Open"}</a> : null}
-        {family && family.children.length > 0 ? (
-          <ul className="mt-2 flex flex-col gap-1">
-            {family.children.map((child) => (
-              <li key={child.jobId}><a className="text-sm underline" href={`/jobs/job/${child.jobId}?business=${business}`} target="_blank" rel="noopener noreferrer">{child.address || child.title} · {child.stage}</a></li>
-            ))}
-          </ul>
+    <WorkspaceFrame current="jobs">
+    <Screen title="Work order" compact wide back={<BackLink href={backHref} />}>
+      <header className="flex min-w-0 flex-col gap-2 border-b border-neutral-200 pb-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <p className="font-semibold text-neutral-700">{businessLabel(business)}</p>
+          <span className="rounded-full bg-neutral-100 px-2.5 py-1 font-medium">{stageLine(job.status, { chaseStep: job.chaseStep })}</span>
+          {job.vacant || family?.access === "vacant" ? <span className="font-semibold">Vacant</span> : null}
+        </div>
+        <h2 className="break-words text-xl font-semibold tracking-tight min-[1100px]:text-2xl">{job.address || job.title}</h2>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-neutral-700">
+          {job.address ? <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold underline">Directions</a> : null}
+          {job.scheduled ? <span>Appointment · {job.scheduled.slice(0, 10)}</span> : null}
+          {job.customer ? <span className="break-words">{job.customer}</span> : null}
+        </div>
+        {family?.parent || (family && family.children.length > 0) ? (
+          <details className="text-sm">
+            <summary className="min-h-11 cursor-pointer font-semibold leading-[2.75rem]">Related work orders</summary>
+            {family?.parent ? <a className="inline-flex min-h-11 items-center font-semibold underline" href={`/jobs/job/${family.parent.jobId}?business=${business}`} target="_blank" rel="noopener noreferrer">Parent · {family.parent.stage || family.parent.address || "Open"}</a> : null}
+            {family && family.children.length > 0 ? (
+              <ul className="flex flex-col gap-1">
+                {family.children.map((child) => (
+                  <li key={child.jobId}><a className="inline-flex min-h-11 items-center underline" href={`/jobs/job/${child.jobId}?business=${business}`} target="_blank" rel="noopener noreferrer">{child.address || child.title} · {child.stage}</a></li>
+                ))}
+              </ul>
+            ) : null}
+          </details>
         ) : null}
       </header>
       <JobWorkspaceNav current={workspace} onChange={setWorkspace} documents={quotesLoaded && invoicesLoaded ? quotes.length + invoices.length : null} contacts={job.contacts.length} disabled={Boolean(busy || quoteBusy)} />
@@ -367,9 +383,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         jobId={id}
         job={{ jobId: id, business, status: job.status, vacant: job.vacant, hasEmail: job.contacts.some((contact) => contact.email.includes("@")) }}
       />
+      {workspace === "work" && vacantAccess ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-950">{guidedNext(job.status, true)?.text}</p> : null}
       <section id="job-workspace-work" aria-label="Work" className={workspace === "work" ? "grid gap-4 min-w-0 min-[1100px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[1100px]:items-start" : "hidden"}>
         <div className="flex min-w-0 flex-col gap-4">
         <NextStepCard
+          compact
           jobId={id}
           business={business}
           onSent={() => void load()}
@@ -429,23 +447,28 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         </details>
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-        <details className="rounded-xl border border-neutral-300 px-4 py-3">
-          <summary className="min-h-11 cursor-pointer font-semibold">Change status</summary>
-          <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} />
-        </details>
-        {guide ? (
-          <section className="rounded-2xl border border-black p-4">
-            <p className="text-base">{guide.text}</p>
-            {guide.nextStatus ? (
-              <div className="mt-3">
-                <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} preset={guide.nextStatus} onSaved={() => void load()} />
-                <ActionHint id="confirmChase" />
-              </div>
-            ) : null}
-          </section>
+        {scope ? (
+          <details className="group rounded-xl border border-neutral-200 px-3 py-2">
+            <summary className="min-h-11 cursor-pointer font-semibold">
+              <span className="inline-block leading-[2.75rem]">Work description</span>
+              <span className="mb-2 line-clamp-2 break-words text-sm font-normal leading-relaxed text-neutral-700 group-open:hidden">{scope}</span>
+            </summary>
+            <p className="whitespace-pre-wrap break-words pb-2 text-sm leading-relaxed text-neutral-700">{scope}</p>
+          </details>
         ) : null}
-        <section className="flex flex-col gap-3 rounded-2xl border border-black p-4">
-          <label className="flex min-h-14 items-center gap-3 text-base">
+        {!vacantAccess && guide ? <p className="rounded-xl bg-neutral-50 px-3 py-2 text-sm leading-relaxed text-neutral-700">{guide.text}</p> : null}
+        <details className="rounded-xl border border-neutral-200 px-3 py-2">
+          <summary className="min-h-11 cursor-pointer font-semibold leading-[2.75rem]">Change status</summary>
+          {guide?.nextStatus ? (
+            <div className="mb-3 flex flex-col gap-2 border-b border-neutral-200 pb-3">
+              <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} preset={guide.nextStatus} onSaved={() => void load()} tone="desk" />
+              <ActionHint id="confirmChase" />
+            </div>
+          ) : null}
+          <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} tone="desk" />
+        </details>
+        <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 p-3">
+          <label className="flex min-h-11 items-center gap-3 text-base">
             <input type="checkbox" className="h-6 w-6 accent-black" checked={job.vacant} disabled={Boolean(busy)} onChange={(event) => void run("vacant", { vacant: event.target.checked, date: pickup }, "Saving")} />
             Vacant, collect keys
           </label>
@@ -699,6 +722,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         </div>
       </section>
     </Screen>
+    </WorkspaceFrame>
   );
 }
 
