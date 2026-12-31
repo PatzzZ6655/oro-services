@@ -1,6 +1,6 @@
 import { amountFromDocumentText, documentAmountCacheCurrent, documentAmountCacheSource, driveFileId, type DocumentAmount, type DocumentAmountKind } from "@/lib/jobs-app/doc-amount";
 import { loadDocumentAmountCache, upsertDocumentAmountCache } from "@/lib/jobs-app/doc-amount-cache";
-import { persistQuoteDocumentAmounts, loadFrozenQuoteAmounts, frozenQuoteAmountKey } from "@/lib/jobs-app/quote-amount-store";
+import { loadFrozenQuoteAmounts, frozenQuoteAmountKey } from "@/lib/jobs-app/quote-amount-store";
 import { driveFullAccessToken } from "@/lib/platform/drive/token";
 
 type CacheEntry = { modified: string; amount: DocumentAmount; cacheSource: string; checkedAt: number };
@@ -240,7 +240,7 @@ function applyCurrentCache(row: AmountRow): void {
 }
 
 /** Applies amounts already cached for these files. Does not download documents. */
-export async function applyStoredDocumentAmounts<T extends AmountRow>(rows: T[]): Promise<T[]> {
+async function readCachedDocumentAmounts<T extends AmountRow>(rows: T[]): Promise<T[]> {
   const missing = rows.filter((row) => !row.amountInc.trim());
   const ids = missing.flatMap(fileIds);
   const stored = await loadDocumentAmountCache(ids);
@@ -252,13 +252,34 @@ export async function applyStoredDocumentAmounts<T extends AmountRow>(rows: T[])
   return rows;
 }
 
-/** Uses the quote document amount for display, even when a stored amount is already present. Owned quotes also save that amount. */
+function applyQuoteAmountHint(row:AmountRow,hint:AmountRow):void{
+  const format = (value: string) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(value));
+  const valid = (value: string | undefined): value is string => Boolean(value?.trim() && Number.isFinite(Number(value)));
+  const note = hint.amountNote || (valid(hint.amountInc) ? format(hint.amountInc) + " inc GST" :
+    valid(hint.amountEx) ? format(hint.amountEx) + " ex GST" : "");
+  if (note) row.amountNote = "Document only (not recorded): " + note;
+  if (hint.fenceQuote) row.fenceQuote = true;
+}
+
+/** Desk/list cached reads must also keep quote hints separate from official
+ * amounts. Invoice display behavior is unchanged. */
+export async function applyStoredDocumentAmounts<T extends AmountRow>(rows:T[]):Promise<T[]>{
+  const quotes=rows.filter(row=>row.kind==="quote"&&!row.amountInc.trim()&&!row.amountEx?.trim()&&!row.amountNote?.trim());
+  const hints=quotes.map(row=>({...row}));
+  await readCachedDocumentAmounts([...rows.filter(row=>row.kind!=="quote"),...hints]);
+  for(const [i,hint] of hints.entries())applyQuoteAmountHint(quotes[i]!,hint);
+  return rows;
+}
+
+/** A passive list never changes recorded quote or job totals. A frozen issued
+ * quote has priority; a missing recorded amount may display a labelled file
+ * hint, never a substitute authoritative amount. */
 export async function applyLatestDocumentAmounts<T extends AmountRow>(
   rows: T[],
+  fillMissing = false,
   fetchImpl: typeof fetch = fetch,
 ): Promise<T[]> {
   const frozen = await loadFrozenQuoteAmounts(rows);
-  const mutable = rows.filter(row => row.kind === "invoice" || !frozen.has(frozenQuoteAmountKey(row)));
   const applyFrozen = (amounts: typeof frozen) => {
     for (const row of rows) {
       const amount = row.kind === "invoice" ? undefined : amounts.get(frozenQuoteAmountKey(row));
@@ -270,32 +291,18 @@ export async function applyLatestDocumentAmounts<T extends AmountRow>(
     }
   };
   applyFrozen(frozen);
-  if (!mutable.length) return rows;
-  const ids = mutable.flatMap(fileIds);
-  const stored = await loadDocumentAmountCache(ids);
-  for (const row of mutable) {
-    const kind = rowKind(row);
-    for (const [fileId, cached] of stored) applyCacheRow(fileId, kind, cached);
-  }
-  const token = await googleToken(fetchImpl);
-  if (!token) {
-    for (const row of mutable) applyCurrentCache(row);
-    await persistQuoteDocumentAmounts(mutable);
-    applyFrozen(await loadFrozenQuoteAmounts(mutable));
-    return rows;
-  }
-  const deadline = Date.now() + fillBudgetMs;
-  await mapPool(mutable.filter((row) => fileIds(row).length > 0), fillConcurrency, deadline, async (row) => {
-    if (Date.now() >= deadline) return;
-    const found = await readAmount(row.docId.trim(), row.pdfUrl.trim(), rowKind(row), token, fetchImpl).catch(() => emptyAmount);
-    if (found.amountInc) row.amountInc = found.amountInc;
-    else if (found.note) row.amountNote = found.note;
-    if (found.amountEx) row.amountEx = found.amountEx;
-    if (found.fenceQuote) row.fenceQuote = true;
-  });
-  await persistQuoteDocumentAmounts(mutable);
-  // A link may have been published while Drive was being read.
-  applyFrozen(await loadFrozenQuoteAmounts(mutable));
+  const missing = rows.filter(row => row.kind !== "invoice" &&
+    !frozen.has(frozenQuoteAmountKey(row)) && !row.amountInc.trim() &&
+    !row.amountEx?.trim() && !row.amountNote?.trim());
+  if (!missing.length) return rows;
+  // Use detached copies: the parser/cache may supply a figure but the
+  // authoritative amount fields must remain untouched.
+  const hints = missing.map(row => ({ ...row }));
+  if (fillMissing) await fillMissingDocumentAmounts(hints, fetchImpl);
+  else await readCachedDocumentAmounts(hints);
+  for (const [index, hint] of hints.entries()) applyQuoteAmountHint(missing[index]!,hint);
+  // A link may have been published while the missing file was being read.
+  applyFrozen(await loadFrozenQuoteAmounts(missing));
   return rows;
 }
 
@@ -304,7 +311,7 @@ export async function fillMissingDocumentAmounts<T extends AmountRow>(
   rows: T[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<T[]> {
-  await applyStoredDocumentAmounts(rows);
+  await readCachedDocumentAmounts(rows);
   const missing = rows.filter(rowNeedsDriveRead);
   if (missing.length === 0) return rows;
   const token = await googleToken(fetchImpl);

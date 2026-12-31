@@ -264,7 +264,7 @@ export async function readQuoteAmounts(query: Query, jobId: string, quoteId: str
   return { pdfUrl: sectionText(row.pdfUrl) };
 }
 
-type QuoteFigures = { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string };
+type QuoteFigures = { scope: string; amountEx: string; amountInc: string; depositInc: string; finalInc: string; pdfId?: string; pdfUrl?: string; preserveAmounts?: boolean };
 
 /** Copies figures read from the Doc onto the saved record. Notes and other sentences stay as stored. */
 export function quoteRecordSections(existing: Record<string, unknown>, figures: QuoteFigures): Record<string, unknown> {
@@ -273,10 +273,12 @@ export function quoteRecordSections(existing: Record<string, unknown>, figures: 
     ...existing,
     scope: figures.scope,
     description: figures.scope,
-    amountEx: figures.amountEx,
-    amountInc: figures.amountInc,
-    depositInc: figures.depositInc,
-    finalInc: figures.finalInc,
+    ...(figures.preserveAmounts ? {} : {
+      amountEx: figures.amountEx,
+      amountInc: figures.amountInc,
+      depositInc: figures.depositInc,
+      finalInc: figures.finalInc,
+    }),
     ...(figures.pdfId ? { pdfId: figures.pdfId, pdfUrl } : pdfUrl ? { pdfUrl } : {}),
   };
 }

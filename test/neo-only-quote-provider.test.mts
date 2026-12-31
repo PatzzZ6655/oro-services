@@ -4,7 +4,7 @@ const id='11111111111141118111111111111111';
 
 test('native quote route without a Make URL holds before any allocation if disabled, then creates via current document path only',async t=>{
  const keys=['PLATFORM_NEON_ONLY','QUOTE_CREATE_ENABLED','PLATFORM_NATIVE_QUOTE_WORD','PLATFORM_REAL_QUOTE_WORD','MAKE_QUOTE_EMORO_ONE_URL'];const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));const oldFetch=globalThis.fetch;
- let provider=0,allocated=0,pages=0,copies=0,filled=0,declined=false;
+ let provider=0,allocated=0,pages=0,copies=0,filled=0,pointers=0,declined=false;
  Object.assign(process.env,{PLATFORM_NEON_ONLY:'1',QUOTE_CREATE_ENABLED:'1',PLATFORM_REAL_QUOTE_WORD:'1'});delete process.env.MAKE_QUOTE_EMORO_ONE_URL;delete process.env.PLATFORM_NATIVE_QUOTE_WORD;
  globalThis.fetch=async()=>{provider++;throw Error('no external provider');};
  try{
@@ -15,11 +15,15 @@ test('native quote route without a Make URL holds before any allocation if disab
   const billing=await import('@/lib/platform/billing/quote-store');t.mock.module(new URL('../src/lib/platform/billing/quote-store.ts',import.meta.url).href,{namedExports:{...billing,openBillingQuery:async()=>({query:async()=>[],branch:'fixture'}),allocateShadowNumber:async()=>{allocated++;return 'TEST_Q_S123';}}});
   const token=await import('@/lib/platform/drive/token');t.mock.module(new URL('../src/lib/platform/drive/token.ts',import.meta.url).href,{namedExports:{...token,driveFullAccessToken:async()=> 'fixture'}});
   const word=await import('@/lib/platform/drive/quote-word');t.mock.module(new URL('../src/lib/platform/drive/quote-word.ts',import.meta.url).href,{namedExports:{...word,copyQuoteWord:async()=>{copies++;return {id:'fixture-document-id'};},writeQuoteWordTokens:async()=>{}}});
+  const pointer=await import('@/lib/jobs-app/explicit-quote-amount');
+  t.mock.module(new URL('../src/lib/jobs-app/explicit-quote-amount.ts',import.meta.url).href,{namedExports:{...pointer,saveNativeQuoteDraftDoc:async(_query:unknown,ref:{business:string;jobId:string;pageId:string;number:string;docId:string})=>{
+    assert.deepEqual(ref,{business:'emoro',jobId:id,pageId:'22222222222242228222222222222222',number:'TEST_Q_S123',docId:'fixture-document-id'});pointers++;return true;
+  }}});
   t.mock.module(new URL('../src/lib/platform/billing/schedule.ts',import.meta.url).href,{namedExports:{scheduleBillingTee:async()=>{}}});
   const {POST}=await import('@/app/jobs/api/quote/route');
   const req=()=>new Request('http://localhost:3000/jobs/api/quote',{method:'POST',body:JSON.stringify({mode:'quoteCreate',business:'emoro',jobId:id,title:'TEST Fixture',address:'99 Fictional Road',pricing:'one',amount:'100'})});
   const hold=await POST(req());assert.equal(hold.status,503);assert.match((await hold.json()).message,/Nothing was reserved/);assert.deepEqual([allocated,pages,copies,provider],[0,0,0,0]);
   process.env.PLATFORM_NATIVE_QUOTE_WORD='1';declined=true;const noContacts=await POST(req());assert.equal(noContacts.status,503);assert.deepEqual([allocated,pages,copies,provider],[0,0,0,0]);
-  declined=false;const ready=await POST(req());const result=await ready.json();assert.equal(ready.status,200,JSON.stringify(result));assert.equal(result.status,'created');assert.equal(result.docId,'fixture-document-id');assert.deepEqual([allocated,pages,copies,filled,provider],[1,1,1,1,0]);
+  declined=false;const ready=await POST(req());const result=await ready.json();assert.equal(ready.status,200,JSON.stringify(result));assert.equal(result.status,'created');assert.equal(result.docId,'fixture-document-id');assert.deepEqual([allocated,pages,copies,pointers,filled,provider],[1,1,1,1,1,0]);
  }finally{globalThis.fetch=oldFetch;for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
 });

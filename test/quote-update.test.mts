@@ -50,3 +50,19 @@ test("formal Update does not write amounts or sentences back to the Doc", () => 
   assert.equal(refresh.includes("quoteLeftoverPlaceholderRequests"), false);
   assert.equal(refresh.includes("replaceQuotePdf"), true);
 });
+
+test("an explicitly refreshed multi-option PDF retains existing recorded amounts rather than selecting an option",()=>{
+  const saved=quoteRecordSections({amountEx:"500",amountInc:"550",depositInc:"275",finalInc:"275"},
+    {scope:"Synthetic alternatives",amountEx:"100",amountInc:"110",depositInc:"55",finalInc:"55",pdfId:"new-pdf",pdfUrl:"https://example.invalid/new-pdf",preserveAmounts:true});
+  assert.equal(saved.amountEx,"500");assert.equal(saved.amountInc,"550");
+  assert.equal(saved.depositInc,"275");assert.equal(saved.finalInc,"275");assert.equal(saved.pdfId,"new-pdf");
+});
+
+test("Neon-only Create and Update use authoritative pointer transactions, not the retired Notion backup",()=>{
+ const route=readFileSync(new URL("../src/app/jobs/api/quote/route.ts",import.meta.url),"utf8");
+ const refresh=route.slice(route.indexOf('input.mode === "quoteRefresh"'),route.indexOf('input.mode === "quoteSimple"'));
+ assert.match(refresh,/createVerifiedNativeQuotePdf/);
+ assert.ok(refresh.indexOf("prepareExplicitQuoteAmount") < refresh.indexOf("createVerifiedNativeQuotePdf"));
+ assert.ok(refresh.indexOf("commitExplicitQuoteAmount") < refresh.indexOf("fileQuoteFromDoc"));
+ assert.match(route,/if\(neonOnlyOn\(\)\)\{[\s\S]*?saveNativeQuoteDraftDoc/);
+});

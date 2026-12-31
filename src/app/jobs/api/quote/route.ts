@@ -52,6 +52,7 @@ import { claimFlourishQuoteNumber, flourishNotionCreate, listFlourishQuotes, sav
 import { aftercareRunOpen, realVariationFileEnabled, variationFileOpen } from "@/lib/platform/drive/aftercare-actions";
 import { realSwitchOn } from "@/lib/platform/real-switch";
 import { quotePdfAction, replaceQuotePdf } from "@/lib/platform/drive/quote-pdf";
+import { createVerifiedNativeQuotePdf } from "@/lib/platform/drive/native-quote-retained-pdf";
 import { flourishFolderId } from "@/lib/platform/drive/flourish-quote";
 import { fillFlourishPdf, fillQuoteSideDocs, docLink } from "@/lib/jobs-app/quote-side-docs";
 import { aftercareQuoteRecentFolder } from "@/lib/platform/drive/aftercare-actions";
@@ -62,6 +63,7 @@ import { bricksAcceptanceMatches, bricksInclusiveAmount, bricksIntendedRecipient
 import { approvalPrompt, quotePreviewThread, quoteReply, quoteTestRecipient, replySubject, searchWork, simpleQuoteEmail, type MailNote } from "@/lib/platform/billing/quote-mail";
 import { exportQuotePdf, inspectQuotePdf, quoteDriveToken, quotePdfTextReady, readQuoteDocText } from "@/lib/platform/billing/quote-pdf";
 import { quoteFiguresFromText } from "@/lib/jobs-app/quote-doc";
+import { prepareExplicitQuoteAmount, commitExplicitQuoteAmount, verifyExplicitQuotePdf, saveNativeQuoteDraftDoc } from "@/lib/jobs-app/explicit-quote-amount";
 import { beforePhotoNotes, blindQuoteBrief, customerFacingBrief, filledAmount, linesFromEmail, parseEmailQuoteJson, storedEmails, withoutInspectionCaveat, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { quoteFileLink } from "@/lib/platform/billing/quote-link";
 import { deliverQuoteReply } from "@/lib/platform/billing/quote-send";
@@ -105,7 +107,7 @@ function kept(message: string, page: { pageId: string; quoteId?: string; docId?:
     {
       ok: false,
       error: "upstream",
-      message: `${message} This quote page is kept. Open it in Google Docs. Creating again uses another TEST quote number.`,
+      message: `${message} This quote record is kept. Check the existing draft before creating another.`,
       notionUrl: notionPageUrl(page.pageId),
       quoteId: page.quoteId ?? "",
       docId,
@@ -710,6 +712,11 @@ export async function POST(request: Request) {
       const openedForAmounts = openedForGuard ?? await openBillingQuery();
       const quoteNumber = requestedNumber || figures.quoteId;
       if (protectFormal && openedForAmounts && await frozenFormalMutationBlocked(openedForAmounts.query,{business,jobId,number:figures.quoteId || quoteNumber,pageId,docId})) return jobsJson({ok:false,mode:"quoteRefresh",sent:false,message:frozenQuoteUpdateMessage},409);
+      // Quote lists are passive. Capture the exact original price before any
+      // PDF change so only this explicit Update can commit a new total.
+      const explicitAmount = neonOnlyOn() && !testJob && openedForAmounts
+        ? await prepareExplicitQuoteAmount(openedForAmounts.query, {business,jobId,pageId,number:quoteNumber,docId}, document.text, figures.quoteId)
+        : null;
       const saved = openedForAmounts ? await readQuoteAmounts(openedForAmounts.query, jobId, quoteNumber).catch(() => null) : null;
       const plan = planQuotePdfReplace({ testJob, flagOn, quoteId: quoteNumber || figures.quoteId, docTitle: document.title });
       const realQuote = testJob && (/^EMB_Q_|^EMP_Q_/.test(quoteNumber.trim()) || figures.quoteId.trim() === "EMB_Q_0064");
@@ -717,6 +724,7 @@ export async function POST(request: Request) {
         return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: realQuote ? "A real quote was left unchanged. The PDF was not replaced." : plan.message }, 403);
       }
       let pdfId = "";
+      let pdfPointerSaved = false;
       let pdfUrl = saved?.pdfUrl ?? "";
       let pdfNote = "The PDF was not replaced. Drive is not connected.";
       const connected = await driveIsConnected();
@@ -727,30 +735,51 @@ export async function POST(request: Request) {
           const full = await driveFullAccessToken(fetch);
           if (!full) pdfNote = "The PDF was not replaced. Drive is not connected.";
           else {
-            const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, fetchImpl: fetch });
+            const replaced = explicitAmount
+              ? await createVerifiedNativeQuotePdf({token:full,docId,title:document.title,business,fetchImpl:fetch,
+                  verifyExport:(bytes)=>verifyExplicitQuotePdf(explicitAmount,bytes)})
+              : await replaceQuotePdf({token:full,docId,title:document.title,business,fetchImpl:fetch});
             pdfId = replaced.fileId;
             pdfUrl = quoteFileLink(replaced.fileId, replaced.webViewLink);
-            pdfNote = replaced.retained > 0
+            pdfNote = explicitAmount
+              ? "Saved the new PDF. Previous versions retained."
+              : replaced.retained > 0
               ? `Saved ${replaced.fileName} in Recently. ${replaced.retained} older PDF(s) could not be moved to trash; check before another update.`
               : replaced.trashed === 0
               ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
-            const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
-            if (pageId) {
+            if(explicitAmount&&openedForAmounts){
+              // Commit the exact new file pointer and verified total together.
+              // The old PDF remains accessible if this transaction fails.
+              pdfUrl=quoteFileLink(pdfId,"");
+              pdfPointerSaved=await commitExplicitQuoteAmount(openedForAmounts.query,explicitAmount,{id:pdfId,url:pdfUrl,issueDate:melbourneDate(new Date())}).catch(()=>false);
+              if(!pdfPointerSaved)return jobsJson({ok:false,mode:"quoteRefresh",sent:false,pdfId,pdfUrl,pdfReplaced:true,message:"New PDF saved, previous PDF retained, but the quotation record was not changed. Check before retrying."},409);
+            } else if (pageId) {
               const noted = await saveQuotePdfLink(pageId, replaced.fileId, pdfUrl, fetch, { status: "Quote Pending Approve", issueDate: melbourneDate(new Date()) }).catch(() => false);
+              pdfPointerSaved = noted;
               if (!noted) pdfNote += " The quote page was not updated.";
             }
           }
-        } catch {
-          pdfNote = "The amounts were read. The PDF was not replaced.";
+        } catch (error) {
+          pdfNote = error instanceof Error && error.message === "The exported PDF does not match the verified quotation total."
+            ? error.message + " The previous PDF was retained."
+            : "The amounts were read. The PDF was not replaced.";
         }
       }
+      if(neonOnlyOn()&&!testJob&&(!pdfId||!pdfPointerSaved))
+        return jobsJson({ok:false,mode:"quoteRefresh",sent:false,quoteId:quoteNumber,pdfId,pdfUrl,pdfReplaced:Boolean(pdfId),message:pdfNote+" The recorded quote was not changed."},409);
       const opened = openedForAmounts ?? await openBillingQuery();
-      const refreshed = opened ? await fileQuoteFromDoc({ query: opened.query, business, jobId, quoteId: quoteNumber, figures: { ...figures, pdfId, pdfUrl }, testJob }) : { updated: false, created: false, number: quoteNumber, pdfUrl };
-      const amounts = [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
+      const refreshed = opened ? await fileQuoteFromDoc({ query: opened.query, business, jobId, quoteId: quoteNumber, figures: { ...figures, pdfId, pdfUrl, preserveAmounts: neonOnlyOn() && !testJob && (!explicitAmount?.amount || !pdfId || !pdfPointerSaved) }, testJob }).catch(()=>({updated:false,created:false,number:quoteNumber,pdfUrl})) : { updated: false, created: false, number: quoteNumber, pdfUrl };
+      const amounts = neonOnlyOn() && !testJob && !explicitAmount?.amount ? "" : [figures.amountEx && `${figures.amountEx} ex GST`, figures.amountInc && `${figures.amountInc} incl GST`, figures.depositInc && `deposit ${figures.depositInc}`, figures.finalInc && `final ${figures.finalInc}`].filter(Boolean).join(", ");
       const filed = Boolean(pdfId);
+      let amountNote = "";
+      if (neonOnlyOn() && !testJob) {
+        if (!filed || !pdfPointerSaved) return jobsJson({ok:false,mode:"quoteRefresh",sent:false,quoteId:refreshed.number,pdfId,pdfUrl:quoteFileLink(pdfId,refreshed.pdfUrl||pdfUrl),pdfReplaced:filed,message:pdfNote+" The recorded quote was not changed."},409);
+        amountNote = explicitAmount?.amount ? " Recorded quote amount verified." : " The recorded amount was left unchanged because the document does not establish one fixed total.";
+        if(!refreshed.updated)amountNote+=" The billing copy was not updated; check before sending.";
+      }
       return jobsJson({
-        ok: refreshed.updated || filed,
+        ok: neonOnlyOn() && !testJob ? pdfPointerSaved && refreshed.updated : refreshed.updated || filed,
         mode: "quoteRefresh",
         sent: false,
         quoteId: refreshed.number,
@@ -763,9 +792,9 @@ export async function POST(request: Request) {
         pdfUrl: quoteFileLink(pdfId, refreshed.pdfUrl || pdfUrl),
         pdfReplaced: filed,
         message: filed
-          ? `Quote PDF saved${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+          ? `Quote PDF saved${amounts ? `: ${amounts}` : ""}. ${pdfNote}${amountNote}`
           : refreshed.updated
-            ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}`
+            ? `Quote record updated from the doc${amounts ? `: ${amounts}` : ""}. ${pdfNote}${amountNote}`
             : `The doc was read, but there is no saved quote record to update. ${pdfNote}`,
       });
     } catch (error) {
@@ -1008,7 +1037,11 @@ export async function POST(request: Request) {
             name: quoteWordFileName(business, quoteId, quoteAddress, issueDate),
             fetchImpl: fetch,
           });
-          await writeQuoteDocId(pageId, copied.id, fetch);
+          if(neonOnlyOn()){
+            const opened=await openBillingQuery();
+            if(!opened||!await saveNativeQuoteDraftDoc(opened.query,{business,jobId,pageId,number:quoteId,docId:copied.id}))
+              return kept("The new draft file was created but its authoritative record could not be saved. Do not create another copy.",{pageId,quoteId,docId:copied.id});
+          }else await writeQuoteDocId(pageId, copied.id, fetch);
           await writeQuoteWordTokens({
             token,
             docId: copied.id,

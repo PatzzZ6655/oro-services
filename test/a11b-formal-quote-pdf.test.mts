@@ -193,7 +193,7 @@ test("A11B staff amounts remain frozen for both brands after editable Docs chang
      const store=createSqlOnlineQuoteStore(database.query,{orgId:"oro",requireTransaction:true,formalPdf:true});
      assert.ok((await publishFormalPair(await source(ref),store,now)).ok);
      const row={id:business+"-quote",business,jobId:ref.jobId,number:ref.quoteId,docId:ref.docId,pdfUrl:"",amountInc:"999.00",amountEx:"900.00",amountNote:"stale"};
-     await applyLatestDocumentAmounts([row],(async()=>{throw Error("Frozen quote must not fetch Drive")}) as typeof fetch);
+     await applyLatestDocumentAmounts([row],false,(async()=>{throw Error("Frozen quote must not fetch Drive")}) as typeof fetch);
      assert.equal(row.amountInc,"550.00");assert.equal(row.amountEx,"500.00");assert.equal(row.amountNote,"");
      await persistQuoteDocumentAmounts([{...row,amountInc:"999.00",amountEx:"900.00"}]);
      assert.equal((await database.query<{quoted_amount_ex_gst:string}>("SELECT quoted_amount_ex_gst FROM platform.quotes WHERE notion_id=$1",[row.id]))[0]?.quoted_amount_ex_gst,"500.00");
@@ -273,5 +273,62 @@ test("formal staff refresh/reuse guard protects the exact source without blockin
   assert.ok(refresh.indexOf("frozenFormalMutationBlocked")<refresh.indexOf("quoteDriveToken"));
   const create=route.slice(route.indexOf('input.mode === "quoteCreate"'),route.indexOf('input.mode === "quoteDocRefresh"'));
   assert.ok(create.indexOf("frozenFormalMutationBlocked")<create.indexOf("claimRealQuoteNumber"));
+ }finally{await database.close()}
+});
+
+
+test("explicit quote Update alone commits the exact verified total, retains unrelated jobs and rejects stale, ambiguous or frozen identity",async()=>{
+ const database=await db();
+ try{
+   await database.query(readFileSync(new URL("../db/migrations/013_platform_job_edits.sql",import.meta.url),"utf8"));
+   await database.query("ALTER TABLE platform.quotes ADD COLUMN IF NOT EXISTS inactive boolean DEFAULT false");
+   const {prepareExplicitQuoteAmount,commitExplicitQuoteAmount,verifyExplicitQuotePdf,saveNativeQuoteDraftDoc}=await import("@/lib/jobs-app/explicit-quote-amount");
+   const ref={...qref(),jobId:"explicit-job",quoteId:"EMB_Q_9997",docId:"explicit-doc"};
+   await addQuote(database,ref);
+   await database.query("UPDATE platform.jobs SET amount_ex_gst=500 WHERE notion_id=$1",[ref.jobId]);
+   const row={business:ref.business,jobId:ref.jobId,number:ref.quoteId,pageId:"emoro-quote",docId:ref.docId};
+   const text="Estimated Total (excl. GST): $600.00\nEstimated Total (incl. GST): $660.00";
+   const read=()=>database.query<{amount:string}>("SELECT quoted_amount_ex_gst::text AS amount FROM platform.quotes WHERE notion_id=$1",[row.pageId]);
+   const prepared=await prepareExplicitQuoteAmount(database.query,row,text,ref.quoteId);
+   assert.ok(prepared);
+   await verifyExplicitQuotePdf(prepared!,await pdf("Quote No: "+ref.quoteId+"\n"+text));
+   await assert.rejects(verifyExplicitQuotePdf(prepared!,await pdf("Quote No: "+ref.quoteId+"\nEstimated Total (excl. GST): $500.00\nEstimated Total (incl. GST): $550.00")),/does not match/);
+   assert.equal((await read())[0]?.amount,"500.00");
+   for (const bad of [{...row,business:"emporo" as const},{...row,jobId:"wrong-job"},{...row,docId:"wrong-doc"},{...row,number:"EMB_Q_9999"}]){
+     await assert.rejects(prepareExplicitQuoteAmount(database.query,bad,text,ref.quoteId),/matched exactly/);
+   }
+   await assert.rejects(prepareExplicitQuoteAmount(database.query,row,"Estimated Total (excl. GST): $400.00\nEstimated Total (incl. GST): $660.00",ref.quoteId),/disagree/);
+   assert.equal((await prepareExplicitQuoteAmount(database.query,row,"Estimated Total (incl. GST): $330.00\nEstimated Total (incl. GST): $440.00",ref.quoteId))?.amount,null);
+   assert.equal(await commitExplicitQuoteAmount(database.query,prepared!,{id:"synthetic-pdf-first",url:"https://drive.google.com/file/d/synthetic-pdf-first/view",issueDate:"2026-12-31"}),true);
+   assert.equal((await read())[0]?.amount,"600.00");
+   const pointers=await database.query<{label:string;external_id:string|null;url:string|null}>("SELECT label,external_id,url FROM platform.documents WHERE parent_id=$1 ORDER BY label",[row.pageId]);
+   assert.equal(pointers.find(x=>x.label==="quote_pdf")?.external_id,"synthetic-pdf-first");
+   assert.equal(pointers.find(x=>x.label==="quote_url")?.url,"https://drive.google.com/file/d/synthetic-pdf-first/view");
+   assert.equal(pointers.find(x=>x.label==="quote_doc")?.external_id,ref.docId);
+   assert.equal((await database.query<{amount:string}>("SELECT amount_ex_gst::text AS amount FROM platform.jobs WHERE notion_id=$1",[ref.jobId]))[0]?.amount,"600.00");
+   assert.equal(await commitExplicitQuoteAmount(database.query,prepared!),false);
+   const another={...row,number:"EMB_Q_9996",pageId:"other-quote",docId:"other-doc"};
+   await database.query("INSERT INTO platform.quotes(notion_id,business,quote_number,job_id,status,quoted_amount_ex_gst) VALUES($1,'emoro',$2,$3,'Draft',600)",[another.pageId,another.number,another.jobId]);
+   await database.query("INSERT INTO platform.documents(id,business,parent_kind,parent_id,label,external_id) VALUES('duplicate-doc','emoro','quote',$1,'quote_doc',$2)",[another.pageId,ref.docId]);
+   await assert.rejects(prepareExplicitQuoteAmount(database.query,row,text,ref.quoteId),/matched exactly/);
+   await database.query("DELETE FROM platform.documents WHERE id='duplicate-doc'");
+   assert.equal(await saveNativeQuoteDraftDoc(database.query,another),true);
+   assert.equal(await saveNativeQuoteDraftDoc(database.query,another),true);
+   assert.equal(await saveNativeQuoteDraftDoc(database.query,{...another,docId:"wrong-replacement"}),false);
+   assert.equal(await saveNativeQuoteDraftDoc(database.query,{...another,business:"emporo"}),false);
+   const next=await prepareExplicitQuoteAmount(database.query,row,"Estimated Total (excl. GST): $700.00\nEstimated Total (incl. GST): $770.00",ref.quoteId);
+   assert.ok(next);
+   assert.equal(await commitExplicitQuoteAmount(database.query,next!),true);
+   assert.equal((await read())[0]?.amount,"700.00");
+   assert.equal((await database.query<{amount:string}>("SELECT amount_ex_gst::text AS amount FROM platform.jobs WHERE notion_id=$1",[ref.jobId]))[0]?.amount,"600.00");
+   const frozen={...qref("emporo"),jobId:"frozen-explicit-job",docId:"frozen-explicit-doc"};
+   await addQuote(database,frozen);
+   const frozenRef={business:frozen.business,jobId:frozen.jobId,number:frozen.quoteId,pageId:"emporo-quote",docId:frozen.docId};
+   const wouldChange=await prepareExplicitQuoteAmount(database.query,frozenRef,text,frozen.quoteId);
+   assert.ok(wouldChange);
+   const store=createSqlOnlineQuoteStore(database.query,{orgId:"oro",requireTransaction:true,formalPdf:true});
+   assert.ok((await publishFormalPair(await source(frozen),store,now)).ok);
+   assert.equal(await commitExplicitQuoteAmount(database.query,wouldChange!),false);
+   assert.equal((await database.query<{amount:string}>("SELECT quoted_amount_ex_gst::text AS amount FROM platform.quotes WHERE notion_id='emporo-quote'"))[0]?.amount,"500.00");
  }finally{await database.close()}
 });

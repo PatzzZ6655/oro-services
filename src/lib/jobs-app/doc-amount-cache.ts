@@ -71,7 +71,7 @@ export async function loadDocumentAmountCache(fileIds: string[]): Promise<Map<st
   if (ids.length === 0) return found;
   const query = await cacheQuery();
   if (!query) return found;
-  if (!(await ensureTable(query))) return found;
+  // Reads must not create/alter the cache table. Migration 047 owns it.
   try {
     const rows = await query<{
       file_id: string;
