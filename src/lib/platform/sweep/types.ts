@@ -35,11 +35,13 @@ export type BoxPersonalFolder = (typeof boxPersonalFolders)[number];
 
 export const companyFolders = [
   "01_Company_Registration",
-  "02_Licences_Insurance",
-  "03_Vehicles",
-  "04_Bank_Tax",
-  "05_Engineering_Reference",
+  "02_Trademarks_IP",
+  "03_Licences_Certificates",
+  "04_Insurance",
+  "05_Banking_Tax_Super",
   "06_Contracts_Templates",
+  "07_Projects_Drawings",
+  "07_Trade_References",
 ] as const;
 export type CompanyFolder = (typeof companyFolders)[number];
 
@@ -139,7 +141,7 @@ export type SweepSnapshot = {
   deletesFiles: false;
   overwritesFiles: false;
   banner: "Read-Only Sweep (Suggestions Only — Zero Moves / Uploads)";
-  sourceMode: "sample" | "live" | "mixed";
+  sourceMode: "sample" | "live" | "mixed" | "unavailable";
   scannedAt: string;
   sources: SweepSourceHealth[];
   counts: SweepCounts;

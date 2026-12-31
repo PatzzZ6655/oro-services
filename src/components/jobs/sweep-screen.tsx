@@ -63,6 +63,7 @@ function ItemBadges({ item }: { item: SweepClassifiedItem }) {
 
 function ItemActions({
   item,
+  previewAvailable,
   sensitiveConfirmed,
   approvedDestination,
   approvedFolderPath,
@@ -73,6 +74,7 @@ function ItemActions({
   onExecute,
 }: {
   item: SweepClassifiedItem;
+  previewAvailable: boolean;
   sensitiveConfirmed: boolean;
   approvedDestination: string;
   approvedFolderPath: string;
@@ -82,6 +84,9 @@ function ItemActions({
   onFolderChange: (value: string) => void;
   onExecute: () => void;
 }) {
+  if (!previewAvailable) {
+    return <p className="mt-3 text-sm text-neutral-600">Suggestion only. Real copy and verification are not yet enabled.</p>;
+  }
   const duplicate = item.dedupeStatus === "exact_duplicate";
   const needsManual = item.suggestedDestination === "manual_review";
   const blockedSensitive = item.sensitiveRequiresManual && !sensitiveConfirmed;
@@ -224,6 +229,7 @@ export function SweepScreen() {
 
   function actionsFor(item: SweepClassifiedItem) {
     return {
+      previewAvailable: snapshot?.sourceMode === "sample",
       sensitiveConfirmed: sensitiveConfirm[item.sourceKey] === true,
       approvedDestination: manualDestination[item.sourceKey] ?? "",
       approvedFolderPath: manualFolder[item.sourceKey] ?? "",
@@ -263,7 +269,7 @@ export function SweepScreen() {
           </JobsButton>
           {snapshot?.sourceMode ? (
             <span className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
-              Source: {snapshot.sourceMode}
+              Source: {snapshot.sourceMode === "mixed" ? "Live · some sources unavailable" : snapshot.sourceMode === "sample" ? "Demo only" : snapshot.sourceMode}
             </span>
           ) : null}
           {(snapshot?.sources ?? []).map((chip) => (

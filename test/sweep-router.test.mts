@@ -34,21 +34,17 @@ test("expired Chinese passport routes to Box Archive and is never deleted", () =
   assert.match(expired.evidenceSummary, /Archive|Deletion is never recommended/i);
 });
 
-test("company vehicles 2EX6YY and 1FL4ID route to Dropbox company and never Box", () => {
-  const emoroVehicle = routeSweepDocument({
-    filename: "2EX6YY-rego.pdf",
-    textHint: "Company vehicle 2EX6YY registration certificate",
-  });
-  const emporoVehicle = routeSweepDocument({
-    filename: "1FL4ID-rego.pdf",
-    textHint: "Company vehicle 1FL4ID registration certificate",
-  });
-  assert.equal(emoroVehicle.suggestedDestination, "dropbox_emoro");
-  assert.equal(emporoVehicle.suggestedDestination, "dropbox_emporo");
-  assert.match(emoroVehicle.suggestedFolderPath, /^\/Emoro Building\/03_Vehicles$/);
-  assert.match(emporoVehicle.suggestedFolderPath, /^\/Emporo Plumbing\/03_Vehicles$/);
-  assert.notEqual(emoroVehicle.suggestedDestination, "box_personal");
-  assert.notEqual(emporoVehicle.suggestedDestination, "box_personal");
+test("vehicle identifier alone cannot infer entity or invent a Vehicles folder", () => {
+  for (const filename of ["1ZZ2ZZ-rego.pdf", "9ZZ9ZZ-rego.pdf"]) {
+    const row = routeSweepDocument({ filename, textHint: "Company vehicle registration certificate" });
+    assert.equal(row.suggestedDestination, "manual_review");
+    assert.equal(row.suggestedFolderPath, "");
+  }
+  const policy = routeSweepDocument({ filename: "Emoro-company-vehicle-insurance.pdf", textHint: "Emoro Building insurance policy" });
+  assert.equal(policy.suggestedDestination, "dropbox_emoro");
+  assert.equal(policy.suggestedFolderPath, "/Emoro Building/04_Insurance");
+  const registration = routeSweepDocument({ filename: "Emporo-vehicle-rego.pdf", textHint: "Emporo Plumbing company vehicle registration certificate" });
+  assert.equal(registration.suggestedDestination, "manual_review");
 });
 
 test("Emoro and Emporo company records stay in separate Dropbox trees", () => {
@@ -66,6 +62,7 @@ test("Emoro and Emporo company records stay in separate Dropbox trees", () => {
   assert.match(emporo.suggestedFolderPath, /^\/Emporo Plumbing\//);
   assert.equal(emoro.suggestedFolderPath.includes("Emporo"), false);
   assert.equal(emporo.suggestedFolderPath.includes("Emoro"), false);
+  assert.equal(emporo.suggestedFolderPath, "/Emporo Plumbing/03_Licences_Certificates");
 });
 
 test("Cert IV units and BPC exam materials route to OneDrive Study", () => {
@@ -105,5 +102,12 @@ test("personal documents never route to Dropbox and company documents never rout
     if (item.filename.includes("2EX6YY") || item.filename.includes("1FL4ID") || item.filename.includes("Emoro") || item.filename.includes("Emporo")) {
       assert.notEqual(item.suggestedDestination, "box_personal");
     }
+  }
+});
+
+
+test("unmatched or cross-brand job references remain in manual review", () => {
+  for (const filename of ["invoice.pdf", "Emoro-EMP-1002-quote.pdf"]) {
+    assert.equal(routeSweepDocument({ filename }).suggestedDestination, "manual_review");
   }
 });

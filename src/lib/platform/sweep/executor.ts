@@ -123,19 +123,15 @@ export function isolationBlockReason(item: SweepClassifiedItem, destination: Swe
   if (personal && (destination === "dropbox_emoro" || destination === "dropbox_emporo")) {
     return "Personal identity documents cannot be routed to Dropbox company.";
   }
-  if (item.suggestedDestination === "dropbox_emoro" && destination === "dropbox_emporo") {
+  if ((item.suggestedDestination === "dropbox_emoro" || item.businessKey.startsWith("emoro:")) && destination === "dropbox_emporo") {
     return "Emoro company files cannot be routed to Dropbox Emporo.";
   }
-  if (item.suggestedDestination === "dropbox_emporo" && destination === "dropbox_emoro") {
+  if ((item.suggestedDestination === "dropbox_emporo" || item.businessKey.startsWith("emporo:")) && destination === "dropbox_emoro") {
     return "Emporo company files cannot be routed to Dropbox Emoro.";
   }
   return "";
 }
 
-function liveExecutionAllowed(input: SweepExecuteInput): boolean {
-  if (input.liveOptIn === true) return Boolean(input.liveAdapter);
-  return process.env.SWEEP_LIVE_EXECUTION === "1" && Boolean(input.liveAdapter);
-}
 
 function blockedRecord(base: Omit<SweepExecutionRecord, "status" | "blockReason" | "verifiedMatch" | "copiedSha256" | "resolvedFilename" | "errorMessage"> & {
   resolvedFilename?: string;
@@ -202,8 +198,7 @@ export async function executeSweepCopy(input: SweepExecuteInput): Promise<SweepE
   const resolved = resolveDestination(item, input);
   const destination = resolved.destination ?? "platform_job";
   const folderPath = resolved.folderPath;
-  const idempotencyKey = (input.idempotencyKey ?? "").trim()
-    || defaultSweepIdempotencyKey(item, destination, folderPath);
+  const idempotencyKey = defaultSweepIdempotencyKey(item, destination, folderPath);
   const source = sourceFor(item, input.source);
   const sourceSha256 = (source.sha256 || item.contentSha256).trim().toLowerCase();
 
@@ -249,8 +244,11 @@ export async function executeSweepCopy(input: SweepExecuteInput): Promise<SweepE
     return finishBlocked("Unknown execution mode. Sweep execution fails closed to dry-run.");
   }
 
-  if (requestedMode === "live" && !liveExecutionAllowed(input)) {
-    return finishBlocked("Live execution is blocked until Pat authorizes a server opt-in flag and a live adapter.");
+  // The old memory ledger cannot safely enable live copy, including via
+  // SWEEP_LIVE_EXECUTION or caller-provided opt-in. A13 will use a separate
+  // durable and verified service.
+  if (requestedMode === "live") {
+    return finishBlocked("Live execution is blocked until the durable archive service is ready.");
   }
 
   if (resolved.blockReason || !resolved.destination) {
@@ -266,10 +264,13 @@ export async function executeSweepCopy(input: SweepExecuteInput): Promise<SweepE
     return finishBlocked("Sensitive documents require explicit per-item confirmation before Copy → Verify → Register.");
   }
 
-  const mode: SweepExecutionMode = requestedMode === "live" ? "live" : "dry_run";
-  const adapter = mode === "live"
-    ? input.liveAdapter
-    : (input.destinationAdapter ?? memoryDryRunAdapter);
+  if (!source.bytes || source.filename !== item.filename || source.bytes.length !== item.sizeBytes
+    || !hexDigestsEqual(sourceSha256, item.contentSha256)
+    || !hexDigestsEqual(sha256Bytes(source.bytes), item.contentSha256)) {
+    return finishBlocked("Exact source bytes, size and SHA-256 must match before any copy.");
+  }
+  const mode: SweepExecutionMode = "dry_run";
+  const adapter = input.destinationAdapter ?? memoryDryRunAdapter;
   if (!adapter) {
     return finishBlocked("No destination adapter is available. Execution fails closed.");
   }
@@ -279,7 +280,7 @@ export async function executeSweepCopy(input: SweepExecuteInput): Promise<SweepE
     const names = await resolveNonOverwriteFilename(adapter, folderPath, item.filename, sourceSha256);
     await adapter.copyFile({ ...source, sha256: sourceSha256, filename: names.resolvedFilename }, names.targetPath);
     const copiedSha256 = String(await adapter.readSha256(names.targetPath)).trim().toLowerCase();
-    const sourceBytesMatch = source.bytes ? hexDigestsEqual(sha256Bytes(source.bytes), sourceSha256) : true;
+    const sourceBytesMatch = hexDigestsEqual(sha256Bytes(source.bytes), sourceSha256);
     const verifiedMatch = sourceBytesMatch && hexDigestsEqual(copiedSha256, sourceSha256);
 
     if (!verifiedMatch) {

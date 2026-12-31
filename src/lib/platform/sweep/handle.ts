@@ -27,7 +27,8 @@ function snapshotFrom(
   scannedAt: string,
 ): SweepSnapshot {
   const live = sources.some((source) => source.status === "live");
-  const sample = sources.some((source) => source.status === "sample" || source.status === "error");
+  const sample = sources.some((source) => source.status === "sample");
+  const unavailable = sources.some((source) => source.status === "error" || source.status === "unconfigured");
   return {
     ok: true,
     readOnly: true,
@@ -38,7 +39,7 @@ function snapshotFrom(
     deletesFiles: false,
     overwritesFiles: false,
     banner: sweepBanner,
-    sourceMode: live && sample ? "mixed" : live ? "live" : "sample",
+    sourceMode: live && unavailable ? "mixed" : live ? "live" : sample ? "sample" : "unavailable",
     scannedAt,
     sources,
     counts: countSweepItems(items),
@@ -75,8 +76,14 @@ export async function runSweepScan(input: { source?: unknown }): Promise<SweepSn
     results.push(await readSweepAdapter(pair.live, pair.sample));
   }
 
-  const items = classifySweepItems(results.flatMap((result) => result.items));
-  const sources: SweepSourceHealth[] = results.map((result) => ({
+  // Demo rows are only available when no provider is configured. Never blend
+  // demo documents with real or failed account scans.
+  const productionScan = adapters.some((pair) => pair.live.configured);
+  const visible = results.map((result) => productionScan && result.status === "sample"
+    ? { ...result, status: "unconfigured" as const, items: [] }
+    : result);
+  const items = classifySweepItems(visible.flatMap((result) => result.items));
+  const sources: SweepSourceHealth[] = visible.map((result) => ({
     source: result.source,
     status: result.status,
     label: sourceLabel(result.source),

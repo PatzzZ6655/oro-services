@@ -38,6 +38,9 @@ async function findSweepItem(sourceKey: string): Promise<SweepClassifiedItem | u
 }
 
 export async function runSweepExecute(input: SweepExecuteRequest, approvedBy: string): Promise<SweepExecuteResponse> {
+  if (input.mode !== undefined && input.mode !== "dry_run") {
+    throw new Error("This endpoint only accepts dry-run previews.");
+  }
   const sourceKey = textOf(input.sourceKey);
   if (!sourceKey) {
     throw new Error("Choose a sweep item before Copy → Verify → Register.");
@@ -47,7 +50,11 @@ export async function runSweepExecute(input: SweepExecuteRequest, approvedBy: st
     throw new Error("That sweep item is not in the current read-only scan.");
   }
 
+  if (lastSweepSnapshot()?.sourceMode !== "sample") {
+    throw new Error("Real files are suggestions only until the verified archive service is enabled.");
+  }
   const bytes = sampleSweepBytesFor(item.sourceKey);
+  if (!bytes) throw new Error("Sample bytes unavailable; no verification was performed.");
   const execution = await executeSweepCopy({
     item,
     source: {
@@ -59,7 +66,6 @@ export async function runSweepExecute(input: SweepExecuteRequest, approvedBy: st
     approvedDestination: textOf(input.approvedDestination) || undefined,
     approvedFolderPath: textOf(input.approvedFolderPath) || undefined,
     explicitSensitiveApproval: input.explicitSensitiveApproval === true,
-    idempotencyKey: textOf(input.idempotencyKey) || undefined,
     mode: "dry_run",
     liveOptIn: false,
   });
