@@ -18,7 +18,8 @@ import { businessLabel, isBusiness } from "@/lib/jobs-app/types";
 import { focusedTodayRow, prioritizeTodayRows, todayFocusGroup, todayFocusKey } from "@/lib/jobs-app/today-focus";
 import { jobWorkspaceHref } from "@/lib/jobs-app/job-workspace-route";
 import { mapsHref } from "@/lib/jobs-app/address";
-import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
+import { hiddenName } from "@/lib/platform/jobs/edit";
+import { contactReviewBeforeBooking, usableContactEmail, usableContactPhone } from "@/lib/jobs-app/contact-review";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import { clearVisitIfMatches, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
@@ -209,7 +210,7 @@ export function HomeScreen() {
         <ul className="grid gap-2">
           {visibleWaiting.map((item, index) => {
             const job = jobByKey.get(todayFocusKey(item));
-            const phone = job?.tenantPhone && !hiddenPhone(job.tenantPhone) ? normalizePhone(job.tenantPhone) : null;
+            const phone = job?.tenantPhone && usableContactPhone({name:job.tenant,phone:job.tenantPhone}) ? normalizePhone(job.tenantPhone) : null;
             const tenant = hiddenName(job?.tenant ?? item.tenant ?? "") ? "" : (job?.tenant || item.tenant);
             const contact = jobContactLine({
               tenant,
@@ -301,12 +302,16 @@ function TodayFocusPanel({ row, job, stale }: { row: TodoRow; job: TodoJob; stal
 
 function asTodo(job: NoteJob): TodoJob {
   const test = isSmsTestJob(job.title) || isSmsTestJob(job.address) || isSmsTestJob(job.tenant);
+  const contact = {name:job.tenant,phone:job.tenantPhone,email:job.tenantEmail};
+  const hasPhone = usableContactPhone(contact);
+  const hasEmail = usableContactEmail(contact);
   return {
     ...job,
+    contactReview: contactReviewBeforeBooking({...job,hasPhone,hasEmail}),
     introStatus: job.introEmailStatus,
     introAt: job.introEmailAt,
-    hasTenantPhone: job.vacant === true || Boolean(job.tenantPhone?.trim()),
-    hasTenantEmail: Boolean(job.tenantEmail?.includes("@")),
+    hasTenantPhone: job.vacant === true || hasPhone,
+    hasTenantEmail: hasEmail,
     vacant: job.vacant === true,
     contactParty: job.contactParty,
     customer: job.customer,
