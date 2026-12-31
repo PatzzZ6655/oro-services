@@ -4,6 +4,7 @@ import {HistoricalFinancialPanel} from "./historical-financial-panel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
+import { withExclusiveAction } from "@/lib/jobs-app/action-gate";
 import {FormalArchiveLinks} from "@/components/jobs/formal-archive-links";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { invoiceSentPhrase } from "@/lib/platform/billing/invoice-mail";
@@ -105,6 +106,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const [neighbourImpact, setNeighbourImpact] = useState("");
   const [confirmNeighbour, setConfirmNeighbour] = useState(false);
   const [busy, setBusy] = useState("");
+  const quoteActionLock = useRef(false);
+  const [quoteBusy, setQuoteBusy] = useState("");
   const [failed, setFailed] = useState("");
   const [quotes, setQuotes] = useState<ListedQuote[]>([]);
   const [financialReview,setFinancialReview]=useState(false);
@@ -252,6 +255,24 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     } finally {
       setBusy("");
     }
+  }
+
+  async function updateQuote(quote: ListedQuote, payload: Record<string, unknown>, fallbackError: string, fallbackStatus?: string) {
+    await withExclusiveAction(quoteActionLock, async () => {
+      setQuoteBusy(quote.pageId);
+      setError("");
+      setNote("");
+      try {
+        const result = await postJobs<{ message?: string; status?: string }>("/jobs/api/quote", { business, jobId: id, ...payload });
+        setNote(result.message || "Saved.");
+        const status = result.status || fallbackStatus;
+        if (status) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status } : item));
+      } catch (reason) {
+        setError(reason instanceof JobsClientError ? reason.message : fallbackError);
+      } finally {
+        setQuoteBusy("");
+      }
+    });
   }
 
   if (!job && !error) return <Screen title="Job"><Spinner label="Opening" /></Screen>;
@@ -405,16 +426,17 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
               {quoteDecision && quote.source === "formal" ? (
                 <label className="flex flex-col gap-1 text-base">
                   Accepted / Rejected
-                  <select value={quoteDecisionMark(quote.status)} onChange={(event) => {
+                  <select disabled={Boolean(busy || quoteBusy)} aria-busy={quoteBusy === quote.pageId} value={quoteDecisionMark(quote.status)} onChange={(event) => {
                     const value = event.target.value;
                     if (value !== "approve" && value !== "reject") return;
-                    void postJobs<{ message: string; status?: string }>("/jobs/api/quote", { mode: "quoteDecision", decision: value, business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address }).then((result) => { setNote(result.message); if (result.status) setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: result.status || item.status } : item)); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The quote was not filed."));
+                    void updateQuote(quote, { mode: "quoteDecision", decision: value, pageId: quote.pageId, title: job.title, address: job.address }, "The quote was not filed.");
                   }} className={fieldClass}>
                     <option value="">Not marked</option>
                     <option value="approve">Accepted</option>
                     <option value="reject">Rejected</option>
                   </select>
                   <ActionHint id="quoteAccept" />
+                  {quoteBusy === quote.pageId ? <span role="status" className="text-sm text-neutral-500">Saving…</span> : null}
                 </label>
               ) : null}
               {quoteVariation && quote.source === "formal" ? (
@@ -422,25 +444,33 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
                   <div className="flex flex-col gap-2">
                     <p className="text-base">{deskConfirmAsk("Variation")}</p>
                     <p className="text-xs text-neutral-500">{actionHint("deskConfirm")}</p>
-                    <JobsButton type="button" disabled={Boolean(busy)} onClick={() => {
-                      setBusy("variation");
-                      void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address }).then((result) => { setNote(result.message); setVariationAsk(""); refreshInvoices(job); }).catch(() => setError("The variation was not filed.")).finally(() => setBusy(""));
+                    <JobsButton type="button" disabled={Boolean(busy || quoteBusy)} onClick={() => {
+                      void withExclusiveAction(quoteActionLock, async () => {
+                        setBusy("variation");
+                        setError("");
+                        setNote("");
+                        try {
+                          const result = await postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteVariation", action: "next", business, jobId: id, pageId: quote.pageId, title: job.title, address: job.address });
+                          setNote(result.message); setVariationAsk(""); refreshInvoices(job);
+                        } catch { setError("The variation was not filed."); }
+                        finally { setBusy(""); }
+                      });
                     }}>{busy === "variation" ? deskBusyLabel : deskConfirmYes}</JobsButton>
-                    <JobsButton type="button" variant="outline" onClick={() => setVariationAsk("")}>{deskConfirmNo}</JobsButton>
+                    <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => setVariationAsk("")}>{deskConfirmNo}</JobsButton>
                   </div>
                 ) : (
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => setVariationAsk(quote.pageId)}>Variation</JobsButton>
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => setVariationAsk(quote.pageId)}>Variation</JobsButton>
                 )
               ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status !== "accepted" ? (
-                <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message || "Saved as accepted."); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "accepted" } : item)); }).catch((reason: unknown) => setError(reason instanceof JobsClientError ? reason.message : "The quote was not marked accepted."))}>
-                  Mark accepted
+                <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => void updateQuote(quote, { mode: "quoteAccept", title: job.title, address: job.address, number: quote.quoteId }, "The quote was not marked accepted.", "accepted")}>
+                  {quoteBusy === quote.pageId ? deskBusyLabel : "Mark accepted"}
                 </JobsButton>
               ) : null}
               {quote.quoteId && showsQuotePdfCheck(job.title, job.address) && quote.status === "draft" ? (
                 <>
-                  <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId: id, title: job.title, address: job.address, number: quote.quoteId }).then((result) => { setNote(result.message); setQuotes((current) => current.map((item) => item.pageId === quote.pageId ? { ...item, status: "sent" } : item)); }).catch(() => setError("The shadow quote was not updated."))}>
-                    Mark sent
+                  <JobsButton type="button" variant="outline" disabled={Boolean(busy || quoteBusy)} onClick={() => void updateQuote(quote, { mode: "quoteMarkSent", title: job.title, address: job.address, number: quote.quoteId }, "The shadow quote was not updated.", "sent")}>
+                    {quoteBusy === quote.pageId ? deskBusyLabel : "Mark sent"}
                   </JobsButton>
                   <ActionHint id="quoteMarkSent" />
                 </>
