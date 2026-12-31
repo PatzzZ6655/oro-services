@@ -18,3 +18,8 @@ export function jobsHomeShouldReload(input: {
   if (input.visibilityState === "hidden") return false;
   return input.type === "visibilitychange" || input.type === "focus";
 }
+
+/** Prevent only a downward vertical pull at the top of Today. */
+export function preventTodayPullGesture(input: {dx:number;dy:number;scrolled:boolean}): boolean {
+  return !input.scrolled && input.dy > 8 && input.dy > Math.abs(input.dx);
+}

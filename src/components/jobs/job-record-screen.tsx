@@ -45,7 +45,7 @@ import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
-import { stageLine } from "@/lib/job-status/stage";
+import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import type { JobFamily } from "@/lib/platform/jobs/job-link";
 
 const groups: { role: ContactRole; title: string }[] = [
@@ -368,7 +368,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       <header className="flex min-w-0 flex-col gap-2 border-b border-neutral-200 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <p className="font-semibold text-neutral-700">{businessLabel(business)}</p>
-          <span className="rounded-full bg-neutral-100 px-2.5 py-1 font-medium">{stageLine(job.status, { chaseStep: job.chaseStep })}</span>
+          <span className="rounded-full bg-neutral-100 px-2.5 py-1 font-medium">{statusDisplayLabel(job.status) || "Needs review"}</span>
           {job.vacant || family?.access === "vacant" ? <span className="font-semibold">Vacant</span> : null}
         </div>
         <h2 className="break-words text-xl font-semibold tracking-tight min-[1100px]:text-2xl">{job.address || job.title}</h2>

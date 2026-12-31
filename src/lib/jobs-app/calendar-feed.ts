@@ -1,4 +1,5 @@
 import type { Query } from "@/lib/jobs/queries";
+import { dailyQueueScope } from "@/lib/jobs-app/daily-queue-scope";
 import { isTestJob } from "@/lib/platform/test-job";
 import { dedupeCalendar, googleTone, isPlatformCopy, type GoogleMatch, type VisitMatch } from "@/lib/jobs-app/calendar-dedupe";
 import { placeholderContactName, placeholderContactPhone } from "@/lib/platform/automations/flows";
@@ -373,20 +374,24 @@ export type UnscheduledJob = {
 };
 
 const unscheduledSql = `SELECT j.notion_id AS id, j.business, COALESCE(j.address, '') AS address, COALESCE(j.title, '') AS title,
+      COALESCE(c.name, '') AS customer,
       COALESCE(NULLIF(j.status_raw, ''), NULLIF(j.status, ''), '') AS status, COALESCE(j.scheduled_at, '') AS scheduled,
       COALESCE((SELECT string_agg(COALESCE(t.phone, ''), ',') FROM platform.job_tenants t WHERE t.job_id = j.notion_id), '') AS phones,
       (SELECT count(*) FROM platform.job_visits v WHERE v.job_id = j.notion_id AND btrim(v.visit_date) <> '')::text AS visits
     FROM platform.jobs j
+    LEFT JOIN platform.contacts c ON c.notion_id = j.customer_id
     WHERE COALESCE(j.scheduled_at, '') = ''
+      AND COALESCE(j.inactive, false) = false
       AND ${SQL_JOB_EXCLUDE_STAGE2C_J}`;
 
 export async function loadUnscheduled(query: Query, testOnly: boolean): Promise<UnscheduledJob[]> {
-  const rows = await query<{ id: string; business: string; address: string; title: string; status: string; scheduled: string; phones: string; visits: string }>(unscheduledSql);
+  const rows = await query<{ id: string; business: string; address: string; title: string; customer: string; status: string; scheduled: string; phones: string; visits: string }>(unscheduledSql);
   const backupPages = await loadNativeBackupPages(query);
   return rows.flatMap((row) => {
     if (isMappedNativeCopy(row.id, backupPages)) return [];
     const phones = (row.phones ?? "").split(",").map((phone) => phone.trim()).filter(Boolean);
     if (testOnly && !isTestJob(phones)) return [];
+    if (!testOnly && dailyQueueScope({title: row.title, customer: row.customer, address: row.address, status: row.status}) !== "work") return [];
     if (!unscheduledJob(row.status ?? "", row.scheduled ?? "", Number(row.visits ?? "0"))) return [];
     if (row.business !== "emoro" && row.business !== "emporo") return [];
     return [{
