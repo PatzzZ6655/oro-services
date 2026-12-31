@@ -122,9 +122,10 @@ test("desktop inferred checklist has no log id, and the shared checklist only re
   const job = readFileSync(new URL("../src/components/jobs/job-record-screen.tsx", import.meta.url), "utf8");
   assert.equal(checklist.includes(".catch(() => undefined)"), false);
   assert.equal(checklist.includes('if (!logId) return'), false);
-  assert.match(checklist, /appendStepLog/);
+  assert.doesNotMatch(checklist, /appendStepLog/);
+  assert.match(checklist, /if \(!hasLog\) return false/);
   assert.match(checklist, /The checklist was not saved/);
-  assert.match(checklist, /if \(!saved\) return/);
+  assert.match(checklist, /if \(!await save\(/);
   assert.match(checklist, /setChecklist\(next\)/);
   assert.match(route, /updateJobStepChecklist\(\{ id: logId, jobId, business, checklist \}\)/);
   assert.match(route, /undoJobStepLog\(\{ id: logId, jobId, business \}\)/);

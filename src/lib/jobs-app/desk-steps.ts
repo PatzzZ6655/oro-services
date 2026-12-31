@@ -137,7 +137,7 @@ export function deskStageStepKey(job: StepJobContext, inferred: InferredStepFact
   if (/contacting tenant 2/i.test(status)) return "contacting_2";
   if (/contacting/i.test(status) || text(inferred.firstBookingAt)) return "contacting_1";
   const intro = text(inferred.introStatus).toLowerCase().replace(/\s+/g, "");
-  if (intro === "sent" || intro === "queued" || intro === "alreadysent") return "first_contact_sms";
+  if (intro === "sent" || intro === "alreadysent") return "first_contact_sms";
   return "intro_email";
 }
 
@@ -156,10 +156,11 @@ export function deskDefaultChecklist(input: {
   if (input.logged?.stepKey) {
     return { logId: input.logged.logId, stepKey: input.logged.stepKey };
   }
-  const live = liveStepLogs([...input.logs, ...inferredStepEntries(input.jobId, input.business, input.inferred ?? {})]);
+  const owned = input.logs.filter((entry) => compactJobId(entry.jobId) === compactJobId(input.jobId) && entry.business === input.business);
+  const live = liveStepLogs([...owned, ...inferredStepEntries(input.jobId, input.business, input.inferred ?? {})]);
   const latest = live[0] ?? null;
   if (latest) {
-    // Inferred ticks have no job_step_log row. The checklist creates one on the first save.
+    // Inferred snapshots have no job_step_log row. Keep them suggestion-only.
     return {
       logId: latest.id.startsWith("inferred:") ? "" : latest.id,
       stepKey: latest.stepKey,
