@@ -3,7 +3,7 @@ import test from "node:test";
 import { readSweepAdapter } from "@/lib/platform/sweep/adapters";
 import { classifySweepItems } from "@/lib/platform/sweep/classify";
 import { createDryRunDestinationAdapter, sha256Bytes } from "@/lib/platform/sweep/destinations";
-import { createMemorySweepExecutionLedger, executeSweepCopy } from "@/lib/platform/sweep/executor";
+import { createMemorySweepExecutionLedger, executeSweepCopy, isolationBlockReason } from "@/lib/platform/sweep/executor";
 
 const bytes = new TextEncoder().encode("synthetic archive fixture");
 const sha = sha256Bytes(bytes);
@@ -50,4 +50,10 @@ test("caller idempotency key variations cannot replay same preview", async () =>
   const second = await executeSweepCopy({ item, source, approvedBy: "demo@example.test", idempotencyKey: "two", destinationAdapter: adapter, ledger });
   assert.equal(second.status, "blocked");
   assert.equal(adapter.listPaths().length, 1);
+});
+
+
+test("unidentified vehicle classification cannot be manually redirected to personal Box",()=>{
+ const [vehicle]=classifySweepItems([{sourceType:"google_drive_file",sourceAccount:"demo@example.test",externalId:"vehicle-fixture",filename:"1ZZ2ZZ.pdf",sizeBytes:bytes.length,mimeType:"application/pdf",contentSha256:sha}]);
+ assert.equal(vehicle.suggestedDestination,"manual_review");assert.match(isolationBlockReason(vehicle,"box_personal"),/Box personal/);
 });

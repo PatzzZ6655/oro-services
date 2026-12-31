@@ -1,4 +1,4 @@
-import { redactSensitiveText, redactedEvidenceSummary, isSensitiveDocument } from "@/lib/platform/sweep/redact";
+import { redactSensitiveText, redactedEvidenceSummary, isSensitiveDocument, normalizeSweepText } from "@/lib/platform/sweep/redact";
 import type {
   BoxPersonalFolder,
   CompanyFolder,
@@ -168,7 +168,8 @@ function looksJob(text: string): boolean {
  * Expired identity documents go to Archive. Deletion is never recommended.
  */
 export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
-  const text = haystack(input);
+  const raw = haystack(input);
+  const text = normalizeSweepText(raw);
   const sensitive = sensitiveFor(text);
   const personal = looksPersonal(text);
   const company = looksCompany(text);
@@ -177,9 +178,12 @@ export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
   const plateMatch = vehiclePlatePattern.exec(text);
   const plate = plateMatch?.[1]?.toUpperCase() ?? "";
   const companyOwner = companyFromText(text);
-  const explicitOwner = companyFromText([input.filename, input.subject, input.snippet, input.textHint].filter(Boolean).join(" "));
+  const explicitOwner = companyFromText(normalizeSweepText([input.filename, input.subject, input.snippet, input.textHint].filter(Boolean).join(" ")));
   const vehicle = Boolean(plate) || vehicleRecordPattern.test(text);
-  const businessRef = extractBusinessRef(text, input.filename);
+  const businessRef = extractBusinessRef(raw, input.filename);
+  if (job && sensitive) {
+    return finish({ suggestedDestination: "manual_review", suggestedFolderPath: "", confidence: "low", sensitiveRequiresManual: true, scope: "unknown", docType: "sensitive_job_conflict", businessRef: "sensitive-review", kind: "Sensitive file and job reference need confirmation" });
+  }
 
   if ((personal && company) || companyOwner === "both" || (study && (personal || company || job) && !certIvPattern.test(text) && !bpcPattern.test(text))) {
     return finish({
@@ -196,7 +200,7 @@ export function routeSweepDocument(input: SweepRouteInput): SweepRouteResult {
   }
 
   if (job && !personal && !study && !companyDocPattern.test(text) && !vehicle) {
-    const jobRef = jobNumberPattern.exec(text)?.[1]?.replace(/\s+/g, "").toUpperCase();
+    const jobRef = jobNumberPattern.exec(raw)?.[1]?.replace(/\s+/g, "").replace(/-+$/, "").toUpperCase();
     if (!jobRef || (companyOwner === "emoro" && jobRef.startsWith("EMP")) || (companyOwner === "emporo" && jobRef.startsWith("EMB"))) {
       return finish({ suggestedDestination: "manual_review", suggestedFolderPath: "", confidence: "low", sensitiveRequiresManual: sensitive, scope: "unknown", docType: "ambiguous_job", businessRef, kind: "Job reference needs confirmation" });
     }

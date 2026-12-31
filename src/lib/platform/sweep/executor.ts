@@ -41,11 +41,11 @@ export type SweepExecuteInput = {
   now?: Date;
 };
 
-const vehiclePlatePattern = /\b(2EX6YY|1FL4ID)\b/i;
+const vehiclePlatePattern = /(?<![A-Z0-9])[0-9][A-Z]{2}[0-9][A-Z]{2}(?![A-Z0-9])/i;
 const personalIdentityPattern =
   /\b(passport|visa|citizenship|driver'?s?[\s_-]*licen[cs]e|birth\s+certificate|medicare|identity)\b/i;
 const companyDocPattern =
-  /\b(company\s+registration|asic|company\s+vehicle|rego|emoro|emporo|2EX6YY|1FL4ID)\b/i;
+  /\b(company\s+registration|asic|company\s+vehicle|rego|emoro|emporo)\b/i;
 
 let memoryLedger = createMemorySweepExecutionLedger();
 let memoryDryRunAdapter = createDryRunDestinationAdapter();
@@ -109,6 +109,7 @@ export function isolationBlockReason(item: SweepClassifiedItem, destination: Swe
   const text = haystack(item);
   const company = item.suggestedDestination === "dropbox_emoro"
     || item.suggestedDestination === "dropbox_emporo"
+    || item.businessKey.includes(":vehicle:")
     || vehiclePlatePattern.test(text)
     || companyDocPattern.test(text)
     || item.businessKey.startsWith("emoro:")

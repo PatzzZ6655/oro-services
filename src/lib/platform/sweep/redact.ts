@@ -1,21 +1,25 @@
 const sensitiveKindPattern =
   /\b(passport|driver'?s?\s*licen[cs]e|medicare|tfn|tax\s*file(?:\s*number)?|smsf|bank\s*statement|payroll|tax\s*id|abn|account\s*number|bsb)\b/i;
 
-const passportNumberPattern = /\b[A-Z]{1,2}\d{7,8}\b/g;
-const medicarePattern = /\b\d{4}\s?\d{5}\s?\d{1,2}\b/g;
-const tfnPattern = /\b\d{3}\s?\d{3}\s?\d{2,3}\b/g;
-const bsbPattern = /\b\d{3}-?\d{3}\b/g;
+const passportNumberPattern = /(?<![A-Z0-9])[A-Z]{1,2}\d{7,8}(?!\d)/gi;
+const medicarePattern = /(?<!\d)\d{4}\s?\d{5}\s?\d{1,2}(?!\d)/g;
+const tfnPattern = /(?<!\d)\d{3}\s?\d{3}\s?\d{2,3}(?!\d)/g;
+const bsbPattern = /(?<!\d)\d{3}\s?\d{3}(?!\d)/g;
 const accountPattern = /\b(?:account(?:\s*(?:no|number|#))?|acct)[:\s#-]*\d{5,12}\b/gi;
-const longDigitPattern = /\b\d{6,12}\b/g;
+const longDigitPattern = /(?<!\d)\d{6,}(?!\d)/g;
 const labelledIdPattern =
   /\b(?:passport|licen[cs]e|medicare|tfn|tax\s*file|member|policy|customer)\s*(?:no|number|#|id)?[:\s#-]*[A-Z0-9-]{5,}\b/gi;
 
+export function normalizeSweepText(text: string): string {
+  return text.normalize("NFKC").replace(/[_-]+/g, " ");
+}
+
 export function isSensitiveDocument(text: string): boolean {
-  return sensitiveKindPattern.test(text);
+  return sensitiveKindPattern.test(normalizeSweepText(text)) || containsRawIdentifier(text);
 }
 
 export function redactSensitiveText(value: string): string {
-  return value
+  return normalizeSweepText(value)
     .replace(labelledIdPattern, "[redacted-id]")
     .replace(accountPattern, "account [redacted]")
     .replace(passportNumberPattern, "[redacted-id]")
@@ -28,11 +32,11 @@ export function redactSensitiveText(value: string): string {
 }
 
 export function containsRawIdentifier(value: string): boolean {
-  return (
-    /\b\d{3}-?\d{3}\b/.test(value)
-    || /\b\d{6,12}\b/.test(value)
-    || /\b[A-Z]{1,2}\d{7,8}\b/.test(value)
-  );
+  const normalized = normalizeSweepText(value);
+  return /(?<!\d)\d{6,}(?!\d)/.test(normalized)
+    || /(?<!\d)\d{3}\s\d{3}(?:\s\d{2,3})?(?!\d)/.test(normalized)
+    || /(?<!\d)\d{4}\s\d{5}\s?\d{1,2}(?!\d)/.test(normalized)
+    || /(?<![A-Z0-9])[A-Z]{1,2}\d{7,8}(?!\d)/i.test(normalized);
 }
 
 export function redactedEvidenceSummary(parts: {

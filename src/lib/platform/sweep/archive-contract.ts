@@ -8,14 +8,15 @@ export type ArchiveManifest = Readonly<{
   sourceAccountId: string; sourceObjectId: string; sourceRevision: string;
   sha256: string; sizeBytes: number;
   targetAccountId: string; targetRootId: string; targetFolderId: string;
+  targetObjectId: string; mimeType: string; sharingSha256: string;
   filename: string; sensitive: boolean;
 }>;
 export type ArchiveApproval = Readonly<{
   ref: string; manifestHash: string; approvedBy: string; sensitiveConfirmed: boolean;
 }>;
-export type ArchiveTarget = Readonly<Pick<ArchiveManifest, "orgId" | "legalEntityId" | "scopeId" | "sourceAccountId" | "targetAccountId" | "targetRootId" | "targetFolderId">>;
-export type ArchiveSource = Readonly<Pick<ArchiveManifest, "sourceAccountId" | "sourceObjectId" | "sourceRevision"> & { bytes: Uint8Array }>;
-export type ArchiveCopy = Readonly<Pick<ArchiveManifest, "targetAccountId" | "targetRootId" | "targetFolderId" | "filename"> & { objectId: string; marker: string }>;
+export type ArchiveTarget = Readonly<Pick<ArchiveManifest, "orgId" | "legalEntityId" | "scopeId" | "sourceAccountId" | "targetAccountId" | "targetRootId" | "targetFolderId" | "sharingSha256">>;
+export type ArchiveSource = Readonly<Pick<ArchiveManifest, "sourceAccountId" | "sourceObjectId" | "sourceRevision" | "mimeType"> & { bytes: Uint8Array }>;
+export type ArchiveCopy = Readonly<Pick<ArchiveManifest, "targetAccountId" | "targetRootId" | "targetFolderId" | "filename" | "mimeType" | "sharingSha256"> & { objectId: string; marker: string; parents: readonly string[]; trashed: boolean; appProperties: Readonly<Record<string,string>> }>;
 export type ArchiveEvent =
   | { state: "unknown"; objectId: null; verifiedSha: null }
   | { state: "copied"; objectId: string; verifiedSha: null }
@@ -30,6 +31,9 @@ export interface ArchiveProvider {
   // Implementations must read exact bytes/revision and use native atomic
   // create-only semantics, never exists→overwrite or implicit version change.
   readSource(m: ArchiveManifest): Promise<ArchiveSource>;
+  // Inspect the actual target ancestry and sharing boundary before copying.
+  // An actual provider must repeat this check before its create-only call.
+  inspectTarget(m: ArchiveManifest): Promise<ArchiveTarget>;
   createOnly(m: ArchiveManifest, marker: string, bytes: Uint8Array): Promise<ArchiveCopy>;
   readCopy(m: ArchiveManifest, copy: ArchiveCopy): Promise<ArchiveCopy & { bytes: Uint8Array }>;
 }
@@ -41,28 +45,35 @@ export function archiveManifestHash(m: ArchiveManifest): string {
   // Fixed field order; no caller-controlled extra properties, whitespace
   // normalization, inferred paths, or mutable fields in the approved hash.
   return createHash("sha256").update(JSON.stringify([
-    "a13-drive-v1", m.orgId, m.legalEntityId, m.scopeId, m.sourceAccountId,
+    "a13-drive-v2", m.orgId, m.legalEntityId, m.scopeId, m.sourceAccountId,
     m.sourceObjectId, m.sourceRevision, m.sha256, m.sizeBytes, m.targetAccountId,
-    m.targetRootId, m.targetFolderId, m.filename, m.sensitive,
+    m.targetRootId, m.targetFolderId, m.targetObjectId, m.mimeType, m.sharingSha256, m.filename, m.sensitive,
   ])).digest("hex");
 }
 function validManifest(m: ArchiveManifest): boolean {
   return [m.orgId, m.legalEntityId, m.scopeId, m.sourceAccountId, m.sourceObjectId,
-    m.sourceRevision, m.targetAccountId, m.targetRootId, m.targetFolderId].every(x => typeof x === "string" && ids.test(x))
-    && hash.test(m.sha256) && Number.isSafeInteger(m.sizeBytes) && m.sizeBytes > 0 && m.sizeBytes <= 25 * 1024 * 1024
+    m.sourceRevision, m.targetAccountId, m.targetRootId, m.targetFolderId, m.targetObjectId].every(x => typeof x === "string" && ids.test(x))
+    && typeof m.sha256 === "string" && hash.test(m.sha256)
+    && typeof m.sharingSha256 === "string" && hash.test(m.sharingSha256)
+    && m.targetObjectId !== m.sourceObjectId
+    && ["application/octet-stream", "application/pdf", "text/plain", "image/jpeg", "image/png"].includes(m.mimeType)
+    && Number.isSafeInteger(m.sizeBytes) && m.sizeBytes > 0 && m.sizeBytes <= 25 * 1024 * 1024
     && typeof m.sensitive === "boolean" && typeof m.filename === "string" && m.filename.length > 0 && m.filename.length <= 180
     && m.filename === m.filename.trim() && !/[\\/\u0000-\u001f\u007f]/.test(m.filename) && !/^\.{1,2}$/.test(m.filename)
     && !containsRawIdentifier(m.filename) && (!isSensitiveDocument(m.filename) || m.sensitive);
 }
 function approvedTarget(m: ArchiveManifest, t: ArchiveTarget): boolean {
-  return m.orgId === t.orgId && m.legalEntityId === t.legalEntityId && m.scopeId === t.scopeId && m.sourceAccountId === t.sourceAccountId
-    && m.targetAccountId === t.targetAccountId && m.targetRootId === t.targetRootId && m.targetFolderId === t.targetFolderId;
+  return Boolean(t) && m.orgId === t.orgId && m.legalEntityId === t.legalEntityId && m.scopeId === t.scopeId && m.sourceAccountId === t.sourceAccountId
+    && m.targetAccountId === t.targetAccountId && m.targetRootId === t.targetRootId && m.targetFolderId === t.targetFolderId && m.sharingSha256 === t.sharingSha256;
 }
 function copyMatches(m: ArchiveManifest, marker: string, copy: ArchiveCopy): boolean {
   return typeof copy.objectId === "string" && ids.test(copy.objectId)
-    && !(m.sourceAccountId === m.targetAccountId && m.sourceObjectId === copy.objectId)
+    && copy.objectId === m.targetObjectId && copy.objectId !== m.sourceObjectId
     && copy.marker === marker && copy.targetAccountId === m.targetAccountId && copy.targetRootId === m.targetRootId
-    && copy.targetFolderId === m.targetFolderId && copy.filename === m.filename;
+    && copy.targetFolderId === m.targetFolderId && copy.filename === m.filename
+    && Array.isArray(copy.parents) && copy.parents.length === 1 && copy.parents[0] === m.targetFolderId
+    && copy.trashed === false && copy.mimeType === m.mimeType && copy.sharingSha256 === m.sharingSha256
+    && copy.appProperties?.a13Manifest === marker;
 }
 export async function archiveOnce(args: {
   manifest: ArchiveManifest;
@@ -74,23 +85,26 @@ export async function archiveOnce(args: {
 }): Promise<ArchiveResult> {
   const m = Object.freeze({ ...args.manifest });
   const a = Object.freeze({ ...args.approval });
+  if (!validManifest(m) || !approvedTarget(m, args.verifiedTarget)) return "blocked";
   const marker = archiveManifestHash(m);
-  if (!validManifest(m) || !approvedTarget(m, args.verifiedTarget)
-    || a.manifestHash !== marker || !ids.test(a.ref) || !ids.test(a.approvedBy)
+  if (a.manifestHash !== marker || typeof a.ref !== "string" || typeof a.approvedBy !== "string"
+    || !ids.test(a.ref) || !ids.test(a.approvedBy) || typeof a.sensitiveConfirmed !== "boolean"
     || (m.sensitive && a.sensitiveConfirmed !== true)) return "blocked";
   let bytes: Uint8Array;
   try {
     const src = await args.provider.readSource(m);
     if (src.sourceAccountId !== m.sourceAccountId || src.sourceObjectId !== m.sourceObjectId || src.sourceRevision !== m.sourceRevision
-      || !(src.bytes instanceof Uint8Array)) return "blocked";
+      || src.mimeType !== m.mimeType || !(src.bytes instanceof Uint8Array)) return "blocked";
     bytes = new Uint8Array(src.bytes);
     if (bytes.length !== m.sizeBytes || shaArchiveBytes(bytes) !== m.sha256) return "blocked";
+    if (!approvedTarget(m, await args.provider.inspectTarget(m))) return "blocked";
   } catch { return "blocked"; }
   // Reservation commit must be acknowledged before the only copy attempt.
   // A transport failure after reservation is intentionally held, never retried.
   try { if (!await args.ledger.reserve(m, a)) return "already_reserved"; } catch { return "unknown"; }
   let copy: ArchiveCopy;
   try {
+    if (!approvedTarget(m, await args.provider.inspectTarget(m))) throw new Error("target-boundary-changed");
     const result = await args.provider.createOnly(m, marker, new Uint8Array(bytes));
     copy = Object.freeze({ ...result });
     if (!copyMatches(m, marker, copy)) throw new Error("copy-metadata-mismatch");
@@ -107,4 +121,32 @@ export async function archiveOnce(args: {
   } catch { return "copied"; }
   try { await args.ledger.append(marker, { state: "registered", objectId: copy.objectId, verifiedSha: m.sha256 }); } catch { return "verified"; }
   return "registered";
+}
+
+// Read-only recovery evidence. A trusted caller must first read the admitted
+// reservation and confirm the operator's authority. Never retry create and
+// never append a ledger event or promote an unknown intent from this helper.
+export async function inspectHeldArchive(args: {
+  manifest: ArchiveManifest; reservationHash: string; verifiedTarget: ArchiveTarget;
+  provider: Pick<ArchiveProvider,"inspectTarget" | "readCopy">;
+}): Promise<"verified_copy" | "held"> {
+  const m = Object.freeze({ ...args.manifest });
+  if (!validManifest(m) || !approvedTarget(m, args.verifiedTarget)) return "held";
+  const marker = archiveManifestHash(m);
+  if (marker !== args.reservationHash) return "held";
+  try {
+    if (!approvedTarget(m, await args.provider.inspectTarget(m))) return "held";
+    const expected: ArchiveCopy = {
+      objectId: m.targetObjectId, marker,
+      targetAccountId: m.targetAccountId, targetRootId: m.targetRootId, targetFolderId: m.targetFolderId,
+      filename: m.filename, mimeType: m.mimeType, sharingSha256: m.sharingSha256,
+      parents: [m.targetFolderId], trashed: false, appProperties: { a13Manifest: marker },
+    };
+    // Provider must GET by exact pre-generated ID, not return supplied expected
+    // metadata or infer missing permissions. Hash actual readback bytes.
+    const actual = await args.provider.readCopy(m, expected);
+    return copyMatches(m, marker, actual) && actual.bytes instanceof Uint8Array
+      && actual.bytes.length === m.sizeBytes && shaArchiveBytes(actual.bytes) === m.sha256
+      ? "verified_copy" : "held";
+  } catch { return "held"; }
 }

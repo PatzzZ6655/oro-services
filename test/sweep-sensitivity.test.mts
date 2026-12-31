@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classifySweepItems } from "@/lib/platform/sweep/classify";
-import { containsRawIdentifier, redactSensitiveText } from "@/lib/platform/sweep/redact";
+import { containsRawIdentifier, redactSensitiveText, isSensitiveDocument } from "@/lib/platform/sweep/redact";
 import { routeSweepDocument } from "@/lib/platform/sweep/router";
 
 test("passport, TFN, BSB, and account numbers are redacted and lock manual confirm", () => {
@@ -50,4 +50,11 @@ test("classified sample summaries never keep raw identifiers", () => {
   ]);
   assert.equal(items[0]?.sensitiveRequiresManual, true);
   assert.equal(containsRawIdentifier(items[0]?.evidenceSummary ?? ""), false);
+});
+
+
+test("separator, lowercase and Unicode identifiers stay sensitive; job prefixes remain manual",()=>{
+ for(const filename of ["my_passport.pdf","driver_licence.pdf","bank_statement_2026.pdf","xy9876543.pdf","tfn_987654321.pdf","bsb_987654.pdf","ｘｙ９８７６５４３.pdf"]){assert.equal(isSensitiveDocument(filename),true);assert.equal(routeSweepDocument({filename}).sensitiveRequiresManual,true);}
+ for(const filename of ["EMB-1001-my_passport.pdf","EMB-1001-tfn_987654321.pdf"]){const x=routeSweepDocument({filename});assert.equal(x.suggestedDestination,"manual_review");assert.equal(x.sensitiveRequiresManual,true);assert.equal(containsRawIdentifier(x.evidenceSummary),false);}
+ for(const text of ["passport_xy9876543.pdf","tfn_987654321.pdf","bsb_987654.pdf"]){assert.equal(containsRawIdentifier(text),true);assert.equal(containsRawIdentifier(redactSensitiveText(text)),false);}
 });
