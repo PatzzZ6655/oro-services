@@ -1,7 +1,6 @@
 import { deskMainOf } from "@/lib/jobs-app/desk-list";
-import { jobNextView, jobStepLinks } from "@/lib/jobs-app/next-step";
 import {
-  hidePlaceholderTenant,
+  workbenchNextStepLabel,
   isUrgentJob,
   officialJobStatus,
 } from "@/lib/platform/workbench/job-facade";
@@ -127,14 +126,19 @@ function overdueVisit(job: JobCoreRecord, now: string): boolean {
   const at = Date.parse(now);
   if (!Number.isFinite(scheduled) || !Number.isFinite(at)) return false;
   if (jobIsClosed(job)) return false;
-  return scheduled < at && deskMainOf(job.status) !== "complete";
+  const main = deskMainOf(job.status);
+  // Historical visits attached to invoicing or completed work are not missed visits.
+  return scheduled < at && (main === "contacting" || main === "quoting" || main === "in_progress");
 }
 
 function missingSteps(job: JobCoreRecord): string[] {
   const missing: string[] = [];
   const intro = (job.introStatus ?? "").trim().toLowerCase();
-  if (intro && intro !== "sent" && intro !== "queued" && intro !== "skipped") missing.push("intro");
-  if (!intro && !job.emailThreadId) missing.push("intro");
+  const status = job.status.trim();
+  const main = deskMainOf(status);
+  const needsIntro = (main === "new" || main === "contacting" && !/^(scheduled|job key appointing)$/i.test(status)) && !job.vacant && Boolean(job.tenantEmail?.trim());
+  if (needsIntro && intro && !["sent", "queued", "skipped", "already sent", "alreadysent"].includes(intro)) missing.push("intro");
+  if (needsIntro && !intro && !job.emailThreadId) missing.push("intro");
   if (/quoting/i.test(job.status) && (job.quoteState === "draft" || job.quoteState === "none" || !job.quoteState)) {
     missing.push("quote");
   }
@@ -147,23 +151,6 @@ function missingSteps(job: JobCoreRecord): string[] {
   return [...new Set(missing)];
 }
 
-function nextStepLabel(job: JobCoreRecord): string {
-  const view = jobNextView(
-    {
-      status: job.status,
-      createdAt: job.createdAt,
-      introStatus: job.introStatus,
-      scheduled: job.scheduled,
-      quoteState: job.quoteState === "draft" || job.quoteState === "sent" || job.quoteState === "accepted" || job.quoteState === "variation" || job.quoteState === "none" ? job.quoteState : "",
-      invoiceState: job.invoiceState === "draft" || job.invoiceState === "sent" || job.invoiceState === "paid" || job.invoiceState === "none" ? job.invoiceState : "",
-      vacant: job.vacant,
-      hasTenantPhone: Boolean(job.tenantPhone.trim()) && !hidePlaceholderTenant(job.tenantName, job.tenantPhone),
-      tenant: job.tenantName,
-    },
-    jobStepLinks({ jobId: job.jobId, business: job.business }),
-  );
-  return view.action?.label || view.stage || "Review job";
-}
 
 function externalEvidence(refs: readonly IntelligenceEvidenceRef[]): IntelligenceEvidenceRef[] {
   return refs.filter((item) => item.source !== "platform");
@@ -216,7 +203,7 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
   const emptyEvidence = input.evidence.length === 0 && input.calendarEvents.length === 0;
   const insufficient = input.dataStale || emptyEvidence || (noExternal && !closed);
 
-  let currentBlocker = nextStepLabel(input.job);
+  let currentBlocker = workbenchNextStepLabel(input.job);
   let suggestedNextStep = currentBlocker;
   let confidence: RuleEvaluation["confidence"] = "medium";
 
@@ -258,7 +245,7 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
     confidence = "medium";
   } else if (calendarHit) {
     currentBlocker = "Visit is on the calendar.";
-    suggestedNextStep = nextStepLabel(input.job);
+    suggestedNextStep = workbenchNextStepLabel(input.job);
     confidence = "high";
   }
 
