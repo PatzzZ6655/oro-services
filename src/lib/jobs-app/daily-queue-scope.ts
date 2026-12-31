@@ -14,3 +14,9 @@ export function dailyQueueScope(job: DailyQueueFacts): "work" | "review" | "test
   if (!(job.address ?? "").trim() || !(job.status ?? "").trim()) return "review";
   return "work";
 }
+
+/** Closed or cancelled records remain searchable but don't require daily cleanup. */
+export function dailyRecordNeedsReview(job: DailyQueueFacts): boolean {
+  return dailyQueueScope(job) === "review" &&
+    !/^(cancelled|complete|combined|refund|bad debt|draft|mark as job finish)$/i.test((job.status ?? "").trim());
+}

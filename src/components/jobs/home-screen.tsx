@@ -2,7 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { dailyQueueScope } from "@/lib/jobs-app/daily-queue-scope";
+import { usePreventTodayPullRefresh } from "@/components/jobs/today-pull-guard";
+import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
+import { dailyQueueScope, dailyRecordNeedsReview } from "@/lib/jobs-app/daily-queue-scope";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postJobs } from "@/components/jobs/api";
 import { useClientReady } from "@/components/jobs/client-ready";
@@ -25,6 +27,7 @@ import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import { clearVisitIfMatches, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
 
 export function HomeScreen() {
+  usePreventTodayPullRefresh();
   const ready = useClientReady();
   const [gone, setGone] = useState(false);
   const [query, setQuery] = useState("");
@@ -52,7 +55,7 @@ export function HomeScreen() {
   const visibleWaiting = showAllWaiting ? waiting : waiting.slice(0, 12);
   const focused = focusedTodayRow(visibleWaiting, focusedKey);
   const focusedJob = focused ? jobByKey.get(todayFocusKey(focused)) : undefined;
-  const incomplete = allWaiting.filter(item => scopeOf(item) === "review");
+  const incomplete = (jobs ?? []).filter(dailyRecordNeedsReview);
   const testWaiting = allWaiting.filter(item => scopeOf(item) === "test");
 
   const loadJobs = useCallback(async () => {
@@ -200,11 +203,6 @@ export function HomeScreen() {
         {jobsFailed ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{jobs ? "Could not refresh. Last available jobs shown; verify before acting." : "Jobs could not load. Refresh to retry."}</p> : null}
         {refreshing && jobs !== null ? <p className="text-sm" role="status">Refreshing</p> : null}
         {jobs && !jobsFailed && waiting.length === 0 ? <p className="text-base">Nothing waiting.</p> : null}
-        {incomplete.length > 0 ? <details className="rounded-lg border border-amber-200 bg-amber-50 px-3">
-          <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-amber-950">Records to verify ({incomplete.length})</summary>
-          <p className="text-sm text-amber-950">Address or status is missing. Inspect before taking action.</p>
-          <ul className="mt-2 space-y-2">{incomplete.map(item => <li key={`${item.business}-${item.jobId}`}><Link className="block min-h-11 text-sm underline" href={`/jobs/job/${item.jobId}?business=${item.business}`}>{item.address || "Incomplete job"} · {isBusiness(item.business) ? businessLabel(item.business) : "Company needs review"}</Link></li>)}</ul>
-        </details> : null}
         <p className="sr-only text-sm text-neutral-600 min-[1100px]:not-sr-only">Open visits and today’s work first. Other actions stay on the list.</p>
         <div className="grid items-start gap-5 min-[1100px]:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]">
         <ul className="grid gap-2">
@@ -230,14 +228,14 @@ export function HomeScreen() {
               <Link href={item.href} {...(item.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="block min-[1100px]:hidden">
                 <span className="block text-base font-semibold">{item.address}</span>
                 <span className="mt-1 block text-sm text-neutral-600">{brand} · {contact}</span>
-                <span className="mt-1 block text-sm">{item.stage}</span>
-                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{item.label}</span>
+                <span className="mt-1 block text-sm">{statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
+                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">Next: {item.label}</span>
               </Link>
               <button type="button" aria-pressed={selected} onClick={() => setFocusedKey(key)} className="hidden w-full rounded text-left focus-visible:outline focus-visible:outline-2 min-[1100px]:block">
                 <span className="block break-words text-base font-semibold">{item.address}</span>
                 <span className="mt-1 block text-xs text-neutral-600">{brand}</span>
-                <span className="mt-1 block text-sm text-neutral-700">{item.stage}</span>
-                <span className="mt-1 block text-sm font-semibold">{item.label}</span>
+                <span className="mt-1 block text-sm text-neutral-700">{statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
+                <span className="mt-1 block text-sm font-semibold">Next: {item.label}</span>
               </button>
               <details className="mt-2">
                 <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">More actions</summary>
@@ -266,6 +264,13 @@ export function HomeScreen() {
           <ul className="space-y-2">{testWaiting.map(item => <li key={`${item.business}-${item.jobId}`}><Link className="block min-h-11 text-sm underline" href={`/jobs/job/${item.jobId}?business=${item.business}`}>{item.address || "Test job"}</Link></li>)}</ul>
         </details> : null}
       </section>
+      {incomplete.length > 0 ? <section aria-label="Record maintenance" className="mt-2">
+        <details className="rounded-lg border border-amber-200 bg-amber-50 px-3">
+          <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-amber-950">Records to verify ({incomplete.length})</summary>
+          <p className="text-sm text-amber-950">These records lack an address or status. Review separately; they are not daily work.</p>
+          <ul className="mt-2 space-y-2">{incomplete.map(item => <li key={`${item.business}-${item.jobId}`}><Link className="block min-h-11 text-sm underline" href={`/jobs/job/${item.jobId}?business=${item.business}`}>{item.address || item.title || "Incomplete job"} · {isBusiness(item.business) ? businessLabel(item.business) : "Company needs review"}</Link></li>)}</ul>
+        </details>
+      </section> : null}
 
     </Screen>
     </WorkspaceFrame>
@@ -285,7 +290,7 @@ function TodayFocusPanel({ row, job, stale }: { row: TodoRow; job: TodoJob; stal
     <section className="mt-5 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-4">
       <p className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Next step</p>
       <h3 className="mt-1 text-lg font-semibold">{row.label}</h3>
-      <p className="mt-1 text-sm text-neutral-600">{row.stage}</p>
+      <p className="mt-1 text-sm text-neutral-600">Status: {statusDisplayLabel(job.status ?? "") || "Needs review"}</p>
       {stale ? <p role="alert" className="mt-3 text-sm text-amber-900">Last available data. Refresh before acting.</p> :
         <div className="mt-4 flex flex-wrap gap-2">
           <Link href={row.href} {...(row.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="inline-flex min-h-11 items-center rounded-lg bg-black px-4 text-sm font-semibold text-white">{row.href.startsWith("/jobs/job/") ? "Open work order" : row.label}</Link>
@@ -295,7 +300,7 @@ function TodayFocusPanel({ row, job, stale }: { row: TodoRow; job: TodoJob; stal
     <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-neutral-200 pt-4 text-sm">
       <div><dt className="text-neutral-600">Appointment</dt><dd className="mt-1 break-words font-semibold">{when ? (when.length === 10 ? when : formatMelbourne(when)) : "Not recorded"}</dd></div>
       <div><dt className="text-neutral-600">Contact</dt><dd className="mt-1 break-words font-semibold">{contact}</dd></div>
-      <div><dt className="text-neutral-600">Status</dt><dd className="mt-1 break-words font-semibold">{job.status || "Needs review"}</dd></div>
+
     </dl>
   </>;
 }
