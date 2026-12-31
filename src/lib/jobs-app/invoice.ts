@@ -32,6 +32,18 @@ export type AmountLayout = (typeof amountLayouts)[number];
 
 export type InvoiceTask = { label: string; text: string };
 
+/** Manual entry requires reviewed scope; never promote raw handoff notes into formal wording. */
+export function manualInvoiceContentReady(input: {
+  invoiceType: InvoiceType;
+  primaryObjective: string;
+  tasks: readonly InvoiceTask[];
+  scopeArea: string;
+  depositObjective: string;
+}): boolean {
+  return Boolean(input.primaryObjective.trim() || input.tasks.some(task => task.text.trim()) ||
+    (input.invoiceType === "deposit" && (input.scopeArea.trim() || input.depositObjective.trim())));
+}
+
 /** Empty copy waits until the list request has finished. */
 export function listPlaceholder(loaded: boolean, count: number): "loading" | "empty" | "ready" {
   if (!loaded) return "loading";

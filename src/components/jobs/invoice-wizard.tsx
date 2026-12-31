@@ -20,6 +20,7 @@ import {
   invoiceNumberToShow,
   invoiceTypeLabel,
   invoiceTypes,
+  manualInvoiceContentReady,
   nativeInvoiceChoiceLabel,
   nativeInvoiceTypeList,
   isAmountLayout,
@@ -101,6 +102,7 @@ type CreatedBody = {
 type Saved = {
   jobId: string;
   step: Step;
+  manualDraft: boolean;
   invoiceType: InvoiceType;
   invoiceNumber: string;
   clientName: string;
@@ -145,6 +147,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
   return {
     jobId,
     step: "type",
+    manualDraft: false,
     invoiceType: "general",
     invoiceNumber: "",
     clientName,
@@ -396,6 +399,7 @@ export function InvoiceWizard({
       const draftBody = result.draft;
       patch({
         step: "edit",
+        manualDraft: false,
         primaryObjective: draftBody.primaryObjective,
         tasks: draftBody.tasks.length > 0 ? draftBody.tasks : [{ label: "", text: "" }],
         recommendation: draftBody.recommendation,
@@ -419,6 +423,14 @@ export function InvoiceWizard({
       pending.current = false;
       setBusy("");
     }
+  }
+
+  function enterManually() {
+    if (pending.current) return;
+    setError("");
+    // Keep the original notes and any previously edited content, but require review.
+    // This path is local only. It does not call the model or create a document.
+    patch({ step: "edit", manualDraft: true });
   }
 
   function createPayload() {
@@ -452,6 +464,10 @@ export function InvoiceWizard({
 
   async function generate() {
     if (pending.current) return;
+    if (form.manualDraft && !manualInvoiceContentReady(form)) {
+      setError("Enter the reviewed work or scope before creating the invoice.");
+      return;
+    }
     if (!form.invoiceNumber.trim()) {
       setError("Enter the invoice number.");
       return;
@@ -667,13 +683,21 @@ export function InvoiceWizard({
           </label>
           <PriceHintLine business={business} text={`${form.dictation} ${form.primaryObjective}`} />
           <DictateButton desk={desk} onText={(said) => setForm((current) => ({ ...current, dictation: appendDictation(current.dictation, said) }))} />
-          <WizardButton desk={desk} type="button" onClick={draft}>
-            Draft with AI
+          <WizardButton desk={desk} type="button" onClick={enterManually}>
+            Enter invoice details manually
+          </WizardButton>
+          <WizardButton desk={desk} type="button" variant="outline" onClick={draft}>
+            Draft with AI (optional)
           </WizardButton>
         </div>
       ) : null}
       {form.step === "edit" && !busy ? (
         <div className="flex flex-col gap-4">
+          {form.manualDraft ? <p className={textClass}>Manual entry. Review the work and amounts before creating the draft.</p> : null}
+          {form.manualDraft && form.dictation.trim() ? <details className="rounded-xl border border-neutral-200 p-3">
+            <summary className="cursor-pointer font-semibold">Original work notes (reference only)</summary>
+            <p className="mt-2 whitespace-pre-wrap text-sm">{form.dictation}</p>
+          </details> : null}
           {form.amountSuggestion ? <p className={textClass}>Quoted {form.amountSuggestion}. Type the amounts in the Doc. They are not written for you.</p> : null}
           {differences.length > 0 ? (
             <section className={desk ? "text-sm text-slate-900" : "rounded-2xl border border-black p-3 text-sm"}>
