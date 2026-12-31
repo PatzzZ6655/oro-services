@@ -145,3 +145,115 @@
     break-inside: avoid;
   }
 }
+
+/* ORO workspace chrome. One stable navigation tree, no database or action logic. */
+.oro-workspace {
+  --oro-mobile-nav: calc(4rem + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100dvh;
+}
+.oro-workspace-content { flex: 1; min-width: 0; }
+.oro-workspace-rail {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .35rem .5rem max(.35rem, env(safe-area-inset-bottom, 0px));
+  background: #fff;
+  border-top: 1px solid #e4e6e8;
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+}
+.oro-workspace-content { padding-bottom: var(--oro-mobile-nav); }
+.oro-workspace-main-links { display: flex; flex: 1; min-width: 0; gap: .15rem; }
+.oro-workspace-link {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 3rem;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: .2rem;
+  padding: .3rem .3rem;
+  border-radius: .45rem;
+  color: #42474f;
+  font-size: .7rem;
+  font-weight: 550;
+  text-decoration: none;
+  text-align: center;
+}
+.oro-workspace-link:hover { background: #f0f1f3; }
+.oro-workspace-link:active { background: #e1e4e8; }
+.oro-workspace-link:focus-visible { outline: 2px solid #17191d; outline-offset: 2px; }
+.oro-workspace-link-current, .oro-workspace-link-mobile-current { background: #e9ebee; color: #17191d; font-weight: 650; }
+.oro-workspace-brand,.oro-workspace-documents,.oro-workspace-rail-note,.oro-workspace-section-label { display: none; }
+.oro-workspace-more { position: relative; flex: 0 0 20%; min-width: 0; }
+.oro-workspace-more > summary { list-style: none; }
+.oro-workspace-more > summary::-webkit-details-marker { display: none; }
+.oro-workspace-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + .6rem);
+  z-index: 35;
+  width: min(17rem, calc(100vw - 1rem));
+  max-height: min(22rem, 65dvh);
+  overflow-y: auto;
+  padding: .35rem;
+  background: #fff;
+  border: 1px solid #e4e6e8;
+  border-radius: .65rem;
+  box-shadow: 0 6px 20px #0002;
+}
+.oro-workspace-menu-title { color: #6b7280; font-size: .75rem; font-weight: 600; padding: .5rem .65rem; }
+.oro-workspace-menu-link { justify-content: flex-start; flex-direction: row; text-align: left; gap: .65rem; min-height: 2.75rem; padding: .45rem .65rem; font-size: .875rem; }
+@media (min-width: 701px) and (max-width: 1099px) {
+  .oro-workspace-rail { position: sticky; inset: 0 auto auto; padding: .5rem .75rem; border-top: 0; border-bottom: 1px solid #e4e6e8; }
+  .oro-workspace-content { padding-bottom: 0; }
+  .oro-workspace-brand { display: flex; align-items: center; padding-right: .6rem; }
+  .oro-workspace-brand-label { display: none; }
+  .oro-workspace-link { flex-direction: row; gap: .4rem; font-size: .875rem; padding: .45rem; min-height: 2.75rem; }
+  .oro-workspace-more { flex: 0 0 auto; }
+  .oro-workspace-menu { bottom: auto; top: calc(100% + .4rem); }
+}
+@media (min-width: 1100px) {
+  .oro-workspace { flex-direction: row; align-items: flex-start; }
+  .oro-workspace-content { padding-bottom: 0; }
+  .oro-workspace-rail {
+    flex: 0 0 4.25rem;
+    height: 100dvh;
+    position: sticky;
+    top: 0;
+    inset: 0 auto auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .65rem;
+    padding: .9rem .4rem;
+    background: #f5f6f7;
+    border-top: 0;
+    border-right: 1px solid #e4e6e8;
+  }
+  .oro-workspace-brand { display: flex; flex-direction: column; align-items: center; gap: .1rem; min-height: 2.75rem; }
+  .oro-workspace-main-links { display: flex; flex: 0 0 auto; flex-direction: column; gap: .25rem; }
+  .oro-workspace-documents { display: flex; flex-direction: column; gap: .25rem; border-top: 1px solid #e4e6e8; padding-top: .65rem; }
+  .oro-workspace-mobile-documents { display: none; }
+  .oro-workspace-link { flex: 0 0 auto; min-height: 2.75rem; padding: .45rem .35rem; font-size: .75rem; }
+  .oro-workspace-link-current { box-shadow: inset 3px 0 #282b30; }
+  .oro-workspace-link-mobile-current { background: transparent; color: #42474f; font-weight: 550; }
+  .oro-workspace-link-label { display: none; }
+  .oro-workspace-more { flex: 0 0 auto; }
+  .oro-workspace-menu { left: calc(100% + .4rem); top: 0; right: auto; bottom: auto; }
+  .oro-workspace-menu-link { justify-content: flex-start; flex-direction: row; font-size: .875rem; padding: .45rem .65rem; }
+  .oro-workspace-menu-link .oro-workspace-link-label { display: inline; }
+}
+@media (min-width: 1280px) {
+  .oro-workspace-rail { flex-basis: 11rem; padding: 1rem .65rem; }
+  .oro-workspace-brand { align-items: flex-start; padding-left: .65rem; min-height: 3.4rem; }
+  .oro-workspace-brand-label,.oro-workspace-link-label,.oro-workspace-section-label,.oro-workspace-rail-note { display: block; }
+  .oro-workspace-link { flex-direction: row; justify-content: flex-start; gap: .65rem; font-size: .875rem; text-align: left; padding: .55rem .65rem; }
+  .oro-workspace-section-label { color: #6b7280; font-size: .6875rem; text-transform: uppercase; letter-spacing: .045em; font-weight: 600; padding: .2rem .65rem; }
+  .oro-workspace-documents { border-top: 0; }
+  .oro-workspace-rail-note { margin-top: auto; border-top: 1px solid #e4e6e8; padding: .75rem .65rem; color: #6b7280; font-size: .75rem; line-height: 1.65; }
+}

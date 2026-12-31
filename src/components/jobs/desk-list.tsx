@@ -24,7 +24,7 @@ import { reminderEmail } from "@/lib/platform/billing/invoice-reminder";
 import type { StoredEmail } from "@/lib/platform/billing/quote-flow";
 import type { Business } from "@/lib/jobs-app/types";
 import { DeskBoard, PhoneBoard } from "@/components/jobs/desk-board";
-import { DeskNav } from "@/components/jobs/desk-nav";
+import { WorkspaceFrame } from "@/components/jobs/desk-nav";
 import { deskDeleteAfterCancel, deskDeleteAfterClick, deskDeleteAfterConfirm, deskDeleteAsk, deskDeleteBusyLabel, deskDeleteCancelLabel, deskDeleteConfirmLabel, deskDeleteDoneLabel, deskDeleteLabel, deskJobScope, deskKeyPickup, deskListMainChoices, deskListScope, deskMelbourneDay, deskMoney, deskQuickCount, deskRowMatchesSearch, deskRowShown, deskRowsForListMain, deskRowsForMain, deskRowsForQuick, deskRowsShown, deskRowsSorted, deskRowsWithStatus, deskRowsWithoutJob, deskShortDate, deskSortChoice, deskSortStorageKey, mergeDeskRows, type DeskDeleteStep, type DeskListScope, type DeskQuickChip, type DeskRow, type DeskSort } from "@/lib/jobs-app/desk-list";
 import { fenceQuoteStatusShown } from "@/lib/jobs-app/status-display";
 import type { DocListRow } from "@/lib/jobs-app/doc-list";
@@ -246,11 +246,12 @@ export function DeskList() {
   }, [applyDocAmounts, business, loadScope]);
 
   return (
+    <WorkspaceFrame current="jobs">
     <div className="min-h-dvh bg-white text-black">
       <div className="flex min-h-dvh flex-col min-[1100px]:hidden">
         <header className="flex items-center justify-between gap-3 border-b border-black px-4 py-3">
           <div>
-            <DeskNav current="jobs" />
+
             <h1 className="text-xl font-semibold">Jobs list</h1>
           </div>
         </header>
@@ -304,7 +305,7 @@ export function DeskList() {
       <div className="hidden min-h-dvh min-[1100px]:flex min-[1100px]:flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-black px-6 py-4">
           <div>
-            <DeskNav current="jobs" />
+
             <h1 className="mt-1 text-2xl font-semibold">Jobs</h1>
           </div>
         </header>
@@ -389,6 +390,7 @@ export function DeskList() {
         ) : null}
       </div>
     </div>
+    </WorkspaceFrame>
   );
 }
 

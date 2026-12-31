@@ -93,7 +93,7 @@ test("mark as sent outside the system sends no email and uses the type sent stat
   assert.match(quotes, /Authed/);
   assert.match(invoices, /Authed/);
   const desk = readFileSync(new URL("../src/components/jobs/desk-list.tsx", import.meta.url), "utf8");
-  assert.match(desk, /DeskNav/);
+  assert.match(desk, /WorkspaceFrame/);
   assert.match(desk, /search.get\("job"\)/);
 });
 
