@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { JobsClientError, getJobs, postJobs } from "@/components/jobs/api";
+import { useMemo, useRef, useState } from "react";
+import { JobsClientError, postJobs } from "@/components/jobs/api";
 import { DictateButton } from "@/components/jobs/dictate-button";
 import { DeskNav } from "@/components/jobs/desk-nav";
 import { Alert, JobsButton, fieldClass } from "@/components/jobs/ui";
@@ -14,12 +14,10 @@ import {
   defaultSelectedModules,
   plumbingReportModules,
 } from "@/lib/platform/reports/plumbing/modules";
-import { buildDualPdfReadyPayload } from "@/lib/platform/reports/plumbing/payload";
+import { buildPrintablePlumbingReport } from "@/lib/platform/reports/plumbing/printable";
 import { HANDYMAN_NO_FORMAL_REPORT_NOTICE, resolveReportMode } from "@/lib/platform/reports/plumbing/policy";
 import type {
-  DualPdfReadyPayload,
   PlumbingReportDraft,
-  PlumbingReportModuleDef,
   PlumbingReportModuleId,
   PlumbingReportPhotoSlot,
   PlumbingReportTrade,
@@ -70,12 +68,11 @@ function emptyPhoto(index: number): PlumbingReportPhotoSlot {
 
 export function PlumbingReportBuilder() {
   const [draft, setDraft] = useState<PlumbingReportDraft>(() => emptyPlumbingReportDraft());
-  const [modules, setModules] = useState<readonly PlumbingReportModuleDef[]>(() => plumbingReportModules);
-  const [payload, setPayload] = useState<DualPdfReadyPayload>(() => buildDualPdfReadyPayload(emptyPlumbingReportDraft()));
   const [photos, setPhotos] = useState<PlumbingReportPhotoSlot[]>(() => [emptyPhoto(1), emptyPhoto(2), emptyPhoto(3)]);
   const [instruction, setInstruction] = useState("");
   const [tab, setTab] = useState<"edit" | "preview">("edit");
   const [busy, setBusy] = useState("");
+  const actionLock = useRef(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [bundle, setBundle] = useState<DualPdfBundleView | null>(null);
@@ -84,35 +81,29 @@ export function PlumbingReportBuilder() {
   const accentText = draft.billingEntity === "emoro" ? "text-brand-orange" : "text-brand-blue";
   const reportMode = resolveReportMode(draft.trade, draft.explicitFormalOverride);
   const formal = reportMode === "formal";
-  const localPayload = useMemo(
-    () => buildDualPdfReadyPayload(parsePlumbingReportDraft({ ...draft, photos })),
-    [draft, photos],
-  );
+  // Keep the editor's raw text intact (including spaces/newlines while typing).
+  // The shared parser normalizes only the derived preview and explicit requests.
+  const normalizedDraft = useMemo(() => parsePlumbingReportDraft({ ...draft, photos }), [draft, photos]);
+  const report = useMemo(() => buildPrintablePlumbingReport(normalizedDraft), [normalizedDraft]);
 
   function patch(partial: Partial<PlumbingReportDraft>) {
-    setDraft((current) => parsePlumbingReportDraft({ ...current, ...partial, photos }));
+    setDraft((current) => ({ ...current, ...partial }));
     setNote("");
     setBundle(null);
   }
 
-  useEffect(() => {
-    void getJobs<{ modules: PlumbingReportModuleDef[] }>("/jobs/api/reports/plumbing")
-      .then((data) => {
-        if (data.modules?.length) setModules(data.modules);
-      })
-      .catch(() => undefined);
-  }, []);
+  function beginAction(action: string): boolean {
+    if (actionLock.current) return false;
+    actionLock.current = true;
+    setBusy(action);
+    setError("");
+    return true;
+  }
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void postJobs<{ payload: DualPdfReadyPayload }>("/jobs/api/reports/plumbing", {
-        draft: { ...draft, photos },
-      })
-        .then((data) => setPayload(data.payload))
-        .catch(() => undefined);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [draft, photos]);
+  function endAction() {
+    actionLock.current = false;
+    setBusy("");
+  }
 
   function toggleModule(moduleId: PlumbingReportModuleId) {
     const selected = draft.selectedModules.includes(moduleId)
@@ -135,52 +126,44 @@ export function PlumbingReportBuilder() {
 
   function patchPhoto(index: number, partial: Partial<PlumbingReportPhotoSlot>) {
     setPhotos((current) => current.map((photo, photoIndex) => (photoIndex === index ? { ...photo, ...partial } : photo)));
+    setNote("");
     setBundle(null);
   }
 
   async function polish() {
     const text = instruction.trim();
     if (!text) return;
-    setBusy("polish");
-    setError("");
+    if (!beginAction("polish")) return;
     try {
       const data = await postJobs<{
         findingsSummary: string;
         workCompleted: string;
         recommendations: string;
-        payload: DualPdfReadyPayload;
       }>("/jobs/api/reports/plumbing/polish", {
         instruction: text,
-        findingsSummary: draft.findingsSummary,
-        workCompleted: draft.workCompleted,
-        recommendations: draft.recommendations,
-        draft: { ...draft, photos },
+        findingsSummary: normalizedDraft.findingsSummary,
+        workCompleted: normalizedDraft.workCompleted,
+        recommendations: normalizedDraft.recommendations,
+        draft: normalizedDraft,
       });
-      setDraft((current) => parsePlumbingReportDraft({
-        ...current,
-        photos,
-        findingsSummary: data.findingsSummary,
-        workCompleted: data.workCompleted,
-        recommendations: data.recommendations,
-      }));
-      setPayload(data.payload);
+      setDraft((current) => ({ ...current, findingsSummary: data.findingsSummary, workCompleted: data.workCompleted, recommendations: data.recommendations }));
+      setBundle(null);
       setInstruction("");
       setNote("Narrative polished. Locked report fields were left unchanged.");
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The narrative could not be polished.");
     } finally {
-      setBusy("");
+      endAction();
     }
   }
 
   async function downloadReportPdf() {
-    setBusy("pdf");
-    setError("");
+    if (!beginAction("pdf")) return;
     try {
       const response = await fetch("/jobs/api/reports/plumbing/pdf", {
         method: "POST",
         headers: { accept: "application/pdf", "content-type": "application/json" },
-        body: JSON.stringify({ draft: { ...draft, photos } }),
+        body: JSON.stringify({ draft: normalizedDraft }),
         cache: "no-store",
       });
       if (response.status === 401) throw new JobsClientError(401, "unauthorized", "Sign in again.");
@@ -189,33 +172,30 @@ export function PlumbingReportBuilder() {
         throw new JobsClientError(response.status, "pdf", data?.message ?? "The report PDF could not be generated.");
       }
       const filename = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1]
-        ?? `${draft.reportNumber}_Plumbing_Report.pdf`;
+        ?? `${normalizedDraft.reportNumber}_Plumbing_Report.pdf`;
       downloadPdf(filename, await response.arrayBuffer());
       setNote("Plumbing Report PDF downloaded. Tax Invoice layouts were not changed.");
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The report PDF could not be generated.");
     } finally {
-      setBusy("");
+      endAction();
     }
   }
 
   async function previewBundle() {
-    setBusy("bundle");
-    setError("");
+    if (!beginAction("bundle")) return;
     try {
       const data = await postJobs<DualPdfBundleView>("/jobs/api/reports/plumbing/bundle", {
-        draft: { ...draft, photos },
+        draft: normalizedDraft,
       });
       setBundle(data);
       setNote(data.message);
     } catch (reason) {
       setError(reason instanceof JobsClientError ? reason.message : "The Dual-PDF bundle preview could not be staged.");
     } finally {
-      setBusy("");
+      endAction();
     }
   }
-
-  const preview = payload.report ? payload : localPayload;
 
   const editor = (
     <div className="flex flex-col gap-5">
@@ -297,7 +277,7 @@ export function PlumbingReportBuilder() {
             />
           </label>
         </div>
-        <p className="mt-3 text-sm text-neutral-600">Draft number {draft.reportNumber} · ABN {entity.abn} · locked on the server</p>
+        <p className="mt-3 text-sm text-neutral-600">Draft number {normalizedDraft.reportNumber} · ABN {entity.abn} · locked on the server</p>
       </section>
 
       {formal ? (
@@ -305,7 +285,7 @@ export function PlumbingReportBuilder() {
           <h2 className="text-lg font-semibold">Report modules</h2>
           <p className="mt-1 text-sm text-neutral-600">Tick a module to show its structured fields. Specialist referral stays optional and keeps {SPECIALIST_LEAK_RANGE_LABEL}.</p>
           <div className="mt-4 flex flex-col gap-3">
-            {modules.map((module) => {
+            {plumbingReportModules.map((module) => {
               const on = draft.selectedModules.includes(module.id);
               return (
                 <div key={module.id} className={`rounded-2xl border p-3 ${on ? "border-black" : "border-neutral-300"}`}>
@@ -373,7 +353,7 @@ export function PlumbingReportBuilder() {
             ))}
           </div>
           <div className="mt-3">
-            <JobsButton type="button" variant="outline" onClick={() => setPhotos((current) => [...current, emptyPhoto(current.length + 1)])}>
+            <JobsButton type="button" variant="outline" onClick={() => { setPhotos((current) => [...current, emptyPhoto(current.length + 1)]); setBundle(null); setNote(""); }}>
               Add photo slot
             </JobsButton>
           </div>
@@ -409,7 +389,7 @@ export function PlumbingReportBuilder() {
           </label>
           <div className="mt-3 flex flex-col gap-2">
             <DictateButton disabled={busy === "polish"} onText={(said) => setInstruction((current) => appendDictation(current, said))} />
-            <JobsButton type="button" disabled={busy === "polish" || !instruction.trim()} onClick={() => void polish()}>
+            <JobsButton type="button" disabled={Boolean(busy) || !instruction.trim()} onClick={() => void polish()}>
               {busy === "polish" ? "Polishing" : "Polish narrative"}
             </JobsButton>
           </div>
@@ -423,36 +403,36 @@ export function PlumbingReportBuilder() {
       <article className={`rounded-2xl border-2 ${accent} bg-white p-4`}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className={`text-sm font-semibold ${accentText}`}>{preview.report.entity.legalName}</p>
-            <p className="text-sm">ABN {preview.report.entity.abn}</p>
-            <p className="text-sm">{preview.report.entity.email}</p>
+            <p className={`text-sm font-semibold ${accentText}`}>{report.entity.legalName}</p>
+            <p className="text-sm">ABN {report.entity.abn}</p>
+            <p className="text-sm">{report.entity.email}</p>
           </div>
-          <p className="text-right text-lg font-semibold">{preview.report.title}</p>
+          <p className="text-right text-lg font-semibold">{report.title}</p>
         </div>
         <div className="mt-4 grid gap-3 text-sm min-[1100px]:grid-cols-2">
           <div>
             <p className="font-semibold">Property</p>
-            <p>{preview.report.propertySummary || "Property summary"}</p>
-            <p>Agency: {preview.report.agencyCompanyName || "—"}</p>
+            <p>{report.propertySummary || "Property summary"}</p>
+            <p>Agency: {report.agencyCompanyName || "—"}</p>
           </div>
           <div>
-            <p>Report No: {preview.report.reportNumber}</p>
-            <p>Job: {preview.report.jobId || "—"}</p>
-            <p>Inspection date: {preview.report.inspectionDate}</p>
-            <p>Trade: {preview.report.trade === "handyman" ? "Handyman" : "Plumbing"}</p>
-            <p>Mode: {preview.report.reportMode === "formal" ? "Formal report" : "No formal report"}</p>
+            <p>Report No: {report.reportNumber}</p>
+            <p>Job: {report.jobId || "—"}</p>
+            <p>Inspection date: {report.inspectionDate}</p>
+            <p>Trade: {report.trade === "handyman" ? "Handyman" : "Plumbing"}</p>
+            <p>Mode: {report.reportMode === "formal" ? "Formal report" : "No formal report"}</p>
           </div>
         </div>
-        {preview.handymanNotice ? (
-          <p className="mt-4 rounded-xl bg-neutral-100 px-3 py-2 text-sm">{preview.handymanNotice}</p>
+        {report.reportMode === "none" ? (
+          <p className="mt-4 rounded-xl bg-neutral-100 px-3 py-2 text-sm">{HANDYMAN_NO_FORMAL_REPORT_NOTICE}</p>
         ) : null}
-        {preview.report.findingsSummary ? (
+        {report.findingsSummary ? (
           <div className="mt-4">
             <p className="font-semibold">Findings summary</p>
-            <p className="mt-1 whitespace-pre-wrap text-sm">{formatFindingBlock(preview.report.findingsSummary)}</p>
+            <p className="mt-1 whitespace-pre-wrap text-sm">{formatFindingBlock(report.findingsSummary)}</p>
           </div>
         ) : null}
-        {preview.report.sections.map((section) => (
+        {report.sections.map((section) => (
           <div key={section.moduleId} className="mt-4">
             <p className="font-semibold">{section.title}</p>
             {section.fields.map((item) => (
@@ -463,30 +443,30 @@ export function PlumbingReportBuilder() {
             ))}
           </div>
         ))}
-        {preview.report.workCompleted ? (
+        {report.workCompleted ? (
           <div className="mt-4">
             <p className="font-semibold">Work completed</p>
-            <p className="mt-1 whitespace-pre-wrap text-sm">{formatFindingBlock(preview.report.workCompleted)}</p>
+            <p className="mt-1 whitespace-pre-wrap text-sm">{formatFindingBlock(report.workCompleted)}</p>
           </div>
         ) : null}
-        {preview.report.recommendations ? (
+        {report.recommendations ? (
           <div className="mt-3">
             <p className="font-semibold">Recommendations</p>
-            <p className="mt-1 whitespace-pre-wrap text-sm">{formatFindingBlock(preview.report.recommendations)}</p>
+            <p className="mt-1 whitespace-pre-wrap text-sm">{formatFindingBlock(report.recommendations)}</p>
           </div>
         ) : null}
-        {preview.report.photos.length > 0 ? (
+        {report.photos.length > 0 ? (
           <div className="mt-4">
             <p className="font-semibold">Photo evidence</p>
-            {preview.report.photos.map((photo) => (
+            {report.photos.map((photo) => (
               <p key={photo.id} className="mt-1 text-sm">{photo.caption || photo.id}{photo.evidenceNote ? ` — ${photo.evidenceNote}` : ""}</p>
             ))}
           </div>
         ) : null}
-        {preview.report.reportMode === "formal" && !preview.report.selectedModules.includes("recommendations_compliance") ? (
+        {report.reportMode === "formal" && !report.selectedModules.includes("recommendations_compliance") ? (
           <div className="mt-4">
             <p className="font-semibold">Limitations</p>
-            <p className="mt-1 text-sm">{preview.report.limitations}</p>
+            <p className="mt-1 text-sm">{report.limitations}</p>
           </div>
         ) : null}
       </article>
@@ -495,7 +475,7 @@ export function PlumbingReportBuilder() {
         <h2 className="text-lg font-semibold">Plumbing Report PDF</h2>
         <p className="mt-1 text-sm text-neutral-600">Download a branded A4 report PDF. Handyman jobs without a formal-report opt-in stay invoice-only.</p>
         <div className="mt-3">
-          <JobsButton type="button" disabled={busy === "pdf" || !formal} onClick={() => void downloadReportPdf()}>
+          <JobsButton type="button" disabled={Boolean(busy) || !formal} onClick={() => void downloadReportPdf()}>
             {busy === "pdf" ? "Preparing PDF" : "Download Report PDF"}
           </JobsButton>
         </div>
@@ -506,7 +486,7 @@ export function PlumbingReportBuilder() {
         <h2 className="text-lg font-semibold">Preview Dual-PDF Email Bundle (Dry-Run)</h2>
         <p className="mt-1 text-sm text-neutral-600">Stages a 10-minute undo-send preview. Nothing is emailed. Tax Invoice PDF and Plumbing Report PDF stay separate attachments.</p>
         <div className="mt-3">
-          <JobsButton type="button" variant="outline" disabled={busy === "bundle"} onClick={() => void previewBundle()}>
+          <JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void previewBundle()}>
             {busy === "bundle" ? "Staging preview" : "Preview Dual-PDF Email Bundle (Dry-Run)"}
           </JobsButton>
         </div>
@@ -537,7 +517,7 @@ export function PlumbingReportBuilder() {
             {bundle.attachmentCount} PDF{bundle.attachmentCount === 1 ? "" : "s"} · undo window until {new Date(bundle.scheduledSendAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne" })}
           </p>
         ) : null}
-        <p className="mt-2 break-all text-xs text-neutral-600">Snapshot {preview.snapshotHash}</p>
+
       </section>
     </div>
   );
@@ -562,7 +542,7 @@ export function PlumbingReportBuilder() {
           <button type="button" role="tab" aria-selected={tab === "preview"} className={`min-h-11 flex-1 rounded-full border border-black px-3 text-sm font-semibold ${tab === "preview" ? "bg-black text-white" : "bg-white"}`} onClick={() => setTab("preview")}>Preview</button>
         </div>
         <div className="grid gap-6 min-[1100px]:grid-cols-2">
-          <div className={tab === "edit" ? "block" : "hidden min-[1100px]:block"}>{editor}</div>
+          <fieldset disabled={Boolean(busy)} className={tab === "edit" ? "min-w-0 block" : "min-w-0 hidden min-[1100px]:block"}>{editor}</fieldset>
           <div className={tab === "preview" ? "block" : "hidden min-[1100px]:block"}>{previewPane}</div>
         </div>
       </div>

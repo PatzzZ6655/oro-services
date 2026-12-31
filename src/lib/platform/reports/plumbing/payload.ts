@@ -1,5 +1,6 @@
 import { LEAK_DETECTION_MAX_INC_GST_CENTS, LEAK_DETECTION_MIN_INC_GST_CENTS } from "@/lib/platform/service-catalogue/seed";
-import { composeSelectedSections, reportLimitations, specialistReferralView } from "@/lib/platform/reports/plumbing/compose";
+import { buildPrintablePlumbingReport } from "@/lib/platform/reports/plumbing/printable";
+export { buildPrintablePlumbingReport } from "@/lib/platform/reports/plumbing/printable";
 import { plumbingReportEntity } from "@/lib/platform/reports/plumbing/entities";
 import { HANDYMAN_NO_FORMAL_REPORT_NOTICE } from "@/lib/platform/reports/plumbing/policy";
 import { plumbingReportSnapshotHash } from "@/lib/platform/reports/plumbing/snapshot";
@@ -8,7 +9,6 @@ import {
   type DualPdfReadyPayload,
   type PlumbingReportDraft,
   type PlumbingReportLockedFields,
-  type PlumbingReportPrintable,
 } from "@/lib/platform/reports/plumbing/types";
 
 export function lockedPlumbingReportFields(draft: PlumbingReportDraft): PlumbingReportLockedFields {
@@ -31,32 +31,6 @@ export function lockedPlumbingReportFields(draft: PlumbingReportDraft): Plumbing
     specialistRangeLabel: SPECIALIST_LEAK_RANGE_LABEL,
     specialistMinIncGstCents: LEAK_DETECTION_MIN_INC_GST_CENTS,
     specialistMaxIncGstCents: LEAK_DETECTION_MAX_INC_GST_CENTS,
-  };
-}
-
-export function buildPrintablePlumbingReport(draft: PlumbingReportDraft): PlumbingReportPrintable {
-  const entity = plumbingReportEntity(draft.billingEntity);
-  const formal = draft.reportMode === "formal";
-  return {
-    title: formal ? "Plumbing Inspection Report" : "Handyman attendance summary",
-    entity,
-    reportNumber: draft.reportNumber,
-    jobId: draft.jobId,
-    inspectionDate: draft.inspectionDate,
-    propertySummary: draft.propertySummary,
-    agencyCompanyName: draft.agencyCompanyName,
-    trade: draft.trade,
-    reportMode: draft.reportMode,
-    selectedModules: formal ? [...draft.selectedModules] : [],
-    findingsSummary: draft.findingsSummary,
-    workCompleted: draft.workCompleted,
-    recommendations: draft.recommendations,
-    sections: formal ? composeSelectedSections(draft) : [],
-    photos: formal ? draft.photos.map((photo) => ({ ...photo })) : [],
-    specialistReferral: formal
-      ? specialistReferralView(draft)
-      : { included: false, rangeLabel: SPECIALIST_LEAK_RANGE_LABEL, wording: "" },
-    limitations: formal ? reportLimitations(draft) : HANDYMAN_NO_FORMAL_REPORT_NOTICE,
   };
 }
 
