@@ -60,8 +60,7 @@ function confidenceClass(confidence: JobIntelligenceSummary["confidence"]): stri
   return "bg-amber-100 text-amber-950";
 }
 
-function TrackerCard({ job, summary }: { job: TrackerJobCard; summary?: JobIntelligenceSummary }) {
-  const [openEvidence, setOpenEvidence] = useState<string | null>(null);
+function TrackerCard({ job, summary, actionable }: { job: TrackerJobCard; summary?: JobIntelligenceSummary; actionable: boolean }) {
   return (
     <article className={`rounded-2xl border bg-white p-4 ${job.urgent ? "border-red-700" : "border-neutral-200"}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -85,7 +84,7 @@ function TrackerCard({ job, summary }: { job: TrackerJobCard; summary?: JobIntel
         ) : null}
       </div>
       <h3 className="mt-3 text-lg font-semibold">
-        {job.mapsHref ? <a href={job.mapsHref} className="underline">{job.addressDisplay}</a> : job.addressDisplay}
+        {job.addressDisplay}
       </h3>
       {job.workOrderNumber?<p className="mt-1 text-xs text-neutral-500">WO {job.workOrderNumber}</p>:null}
       {job.scheduledAt&&Number.isFinite(Date.parse(job.scheduledAt))?<p className="mt-1 text-sm font-medium">Visit: {new Date(job.scheduledAt).toLocaleString("en-AU",{timeZone:"Australia/Melbourne",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}{job.bookingBadge==="unverified"?" · verify":""}</p>:null}
@@ -94,8 +93,7 @@ function TrackerCard({ job, summary }: { job: TrackerJobCard; summary?: JobIntel
         <p className="mt-1 text-sm text-neutral-500">Tenant details hidden</p>
       ) : (
         <p className="mt-1 text-sm text-neutral-700">
-          {[job.tenantFirstName, job.tenantPhone].filter(Boolean).join(" · ")}
-          {job.smsHref ? <> · <a href={job.smsHref} className="font-semibold underline">💬 SMS</a></> : null}
+          {job.tenantFirstName ? `Tenant: ${job.tenantFirstName}` : "Check current contacts in the job"}
         </p>
       )}
       <p className="mt-2 text-sm"><span className="font-semibold">Next step:</span> {job.nextStep}</p>
@@ -104,29 +102,25 @@ function TrackerCard({ job, summary }: { job: TrackerJobCard; summary?: JobIntel
           <p><span className="font-semibold">Blocker:</span> {summary.currentBlocker}</p>
           <p className="mt-1"><span className="font-semibold">Suggested next step:</span> {summary.suggestedNextStep}</p>
           {summary.evidenceIds.length > 0 ? (
-            <ul className="mt-2 flex flex-wrap gap-2">
-              {summary.evidenceIds.map((id) => (
-                <li key={id}>
-                  <button
-                    type="button"
-                    className="rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-xs font-semibold"
-                    onClick={() => setOpenEvidence((current) => current === id ? null : id)}
-                  >
-                    {id}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <details className="mt-2 text-xs text-neutral-600">
+              <summary className="cursor-pointer font-semibold">Evidence ({summary.evidenceIds.length})</summary>
+              <ul className="mt-2 space-y-1 break-all">
+                {summary.evidenceIds.map(id => <li key={id}>{id.startsWith("gmail:") ? "Email" : id.startsWith("calendar:") ? "Calendar" : "Platform"} · {id}</li>)}
+              </ul>
+            </details>
           ) : null}
-          {openEvidence ? <p className="mt-2 break-all text-xs text-neutral-600">Evidence citation: {openEvidence}</p> : null}
         </div>
       ) : null}
       {job.lastUpdatedLabel ? <p className="mt-1 text-xs text-neutral-500">Updated {job.lastUpdatedLabel}</p> : null}
-      <div className="mt-3 flex flex-wrap gap-3 text-sm font-semibold">
-        <a href={job.jobHref} className="underline">Open job</a>
-        <a href={job.invoiceHref} className="underline">Invoice editor</a>
-        <a href={job.reportHref} className="underline">Plumbing reports</a>
-      </div>
+      {actionable ? <div className="mt-4 flex flex-wrap items-center gap-3 text-sm font-semibold">
+        <a href={job.jobHref} className="inline-flex min-h-11 items-center rounded-xl bg-black px-4 text-white">Open job</a>
+        {!job.hideTenant && job.smsHref ? <a href={job.smsHref} className="inline-flex min-h-11 items-center underline">SMS</a> : null}
+        {job.mapsHref ? <a href={job.mapsHref} className="inline-flex min-h-11 items-center underline">Map</a> : null}
+        <details className="text-sm">
+          <summary className="cursor-pointer underline">More</summary>
+          <div className="mt-2 flex flex-wrap gap-3"><a href={job.invoiceHref} className="underline">Invoice editor</a><a href={job.reportHref} className="underline">Plumbing reports</a></div>
+        </details>
+      </div> : <p className="mt-3 text-sm text-neutral-500">Preview example only. No work-order actions.</p>}
     </article>
   );
 }
@@ -193,8 +187,11 @@ function ReviewCard({
           <pre className="mt-1 whitespace-pre-wrap font-sans text-sm">{draft?.body || item.summary}</pre>
         </div>
       ) : null}
-      <p className="mt-2 text-xs text-neutral-500">Evidence: {item.evidenceSource} · Draft v{item.draftVersion}</p>
-      <p className="mt-1 break-all text-xs text-neutral-500">Idempotency: {item.idempotencyKey}</p>
+      <details className="mt-2 text-xs text-neutral-500">
+        <summary className="cursor-pointer font-semibold">Evidence and draft details</summary>
+        <p className="mt-1">Evidence: {item.evidenceSource} · Draft v{item.draftVersion}</p>
+        <p className="mt-1 break-all">Reference: {item.idempotencyKey}</p>
+      </details>
       {item.conflictWarnings.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-2">
           {item.conflictWarnings.map((warning) => (
@@ -290,6 +287,7 @@ export function WorkbenchScreen() {
   }, [business]);
 
   const allTrackerJobs=snapshot?.tracker.jobs??[];
+  const sampleOnly = snapshot?.sourceMode === "sample" || snapshot?.sources.some(chip => chip.source === "platform" && chip.status === "sample") === true;
   const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Melbourne",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const trackerJobs=allTrackerJobs.filter(j=>(!search.trim()||[j.workOrderNumber,j.addressDisplay,j.statusLabel,j.tenantFirstName].join(" ").toLowerCase().includes(search.trim().toLowerCase()))&&(statusFilter==="all"||(statusFilter==="today"?!!j.scheduledAt&&Number.isFinite(Date.parse(j.scheduledAt))&&new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Melbourne",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(j.scheduledAt))===today:j.statusLabel===statusFilter)));
   const activity = snapshot?.activity.events ?? [];
@@ -364,6 +362,7 @@ export function WorkbenchScreen() {
       </header>
 
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 min-[1100px]:px-6">
+        {snapshot && !snapshot.durable ? <p role="status" className="rounded-xl border border-neutral-300 bg-neutral-50 px-4 py-3 text-sm">{sampleOnly ? "Sample data only. No real work order or review action is available." : "Preview mode: reviews are not saved or sent. Open a job for real work; refresh evidence to check the latest sources."}</p> : null}
         {snapshot?.dataStale ? (
           <p role="alert" className="rounded-2xl border border-amber-700 bg-amber-50 px-4 py-3 text-base text-amber-950">
             {snapshot.staleBanner} · {snapshot.staleBannerZh}. One or more sync sources are stale or failed.
@@ -428,7 +427,7 @@ export function WorkbenchScreen() {
             <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">No active jobs in this filter.</p>
           ) : (
             <div className="grid gap-3 min-[1100px]:grid-cols-2">
-              {trackerJobs.map((job) => <TrackerCard key={`${job.business}-${job.jobId}`} job={job} summary={summaryByJob.get(job.business+":"+job.jobId)} />)}
+              {trackerJobs.map((job) => <TrackerCard key={`${job.business}-${job.jobId}`} job={job} summary={summaryByJob.get(job.business+":"+job.jobId)} actionable={!sampleOnly} />)}
             </div>
           )
         ) : null}

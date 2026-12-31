@@ -6,6 +6,7 @@ import { platformDatabaseDecision } from "@/lib/platform/automations/types";
 import type { KnownCalendarVisit, PlatformReadResult } from "@/lib/platform/workbench/connectors/types";
 import { sampleWorkbenchActivity, sampleWorkbenchJobs } from "@/lib/platform/workbench/sample";
 import type { JobCoreRecord, WorkbenchActivityEvent } from "@/lib/platform/workbench/types";
+import { emailIsMuted, phoneIsMuted, muteJobKey, type ContactMute } from "@/lib/platform/contacts/mute";
 import { SQL_JOB_EXCLUDE_STAGE2C_J,SQL_INVOICE_PRODUCTION_VISIBLE_I,SQL_BILLING_DOC_EXCLUDE_STAGE2C } from "@/lib/platform/invoices/synthetic-isolation";
 
 // Explicit test markers only, not substring matches such as normal "pressure test".
@@ -269,7 +270,8 @@ export async function readPlatformWorkbench(input: {
               scheduled_at, google_calendar_event_id, intro_email_status, notion_created_at,
               edited_at, contact_state, NULL::text AS tenant_name, NULL::text AS tenant_phone,
               NULL::text AS tenant_email
-       FROM platform.jobs
+       FROM platform.jobs j
+       WHERE coalesce(j.inactive,false)=false AND ${SQL_WORKBENCH_VISIBLE_JOB_J}
        ORDER BY edited_at DESC NULLS LAST
        LIMIT 300`,
     )});
@@ -278,6 +280,31 @@ export async function readPlatformWorkbench(input: {
       const job = toJob(row);
       return job ? [job] : [];
     });
+    // Use the existing normalized mute semantics, in one read for this job set.
+    // A failed mute read may not expose stale contact channels or generate mail/SMS drafts.
+    if (jobs.some(job => job.tenantPhone || job.tenantEmail)) {
+      try {
+        const ids = [...new Set(jobs.map(job => muteJobKey(job.jobId)))];
+        const mutes = await query<{job_id:string;kind:string;value:string}>(`SELECT job_id,kind,value FROM platform.contact_mutes WHERE lower(replace(job_id,'-',''))=ANY($1::text[])`,[ids]);
+        const byJob = new Map<string, ContactMute[]>();
+        for (const row of mutes) {
+          if (row.kind !== "phone" && row.kind !== "email") continue;
+          const id = muteJobKey(row.job_id);
+          const items=byJob.get(id) ?? [];
+          items.push({kind:row.kind,value:row.value});
+          byJob.set(id,items);
+        }
+        for (const job of jobs) {
+          const checked=byJob.get(muteJobKey(job.jobId)) ?? [];
+          if (job.vacant || phoneIsMuted(job.tenantPhone,checked)) job.tenantPhone="";
+          if (job.vacant || (job.tenantEmail && emailIsMuted(job.tenantEmail,checked))) job.tenantEmail=undefined;
+        }
+      } catch (error) {
+        if (input.strict) throw error;
+        // Keep the real job visible, but do not present unverified contact channels.
+        for (const job of jobs) { job.tenantPhone="";job.tenantEmail=undefined; }
+      }
+    }
     const knownCalendar: KnownCalendarVisit[] = jobs.flatMap((job) => job.calendarEventId
       ? [{ eventId: job.calendarEventId, business: job.business, jobId: job.jobId, start: job.scheduled, address: job.address }]
       : []);

@@ -52,10 +52,12 @@ export function formatMelbourneStamp(iso: string): string {
   }).format(new Date(at));
 }
 
-function smsHelperHref(phone: string): string {
-  const number = australianSmsNumber(phone);
-  if (!number) return "";
-  return `https://www.orosvc.com/sms?to=${encodeURIComponent(number)}`;
+function smsHelperHref(job: JobCoreRecord): string {
+  if (!australianSmsNumber(job.tenantPhone)) return "";
+  // Use the authenticated chooser; it rechecks the current roster and mutes.
+  // Never put a cached recipient number in a workbench link.
+  if (!/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(job.jobId.trim())) return "";
+  return `/sms/choose?job=${encodeURIComponent(job.jobId)}&business=${encodeURIComponent(job.business)}`;
 }
 
 function nextStepLabel(job: JobCoreRecord): string {
@@ -80,9 +82,11 @@ export function toTrackerJobCard(
   job: JobCoreRecord,
   extras: { bookingUnverified?: boolean } = {},
 ): TrackerJobCard {
-  const hideTenant = hidePlaceholderTenant(job.tenantName, job.tenantPhone);
+  const hideTenant = job.vacant === true || hidePlaceholderTenant(job.tenantName, job.tenantPhone);
   const main = deskMainOf(job.status);
-  const displayAddress = shortAddress(job.address) || job.address.trim();
+  const rawAddress = shortAddress(job.address) || job.address.trim();
+  const addressUsable = Boolean(rawAddress && /[a-z]/i.test(rawAddress));
+  const displayAddress = addressUsable ? rawAddress : "Address needs verification";
   const updatedAt = job.updatedAt || job.createdAt || "";
   const verified = job.bookingConfirmed === true && Boolean(job.calendarEventId?.trim() || job.scheduled?.trim());
   const bookingBadge = extras.bookingUnverified ? "unverified" : verified ? "verified" : "none";
@@ -97,10 +101,10 @@ export function toTrackerJobCard(
     statusTone: main ? deskMainTone[main] : "bg-slate-200 text-slate-800",
     nextStep: nextStepLabel(job),
     addressDisplay: displayAddress,
-    mapsHref: displayAddress ? mapsHref(job.address.trim() || displayAddress) : "",
+    mapsHref: addressUsable ? mapsHref(job.address.trim() || rawAddress) : "",
     tenantFirstName: hideTenant ? "" : firstName(job.tenantName),
     tenantPhone: hideTenant ? "" : (job.tenantPhone.trim() ? formatPhone(job.tenantPhone) : ""),
-    smsHref: hideTenant ? "" : smsHelperHref(job.tenantPhone),
+    smsHref: hideTenant ? "" : smsHelperHref(job),
     hideTenant,
     urgent: isUrgentJob(job),
     bookingBadge,
