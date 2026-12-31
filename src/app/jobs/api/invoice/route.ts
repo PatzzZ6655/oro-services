@@ -1,3 +1,8 @@
+import { testBranchId } from "@/lib/platform/automations/types";
+import { reportAgencyCompanyName } from "@/lib/platform/reports/plumbing/format";
+import { fieldDraftSchemaStatus } from "@/lib/platform/reports/plumbing/field-draft-schema";
+import { fieldDraftEnabled,listFieldDrafts,readFieldDraft,validAttendanceDate,type FieldDraftSummary } from "@/lib/platform/reports/plumbing/field-draft-store";
+import { resolveFieldDraftIdentity } from "@/lib/platform/reports/plumbing/field-draft-identity";
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import {openN2FinancialScope,readN2InvoiceList} from "@/lib/platform/cutover/n2-financial-view";
 import { invoiceNumberForJob, invoiceTypeLabel, invoiceTypes, isAmountLayout, isInvoiceType, isNotesMode, isQaChoice, type InvoiceTask } from "@/lib/jobs-app/invoice";
@@ -463,18 +468,50 @@ export async function POST(request: Request) {
           return jobsJson({ok:false,mode,sent:false,message:"The invoice PDF or recipient could not be verified. Nothing was sent."},409);
         }
         if(mode==="invoiceReportContext"){
-          const initial={...blankPlumbingReportEditorDraft(),orgId:source.source.orgId,billingEntity:source.source.business,jobId:source.source.jobId,propertySummary:source.source.address,agencyCompanyName:source.source.agencyCompanyName};
-          // No photo is selected by default, even when a work order has a gallery.
+          let initial={...blankPlumbingReportEditorDraft(),orgId:source.source.orgId,billingEntity:source.source.business,jobId:source.source.jobId,propertySummary:source.source.address,agencyCompanyName:source.source.agencyCompanyName};
+          let fieldDrafts:FieldDraftSummary[]=[];
+          let fieldOrigin:{attendanceDate:string;revision:number}|undefined;
+          let requiresFieldDraftChoice=false;
+          if(fieldDraftEnabled()){
+            if(opened.branch!==testBranchId||await fieldDraftSchemaStatus(opened.query)!=="ready")return jobsJson({ok:false,mode,sent:false,message:"Field report storage has not passed migration verification."},503);
+            const identity=await resolveFieldDraftIdentity(opened.query,business,source.source.jobId,"read");
+            if(!identity||source.source.orgId!=="oro"||(identity.address!==source.source.address.trim().slice(0,500)||identity.agencyCompanyName!==reportAgencyCompanyName(source.source.agencyCompanyName)))return jobsJson({ok:false,mode,sent:false,message:"Saved field report identity could not be verified."},409);
+            try{
+              fieldDrafts=await listFieldDrafts(opened.query,identity);
+              const wanted=input.fieldDraftDate;
+              if(wanted!=="new"){
+                const selected=validAttendanceDate(wanted)?wanted:fieldDrafts.length===1?fieldDrafts[0].attendanceDate:undefined;
+                if(wanted!==undefined&&!validAttendanceDate(wanted))return jobsJson({ok:false,mode,sent:false,message:"Choose a valid attendance date."},400);
+                if(selected){
+                  const saved=await readFieldDraft(opened.query,identity,selected);
+                  if(!saved)return jobsJson({ok:false,mode,sent:false,message:"The selected attendance draft is no longer available."},409);
+                  initial={...saved.draft,jobId:source.source.jobId,propertySummary:source.source.address,agencyCompanyName:source.source.agencyCompanyName};
+                  fieldOrigin={attendanceDate:saved.attendanceDate,revision:saved.revision};
+                }else if(fieldDrafts.length>1)requiresFieldDraftChoice=true;
+              }
+            }catch{return jobsJson({ok:false,mode,sent:false,message:"Saved field report storage is unavailable. Start again when it is available."},503);}
+          }
           const choices=await listBoundReportPhotoChoices({business,jobId:source.source.jobId});
-          return jobsJson({ok:true,mode,sent:false,draft:initial,photos:choices??[],photoGalleryAvailable:choices!==null,liveEnabled:reportLiveEnabled});
+          return jobsJson({ok:true,mode,sent:false,draft:initial,photos:choices??[],photoGalleryAvailable:choices!==null,liveEnabled:reportLiveEnabled,fieldDrafts,fieldOrigin,requiresFieldDraftChoice});
         }
         const draft=delivery?.draft as Record<string,unknown>;
+        let fieldOrigin:{attendanceDate:string;revision:number}|undefined;
+        if(delivery?.fieldOrigin!==undefined){
+          const origin=delivery.fieldOrigin as {attendanceDate?:unknown;revision?:unknown}|null;
+          if(!fieldDraftEnabled()||!origin||!validAttendanceDate(origin.attendanceDate)||!Number.isSafeInteger(origin.revision)||Number(origin.revision)<1||draft.inspectionDate!==origin.attendanceDate)return jobsJson({ok:false,mode,sent:false,message:"Saved attendance reference is invalid. Review the report again. Nothing was sent."},409);
+          if(opened.branch!==testBranchId||await fieldDraftSchemaStatus(opened.query)!=="ready")return jobsJson({ok:false,mode,sent:false,message:"Field report storage has not passed migration verification. Nothing was sent."},503);
+          const identity=await resolveFieldDraftIdentity(opened.query,business,source.source.jobId,"read");
+          if(!identity||source.source.orgId!=="oro"||(identity.address!==source.source.address.trim().slice(0,500)||identity.agencyCompanyName!==reportAgencyCompanyName(source.source.agencyCompanyName)))return jobsJson({ok:false,mode,sent:false,message:"Saved attendance identity changed. Nothing was sent."},409);
+          const current=await readFieldDraft(opened.query,identity,origin.attendanceDate).catch(()=>null);
+          if(!current||current.revision!==origin.revision)return jobsJson({ok:false,mode,sent:false,message:"The field report was updated. Reopen the current saved draft and review both PDFs. Nothing was sent."},409);
+          fieldOrigin={attendanceDate:origin.attendanceDate,revision:Number(origin.revision)};
+        }
         if(variant==="complete"&&(draft.outcome==="further_action"||draft.outcome==="inconclusive"))return jobsJson({ok:false,mode,sent:false,message:"The report records an outstanding issue. Choose Non-complete email or review the outcome. Nothing was sent."},409);
         // The report email uses the exact authoritative property, not a caller-provided address.
         mail=buildInvoiceEmail({company:business,variant,type:invoiceType,greetingName:pmName,address:source.source.address,date:invoiceMailDate(typeof input.date==="string"?input.date:""),ticks:mailTicks(variant,input.ticks),includePlumbingReport:true});
         const pair = await prepareVerifiedInvoiceReportBundle(source.source,{mode:"invoice_and_report",draft},new Date(),ids=>readBoundReportPhotos({business:source.source.business,jobId:source.source.jobId,fileIds:ids}));
         if (!pair.ok) return jobsJson({ok:false,mode,sent:false,error:pair.reason,message:pair.reason.startsWith("report_photo")?"Selected job photos are missing, ambiguous or too large. Select fewer current job photos and review again. Nothing was sent.":pair.reason==="report_location_incomplete"?"Review location details, measurements and linked photos. Record the reason if a photo could not be taken. Nothing was sent.":pair.reason==="report_checklist_incomplete"?"Confirm the report scope, record all selected checks and closeout results, and add notes for observed issues. Mark limitations explicitly. Nothing was sent.":pair.reason==="report_outcome_conflict"?"The outcome says rectified but a check still records an issue. Review the outcome. Nothing was sent.":"Review the report's scope, evidence and invoice identity. Nothing was sent."},422);
-        const reviewHash = invoiceReportEmailReviewHash({pair,business,recipient:pmEmail,subject:mail.subject,text:mail.text});
+        const reviewHash = invoiceReportEmailReviewHash({pair,business,recipient:pmEmail,subject:mail.subject,text:mail.text,fieldOrigin});
         if (mode === "invoiceReportPreview") {
           const report = pair.attachments.find(item=>item.kind==="companion");
           if (!report || report.byteSize > 2 * 1024 * 1024) return jobsJson({ok:false,mode,sent:false,message:"The report preview is unavailable. Nothing was sent."},422);

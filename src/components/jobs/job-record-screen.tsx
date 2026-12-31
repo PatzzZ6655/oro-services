@@ -96,6 +96,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const initialWorkspace = jobWorkspaceInitialSection(origin);
   const [workspace, setWorkspace] = useState<JobWorkspaceSection>(initialWorkspace);
   const [job, setJob] = useState<JobRecord | null>(null);
+  const [reportFieldDraftEnabled,setReportFieldDraftEnabled]=useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [role, setRole] = useState<ContactRole>("tenant");
@@ -176,12 +177,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   }, [business, id]);
 
   async function load(): Promise<JobRecord | null> {
-    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean; family?: JobFamily; nativeKeyEmail?: boolean; nativeNeighbourEmail?: boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
+    const data = await postJobs<{ job: JobRecord; bookingAllowed?: boolean; quoteFirst?: boolean; family?: JobFamily; nativeKeyEmail?: boolean; nativeNeighbourEmail?: boolean; reportFieldDraftEnabled?:boolean }>("/jobs/api/job", { action: "load", business, jobId: id });
     setJob(data.job);
     setBookingAllowed(data.bookingAllowed === true);
     setQuoteFirst(data.quoteFirst === true);
     setFamily(data.family ?? null);
     setNativeKey(data.nativeKeyEmail === true);
+    setReportFieldDraftEnabled(data.reportFieldDraftEnabled===true);
     setNativeNeighbour(data.nativeNeighbourEmail === true);
     setPickup(data.job.keyPickupDate.slice(0, 10));
     setNeighbourSummary(withoutScreenshotNote(data.job.description));
@@ -419,6 +421,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           actionBusy={Boolean(busy)}
           view={nextView}
         />}
+        {reportFieldDraftEnabled&&!testInvoice?<a href={`/jobs/reports/plumbing?business=${business}&jobId=${encodeURIComponent(job.jobId)}`} className="flex min-h-11 items-center justify-between rounded-xl border border-slate-200 bg-white p-3 text-sm font-semibold text-slate-900">Site report & checklist <span aria-hidden="true">›</span></a>:null}
         <details className="rounded-2xl border border-neutral-300 px-4 py-3">
           <summary className="min-h-11 cursor-pointer font-semibold">Step history and checklist</summary>
           <div className="mt-2">

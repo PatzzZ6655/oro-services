@@ -1,3 +1,4 @@
+import { fieldDraftEnabled } from "@/lib/platform/reports/plumbing/field-draft-store";
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { detachOwnedContactGroup } from "@/lib/platform/cutover/owned-contact-groups";
 import { connection } from "next/server";
@@ -97,6 +98,7 @@ export async function POST(request: Request) {
       family,
       bookingAllowed: bookingConfirmAllowed(phone).allowed,
       quoteFirst: details.time === "quote" || family.jobType === "quote",
+      reportFieldDraftEnabled: fieldDraftEnabled(),
       nativeKeyEmail: nativeKeyEmailEnabled(),
       nativeNeighbourEmail: nativeNeighbourEmailEnabled(),
     });

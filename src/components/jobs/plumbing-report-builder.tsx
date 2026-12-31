@@ -73,8 +73,9 @@ function emptyPhoto(index: number): PlumbingReportPhotoSlot {
   return { id: `photo-${index}`, caption: "", evidenceNote: "", moduleId: "" };
 }
 
-export type ReportPhotoChoice={fileId:string;label:string};
-export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean;onUse:(draft:PlumbingReportDraft)=>void;onCancel:()=>void}}={}) {
+export type ReportPhotoChoice={fileId:string;label:string;level?:string;area?:string};
+type EmbeddedReportOptions={initial:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean;lockAttendanceDate?:boolean;onCancel:()=>void}&({mode?:"invoice";onUse:(draft:PlumbingReportDraft)=>void}|{mode:"field";savedDraftHref:string;photoCaptureHref:string;onRefreshPhotos:()=>Promise<void>;onSaveDraft:(draft:PlumbingReportDraft)=>Promise<void>});
+export function PlumbingReportBuilder({embedded}:{embedded?:EmbeddedReportOptions}={}) {
   const [draft, setDraft] = useState<PlumbingReportDraft>(() => {
     const initial=embedded?.initial??blankPlumbingReportEditorDraft();
     return initial.reportMode==="formal"&&!initial.selectedModules.includes(CLOSEOUT_MODULE)?{...initial,selectedModules:[...initial.selectedModules,CLOSEOUT_MODULE]}:initial;
@@ -83,6 +84,8 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
   const [instruction, setInstruction] = useState("");
   const [tab, setTab] = useState<"edit" | "preview">("edit");
   const [busy, setBusy] = useState("");
+  const savedFieldDraft=useRef(JSON.stringify({...draft,photos}));
+  const fieldMode=embedded?.mode==="field";
   const actionLock = useRef(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -194,6 +197,21 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
     }
   }
 
+  async function saveField(){
+    if(embedded?.mode!=="field"||!beginAction("field-save"))return;
+    try{
+      await embedded.onSaveDraft({...draft,photos});
+      savedFieldDraft.current=JSON.stringify({...draft,photos});
+      setNote("Attendance draft saved to this work order.");
+    }catch(reason){setError(reason instanceof Error?reason.message:"The draft could not be saved. Your edits remain open.");}
+    finally{endAction()}
+  }
+  function leaveEmbedded(){
+    if(!embedded)return;
+    if(fieldMode&&savedFieldDraft.current!==JSON.stringify({...draft,photos})&&!window.confirm("Leave without saving the changes to this field report?"))return;
+    embedded.onCancel();
+  }
+
   async function previewBundle() {
     if (!beginAction("bundle")) return;
     try {
@@ -213,7 +231,14 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
   const locationProblems=reportLocationProblems(normalizedDraft,draft.locationDetails,photos);
   const locations=draft.locationDetails??[];
   function attachLocationPhoto(recordId:string,fileId:string){
-    if(!embedded?.photos.some(photo=>photo.fileId===fileId)||!locations.some(record=>record.id===recordId))return;
+    const choice=embedded?.photos.find(photo=>photo.fileId===fileId);
+    const location=locations.find(record=>record.id===recordId);
+    if(!choice||!location)return;
+    const different=(before:string,after?:string)=>Boolean(before&&after&&before.trim().toLowerCase()!==after.trim().toLowerCase());
+    if(different(location.level,choice.level)||different(location.area,choice.area)){
+      if(!window.confirm(`This photo is recorded as ${choice.label}. Link it to ${locationLabel(location)} anyway?`))return;
+    }
+    patch({locationDetails:locations.map(record=>record.id===recordId?{...record,level:record.level||choice.level||"",area:record.area||choice.area||""}:record)});
     setPhotos(current=>{
       if(current.some(photo=>photo.fileId===fileId))return current.map(photo=>photo.fileId===fileId?{...photo,locationRecordId:recordId}:photo);
       if(current.filter(photo=>photo.fileId).length>=8)return current;
@@ -294,7 +319,7 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
           </label>
           <label className={labelClass}>
             Inspection date
-            <input className={field} type="date" value={draft.inspectionDate} onChange={(event) => patch({ inspectionDate: event.target.value })} />
+            <input className={field} type="date" readOnly={fieldMode||Boolean(embedded?.lockAttendanceDate)} value={draft.inspectionDate} onChange={(event) => patch({ inspectionDate: event.target.value })} />
           </label>
           <label className={labelClass}>
             Property summary
@@ -436,6 +461,7 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
         </section>
       ) : null}
 
+      {embedded?.mode==="field"?<div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 p-3 text-sm"><a className="inline-flex min-h-11 items-center font-semibold underline" href={embedded.photoCaptureHref} target="_blank" rel="noopener noreferrer">Take / upload job photos</a><button type="button" disabled={Boolean(busy)} className="min-h-11 font-semibold underline" onClick={()=>{if(!beginAction("photo-refresh"))return;void embedded.onRefreshPhotos().then(()=>setNote("Job photos refreshed.")).catch(reason=>setError(reason instanceof Error?reason.message:"Photo gallery could not be refreshed.")).finally(endAction)}}>{busy==="photo-refresh"?"Refreshing…":"Refresh job photos"}</button></div>:null}
       {formal ? <ReportLocationEditor details={locations} scopes={locationScopes(normalizedDraft)} photos={photos} choices={embedded?.photos??[]} problems={locationProblems} onChange={locationDetails=>patch({locationDetails})} onAttach={attachLocationPhoto} onRemove={id=>{patch({locationDetails:locations.filter(record=>record.id!==id)});setPhotos(current=>current.map(photo=>photo.locationRecordId===id?{...photo,locationRecordId:undefined}:photo));}}/>:null}
 
       {formal ? (
@@ -456,7 +482,7 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
             {photos.map((photo, index) => (
               <div key={photo.id} className="rounded-2xl border border-neutral-300 p-3">
                 <p className="text-sm font-semibold">Photo {index + 1}</p>
-                {locations.length>0?<label className={`${labelClass} mt-2`}>Linked location<select className={field} value={photo.locationRecordId??""} onChange={event=>patchPhoto(index,{locationRecordId:event.target.value||undefined})}><option value="">General evidence (unlinked)</option>{locations.map((record,i)=><option key={record.id} value={record.id}>{i+1}. {locationLabel(record)}</option>)}</select></label>:null}
+                {locations.length>0?<label className={`${labelClass} mt-2`}>Linked location<select className={field} value={photo.locationRecordId??""} onChange={event=>{const id=event.target.value;if(id&&photo.fileId)attachLocationPhoto(id,photo.fileId);else patchPhoto(index,{locationRecordId:id||undefined});}}><option value="">General evidence (unlinked)</option>{locations.map((record,i)=><option key={record.id} value={record.id}>{i+1}. {locationLabel(record)}</option>)}</select></label>:null}
                 <label className={`${labelClass} mt-2`}>
                   Caption
                   <input className={field} value={photo.caption} onChange={(event) => patchPhoto(index, { caption: event.target.value })} />
@@ -647,13 +673,14 @@ export function PlumbingReportBuilder({embedded}:{embedded?:{initial:PlumbingRep
   );
 
   if(embedded)return <div className="flex flex-col gap-4">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-semibold">Prepare report</h2><JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={embedded.onCancel}>Back to email</JobsButton></div>
-    <p className="text-sm text-neutral-600">Job and billing entity are locked. Record only observed results; photos and AI are optional. Keep this editor open until you review the draft.</p>
-    {error?<Alert>{error}</Alert>:null}{note?<p role="status" className="text-sm">{note}</p>:null}
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-semibold">{fieldMode?"Site report & checklist":"Prepare report"}</h2><JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={leaveEmbedded}>{fieldMode?"Back to work order":"Back to email"}</JobsButton></div>
+    <p className="text-sm text-neutral-600">{fieldMode?"Job, billing entity and attendance date are locked. Save the incomplete draft at any time; it will not issue a report or change job status.":"Job and billing entity are locked. Record only observed results; photos and AI are optional. Keep this editor open until you review the draft."}</p>
+    {error?<div><Alert>{error}</Alert>{embedded.mode==="field"?<a className="inline-flex min-h-11 items-center text-sm font-semibold underline" href={embedded.savedDraftHref} target="_blank" rel="noopener noreferrer">Open saved version in another tab to compare</a>:null}</div>:null}{note?<p role="status" className="text-sm">{note}</p>:null}
     <fieldset disabled={Boolean(busy)}>{editor}</fieldset>
-    {formal&&!checklist.ready?<div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><p className="font-semibold">Before attaching a report, confirm the scope and review all selected checks and the closeout.</p>{!checklist.scopeReviewed||firstMissing?<button type="button" className="min-h-11 text-left font-semibold underline underline-offset-4" onClick={goToMissing}>Go to next unreviewed check</button>:null}</div>:null}
-    {formal&&locationProblems.length>0?<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Review location records and evidence before attaching the report. <a className="underline" href="#report-locations">Go to location records</a></p>:null}
-    <JobsButton type="button" disabled={Boolean(busy)||!formal||!checklist.ready||locationProblems.length>0||!normalizedDraft.findingsSummary||!normalizedDraft.workCompleted} onClick={()=>embedded.onUse(normalizedDraft)}>Use report and review both PDFs</JobsButton>
+
+    {!fieldMode&&formal&&!checklist.ready?<div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><p className="font-semibold">Before attaching a report, confirm the scope and review all selected checks and the closeout.</p>{!checklist.scopeReviewed||firstMissing?<button type="button" className="min-h-11 text-left font-semibold underline underline-offset-4" onClick={goToMissing}>Go to next unreviewed check</button>:null}</div>:null}
+    {!fieldMode&&formal&&locationProblems.length>0?<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Review location records and evidence before attaching the report. <a className="underline" href="#report-locations">Go to location records</a></p>:null}
+    {embedded.mode==="field"?<div className="sticky bottom-0 z-10 border-t border-slate-200 bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))]"><JobsButton type="button" disabled={Boolean(busy)} onClick={()=>void saveField()}>{busy==="field-save"?"Saving…":"Save attendance draft"}</JobsButton><p role="status" className="mt-1 text-center text-xs text-slate-600">{note||"Incomplete checks are allowed while saving."}</p></div>:<JobsButton type="button" disabled={Boolean(busy)||!formal||!checklist.ready||locationProblems.length>0||!normalizedDraft.findingsSummary||!normalizedDraft.workCompleted} onClick={()=>embedded.onUse(normalizedDraft)}>Use report and review both PDFs</JobsButton>}
   </div>;
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-950">

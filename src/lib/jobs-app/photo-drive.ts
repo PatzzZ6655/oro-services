@@ -280,7 +280,7 @@ export async function readPhotoFile(fileId: string, fetchImpl?: FetchLike): Prom
 }
 
 export type BoundReportPhoto = { fileId: string; bytes: Uint8Array; location: string; side: "before"|"after" };
-type ReportPhotoRef={location:string;side:"before"|"after"};
+type ReportPhotoRef={location:string;level:string;area:string;side:"before"|"after"};
 async function boundedBytes(response:Response,limit:number):Promise<Buffer|null>{
   if(!response.ok||!response.body)return null;
   const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
@@ -315,7 +315,7 @@ async function openBoundReportPhotoFolder(
   const refs=new Map<string,ReportPhotoRef[]>();
   for(const issue of book.issues)for(const angle of issue.angles)for(const side of ["before","after"] as const){
     const fileId=side==="before"?angle.beforeId:angle.afterId;
-    if(fileId){const current=refs.get(fileId)??[];current.push({location:[issue.level,issue.area].filter(Boolean).join(" / "),side});refs.set(fileId,current)}
+    if(fileId){const current=refs.get(fileId)??[];current.push({location:[issue.level,issue.area].filter(Boolean).join(" / "),level:issue.level,area:issue.area,side});refs.set(fileId,current)}
   }
   return {folder,refs,get};
 }
@@ -323,7 +323,7 @@ type PhotoMetadata={id?:string;appProperties?:{oroApp?:string;oroKind?:string};m
 function validPhotoMeta(m:PhotoMetadata,fileId:string,folder:string):boolean{
   return m.id===fileId&&m.appProperties?.oroApp===photoApp&&m.appProperties.oroKind==="before-after"&&m.mimeType==="image/jpeg"&&m.trashed===false&&m.parents?.length===1&&m.parents[0]===folder;
 }
-export async function listBoundReportPhotoChoices(input:{business:Business;jobId:string},fetchImpl?:FetchLike):Promise<{fileId:string;label:string}[]|null>{
+export async function listBoundReportPhotoChoices(input:{business:Business;jobId:string},fetchImpl?:FetchLike):Promise<{fileId:string;label:string;level:string;area:string}[]|null>{
   try{
     const opened=await openBoundReportPhotoFolder(input,fetchImpl);if(!opened)return null;
     // One bounded list from the same verified folder. Never return files merely
@@ -333,7 +333,7 @@ export async function listBoundReportPhotoChoices(input:{business:Business;jobId
     const data=await response.json() as {files?:PhotoMetadata[]};
     return (data.files??[]).flatMap(meta=>{
       const id=meta.id??"",refs=opened.refs.get(id);
-      return refs?.length===1&&validPhotoMeta(meta,id,opened.folder)?[{fileId:id,label:`${refs[0].location} / ${refs[0].side}`}]:[];
+      return refs?.length===1&&validPhotoMeta(meta,id,opened.folder)?[{fileId:id,label:`${refs[0].location} / ${refs[0].side}`,level:refs[0].level,area:refs[0].area}]:[];
     }).slice(0,100);
   }catch{return null}
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { photoLevels,areaGroups } from "@/lib/jobs-app/photo-book";
 import { JobsButton } from "@/components/jobs/ui";
 import { MAX_REPORT_LOCATIONS, blankReportLocation, locationLabel } from "@/lib/platform/reports/plumbing/locations";
 import { measurementFields, normalizeReportMeasurement } from "@/lib/platform/reports/plumbing/measurements";
@@ -11,7 +12,7 @@ const labelClass="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-slate-8
 const results:Record<ReportCheckResult,string>={observed:"Recorded / observed",satisfactory:"Satisfactory",issue_noted:"Issue noted",rectified:"Rectified",not_tested:"Not tested",not_accessed:"Not accessed",not_applicable:"Not applicable"};
 const kinds:Record<ReportMeasurementKind,string>={none:"No measurement",fence:"Fence dimensions (m)",crack:"Crack dimensions (mm)",opening:"Hole / opening dimensions (mm)",other:"Other dimensions (mm)"};
 type Scope=PlumbingReportModuleId|"general";
-type PhotoChoice={fileId:string;label:string};
+type PhotoChoice={fileId:string;label:string;level?:string;area?:string};
 
 export function ReportLocationEditor({details,scopes,photos,choices,problems,onChange,onAttach,onRemove}:{details:ReportLocationDetail[];scopes:Scope[];photos:PlumbingReportPhotoSlot[];choices:PhotoChoice[];problems:string[];onChange:(next:ReportLocationDetail[])=>void;onAttach:(recordId:string,fileId:string)=>void;onRemove:(recordId:string)=>void}){
  function patch(index:number,partial:Partial<ReportLocationDetail>){onChange(details.map((row,i)=>i===index?{...row,...partial}:row))}
@@ -20,13 +21,14 @@ export function ReportLocationEditor({details,scopes,photos,choices,problems,onC
   <p className="mt-1 text-sm text-slate-600">One card for each affected location or defect. Enter measurements only if safely obtained. Link the relevant work-order photos. If none are available, record why.</p>
   {details.map((record,index)=>{
    const linked=photos.filter(photo=>photo.locationRecordId===record.id&&photo.fileId);
+   const areas=[...new Set([...areaGroups(record.level).flatMap(group=>group.areas),...choices.filter(choice=>!record.level||choice.level?.toLowerCase()===record.level.toLowerCase()).flatMap(choice=>choice.area?[choice.area]:[])])];
    const available=choices.filter(choice=>!photos.some(photo=>photo.fileId===choice.fileId&&photo.locationRecordId&&photo.locationRecordId!==record.id)&&!linked.some(photo=>photo.fileId===choice.fileId));
    return <article className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4" key={record.id}>
     <div className="flex items-center justify-between gap-2"><h3 className="min-w-0 break-words text-sm font-semibold text-slate-950">Record {index+1} · {locationLabel(record)}</h3><button type="button" className="min-h-11 shrink-0 text-xs text-slate-600 underline underline-offset-4" onClick={()=>onRemove(record.id)}>Remove</button></div>
     <div className="grid gap-3 sm:grid-cols-2">
      <label className={labelClass}>Scope<select className={field} value={record.moduleId} onChange={e=>patch(index,{moduleId:e.target.value as ReportLocationDetail["moduleId"]})}><option value="">Select scope</option>{record.moduleId&&!scopes.includes(record.moduleId as Scope)?<option value={record.moduleId}>(Scope no longer selected)</option>:null}{scopes.map(id=><option key={id} value={id}>{id==="general"?"General maintenance":plumbingReportModule(id).title}</option>)}</select></label>
      <label className={labelClass}>Level (if known)<input className={field} list="report-location-levels" placeholder="Ground floor, First floor, External" value={record.level} onChange={e=>patch(index,{level:e.target.value})}/></label>
-     <label className={labelClass}>Room / area<input className={field} placeholder="Master bedroom, rear boundary" value={record.area} onChange={e=>patch(index,{area:e.target.value})}/></label>
+     <label className={labelClass}>Room / area<input className={field} list={`report-location-areas-${record.id}`} placeholder="Master bedroom, rear boundary" value={record.area} onChange={e=>patch(index,{area:e.target.value})}/></label><datalist id={`report-location-areas-${record.id}`}>{areas.map(area=><option key={area} value={area}/>)}</datalist>
      <label className={labelClass}>Element / item<input className={field} placeholder="Beam, wall, fence panel, vanity" value={record.element} onChange={e=>patch(index,{element:e.target.value})}/></label>
      <label className={labelClass}>Recorded result<select className={field} value={record.result??""} onChange={e=>patch(index,{result:e.target.value as ReportCheckResult||undefined,priority:undefined})}><option value="">Select result</option>{reportCheckResults.map(result=><option key={result} value={result}>{results[result]}</option>)}</select></label>
      {record.result==="issue_noted"?<label className={labelClass}>Priority (optional)<select className={field} value={record.priority??""} onChange={e=>patch(index,{priority:e.target.value as ReportPriority||undefined})}><option value="">Not assessed</option>{reportPriorities.map(priority=><option key={priority} value={priority}>{priority[0].toUpperCase()+priority.slice(1)}</option>)}</select></label>:null}
@@ -44,7 +46,7 @@ export function ReportLocationEditor({details,scopes,photos,choices,problems,onC
     </div>
    </article>
   })}
-  <datalist id="report-location-levels"><option value="Ground floor"/><option value="First floor"/><option value="Second floor"/><option value="Basement"/><option value="External"/><option value="Roof"/></datalist>
+  <datalist id="report-location-levels">{photoLevels.map(level=><option key={level} value={level}/>)}</datalist>
   <div className="mt-3"><JobsButton variant="outline" type="button" disabled={!scopes.length||details.length>=MAX_REPORT_LOCATIONS} onClick={()=>onChange([...details,blankReportLocation(crypto.randomUUID(),scopes.length===1?scopes[0]:"")])}>+ Add location / defect</JobsButton></div>
   {!scopes.length?<p className="mt-2 text-xs text-slate-600">Choose an inspection scope first.</p>:null}
   {problems.length?<ul className="mt-3 space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-950" role="status">{problems.map((problem,i)=><li key={i}>{problem}</li>)}</ul>:null}
