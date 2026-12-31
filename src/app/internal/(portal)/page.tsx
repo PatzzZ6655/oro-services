@@ -1,5 +1,8 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { redirect } from "next/navigation";
+import { jobsGoogleConfigured } from "@/lib/jobs-app/google";
+import { staffPortalLanding } from "@/lib/internal/portal-entry";
 import { requireUser } from "@/lib/auth/current";
 import { PortalHome } from "@/components/internal/portal-home";
 import { PortalFallback, PortalFrame } from "@/components/internal/portal-frame";
@@ -7,16 +10,19 @@ import { loadCachedPortalOverview } from "@/lib/internal/portal-overview-load";
 
 export const maxDuration = 60;
 
-export default function Page() {
+export default function Page({ searchParams }: { searchParams: Promise<{ legacy?: string | string[] }> }) {
   return (
     <Suspense fallback={<PortalFallback />}>
-      <Hub />
+      <Hub searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Hub() {
+async function Hub({ searchParams }: { searchParams: Promise<{ legacy?: string | string[] }> }) {
   const user = await requireUser();
+  const params = await searchParams;
+  const landing = staffPortalLanding({ email: user.email, jobsConfigured: jobsGoogleConfigured(), legacy: params.legacy });
+  if (landing) redirect(landing);
 
   return (
     <PortalFrame email={user.email} name={user.name} wide>

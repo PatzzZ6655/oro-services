@@ -14,6 +14,7 @@ const links = [
   { href: "/jobs/reports/plumbing", label: "Plumbing reports", id: "reports", group: "more", icon: FileText },
   { href: "/jobs/sweep", label: "Sweep", id: "sweep", group: "more", icon: ClipboardCheck },
   { href: "/jobs/library", label: "Notes library", id: "library", group: "more", icon: FileText },
+  { href: "/internal?legacy=1", label: "Legacy staff tools", id: "legacy-staff", group: "more", icon: MoreHorizontal },
 ] as const;
 
 type DeskLocation = (typeof links)[number]["id"];
