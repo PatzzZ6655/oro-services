@@ -10,15 +10,17 @@ import { amountShown, invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { amountFillHint, amountFillMaxRounds, shouldContinueAmountFill } from "@/lib/jobs-app/doc-amount-fill";
 import { docListChips, docListMatchesSearch, docListRefreshJob, docRowsNewestFirst, type DocListBusiness, type DocListKind, type DocListRow } from "@/lib/jobs-app/doc-list";
+import { quoteRowsInWorkScope, type ScopedDocRow } from "@/lib/jobs-app/quote-list-work-scope";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/depart-test-job";
 import { invoiceCompleteTick, invoicePaidJobStatus } from "@/lib/platform/billing/invoice-paid";
 import { invoiceStatusChoices, invoiceStatusIsPaid, invoiceStatusJobStatus } from "@/lib/jobs-app/invoice-status";
 
 export function DocList({ kind }: { kind: DocListKind }) {
   const [business, setBusiness] = useState<DocListBusiness>("emoro");
-  const [rows, setRows] = useState<DocListRow[] | null>(null);
+  const [rows, setRows] = useState<ScopedDocRow[] | null>(null);
   const [chip, setChip] = useState("all");
   const [query, setQuery] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [fillNote, setFillNote] = useState("");
@@ -36,7 +38,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
       const previousRemaining = remaining;
       rounds += 1;
       try {
-        const filled = await postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind, business, fill: true });
+        const filled = await postJobs<{ rows: ScopedDocRow[]; remaining?: number }>("/jobs/api/docs", { kind, business, fill: true });
         if (cancelled()) return;
         setRows(filled.rows);
         remaining = filled.remaining ?? 0;
@@ -52,7 +54,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
   function load() {
     setError("");
     setFillNote("");
-    return postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind, business })
+    return postJobs<{ rows: ScopedDocRow[]; remaining?: number }>("/jobs/api/docs", { kind, business })
       .then((result) => {
         setRows(result.rows);
         return fillMissingAmounts(result.remaining ?? 0, () => false);
@@ -64,8 +66,9 @@ export function DocList({ kind }: { kind: DocListKind }) {
     let cancel = false;
     setRows(null);
     setChip("all");
+    setShowHistory(false);
     setFillNote("");
-    postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind, business })
+    postJobs<{ rows: ScopedDocRow[]; remaining?: number }>("/jobs/api/docs", { kind, business })
       .then((result) => {
         if (cancel) return;
         setRows(result.rows);
@@ -75,11 +78,22 @@ export function DocList({ kind }: { kind: DocListKind }) {
     return () => { cancel = true; };
   }, [kind, business]);
 
-  const chips = rows === null ? [] : docListChips(rows);
+  const historyCount = kind === "quote" ? (rows ?? []).filter(row=>row.quoteJobScope==="history").length : 0;
+  const scopedRows = useMemo(() => kind === "quote" ? quoteRowsInWorkScope(rows ?? [], showHistory, query) : rows ?? [], [kind, rows, showHistory, query]);
+  const chips = rows === null ? [] : docListChips(scopedRows);
   const shown = useMemo(() => {
-    const filtered = (rows ?? []).filter((row) => (chip === "all" || row.chip === chip) && docListMatchesSearch(row, query));
+    const filtered = scopedRows.filter((row) => (chip === "all" || row.chip === chip) && docListMatchesSearch(row, query));
     return docRowsNewestFirst(filtered);
-  }, [rows, chip, query]);
+  }, [scopedRows, chip, query]);
+  const changeSearch = (value: string) => {
+    if(value.trim()&&!query.trim())setChip("all");
+    setQuery(value);
+  };
+  const historyToggle = kind === "quote" && historyCount > 0 ? query.trim() ?
+    <span className="shrink-0 self-center text-xs text-slate-500">Search includes history</span> :
+    <button type="button" aria-pressed={showHistory} onClick={()=>{setShowHistory(!showHistory);setChip("all");}} className={`choice-btn min-h-11 shrink-0 rounded-full border px-3 text-sm font-semibold ${showHistory?"choice-on border-black bg-black text-white":"border-slate-300 bg-white text-slate-700"}`}>
+      {showHistory?"Hide history":`Show history (${historyCount})`}
+    </button> : null;
   const duplicateNumbers = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of rows ?? []) {
@@ -104,7 +118,8 @@ export function DocList({ kind }: { kind: DocListKind }) {
               {company === "all" ? "All" : company === "emoro" ? "Emoro" : "Emporo"}
             </button>
           ))}
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Number, address, or amount" aria-label="Search" className="h-11 min-w-40 shrink-0 rounded-full border border-slate-300 px-3 text-sm" />
+          <input value={query} onChange={(event) => changeSearch(event.target.value)} placeholder="Number, address, or amount" aria-label="Search" className="h-11 min-w-40 shrink-0 rounded-full border border-slate-300 px-3 text-sm" />
+          {historyToggle}
           {chips.map((choice) => (
             <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`choice-btn inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
               {statusDisplayLabel(choice.label) || choice.label}
@@ -123,6 +138,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
               <a href={`/jobs/list?job=${encodeURIComponent(row.jobId)}`} target="_blank" rel="noopener noreferrer" className="text-base font-semibold underline">{row.number || "—"}</a>
               <p className="mt-1 break-words text-sm">{row.address || "—"}</p>
               {row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={setNote} onError={setError} onRefresh={() => void load()} /> : <p className="mt-1 text-sm">{statusDisplayLabel(row.chip) || row.chip}</p>}
+              {row.quoteJobScope === "history" ? <p className="text-xs text-slate-500">Historical job</p> : row.quoteJobScope === "unverified" ? <p className="text-xs text-amber-800">Job status unverified</p> : null}
               <p className="mt-1 text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</p>
               {row.dueOn ? <p className="mt-1 text-sm">Due {deskShortDate(row.dueOn)}</p> : null}
               {(duplicateNumbers.get(`${row.business}:${row.number.trim().toLowerCase()}`) ?? 0) > 1 ? <p className="mt-1 text-xs font-semibold text-amber-800">Same number on another row</p> : null}
@@ -152,9 +168,10 @@ export function DocList({ kind }: { kind: DocListKind }) {
         <div className="flex flex-col gap-3 border-b border-black px-6 py-3">
           <label className="flex max-w-md flex-col gap-1 text-sm">
             Search
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Number, address, or amount" className="h-11 rounded-xl border border-slate-300 px-3 text-sm" />
+            <input value={query} onChange={(event) => changeSearch(event.target.value)} placeholder="Number, address, or amount" className="h-11 rounded-xl border border-slate-300 px-3 text-sm" />
           </label>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
+            {historyToggle}
             {rows === null ? <p className="text-sm text-slate-500">Loading</p> : chips.map((choice) => (
               <button key={choice.id} type="button" aria-pressed={chip === choice.id} onClick={() => setChip(choice.id)} className={`choice-btn inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold ${chip === choice.id ? "choice-on border-black bg-black text-white" : "border-slate-300 bg-white text-slate-700"}`}>
                 {statusDisplayLabel(choice.label) || choice.label}
@@ -274,7 +291,7 @@ function InvoiceStatusControl({ row, onNote, onError, onRefresh }: { row: DocLis
   );
 }
 
-function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: DocListRow; duplicate: boolean; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
+function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: ScopedDocRow; duplicate: boolean; onNote: (text: string) => void; onError: (text: string) => void; onRefresh: () => void }) {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -310,7 +327,7 @@ function DocListTableRow({ row, duplicate, onNote, onError, onRefresh }: { row: 
       <td className="border-b border-slate-200 px-3 py-3 text-sm">
         <a href={jobHref} target="_blank" rel="noopener noreferrer" className="underline">{row.address || "—"}</a>
       </td>
-      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={onNote} onError={onError} onRefresh={onRefresh} /> : <>{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}</>}</td>
+      <td className="border-b border-slate-200 px-3 py-3 text-sm">{row.kind === "invoice" ? <InvoiceStatusControl key={`${row.id}:${row.status}`} row={row} onNote={onNote} onError={onError} onRefresh={onRefresh} /> : <>{statusDisplayLabel(row.chip) || row.chip}{row.status && statusDisplayLabel(row.status) !== statusDisplayLabel(row.chip) ? <span className="mt-1 block text-xs text-slate-500">{statusDisplayLabel(row.status)}</span> : null}{row.quoteJobScope === "history" ? <span className="mt-1 block text-xs text-slate-500">Historical job</span> : row.quoteJobScope === "unverified" ? <span className="mt-1 block text-xs text-amber-800">Job status unverified</span> : null}</>}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-right text-sm font-semibold tabular-nums">{amountShown(row.amountInc, row.amountEx, row.amountNote)}</td>
       <td className="border-b border-slate-200 px-3 py-2 text-sm">{deskShortDate(row.dueOn) || "No due date"}</td>
       <td className="border-b border-slate-200 px-3 py-3 text-sm">

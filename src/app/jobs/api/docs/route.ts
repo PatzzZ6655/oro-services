@@ -19,6 +19,7 @@ import { applyLatestDocumentAmounts, applyStoredDocumentAmounts, fillMissingDocu
 import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { listDeskNotionJobs } from "@/lib/sms-reply-jobs";
 import { applyCutoffDocList, fillMissingJobCreatedAt, keepNeonOwnedDocList, loadJobCreatedAtMap, neonDocList } from "@/lib/platform/cutover/source";
+import { loadQuoteJobScopes } from "@/lib/jobs-app/quote-list-work-scope";
 import { SQL_BILLING_DOC_EXCLUDE_STAGE2C } from "@/lib/platform/invoices/synthetic-isolation";
 
 export const maxDuration = 60;
@@ -163,9 +164,18 @@ export async function POST(request: Request) {
   const cached = kind === "quote" ? typed : await applyStoredDocumentAmounts(typed);
   const filled = kind !== "quote" && input.fill === true ? await fillMissingDocumentAmounts(cached) : cached;
   const owned = useNeon ? keepNeonOwnedDocList(filled, neonRows, createdByJob) : filled;
-  const ordinary = kind === "quote" ? (input.fill === true ? await applyLatestDocumentAmounts(owned, true) : await applyLatestDocumentAmounts(owned)) : owned;
-  if(split)return jobsJson({ok:true,kind,business,rows:[...ordinary,...split.canonical],remaining:remainingDocumentAmountReads(ordinary)});
-  const rows=ordinary;
+  // Read stored/cached amounts first. Historical quotes stay available,
+  // but opening the current list never triggers their missing-amount downloads.
+  const ordinary = kind === "quote" ? await applyLatestDocumentAmounts(owned) : owned;
+  const rows = split ? [...ordinary,...split.canonical] : ordinary;
+  if(kind==="quote"&&onlyNeon){
+    const scoped=await loadQuoteJobScopes(n2??(await openBillingQuery())?.query??null,rows);
+    const currentOrdinary=scoped.slice(0,ordinary.length).filter(row=>row.quoteJobScope!=="history");
+    if(input.fill===true)await applyLatestDocumentAmounts(currentOrdinary,true);
+    return jobsJson({ok:true,kind,business,rows:scoped,remaining:remainingDocumentAmountReads(currentOrdinary)});
+  }
+  if(kind==="quote"&&input.fill===true)await applyLatestDocumentAmounts(ordinary,true);
+  if(split)return jobsJson({ok:true,kind,business,rows,remaining:remainingDocumentAmountReads(ordinary)});
   return jobsJson({ ok: true, kind, business, rows, remaining: remainingDocumentAmountReads(rows) });
   }catch{return jobsJson({ok:false,message:"Financial document sources could not be verified. Please retry."},503)}
 }
