@@ -8,9 +8,12 @@ import { postTelegram } from "@/lib/job-status/chase";
 import { ensurePatAlertSeed, previewPatAlerts } from "@/lib/job-status/pat-alerts";
 import { proposedHourlyChaseCron } from "@/lib/job-status/keys";
 import { runReminderCheck } from "@/lib/job-status/reminders";
+import { nagFollowAlerts } from "@/lib/platform/feedback/telegram-live";
+import { importWindow, melbourneHour } from "@/lib/platform/parallel/report";
+
 
 /**
- * Idempotent reminder check. The daily import calls the same function.
+ * Hourly reminder check. The existing daily Vercel schedule calls only feedback=1.
  * Vercel Hobby cannot run this hourly. OpenClaw can curl it instead:
  * TZ=Australia/Melbourne cron '0 * * * *' with Authorization: Bearer $CRON_SECRET.
  * A night call is safe. Normal chase, keys, and opportunities still wait for 08:00–20:59.
@@ -34,7 +37,20 @@ export async function GET(request: Request): Promise<Response> {
     const found = await query<{ branch: string | null }>(`SELECT current_setting('neon.branch_id', true) AS branch`);
     const branch = found[0]?.branch ?? "";
     assertShadowBranch(branch);
-    if (new URL(request.url).searchParams.get("dryRun") === "1") {
+    const params = new URL(request.url).searchParams;
+    // The single daily Vercel cron retains only the independent feedback alert.
+    // Hourly OpenClaw chase checks still run through the original path below.
+    if (params.get("feedback") === "1") {
+      const now = new Date();
+      const inWindow = importWindow(melbourneHour(now));
+      if (params.get("dryRun") === "1") {
+        return Response.json({ ok: true, dryRun: true, mode: "feedback_only", inWindow, sent: 0 });
+      }
+      if (!inWindow) return Response.json({ ok: true, mode: "feedback_only", skipped: true, sent: 0 });
+      const result = await nagFollowAlerts(query, branch, now);
+      return Response.json({ ok: true, mode: "feedback_only", ...result });
+    }
+    if (params.get("dryRun") === "1") {
       const preview = await previewPatAlerts({ env: process.env, query });
       return Response.json({ ok: true, dryRun: true, ...preview, hourlyNotEnabled: proposedHourlyChaseCron });
     }

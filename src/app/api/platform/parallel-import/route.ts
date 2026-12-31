@@ -26,6 +26,9 @@ export async function GET(request: Request): Promise<Response> {
   if (secret.length < 16 || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return json({ ok: false, message: "That cron secret was not accepted." }, 401);
   }
+  // Once Neon is authoritative the old scheduled entry is retired, not an alias
+  // that could repeat alerts. The guarded feedback-only chase cron replaces it.
+  if (neonOnlyOn()) return json({ ok: false, retired: true, message: "Parallel import is retired in Neon-only mode. No data or reminders were changed." }, 410);
   const url = new URL(request.url);
   const report = url.searchParams.get("report") === "1";
   const hour = melbourneHour();
