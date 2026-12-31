@@ -65,7 +65,7 @@ export function amountShown(amountInc: string, amountEx = "", amountNote = ""): 
   return "Amount missing";
 }
 
-export function invoiceMoneySummary(rows: readonly { chip: string; paidAt: string; amountInc: string; amountNote?: string }[]): {
+export function invoiceMoneySummary(rows: readonly { chip: string; paidAt: string; amountInc: string; amountNote?: string; status?: string }[]): {
   unpaid: string;
   overdue: string;
   missing: number;
@@ -77,6 +77,10 @@ export function invoiceMoneySummary(rows: readonly { chip: string; paidAt: strin
   let missing = 0;
   let ranged = 0;
   for (const row of rows) {
+    // Money owed is issued/sent unpaid invoices, not drafts, written-off debt,
+    // refunds or already paid history. Missing amounts count only in that queue.
+    if (row.paidAt.trim() || !["Sent", "Overdue"].includes(row.chip) ||
+      /^(?:paid|bad debt|refund|void|cancel|credit|written.off)/i.test((row.status ?? "").trim())) continue;
     const amount = Number(row.amountInc);
     const known = row.amountInc.trim() !== "" && Number.isFinite(amount);
     if (!known) {
@@ -84,7 +88,6 @@ export function invoiceMoneySummary(rows: readonly { chip: string; paidAt: strin
       else missing += 1;
       continue;
     }
-    if (row.paidAt.trim() || row.chip === "Paid") continue;
     unpaid += amount;
     if (row.chip === "Overdue") overdue += amount;
   }
