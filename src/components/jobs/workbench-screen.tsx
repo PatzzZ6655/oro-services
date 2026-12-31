@@ -110,7 +110,7 @@ function TrackerCard({ job, summary, actionable }: { job: TrackerJobCard; summar
         {job.mapsHref ? <a href={job.mapsHref} className="inline-flex min-h-11 items-center underline">Map</a> : null}
         <details className="text-sm">
           <summary className="cursor-pointer underline">More</summary>
-          <div className="mt-2 flex flex-wrap gap-3"><a href={job.invoiceHref} className="underline">Invoice editor</a><a href={job.reportHref} className="underline">Plumbing reports</a></div>
+          <div className="mt-2 flex flex-wrap gap-3"><a href={job.invoiceHref} className="underline">Invoice editor</a><a href={job.reportHref} className="underline">Service reports</a></div>
         </details>
       </div> : <p className="mt-3 text-sm text-neutral-500">Preview example only. No work-order actions.</p>}
     </article>

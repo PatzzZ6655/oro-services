@@ -158,7 +158,7 @@ test("an explicit Handyman formal opt-in can render a report PDF", async () => {
   assert.equal(rendered.ok, true);
   if (!rendered.ok) return;
   assert.equal(isPdfBytes(rendered.bytes), true);
-  assert.equal(plumbingReportPdfFilename(current.reportNumber), rendered.filename);
+  assert.equal(plumbingReportPdfFilename(current.reportNumber,current.trade), rendered.filename);
 });
 
 test("Emoro reports use the ochre brand and stay separate from Tax Invoice PDF generation", async () => {
@@ -173,4 +173,39 @@ test("Emoro reports use the ochre brand and stay separate from Tax Invoice PDF g
   assert.equal(source.includes("native-doc-v4"), false);
   assert.equal(source.includes("invoice-qr"), false);
   assert.equal(source.includes("renderInvoicePreview"), false);
+});
+
+test("report purpose controls title and cover without claiming compliance or requiring photographs",async()=>{
+  const {buildPrintablePlumbingReport}=await import("@/lib/platform/reports/plumbing/printable");
+  for(const [purpose,title,layout] of [["service","Plumbing Service Report","compact"],["assessment","Plumbing Assessment Report","detailed"]] as const){
+    const current=draft({reportPurpose:purpose,photos:[],selectedModules:["fixtures_tapware_toilet"]});
+    const printable=buildPrintablePlumbingReport(current);
+    assert.equal(printable.title,title);assert.equal(printable.reportLayout,layout);
+    assert.equal(printable.outcome,"not_assessed");
+    assert.equal(printable.reportSubtitle,purpose==="assessment"?"Fixtures and tapware assessment":undefined);
+    const rendered=await renderPlumbingReportPdf(current);assert.ok(rendered.ok);
+    if(rendered.ok){const text=await pdfText(rendered.bytes);assert.match(text,/Report Terms, Scope & Limitations/);assert.match(text,/not recorded/i);assert.equal(text.includes("Site photo evidence"),false);assert.match(text,/cannot lawfully be excluded/);}
+  }
+});
+
+test("only explicit defect checks retain priority; critical and urgent are not inferred from prose",()=>{
+ const current=draft({selectedModules:["leak_investigation"],checkResults:{leak_investigation:{investigationNotes:"issue_noted",meterPressureIsolation:"satisfactory"}},checkPriorities:{leak_investigation:{investigationNotes:"critical",meterPressureIsolation:"critical",moistureFindings:"urgent",unknown:"critical"}}});
+ assert.deepEqual(current.checkPriorities,{leak_investigation:{investigationNotes:"critical"}});
+ assert.equal(draft({findingsSummary:"Critical issue mentioned only in text"}).checkPriorities?.leak_investigation,undefined);
+});
+
+test("assessment combines old condition and diagnostic purposes, without implying a whole property inspection",async()=>{
+ const {buildPrintablePlumbingReport}=await import("@/lib/platform/reports/plumbing/printable");
+ for(const legacy of ["diagnostic","condition","inspection","investigation"]){
+   const current=draft({reportPurpose:legacy,selectedModules:["leak_investigation"]});
+   assert.equal(current.reportPurpose,"assessment");
+   const report=buildPrintablePlumbingReport(current);
+   assert.equal(report.title,"Plumbing Assessment Report");
+   assert.equal(report.reportSubtitle,"Leak assessment");
+ }
+ assert.equal(buildPrintablePlumbingReport(draft({reportPurpose:undefined,selectedModules:["blocked_drain_cctv"]})).reportSubtitle,"Drain assessment");
+ assert.equal(buildPrintablePlumbingReport(draft({reportPurpose:"assessment",selectedModules:["blocked_drain_cctv","leak_investigation"]})).reportSubtitle,"Recorded observations and tests");
+ const result=await renderPlumbingReportPdf(draft({reportPurpose:"assessment",photos:[],selectedModules:["leak_investigation"]}));
+ assert.ok(result.ok);
+ if(result.ok)assert.match(await pdfText(result.bytes),/Leak assessment/);
 });

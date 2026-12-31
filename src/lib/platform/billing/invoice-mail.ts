@@ -109,6 +109,7 @@ export function buildInvoiceEmail(input: {
   date: string;
   ticks: InvoiceMailTicks;
   type?: string;
+  includePlumbingReport?: boolean;
 }): { subject: string; text: string; to: string } {
   const name = invoiceGreetingName(input.greetingName);
   const type = input.type || "general";
@@ -140,10 +141,10 @@ export function buildInvoiceEmail(input: {
       ]),
     };
   }
-  const status = input.variant === "complete"
+  const status = input.includePlumbingReport && type==="general" ? "The attached report records the findings, work completed and any recommended further action." : input.variant === "complete"
     ? "All requested works have been completed."
     : "Please note that not all requested works were able to be completed during this visit.";
-  const returning = input.variant === "non-complete"
+  const returning = input.variant === "non-complete" && !input.includePlumbingReport
     ? "We will contact you/tenant shortly to arrange a suitable time to return and complete the remaining works."
     : "";
   const closing = input.variant === "complete"
@@ -158,7 +159,7 @@ export function buildInvoiceEmail(input: {
     text: signed(input.company, [
       `Dear ${name},`,
       "",
-      "Please find attached our tax invoice for the above-mentioned works.",
+      input.includePlumbingReport && type === "general" ? "Please find attached our tax invoice and service report for the above-mentioned works." : "Please find attached our tax invoice for the above-mentioned works.",
       "",
       status,
       "",

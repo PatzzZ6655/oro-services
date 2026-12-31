@@ -74,6 +74,7 @@ export async function handlePlumbingReportPdfPost(
 > {
   const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const draft = parsePlumbingReportDraft(row.draft ?? row, now);
+  if(draft.photos.some(photo=>photo.fileId))return {kind:"json",status:422,body:{ok:false,error:"report_photo_unverified",message:"Select and verify job photos in the invoice report workspace."}};
   const rendered = await renderPlumbingReportPdf(draft);
   if (!rendered.ok) {
     return {
@@ -91,6 +92,7 @@ export async function handlePlumbingReportBundlePost(
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const row = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const draft = parsePlumbingReportDraft(row.draft ?? row, now);
+  if(draft.photos.some(photo=>photo.fileId))return {status:422,body:{ok:false,error:"report_photo_unverified",message:"Select and verify job photos in the invoice report workspace."}};
   const invoice = parseDualPdfInvoiceCompanion(draft, row.invoice ?? row);
   const recipientEmail = typeof row.recipientEmail === "string" ? row.recipientEmail : "";
   const bundle = await planDualPdfEmailBundle({ draft, invoice, recipientEmail, now });

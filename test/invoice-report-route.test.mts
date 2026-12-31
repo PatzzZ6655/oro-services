@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {PDFDocument} from "pdf-lib";
+import {JOBS_COOKIE,signJobsSession} from "@/lib/jobs-app/session";
+import * as n2 from "@/lib/platform/cutover/n2-financial-view";
+import * as billing from "@/lib/platform/billing/quote-store";
+import * as doc from "@/lib/platform/billing/invoice-doc";
+import * as jobs from "@/lib/jobs-app/job-record";
+import * as sourceModule from "@/lib/platform/reports/plumbing/real-invoice-report-source";
+import * as photos from "@/lib/jobs-app/photo-drive";
+import * as barrier from "@/lib/platform/gmail-production/legacy-barrier";
+import {sha256PdfBytes} from "@/lib/platform/reports/plumbing/pdf";
+const jobId="a".repeat(32),invoiceId="fixture-invoice-record",number="EMP_INV_9999";
+test("real authenticated invoice route previews both exact PDFs without claim, rejects default-disabled send and changed email before claim",async t=>{
+ const flags=["JOBS_ALLOWED_EMAILS","JOBS_SESSION_SECRET","PLATFORM_INVOICE_LIVE","PLATFORM_REPORT_COMPANION_ENABLED","PLATFORM_NEON_ONLY"];
+ const old=Object.fromEntries(flags.map(k=>[k,process.env[k]]));const oldFetch=globalThis.fetch;
+ try{
+  process.env.JOBS_ALLOWED_EMAILS="fixture@example.test";process.env.JOBS_SESSION_SECRET="fixture-session-secret-do-not-use";process.env.PLATFORM_INVOICE_LIVE="1";delete process.env.PLATFORM_REPORT_COMPANION_ENABLED;delete process.env.PLATFORM_NEON_ONLY;
+  let external=0,claims=0;globalThis.fetch=async()=>{external++;throw Error("Live provider forbidden in isolated test")};
+  const p=await PDFDocument.create();p.addPage().drawText("Fictional original invoice");const taxPdf=await p.save();
+  const source={orgId:"oro",business:"emporo" as const,jobId,invoiceId,printedInvoiceNumber:number,version:"1",address:"Fictional Example Property",agencyCompanyName:"Example Agency",recipient:"pm@example.invalid",taxPdf,taxSha256:sha256PdfBytes(taxPdf)};
+  const payment={invoiceType:"general",pdfId:"fixture-original-pdf",id:invoiceId,paidAt:"",sent:false};
+  t.mock.module(new URL("../src/lib/platform/cutover/n2-financial-view.ts",import.meta.url).href,{namedExports:{...n2,openN2FinancialScope:async()=>null}});
+  t.mock.module(new URL("../src/lib/platform/billing/quote-store.ts",import.meta.url).href,{namedExports:{...billing,openBillingQuery:async()=>({query:async()=>{throw Error("unexpected DB access")},branch:"fixture"})}});
+  t.mock.module(new URL("../src/lib/platform/billing/invoice-doc.ts",import.meta.url).href,{namedExports:{...doc,invoiceSendState:async()=>({id:invoiceId,sent:false}),loadInvoicePayment:async()=>payment}});
+  t.mock.module(new URL("../src/lib/jobs-app/job-record.ts",import.meta.url).href,{namedExports:{...jobs,loadJob:async()=>({ok:true,job:{business:"emporo",jobId,address:source.address,customer:"Example Agency",pmEmail:source.recipient}})}});
+  t.mock.module(new URL("../src/lib/platform/reports/plumbing/real-invoice-report-source.ts",import.meta.url).href,{namedExports:{...sourceModule,readGeneralInvoiceForReport:async()=>({ok:true,source})}});
+  t.mock.module(new URL("../src/lib/jobs-app/photo-drive.ts",import.meta.url).href,{namedExports:{...photos,listBoundReportPhotoChoices:async()=>[],readBoundReportPhotos:async()=>[]}});
+  t.mock.module(new URL("../src/lib/platform/gmail-production/legacy-barrier.ts",import.meta.url).href,{namedExports:{...barrier,claimLegacySmtpFamilySend:async()=>{claims++;throw Error("Claim forbidden before approval")}}});
+  const {POST}=await import("@/app/jobs/api/invoice/route");
+  const cookie=`${JOBS_COOKIE}=${encodeURIComponent(await signJobsSession("fixture@example.test"))}`;
+  const req=(mode:string,extra:Record<string,unknown>={},auth=true)=>new Request("http://localhost:3000/jobs/api/invoice",{method:"POST",headers:{"content-type":"application/json",origin:"http://localhost:3000",...(auth?{cookie}:{})},body:JSON.stringify({mode,business:"emporo",jobId,title:"Fictional ordinary job",address:"Caller address is not authoritative",number,pdfUrl:"https://example.invalid/untrusted.pdf",type:"general",variant:"non-complete",...extra})});
+  assert.equal((await POST(req("invoiceReportContext",{},false))).status,401);
+  const ctx=await POST(req("invoiceReportContext"));const c=await ctx.json();assert.equal(ctx.status,200,JSON.stringify(c));assert.equal(c.draft.propertySummary,source.address);assert.deepEqual(c.photos,[]);
+  const draft={...c.draft,findingsSummary:"Fictional observation",workCompleted:"Fictional attendance",outcome:"further_action",selectedModules:["recommendations_compliance"],generalScopeConfirmed:true,checkResults:{recommendations_compliance:{verification:"not_tested",handover:"satisfactory"}},inspectionDate:"2026-12-30",reportLayout:"compact"};
+  const incomplete=await POST(req("invoiceReportPreview",{reportDelivery:{draft:{...draft,checkResults:{}}}}));
+  assert.equal(incomplete.status,422);assert.equal((await incomplete.json()).error,"report_checklist_incomplete");
+  const preview=await POST(req("invoiceReportPreview",{reportDelivery:{draft}}));const result=await preview.json();
+  assert.equal(preview.status,200,JSON.stringify({...result,reportPdfBase64:undefined}));assert.equal(result.liveEnabled,false);assert.equal(result.attachments.length,2);assert.equal(result.attachments[0].sha256,source.taxSha256);assert.equal(result.recipient,source.recipient);assert.equal(result.subject.includes(source.address),true);assert.equal(result.subject.includes("Caller address"),false);assert.equal(result.invoicePdfUrl,"https://drive.google.com/file/d/fixture-original-pdf/view");
+  assert.equal((await POST(req("invoiceSend",{confirm:true,reportDelivery:{draft,reviewHash:result.reviewHash}}))).status,403);
+  process.env.PLATFORM_REPORT_COMPANION_ENABLED="1";
+  assert.equal((await POST(req("invoiceSend",{confirm:true,reportDelivery:{draft:{...draft,workCompleted:"Changed"},reviewHash:result.reviewHash}}))).status,409);
+  assert.equal((await POST(req("invoiceReportPreview",{variant:"complete",reportDelivery:{draft}}))).status,409);
+  assert.equal(claims,0);assert.equal(external,0);
+ }finally{globalThis.fetch=oldFetch;for(const k of flags)if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k]}
+});

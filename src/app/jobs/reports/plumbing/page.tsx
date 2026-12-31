@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { Authed } from "@/app/jobs/authed";
 import { PlumbingReportBuilder } from "@/components/jobs/plumbing-report-builder";
 
-export const metadata: Metadata = { title: "Plumbing Report Builder" };
+export const metadata: Metadata = { title: "Report Builder" };
 
 export default function Page() {
   return (

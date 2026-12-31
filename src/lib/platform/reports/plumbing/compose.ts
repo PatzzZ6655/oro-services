@@ -1,5 +1,5 @@
 import { formatFindingBlock } from "@/lib/platform/reports/plumbing/format";
-import { plumbingReportModule, STANDARD_INSPECTION_LIMITATIONS, SPECIALIST_REFERRAL_WORDING } from "@/lib/platform/reports/plumbing/modules";
+import { plumbingReportModule, STANDARD_INSPECTION_LIMITATIONS, MAINTENANCE_ASSESSMENT_LIMITATIONS, SPECIALIST_REFERRAL_WORDING } from "@/lib/platform/reports/plumbing/modules";
 import {
   SPECIALIST_LEAK_RANGE_LABEL,
   type PlumbingReportDraft,
@@ -14,15 +14,17 @@ export function composeSelectedSections(draft: PlumbingReportDraft): PlumbingRep
       moduleId,
       title: module.title,
       fields: module.fields.map((field) => {
-        const raw = values[field.key] ?? field.defaultValue;
+        const raw = values[field.key]?.trim() || "Not recorded";
         const locked = moduleId === "specialist_partner_referral" && field.key === "indicativeRange"
           ? SPECIALIST_LEAK_RANGE_LABEL
-          : raw;
+          : moduleId==="recommendations_compliance"&&field.key==="limitations"?reportLimitations(draft):raw;
         return {
           key: field.key,
           label: field.label,
           value: locked,
           formatted: formatFindingBlock(locked),
+          ...(draft.checkResults?.[moduleId]?.[field.key] ? { result: draft.checkResults[moduleId][field.key] } : {}),
+          ...(draft.checkResults?.[moduleId]?.[field.key]==="issue_noted"&&draft.checkPriorities?.[moduleId]?.[field.key]?{priority:draft.checkPriorities[moduleId][field.key]}:{}),
         };
       }),
     };
@@ -45,5 +47,9 @@ export function specialistReferralView(draft: PlumbingReportDraft): {
 
 export function reportLimitations(draft: PlumbingReportDraft): string {
   const fromModule = draft.sections.recommendations_compliance?.limitations?.trim();
+  if(draft.trade==="handyman"){
+    if(!fromModule||fromModule===STANDARD_INSPECTION_LIMITATIONS||fromModule===MAINTENANCE_ASSESSMENT_LIMITATIONS)return MAINTENANCE_ASSESSMENT_LIMITATIONS;
+    return `${MAINTENANCE_ASSESSMENT_LIMITATIONS} ${fromModule}`;
+  }
   return fromModule || STANDARD_INSPECTION_LIMITATIONS;
 }
