@@ -39,6 +39,7 @@ export type JobCoreRecord = {
   business: Business;
   status: string;
   address: string;
+  title?:string;
   tenantName: string;
   tenantPhone: string;
   tenantEmail?: string;
@@ -130,6 +131,12 @@ export type WorkbenchSyncCursor = {
   status: WorkbenchCursorStatus;
 };
 
+/** Only a staff-confirmed, per-message workbench choice. Not an official job update. */
+export type WorkbenchMatchChoice = {
+  source:"gmail";business:Business;externalId:string;sourceHash:string;candidateHash:string;
+  jobId:string|null;version:number;confirmedAt:string;reopenedAt?:string;
+};
+
 export type EvidenceMatchResult = {
   source: WorkbenchSource;
   externalId: string;
@@ -143,6 +150,21 @@ export type EvidenceMatchResult = {
   payloadHash: string;
   claimsBooked: boolean;
   inferredStatus: string;
+  choiceState?:"selected"|"none"|"changed";
+  choiceVersion?:number;
+};
+
+export type WorkbenchMatchOption = {
+  jobId:string;
+  business:Business;
+  workOrderNumber:string;
+  address:string;
+  title:string;
+  createdLabel:string;
+  active:boolean;
+  status:string;
+  jobHref:string;
+  reasons:string[];
 };
 
 export type WorkbenchReviewItem = {
@@ -159,6 +181,8 @@ export type WorkbenchReviewItem = {
   summary: string;
   evidenceSource: string;
   conflictWarnings: string[];
+  matchOptions?:WorkbenchMatchOption[];
+  matchChoiceReady?:boolean;
   dryRun: true;
   payload: Record<string, unknown>;
   createdAt: string;

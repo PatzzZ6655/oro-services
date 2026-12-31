@@ -47,9 +47,11 @@ function payloadHash(event: WorkbenchEvidenceEvent): string {
 function matchedEvidence(
   job: JobCoreRecord,
   evidence: readonly WorkbenchEvidenceEvent[],
+  verifiedIds?:readonly string[],
 ): WorkbenchEvidenceEvent[] {
   return evidence.filter((event) => {
     if (event.business !== job.business) return false;
+    if(verifiedIds)return verifiedIds.includes(event.source+":"+event.business+":"+event.externalId);
     const match = matchEvidenceToJobs(event, [job]);
     return match.matchStatus === "matched" && match.matchedJobId === job.jobId;
   });
@@ -71,7 +73,7 @@ export function collectJobEvidence(input: IntelligenceJobInput): IntelligenceEvi
     })),
   }];
 
-  for (const event of matchedEvidence(input.job, input.evidence)) {
+  for (const event of matchedEvidence(input.job, input.evidence,input.verifiedEvidenceIds)) {
     refs.push({
       id: evidenceRefId(event.source, event.externalId),
       source: event.source,
@@ -170,7 +172,7 @@ export function evaluateJobRules(input: IntelligenceJobInput): RuleEvaluation {
   const evidence = collectJobEvidence(input);
   const evidenceIds = evidence.map((item) => item.id);
   const hash = evidenceSnapshotHash(evidence);
-  const matched = matchedEvidence(input.job, input.evidence);
+  const matched = matchedEvidence(input.job, input.evidence,input.verifiedEvidenceIds);
   const claimsBooked = matched.some((event) => event.claimsBooked === true);
   const calendarHit = input.calendarEvents.some((event) => calendarEventMatchesJob(event, input.job));
   const latestMail=[...matched].filter(e=>e.source==="gmail"&&e.direction&&e.threadId).sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt))[0];

@@ -1,3 +1,4 @@
+import {withMatchOptions} from "../match-options";
 import {a12Enabled} from "@/lib/platform/workbench/a12/schema";
 import {openA12Query} from "@/lib/platform/workbench/a12/runtime";
 import {loadA12State,emptyA12State} from "@/lib/platform/workbench/a12/store";
@@ -141,7 +142,7 @@ export async function runWorkbenchIntelligence(
   if(a12Enabled()){
     const state=await openA12Query().then(q=>loadA12State(q,"oro",now)).catch(()=>emptyA12State());
     const {summaries,stale}=await a12Intelligence(state,business,now);
-    const items=state.reviews.filter(i=>i.status!=="dismissed"&&(business==="all"||i.business===business));
+    const items=withMatchOptions(state.reviews.filter(i=>i.status!=="dismissed"&&(business==="all"||i.business===business)),state.jobs,state.evidence,state.matchChoices,state.cursors,now);
     const preconditions=items.map(item=>{
      const job=state.jobs.find(j=>j.jobId===item.jobId&&j.business===item.business);
      const sum=summaries.find(j=>j.jobId===item.jobId&&j.business===item.business);

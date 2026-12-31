@@ -72,6 +72,7 @@ async function openPlatformQuery(env: PlatformReaderEnv = process.env): Promise<
 type JobRow = {
   notion_id: string;
   business: string;
+  title?:string|null;
   status: string | null;
   status_raw: string | null;
   address: string | null;
@@ -101,6 +102,7 @@ function toJob(row: JobRow): JobCoreRecord | null {
     business,
     status,
     address: row.address ?? "",
+    title:row.title??undefined,
     tenantName: row.tenant_name ?? "",
     tenantPhone: row.tenant_phone ?? "",
     tenantEmail: row.tenant_email ?? undefined,
@@ -250,7 +252,7 @@ export async function readPlatformWorkbench(input: {
       return sampleResult("platform.jobs is not available. Showing preview sample data.", "stale");
     }
     const rows = await query<JobRow>(
-      `SELECT j.notion_id, j.business, j.status, j.status_raw, j.address, j.priority, j.emergency,
+      `SELECT j.notion_id, j.business, j.status, j.status_raw, j.address, j.priority, j.emergency, j.title,
               j.work_order_number, j.email_thread_id, j.scheduled_at, j.google_calendar_event_id,
               j.intro_email_status, j.notion_created_at, j.edited_at, j.contact_state,
               t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email,

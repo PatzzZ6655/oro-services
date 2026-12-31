@@ -137,16 +137,18 @@ function ReviewCard({
   currentHash,
   executedKeys,
   serverLabel,
-  onPreview,
-  durable=false,busy=false,stale=false,
+  onPreview,onChoose,onReopen,
+  durable=false,busy=false,stale=false,sampleOnly=false,
 }: {
   item: WorkbenchReviewItem;
   jobStatus: string;
   currentHash: string;
   executedKeys: readonly string[];
   serverLabel?: string;
-  durable?:boolean;busy?:boolean;stale?:boolean;
+  durable?:boolean;busy?:boolean;stale?:boolean;sampleOnly?:boolean;
   onPreview: (id: string, action: "approve" | "dismiss" | "execute" | "fail") => void;
+  onChoose:(id:string,jobId:string|null)=>void;
+  onReopen:(id:string)=>void;
 }) {
   const draft = draftFromItem(item);
   const hashForCheck = item.evidenceSource === "intelligence" ? (currentHash || item.evidenceSnapshotHash) : item.evidenceSnapshotHash;
@@ -160,6 +162,9 @@ function ReviewCard({
     ? "Blocked: duplicate key"
     : (serverLabel && item.status === "pending" ? serverLabel : preconditionLabel(precondition));
   const ready = label === "Ready for preview approval"&&!stale&&(!durable||!!serverLabel);
+  const canChoose=durable&&item.matchChoiceReady===true&&!busy&&!sampleOnly&&item.status==="pending"&&item.evidenceSource==="gmail";
+  const choice=item.payload.matchChoice&&typeof item.payload.matchChoice==="object"?item.payload.matchChoice as {jobId?:unknown}:null;
+
   return (
     <article className="flex h-full flex-col rounded-2xl border border-neutral-200 bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -171,13 +176,35 @@ function ReviewCard({
         {item.status === "approved" ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-950">Approved</span> : null}
         {item.status === "executed" ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-950">Executed</span> : null}
         {item.status === "failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-950">Failed</span> : null}
-        <span className="rounded-full border border-black px-2 py-0.5 text-xs font-semibold">Dry-run preview</span>
+        <span className="rounded-full border border-black px-2 py-0.5 text-xs font-semibold">{choice?"Evidence review":"Dry-run preview"}</span>
         <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${ready ? "bg-emerald-100 text-emerald-950" : "bg-amber-100 text-amber-950"}`}>
-          {label}
+          {choice&&item.status==="approved"?"Choice recorded":label}
         </span>
       </div>
       <h3 className="mt-3 text-lg font-semibold">{item.title}</h3>
       <p className="mt-1 text-sm text-neutral-700">{item.summary}</p>
+      {item.kind==="ambiguous_match"&&choice&&item.status==="approved"?<div className="mt-3 space-y-2"><p className="text-sm text-emerald-800">{typeof choice.jobId==="string"?"Matching job recorded for this email.":"No existing job matched — decision recorded."} No official work order was changed.</p>
+        {!sampleOnly&&typeof choice.jobId==="string"?<a className="block underline text-sm" href={`/jobs/job/${encodeURIComponent(choice.jobId)}?business=${encodeURIComponent(item.business)}`}>Open selected job</a>:null}
+        {durable&&!sampleOnly?<JobsButton type="button" variant="outline" disabled={busy} onClick={()=>onReopen(item.id)}>Review again</JobsButton>:null}
+      </div>:null}
+      {item.kind==="ambiguous_match"&&item.status==="pending" ? <section aria-label="Possible matching jobs" className="mt-3 space-y-2">
+        <p className="text-sm text-neutral-600">{stale?"Candidates from the last sync. Verify before acting.":"Review the possible jobs; no match has been recorded."}</p>
+        {item.matchOptions?.length ? <>
+          {item.matchOptions.slice(0,3).map(option=><div key={option.business+":"+option.jobId} className="rounded-xl border border-neutral-200 p-3">
+            <p className="text-xs font-semibold">{option.business==="emoro"?"Emoro":"Emporo"}{option.workOrderNumber?" · "+option.workOrderNumber:""} · {option.status}</p>
+            <p className="mt-1 text-sm font-semibold">{option.address||"Address not recorded"}</p>
+            {option.title&&option.title!==option.address?<p className="text-sm">{option.title}</p>:null}{option.createdLabel?<p className="text-xs text-neutral-500">Created {option.createdLabel}</p>:null}
+            <p className="text-xs text-neutral-600">{option.reasons.join(" · ")||"Possible match; evidence needs review"}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              {!sampleOnly?<a className="inline-flex min-h-11 items-center text-sm underline" href={option.jobHref}>Open job</a>:null}
+              {canChoose&&option.business===item.business&&option.active?<JobsButton type="button" onClick={()=>onChoose(item.id,option.jobId)}>Match this job</JobsButton>:null}
+            </div>
+          </div>)}
+          {item.matchOptions.length>3?<details className="text-sm"><summary className="cursor-pointer">Other {item.matchOptions.length-3} possible jobs</summary>{item.matchOptions.slice(3).map(option=><div key={option.business+":"+option.jobId} className="py-2"><p>{option.business} · {option.workOrderNumber} · {option.status}</p><p>{option.address}</p><p>{option.title} {option.createdLabel}</p><p>{option.reasons.join(" · ")}</p>{!sampleOnly?<a className="underline" href={option.jobHref}>Open job</a>:null}{canChoose&&option.business===item.business&&option.active?<JobsButton type="button" onClick={()=>onChoose(item.id,option.jobId)}>Match this job</JobsButton>:null}</div>)}</details>:null}
+        </>:<p className="text-sm">No reliable existing candidate. Keep this item for review.</p>}
+        {canChoose?<JobsButton type="button" variant="outline" onClick={()=>onChoose(item.id,null)}>None of these jobs</JobsButton>:null}
+        {!sampleOnly&&item.evidenceSource==="gmail"&&typeof item.payload.threadId==="string"&&item.payload.threadId?<a className="inline-flex min-h-11 items-center text-sm underline" href={"https://mail.google.com/mail/u/0/#all/"+encodeURIComponent(item.payload.threadId)} target="_blank" rel="noopener noreferrer">Open original Gmail thread</a>:null}
+      </section>:null}
       {draft?.body || item.kind === "email_draft" || item.kind === "sms_draft" ? (
         <div className="mt-2 rounded-xl bg-neutral-50 px-3 py-2 text-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -201,10 +228,10 @@ function ReviewCard({
       ) : null}
       {item.status === "pending" ? (
         <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
-          <JobsButton type="button" onClick={() => onPreview(item.id, "approve")} disabled={!ready||busy}>{durable?"Record approval":"Preview approve"}</JobsButton>
+          {item.kind!=="ambiguous_match"?<JobsButton type="button" onClick={() => onPreview(item.id, "approve")} disabled={!ready||busy}>{durable?"Record approval":"Preview approve"}</JobsButton>:<span className="self-center text-xs text-neutral-500">No match recorded</span>}
           <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "dismiss")} disabled={busy}>{durable?"Dismiss":"Preview dismiss"}</JobsButton>
         </div>
-      ) : item.status === "approved"&&durable ? (<p className="mt-auto pt-3 text-sm text-neutral-600">Approval recorded. No message sent or action executed.</p>) : item.status === "approved" ? (
+      ) : item.status === "approved"&&durable ? (<p className="mt-auto pt-3 text-sm text-neutral-600">{choice?"Review decision recorded.":"Approval recorded."} No message sent or action executed.</p>) : item.status === "approved" ? (
         <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
           <JobsButton type="button" onClick={() => onPreview(item.id, "execute")}>Preview execute</JobsButton>
           <JobsButton type="button" variant="outline" onClick={() => onPreview(item.id, "fail")}>Preview fail</JobsButton>
@@ -291,7 +318,27 @@ export function WorkbenchScreen() {
   const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Melbourne",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const trackerJobs=allTrackerJobs.filter(j=>(!search.trim()||[j.workOrderNumber,j.addressDisplay,j.statusLabel,j.tenantFirstName].join(" ").toLowerCase().includes(search.trim().toLowerCase()))&&(statusFilter==="all"||(statusFilter==="today"?!!j.scheduledAt&&Number.isFinite(Date.parse(j.scheduledAt))&&new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Melbourne",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(j.scheduledAt))===today:j.statusLabel===statusFilter)));
   const activity = snapshot?.activity.events ?? [];
+  const resolvedMatches=reviews.filter(i=>i.kind==="ambiguous_match"&&i.status==="approved"&&i.payload.matchChoice);
+  const openReviews=reviews.filter(i=>!resolvedMatches.includes(i));
   const pendingCount = useMemo(() => reviews.filter((item) => item.status === "pending").length+(business==="all"?(snapshot?.unrouted??0):0), [reviews,business,snapshot?.unrouted]);
+
+  async function chooseMatch(id:string,jobId:string|null){
+    if(!snapshot?.durable||reviewBusy)return;
+    const item=reviews.find(r=>r.id===id);if(!item||item.kind!=="ambiguous_match"||item.matchChoiceReady!==true)return;
+    setReviewBusy(true);setError("");const epoch=loadEpoch.current;
+    try{const data=await postJobs<{snapshot:WorkbenchSnapshot}>("/jobs/api/workbench/review",{revision:snapshot.revision,business:item.business,idempotencyKey:item.idempotencyKey,evidenceSnapshotHash:item.evidenceSnapshotHash,action:"choose_match",jobId,filter:business});
+      if(epoch===loadEpoch.current){setSnapshot(data.snapshot);setReviews(data.snapshot.review.items);await loadIntelligence(business,data.snapshot.review.items,epoch,true)}
+    }catch(caught){setError(caught instanceof JobsClientError?caught.message:"Match choice could not be saved. Refresh before retrying.")}finally{setReviewBusy(false)}
+  }
+
+  async function reopenMatch(id:string){
+    if(!snapshot?.durable||reviewBusy)return;
+    const item=reviews.find(r=>r.id===id);if(!item||item.kind!=="ambiguous_match"||item.status!=="approved"||!item.payload.matchChoice)return;
+    setReviewBusy(true);setError("");const epoch=loadEpoch.current;
+    try{const data=await postJobs<{snapshot:WorkbenchSnapshot}>("/jobs/api/workbench/review",{revision:snapshot.revision,business:item.business,idempotencyKey:item.idempotencyKey,evidenceSnapshotHash:item.evidenceSnapshotHash,action:"reopen_match",filter:business});
+      if(epoch===loadEpoch.current){setSnapshot(data.snapshot);setReviews(data.snapshot.review.items);await loadIntelligence(business,data.snapshot.review.items,epoch,true)}
+    }catch(caught){setError(caught instanceof JobsClientError?caught.message:"Could not reopen the match. Refresh before retrying.")}finally{setReviewBusy(false)}
+  }
 
   async function previewReview(id: string, action: "approve" | "dismiss" | "execute" | "fail") {
     if(snapshot?.durable){
@@ -347,6 +394,14 @@ export function WorkbenchScreen() {
     for (const row of preconditions) map.set(row.reviewItemId, row.label);
     return map;
   }, [preconditions]);
+
+  function renderReviewCard(item:WorkbenchReviewItem){
+    return <ReviewCard key={item.id} item={item}
+      jobStatus={snapshot?.tracker.jobs.find(job=>job.jobId===item.jobId&&job.business===item.business)?.status??""}
+      currentHash={summaryByJob.get(item.business+":"+(item.jobId??""))?.evidenceSnapshotHash??item.evidenceSnapshotHash}
+      executedKeys={executedKeys} serverLabel={preconditionById.get(item.id)} onPreview={previewReview} onChoose={chooseMatch} onReopen={reopenMatch}
+      durable={snapshot?.durable} stale={snapshot?.dataStale} busy={reviewBusy} sampleOnly={sampleOnly}/>;
+  }
 
   return (
     <div className="min-h-dvh bg-white text-black">
@@ -434,25 +489,17 @@ export function WorkbenchScreen() {
 
         {!loading&&tab==="review"&&business==="all"&&snapshot?.unroutedEvidence?.length?<section className="rounded-2xl border border-amber-300 p-4 space-y-2"><h2 className="font-semibold">Unassigned work emails</h2><p className="text-sm text-neutral-600">No company was guessed. Check the original email before marking it reviewed.</p>{snapshot.unroutedEvidence.map(m=><div key={m.id} className="border-t pt-2"><p className="text-sm">{m.subject}</p><div className="flex gap-3"><a target="_blank" rel="noopener noreferrer" href={"https://mail.google.com/mail/u/0/#all/"+encodeURIComponent(m.threadId)} className="underline text-sm">Open Gmail</a><button type="button" disabled={reviewBusy} onClick={()=>void acknowledgeUnrouted(m.id)} className="underline text-sm">Mark reviewed</button></div></div>)}</section>:null}
         {!loading && tab === "review" ? (
-          reviews.length === 0 ? (
-            <p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">Nothing waiting for review.</p>
-          ) : (
+          <>
+          {openReviews.length===0?<p className="rounded-2xl border border-neutral-200 px-4 py-8 text-center text-sm text-neutral-600">Nothing waiting for review.</p>:
             <div className="grid gap-3 min-[1100px]:grid-cols-2">
-              {reviews.map((item) => (
-                <ReviewCard
-                  key={item.id}
-                  item={item}
-                  jobStatus={snapshot?.tracker.jobs.find((job) => job.jobId === item.jobId)?.status ?? ""}
-                  currentHash={summaryByJob.get(item.business+":"+(item.jobId??""))?.evidenceSnapshotHash ?? item.evidenceSnapshotHash}
-                  executedKeys={executedKeys}
-                  serverLabel={preconditionById.get(item.id)}
-                  onPreview={previewReview}
-                  durable={snapshot?.durable} stale={snapshot?.dataStale} busy={reviewBusy}
-                />
-              ))}
-            </div>
-          )
-        ) : null}
+              {openReviews.map(renderReviewCard)}
+            </div>}
+          {resolvedMatches.length?<details className="rounded-xl border border-neutral-200 p-3">
+            <summary className="cursor-pointer font-semibold text-sm">Reviewed matches ({resolvedMatches.length})</summary>
+            <div className="mt-3 grid gap-3 min-[1100px]:grid-cols-2">{resolvedMatches.map(renderReviewCard)}</div>
+          </details>:null}
+          </>
+        ):null}
 
         {!loading && tab === "activity" ? (
           activity.length === 0 ? (

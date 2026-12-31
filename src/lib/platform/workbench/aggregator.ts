@@ -1,3 +1,4 @@
+import {withMatchOptions} from "./match-options";
 import { isBusiness } from "@/lib/jobs-app/types";
 import {
   filterTrackerJobs,
@@ -23,6 +24,7 @@ import type {
   WorkbenchCalendarEvent,
   WorkbenchEvidenceEvent,
   WorkbenchReviewItem,
+  WorkbenchMatchChoice,
   WorkbenchSnapshot,
   WorkbenchSyncCursor,
 } from "@/lib/platform/workbench/types";
@@ -49,6 +51,7 @@ export function buildWorkbenchSnapshot(input: {
   calendarEvents: readonly WorkbenchCalendarEvent[];
   cursors: readonly WorkbenchSyncCursor[];
   seedReviews?: readonly WorkbenchReviewItem[];
+  choices?:readonly WorkbenchMatchChoice[];
   activity?: readonly Omit<WorkbenchActivityEvent, "occurredLabel">[];
   business?: WorkbenchBusinessFilter;
   now?: string;
@@ -62,6 +65,7 @@ export function buildWorkbenchSnapshot(input: {
     evidence: input.evidence,
     calendarEvents: input.calendarEvents,
     cursors: input.cursors,
+    choices:input.choices,
     now,
   });
   const unverified = new Set(reconciled.unverifiedJobIds);
@@ -113,7 +117,7 @@ export function buildWorkbenchSnapshot(input: {
       empty: trackerJobs.length === 0,
     },
     review: {
-      items: reviewItems,
+      items: withMatchOptions(reviewItems,input.jobs,input.evidence,input.choices),
       empty: reviewItems.length === 0,
     },
     activity: {
